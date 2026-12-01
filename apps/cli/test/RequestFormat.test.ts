@@ -178,4 +178,37 @@ describe("RequestFormat, after verdicts could be checked again", () => {
       "2026-11-26T13:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  checked again: still held: The source verifies and has no secret.",
     );
   });
+
+  test("a search's page says how far it searched, and how to go on", () => {
+    const id = RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
+    const line = (item: string) => item;
+    expect(
+      RequestFormat.searchLines(
+        { items: ["a", "b"], next: null, searched: { rows: 12, until: null } },
+        line,
+        false,
+      ),
+    ).toBe("a\nb");
+    expect(
+      RequestFormat.searchLines(
+        { items: ["a"], next: id, searched: { rows: 2000, until: id } },
+        line,
+        false,
+      ),
+    ).toBe(`a\n\nSearched the newest 2000 requests. More: --before ${id}`);
+    expect(
+      RequestFormat.searchLines(
+        { items: [], next: id, searched: { rows: 2000, until: id } },
+        line,
+        true,
+      ),
+    ).toBe(`Nothing matched in 2000 more requests. More: --before ${id}`);
+    expect(
+      RequestFormat.searchLines(
+        { items: [], next: null, searched: { rows: 3, until: null } },
+        line,
+        false,
+      ),
+    ).toBe("No requests match.");
+  });
 });

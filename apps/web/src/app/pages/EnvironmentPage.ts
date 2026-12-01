@@ -599,6 +599,7 @@ export const EnvironmentPageNoDeps = Html.component({
         now,
         held: !model.open,
         path: AppRoute.printPath(route),
+        requests: route._tag === "Requests" ? route : undefined,
       },
       slots: {
         nav,

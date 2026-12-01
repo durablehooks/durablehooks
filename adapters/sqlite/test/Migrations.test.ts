@@ -8,6 +8,7 @@ import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryR
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import * as SearchQuery from "@durablehooks/delivery/domain/SearchQuery";
 import { it } from "@durablehooks/testing/it";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
@@ -1004,6 +1005,65 @@ describe("Migrations", () => {
         expect(plan).not.toMatch(/SCAN requests$/m);
         expect(found).toHaveLength(100);
         expect(found.find((row) => row.id === "req_01042")?.f0).toBe("1042");
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a search reads its candidates in order off an index, and searches them by primary key",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/stripe', '', 'stripe',
+                 '{"x-n":"1"}', 8, i % 2, CAST(printf('{"n":%d}', i) AS BLOB)
+          FROM n
+        `;
+
+        // A chunk of the search's candidates is the list's own statement,
+        // newest first, with every filter it may have.
+        const chunk = (query: Partial<RequestRepositorySqlite.ListQuery>) =>
+          RequestRepositorySqlite.listQuery(db, {
+            limit: SearchQuery.chunkRows,
+            before: "req_01900" as RequestId,
+            notBefore: undefined,
+            source: undefined,
+            deliveries: undefined,
+            verification: undefined,
+            ...query,
+          }).getSQL();
+        const plans = [
+          (yield* planOf(db, chunk({}))).join("\n"),
+          (yield* planOf(db, chunk({ source: "stripe" }))).join("\n"),
+          (yield* planOf(db, chunk({ deliveries: "none" }))).join("\n"),
+          (yield* planOf(db, chunk({ verification: "failed" }))).join("\n"),
+          (yield* planOf(db, chunk({ deliveries: "failed" }))).join("\n"),
+        ];
+        const ids = Array.from(
+          { length: SearchQuery.chunkRows },
+          (_, i) => `req_${String(1000 + i).padStart(5, "0")}` as RequestId,
+        );
+        const terms = SearchQuery.SearchTerms.make([
+          { _tag: "Field", path: "n", value: "1042" },
+          { _tag: "Text", text: "1042" },
+          { _tag: "Header", name: "x-n", value: "1" },
+        ]);
+        const matching = RequestRepositorySqlite.matchingQuery(ids, terms);
+        const plan = (yield* planOf(db, matching)).join("\n");
+        const found = yield* db.all<{ id: string }>(matching);
+
+        for (const each of plans) {
+          expect(each).not.toContain("USE TEMP B-TREE FOR ORDER BY");
+          expect(each).not.toMatch(/SCAN requests$/m);
+        }
+        expect(plan).toMatch(/SEARCH requests USING (INDEX|PRIMARY KEY)/);
+        expect(plan).not.toMatch(/SCAN requests$/m);
+        expect(found).toEqual([{ id: "req_01042" }]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 

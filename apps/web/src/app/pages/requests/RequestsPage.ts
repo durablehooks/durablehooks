@@ -15,8 +15,17 @@
  * closes it, and paging and filters keep it; the list's own read leaves it
  * out, so opening one reads only that request. J and K move to the next
  * and previous row (focusing its link, so Enter opens it, and moving the
- * panel when one is open), and Esc closes the panel, while focus is not in
- * a field.
+ * panel when one is open), and Esc closes the panel, only while focus is
+ * in the list or the panel and not in a field (`keys`): a key that types
+ * a letter is no shortcut anywhere else on the page (WCAG 2.1.4).
+ *
+ * The search field at the head of the filter bar is the address's `q`, a
+ * search of bodies and headers (`SearchQuery.ts` in the delivery context),
+ * which the strip's search opens too. The terms it reads as are said back
+ * under the bar, and a search the API cannot read says why there. A
+ * search reads only so many of the newest requests a call, so a page may
+ * be short, or empty, with more to search: it says how many it searched
+ * and offers "Search older", which goes on from where it stopped.
  *
  * A row is named by its event type when it says one (`invoice.paid`), its
  * method and path faint beside it, and else by its method and path. The
@@ -34,6 +43,8 @@ import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import * as SearchQuery from "@durablehooks/delivery/domain/SearchQuery";
+import { Result } from "effect";
 import { Code, Method } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
@@ -50,7 +61,8 @@ import {
   TableRow,
 } from "#ui/table";
 import { Filter } from "#ui/filter";
-import { FilterActions, FilterBar } from "#ui/filter-bar";
+import { FilterActions, FilterBar, FilterSearch } from "#ui/filter-bar";
+import { TextLink } from "#ui/link";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
@@ -83,6 +95,12 @@ export const RequestsPageMessage = UiSchema.TaggedEnum({
   SelectedSince: { since: Schema.String },
   /** Columns said which paths of the body to show now. */
   ChoseColumns: { columns: Schema.Array(Schema.String) },
+  /** The search field was sent. */
+  SubmittedSearch: { q: Schema.String },
+  /** Focus came into the list or the panel, from elsewhere. */
+  EnteredList: {},
+  /** Focus left the list and the panel. */
+  LeftList: {},
 });
 
 /**
@@ -167,6 +185,53 @@ const moveTo = (route: typeof RequestsRoute.Type, requestId: RequestId) => [
       ]),
 ];
 
+/** A term as a chip says it: what it asks, in the fewest words. */
+const termWords = (term: SearchQuery.SearchTerm): string => {
+  switch (term._tag) {
+    case "Text":
+      return `"${term.text}"`;
+    case "Field":
+      return `${term.path} = ${term.value}`;
+    case "Header":
+      return `header ${term.name} ∋ ${term.value}`;
+  }
+};
+
+/** A term in a sentence, for its tooltip. */
+const termMeaning = (term: SearchQuery.SearchTerm): string => {
+  switch (term._tag) {
+    case "Text":
+      return `"${term.text}" anywhere in the body or the headers, any case`;
+    case "Field":
+      return `The body's field ${term.path} is ${term.value}, as text, a number or true or false`;
+    case "Header":
+      return `The ${term.name} header contains ${term.value}, any case`;
+  }
+};
+
+/**
+ * A search stopped at its bounds before the oldest request, with less
+ * than a page found: there is more to search than to page through.
+ */
+const stoppedShort = (page: {
+  readonly items: ReadonlyArray<{ readonly id: RequestId }>;
+  readonly searched?: { readonly until: RequestId | null } | undefined;
+}): boolean =>
+  page.searched !== undefined &&
+  page.searched.until !== null &&
+  page.items.at(-1)?.id !== page.searched.until;
+
+/** How many requests a call searched, as a sentence ends. */
+const searchedWords = (
+  page: { readonly searched?: { readonly rows: number } | undefined },
+  before: RequestId | undefined,
+): string => {
+  const rows = Format.count(page.searched?.rows ?? 0);
+  return before === undefined
+    ? `the newest ${rows} requests`
+    : `${rows} more requests`;
+};
+
 export const RequestsPageNoDeps = Html.component({
   name: "RequestsPage",
   props: Schema.Struct({
@@ -183,8 +248,12 @@ export const RequestsPageNoDeps = Html.component({
   }),
   // The address is the only copy of what narrows the list and of what is
   // open, and the list itself is the query's result. What is left is the
-  // row the person last moved to or opened, which J and K go on from.
-  model: Schema.Struct({ cursor: Schema.NullOr(RequestId) }),
+  // row the person last moved to or opened, which J and K go on from, and
+  // whether focus is in the list or the panel, where the keys work.
+  model: Schema.Struct({
+    cursor: Schema.NullOr(RequestId),
+    keys: Schema.Boolean,
+  }),
   message: RequestsPageMessage,
   queries: {
     page: {
@@ -199,14 +268,16 @@ export const RequestsPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ cursor: null }),
+  init: () => ({ cursor: null, keys: false }),
   // A new choice starts the list from its newest page, and is worth a step
   // of history: Back undoes it. So is opening a request, and closing it;
   // moving the panel to another row is not, by a key or a click, so Back
   // closes it.
   update: {
+    // A click is in the list, though a browser may not focus a link it
+    // clicks (Safari), so the keys work after it either way.
     ClickedRow: ($, { requestId }) =>
-      $.evolve({ cursor: requestId }).run(
+      $.evolve({ cursor: requestId, keys: true }).run(
         Router.patchSearch(
           AppRoute,
           $.props.route,
@@ -295,6 +366,18 @@ export const RequestsPageNoDeps = Html.component({
           { history: "push" },
         ).pipe(Command.asNoop),
       ),
+    // Another search is another list, from its newest page.
+    SubmittedSearch: ($, { q }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { q: q.trim() === "" ? undefined : q.trim(), before: undefined },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
+    EnteredList: ($) => ($.model.keys ? $.model : $.evolve({ keys: true })),
+    LeftList: ($) => ($.model.keys ? $.evolve({ keys: false }) : $.model),
     SelectedSince: ($, { since }) =>
       $.run(
         Router.patchSearch(
@@ -306,14 +389,17 @@ export const RequestsPageNoDeps = Html.component({
       ),
   },
   head: () => [Head.title("Requests")],
-  subscriptions: ({ props }) => [
-    HtmlSubscription.shortcuts([
-      { key: "j", message: RequestsPageMessage.PressedNext() },
-      { key: "k", message: RequestsPageMessage.PressedPrevious() },
-      ...(props.route.search.request === undefined
-        ? []
-        : [{ key: "Escape", message: RequestsPageMessage.ClosedRequest() }]),
-    ]),
+  // Only while focus is in the list or the panel: a letter is typing, or
+  // another screen's, anywhere else.
+  subscriptions: ({ props, model }) => [
+    model.keys &&
+      HtmlSubscription.shortcuts([
+        { key: "j", message: RequestsPageMessage.PressedNext() },
+        { key: "k", message: RequestsPageMessage.PressedPrevious() },
+        ...(props.route.search.request === undefined
+          ? []
+          : [{ key: "Escape", message: RequestsPageMessage.ClosedRequest() }]),
+      ]),
   ],
   view: (h, model) => {
     const { route, now, ingest, local, freshness } = h.props;
@@ -327,7 +413,9 @@ export const RequestsPageNoDeps = Html.component({
       open,
       model.cursor,
     )?.key;
+    const q = search.q?.trim() === "" ? undefined : search.q;
     const narrowed =
+      q !== undefined ||
       search.source !== undefined ||
       search.deliveries !== undefined ||
       search.verification !== undefined ||
@@ -344,6 +432,29 @@ export const RequestsPageNoDeps = Html.component({
     );
     if (search.source !== undefined) sources.add(search.source);
     const columns = Columns.chosen(search.columns);
+    // The search as the API will read it, said back under the bar; and,
+    // once the API has refused it, why.
+    const parsed = q === undefined ? undefined : SearchQuery.parse(q);
+    const terms =
+      parsed !== undefined && Result.isSuccess(parsed)
+        ? parsed.success
+        : undefined;
+    const failed = AsyncResult.isFailure(h.queries.page)
+      ? failureOf(h.queries.page)
+      : undefined;
+    const refused =
+      q !== undefined && failed?.reason === "refused"
+        ? failed.message
+        : undefined;
+    const older = (page: { readonly next: RequestId | null }) =>
+      page.next === null
+        ? null
+        : href(
+            AppRoute.Requests({
+              params: route.params,
+              search: { ...search, before: page.next },
+            }),
+          );
 
     const row = (item: RequestListEntry) =>
       TableRow(h, {
@@ -443,6 +554,21 @@ export const RequestsPageNoDeps = Html.component({
         description: "Every webhook this environment received, as it arrived.",
       }),
       FilterBar(h).children(
+        FilterSearch(h, {
+          label: "Search requests, bodies and headers",
+          placeholder: "Search bodies and headers: type:invoice.paid, or text",
+          value: q,
+          clear:
+            q === undefined
+              ? null
+              : href(
+                  AppRoute.Requests({
+                    params: route.params,
+                    search: { ...search, q: undefined, before: undefined },
+                  }),
+                ),
+          onSubmit: (text) => RequestsPageMessage.SubmittedSearch({ q: text }),
+        }),
         Filter(h, {
           key: "source",
           props: {
@@ -512,21 +638,58 @@ export const RequestsPageNoDeps = Html.component({
           }),
         ),
       ),
+      // What the search reads as, or why the API could not read it.
+      refused !== undefined
+        ? h.p
+            .attrs({ role: "alert", "data-slot": "search-error" })
+            .class(cn("-mt-1 mb-3 text-xs text-destructive"))
+            .children(refused)
+        : terms !== undefined &&
+            h.p
+              .attr("data-slot", "search-terms")
+              .class(
+                cn(
+                  "-mt-1 mb-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground",
+                ),
+              )
+              .children(
+                "Every one of ",
+                terms.map((term, index) =>
+                  Code(h)
+                    .key(`term:${index}`)
+                    .attr("title", termMeaning(term))
+                    .children(termWords(term)),
+                ),
+              ),
       TableFrame(h).children(
         AsyncResult.match(h.queries.page, {
           onInitial: () => Loading(h),
-          onFailure: (failed) => Problem(h, failureOf(failed)),
+          onFailure: (failed) =>
+            refused !== undefined
+              ? State(h, {
+                  title: "Nothing was searched",
+                  text: "Change the search above.",
+                })
+              : Problem(h, failureOf(failed)),
           onSuccess: ({ value: page }) =>
             page.items.length === 0
-              ? narrowed || search.before !== undefined
+              ? stoppedShort(page)
                 ? State(h, {
-                    title: "No requests match",
-                    text: "Try a wider choice above.",
+                    title: `No match in ${searchedWords(page, search.before)}`,
+                    text: "A search reads so many requests at a time.",
+                    action: TextLink(h, { href: older(page) ?? "" })
+                      .attr("data-slot", "search-older")
+                      .children("Search older"),
                   })
-                : State(h, {
-                    title: "No requests yet",
-                    text: "A webhook sent to this environment's ingest address shows here within a few seconds.",
-                  })
+                : narrowed || search.before !== undefined
+                  ? State(h, {
+                      title: "No requests match",
+                      text: "Try a wider choice above.",
+                    })
+                  : State(h, {
+                      title: "No requests yet",
+                      text: "A webhook sent to this environment's ingest address shows here within a few seconds.",
+                    })
               : [
                   Table(h)
                     .ref(ListRef)
@@ -559,6 +722,20 @@ export const RequestsPageNoDeps = Html.component({
                       ),
                       TableBody(h).children(page.items.map(row)),
                     ),
+                  stoppedShort(page) &&
+                    h.p
+                      .attr("data-slot", "searched")
+                      .class(
+                        cn(
+                          "border-t px-4 py-2.5 text-xs text-muted-foreground",
+                        ),
+                      )
+                      .children(
+                        `Searched ${searchedWords(page, search.before)}. `,
+                        TextLink(h, { href: older(page) ?? "" })
+                          .attr("data-slot", "search-older")
+                          .children("Search older"),
+                      ),
                   Pager(h, {
                     newest:
                       search.before === undefined
@@ -569,15 +746,8 @@ export const RequestsPageNoDeps = Html.component({
                               search: { ...search, before: undefined },
                             }),
                           ),
-                    older:
-                      page.next === null
-                        ? null
-                        : href(
-                            AppRoute.Requests({
-                              params: route.params,
-                              search: { ...search, before: page.next },
-                            }),
-                          ),
+                    // "Search older" says it where a search stopped short.
+                    older: stoppedShort(page) ? null : older(page),
                   }),
                 ],
         }),
@@ -587,29 +757,37 @@ export const RequestsPageNoDeps = Html.component({
         SplitKeys(h),
     );
 
-    return Split(h, { open: open !== undefined }).children(
-      SplitList(h, { open: open !== undefined }).children(list),
-      open !== undefined &&
-        SplitPanel(h, { label: "The request" }).children(
-          // Keyed by the request: another row is a fresh panel, with
-          // nothing of what was done to the last.
-          RequestPage(h, {
-            key: open,
-            props: {
-              route: AppRoute.Request({
-                params: { environmentId, requestId: open },
-              }),
-              now,
-              ingest,
-              local,
-              freshness,
-              layout: "panel",
-              workspaceId: h.props.workspaceId,
-            },
-            onEmit: { Closed: () => RequestsPageMessage.ClosedRequest() },
-          }),
-        ),
-    );
+    // The keys work while focus is anywhere in the list or the panel.
+    return Split(h, { open: open !== undefined })
+      .on("focusin", ({ within }) =>
+        within ? undefined : RequestsPageMessage.EnteredList(),
+      )
+      .on("focusout", ({ within }) =>
+        within ? undefined : RequestsPageMessage.LeftList(),
+      )
+      .children(
+        SplitList(h, { open: open !== undefined }).children(list),
+        open !== undefined &&
+          SplitPanel(h, { label: "The request" }).children(
+            // Keyed by the request: another row is a fresh panel, with
+            // nothing of what was done to the last.
+            RequestPage(h, {
+              key: open,
+              props: {
+                route: AppRoute.Request({
+                  params: { environmentId, requestId: open },
+                }),
+                now,
+                ingest,
+                local,
+                freshness,
+                layout: "panel",
+                workspaceId: h.props.workspaceId,
+              },
+              onEmit: { Closed: () => RequestsPageMessage.ClosedRequest() },
+            }),
+          ),
+      );
   },
 });
 

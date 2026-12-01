@@ -69,8 +69,10 @@ export const SplitPanelBody = <Msg>(
 ) => h.div.class(cn("px-5 pt-4 pb-8 max-md:px-4", options.class));
 
 /**
- * Under a list that opens its rows: the keys that move through it. Only
- * where a window is wide enough to have a keyboard worth naming.
+ * Under a list that opens its rows: the keys that move through it, and
+ * that they work only with focus in the list or the panel (a screen
+ * listens for them only then, so a letter is never a shortcut elsewhere).
+ * Only where a window is wide enough to have a keyboard worth naming.
  */
 export const SplitKeys = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.p
@@ -79,6 +81,7 @@ export const SplitKeys = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
       cn("mt-2.5 text-xs text-muted-foreground max-md:hidden", options.class),
     )
     .children(
+      "In the list or the panel: ",
       Kbd(h).children("J"),
       " ",
       Kbd(h).children("K"),

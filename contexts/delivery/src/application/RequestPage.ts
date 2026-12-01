@@ -9,6 +9,7 @@ import { DeliveryCounts } from "../domain/DeliveryCounts.ts";
 import { FieldPaths, FieldValues } from "../domain/FieldPath.ts";
 import { ReceivedRequestSummary } from "../domain/ReceivedRequest.ts";
 import { RequestId } from "../domain/RequestId.ts";
+import { Searched, SearchTerms } from "../domain/SearchQuery.ts";
 import { isHeld, VerificationFilter } from "../domain/Verification.ts";
 import { PageSize } from "./PageSize.ts";
 
@@ -32,6 +33,11 @@ export const ListRequestsQuery = Schema.Struct({
    * three, as its `fields`.
    */
   fields: Schema.optional(FieldPaths),
+  /**
+   * Return only requests every term matches (`SearchQuery.ts`), searching
+   * a bounded number of the newest at a time: the page says how far.
+   */
+  search: Schema.optional(SearchTerms),
 });
 export type ListRequestsQuery = typeof ListRequestsQuery.Type;
 
@@ -64,7 +70,13 @@ export class RequestListItem extends Schema.Class<RequestListItem>(
 
 export const RequestPage = Schema.Struct({
   items: Schema.Array(RequestListItem),
-  /** Pass as `before` for the next page. `null` on the last page. */
+  /**
+   * Pass as `before` for the next page. `null` on the last page. With a
+   * search, where the next call goes on from, which may be past the last
+   * item, or with no items at all, when the search stopped at its bounds.
+   */
   next: Schema.NullOr(RequestId),
+  /** With a search only: how far this call searched. */
+  searched: Schema.optionalKey(Searched),
 });
 export type RequestPage = typeof RequestPage.Type;

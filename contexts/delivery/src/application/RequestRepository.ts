@@ -13,6 +13,7 @@ import type {
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import type { RequestId } from "../domain/RequestId.ts";
+import type { SearchTerms } from "../domain/SearchQuery.ts";
 import type {
   Verification,
   VerificationFilter,
@@ -68,6 +69,17 @@ export class RequestRepository extends Context.Service<
       requests: ReadonlyArray<RequestId>,
       paths: ReadonlyArray<FieldPath>,
     ) => Effect.Effect<ReadonlyMap<RequestId, FieldValues>, PersistenceError>;
+
+    /**
+     * Which of `requests` every term of a search matches (`SearchQuery.ts`),
+     * read where the bodies are stored: of each body, its first
+     * `bodyBytes` as text, and its fields only when it is no larger. For a
+     * bounded handful of requests at a time, never a whole list.
+     */
+    readonly matching: (
+      requests: ReadonlyArray<RequestId>,
+      terms: SearchTerms,
+    ) => Effect.Effect<ReadonlySet<RequestId>, PersistenceError>;
 
     readonly findById: (
       id: RequestId,

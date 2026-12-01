@@ -113,6 +113,11 @@ export const AppRoute = Route.union({
        * (`domain/Columns.ts`): `data.object.amount,type`.
        */
       columns: Schema.optional(Schema.String),
+      /**
+       * A search of bodies and headers (`SearchQuery.ts` in the delivery
+       * context), as typed: the API reads it, and says why it does not.
+       */
+      q: Schema.optional(Schema.String),
     },
   }),
   /**

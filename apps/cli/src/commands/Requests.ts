@@ -2,7 +2,9 @@
  * `dh requests`: webhooks as the environment received them. `list` pages
  * through them newest first, each with its event type when it says one
  * and its verdict when it was checked (narrowed by one with
- * `--verification`), and the values at the paths `--field` names; `get` shows one with its check
+ * `--verification`), and the values at the paths `--field` names, and
+ * with `--search` only those a search of their bodies and headers matches
+ * (`SearchQuery.ts`, read here first, as the API reads it); `get` shows one with its check
  * step by step, its headers and body, `deliveries` what the routing made
  * of one, and `replay` sends one again to where routing sends its source
  * now. A held request is not replayed (`RequestHeld`, said in
@@ -11,6 +13,7 @@
  */
 import { RequestsGroup } from "@durablehooks/api/Api";
 import * as RequestFields from "@durablehooks/api/RequestFields";
+import * as RequestSearch from "@durablehooks/api/RequestSearch";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
@@ -70,6 +73,12 @@ const list = Command.make(
       ),
       Flag.atLeast(0),
     ),
+    search: Flag.String("search").pipe(
+      Flag.withDescription(
+        'Show only requests every term matches: path:value for a field of the JSON body, header.name:value for a header, words or "quoted text" anywhere in the body or headers. A call searches the newest 2000 at most, and says the --before that goes on',
+      ),
+      Flag.optional,
+    ),
   },
   Effect.fn(function* ({
     limit,
@@ -79,10 +88,14 @@ const list = Command.make(
     verification,
     since,
     field,
+    search,
   }) {
     // Refused here as the API would refuse them, before anything is asked.
     const fields = yield* Effect.fromResult(
       RequestFields.read(field.join(",")),
+    );
+    const terms = yield* Effect.fromResult(
+      RequestSearch.read(Option.getOrUndefined(search)),
     );
     const environmentId = yield* environment;
     const api = yield* client;
@@ -96,10 +109,17 @@ const list = Command.make(
         verification: Option.getOrUndefined(verification),
         since: yield* Paging.sinceTime(since),
         fields: fields?.join(","),
+        q: terms === undefined ? undefined : Option.getOrUndefined(search),
       },
     });
     yield* show(answerOf(endpoints.list), page, (shown) =>
-      Paging.lines(shown, RequestFormat.listLine, "No requests yet."),
+      terms === undefined
+        ? Paging.lines(shown, RequestFormat.listLine, "No requests yet.")
+        : RequestFormat.searchLines(
+            shown,
+            RequestFormat.listLine,
+            Option.isSome(before),
+          ),
     );
   }, sessionEnded),
 ).pipe(

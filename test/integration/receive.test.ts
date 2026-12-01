@@ -143,6 +143,79 @@ test(
 );
 
 test(
+  "a list is searched by a field of the body, by text and by a header, every term at once",
+  Effect.gen(function* () {
+    const { ingestUrl, apiUrl } = yield* stack;
+    const environmentId = yield* newEnvironment;
+    const api = yield* Stack.client(apiUrl);
+    const json = (value: unknown) =>
+      new TextEncoder().encode(JSON.stringify(value));
+
+    yield* Stack.post(ingestUrl, environmentId, "/stripe", {
+      headers: {},
+      body: json({
+        type: "invoice.paid",
+        data: { object: { amount: 1200, customer: "Acme Inc" } },
+      }),
+    });
+    yield* Stack.post(ingestUrl, environmentId, "/github", {
+      headers: { "x-github-event": "push" },
+      body: json({ ref: "refs/heads/main" }),
+    });
+    yield* Stack.post(ingestUrl, environmentId, "/plain", {
+      headers: {},
+      body: new TextEncoder().encode("Card DECLINED for acme"),
+      contentType: "text/plain",
+    });
+    const paths = (q: string) =>
+      api.requests
+        .list({ params: { environmentId }, query: { q, fields: "type" } })
+        .pipe(Effect.map((page) => page.items.map((item) => item.path)));
+
+    expect(yield* paths("type:invoice.paid")).toEqual(["/stripe"]);
+    expect(yield* paths("data.object.amount:1200")).toEqual(["/stripe"]);
+    expect(yield* paths('data.object.customer:"Acme Inc"')).toEqual([
+      "/stripe",
+    ]);
+    expect(yield* paths("acme")).toEqual(["/plain", "/stripe"]);
+    expect(yield* paths('"card declined"')).toEqual(["/plain"]);
+    expect(yield* paths("header.X-GitHub-Event:PUSH")).toEqual(["/github"]);
+    expect(yield* paths("acme type:invoice.paid")).toEqual(["/stripe"]);
+    // With the other filters, and the columns, and how far it searched.
+    const page = yield* api.requests.list({
+      params: { environmentId },
+      query: { q: "acme", source: "stripe", fields: "type" },
+    });
+    expect(page.items.map((item) => item.fields)).toEqual([
+      { type: '"invoice.paid"' },
+    ]);
+    expect(page.searched).toEqual({ rows: 1, until: null });
+    expect(page.next).toBeNull();
+    // Without a search, nothing says how far one went.
+    const plain = yield* api.requests.list({
+      params: { environmentId },
+      query: {},
+    });
+    expect(plain.searched).toBeUndefined();
+
+    // A search it cannot read is refused, and names the term.
+    const refused = yield* HttpClient.get(
+      `${apiUrl}/v1/environments/${environmentId}/requests?q=${encodeURIComponent("acme a..b:1")}`,
+    );
+    expect(refused.status).toBe(400);
+    expect(yield* refused.json).toMatchObject({
+      _tag: "InvalidSearch",
+      term: "a..b:1",
+    });
+    const unclosed = yield* api.requests
+      .list({ params: { environmentId }, query: { q: '"open' } })
+      .pipe(Effect.flip);
+    expect(unclosed).toMatchObject({ _tag: "InvalidSearch", term: '"open' });
+  }),
+  timeout,
+);
+
+test(
   "one environment never sees another's requests",
   Effect.gen(function* () {
     const { ingestUrl, apiUrl } = yield* stack;

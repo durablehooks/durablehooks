@@ -118,6 +118,35 @@ inChrome(
       );
       yield* page.says("4900");
 
+      // The strip's search, from anywhere with Ctrl+K, opens Requests
+      // searching bodies and headers: a field of the body finds the row,
+      // and the list says the term back (docs/inspecting, "Searching").
+      yield* page.press("k", { ctrl: true });
+      yield* page.type("amount:4900");
+      yield* page.press("Enter");
+      yield* eventually(
+        Effect.flatMap(page.address, (address) =>
+          holds("the search in the address", address, (at) =>
+            decodeURIComponent(at).includes("q=amount:4900"),
+          ),
+        ),
+        { what: "the strip's search to open Requests", within: "5 seconds" },
+      );
+      expect(yield* page.shows("[data-slot=search-terms]")).toContain(
+        "amount = 4900",
+      );
+      yield* page.says("/stripe/invoices");
+      // The list's own search field is the same search; one that matches
+      // nothing says so, and one that does not read says why.
+      yield* page.fill("input[name=q]", "amount:1");
+      yield* page.press("Enter");
+      yield* page.says("No requests match");
+      yield* page.fill("input[name=q]", "a..b:1");
+      yield* page.press("Enter");
+      expect(yield* page.shows("[data-slot=search-error]")).toContain(
+        "is not a field's path",
+      );
+
       // The overview counts it, and Connections shows the routing applied.
       yield* page.navigate(dashboard);
       yield* page.says("Requests received");

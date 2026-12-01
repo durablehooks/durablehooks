@@ -58,6 +58,9 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
   DestinationNotFound: (error) =>
     `Routing has no destination${Predicate.hasProperty(error, "name") ? ` called ${String(error.name)}` : ""}. It may have been taken out since this page was read.`,
   PayloadTooLarge: () => "The body is larger than a webhook may be.",
+  InvalidSearch: (error) => messageOf(error) ?? "That search cannot be read.",
+  InvalidField: (error) =>
+    messageOf(error) ?? "That path cannot be read from a body.",
 };
 
 const messageOf = (error: unknown): string | undefined =>

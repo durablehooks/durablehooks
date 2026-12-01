@@ -9,7 +9,8 @@
  * A row opens its request in a panel beside the list, as a row of
  * Requests does (`RequestsPage.ts`): the request is in the address
  * (`request`), the list's own reads leave it out, and J, K and Esc move
- * and close as they do there. A row is a delivery, so two rows may open
+ * and close as they do there, only while focus is in the list or the
+ * panel (`keys`). A row is a delivery, so two rows may open
  * the same request; the row last moved to or opened (`cursor`, a
  * delivery) tells them apart.
  */
@@ -94,6 +95,10 @@ export const DeliveriesPageMessage = UiSchema.TaggedEnum({
   /** J and K. */
   PressedNext: {},
   PressedPrevious: {},
+  /** Focus came into the list or the panel, from elsewhere. */
+  EnteredList: {},
+  /** Focus left the list and the panel. */
+  LeftList: {},
   SelectedStatus: { status: Schema.String },
   SelectedDestination: { destination: Schema.String },
   SelectedSince: { since: Schema.String },
@@ -252,6 +257,8 @@ export const DeliveriesPageNoDeps = Html.component({
   model: Schema.Struct({
     /** The row last moved to or opened, which J and K go on from. */
     cursor: Schema.NullOr(DeliveryId),
+    /** Whether focus is in the list or the panel, where J, K and Esc work. */
+    keys: Schema.Boolean,
     /** The person has asked to replay the failed ones, and not yet answered. */
     confirming: Schema.Boolean,
     /** What the last bulk replay did, until another is asked for. */
@@ -298,12 +305,19 @@ export const DeliveriesPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ cursor: null, confirming: false, outcome: null }),
+  init: () => ({
+    cursor: null,
+    keys: false,
+    confirming: false,
+    outcome: null,
+  }),
   update: {
     // Opening a request, and closing it, is a step of history; moving the
     // panel to another row is not, by a key or a click, so Back closes it.
+    // A click is in the list, though a browser may not focus a link it
+    // clicks (Safari), so the keys work after it either way.
     ClickedRow: ($, { deliveryId, requestId }) =>
-      $.evolve({ cursor: deliveryId }).run(
+      $.evolve({ cursor: deliveryId, keys: true }).run(
         Router.patchSearch(
           AppRoute,
           $.props.route,
@@ -314,6 +328,8 @@ export const DeliveriesPageNoDeps = Html.component({
           },
         ).pipe(Command.asNoop),
       ),
+    EnteredList: ($) => ($.model.keys ? $.model : $.evolve({ keys: true })),
+    LeftList: ($) => ($.model.keys ? $.evolve({ keys: false }) : $.model),
     ClosedRequest: ($) => {
       const open = $.props.route.search.request;
       const row = Selection.selected(
@@ -408,14 +424,21 @@ export const DeliveriesPageNoDeps = Html.component({
       ),
   },
   head: () => [Head.title("Deliveries")],
-  subscriptions: ({ props }) => [
-    HtmlSubscription.shortcuts([
-      { key: "j", message: DeliveriesPageMessage.PressedNext() },
-      { key: "k", message: DeliveriesPageMessage.PressedPrevious() },
-      ...(props.route.search.request === undefined
-        ? []
-        : [{ key: "Escape", message: DeliveriesPageMessage.ClosedRequest() }]),
-    ]),
+  // Only while focus is in the list or the panel, as on Requests.
+  subscriptions: ({ props, model }) => [
+    model.keys &&
+      HtmlSubscription.shortcuts([
+        { key: "j", message: DeliveriesPageMessage.PressedNext() },
+        { key: "k", message: DeliveriesPageMessage.PressedPrevious() },
+        ...(props.route.search.request === undefined
+          ? []
+          : [
+              {
+                key: "Escape",
+                message: DeliveriesPageMessage.ClosedRequest(),
+              },
+            ]),
+      ]),
   ],
   view: (h, model) => {
     const { route, now, ingest, local, freshness } = h.props;
@@ -757,29 +780,37 @@ export const DeliveriesPageNoDeps = Html.component({
         SplitKeys(h),
     );
 
-    return Split(h, { open: open !== undefined }).children(
-      SplitList(h, { open: open !== undefined }).children(list),
-      open !== undefined &&
-        SplitPanel(h, { label: "The request" }).children(
-          // Keyed by the request: another is a fresh panel, with nothing
-          // of what was done to the last.
-          RequestPage(h, {
-            key: open,
-            props: {
-              route: AppRoute.Request({
-                params: { environmentId, requestId: open },
-              }),
-              now,
-              ingest,
-              local,
-              freshness,
-              layout: "panel",
-              workspaceId: h.props.workspaceId,
-            },
-            onEmit: { Closed: () => DeliveriesPageMessage.ClosedRequest() },
-          }),
-        ),
-    );
+    // The keys work while focus is anywhere in the list or the panel.
+    return Split(h, { open: open !== undefined })
+      .on("focusin", ({ within }) =>
+        within ? undefined : DeliveriesPageMessage.EnteredList(),
+      )
+      .on("focusout", ({ within }) =>
+        within ? undefined : DeliveriesPageMessage.LeftList(),
+      )
+      .children(
+        SplitList(h, { open: open !== undefined }).children(list),
+        open !== undefined &&
+          SplitPanel(h, { label: "The request" }).children(
+            // Keyed by the request: another is a fresh panel, with nothing
+            // of what was done to the last.
+            RequestPage(h, {
+              key: open,
+              props: {
+                route: AppRoute.Request({
+                  params: { environmentId, requestId: open },
+                }),
+                now,
+                ingest,
+                local,
+                freshness,
+                layout: "panel",
+                workspaceId: h.props.workspaceId,
+              },
+              onEmit: { Closed: () => DeliveriesPageMessage.ClosedRequest() },
+            }),
+          ),
+      );
   },
 });
 

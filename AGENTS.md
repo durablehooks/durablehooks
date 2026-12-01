@@ -266,6 +266,12 @@ contexts/      bounded contexts: pure domain and use cases
                  and the like), and the paths into a JSON body a list
                  may show as columns (`domain/FieldPath.ts`: what a path
                  may be, its SQLite form, a value cut to 200 characters).
+                 The search of bodies and headers (`domain/SearchQuery.ts`:
+                 the one parser of its language, which the API, `dh` and
+                 the dashboard share, and the bounds a call keeps to: 2,000
+                 rows, 256 KiB of each body, 32 MiB in all), run by
+                 `Requests.list` a chunk at a time (`search`) through the
+                 port's `matching`.
                  A request's timeline (docs/timeline.md):
                  `domain/RequestTimeline.ts` folds the request, its
                  deliveries, their attempts and the change log's events
@@ -353,7 +359,8 @@ adapters/      implementations of the contexts' ports
                  verdict and its event type are in its row
                  (`RequestRepositorySqlite.ts`, which also reads a
                  page's columns from the stored bodies with SQLite's JSON
-                 functions, `fieldsQuery`), an
+                 functions, `fieldsQuery`, and says which of a chunk
+                 a search matches, `matchingQuery`), an
                  environment's secrets, encrypted, in `secrets`
                  (`SecretRepositorySqlite.ts`). Whether a request or a
                  delivery is an environment's first, for its milestones
@@ -440,7 +447,12 @@ packages/      shared primitives and contracts
                  as it is. The requests list's `fields`, one query
                  parameter of paths separated by commas, read by the API
                  Worker after access and refused as `InvalidField` (400)
-                 with why (`RequestFields.ts`), as `dh` reads `--field`
+                 with why (`RequestFields.ts`), as `dh` reads `--field`;
+                 and its `q`, a search read the same way and refused as
+                 `InvalidSearch` (400) naming the term (`RequestSearch.ts`),
+                 as `dh` reads `--search`; the page then says how far it
+                 searched (`searched`, `Verdicts.ts`). The admin API has
+                 neither, and never will: both read bodies
   testing/       it.effect for bun:test, and `CryptoAtOnce`, WebCrypto's
                  answers at once for a test that moves the clock
   fixtures/      test events as data, by provider and event, built with
@@ -554,8 +566,13 @@ and environment switchers at its top (and under them how a local
 environment's machine stands), the screens (Overview, Requests,
 Deliveries with what is failed now, Connections), and at its foot
 Settings, Docs and the account menu; and over the content a thin strip,
-with the find-a-request box at its start and the screen's "Live" at its
-end. `EnvironmentShell.ts` keeps the menus, the find box and the folded
+with the search at its start and the screen's "Live" at its end. The
+search takes a request's or a delivery's identifier, which opens that
+request beside the Requests list (`request`), and anything else as a
+search of bodies and headers, which opens Requests with it (`q`, keeping
+the list's other filters when Requests is shown, `requests` prop). ⌘K or
+Ctrl+K focuses it from anywhere, the one shortcut that works wherever
+focus is (`PressedSearch`). `EnvironmentShell.ts` keeps the menus, the find box and the folded
 sidebar's state, and takes the links, the "Live" and the screen from the
 page in slots, since the page knows the route and reads the counts.
 Below `md` the sidebar folds into a bar across the top: the mark, the
@@ -608,7 +625,11 @@ the request, so another row is a fresh one. A row's link keeps the
 list-and-panel address for a new tab, and a plain click opens it with a
 quiet `patchSearch` push (`opensHere` in `#ui/table`; a followed link
 would scroll to the top). J and K (`HtmlSubscription.shortcuts`, so not
-in a field or behind a dialog) move to the next and previous row by
+in a field or behind a dialog, and only while focus is in the list or the
+panel: the screen's `keys`, set by `focusin` and `focusout` on the
+`Split` that are not `within` it, and by a row's click, since Safari does
+not focus a clicked link; WCAG 2.1.4, a letter is never a shortcut
+elsewhere; the canary's events do the same) move to the next and previous row by
 focusing its link (`HtmlCommand.Focus` on a ref per row: focus scrolls it
 into view and Enter opens it), and move an open panel with it, replacing
 the history entry; Esc closes it, back on its row. A Deliveries row is a
@@ -629,6 +650,19 @@ are the address's `columns` (`domain/Columns.ts`: comma-separated, read
 leniently, at most three), so a link shows them; `ListRequests` sends
 them as the API's `fields`, and the object reads them for the page's rows
 only (docs/definition.md, "Payload columns").
+
+The filter bar's search field on Requests (`FilterSearch`) is the
+address's `q`, the same search the strip opens: `ListRequests` sends it
+as the API's `q`. Under the bar the terms are said back as the delivery
+context's parser reads them (`data-slot=search-terms`), and a search the
+API refused says why there (`data-slot=search-error`, the 400's message,
+a `refused` `Failure`), with "Nothing was searched" in the list. A search
+reads so many requests a call, so a page may stop short of a page of
+matches with more to search (`stoppedShort`: `searched.until` is not the
+last row): it says "Searched the newest 2,000 requests" (or "2,000 more")
+with **Search older**, which goes on from `next`, in place of the pager's
+Older, and an empty one says "No match in the newest 2,000 requests". The
+panel's body does not highlight what a search matched.
 
 Product analytics and errors go to PostHog, from the dashboard only
 (never the site, the docs or the control plane). `App.ts` alone tells the

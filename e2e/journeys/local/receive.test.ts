@@ -249,6 +249,50 @@ journey(
     const refused = yield* dh.run("requests", "list", "--field", "data.*");
     expect(refused.code).toBe(1);
     expect(refused.stderr).toContain('"data.*" is not a path a list can read');
+
+    // A search of bodies and headers lists only what every term matches
+    // (docs/inspecting, "Searching bodies and headers"): a field of the
+    // JSON body, a header, or text anywhere.
+    const byField = yield* dh.run(
+      "requests",
+      "list",
+      "--search",
+      "data.object.amount:2000",
+    );
+    expect(byField.code).toBe(0);
+    expect(byField.stdout.trim().split("\n")).toEqual([
+      expect.stringMatching(/  POST +\/stripe  .*  payment_intent\.succeeded$/),
+    ]);
+    const byHeader = yield* dh.json(
+      Schema.Struct({
+        items: Schema.Array(Schema.Struct({ path: Schema.String })),
+        next: Schema.NullOr(Schema.String),
+        searched: Schema.Struct({
+          rows: Schema.Number,
+          until: Schema.NullOr(Schema.String),
+        }),
+      }),
+      "requests",
+      "list",
+      "--search",
+      "header.X-GitHub-Event:push",
+    );
+    expect(byHeader.items.map((item) => item.path)).toEqual(["/github"]);
+    // It searched to the oldest request: nothing more to go on to.
+    expect(byHeader.searched).toEqual({ rows: 2, until: null });
+    expect(byHeader.next).toBeNull();
+    const none = yield* dh.run(
+      "requests",
+      "list",
+      "--search",
+      '"no such text"',
+    );
+    expect(none.code).toBe(0);
+    expect(none.stdout.trim()).toBe("No requests match.");
+    // A search that does not read is refused before anything is asked.
+    const unread = yield* dh.run("requests", "list", "--search", "a..b:1");
+    expect(unread.code).toBe(1);
+    expect(unread.stderr).toContain(`"a..b" is not a field's path`);
   }),
 );
 

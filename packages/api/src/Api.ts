@@ -101,6 +101,7 @@ import { CheckedAppliedRouting } from "./SourcesVerify.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
 import { InvalidField } from "./RequestFields.ts";
+import { InvalidSearch } from "./RequestSearch.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
 
 /** The page size when a client does not ask for one. */
@@ -472,12 +473,25 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
          * it refuses is a 400 that says why.
          */
         fields: Schema.optional(Schema.String),
+        /**
+         * A search of bodies and headers (`SearchQuery.ts` in the delivery
+         * context): `path:value`, `header.name:value`, words and "quoted
+         * text", every term to match. A string, read by the handler
+         * (`RequestSearch.ts`), so a search it refuses is a 400 that names
+         * the term. A call searches a bounded number of the newest
+         * requests and says how far (`searched`).
+         */
+        q: Schema.optional(Schema.String),
       },
       success: RequestListPage,
-      error: [InvalidField.pipe(HttpApiSchema.status(400)), ...refused],
+      error: [
+        InvalidField.pipe(HttpApiSchema.status(400)),
+        InvalidSearch.pipe(HttpApiSchema.status(400)),
+        ...refused,
+      ],
     }).annotateMerge(
       summary(
-        "List an environment's requests, newest first, each with its event type, its verdict and where its deliveries stand, and with `fields`, the value at each path in its JSON body",
+        "List an environment's requests, newest first, each with its event type, its verdict and where its deliveries stand, and with `fields`, the value at each path in its JSON body; with `q`, only those a search of their bodies and headers matches",
       ),
     ),
     // Before `get`, and a static segment: the router takes `verify` as

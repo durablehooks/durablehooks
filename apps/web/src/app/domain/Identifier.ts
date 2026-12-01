@@ -1,7 +1,7 @@
 /**
- * The identifiers the find box takes. A request's leads to the request and
- * a delivery's to the request it was made for, so the box accepts either,
- * and says what it takes to anything else before asking the API.
+ * The identifiers the strip's search finds things by. A request's leads to
+ * the request and a delivery's to the request it was made for; anything
+ * else is a search of bodies and headers.
  */
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -22,10 +22,6 @@ export const read = (text: string): Identifier | undefined => {
   const id = text.trim();
   return isIdentifier(id) ? id : undefined;
 };
-
-/** What the box says to text that is not an identifier it takes. */
-export const expected =
-  "Paste a request's identifier (req_…) or a delivery's (dlv_…).";
 
 /** What the box says when the identifier names nothing in the environment. */
 export const missing = (id: Identifier): string =>

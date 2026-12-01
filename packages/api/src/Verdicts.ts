@@ -12,9 +12,13 @@
  * Additive only: a request with no verdict, and every answer from a
  * server before verdicts, reads as `verification: null`, `test: false`.
  */
-import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
+import {
+  RequestListItem,
+  RequestPage,
+} from "@durablehooks/delivery/application/RequestPage";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Searched } from "@durablehooks/delivery/domain/SearchQuery";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { Check } from "@durablehooks/signatures/domain/Check";
 import { Effect, Schema } from "effect";
@@ -46,8 +50,18 @@ export class RequestListEntry extends RequestListItem.extend<RequestListEntry>(
 
 export const RequestListPage = Schema.Struct({
   items: Schema.Array(RequestListEntry),
-  /** Pass as `before` for the next page. `null` on the last page. */
+  /**
+   * Pass as `before` for the next page. `null` on the last page. With a
+   * search (`q`), where the search goes on from, which may be past the
+   * last item, or with no items at all.
+   */
   next: Schema.NullOr(RequestId),
+  /**
+   * With a search only: how many requests this call searched (`rows`),
+   * and the oldest it reached (`until`), `null` when it reached the
+   * oldest there is. Absent without one, and from a server before search.
+   */
+  searched: Schema.optionalKey(Searched),
 });
 export type RequestListPage = typeof RequestListPage.Type;
 
@@ -71,10 +85,4 @@ export const retype = <From extends Schema.Top, To extends Schema.Top>(
 export const detailOf = retype(ReceivedRequest, RequestDetail);
 
 /** A page of requests as the API answers it. */
-export const pageOf = retype(
-  Schema.Struct({
-    items: Schema.Array(RequestListItem),
-    next: Schema.NullOr(RequestId),
-  }),
-  RequestListPage,
-);
+export const pageOf = retype(RequestPage, RequestListPage);

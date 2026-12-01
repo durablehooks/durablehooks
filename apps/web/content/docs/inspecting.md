@@ -1,6 +1,6 @@
 ---
 title: Inspecting requests
-description: The Requests list, its filters and columns, a request beside the list and on its own page, its timeline, finding a request by id, and the Overview's numbers.
+description: The Requests list, its filters and columns, searching bodies and headers, a request beside the list and on its own page, its timeline, finding a request by id, and the Overview's numbers.
 ---
 
 Every webhook an environment receives is kept as a request, exactly as it
@@ -58,6 +58,46 @@ body has nothing there or is not JSON. Remove a column with its **×** in
 the same place. The columns are part of the address, like the filters, so
 a link shows them too.
 
+### Searching bodies and headers
+
+The search field at the start of the filters finds the webhooks whose body
+and headers match what you type. Type one or more terms, separated by
+spaces, and press **Enter**: a webhook is listed when every term matches.
+
+| You type                     | It finds webhooks whose…                                                     |
+| ---------------------------- | ---------------------------------------------------------------------------- |
+| `acme`                       | body or headers contain `acme`, in any case                                  |
+| `"card declined"`            | body or headers contain the words in quotes, spaces included                 |
+| `type:invoice.paid`          | JSON body has `invoice.paid` at `type`, exactly                              |
+| `data.object.amount:1200`    | JSON body has `1200` at that path, as a number (`1200`, `1200.0`) or as text |
+| `data.object.paid:true`      | JSON body has `true` there, as `true` or as text                             |
+| `customer.name:"Acme Inc"`   | JSON body has `Acme Inc` at that path: quote a value with spaces             |
+| `header.x-github-event:push` | header `X-GitHub-Event` contains `push`, in any case                         |
+
+A path is written as for [Columns](#columns-from-the-body): keys joined by
+dots, with `[0]` for an item of a list. A term with a colon is a field or
+a header, so to search for text with a colon in it, put it in quotes
+(`"10:30"`). Under the filters, the list says back the terms it searched
+for; a search it cannot read says why there instead, such as a path that
+is not one.
+
+The search works with the other filters and with columns: pick a source
+or **Last 24 hours** to search fewer webhooks. Like them, it is part of the
+address, so a link shows the same search, and the browser's back button
+undoes it.
+
+Durablehooks searches the newest webhooks first, and at most 2,000 of them
+at a time, so that a search never slows down receiving. Of each, it reads
+the first 256 KiB of the body, and a field only of a body no larger.
+When a search stops before the oldest webhook with fewer than a page of
+matches, the list says so, such as **Searched the newest 2,000 requests**,
+and **Search older** goes on from where it stopped. A search with no match
+in those says **No match in the newest 2,000 requests**, with **Search
+older**.
+
+The field across the top of every screen searches too: see
+[Finding a request](#finding-a-request).
+
 ### Verification
 
 A webhook whose source [verifies](/docs/verifying-signatures) is marked
@@ -76,8 +116,10 @@ by their size).
 
 The open request is part of the list's address too, so a link opens the
 list with it beside it, and the browser's back button closes it. With the
-keyboard, **J** and **K** move to the next and previous request (and the
-one beside the list with them), **Enter** opens it, and **Esc** closes it.
+keyboard, once you are in the list or the request beside it (click it, or
+**Tab** to it), **J** and **K** move to the next and previous request (and
+the one beside the list with them), **Enter** opens it, and **Esc** closes
+it. Elsewhere on the page they type as letters do.
 In a narrow window the request takes the whole width, with a close button
 at its top.
 
@@ -190,12 +232,19 @@ arrived**, **once it passed a check**, or **added by a replay** (a replay
 of the request gives it a delivery to a destination connected since). A
 webhook routed nowhere says so, with **See connections**.
 
-## Finding a request by id
+## Finding a request
 
-The field across the top of every screen, **Find a request by
-identifier**, opens a request from its id (`req_…`) or from one of its
-deliveries' ids (`dlv_…`), such as one your app logged from
-`x-durablehooks-delivery-id`.
+The field across the top of every screen, **Search requests, bodies and
+headers**, is the quickest way to a webhook. Press **⌘K** (on Windows and
+Linux, **Ctrl+K**) from anywhere to go to it.
+
+- A request's id (`req_…`), or one of its deliveries' ids (`dlv_…`), such
+  as one your app logged from `x-durablehooks-delivery-id`, opens that
+  request beside the Requests list.
+- Anything else opens **Requests** searching for it, as the list's own
+  search field does: see
+  [Searching bodies and headers](#searching-bodies-and-headers). On
+  Requests, the list's other filters stay as they are.
 
 ## The Overview
 
@@ -240,6 +289,7 @@ how many of its deliveries were delivered.
 dh requests list --deliveries failed --since 24h
 dh requests list --verification failed  # or verified, or none
 dh requests list --field data.object.amount  # up to three
+dh requests list --search 'type:invoice.paid header.x-github-event:push "card declined"'
 dh requests get req_01...
 dh activity --window 24h
 ```

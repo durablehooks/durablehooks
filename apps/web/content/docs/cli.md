@@ -111,6 +111,7 @@ dh requests list --source stripe --since 24h
 dh requests list --deliveries failed    # or pending, or none
 dh requests list --verification failed  # or verified, or none (not checked)
 dh requests list --field data.object.amount  # a field of each JSON body, up to three
+dh requests list --search 'type:invoice.paid acme'  # every term must match
 dh requests get req_01...               # its check step by step, headers and body
 dh requests deliveries req_01...        # its deliveries and their attempts
 
@@ -139,6 +140,18 @@ and `dh tail` alike. `--field` adds the value at a path
 into each JSON body to the end of its line, as `data.object.amount=1200`,
 or `data.object.amount=-` where the body has nothing there; repeat it for
 up to three.
+
+`--search` lists only the requests whose body and headers match every
+term of a search, in the same words as the dashboard's (see
+[Searching bodies and headers](/docs/inspecting#searching-bodies-and-headers)):
+`path:value` for a field of the JSON body, `header.name:value` for a
+header, and words or `"quoted text"` anywhere. Quote the whole search for
+your shell. A search it cannot read is refused before anything is asked,
+naming the term. A call searches the newest 2,000 requests at most; when
+it stops before the oldest, it ends with how many it searched and the
+`--before` that goes on from there, even when nothing matched. With
+`--json` the page is the API's, with `searched` (`rows`, and `until`,
+`null` once the oldest was reached).
 
 A list shows up to 100 with `--limit`, and the next page with `--before`
 and the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.

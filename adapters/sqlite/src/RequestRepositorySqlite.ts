@@ -14,7 +14,9 @@
  * A request's event type is a column of its own, written when it is
  * stored. The values a list's columns show (`fields`) are read from the
  * bodies where they are stored, by SQLite's JSON functions, so a page of
- * bodies of up to 5 MiB each is never brought into the object.
+ * bodies of up to 5 MiB each is never brought into the object. A search
+ * (`matching`) is read the same way: its terms are conditions on the
+ * stored body and headers, for a bounded handful of rows at a time.
  */
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
@@ -36,6 +38,14 @@ import {
   ReceivedRequestSummary,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import {
+  bodyBytes,
+  booleanOf,
+  containing,
+  numberOf,
+  type SearchTerm,
+  type SearchTerms,
+} from "@durablehooks/delivery/domain/SearchQuery";
 import {
   isHeld,
   Verification,
@@ -367,6 +377,69 @@ export const fieldsQuery = (
   `;
 };
 
+/** `LIKE`'s escape, as `SearchQuery.containing` writes a pattern. */
+const likeEscape = sql.raw(String.raw`ESCAPE '\'`);
+
+/** A body's start, as far as a search reads it, as text. */
+const searchedText = sql`CAST(substr(body, 1, ${sql.raw(String(bodyBytes))}) AS TEXT)`;
+/** A body read whole as text, for its JSON: only when it is no larger. */
+const wholeText = sql`CAST(body AS TEXT)`;
+const searchedJson = sql`body_size <= ${sql.raw(String(bodyBytes))} AND json_valid(${wholeText})`;
+
+/**
+ * What one term asks of a row (`SearchQuery.ts`). Text and a header's
+ * value are found with `LIKE`, which ignores the case of ASCII letters,
+ * the text escaped so `%` and `_` are themselves. A field is read with
+ * `->>`, which gives a string as text and a number as a number, so a
+ * value equals a string by `=`, and a number only where the field is one
+ * (`true` is read as `1`, so a boolean is asked of its type).
+ */
+const termCondition = (term: SearchTerm) => {
+  switch (term._tag) {
+    case "Text": {
+      const pattern = containing(term.text);
+      return sql`(${searchedText} LIKE ${pattern} ${likeEscape} OR EXISTS (SELECT 1 FROM json_each(requests.headers) AS h WHERE h.key LIKE ${pattern} ${likeEscape} OR h.value LIKE ${pattern} ${likeEscape}))`;
+    }
+    case "Header":
+      return sql`EXISTS (SELECT 1 FROM json_each(requests.headers) AS h WHERE lower(h.key) = ${term.name} AND h.value LIKE ${containing(term.value)} ${likeEscape})`;
+    case "Field": {
+      const path = jsonPath(term.path);
+      const number = numberOf(term.value);
+      const flag = booleanOf(term.value);
+      const equal = [
+        sql`(${wholeText} ->> ${path}) = ${term.value}`,
+        ...(number === undefined
+          ? []
+          : [
+              sql`(json_type(${wholeText}, ${path}) IN ('integer', 'real') AND (${wholeText} ->> ${path}) = ${number})`,
+            ]),
+        ...(flag === undefined
+          ? []
+          : [
+              sql`json_type(${wholeText}, ${path}) = ${sql.raw(flag ? "'true'" : "'false'")}`,
+            ]),
+      ];
+      return sql`(CASE WHEN ${searchedJson} THEN (${sql.join(equal, sql` OR `)}) ELSE 0 END)`;
+    }
+  }
+};
+
+/**
+ * The statement that says which of `ids` every term matches: exported so
+ * its plan and what it binds can be checked (`Migrations.test.ts`,
+ * `Requests.test.ts`). The identifiers go as one JSON value, as
+ * `fieldsQuery`'s do, and each row is found by its primary key; a term
+ * binds at most five values, so a search of eight binds at most 41.
+ */
+export const matchingQuery = (
+  ids: ReadonlyArray<RequestId>,
+  terms: SearchTerms,
+) => sql<{ id: string }>`
+  SELECT id FROM requests
+  WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+    AND ${sql.join(terms.map(termCondition), sql` AND `)}
+`;
+
 const FieldRow = Schema.Struct({
   id: RequestId,
   f0: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -375,7 +448,7 @@ const FieldRow = Schema.Struct({
 });
 const decodeFieldRows = Schema.decodeUnknownEffect(Schema.Array(FieldRow));
 
-const decodeHeldRows = Schema.decodeUnknownEffect(
+const decodeIdRows = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: RequestId })),
 );
 const decodeCount = Schema.decodeUnknownEffect(Schema.Int);
@@ -489,6 +562,19 @@ export const layer = Layer.effect(
       return found;
     }, failAs("RequestRepository.fields"));
 
+    const matching = Effect.fn("RequestRepository.matching")(function* (
+      ids: ReadonlyArray<RequestId>,
+      terms: SearchTerms,
+    ) {
+      if (ids.length === 0) {
+        return new Set<RequestId>();
+      }
+      const rows = yield* decodeIdRows(
+        yield* db.all(matchingQuery(ids, terms)),
+      );
+      return new Set(rows.map((row) => row.id));
+    }, failAs("RequestRepository.matching"));
+
     const findById = Effect.fn("RequestRepository.findById")(function* (
       id: RequestId,
     ) {
@@ -550,7 +636,7 @@ export const layer = Layer.effect(
       readonly before: RequestId | undefined;
       readonly source: string | undefined;
     }) {
-      const rows = yield* decodeHeldRows(yield* db.all(heldQuery(query)));
+      const rows = yield* decodeIdRows(yield* db.all(heldQuery(query)));
       return rows.map((row) => row.id);
     }, failAs("RequestRepository.held"));
 
@@ -619,6 +705,7 @@ export const layer = Layer.effect(
       add,
       list,
       fields,
+      matching,
       findById,
       findSummary,
       lastFailure,

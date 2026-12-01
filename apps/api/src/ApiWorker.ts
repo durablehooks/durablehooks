@@ -56,6 +56,7 @@ import {
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import { checkOf, checksOf } from "@durablehooks/api/CheckAgain";
 import * as RequestFields from "@durablehooks/api/RequestFields";
+import * as RequestSearch from "@durablehooks/api/RequestSearch";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
 import { receivedOf } from "@durablehooks/api/TestEvents";
 import { timelineOf } from "@durablehooks/api/Timeline";
@@ -572,16 +573,21 @@ export default ApiWorker.make(
         // types the check (`Verdicts.ts`).
         return (
           handlers
-            // The paths to read are checked after access, so a stranger
-            // learns nothing, and with a message: a Schema's refusal of
-            // the query would be an empty 400 (`RequestFields.ts`).
-            .handle("list", ({ params, query }) =>
+            // The paths to read and the search are checked after access,
+            // so a stranger learns nothing, and with a message: a Schema's
+            // refusal of the query would be an empty 400
+            // (`RequestFields.ts`, `RequestSearch.ts`).
+            .handle("list", ({ params, query: { q, ...query } }) =>
               onEnvironment(params, (object) =>
-                Effect.fromResult(RequestFields.read(query.fields)).pipe(
-                  Effect.flatMap((fields) =>
+                Effect.all([
+                  Effect.fromResult(RequestFields.read(query.fields)),
+                  Effect.fromResult(RequestSearch.read(q)),
+                ]).pipe(
+                  Effect.flatMap(([fields, search]) =>
                     object.listRequests({
                       ...query,
                       fields,
+                      search,
                       limit: query.limit ?? defaultPageSize,
                     }),
                   ),

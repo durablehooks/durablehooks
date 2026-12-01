@@ -27,6 +27,8 @@ import {
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import * as RequestId from "../domain/RequestId.ts";
+import * as SearchQuery from "../domain/SearchQuery.ts";
+import type { SearchTerms } from "../domain/SearchQuery.ts";
 import { isHeld, Verification } from "../domain/Verification.ts";
 import * as Announce from "./Announce.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
@@ -153,7 +155,12 @@ export class Requests extends Context.Service<
       EnvironmentPaused | PersistenceError
     >;
 
-    /** One page of requests, newest first. */
+    /**
+     * One page of requests, newest first. With a search, of the requests
+     * it matches, searching no more than its bounds allow in one call
+     * (`SearchQuery.ts`): the page may be short, or empty, with more to
+     * search from `next`, and says how far it searched.
+     */
     readonly list: (
       query: ListRequestsQuery,
     ) => Effect.Effect<RequestPage, PersistenceError>;
@@ -242,23 +249,22 @@ export class Requests extends Context.Service<
         });
       });
 
-      const list = Effect.fn("Requests.list")(function* (
+      /** The list's own filters, as the repository is asked them. */
+      const narrowedBy = (query: ListRequestsQuery) => ({
+        // Identifiers sort by time, so "since" is a bound on them; and
+        // on when each was received, which is what it means.
+        notBefore: query.since ? RequestId.floor(query.since) : undefined,
+        receivedSince: query.since,
+        source: query.source,
+        deliveries: query.deliveries,
+        verification: query.verification,
+      });
+
+      /** A page's rows as a list shows them: counts, and the columns asked for. */
+      const itemsOf = Effect.fnUntraced(function* (
         query: ListRequestsQuery,
+        page: ReadonlyArray<ReceivedRequestSummary>,
       ) {
-        // One more than asked for says whether another page exists, without
-        // a second query.
-        const rows = yield* repository.list({
-          limit: query.limit + 1,
-          before: query.before,
-          // Identifiers sort by time, so "since" is a bound on them; and
-          // on when each was received, which is what it means.
-          notBefore: query.since ? RequestId.floor(query.since) : undefined,
-          receivedSince: query.since,
-          source: query.source,
-          deliveries: query.deliveries,
-          verification: query.verification,
-        });
-        const page = rows.slice(0, query.limit);
         const ids = page.map((request) => request.id);
         const counts = yield* deliveryRepository.countsByRequest(ids);
         // The columns asked for, read from the bodies of this page's rows
@@ -268,7 +274,7 @@ export class Requests extends Context.Service<
           paths.length === 0 || ids.length === 0
             ? new Map<RequestId.RequestId, FieldValues>()
             : yield* repository.fields(ids, paths);
-        const items = page.map(
+        return page.map(
           (request) =>
             new RequestListItem({
               ...request,
@@ -280,6 +286,104 @@ export class Requests extends Context.Service<
                     Object.fromEntries(paths.map((path) => [path, null]))),
             }),
         );
+      });
+
+      /**
+       * A page of a search: the list's rows read newest first a chunk at a
+       * time, each chunk searched where it is stored, until a page and one
+       * more have matched, the rows run out, or the call's bounds are
+       * reached (`SearchQuery.ts`: so many rows, so many bytes of body).
+       * Every call searches one row at least, so going on from `next`
+       * always moves.
+       */
+      const search = Effect.fn("Requests.search")(function* (
+        query: ListRequestsQuery,
+        terms: SearchTerms,
+      ) {
+        const matched: Array<{
+          readonly request: ReceivedRequestSummary;
+          readonly at: number;
+        }> = [];
+        let scanned = 0;
+        let bytes = 0;
+        let before = query.before;
+        let ended = false;
+        let bounded = false;
+        while (matched.length <= query.limit && !ended && !bounded) {
+          const want = Math.min(
+            SearchQuery.chunkRows,
+            SearchQuery.scanRows - scanned,
+          );
+          const rows = yield* repository.list({
+            ...narrowedBy(query),
+            limit: want,
+            before,
+          });
+          const taken: Array<ReceivedRequestSummary> = [];
+          for (const row of rows) {
+            const cost = Math.min(row.bodySize, SearchQuery.bodyBytes);
+            if (
+              scanned + taken.length > 0 &&
+              bytes + cost > SearchQuery.scanBytes
+            ) {
+              bounded = true;
+              break;
+            }
+            bytes += cost;
+            taken.push(row);
+          }
+          ended = !bounded && rows.length < want;
+          const found = yield* repository.matching(
+            taken.map((row) => row.id),
+            terms,
+          );
+          for (const row of taken) {
+            scanned += 1;
+            if (found.has(row.id)) {
+              matched.push({ request: row, at: scanned });
+            }
+          }
+          before = taken.at(-1)?.id ?? before;
+          if (!ended && scanned >= SearchQuery.scanRows) {
+            bounded = true;
+          }
+        }
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.search.rows": scanned,
+          "durablehooks.search.bytes": bytes,
+        });
+        const page = matched.slice(0, query.limit);
+        const items = yield* itemsOf(
+          query,
+          page.map(({ request }) => request),
+        );
+        const last = page.at(-1);
+        if (matched.length > query.limit && last !== undefined) {
+          // A page and more matched: the next goes on from its last.
+          return {
+            items,
+            next: last.request.id,
+            searched: { rows: last.at, until: last.request.id },
+          };
+        }
+        const until = ended ? null : (before ?? null);
+        return { items, next: until, searched: { rows: scanned, until } };
+      });
+
+      const list = Effect.fn("Requests.list")(function* (
+        query: ListRequestsQuery,
+      ) {
+        if (query.search !== undefined) {
+          return yield* search(query, query.search);
+        }
+        // One more than asked for says whether another page exists, without
+        // a second query.
+        const rows = yield* repository.list({
+          ...narrowedBy(query),
+          limit: query.limit + 1,
+          before: query.before,
+        });
+        const items = yield* itemsOf(query, rows.slice(0, query.limit));
         const last = items.at(-1);
         return {
           items,
