@@ -124,8 +124,11 @@ Everything a person chose (an email address, a name, a slug) is escaped
 before it is put in a message (`&`, `<`, `>`), so a name cannot mention a
 channel or make a link. And Slack is told to parse nothing itself: every
 text of a block is `verbatim` (no bare address made a link, no `@here`
-made a mention), the message's `text` is sent without `link_names`, and
-no link is unfurled (`adapters/slack/src/SlackWebhooks.ts`).
+made a mention), the message's `text` (what notifications and screen
+readers read) is sent without `link_names` and with `parse: "none"`, so
+no bare address there is made a link either, and no link is unfurled
+(`adapters/slack/src/SlackWebhooks.ts`). A link the wording writes itself
+(`<url|label>`) is still one.
 
 ## Every kind
 
@@ -539,8 +542,8 @@ no query or fragment, a path segment shaped like a credential masked; a
 call's method, a queue's name, a cron expression, `alarm`, a socket's
 event), and the message (`clean`): its first line, cut to 200
 characters, styling removed, every URL reduced to its host, a query
-after a path removed, a JSON object masked whole (only a body or headers
-would be one), and masked: an API key's secret (`dh_...`), a bearer or
+after a path removed, a JSON object masked whole with the rest of its
+line (only a body or headers would be one), and masked: an API key's secret (`dh_...`), a bearer or
 basic credential, a value given to a name like `token`, `password`,
 `cookie`, `session` or `key`, a JWT, and any run of 20 or more letters and
 digits mixed that is not one of our identifiers (`env_01JDK...`). Never a
@@ -648,7 +651,10 @@ its rules `acme/src/domain/Reach.ts` and `Troubles.ts`, its words
   its budget spent) says nothing of it.
 - **Said once, in order.** What was told is kept in Acme's own ledger, in
   D1. One tick tells at a time, the one that took the ledger's lease (the
-  cron and `POST /tick` can overlap). It keeps its whole decision (the
+  cron and `POST /tick` can overlap). Every tick keeps what it heard of
+  the service first, lease or not, and the one that tells folds in every
+  tick's waiting, in order, so a tick that could not tell still counts
+  toward the three in a row. It keeps its whole decision (the
   posts, and the wrong events told and the states that go with them) in
   one row before it posts anything, then posts what is not yet posted,
   oldest first. A post Slack cannot take now waits for the next tick, and

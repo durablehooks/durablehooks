@@ -155,6 +155,23 @@ export const reach = sqliteTable("reach", {
   revision: integer("revision").notNull(),
 });
 
+/**
+ * What each tick heard of each part of the service (`domain/Reach.ts`),
+ * kept by every tick, whether or not it takes the lease to tell, until the
+ * tick holding it folds the row into `reach`. Only added to, and deleted
+ * once folded: a tick that could not tell still counts.
+ */
+export const observations = sqliteTable("observations", {
+  seq: integer("seq").primaryKey({ autoIncrement: true }),
+  /** The tick that heard it. */
+  at: integer("at").notNull(),
+  part: text("part").notNull(),
+  /** Whether a call to the part was answered below 500. */
+  up: integer("up", { mode: "boolean" }).notNull(),
+  /** The failures, briefly, when none was. */
+  detail: text("detail"),
+});
+
 /** How each scenario stands, as told (`domain/Troubles.ts`). */
 export const troubles = sqliteTable("troubles", {
   scenario: text("scenario").primaryKey(),
@@ -204,6 +221,7 @@ export const relations = defineRelations({
   arrivals,
   heartbeat,
   reach,
+  observations,
   troubles,
   leases,
   tellings,

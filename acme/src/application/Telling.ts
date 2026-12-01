@@ -9,9 +9,12 @@
  * 2. events that came out wrong with something new to say;
  * 3. scenarios that have recovered.
  *
- * One tick tells at a time: the cron and `POST /tick` can run at once, so
- * a tick first takes the ledger's lease (`Told.takeLease`), and one that
- * cannot tells nothing this time; the next tick does. The lease runs from
+ * Every tick first keeps what it heard of each part (`Told.observe`), so
+ * that it counts whether or not this tick tells. One tick tells at a time:
+ * the cron and `POST /tick` can run at once, so a tick then takes the
+ * ledger's lease (`Told.takeLease`), and one that cannot tells nothing
+ * this time; the next tick does, and folds in what this one heard. The
+ * lease runs from
  * the clock's time when it is taken, not the tick's `now` (its work may
  * have taken minutes), for `leaseSeconds`: the `tellingBound` a telling
  * may take, and a margin. A tick gives it back
@@ -24,7 +27,9 @@
  *    write that failed): each is made whole again, harmlessly.
  * 2. Decides what changed, and keeps the whole decision in one row (the
  *    posts, in order, and the changes that go with them: the wrong events
- *    told, the parts' and scenarios' states), before it changes or posts
+ *    told, the parts' and scenarios' states, and the observations folded
+ *    into the parts' states, every tick's that is waiting, in the ticks'
+ *    order, which go with it), before it changes or posts
  *    anything. Then it makes the changes. A Wrong's accounting (the events
  *    counted, the findings said) is so kept with the events it told, and
  *    a write failing after Slack took the post cannot lose it.
@@ -64,8 +69,14 @@ import { Scenarios } from "../scenarios/Scenarios.ts";
 import { Slack } from "./Slack.ts";
 import { type Changes, type Telling, Told } from "./Told.ts";
 
+/** A tick's statuses, by part, as `Heard.ts` gives them. */
+type Statuses = Readonly<Record<Reach.Part, ReadonlyArray<number | null>>>;
+
 /** The most wrong events one tick tells. */
 export const wrongPerTick = 500;
+
+/** The most observations of the service one tick folds: two a tick. */
+export const observationsPerTick = 100;
 
 /** The most posts one tick makes: they are the Worker's subrequests. */
 export const postsPerTick = 4;
@@ -111,6 +122,7 @@ const apply = Effect.fn("Telling.apply")(function* (telling: Telling) {
   for (const { part, state } of telling.changes.reach) {
     yield* told.writeReach(part, state);
   }
+  yield* told.forgetObservations(telling.changes.folded);
   for (const { scenario, state } of telling.changes.troubles) {
     yield* told.writeTrouble(scenario, state);
   }
@@ -145,28 +157,19 @@ const wrongOf = (
 };
 
 /** What changed by `now`: the posts to make and the changes with them. */
-const decide = Effect.fn("Telling.decide")(function* (
-  now: DateTime.Utc,
-  heard: Readonly<Record<Reach.Part, ReadonlyArray<number | null>>>,
-) {
+const decide = Effect.fn("Telling.decide")(function* (now: DateTime.Utc) {
   const told = yield* Told;
   const scenarios = yield* Scenarios;
 
-  // 1. The service, part by part.
+  // 1. The service, part by part, from every tick's observations waiting,
+  // this one's and those of ticks that could not tell.
   const reach = yield* told.reach;
+  const observed = yield* told.observations(observationsPerTick);
+  const folded = Reach.fold(reach, observed);
   const reachChanges: Array<Changes["reach"][number]> = [];
-  const downs: Array<Extract<Reach.ReachChange, { _tag: "Down" }>> = [];
-  const backs: Array<Extract<Reach.ReachChange, { _tag: "Back" }>> = [];
-  for (const part of Reach.parts) {
-    const state = reach.get(part) ?? Reach.reachable;
-    const step = Reach.step(part, state, Reach.observe(heard[part]), now);
-    if (!Reach.same(step.next, state)) {
-      reachChanges.push({ part, state: step.next });
-    }
-    if (step.say?._tag === "Down") {
-      downs.push(step.say);
-    } else if (step.say?._tag === "Back") {
-      backs.push(step.say);
+  for (const [part, state] of folded.next) {
+    if (!Reach.same(state, reach.get(part) ?? Reach.reachable)) {
+      reachChanges.push({ part, state });
     }
   }
 
@@ -209,12 +212,22 @@ const decide = Effect.fn("Telling.decide")(function* (
     troubleChanges.set(name, over.next);
   }
 
+  // A part's Down and Back in the order the ticks made them, those in a
+  // row of one kind said together.
   const notices: Array<Notice> = [];
-  if (downs.length > 0) {
-    notices.push({ _tag: "Down", parts: downs });
-  }
-  if (backs.length > 0) {
-    notices.push({ _tag: "Back", parts: backs });
+  for (const say of folded.says) {
+    const last = notices.at(-1);
+    if (say._tag === "Down") {
+      if (last?._tag === "Down") {
+        notices[notices.length - 1] = { ...last, parts: [...last.parts, say] };
+      } else {
+        notices.push({ _tag: "Down", parts: [say] });
+      }
+    } else if (last?._tag === "Back") {
+      notices[notices.length - 1] = { ...last, parts: [...last.parts, say] };
+    } else {
+      notices.push({ _tag: "Back", parts: [say] });
+    }
   }
   if (wrong.say !== null) {
     notices.push(wrong.say);
@@ -229,6 +242,7 @@ const decide = Effect.fn("Telling.decide")(function* (
       scenario,
       state,
     })),
+    folded: observed.map((observation) => observation.seq),
   };
   return {
     posts: notices.map((notice) => textOf(notice).text),
@@ -270,10 +284,7 @@ const post = Effect.fn("Telling.post")(function* (
 });
 
 /** The telling itself, holding the lease. Says how many posts Slack took. */
-const telling = Effect.fn("Telling.telling")(function* (
-  now: DateTime.Utc,
-  heard: Readonly<Record<Reach.Part, ReadonlyArray<number | null>>>,
-) {
+const telling = Effect.fn("Telling.telling")(function* (now: DateTime.Utc) {
   const told = yield* Told;
 
   // 1. What earlier tellings decided and did not finish changing.
@@ -288,12 +299,13 @@ const telling = Effect.fn("Telling.telling")(function* (
   // 2. What changed now, kept whole before any of it is done. If it
   // cannot be, what earlier tellings decided is still posted.
   const decided = yield* Effect.gen(function* () {
-    const { posts, changes } = yield* decide(now, heard);
+    const { posts, changes } = yield* decide(now);
     if (
       posts.length > 0 ||
       changes.told.length > 0 ||
       changes.reach.length > 0 ||
-      changes.troubles.length > 0
+      changes.troubles.length > 0 ||
+      changes.folded.length > 0
     ) {
       const kept = yield* told.record(now, posts, changes);
       yield* apply(kept);
@@ -311,15 +323,34 @@ const telling = Effect.fn("Telling.telling")(function* (
 });
 
 /**
- * Tells what changed by `now`, given what the tick heard back from the
- * service, part by part, if no other tick is telling. Says how many posts
+ * Keeps what the tick heard back from the service, part by part, and tells
+ * what changed by `now`, if no other tick is telling. Says how many posts
  * Slack took.
  */
 export const tell = Effect.fn("Telling.tell")(function* (
   now: DateTime.Utc,
-  heard: Readonly<Record<Reach.Part, ReadonlyArray<number | null>>>,
+  heard: Statuses,
 ) {
   const told = yield* Told;
+  // Kept first, whether or not this tick tells: the one that does folds
+  // it in. A part no call reached says nothing, and is not kept.
+  const observed: Array<Reach.Observed> = [];
+  for (const part of Reach.parts) {
+    const observation = Reach.observe(heard[part]);
+    if (observation._tag !== "Unknown") {
+      observed.push({ part, at: now, observation });
+    }
+  }
+  yield* told
+    .observe(observed)
+    .pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(
+          "what this tick heard of the service could not be kept",
+          error,
+        ),
+      ),
+    );
   // The lease runs from now, when it is taken: the tick's work before it
   // may have taken minutes since `now`.
   const taken = yield* DateTime.now;
@@ -329,7 +360,7 @@ export const tell = Effect.fn("Telling.tell")(function* (
     yield* Effect.logInfo("another tick is telling Slack; this one does not");
     return 0;
   }
-  const ended = yield* telling(now, heard).pipe(
+  const ended = yield* telling(now).pipe(
     Effect.result,
     Effect.timeoutOption(tellingBound),
   );

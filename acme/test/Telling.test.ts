@@ -10,7 +10,8 @@
  * for each race: ticks that overlap; a tick whose work took minutes
  * before it told; a write that fails after Slack took a post, or before
  * it; a Down Slack could not take, with a tick between, and its part back
- * before it was posted; a Down posted by a tick that could not decide
+ * before it was posted; failed ticks that overlap, one unable to take the
+ * lease, still told as a Down before the success after them; a Down posted by a tick that could not decide
  * what changed; an hour of rows piled up behind a Down; a scenario wrong
  * again the tick it would have recovered, or with a wrong event past the
  * page of them a tick reads; one no longer sent; a trouble past the
@@ -536,6 +537,49 @@ it.effect("a Back is never posted while its Down waits for Slack", () => {
   }).pipe(steadyIn(slack));
 });
 
+it.effect(
+  "a tick that cannot take the lease still counts: three failed ticks that overlap are told as a Down, before the success after them",
+  () => {
+    const slack = standIn();
+    const down = { ingest: [0], api: [] };
+    const up = { ingest: [200], api: [] };
+    return Effect.gen(function* () {
+      // Tick 1 fails.
+      expect(yield* Telling.tell(minutes(0), down)).toBe(0);
+
+      // Tick 2 fails, and holds the lease while it posts something else.
+      yield* judged(eventAt(minutes(1), 0), "wrong", "the body changed");
+      const hold = yield* holdNext(slack);
+      const second = yield* Effect.forkChild(Telling.tell(minutes(1), down));
+      yield* Deferred.await(hold.asked);
+
+      // Tick 3 fails, and cannot take the lease.
+      expect(yield* Telling.tell(minutes(2), down)).toBe(0);
+      expect(slack.state.asked).toBe(1);
+      yield* Deferred.succeed(hold.answer, undefined);
+      expect(yield* Fiber.join(second)).toBe(1);
+
+      // Tick 4 reaches the service: tick 3's failure is folded in first.
+      expect(yield* Telling.tell(minutes(3), up)).toBe(2);
+      expect(slack.posts.slice(1)).toEqual([
+        [
+          "*Acme cannot reach the service*",
+          "• ingest: every call failed, 3 ticks in a row since 2026-12-01 12:00 UTC (last: no answer ×1)",
+        ].join("\n"),
+        [
+          "*Acme reaches the service again*",
+          "• ingest: at 2026-12-01 12:03 UTC, after 3 minutes (from 2026-12-01 12:00 UTC)",
+        ].join("\n"),
+      ]);
+      expect(
+        yield* Effect.flatMap(Told, (told) => told.observations(10)),
+      ).toEqual([]);
+      expect(yield* Telling.tell(minutes(4), up)).toBe(0);
+      expect(slack.posts).toHaveLength(3);
+    }).pipe(steadyIn(slack));
+  },
+);
+
 /** A scenario in trouble that has had nothing wrong since `minutes(-70)`. */
 const quiet = (findings: ReadonlyArray<string>): Troubles.Trouble => ({
   wrong: true,
@@ -610,6 +654,7 @@ it.effect(
           told: [],
           reach: [],
           troubles: [],
+          folded: [],
         });
         yield* told.applied(row.seq);
       }
@@ -627,7 +672,9 @@ it.effect(
       // Well within the 50 queries a Worker on the free plan may make.
       expect(statements.length).toBeLessThan(20);
       expect(
-        statements.filter((statement) => /^\s*delete\b/i.test(statement)),
+        statements.filter((statement) =>
+          /^\s*delete\s+from\s+tellings\b/i.test(statement),
+        ),
       ).toHaveLength(1);
     }).pipe(
       Effect.provideService(Scenarios, [steady]),

@@ -102,7 +102,7 @@ const failed = new FetchTrace(
     {
       level: "log",
       message: [
-        `PersistenceError: could not write {"card":"4242"} for https://customer.example.com/hook?sig=${secret}`,
+        `PersistenceError: could not write for https://customer.example.com/hook?sig=${secret} with {"card":"4242"} rejected`,
       ],
     },
   ],
@@ -148,7 +148,7 @@ describe("the tail handler", () => {
             kind: "HTTP 503",
             where: "POST /in/k3v8q2p4m7x9/stripe",
             message:
-              "request not stored: PersistenceError: could not write {…} for customer.example.com",
+              "request not stored: PersistenceError: could not write for customer.example.com with {…}",
           }),
         );
         const wire = JSON.stringify(Schema.encodeSync(NoticeMessage)(notice));

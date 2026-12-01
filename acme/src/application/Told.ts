@@ -12,10 +12,13 @@
  * is changed or posted, and its changes are each made over again,
  * harmlessly, until it is marked `applied`. And one tick at a time tells:
  * the one whose write took the lease (`takeLease`), a single conditional
- * statement.
+ * statement. What a tick heard of the service is kept whether or not it
+ * takes the lease (`observe`, a row per part, only ever added), and the
+ * tick that holds it folds every row waiting into the parts' states: a
+ * tick that could not tell still counts.
  */
 import { Context, type DateTime, type Effect } from "effect";
-import type { Part, ReachState } from "../domain/Reach.ts";
+import type { Observed, Part, ReachState } from "../domain/Reach.ts";
 import type { Trouble, WrongEvent } from "../domain/Troubles.ts";
 import type { LedgerError } from "./Ledger.ts";
 
@@ -31,6 +34,13 @@ export interface Changes {
     readonly scenario: string;
     readonly state: Trouble;
   }>;
+  /** The observations folded into `reach`, forgotten with it. */
+  readonly folded: ReadonlyArray<number>;
+}
+
+/** A tick's observation of a part, as kept until it is folded. */
+export interface KeptObservation extends Observed {
+  readonly seq: number;
 }
 
 /** What a tick decided to tell, as kept until it is all done. */
@@ -100,6 +110,22 @@ export class Told extends Context.Service<
     readonly markTold: (
       ids: ReadonlyArray<string>,
       at: DateTime.Utc,
+    ) => Effect.Effect<void, LedgerError>;
+
+    /**
+     * Keeps a tick's observations of the service, a row each, whether or
+     * not the tick holds the lease.
+     */
+    readonly observe: (
+      observed: ReadonlyArray<Observed>,
+    ) => Effect.Effect<void, LedgerError>;
+    /** Up to `limit` observations not yet folded, in the ticks' order. */
+    readonly observations: (
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<KeptObservation>, LedgerError>;
+    /** Forgets these observations, folded; any already gone stay gone. */
+    readonly forgetObservations: (
+      seqs: ReadonlyArray<number>,
     ) => Effect.Effect<void, LedgerError>;
 
     readonly reach: Effect.Effect<ReadonlyMap<Part, ReachState>, LedgerError>;

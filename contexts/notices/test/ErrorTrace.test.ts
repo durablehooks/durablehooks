@@ -333,10 +333,10 @@ describe("cleaning a message", () => {
     ).toBe("internationalization-configuration failed 123456789012345678901");
   });
 
-  test("masks a JSON object whole, nested ones too, and keeps braces that are not JSON", () => {
+  test("masks a JSON object whole, nested ones too, and everything after it on its line, and keeps braces that are not JSON", () => {
     expect(
       clean('bad body {"user":{"email":"a@b.c","card":"4242"},"n":1} seen'),
-    ).toBe("bad body {…} seen");
+    ).toBe("bad body {…}");
     expect(clean("PersistenceError { operation: list }")).toBe(
       "PersistenceError { operation: list }",
     );
@@ -346,12 +346,14 @@ describe("cleaning a message", () => {
     const masked = clean(
       'payload: {"email":"ada@example.com","note":"a } and { b","card":"4242"} seen',
     );
-    expect(masked).toBe("payload: {…} seen");
+    expect(masked).toBe("payload: {…}");
     const cut = clean('payload: {"note":"x}","email":"ada@example.com');
     expect(cut).toBe("payload: {…}");
+    const cutAfterBrace = clean('payload: {"note":"}ada@example.com');
+    expect(cutAfterBrace).toBe("payload: {…}");
     const unclosed = clean('payload: {"email":"ada@example.com"');
     expect(unclosed).toBe("payload: {…}");
-    for (const text of [masked, cut, unclosed]) {
+    for (const text of [masked, cut, cutAfterBrace, unclosed]) {
       expect(text).not.toContain("ada@example.com");
       expect(text).not.toContain("4242");
     }
@@ -369,7 +371,7 @@ describe("cleaning a message", () => {
 
   test("nothing of a webhook survives, whatever a careless log put in the message", () => {
     const leaky =
-      'could not deliver {"card":"4242424242424242","email":"a@b.c"} to https://customer.example.com/hooks/abcdef?sig=0123456789abcdef0123456789abcdef with header x-signature: t=1,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd';
+      'could not deliver to https://customer.example.com/hooks/abcdef?sig=0123456789abcdef0123456789abcdef with header x-signature: t=1,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd body {"card":"4242424242424242","email":"a@b.c"} after 3 tries';
     const cleaned = clean(leaky) ?? "";
     expect(cleaned).not.toContain("4242");
     expect(cleaned).not.toContain("a@b.c");
@@ -379,6 +381,8 @@ describe("cleaning a message", () => {
       "5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd",
     );
     expect(cleaned).toContain("customer.example.com");
+    // The object goes with the rest of its line.
+    expect(cleaned).toMatch(/ body \{…\}$/);
     expect(cleaned.length).toBeLessThanOrEqual(messageLength);
   });
 });

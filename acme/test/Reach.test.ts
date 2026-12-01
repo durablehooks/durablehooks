@@ -80,3 +80,45 @@ describe("step", () => {
     expect(unknown.say).toBeNull();
   });
 });
+
+describe("fold", () => {
+  const down = { _tag: "Down", detail: "no answer ×1" } as const;
+  const up = { _tag: "Up" } as const;
+  const observed = (
+    part: Reach.Part,
+    minute: number,
+    observation: Reach.Observed["observation"],
+  ): Reach.Observed => ({ part, at: minutes(minute), observation });
+
+  test("every tick waiting counts, in order: three failures and a success are a Down, then a Back", () => {
+    const folded = Reach.fold(new Map(), [
+      observed("ingest", 0, down),
+      observed("ingest", 1, down),
+      observed("api", 1, up),
+      observed("ingest", 2, down),
+      observed("ingest", 3, up),
+    ]);
+    expect(folded.says.map((say) => [say._tag, say.part])).toEqual([
+      ["Down", "ingest"],
+      ["Back", "ingest"],
+    ]);
+    expect(folded.says[0]).toMatchObject({ since: minutes(0), ticks: 3 });
+    expect(folded.says[1]).toMatchObject({ at: minutes(3) });
+    expect(folded.next.get("ingest")).toEqual(Reach.reachable);
+    expect(folded.next.get("api")).toEqual(Reach.reachable);
+  });
+
+  test("from the states kept; a part not observed keeps its own", () => {
+    const failing: Reach.ReachState = {
+      down: false,
+      failing: 2,
+      since: noon,
+      detail: "no answer ×1",
+    };
+    const folded = Reach.fold(new Map([["api", failing]]), [
+      observed("ingest", 2, up),
+    ]);
+    expect(folded.says).toEqual([]);
+    expect(folded.next.get("api")).toEqual(failing);
+  });
+});

@@ -3,8 +3,9 @@
  * migrations: a wrong event is untold until marked, and marking it again
  * changes nothing; a state is written whole; the lease is held by one at
  * a time; a telling is kept whole until it is done, and what is all done
- * is forgotten at once; a scenario's untold wrong events are found; and
- * its right events are found from a moment on.
+ * is forgotten at once; observations are kept, read in the ticks' order
+ * and forgotten, again harmlessly; a scenario's untold wrong events are
+ * found; and its right events are found from a moment on.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -117,6 +118,7 @@ it.effect(
             },
           },
         ],
+        folded: [3, 4],
       };
       const kept = yield* told.record(noon, ["one", "two"], changes);
       expect(kept).toEqual({
@@ -133,6 +135,7 @@ it.effect(
         told: [],
         reach: [],
         troubles: [],
+        folded: [],
       });
       // Neither is all done: one has a post to make, the other its
       // changes.
@@ -165,6 +168,44 @@ it.effect(
       expect(yield* told.hasUntold("retry")).toBe(false);
       yield* told.markTold([wrong.id], minutes(1));
       expect(yield* told.hasUntold("steady")).toBe(false);
+    }).pipe(Effect.provide(Store)),
+);
+
+it.effect(
+  "observations are kept, read in the ticks' order, and forgotten, harmlessly again",
+  () =>
+    Effect.gen(function* () {
+      const told = yield* Told;
+      yield* told.observe([]);
+      yield* told.observe([
+        {
+          part: "ingest",
+          at: minutes(1),
+          observation: { _tag: "Down", detail: "no answer ×2" },
+        },
+        { part: "api", at: minutes(1), observation: { _tag: "Up" } },
+      ]);
+      // A tick that began earlier, kept later.
+      yield* told.observe([
+        { part: "ingest", at: noon, observation: { _tag: "Up" } },
+      ]);
+      const kept = yield* told.observations(10);
+      expect(
+        kept.map(({ part, at, observation }) => ({ part, at, observation })),
+      ).toEqual([
+        { part: "ingest", at: noon, observation: { _tag: "Up" } },
+        {
+          part: "ingest",
+          at: minutes(1),
+          observation: { _tag: "Down", detail: "no answer ×2" },
+        },
+        { part: "api", at: minutes(1), observation: { _tag: "Up" } },
+      ]);
+      expect(yield* told.observations(1)).toEqual(kept.slice(0, 1));
+      const seqs = kept.slice(0, 2).map((row) => row.seq);
+      yield* told.forgetObservations(seqs);
+      yield* told.forgetObservations(seqs);
+      expect(yield* told.observations(10)).toEqual(kept.slice(2));
     }).pipe(Effect.provide(Store)),
 );
 

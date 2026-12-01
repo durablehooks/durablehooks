@@ -117,7 +117,11 @@ Each is on the control plane's Canary tab.
 What has been told, and what is about to be, is kept in the ledger
 (`src/application/Told.ts`, `src/adapters/ToldD1.ts`). One tick tells at a
 time: the cron and `POST /tick` can overlap, so a tick first takes a lease
-in the ledger, and one that cannot tells nothing (the next tick does). A
+in the ledger, and one that cannot tells nothing (the next tick does).
+What a tick heard of the service is kept before that, whether or not it
+takes the lease, and the tick that tells folds in every tick's waiting, in
+the ticks' order: a tick that could not tell still counts toward the three
+in a row. A
 tick keeps what it decided to tell, whole, before it posts any of it: the
 posts in order, and the changes that go with them (the wrong events told,
 how each part of the service and each scenario now stands). Then it posts

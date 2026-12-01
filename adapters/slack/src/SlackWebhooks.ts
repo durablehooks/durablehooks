@@ -79,13 +79,17 @@ const blockJson = (block: Block) => {
 
 /**
  * A message as Slack's incoming webhooks take it. No link is unfurled
- * into a preview. The top-level `text` is parsed for mentions only when
- * a post asks with `link_names`, which this never does, so a plain
- * `@here` a person typed there is only text.
+ * into a preview. The top-level `text`, which notifications and screen
+ * readers read, is parsed for mentions only when a post asks with
+ * `link_names`, which this never does, so a plain `@here` a person typed
+ * there is only text; and `parse: "none"` stops Slack making a bare
+ * address there a link. Its `mrkdwn` is still read, so a link the wording
+ * wrote as `<url|label>` is still one.
  */
 export const payloadOf = (message: SlackMessage) => ({
   text: message.text,
   blocks: message.blocks.map(blockJson),
+  parse: "none",
   unfurl_links: false,
   unfurl_media: false,
 });

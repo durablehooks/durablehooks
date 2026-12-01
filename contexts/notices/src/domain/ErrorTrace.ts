@@ -197,20 +197,18 @@ const quotedName = /"[^"]*"\s*:/;
 /**
  * A JSON object in a text, with a quoted name in it: what a body or a
  * set of headers looks like when a careless line writes one. Masked from
- * the first brace with a quoted name after it to the last brace of the
- * line, whatever is between, so a brace inside one of its strings, or a
- * nested object, cannot end it early. If a quote follows that last brace,
- * the object may have been cut off inside a string, and the rest of the
- * line goes too. Braces with no quoted name after them are kept.
+ * the first brace with a quoted name after it to the end of the line,
+ * always: a brace inside one of its strings, a nested object, or an
+ * object cut off inside a string cannot end it early, and what follows
+ * an object on the same line is not worth the risk. Braces with no
+ * quoted name after them are kept.
  */
 const noJson = (text: string): string => {
   const start = text.indexOf("{");
   if (start === -1 || !quotedName.test(text.slice(start))) {
     return text;
   }
-  const end = text.lastIndexOf("}");
-  const rest = end > start ? text.slice(end + 1) : "";
-  return `${text.slice(0, start)}{…}${rest.includes('"') || end <= start ? "" : rest}`;
+  return `${text.slice(0, start)}{…}`;
 };
 
 /**

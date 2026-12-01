@@ -119,7 +119,8 @@ describe("SlackWebhooks", () => {
       expect(seen[0]?.headers["traceparent"]).toBeUndefined();
       expect(seen[0]?.headers["b3"]).toBeUndefined();
       // Nothing in the text is parsed into a mention or a link by Slack,
-      // nor unfurled: no `link_names`, every text object `verbatim`.
+      // nor unfurled: no `link_names`, `parse: "none"` for the top-level
+      // text, every text object `verbatim`.
       expect(seen[0]?.body).toEqual({
         text: "New sign-up: ada@example.com",
         blocks: [
@@ -142,6 +143,7 @@ describe("SlackWebhooks", () => {
             ],
           },
         ],
+        parse: "none",
         unfurl_links: false,
         unfurl_media: false,
       });

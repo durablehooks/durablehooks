@@ -9,14 +9,22 @@
  * from the one read, so making it again changes nothing: an event already
  * marked told keeps its moment, and a state is written over whatever is
  * there. Marking an event told counts no revision: no check reads it, and
- * a wrong event is never checked again.
+ * a wrong event is never checked again. A tick's observations are rows of
+ * their own, added in one statement whether or not it holds the lease, and
+ * a decision names the rows it folded, which its changes delete: deleting
+ * them again changes nothing.
  */
 import { sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { LedgerError } from "../application/Ledger.ts";
-import { type Changes, type Telling, Told } from "../application/Told.ts";
+import {
+  type Changes,
+  type KeptObservation,
+  type Telling,
+  Told,
+} from "../application/Told.ts";
 import * as EventIds from "../domain/EventIds.ts";
-import type { Part, ReachState } from "../domain/Reach.ts";
+import type { Observed, Part, ReachState } from "../domain/Reach.ts";
 import * as Schedule from "../domain/Schedule.ts";
 import type { Trouble } from "../domain/Troubles.ts";
 import { LedgerDatabase } from "./LedgerDatabase.ts";
@@ -83,6 +91,7 @@ const ChangesJson = Schema.fromJsonString(
         }),
       }),
     ),
+    folded: Schema.Array(Schema.Number),
   }),
 );
 const encodeChanges = Schema.encodeSync(ChangesJson);
@@ -100,6 +109,28 @@ const TellingRow = Schema.Struct({
   applied: Schema.Unknown,
 });
 const decodeTellings = Schema.decodeUnknownSync(Schema.Array(TellingRow));
+
+/** A raw row of `observations`. */
+const ObservationRow = Schema.Struct({
+  seq: Schema.Number,
+  at: Schema.Number,
+  part: Schema.Literals(["ingest", "api"]),
+  up: Schema.Unknown,
+  detail: Schema.NullOr(Schema.String),
+});
+const decodeObservations = Schema.decodeUnknownSync(
+  Schema.Array(ObservationRow),
+);
+
+const toObservation = (row: typeof ObservationRow.Type): KeptObservation => ({
+  seq: row.seq,
+  part: row.part,
+  at: DateTime.makeUnsafe(row.at),
+  observation:
+    row.up === 1 || row.up === true
+      ? { _tag: "Up" }
+      : { _tag: "Down", detail: row.detail ?? "" },
+});
 
 // Our own rows failing to decode is a broken invariant: a defect.
 const toTelling = (row: typeof TellingRow.Type): Telling => ({
@@ -249,6 +280,52 @@ export const layer = Layer.effect(
         .pipe(failing("Told.markTold"));
     });
 
+    const observe = Effect.fn("Told.observe")(function* (
+      observed: ReadonlyArray<Observed>,
+    ) {
+      if (observed.length === 0) {
+        return;
+      }
+      // A row per part: a handful of values, well within D1's 100.
+      const rows = observed.map(
+        ({ part, at, observation }) =>
+          sql`(${millis(at)}, ${part}, ${observation._tag === "Up" ? 1 : 0}, ${observation._tag === "Down" ? observation.detail : null})`,
+      );
+      yield* db
+        .run(
+          sql`insert into observations (at, part, up, detail)
+            values ${sql.join(rows, sql`, `)}`,
+        )
+        .pipe(failing("Told.observe"));
+    });
+
+    const observationsOf = Effect.fn("Told.observations")(function* (
+      limit: number,
+    ) {
+      const rows = yield* db
+        .all(
+          sql`select seq, at, part, up, detail from observations
+            order by at, seq limit ${limit}`,
+        )
+        .pipe(failing("Told.observations"));
+      return decodeObservations(rows).map(toObservation);
+    });
+
+    const forgetObservations = Effect.fn("Told.forgetObservations")(function* (
+      seqs: ReadonlyArray<number>,
+    ) {
+      if (seqs.length === 0) {
+        return;
+      }
+      // The list as one JSON value: D1 binds at most 100 values.
+      yield* db
+        .run(
+          sql`delete from observations
+            where seq in (select value from json_each(${JSON.stringify(seqs)}))`,
+        )
+        .pipe(failing("Told.forgetObservations"));
+    });
+
     const reachOf = db
       .select()
       .from(reach)
@@ -351,6 +428,9 @@ export const layer = Layer.effect(
       untold,
       hasUntold,
       markTold,
+      observe,
+      observations: observationsOf,
+      forgetObservations,
       reach: reachOf,
       writeReach,
       troubles: troublesOf,

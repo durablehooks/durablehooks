@@ -19,7 +19,9 @@
  * being back is never said before it). Three, at a tick a minute: one tick's calls failing is
  * often a blip (a deploy of the service rolling out, one connection lost),
  * and two in a row still can be; three minutes in which nothing answered
- * is an outage a customer would notice.
+ * is an outage a customer would notice. Ticks can overlap, so each tick's
+ * observation is kept until the tick that tells folds it in (`fold`), with
+ * every other waiting, in the ticks' order: none is lost to another.
  *
  * Only statuses are kept, never what a call's error said: an error of the
  * HTTP client names the address it called.
@@ -172,3 +174,41 @@ export const same = (a: ReachState, b: ReachState): boolean =>
   (a.since === null || b.since === null
     ? a.since === b.since
     : DateTime.toEpochMillis(a.since) === DateTime.toEpochMillis(b.since));
+
+/** One tick's observation of one part, as the ledger keeps it until folded. */
+export interface Observed {
+  readonly part: Part;
+  /** The tick that made it. */
+  readonly at: DateTime.Utc;
+  readonly observation: Exclude<Observation, { _tag: "Unknown" }>;
+}
+
+/** The parts' states after a run of observations, and what to say of it. */
+export interface Folded {
+  /** Each part's state after them; a part none observed keeps its own. */
+  readonly next: ReadonlyMap<Part, ReachState>;
+  /** What is worth saying, in the order the observations made it so. */
+  readonly says: ReadonlyArray<ReachChange>;
+}
+
+/**
+ * Steps each part through `observed`, in the order given (the ticks'
+ * order), from `states` (a part not there is `reachable`). Every tick's
+ * observation counts, however many were waiting: three failed ticks are a
+ * Down though a fourth, reachable, is folded with them, and then a Back.
+ */
+export const fold = (
+  states: ReadonlyMap<Part, ReachState>,
+  observed: ReadonlyArray<Observed>,
+): Folded => {
+  const next = new Map(states);
+  const says: Array<ReachChange> = [];
+  for (const { part, at, observation } of observed) {
+    const stepped = step(part, next.get(part) ?? reachable, observation, at);
+    next.set(part, stepped.next);
+    if (stepped.say !== null) {
+      says.push(stepped.say);
+    }
+  }
+  return { next, says };
+};
