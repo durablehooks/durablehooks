@@ -5,7 +5,11 @@
  *   never shown again, only its last four characters. Setting one where
  *   one is set replaces it, and every previous one an earlier roll kept:
  *   it is then the only one. With a time to keep the old one, it is a
- *   roll, and the old one stays accepted beside it until then.
+ *   roll, and the old one stays accepted beside it until then. A secret
+ *   set is never also kept as a previous one: set again with a keep, the
+ *   one in force is a set, not a roll, and changes nothing about what is
+ *   accepted, and one an earlier roll kept becomes current and is no
+ *   longer listed as previous.
  * - A **destination's** secret is ours: made the first time it is needed
  *   (a reveal now, a delivery handed out once deliveries are signed), and
  *   kept by the destination's name for good, so a destination taken out of
@@ -43,8 +47,9 @@ import {
   Layer,
   Option,
   Order,
+  Redacted,
 } from "effect";
-import { SecureRandom } from "effect/crypto";
+import { Mac, SecureRandom } from "effect/crypto";
 import { KeyLabel } from "../domain/KeyLabel.ts";
 import { maxInForce } from "../domain/Rolling.ts";
 import {
@@ -107,6 +112,8 @@ const newestFirst = Order.flip(
 
 /** Who made a destination's secret when no person asked for it. */
 export const madeByService = "durablehooks";
+
+const encoder = new TextEncoder();
 
 /** How often a change is read and made again before giving up. */
 const maxTries = 5;
@@ -238,6 +245,44 @@ export class Secrets extends Context.Service<
         );
 
       /**
+       * The versions among `stored` that hold `secret` itself. Each is
+       * opened here, inside the object, as a check opens them, and compared
+       * in constant time; nothing of either is kept, logged or spanned. One
+       * that cannot be opened now, because it does not decrypt or because
+       * the key version that sealed it cannot be read, cannot be told
+       * apart, so it is taken as another secret and kept as it would have
+       * been: the comparison only ever spares a duplicate, and never stops
+       * a change that would go through without it. The key it seals the
+       * new secret with is asked for apart, when it is encrypted.
+       */
+      const repeating = Effect.fnUntraced(function* (
+        environmentId: EnvironmentId,
+        stored: ReadonlyArray<StoredSecret>,
+        secret: SigningSecret.SigningSecret,
+      ) {
+        const wanted = encoder.encode(Redacted.value(secret));
+        const repeats: Array<StoredSecret> = [];
+        for (const one of stored) {
+          const same = yield* decrypt(environmentId, one).pipe(
+            Effect.map((opened) =>
+              Mac.timingSafeEqual(
+                encoder.encode(Redacted.value(opened)),
+                wanted,
+              ),
+            ),
+            Effect.catchTags({
+              SecretUnreadable: () => Effect.succeed(false),
+              SecretsKeyUnavailable: () => Effect.succeed(false),
+            }),
+          );
+          if (same) {
+            repeats.push(one);
+          }
+        }
+        return repeats;
+      });
+
+      /**
        * One attempt at making `secret` the name's current one, over what
        * `found` read at `now`: refused (`None`) when something was stored
        * under the name meanwhile. `roll` says the change is a roll, which
@@ -255,12 +300,29 @@ export class Secrets extends Context.Service<
       ) {
         const { environmentId, kind, name, setBy } = setting;
         const current = currentOf(found);
-        const previous = found.inForce.filter(
-          (stored) => stored.record.acceptedUntil !== null,
-        );
-        const keeping =
+        const keepingAny =
           current !== undefined && options.keepPreviousSeconds > 0;
-        // Keeping nothing leaves the new one alone, so it is never refused.
+        // A secret set is never also kept as a previous one: setting the
+        // one in force again with a keep would otherwise keep it as its
+        // own previous, listed twice and said to be rolled to itself, and
+        // setting one an earlier roll kept would list it twice. Keeping
+        // nothing deletes them all anyway, so only a keep compares.
+        const repeated = keepingAny
+          ? yield* repeating(environmentId, found.inForce, options.secret)
+          : [];
+        const isRepeated = (stored: StoredSecret) =>
+          repeated.some(
+            (repeat) => repeat.record.version === stored.record.version,
+          );
+        const previous = found.inForce.filter(
+          (stored) =>
+            stored.record.acceptedUntil !== null && !isRepeated(stored),
+        );
+        // The current one is kept only when it is not the new one again.
+        const keeping =
+          keepingAny && current !== undefined && !isRepeated(current);
+        // Keeping nothing leaves the new one alone, so it is never refused;
+        // what the new one repeats is not counted, as it is not kept.
         if (keeping && 1 + previous.length + 1 > maxInForce) {
           const ends = Arr.sort(
             previous.flatMap((stored) =>
@@ -282,7 +344,11 @@ export class Secrets extends Context.Service<
           { environmentId, kind, name, version },
           options.secret,
         );
-        const until = keeping
+        // With a keep, the previous ones the new one does not repeat stay as
+        // they are, even when the current one is repeated and dropped, so
+        // the change is written in the keep's mode (`currentUntil`) with the
+        // repeated ones dropped; only a current one kept has an end to say.
+        const keptUntil = keepingAny
           ? Option.some(
               DateTime.addDuration(
                 now,
@@ -290,6 +356,7 @@ export class Secrets extends Context.Service<
               ),
             )
           : Option.none<DateTime.Utc>();
+        const until = keeping ? keptUntil : Option.none<DateTime.Utc>();
         const record = new SecretRecord({
           kind,
           name,
@@ -299,8 +366,9 @@ export class Secrets extends Context.Service<
           setBy,
           acceptedUntil: null,
         });
+        // Set again, the current one is not rolled to anything: it is a set.
         const event: SecretEvent =
-          current !== undefined && options.roll
+          current !== undefined && options.roll && !isRepeated(current)
             ? new SecretRolled({
                 kind,
                 name,
@@ -321,7 +389,8 @@ export class Secrets extends Context.Service<
           at: now,
           expectedVersion: found.latestVersion,
           add: { record, sealed },
-          currentUntil: until,
+          currentUntil: keptUntil,
+          drop: repeated,
           events: [event],
         });
         return written ? Option.some(record) : Option.none<SecretRecord>();

@@ -1,23 +1,35 @@
 /**
  * An environment's secrets, run for real against SQLite in memory and the
  * real cipher: a source's set, replaced, rolled with an overlap that ends
- * exactly when it says, and removed; a destination's made once however
+ * exactly when it says, set again without being kept beside itself, and
+ * removed; a destination's made once however
  * often and however fast it is asked for, and rolled. What is listed and
  * logged never holds a secret, what is stored is not the secret, and a key
  * that cannot be read stores nothing.
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import {
+  Cipher,
+  SecretsKeyUnavailable,
+} from "@durablehooks/signatures/application/Cipher";
+import { SecretRepository } from "@durablehooks/signatures/application/SecretRepository";
 import { Secrets } from "@durablehooks/signatures/application/Secrets";
+import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { it } from "@durablehooks/testing/it";
 import { asc, eq } from "drizzle-orm";
-import { DateTime, Effect, Redacted, Ref, Schema } from "effect";
+import { DateTime, Effect, Layer, Option, Redacted, Ref, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { changeLog, secrets as secretsTable } from "../src/schema.ts";
-import { environmentId, SecretsTestLayer, TestSecretsKey } from "./support.ts";
+import {
+  cipherOn,
+  environmentId,
+  SecretsTestLayer,
+  TestSecretsKey,
+} from "./support.ts";
 
 const start = Date.UTC(2026, 10, 30, 12, 0, 0);
 const hour = 60 * 60;
@@ -241,6 +253,121 @@ describe("Secrets", () => {
   );
 
   it.effect(
+    "the secret in force set again with a keep is set, not rolled, and is not kept beside itself",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* setStripe(stripe);
+        yield* setStripe(stripeNext, 2 * hour);
+        yield* TestClock.adjust("10 minutes");
+        const again = yield* setStripe(stripeNext, 24 * hour);
+
+        // One current, and the earlier previous one with its own end.
+        expect(again.lastFour).toBe("2222");
+        expect(
+          again.previous.map((previous) => ({
+            lastFour: previous.lastFour,
+            until: DateTime.toEpochMillis(previous.acceptedUntil),
+          })),
+        ).toEqual([{ lastFour: "1111", until: start + 2 * hour * 1000 }]);
+        expect(yield* stripeInForce).toEqual([
+          [stripeNext, "current"],
+          [stripe, "previous"],
+        ]);
+        expect((yield* rowsOf("stripe")).map((row) => row.version)).toEqual([
+          1, 3,
+        ]);
+        expect((yield* logged).at(-1)).toEqual({
+          kind: "SecretSet",
+          payload: {
+            _tag: "SecretSet",
+            kind: "source",
+            name: "stripe",
+            lastFour: "2222",
+            occurredAt: new Date(start + 10 * 60 * 1000).toISOString(),
+          },
+        });
+
+        // And with nothing else kept, it is the one secret.
+        yield* setStripe(stripeThird);
+        const alone = yield* setStripe(stripeThird, 24 * hour);
+        expect(alone.previous).toEqual([]);
+        expect(yield* stripeInForce).toEqual([[stripeThird, "current"]]);
+        expect((yield* logged).at(-1)?.kind).toBe("SecretSet");
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
+  it.effect(
+    "a secret an earlier roll kept, set again, is current and not also previous, and the others are kept",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        // A, rolled to B keeping A for an hour, rolled to C keeping B for two.
+        yield* setStripe(stripe);
+        yield* setStripe(stripeNext, hour);
+        yield* setStripe(stripeThird, 2 * hour);
+
+        // B again, keeping C for a day: three in force, not four, so it is
+        // not refused; A keeps its hour.
+        const back = yield* setStripe(stripeNext, 24 * hour);
+
+        expect(back.lastFour).toBe("2222");
+        expect(
+          back.previous.map((previous) => ({
+            lastFour: previous.lastFour,
+            until: DateTime.toEpochMillis(previous.acceptedUntil),
+          })),
+        ).toEqual([
+          { lastFour: "3333", until: start + 24 * hour * 1000 },
+          { lastFour: "1111", until: start + hour * 1000 },
+        ]);
+        expect(yield* stripeInForce).toEqual([
+          [stripeNext, "current"],
+          [stripeThird, "previous"],
+          [stripe, "previous"],
+        ]);
+        expect((yield* rowsOf("stripe")).map((row) => row.version)).toEqual([
+          1, 3, 4,
+        ]);
+        expect((yield* logged).at(-1)?.payload).toMatchObject({
+          _tag: "SecretRolled",
+          lastFour: "2222",
+          previousLastFour: "3333",
+          previousUntil: new Date(start + 24 * hour * 1000).toISOString(),
+        });
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
+  it.effect(
+    "a different secret with a keep is still a roll: the one in force is kept beside it",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* setStripe(stripe);
+        yield* setStripe(stripeNext, hour);
+        const rolled = yield* setStripe(stripeThird, hour);
+
+        expect(rolled.previous.map((previous) => previous.lastFour)).toEqual([
+          "2222",
+          "1111",
+        ]);
+        expect((yield* stripeInForce).map(([text]) => text)).toEqual([
+          stripeThird,
+          stripeNext,
+          stripe,
+        ]);
+        expect((yield* logged).map((row) => row.kind)).toEqual([
+          "SecretSet",
+          "SecretRolled",
+          "SecretRolled",
+        ]);
+        // A fourth is refused as ever.
+        const refused = yield* setStripe(stripeFourth, hour).pipe(Effect.flip);
+        expect(refused._tag).toBe("TooManySecrets");
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
+  it.effect(
     "removing a source's secret removes the previous ones too, and removing nothing is refused",
     () =>
       Effect.gen(function* () {
@@ -381,6 +508,87 @@ describe("Secrets", () => {
           _tag: "SecretRolled",
           previousUntil: null,
         });
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
+  it.effect(
+    "an older key that cannot be read now does not stop a roll: what it sealed is kept, as before there was a comparison",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* setStripe(stripe);
+        // The key that sealed what is stored cannot be read, while the one
+        // the new secret is sealed with can.
+        const sealingOnly = Layer.effect(
+          Cipher,
+          Effect.map(Cipher, (cipher) =>
+            Cipher.of({
+              ...cipher,
+              decrypt: () =>
+                Effect.fail(
+                  new SecretsKeyUnavailable({
+                    message: "The key is unreadable.",
+                  }),
+                ),
+            }),
+          ),
+        ).pipe(Layer.provide(cipherOn({ versions: [1], sealing: 1 })));
+        const rolled = yield* setStripe(stripeNext, hour).pipe(
+          Effect.provide(
+            Layer.fresh(Secrets.layer).pipe(Layer.provide(sealingOnly)),
+          ),
+        );
+
+        expect(rolled.lastFour).toBe("2222");
+        expect(yield* stripeInForce).toEqual([
+          [stripeNext, "current"],
+          [stripe, "previous"],
+        ]);
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
+  it.effect(
+    "a change drops only the rows it compared: one stored again under a reused version refuses it, and nothing is written",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const repository = yield* SecretRepository;
+        yield* setStripe(stripe);
+        yield* setStripe(stripeNext, hour);
+        const at = DateTime.makeUnsafe(start);
+        const read = yield* repository.read("source", "stripe", at);
+        const [current, previous] = read.inForce;
+
+        // Meanwhile every secret of the name is removed and set again, so
+        // the versions read are used again, by rows sealed anew.
+        yield* repository.remove("source", "stripe", []);
+        yield* setStripe(stripe);
+        yield* setStripe(stripeNext, hour);
+        const before = yield* rowsOf("stripe");
+        const logBefore = (yield* logged).length;
+
+        // A change made over the first read, dropping its version 1: the
+        // newest version is 2 again, but version 1 is another row now.
+        const written = yield* repository.write({
+          kind: "source",
+          name: "stripe",
+          at,
+          expectedVersion: read.latestVersion,
+          add: {
+            record: new SecretRecord({
+              ...current!.record,
+              version: read.latestVersion + 1,
+            }),
+            sealed: current!.sealed,
+          },
+          currentUntil: Option.some(DateTime.addDuration(at, "1 hour")),
+          drop: [previous!],
+          events: [],
+        });
+
+        expect(written).toBe(false);
+        expect(yield* rowsOf("stripe")).toEqual(before);
+        expect((yield* logged).length).toBe(logBefore);
       }).pipe(Effect.provide(SecretsTestLayer)),
   );
 

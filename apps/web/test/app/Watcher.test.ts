@@ -3,8 +3,10 @@
  * the browser's WebSocket, with the test's clock: what it says when it
  * connects and drops, the reads a row and a burst lead to, where it
  * resumes, `missed`, a row sent twice, a kind it does not know, each close
- * code, the heartbeat, the five-second fallback, a hidden tab, and the
- * socket closed when the environment is no longer shown.
+ * code, the heartbeat, the five-second fallback, a hidden tab, when the
+ * screens it holds may read (the stream begun, a socket refused, or the
+ * hold over), and the socket closed when the environment is no longer
+ * shown.
  *
  * The socket is Effect's own, over the stand-in, so what is tested is the
  * code the browser runs, not a copy of it.
@@ -15,8 +17,9 @@ import { Query } from "@effect/ui";
 import { Effect, Fiber, Stream } from "effect";
 import * as Socket from "effect/socket/Socket";
 import { TestClock } from "effect/testing";
+import * as WatchRules from "../../src/app/domain/WatchRules.ts";
 import { type Signal, Watcher } from "../../src/app/services/Watcher.ts";
-import { environmentId } from "./fixtures.ts";
+import { environmentId, requestId } from "./fixtures.ts";
 import * as Frames from "./frames.ts";
 
 type Listener = (event: Socket.WebSocketEvent) => void;
@@ -181,35 +184,52 @@ const watchingFrom = (after: number, heartbeatSeconds = 3600) =>
       .receive(Frames.text(Frames.watching(after, { heartbeatSeconds })));
     yield* settle;
     watched.told();
-    // The read the first stream starts with holds the next for a second.
+    // Past the hold, so nothing it does is left to come.
     yield* pass("1 second");
     return watched;
   });
 
 const live = { _tag: "Freshness", freshness: "live" } as const;
 const polling = { _tag: "Freshness", freshness: "polling" } as const;
+const ready = { _tag: "Ready" } as const;
 const pushed = (
   deliveries: boolean,
   routing: boolean,
   presence = false,
   verification = false,
+  requests: WatchRules.Requests = [],
 ) =>
   ({
     _tag: "Pushed",
-    reads: { deliveries, routing, presence, verification },
+    reads: { deliveries, routing, presence, verification, requests },
   }) as const;
+/** The lists, and the pages of these requests. */
+const about = (...requests: ReadonlyArray<number>) =>
+  pushed(
+    true,
+    false,
+    false,
+    false,
+    requests.map((n) => requestId(n)),
+  );
 /** What a stream that starts with a gap behind it reads: everything. */
-const everything = pushed(true, true, true, true);
+const everything = { _tag: "Pushed", reads: WatchRules.everything } as const;
 /** Routing and verification are read on the same ticks of polling. */
 const polled = (deliveries: boolean, routing: boolean) =>
   ({
     _tag: "Polled",
-    reads: { deliveries, routing, presence: false, verification: routing },
+    reads: {
+      deliveries,
+      routing,
+      presence: false,
+      verification: routing,
+      requests: "all",
+    },
   }) as const;
 
 describe("Watcher", () => {
   it.effect(
-    "connects from now, on the page's origin, and is live, reading everything once, when the stream starts",
+    "connects from now, on the page's origin, and is live when the stream starts, the screens cleared to read then and nothing read twice",
     () =>
       Effect.gen(function* () {
         const { socket, told } = yield* start;
@@ -224,16 +244,60 @@ describe("Watcher", () => {
         yield* settle;
         socket(0).receive(Frames.text(Frames.watching(7)));
         yield* settle;
+        // The page held its screens for this, and reads everything as it
+        // shows them: the stream's gap asks for no read of its own.
+        expect(told()).toEqual([live, ready]);
+        yield* pass("10 seconds");
+        expect(told()).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "a socket slower than the hold: the screens may read without it, and the stream reads everything when it begins",
+    () =>
+      Effect.gen(function* () {
+        const { socket, told } = yield* start;
+        told();
+        yield* pass(`${WatchRules.holdMillis - 1} millis`);
+        expect(told()).toEqual([]);
+        yield* pass("1 millis");
+        expect(told()).toEqual([ready]);
+
+        socket(0).open();
+        yield* settle;
+        socket(0).receive(Frames.text(Frames.watching(7)));
+        yield* settle;
+        // The screens may have read before the stream: its gap is read.
         expect(told()).toEqual([live, everything]);
       }),
   );
 
-  it.effect("a row leads to one read, at once", () =>
+  it.effect(
+    "a socket refused at first clears the screens to read at once, and only once",
+    () =>
+      Effect.gen(function* () {
+        const { socket, sockets, told } = yield* start;
+        told();
+        socket(0).refuse();
+        yield* settle;
+        expect(told()).toEqual([ready]);
+
+        yield* secondsUntil(sockets, 2);
+        told();
+        socket(1).open();
+        yield* settle;
+        socket(1).receive(Frames.text(Frames.watching(7)));
+        yield* pass("1 second");
+        expect(told()).toEqual([live, everything]);
+      }),
+  );
+
+  it.effect("a row leads to one read, at once, of its request's page", () =>
     Effect.gen(function* () {
       const { socket, told } = yield* watchingFrom(7);
       socket(0).receive(Frames.text(Frames.received(8)));
       yield* settle;
-      expect(told()).toEqual([pushed(true, false)]);
+      expect(told()).toEqual([about(1)]);
       yield* pass("5 seconds");
       expect(told()).toEqual([]);
     }),
@@ -269,10 +333,12 @@ describe("Watcher", () => {
         yield* pass("500 millis");
         socket(0).receive(Frames.text(Frames.attempted(12, 2)));
         yield* settle;
-        expect(told()).toEqual([pushed(true, false)]);
+        expect(told()).toEqual([about(1)]);
 
         yield* pass("500 millis");
-        expect(told()).toEqual([pushed(true, true)]);
+        expect(told()).toEqual([
+          pushed(true, true, false, false, [requestId(1), requestId(2)]),
+        ]);
         yield* pass("5 seconds");
         expect(told()).toEqual([]);
       }),
@@ -305,7 +371,7 @@ describe("Watcher", () => {
       Effect.gen(function* () {
         const { told } = yield* start;
         yield* pass("5 seconds");
-        expect(told()).toEqual([polling, polled(true, false)]);
+        expect(told()).toEqual([polling, ready, polled(true, false)]);
         yield* pass("5 seconds");
         expect(told()).toEqual([polled(true, false)]);
         yield* pass("5 seconds");
@@ -449,7 +515,7 @@ describe("Watcher", () => {
 
       visibility.set(true);
       yield* settle;
-      expect(told()).toEqual([pushed(true, false)]);
+      expect(told()).toEqual([about(1)]);
     }),
   );
 

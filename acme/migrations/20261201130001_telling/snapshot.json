@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "8a3a568e-1d9b-4659-b8db-ec5fd4c969b9",
-  "prevIds": ["86d95aa0-feb4-4b23-a1fe-8877cdc4cc3e"],
+  "id": "86d95aa0-feb4-4b23-a1fe-8877cdc4cc3e",
+  "prevIds": ["4c035a45-3fb5-444c-b0d5-f082f532bf04"],
   "ddl": [
     {
       "name": "arrivals",
@@ -18,10 +18,6 @@
     },
     {
       "name": "leases",
-      "entityType": "tables"
-    },
-    {
-      "name": "observations",
       "entityType": "tables"
     },
     {
@@ -447,56 +443,6 @@
       "entityType": "columns"
     },
     {
-      "table": "observations",
-      "name": "seq",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": true,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "observations",
-      "name": "at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "observations",
-      "name": "part",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "observations",
-      "name": "up",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "observations",
-      "name": "detail",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
       "table": "reach",
       "name": "part",
       "type": "text",
@@ -813,13 +759,6 @@
       "entityType": "pks"
     },
     {
-      "table": "observations",
-      "name": "observations_pk",
-      "columns": ["seq"],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
       "table": "reach",
       "name": "reach_pk",
       "columns": ["part"],
@@ -839,6 +778,26 @@
       "columns": ["scenario"],
       "nameExplicit": false,
       "entityType": "pks"
+    },
+    {
+      "table": "arrivals",
+      "name": "signatures",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "heartbeat",
+      "name": "note",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
     }
   ],
   "renames": []

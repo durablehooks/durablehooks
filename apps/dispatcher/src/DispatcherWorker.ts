@@ -15,6 +15,14 @@
  * What becomes of each message is decided in
  * `Dispatch.ts`; this file joins it to the queue, the environments and the
  * sender.
+ *
+ * A destination's URL is checked again here, just before it is sent to
+ * (`DestinationAddress.refusal`): routing is checked when it is applied,
+ * but routing stored before the rule, or under another setting, can still
+ * name an address that is not public. `DURABLEHOOKS_DESTINATIONS=any`
+ * turns that off, which only a local stack may say, as its receivers are
+ * on `localhost`. The sender itself (`adapters/http`, which `dh listen`
+ * shares) knows nothing of it.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { DeliveryDispatch } from "@durablehooks/environment/DispatchQueueResource";
@@ -23,7 +31,8 @@ import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient"
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import * as HttpSender from "@durablehooks/http/HttpSender";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
-import { Effect, Stream } from "effect";
+import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
+import { Effect, Option, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Dispatch from "./Dispatch.ts";
 
@@ -32,16 +41,33 @@ const maxConcurrentSends = 6;
 
 export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker>()(
   "Dispatcher",
-  // Its traces go to the notifier, which tells of the errors in them.
-  Effect.map(ErrorTail.props, (tail) => ({ main: import.meta.url, ...tail })),
+  // Its traces go to the notifier, which tells of the errors in them. A
+  // fetch to an address on one of the account's own zones goes in through
+  // Cloudflare's front door, as anyone's would, rather than straight to the
+  // zone's origin past its security settings.
+  Effect.map(ErrorTail.props, (tail) => ({
+    main: import.meta.url,
+    compatibility: { flags: ["global_fetch_strictly_public"] },
+    ...tail,
+  })),
   Effect.gen(function* () {
     const environments = yield* Environment.from(EnvironmentHost);
     const queue = yield* DeliveryDispatch;
+    // Read here, in the outer Effect, so it is bound to the deployed Worker.
+    const reach = yield* DestinationAddress.reach;
 
     const handle = Dispatch.make({
       environment: (id) => EnvironmentClient.make(environments, id),
       send: (job) =>
         HttpSender.send(job).pipe(Effect.provide(FetchHttpClient.layer)),
+      refuse:
+        reach === "public"
+          ? (url) =>
+              Option.map(
+                DestinationAddress.refusal(url),
+                (found) => found.message,
+              )
+          : () => Option.none(),
     });
 
     yield* Cloudflare.Queues.consumeQueueMessages(

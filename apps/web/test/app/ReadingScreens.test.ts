@@ -256,6 +256,7 @@ describe("RequestPage", () => {
       now,
       ingest,
       local: false,
+      freshness: "polling",
     });
 
   it.effect(
@@ -324,6 +325,7 @@ describe("ConnectionsPage", () => {
       now,
       ingest,
       local,
+      freshness: "polling",
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() => s.loaded("sources", sources()).loaded("secrets", [])),

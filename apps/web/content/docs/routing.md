@@ -38,6 +38,35 @@ A destination is an `http` or `https` URL. It may say how long it has to
 answer, from 1 to 30 seconds; 30 if it does not say. An app slower than that
 is recorded as timed out.
 
+Webhooks are sent from the cloud, so a destination must be a public
+address on the internet. Routing is refused, and the routing in force left
+as it was, when a destination's URL is:
+
+- `localhost`, a name under `.localhost`, or a loopback address such as
+  `127.0.0.1` or `[::1]`;
+- a private, link-local or shared address (`10.0.0.0/8`, `172.16.0.0/12`,
+  `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7`,
+  `fe80::/10`), or one kept for documentation, multicast or other special
+  use, however the address is written;
+- a name with no dot, or under a top-level domain that is never public,
+  such as `.internal`, `.local`, `.lan` or `.test`;
+- written with a user name or password (`https://user:pass@...`).
+
+The refusal names the destination and says why. To deliver to an app on
+your own machine, or on your own network, mark the destination
+`via: "listen"` and run `dh listen`: your machine sends it, so it can be on
+`localhost` ([Local development](/docs/local-development)). The port is
+yours to choose, and redirects are never followed.
+
+A destination applied before this was checked is not sent to either: each
+attempt is recorded as not sent, with the reason, and retried as any
+failed attempt is. Once the URL is put right the next retry goes there; a
+delivery whose retries ran out goes there when you
+[replay it](/docs/deliveries#replay). Marking the destination
+`via: "listen"` applies only to webhooks received from then on: the ones
+already waiting are still sent by the cloud, to the destination's URL, so
+they stay refused for as long as that URL is not public.
+
 ## Setting routing
 
 Write the routing in a config file, then apply it to the environment:

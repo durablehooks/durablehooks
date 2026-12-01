@@ -2,7 +2,7 @@
   "version": "7",
   "dialect": "sqlite",
   "id": "4c035a45-3fb5-444c-b0d5-f082f532bf04",
-  "prevIds": ["e605e241-8211-4166-8180-0d66e730e6de"],
+  "prevIds": ["a1792b12-56b9-4c6b-a2cb-7709eebbfd2f"],
   "ddl": [
     {
       "name": "arrivals",
@@ -666,6 +666,26 @@
       "columns": ["scenario"],
       "nameExplicit": false,
       "entityType": "pks"
+    },
+    {
+      "table": "arrivals",
+      "name": "signatures",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "heartbeat",
+      "name": "note",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
     }
   ],
   "renames": []

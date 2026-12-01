@@ -34,7 +34,10 @@ are quicker still.
   `apps/notifier`, `apps/api`, `apps/admin`, `packages/api`,
   `alchemy.run.ts`: the integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
-  is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
+  is routing, the queue, the dispatcher and attempts;
+  `destinations.test.ts` is where the cloud may send (a destination that is
+  not a public address refused at apply, and again at send, on a stack
+  deployed again with `DURABLEHOOKS_DESTINATIONS=public`); `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments and `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
   that confirm an address, resets, one code a minute) and the limits on
@@ -186,7 +189,10 @@ apps/          thin deployables: wiring only, no business rules
                  the secrets keys; the object re-encrypts its secrets
                  (`resealSecrets`) and says, by fingerprint, which keys it
                  read (`secretsKeys`), neither on the public API
-  dispatcher/    Worker: takes deliveries off the queue and sends them
+  dispatcher/    Worker: takes deliveries off the queue and sends them,
+                 never to a URL that is not a public address (`refuse` in
+                 `Dispatch.ts`, recorded as an `Unreachable` attempt that
+                 says why)
   meter/         Worker: takes usage reports off their queue and its dead
                  letters, writes them to the ledger and settles each
                  environment (`Batches.ts` decides, `MeterWorker.ts`
@@ -257,7 +263,11 @@ contexts/      bounded contexts: pure domain and use cases
                  headers
   routing/       which destinations a source's webhooks go to, and what is
                  said of a source (`sources.<name>.verify`), kept as
-                 written and never read
+                 written and never read; which destination URLs the cloud
+                 may send to (`DestinationAddress.ts`: public addresses
+                 only, read as `fetch` reads a URL, and the
+                 `DURABLEHOOKS_DESTINATIONS` setting), refused as
+                 `InvalidDestination`
   signatures/    proving who sent a webhook, and proving it was us
                  (docs/signatures.md). Its domain is three layers: patterns,
                  code and few (`domain/patterns/`: `Hmac`, `Token`,
@@ -741,7 +751,11 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    webhook a check again releases is taken then, and may be the first.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
-   (`recordAttempt`). The job goes where the delivery's destination points
+   (`recordAttempt`). A job whose URL is not a public address
+   (`DestinationAddress.refusal`, on any deployed stage) is not sent: its
+   attempt is recorded `Unreachable` with the reason (`Delivery.notSent`,
+   which the meters count as no attempt, `sentNothing`), and retried on
+   its schedule like any other. The job goes where the delivery's destination points
    in routing at that moment (the `Destinations` port, which
    `EnvironmentLive.ts` fills from routing), and the attempt records the
    URL. The object settles the delivery if the attempt succeeded. A
@@ -1779,6 +1793,15 @@ folder in `adapters/d1`: the control database from `src/schema.ts` with
 `src/usageSchema.ts` with `bun run generate:usage` (into
 `usage-migrations/`). The same rule holds for both.
 
+A migration's folder must sort after every migration a database may
+already have applied: Alchemy refuses one that sorts before
+(`NonLinearMigrationHistoryError`), and stops the deploy. Two branches
+that each add one can merge out of order, so after merging, rename the
+branch's own folders (never one already deployed) to sort after main's,
+and point the first one's snapshot at main's last. Each package's
+`MigrationOrder.test.ts` fails when the names stop following the
+snapshots' chain; Acme's ledger (`acme/migrations`) is held to it too.
+
 ### Add something to the config file
 
 The config file is deliberately small. Add to it only what a milestone
@@ -1942,6 +1965,18 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   again could help (`apps/api/src/Unavailable.ts`): an object it could not
   reach, or a `PersistenceError` that `TransientFailure.isUnavailable`
   finds the control database behind. Any other store failure is a 500.
+- **The cloud sends only to public addresses, except on a local stack.**
+  `DURABLEHOOKS_DESTINATIONS` is `public` unless it says `any`, read in the
+  outer Effect of the API Worker (which refuses such routing at apply,
+  `InvalidDestination`) and the dispatcher (which refuses it again at
+  send, for routing stored before). `bun run dev`, `test/integration/Stack.ts`
+  and `e2e/support/LocalStack.ts` set `any`, since their receivers are on
+  `localhost`, and `alchemy.run.ts` refuses `any` on a deployed stage. A
+  new way to start a local stack must set it too, or its deliveries to
+  `localhost` are refused. A destination `via: "listen"` is never checked
+  by the cloud: `dh listen` decides for itself (`SendTo.ts`), and
+  `adapters/http`, which it shares, knows nothing of the rule. Never
+  follow a redirect in the sender: its target is not checked.
 - **A custom domain needs its zone in the account being deployed to.**
   `DURABLEHOOKS_DOMAIN` gives each Worker its hostname (the site at the
   domain, `api.`, `in.`). Leave it unset for local work and tests, and for
@@ -2207,12 +2242,25 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   reader hears "Failed40". Give the space as a child, not as CSS.
 - **A dashboard query does not poll on its own.** What happens in an
   environment is pushed (`services/Watcher.ts`): `EnvironmentPage` turns
-  it into `ReadAgain`, which invalidates `DeliveriesTag` or `RoutingTag`,
-  and while the socket is down the watcher asks every five seconds the
-  same way. A query of an environment's data carries the tag of what it
-  reads and `refetchInterval: WatchRules.safetyRead`, a minute, as a
-  safety net. Give it a five-second interval and it polls even while the
-  page says **Live**; give it no tag and nothing pushed ever reaches it.
+  it into `ReadAgain`, which invalidates `DeliveriesTag`, `RoutingTag` or
+  `VerificationTag`, and while the socket is down the watcher asks every
+  five seconds the same way. A query of an environment's data carries the
+  tag of what it reads and `refetchInterval: WatchRules.safetyRead`, a
+  minute, as a safety net. Give it a five-second interval and it polls
+  even while the page says **Live**; give it no tag and nothing pushed
+  ever reaches it. A request's own deliveries (`GetRequestDeliveries`)
+  are not under `DeliveriesTag`: a change names the request it is about,
+  and only that request's entry is read again (`requestOwn`, and
+  `RequestTag` for a change that cannot say whose, or a read about more
+  than `WatchRules.requestsNamedAtMost`). Nothing of an environment is read
+  before its watcher's stream has begun: `EnvironmentPage` holds its
+  screens, its count and the bar's presence until the watcher says
+  `Ready` (at most `WatchRules.holdMillis`), marks everything stale while
+  nothing shows it (`OpenScreens`), and then shows them, so each query is
+  read once and no row written in between is missed. Their first reads
+  count as a read under way for up to a second (`AwaitFirstReads`), so a
+  change pushed meanwhile waits rather than restarting them. A new query a
+  screen reads before that would need the first stream's gap read again.
   Only presence (`GetPresence`) polls, because it is not in the change log:
   `ListenerChanged` reads the shown environment's at once (`ReadAgain`
   with `presence`, which also reads the list of environments, where the
@@ -2241,7 +2289,13 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `Command.afterRefetch`, and what is asked for meanwhile waits for
   `FinishedReading` (`WatchRules.ask`, `landed`). Do not run `ReadAgain`
   past that, and in a story end its wait with `loaded` on a query of the
-  page's own that it invalidated.
+  page's own that it invalidated. A command on a screen of an environment
+  goes round it the other way, by invalidating what it changed after the
+  watcher's read of the same change began: so such a command takes
+  `pushed` (`WatchRules.pushes` of the page's `freshness`) and
+  invalidates nothing while it is true (`unlessPushed` in
+  `queries/tags.ts`), since the change is pushed and read in turn. Give
+  a new one the same.
 - **"Live" is said only while the socket is up.** Screens draw it with
   `Freshness` (`components/Parts.ts`) from the `freshness` prop
   `EnvironmentPage` passes them, never with `Live` from `#ui/status`

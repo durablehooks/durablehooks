@@ -12,10 +12,12 @@
  * - The first connection asks for rows from now, each later one for the
  *   rows after the last it was told, and a row already seen is skipped.
  * - A row is not shown, it is a reason to read: a delivery's event makes
- *   everything under `DeliveriesTag` read again, routing's makes routing
- *   read again, a secret's or a check's makes what is under
- *   `VerificationTag` read again, and a kind this build does not know
- *   makes nothing read.
+ *   the lists and counts under `DeliveriesTag` read again, and the page of
+ *   the one request it is about (`requests`); routing's makes routing read
+ *   again, a secret's or a check's makes what is under `VerificationTag`
+ *   read again, and a kind this build does not know makes nothing read.
+ *   A delivery's row written before it named its request reads every
+ *   request's page, as a burst about more than `requestsNamedAtMost` does.
  * - `ListenerChanged` (a machine connected, was replaced, or left) makes
  *   the environment's presence read again, at once, so "connected" is
  *   shown as it happens rather than at presence's next half-minute read.
@@ -25,7 +27,11 @@
  * - It reads everything once when it starts to watch with a gap behind it:
  *   the first connection (rows from before it were not sent), one after
  *   `missed`, and one after a drop. Only a resume after 4003, the socket's
- *   hour, has none.
+ *   hour, has none. The first connection's is not a second read: the page
+ *   holds its screens until the stream has begun, for at most
+ *   `holdMillis`, and reads everything as it shows them
+ *   (`EnvironmentPage`'s `OpenScreens`). Only a socket slower than that,
+ *   or one that failed, leaves the gap to be read when it does begin.
  * - 4003 connects again at once; 4002, 1007 and 1008 stop it, since the
  *   page and the relay disagree about the protocol and a reload is the
  *   cure; 4005 (the environment has all the watchers it allows) and a
@@ -41,6 +47,7 @@ import {
   protocolVersion,
   type WatchDown,
 } from "@durablehooks/api/Relay";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Option, Schema } from "effect";
 
 // The timings.
@@ -71,6 +78,27 @@ export const routingEveryPolls = 3;
  */
 export const safetyRead = "1 minute";
 
+/**
+ * The longest the page holds its screens for the socket when it first
+ * shows an environment. What a screen reads before the stream begins may
+ * miss a row written meanwhile, so it would have to be read again once
+ * the stream begins; held until then, it is read once. The socket is
+ * usually up within a tenth of a second; one slower than this, or one
+ * that failed, is not waited for, and the screens read twice.
+ */
+export const holdMillis = 1_000;
+
+/**
+ * How long the screens' first reads, once shown, count as a read under
+ * way. A change pushed while they are in flight would restart them, as
+ * any invalidation restarts a read in flight, so it waits in `owed` and is
+ * read when they are taken to have landed. Effect UI tells the page
+ * nothing of a child screen's reads, so they are taken to have landed
+ * after this long: the second the page already promises to keep up
+ * within. A first read slower than this can still be restarted, once.
+ */
+export const firstReadsMillis = readEveryMillis;
+
 /** The waits after a drop: 1 second, doubling to 30. */
 export const quickBaseMillis = 1_000;
 export const quickMaxMillis = 30_000;
@@ -99,28 +127,60 @@ export type Freshness = typeof Freshness.Type;
 // What to read again.
 
 /**
- * What the screens must read again: their deliveries, their routing, who
- * is listening to the environment, and what verification says (a
- * request's verdict, the sources' secrets and state).
+ * The most requests one read names. A request's own page is read again
+ * only for a change about that request, so a read names the requests its
+ * changes were about; a burst about more than this reads every request's
+ * page (`all`) instead, so a read never carries a list that grows with
+ * the burst. Only a page shown reads anything: the others are only marked
+ * stale.
  */
-export interface Reads {
-  readonly deliveries: boolean;
-  readonly routing: boolean;
-  readonly presence: boolean;
-  readonly verification: boolean;
-}
+export const requestsNamedAtMost = 10;
+
+/**
+ * Whose own page to read again: these requests' (none, when empty), or
+ * every one's.
+ */
+export const Requests = Schema.Union([
+  Schema.Literal("all"),
+  Schema.Array(RequestId),
+]);
+export type Requests = typeof Requests.Type;
+
+/**
+ * What the screens must read again: the deliveries' lists and counts,
+ * their routing, who is listening to the environment, what verification
+ * says (a request's verdict, the sources' secrets and state), and the
+ * pages of the requests the changes were about.
+ */
+export const Reads = Schema.Struct({
+  deliveries: Schema.Boolean,
+  routing: Schema.Boolean,
+  presence: Schema.Boolean,
+  verification: Schema.Boolean,
+  requests: Requests,
+});
+export type Reads = typeof Reads.Type;
 
 export const nothing: Reads = {
   deliveries: false,
   routing: false,
   presence: false,
   verification: false,
+  requests: [],
 };
 export const everything: Reads = {
   deliveries: true,
   routing: true,
   presence: true,
   verification: true,
+  requests: "all",
+};
+
+/** Both lists of requests, or every request once they name too many. */
+const mergeRequests = (one: Requests, other: Requests): Requests => {
+  if (one === "all" || other === "all") return "all";
+  const both = [...new Set([...one, ...other])];
+  return both.length > requestsNamedAtMost ? "all" : both;
 };
 
 export const merge = (one: Reads, other: Reads): Reads => ({
@@ -128,16 +188,30 @@ export const merge = (one: Reads, other: Reads): Reads => ({
   routing: one.routing || other.routing,
   presence: one.presence || other.presence,
   verification: one.verification || other.verification,
+  requests: mergeRequests(one.requests, other.requests),
 });
 
 export const isNothing = (reads: Reads): boolean =>
-  !reads.deliveries && !reads.routing && !reads.presence && !reads.verification;
+  !reads.deliveries &&
+  !reads.routing &&
+  !reads.presence &&
+  !reads.verification &&
+  reads.requests !== "all" &&
+  reads.requests.length === 0;
+
+/** The request a row is about, or every one when it does not say. */
+const about = (requestId: RequestId | undefined): Requests =>
+  requestId === undefined ? "all" : [requestId];
 
 /**
  * What a row makes the screens read again. A secret set, rolled or
  * removed changes a source's state and its secret's: verification. A held
  * request checked again changes its verdict and may give it deliveries:
- * verification, and the requests and deliveries both.
+ * verification, and the requests and deliveries both. Every delivery's
+ * row changes the lists and counts, and the page of the request it is
+ * about. A row written before a delivery's rows named their request (it
+ * is optional on them, for the rows already in the log) cannot say which
+ * page it touched, so it reads every request's.
  */
 export const readsOf = (change: Change): Reads =>
   Option.match(eventOf(change), {
@@ -152,9 +226,18 @@ export const readsOf = (change: Change): Reads =>
         case "SecretRemoved":
           return { ...nothing, verification: true };
         case "RequestCheckedAgain":
-          return { ...nothing, deliveries: true, verification: true };
+          return {
+            ...nothing,
+            deliveries: true,
+            verification: true,
+            requests: about(event.requestId),
+          };
         default:
-          return { ...nothing, deliveries: true };
+          return {
+            ...nothing,
+            deliveries: true,
+            requests: about(event.requestId),
+          };
       }
     },
   });
@@ -205,14 +288,25 @@ export const landed = (state: Reading): Turn =>
 /**
  * What tick `n` (from 1) of polling reads. Never presence: its query reads
  * itself every half minute, pushed or not. Verification changes as rarely
- * as routing, and is read as often.
+ * as routing, and is read as often. Nothing says which request changed,
+ * so a request's own page is read on every tick, as the lists are.
  */
 export const pollReads = (tick: number): Reads => ({
   deliveries: true,
   routing: tick % routingEveryPolls === 0,
   presence: false,
   verification: tick % routingEveryPolls === 0,
+  requests: "all",
 });
+
+/**
+ * Whether what a command changes is pushed to the page that ran it, to be
+ * read there, one read at a time (`ask`): only while the socket is up. A
+ * command that also invalidated it would restart that read in flight; one
+ * run while the page polls invalidates it, so the person sees their own
+ * change at once.
+ */
+export const pushes = (freshness: Freshness): boolean => freshness === "live";
 
 // Where it is.
 

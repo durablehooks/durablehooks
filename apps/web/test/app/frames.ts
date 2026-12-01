@@ -149,8 +149,16 @@ export const secretChanged = (sequence: number, rolled = false) =>
     ),
   );
 
-/** Row `sequence`: delivery `n` delivered at its first attempt. */
-export const attempted = (sequence: number, n = 1) =>
+/**
+ * Row `sequence`: delivery `n`, of request `n`, delivered at its first
+ * attempt. `request: null` makes a row written before a delivery's rows
+ * named their request.
+ */
+export const attempted = (
+  sequence: number,
+  n = 1,
+  request: number | null = n,
+) =>
   change(
     sequence,
     "AttemptRecorded",
@@ -158,6 +166,7 @@ export const attempted = (sequence: number, n = 1) =>
       new AttemptRecorded({
         attemptId: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R101"),
         deliveryId: deliveryId(n),
+        ...(request === null ? {} : { requestId: requestId(request) }),
         environmentId,
         occurredAt: at,
         number: 1,
