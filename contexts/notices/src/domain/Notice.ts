@@ -25,6 +25,7 @@
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Schema } from "effect";
 import type { Channel } from "./Channel.ts";
+import { ErrorGroup } from "./ErrorGroups.ts";
 import { Check, Found } from "./Found.ts";
 
 /** A person's account, by the sign-in system's identifier. */
@@ -268,6 +269,44 @@ export class Digest extends Schema.TaggedClass<Digest>()("Digest", {
   at: Schema.DateTimeUtc,
 }) {}
 
+/**
+ * Errors another Worker had in one invocation, or a few, grouped by
+ * signature (`ErrorGroups.ts`), each with how many times and one of them,
+ * cleaned (`ErrorTrace.ts`). Sent by the notifier's tail handler to the
+ * notices queue, and never posted as it is: the notifier's consumer counts
+ * each against its cool-down, and says only what is new (`NewErrors`).
+ */
+export class ErrorsSeen extends Schema.TaggedClass<ErrorsSeen>()("ErrorsSeen", {
+  groups: Schema.Array(ErrorGroup),
+  at: Schema.DateTimeUtc,
+}) {}
+
+/**
+ * Errors not seen before, or not for their cool-down: one, or in a flood
+ * the most frequent of many, with how many more there were. Made by the
+ * notifier itself.
+ */
+export class NewErrors extends Schema.TaggedClass<NewErrors>()("NewErrors", {
+  groups: Schema.Array(ErrorGroup),
+  /** How many more new ones there were than are listed. */
+  more: Count,
+  at: Schema.DateTimeUtc,
+}) {}
+
+/**
+ * Errors that kept happening after they were said: each with how many
+ * times since it was last said, most first, and how many more there were
+ * than are listed. Made by the notifier's hourly job.
+ */
+export class ErrorsRolledUp extends Schema.TaggedClass<ErrorsRolledUp>()(
+  "ErrorsRolledUp",
+  {
+    groups: Schema.Array(ErrorGroup),
+    more: Count,
+    at: Schema.DateTimeUtc,
+  },
+) {}
+
 export const Notice = Schema.Union([
   SignedUp,
   WorkspaceCreated,
@@ -279,6 +318,9 @@ export const Notice = Schema.Union([
   Finding,
   Recovered,
   Digest,
+  ErrorsSeen,
+  NewErrors,
+  ErrorsRolledUp,
 ]);
 export type Notice = typeof Notice.Type;
 
@@ -296,6 +338,9 @@ export const channelOf = (notice: Notice): Channel => {
       return "growth";
     case "Finding":
     case "Recovered":
+    case "ErrorsSeen":
+    case "NewErrors":
+    case "ErrorsRolledUp":
       return "alerts";
   }
 };

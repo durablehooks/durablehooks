@@ -55,6 +55,7 @@ import {
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import { RuntimeContext, Stage } from "alchemy";
 import { Config, Effect, Layer, Option, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -129,8 +130,10 @@ export class ApiWorker extends Cloudflare.Worker<
 >()("Api") {}
 
 export default ApiWorker.make(
-  Effect.map(named, (named) => ({
+  Effect.map(Effect.all([named, ErrorTail.props]), ([named, tail]) => ({
     main: import.meta.url,
+    // Its traces go to the notifier, which tells of the errors in them.
+    ...tail,
     dev: { port: devPort },
     ...named,
     domain,

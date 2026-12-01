@@ -27,6 +27,7 @@
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/docs-kit": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/notices-queue": "workspace:*",
     "@durablehooks/routing": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "@durablehooks/usage": "workspace:*",

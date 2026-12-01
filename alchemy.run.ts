@@ -37,6 +37,13 @@
  * outputs only because, under `alchemy dev` and the tests, the local
  * runtime runs a cron trigger by hand there.
  *
+ * The notifier is also the Tail Worker of every other Worker: Cloudflare
+ * hands it each of their invocations' traces, and it tells of the errors
+ * in them. It is made first, and given to the others through `ErrorTail`
+ * (`adapters/notices-queue`), which each Worker's props read; it is never
+ * its own. It is given each Worker's script name, by what that Worker is
+ * (`apps/notifier/src/WorkerNames.ts`), so an alert names the Worker.
+ *
  * The admin Worker is the control plane, for whoever runs the hosted
  * service, on an origin of its own. It binds the API Worker for sign-in,
  * the control database for its log and its use cases, the ledger for what
@@ -74,8 +81,10 @@ import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
+import { ErrorTail } from "@durablehooks/notices-queue/ErrorTail";
 import * as NotifierControlPlane from "@durablehooks/notifier/ControlPlane";
 import NotifierWorker from "@durablehooks/notifier/NotifierWorker";
+import * as NotifierWorkerNames from "@durablehooks/notifier/WorkerNames";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
@@ -110,12 +119,13 @@ export default Alchemy.Stack(
         "DURABLEHOOKS_DEVTOOLS is for `alchemy dev` only. Unset it to deploy.",
       );
     }
-    yield* EnvironmentHost;
+    // Made before every other Worker, which names it as its Tail Worker.
+    const { consumer: notifier } = yield* ErrorTail;
+    const environmentHost = yield* EnvironmentHost;
     const ingest = yield* IngestWorker;
     const api = yield* ApiWorker;
-    yield* DispatcherWorker;
-    yield* MeterWorker;
-    const notifier = yield* NotifierWorker;
+    const dispatcher = yield* DispatcherWorker;
+    const meter = yield* MeterWorker;
     // A web module that does not build stops the stack from starting.
     yield* Effect.promise(() => Web.build({ devtools }));
     const web = yield* WebWorker;
@@ -129,6 +139,15 @@ export default Alchemy.Stack(
     yield* AdminOrigin.bind(api, admin.url.as<string>());
     yield* IngestOrigin.bind(api, ingest.url.as<string>());
     yield* NotifierControlPlane.bind(notifier, admin.url.as<string>());
+    yield* NotifierWorkerNames.bind(notifier, {
+      ingest: ingest.workerName,
+      api: api.workerName,
+      web: web.workerName,
+      admin: admin.workerName,
+      dispatcher: dispatcher.workerName,
+      meter: meter.workerName,
+      environment: environmentHost.workerName,
+    });
 
     return {
       ingestUrl: ingest.url.as<string>(),
@@ -137,5 +156,10 @@ export default Alchemy.Stack(
       adminUrl: admin.url.as<string>(),
       notifierUrl: notifier.url.as<string>(),
     };
-  }).pipe(Effect.provide(ApiWorkerLive), Effect.provide(EnvironmentHostLive)),
+  }).pipe(
+    Effect.provide(ApiWorkerLive),
+    Effect.provide(EnvironmentHostLive),
+    // Outermost, so the Workers above are given it as they are made.
+    Effect.provide(ErrorTail.layer(NotifierWorker)),
+  ),
 );

@@ -242,6 +242,9 @@ export const layer = (controlPlane: Option.Option<string>) =>
           case "SignedUp":
           case "Recovered":
           case "Digest":
+          case "ErrorsSeen":
+          case "NewErrors":
+          case "ErrorsRolledUp":
             return Facts.none;
         }
       });

@@ -4,6 +4,9 @@
  * statement, since D1 holds no transaction, and each is harmless to run
  * again.
  *
+ * The errors' rows of the same table are not a check's, and are left to
+ * `ErrorCooldownsD1`: `list` reads past them.
+ *
  * Saying a finding is an upsert that keeps when it was first said. A list
  * of keys to forget is sent as one JSON value, read with `json_each`, as
  * the directory's reads by a list are: D1 binds at most 100 values to a
@@ -13,9 +16,10 @@ import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { CooldownRepository } from "@durablehooks/notices/application/CooldownRepository";
 import { CooldownEntry } from "@durablehooks/notices/domain/Cooldown";
 import { Check } from "@durablehooks/notices/domain/Found";
-import { asc, sql } from "drizzle-orm";
+import { asc, ne, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
+import { errorsCheck } from "./ErrorCooldownsD1.ts";
 import { noticeCooldowns } from "./schema.ts";
 
 const Row = Schema.Struct({
@@ -33,9 +37,16 @@ export const layer = Layer.effect(
     const db = yield* ControlDatabase;
 
     const list = Effect.gen(function* () {
+      // The errors' rows are `ErrorCooldownsD1`'s, and no check's.
       const rows = yield* db
-        .select()
+        .select({
+          key: noticeCooldowns.key,
+          checkName: noticeCooldowns.checkName,
+          firstAt: noticeCooldowns.firstAt,
+          lastAt: noticeCooldowns.lastAt,
+        })
         .from(noticeCooldowns)
+        .where(ne(noticeCooldowns.checkName, errorsCheck))
         .orderBy(asc(noticeCooldowns.key));
       return (yield* decodeRows(rows)).map(
         ({ checkName, ...row }) =>

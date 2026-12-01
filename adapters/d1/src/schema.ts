@@ -159,16 +159,28 @@ export const disabledAccounts = sqliteTable("disabled_accounts", {
  * row per finding's key (`storage:<environmentId>`, `canary`), written only
  * by the notifier. A row goes when its finding is over or forgotten, so
  * the table stays small.
+ *
+ * The errors the notifier hears from the other Workers are kept here too,
+ * one row per signature (`error:<signature>`, check `errors`), with the
+ * three columns the checks' rows leave empty: how many times it happened
+ * since it was last said, when it last happened, and the error itself
+ * (docs/notices.md, "Errors").
  */
 export const noticeCooldowns = sqliteTable("notice_cooldowns", {
   /** The finding's key: what it is about. */
   key: text("key").primaryKey(),
-  /** The check that found it, such as `storage`. */
+  /** The check that found it, such as `storage`, or `errors`. */
   checkName: text("check_name").notNull(),
   /** When it was first said, in milliseconds since the Unix epoch. */
   firstAt: integer("first_at").notNull(),
   /** When it was last said. */
   lastAt: integer("last_at").notNull(),
+  /** An error's: how many times it happened since it was last said. */
+  pending: integer("pending").notNull().default(0),
+  /** An error's: when it last happened. Null on a check's row. */
+  seenAt: integer("seen_at"),
+  /** An error's: the error first said, as JSON. Null on a check's row. */
+  detail: text("detail"),
 });
 
 export const relations = defineRelations({

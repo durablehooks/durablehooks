@@ -32,6 +32,15 @@
  * hours of usage to find anything, so here they are only seen to run,
  * every one of them, against the stack's own databases; what they find is
  * tested on its own (`apps/notifier/test/Jobs.test.ts`).
+ *
+ * And the errors the other Workers have, which the notifier hears as
+ * their Tail Worker: here the admin Worker answering 502 because the
+ * stand-in canary refuses its token, a genuine failure of the control
+ * plane's canary screen. The first is posted to the alerts channel as new,
+ * the ones after it only counted, and the hourly job's roll-up says how
+ * many there were; none of it carries the canary's token, its address or
+ * the operator's cookie. A destination answering 503 before it is not an
+ * error of ours, and is posted as nothing.
  */
 import { afterAll, expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
@@ -67,6 +76,14 @@ const slack = Bun.serve({
 });
 afterAll(() => slack.stop(true));
 
+/** A destination that refuses every webhook, as a broken one does. */
+const failing = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: () => new Response("down for maintenance", { status: 503 }),
+});
+afterAll(() => failing.stop(true));
+
 /** A destination that takes every webhook. */
 const destination = Bun.serve({
   hostname: "127.0.0.1",
@@ -85,13 +102,19 @@ const canaryToken = "canary-token-for-the-notices-tests";
  * test says otherwise, so the five-minute job, which the local runtime
  * also runs on its own, finds nothing until a test wants it to.
  */
-const canaryHeard: { quietSince: Date | null } = { quietSince: null };
+const canaryHeard: { quietSince: Date | null; refuses: boolean } = {
+  quietSince: null,
+  refuses: false,
+};
 
 const canary = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: (request) => {
-    if (request.headers.get("authorization") !== `Bearer ${canaryToken}`) {
+    if (
+      canaryHeard.refuses ||
+      request.headers.get("authorization") !== `Bearer ${canaryToken}`
+    ) {
       return Response.json(
         { _tag: "CanaryUnauthorized", message: "Who are you?" },
         { status: 401 },
@@ -608,4 +631,129 @@ test(
     expect(ran).not.toContain("could not run");
   }),
   timeout,
+);
+
+test(
+  "an error in another Worker is posted to the alerts channel once as new, then counted, and rolled up within the hour",
+  Effect.gen(function* () {
+    const { apiUrl, adminUrl } = yield* stack;
+    yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
+    // The operator may have signed up already, in an earlier test.
+    yield* auth(apiUrl, "/sign-up/email", {
+      name: "Operator",
+      email: "operator@example.test",
+      password,
+    });
+    yield* Test.getWhenReady(`${adminUrl}/v1/operator`);
+    const signedIn = yield* toAdmin("/api/auth/sign-in/email", {
+      json: { email: "operator@example.test", password },
+    });
+    expect(signedIn.status).toBe(200);
+    const { cookie } = signedIn;
+
+    // A destination that answers 503: a failed attempt, recorded, which
+    // is the product working and no error of ours.
+    const session = (yield* Schema.decodeUnknownEffect(Token)(
+      yield* (yield* auth(apiUrl, "/sign-in/email", {
+        email: "operator@example.test",
+        password,
+      })).json,
+    )).token;
+    const tenant = yield* HttpApiClient.make(Api, {
+      baseUrl: apiUrl,
+      transformClient: HttpClient.mapRequest(
+        HttpClientRequest.bearerToken(session),
+      ),
+    });
+    const workspace = yield* tenant.workspaces.create({
+      payload: { name: "Broken destinations" },
+    });
+    const environment = yield* tenant.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "staging" },
+    });
+    yield* tenant.routing.apply({
+      params: { environmentId: environment.id },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          broken: { url: `http://127.0.0.1:${failing.port}/hooks` },
+        },
+        connections: [{ source: "github", destination: "broken" }],
+      }),
+    });
+    const { ingestUrl } = yield* stack;
+    const [deliveryId] = (yield* Stack.post(
+      ingestUrl,
+      environment.slug,
+      "/github",
+    )).deliveries;
+    if (deliveryId === undefined) {
+      return yield* Effect.die(new Error("no delivery was created"));
+    }
+    const attempted = yield* tenant.deliveries
+      .get({ params: { environmentId: environment.id, deliveryId } })
+      .pipe(
+        Effect.flatMap((detail) =>
+          detail.attempts.length > 0
+            ? Effect.succeed(detail)
+            : Effect.fail("not attempted yet"),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+      );
+    const outcome = attempted.attempts[0]?.outcome;
+    expect(outcome?._tag === "Responded" && outcome.status).toBe(503);
+
+    canaryHeard.refuses = true;
+    const first = yield* toAdmin("/v1/canary", { cookie });
+    expect(first.status).toBe(502);
+    // Local workerd's traces name no script, so the Worker is "a Worker"
+    // here; deployed, it is the admin Worker's name.
+    const texts = yield* postedWith("New error in a Worker");
+    // Seen again: counted, not posted again.
+    for (let n = 0; n < 2; n++) {
+      expect((yield* toAdmin("/v1/canary", { cookie })).status).toBe(502);
+    }
+    canaryHeard.refuses = false;
+
+    expect(texts).toContain(
+      "New error in a Worker: HTTP 502 on `GET /v1/canary` (1 time)",
+    );
+    // The two seen after it reach the queue in their own time: the
+    // roll-up waits for them.
+    const rolledUp = yield* Effect.suspend(() =>
+      runCron(hourly).pipe(
+        Effect.andThen(Effect.sleep("500 millis")),
+        Effect.andThen(
+          Effect.suspend(() => {
+            const posts = postsAbout("Still happening in the last hour");
+            const last = posts.at(-1);
+            return last !== undefined && last.body.includes("2 times")
+              ? Effect.succeed(posts)
+              : Effect.fail("not rolled up yet");
+          }),
+        ),
+      ),
+    ).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }));
+
+    // One new error, the canary's: the destination's 503 made none, and
+    // its notices would have reached the queue before the canary's did.
+    const fresh = postsAbout("New error");
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0]?.path).toBe(alertsPath);
+    expect(rolledUp.map((post) => post.path)).toEqual(
+      rolledUp.map(() => alertsPath),
+    );
+    expect(JSON.parse(rolledUp.at(-1)?.body ?? "{}").text).toBe(
+      "Still happening in the last hour: a Worker HTTP 502 on `GET /v1/canary` 2 times",
+    );
+    expect(postsAbout("/hooks")).toEqual([]);
+    for (const post of [...fresh, ...rolledUp]) {
+      expect(post.body).not.toContain(canaryToken);
+      expect(post.body).not.toContain(String(canary.port));
+      for (const part of cookie.split("; ")) {
+        expect(post.body).not.toContain(part.split("=")[1] ?? part);
+      }
+    }
+  }),
+  { timeout: 180_000 },
 );

@@ -52,7 +52,9 @@ are quicker still.
   queue, the notifier, what reaches a stand-in for Slack, and that
   nothing private does; the notifier's cron triggers, run by hand: the
   canary going quiet and coming back, against a stand-in canary, the
-  daily digest, and every hourly check reading the stack's databases).
+  daily digest, and every hourly check reading the stack's databases;
+  and an error in another Worker, heard as its Tail Worker, said once,
+  counted and rolled up, while a destination's 503 is said as nothing).
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service. To see it against the real thing, run it beside a local
   stack (`acme/README.md`); never deploy it to check it.
@@ -142,8 +144,11 @@ apps/          thin deployables: wiring only, no business rules
                  triggers (`Jobs.ts`: every five minutes, hourly, the
                  daily digest), whose checks read the directory, the
                  ledger, the operator log, the operators' list and the
-                 canary with no operator behind them (`Checks.ts`),
-                 docs/notices.md
+                 canary with no operator behind them (`Checks.ts`);
+                 and the `tail()` handler of every other Worker's
+                 traces (`Tail.ts`), which puts the errors in them on
+                 the queue, with each Worker's name as the stack binds
+                 it (`WorkerNames.ts`), docs/notices.md
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
                  sign-in, the operator log, the narrowing of an
@@ -195,7 +200,12 @@ contexts/      bounded contexts: pure domain and use cases
                  (`Found.ts`), their rules and thresholds (`Checks.ts`),
                  when a finding is said again or is over (`Cooldown.ts`),
                  and `Alerting`, which says it, behind
-                 `CooldownRepository`, docs/notices.md
+                 `CooldownRepository`. The other Workers' errors: what
+                 counts as one and what of it is kept (`ErrorTrace.ts`),
+                 signatures, grouping and the roll-up (`ErrorGroups.ts`),
+                 and `ErrorAlerts`, which says them, behind
+                 `ErrorCooldowns` (`ErrorsSeen`, `NewErrors`,
+                 `ErrorsRolledUp`), docs/notices.md
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
                  the delivery, routing and usage contexts' ports. The
@@ -205,7 +215,9 @@ adapters/      implementations of the contexts' ports
                  first, for its milestones (`Firsts.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, and the
-                 notifier's `notice_cooldowns`, `CooldownRepositoryD1.ts`), and
+                 notifier's `notice_cooldowns`: the checks' rows,
+                 `CooldownRepositoryD1.ts`, and the errors' rows,
+                 `ErrorCooldownsD1.ts`), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
@@ -219,7 +231,9 @@ adapters/      implementations of the contexts' ports
   notices-queue/ the notices queue every producer binds
                  (`NoticeQueueResource.ts`) and the `Notices` port on it
                  (`QueuedNotices.ts`: bounded, logs and drops a notice it
-                 cannot send)
+                 cannot send), and the notifier as every other Worker's
+                 Tail Worker, which each Worker's props read
+                 (`ErrorTail.ts`)
   slack/         the `Slack` port on Slack's incoming webhooks: the
                  settings and their check (`SlackSettings.ts`), the post,
                  and which answers are tried again (`SlackWebhooks.ts`)
@@ -1125,6 +1139,8 @@ needs.
 Declare it in its own package under `apps/`, with `main: import.meta.url`,
 then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 `yield* Environment.from(EnvironmentHost)` and use `EnvironmentClient.make`.
+Spread `ErrorTail.props` (`adapters/notices-queue`) into its props and
+name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
 
 ## Things that will trip you up
 
@@ -1262,6 +1278,17 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   No job has an operator behind it: a check reads repositories and
   `UsageReads`, never a control plane use case, and never makes up an
   `Operator` to get past one.
+- **A Worker is never its own Tail Worker.** Every Worker but the
+  notifier spreads `ErrorTail.props` into its props, so Cloudflare hands
+  its traces to the notifier's `tail()`; the notifier must not, or it
+  would be invoked by its own invocations without end. A new Worker
+  spreads it too, and gets a name in `alchemy.run.ts`'s
+  `NotifierWorkerNames.bind`, so its errors are told. Every one of its
+  invocations then also invokes the notifier, so `Tail.ts` reads the
+  trace and returns, with no I/O, for any invocation that is not an
+  error. What our Workers log at error level is told to whoever runs the
+  service: log a destination's failure, a 4xx, or anything a tenant did
+  wrong at warning or below, never `logError`.
 - **`HttpApi.middleware` covers only groups added before it.** Add new
   groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
   or they are served without it.

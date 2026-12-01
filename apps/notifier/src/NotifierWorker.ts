@@ -54,6 +54,7 @@ import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as CooldownRepositoryD1 from "@durablehooks/d1/CooldownRepositoryD1";
+import * as ErrorCooldownsD1 from "@durablehooks/d1/ErrorCooldownsD1";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
 import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
@@ -64,6 +65,7 @@ import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirec
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
 import { Alerting } from "@durablehooks/notices/application/Alerting";
 import { Announcer } from "@durablehooks/notices/application/Announcer";
+import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import { NoticeQueue } from "@durablehooks/notices-queue/NoticeQueueResource";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
@@ -83,6 +85,8 @@ import * as ControlPlane from "./ControlPlane.ts";
 import * as DirectoryFacts from "./DirectoryFacts.ts";
 import * as Jobs from "./Jobs.ts";
 import * as Messages from "./Messages.ts";
+import * as Tail from "./Tail.ts";
+import * as WorkerNames from "./WorkerNames.ts";
 
 /** How the queue is consumed: see this file's comment and `Messages.ts`. */
 const noticeBatches = {
@@ -108,6 +112,8 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
     // Where the control plane is, bound by the stack: none while it is
     // planned, and then notices link to nothing.
     const controlPlane = yield* ControlPlane.adminOrigin;
+    // What each Worker it hears errors from is called, bound by the stack.
+    const workerNames = yield* WorkerNames.names;
 
     // The directory, read only, and the notifier's own table. It never
     // makes a workspace, so it is given no way to.
@@ -121,6 +127,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
       ApiKeyRepositoryD1.layer,
       OperatorLogRepositoryD1.layer,
       CooldownRepositoryD1.layer,
+      ErrorCooldownsD1.layer,
     ).pipe(
       Layer.provide(Layer.succeed(ControlDatabase, control)),
       Layer.provide(SecureRandom.layerWebCrypto),
@@ -136,6 +143,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
     const services = yield* Effect.context<
       | Announcer
       | Alerting
+      | ErrorAlerts
       | Notices
       | UsageReads
       | OperatorList
@@ -149,6 +157,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
         Layer.mergeAll(
           announcer,
           Alerting.layer.pipe(Layer.provide(announcer)),
+          ErrorAlerts.layer.pipe(Layer.provide(announcer)),
           UsageReads.layer.pipe(
             Layer.provide(LedgerRepositoryD1.layer),
             Layer.provide(Layer.succeed(UsageDatabase, usage)),
@@ -162,17 +171,30 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
       ),
     );
 
-    const handle = Messages.make({
+    const handle = Messages.makeBatch({
       announce: (notice) =>
         Effect.flatMap(Announcer, (announcer) =>
           announcer.announce(notice),
         ).pipe(Effect.provideContext(services)),
+      seen: (groups) =>
+        Effect.flatMap(ErrorAlerts, (alerts) => alerts.seen(groups)).pipe(
+          Effect.provideContext(services),
+        ),
     });
 
     yield* Cloudflare.Queues.consumeQueueMessages(
       queue,
       noticeBatches,
-      (messages) => messages.pipe(Stream.runForEach(handle)),
+      (messages) => messages.pipe(Stream.runCollect, Effect.flatMap(handle)),
+    );
+
+    // Every other Worker's trace, after each of its invocations: the
+    // errors in it go on the queue above (`Tail.ts`).
+    yield* Tail.listen(
+      Tail.handle({
+        notices,
+        workerOf: WorkerNames.workerOf(workerNames),
+      }),
     );
 
     // Each job logs its own failures: the event source would swallow them.

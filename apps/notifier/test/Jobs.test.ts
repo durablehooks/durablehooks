@@ -17,6 +17,7 @@ import {
   Alerting,
   type CheckRun,
 } from "@durablehooks/notices/application/Alerting";
+import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import type { Found } from "@durablehooks/notices/domain/Found";
 import type { Notice } from "@durablehooks/notices/domain/Notice";
@@ -108,9 +109,11 @@ const world = (
     readonly log?: Partial<OperatorLogRepository["Service"]>;
     readonly operators?: OperatorList["Service"]["read"];
     readonly canary?: Canary["Service"]["report"];
+    readonly rollUp?: ErrorAlerts["Service"]["rollUp"];
   } = {},
 ) => {
   const runs: Array<CheckRun> = [];
+  const rolledUp: Array<string> = [];
   const sent: Array<Notice> = [];
   const asked: Asked = { windows: [] };
   const layer = Layer.mergeAll(
@@ -127,6 +130,17 @@ const world = (
     Layer.succeed(
       Notices,
       Notices.of({ send: (notice) => Effect.sync(() => sent.push(notice)) }),
+    ),
+    Layer.succeed(
+      ErrorAlerts,
+      only<ErrorAlerts["Service"]>({
+        rollUp:
+          overrides.rollUp ??
+          Effect.sync(() => {
+            rolledUp.push(iso(now));
+            return { said: [], forgotten: [] };
+          }),
+      }),
     ),
     Layer.succeed(
       UsageReads,
@@ -212,7 +226,7 @@ const world = (
       yield* TestClock.setTime(DateTime.toEpochMillis(now));
       return yield* job.pipe(Effect.provide(layer));
     });
-  return { run, runs, sent, asked };
+  return { run, runs, sent, asked, rolledUp };
 };
 
 /** What a run found, by kind. */
@@ -220,11 +234,22 @@ const kinds = (found: ReadonlyArray<Found>) => found.map((each) => each._tag);
 
 describe("the hourly job", () => {
   it.effect(
+    "rolls the errors up after the checks, and a roll-up that fails ends nothing else",
+    () =>
+      Effect.gen(function* () {
+        const { run, runs } = world({ rollUp: down("ErrorCooldowns.list") });
+        yield* run(Jobs.hourly);
+        expect(runs).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
     "runs every hourly check over the hour just ended, and says what a quiet hour found: nothing",
     () =>
       Effect.gen(function* () {
-        const { run, runs, asked } = world();
+        const { run, runs, asked, rolledUp } = world();
         yield* run(Jobs.hourly);
+        expect(rolledUp).toEqual([iso(now)]);
         expect(runs).toEqual([
           {
             ran: [

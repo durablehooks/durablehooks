@@ -13,7 +13,9 @@ Slice 2: an environment's milestones, `FirstRequest`, `FirstDelivery` and
 `MachineLinked`. Slice 3: the operator audit, `OperatorActed` and
 `OperatorSignedIn`. Slice 4: the notifier's scheduled jobs, the daily
 `Digest` and the checks' `Finding`s and `Recovered`, with their
-cool-downs in `notice_cooldowns`. Checked by the unit tests beside each
+cool-downs in `notice_cooldowns`. Slice 5: errors, the notifier as the
+Tail Worker of every other Worker (`ErrorsSeen`, `NewErrors`,
+`ErrorsRolledUp`). Checked by the unit tests beside each
 package and by `test/integration/notices.test.ts`, against a stand-in for
 Slack (and one for the canary).
 
@@ -37,6 +39,11 @@ A notice is data, not text. `contexts/notices` holds:
   and thresholds they find it by, when a finding is said, and the use
   case that says it ("The checks", below), behind
   `application/CooldownRepository.ts`.
+- `domain/ErrorTrace.ts`, `domain/ErrorGroups.ts` and
+  `application/ErrorAlerts.ts`: what counts as an error in another
+  Worker and what of it is kept, how errors are grouped and when each
+  group is said, and the use case that says it ("Errors", below), behind
+  `application/ErrorCooldowns.ts`.
 
 Producers never call Slack. They put the notice on the notices queue
 (`adapters/notices-queue`), and the notifier Worker (`apps/notifier`)
@@ -56,7 +63,10 @@ JSON form (`Schema.toCodecJson(Notice)`).
   fails or waits because of a notice.
 - **Consuming.** Batches of up to ten, gathered for at most five seconds,
   posted one at a time (Slack takes about one message a second on a
-  webhook). Each message is settled on its own.
+  webhook). Each message is settled on its own, but for the errors the
+  tail handler saw (`ErrorsSeen`): those of a batch are merged and
+  counted together, and acknowledged or tried again together
+  ("Errors", below).
 - **Retrying.** A post Slack could not take now (no answer within ten
   seconds, a 429, a 5xx) is tried again after 15 seconds, then twice as
   long each time up to 15 minutes, and never sooner than a 429's
@@ -74,8 +84,8 @@ Two channels:
 
 - `growth`: sign-ups, new workspaces, an environment's milestones, what
   operators did, and the daily digest. Read when convenient.
-- `alerts`: the scheduled checks' findings, and when one is over; later,
-  errors. Read now.
+- `alerts`: the scheduled checks' findings, and when one is over; and
+  the errors the other Workers have. Read now.
 
 Two settings, read by the notifier and nowhere else, both secrets:
 
@@ -104,8 +114,9 @@ keeps it out of the control plane: never a webhook's body or headers, an
 API key or any part of one, a session or a token, a destination's URL or
 name, or a query string. An account's email address, a workspace's and an
 environment's name and slug, counts, identifiers and times are fine. An
-error's text, when a later kind carries one, is cut short and has its
-query strings removed.
+error's text is its first line only, cut short, with every URL reduced to
+its host, its query strings removed, and anything shaped like a
+credential or a JSON object masked ("What is kept", below).
 
 Everything a person chose (an email address, a name, a slug) is escaped
 before it is put in a message (`&`, `<`, `>`), so a name cannot mention a
@@ -125,6 +136,9 @@ channel or make a link.
 | `Digest`           | The notifier, on its daily cron trigger, through the queue (`apps/notifier/src/Jobs.ts`) | 08:10 UTC, for the 24 hours to 08:00                                | growth  | Daily                 |
 | `Finding`          | The notifier, on its five-minute and hourly cron triggers, posted directly               | A check finds something, new or still true after its cool-down      | alerts  | Per check's cool-down |
 | `Recovered`        | The notifier, as `Finding`                                                               | A check of a state no longer finds it                               | alerts  | Each one              |
+| `ErrorsSeen`       | The notifier's `tail()` handler, through the queue (`apps/notifier/src/Tail.ts`)         | Another Worker's invocation had an error; never posted as it is     | alerts  | Not posted            |
+| `NewErrors`        | The notifier's queue consumer, posted directly (`ErrorAlerts.seen`)                      | An error's signature is new, or silent for six hours before         | alerts  | Once per signature    |
+| `ErrorsRolledUp`   | The notifier, on its hourly cron trigger, posted directly (`ErrorAlerts.rollUp`)         | Signatures already said kept happening                              | alerts  | Hourly, while they do |
 
 ### `SignedUp`
 
@@ -308,11 +322,11 @@ by hand: the integration file through the local runtime's route for a
 cron trigger (`/cdn-cgi/handler/scheduled`), the unit tests with a
 `TestClock`.
 
-| Job                | Cron          | What it does                                                                            |
-| ------------------ | ------------- | --------------------------------------------------------------------------------------- |
-| `everyFiveMinutes` | `*/5 * * * *` | The operators' list and the canary                                                      |
-| `hourly`           | `10 * * * *`  | Sign-up bursts, volume and failure spikes, storage, reports not recorded, stuck actions |
-| `daily`            | `10 8 * * *`  | The digest                                                                              |
+| Job                | Cron          | What it does                                                                                                 |
+| ------------------ | ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `everyFiveMinutes` | `*/5 * * * *` | The operators' list and the canary                                                                           |
+| `hourly`           | `10 * * * *`  | Sign-up bursts, volume and failure spikes, storage, reports not recorded, stuck actions; the errors' roll-up |
+| `daily`            | `10 8 * * *`  | The digest                                                                                                   |
 
 The hourly checks and the digest run ten minutes past the hour and count
 whole hours before it: the ledger is at most five minutes behind the
@@ -466,6 +480,138 @@ said by the next run of its check, at most an hour later. Each finding is
 settled on its own. A canary first silent and then unreadable is one key,
 `canary`: the canary down, said again only after its cool-down.
 
+## Errors
+
+The notifier is the Tail Worker of every other Worker of the stack:
+ingest, the API, the web Worker, the admin Worker, the dispatcher, the
+meter, and the Worker that hosts the environment objects (their calls,
+alarms and sockets included). Cloudflare calls its `tail()` handler
+(`apps/notifier/src/Tail.ts`) once each of their invocations is over,
+with the invocation's trace. It is never its own: a Worker that tails
+itself is invoked by its own invocations. The stack makes the notifier
+first and gives it to the others (`ErrorTail` in
+`adapters/notices-queue`, which each Worker's props read), and gives the
+notifier each Worker's script name, so an alert names the Worker
+(`apps/notifier/src/WorkerNames.ts`).
+
+### What counts as an error
+
+The rules are pure, in `domain/ErrorTrace.ts` (`errorOf`):
+
+- an invocation that did not end `ok`: an uncaught exception,
+  `exceededCpu`, `exceededMemory`, and any other outcome;
+- any exception the trace carries;
+- a request answered with a 5xx, 503 included: it means an object or the
+  control database could not be reached;
+- a line logged at error level: by `console.error`, or by Effect's
+  `logError` and `logFatal`. Our Workers log through Effect's logger,
+  which writes every level with `console.log`, so the level is read from
+  the line (`[time] ERROR (#n): message`), and the line after it, the
+  cause, is added to the message.
+
+Not an error:
+
+- `canceled` and `responseStreamDisconnected`: the client went away;
+- a 4xx: the caller's mistake, answered as designed;
+- a warning, or anything below;
+- a destination answering 5xx, or timing out: that is a failed attempt,
+  recorded and retried, the product working. Neither the dispatcher nor
+  the object logs anything at error level for one, and `dh listen` is not
+  a Worker. `test/integration/notices.test.ts` sends a webhook to a
+  destination that answers 503 and sees no alert.
+
+One invocation is one error, however many ways it failed: its exception
+if it threw, else its first error-level line; its kind is its outcome,
+else `HTTP <status>`, else `exception` or `error logged`. Nearly every
+invocation is none of these, and the handler returns without any I/O.
+
+### What is kept
+
+Only an `ErrorSample`: the Worker (as the stack named it, or its script
+name; "a Worker" when the trace names none, which is always so under
+local workerd), the kind, where it happened (a request's method and path,
+no query or fragment, a path segment shaped like a credential masked; a
+call's method, a queue's name, a cron expression, `alarm`, a socket's
+event), and the message (`clean`): its first line, cut to 200
+characters, styling removed, every URL reduced to its host, a query
+after a path removed, a JSON object masked whole (only a body or headers
+would be one), and masked: an API key's secret (`dh_...`), a bearer or
+basic credential, a value given to a name like `token`, `password`,
+`cookie`, `session` or `key`, a JWT, and any run of 20 or more letters and
+digits mixed that is not one of our identifiers (`env_01JDK...`). Never a
+header, a body, or the rest of a log. An ingest path
+(`/in/<slug>/<source>`) is kept: slugs are not private. Our Workers log no
+tenant's data; the cleaning is for the line that does by mistake, and for
+what a library writes.
+
+### Grouping, and saying each once
+
+`domain/ErrorGroups.ts`:
+
+- **A signature.** The Worker, the kind and the message, with identifiers,
+  hex, numbers and the path segments that carry digits taken out; an
+  error with no message is grouped by where it happened instead. Its row
+  in `notice_cooldowns` is `error:<signature>`, check `errors`, with
+  three columns of its own: `pending` (how many times since it was last
+  said), `seen_at` and `detail` (the error, as JSON)
+  (`adapters/d1/src/ErrorCooldownsD1.ts`). The checks' list never shows
+  these rows.
+- **Seen.** The tail handler groups an invocation's errors (rarely more
+  than one) and sends one `ErrorsSeen`. The consumer merges every
+  `ErrorsSeen` of a batch and claims each signature as new, in one
+  statement only one notifier wins. A claim won is posted at once
+  (`NewErrors`); a signature whose row is live is only counted on it.
+- **A flood.** More than ten new signatures at once are one message
+  listing the ten most frequent and how many more.
+- **The roll-up.** The hourly job posts one `ErrorsRolledUp` of every
+  signature counted since it was last said, most first, and takes from
+  each count as many as it said (so what was counted meanwhile stays).
+  Slack not taking it leaves the counts for the next hour.
+- **Forgotten.** A signature with nothing counted and silent for six
+  hours is removed, so the next time it is new. A claim also wins over a
+  row silent that long, should the hourly job not have run.
+- **Slack down.** A new error Slack could not take gives its claim up and
+  fails the batch, so the queue delivers it again and it is said then. A
+  claim that could not be given up is said by the next roll-up. A batch
+  that comes round again may count some of its errors twice: the counts
+  are for reading at a glance.
+
+> New error in api: HTTP 503 `a store was unavailable: PersistenceError: D1_ERROR` (3 times)
+
+> 12 new errors at once, in api, ingest; the most frequent:
+> • api: HTTP 503 `a store was unavailable`, 40 times
+> • ingest: HTTP 503 on `POST /in/k3v8q2p4m7x9/stripe`, 12 times
+> (eight more lines, one per error)
+> …and 2 more
+
+> Still happening in the last hour: api HTTP 503 `PersistenceError: D1_ERROR` 214 times; ingest HTTP 503 on `POST /in/k3v8q2p4m7x9/stripe` 41 times; and 1 more
+
+### Never worse
+
+The tail handler never fails: a trace item it cannot read is passed over,
+and a queue send that fails or takes more than a second is logged as a
+warning and dropped (`QueuedNotices`). The notifier is not tailed, so
+what it logs never comes back to it.
+
+### Cost
+
+Every invocation of every other Worker now also invokes the notifier's
+`tail()`, and a Tail Worker's invocations are billed as a Worker's are:
+roughly one more invocation, and a little CPU, per invocation of the
+service, the environment objects' calls included. The vendored Cloudflare
+and Alchemy documentation gives no figure for it; check Cloudflare's
+current pricing for Tail Workers before relying on a number. Almost all
+of them end at once with no I/O, and only an error costs a queue message.
+
+### Under `alchemy dev` and the tests
+
+Local workerd delivers tail events, so `test/integration/notices.test.ts`
+makes the admin Worker answer 502 (the stand-in canary refusing its
+token, a genuine failure of the canary screen), sees one `NewErrors` at
+the stand-in for Slack, and the hourly roll-up count the two after it.
+Locally a trace names no script, so the Worker is "a Worker" there; its
+name is unproven until `prod`.
+
 ## The deploy's own line
 
 The last step of `.github/workflows/deploy.yml` posts one line to
@@ -497,6 +643,11 @@ deploy that failed may have no notifier to go through.
    does for Better Auth's hooks and the relay's upgrade.
 4. A row in the table above, and a case in
    `test/integration/notices.test.ts`.
+
+A new kind of error needs no new code: the filter is by outcome, status
+and level, not by Worker. A new Worker is given the notifier as its Tail
+Worker by spreading `ErrorTail.props` into its props, and a name in the
+stack's `NotifierWorkerNames.bind`.
 
 A new check is a `Found` in `domain/Found.ts` (with its `Check` name, its
 case in `checkOf` and `keyOf`), its rule and thresholds in

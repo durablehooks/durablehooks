@@ -75,6 +75,7 @@
     "@durablehooks/ingest": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/meter": "workspace:*",
+    "@durablehooks/notices-queue": "workspace:*",
     "@durablehooks/notifier": "workspace:*",
     "@durablehooks/routing": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",

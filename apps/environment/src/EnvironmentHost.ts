@@ -5,6 +5,7 @@
  * `Environment.from(EnvironmentHost)`.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import { Effect, Layer } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { Environment } from "./Environment.ts";
@@ -19,7 +20,9 @@ export class EnvironmentHost extends Cloudflare.Worker<
 >()("EnvironmentHost") {}
 
 export default EnvironmentHost.make(
-  { main: import.meta.url },
+  // Its traces, the object's calls among them, go to the notifier, which
+  // tells of the errors in them.
+  Effect.map(ErrorTail.props, (tail) => ({ main: import.meta.url, ...tail })),
   Effect.gen(function* () {
     yield* Environment;
 

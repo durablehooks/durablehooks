@@ -17,6 +17,9 @@
  *   failed or broke: retried, after `retryDelaySeconds`.
  * - Out of tries: logged as an error and acked, which is the end of it.
  *
+ * A batch (`makeBatch`) takes the errors the tail handler saw together,
+ * and every other notice one at a time, as above.
+ *
  * The numbers. Slack's incoming webhooks are down, or limiting a channel,
  * for minutes at a time, and now and then for an hour. Each try waits
  * twice as long as the one before, from 15 seconds to at most 15 minutes,
@@ -28,7 +31,11 @@
  * past that, so the queue has no dead-letter queue.
  */
 import { SlackUnavailable } from "@durablehooks/notices/application/Slack";
-import type { Notice } from "@durablehooks/notices/domain/Notice";
+import {
+  type ErrorGroup,
+  merged,
+} from "@durablehooks/notices/domain/ErrorGroups";
+import type { ErrorsSeen, Notice } from "@durablehooks/notices/domain/Notice";
 import { NoticeMessage } from "@durablehooks/notices-queue/NoticeQueueResource";
 import { Cause, Effect, Option, Result, Schema } from "effect";
 
@@ -78,6 +85,57 @@ const retryAfterOf = (cause: Cause.Cause<unknown>): number | null =>
     onSome: (error) => (isUnavailable(error) ? error.retryAfterSeconds : null),
   });
 
+/** Acks a message or hands it back, after `what` failed with `cause`. */
+const failed = (
+  message: Message,
+  what: string,
+  kind: string,
+  cause: Cause.Cause<unknown>,
+) =>
+  message.attempts > maxRetries
+    ? Effect.logError(
+        `${what} could not be posted in ${message.attempts} tries; it is dropped`,
+        cause,
+      ).pipe(
+        Effect.annotateLogs("durablehooks.notice.kind", kind),
+        Effect.andThen(Effect.sync(() => message.ack())),
+      )
+    : Effect.logWarning(
+        `${what} could not be posted; it will be tried again`,
+        cause,
+      ).pipe(
+        Effect.annotateLogs("durablehooks.notice.kind", kind),
+        Effect.andThen(
+          Effect.sync(() =>
+            message.retry({
+              delaySeconds: retryDelaySeconds(
+                message.attempts,
+                retryAfterOf(cause),
+              ),
+            }),
+          ),
+        ),
+      );
+
+/** The notice a message carries, or null when it is none (logged, acked). */
+const noticeOf = (message: Message) =>
+  Effect.gen(function* () {
+    const decoded = decodeNotice(message.body);
+    if (Result.isSuccess(decoded)) {
+      return decoded.success;
+    }
+    yield* Effect.logError(
+      "a message on the notices queue is not a notice; it is dropped",
+    ).pipe(
+      Effect.annotateLogs({
+        "durablehooks.notice.message": message.id,
+        "durablehooks.notice.reason": decoded.failure.message,
+      }),
+    );
+    message.ack();
+    return null;
+  });
+
 export const make = <E>(options: {
   /** Looks up, words and posts a notice: `Announcer.announce`. */
   readonly announce: (notice: Notice) => Effect.Effect<void, E>;
@@ -87,49 +145,73 @@ export const make = <E>(options: {
       "durablehooks.notice.message": message.id,
       "durablehooks.notice.attempts": message.attempts,
     });
-    const decoded = decodeNotice(message.body);
-    if (Result.isFailure(decoded)) {
-      yield* Effect.logError(
-        "a message on the notices queue is not a notice; it is dropped",
-      ).pipe(
-        Effect.annotateLogs({
-          "durablehooks.notice.message": message.id,
-          "durablehooks.notice.reason": decoded.failure.message,
-        }),
-      );
-      return message.ack();
+    const notice = yield* noticeOf(message);
+    if (notice === null) {
+      return;
     }
-    const notice = decoded.success;
     yield* options.announce(notice).pipe(
       Effect.matchCauseEffect({
         onSuccess: () => Effect.sync(() => message.ack()),
-        onFailure: (cause) =>
-          message.attempts > maxRetries
-            ? Effect.logError(
-                `a notice could not be posted in ${message.attempts} tries; it is dropped`,
-                cause,
-              ).pipe(
-                Effect.annotateLogs("durablehooks.notice.kind", notice._tag),
-                Effect.andThen(Effect.sync(() => message.ack())),
-              )
-            : Effect.logWarning(
-                "a notice could not be posted; it will be tried again",
-                cause,
-              ).pipe(
-                Effect.annotateLogs("durablehooks.notice.kind", notice._tag),
-                Effect.andThen(
-                  Effect.sync(() =>
-                    message.retry({
-                      delaySeconds: retryDelaySeconds(
-                        message.attempts,
-                        retryAfterOf(cause),
-                      ),
-                    }),
-                  ),
-                ),
-              ),
+        onFailure: (cause) => failed(message, "a notice", notice._tag, cause),
       }),
     );
   });
   return handle;
+};
+
+/**
+ * What the notifier does with a batch off the queue: every notice but the
+ * errors the tail handler saw is handled on its own, as `make` does. The
+ * errors (`ErrorsSeen`) are taken together: their groups merged into one
+ * list (`ErrorGroups.merged`), so a flood of new errors across the batch is
+ * one message, and given to `seen` (`ErrorAlerts.seen`) once. They are
+ * acknowledged, or handed back, together: `seen` gives up what it claimed
+ * when it fails, so the batch's next delivery says it.
+ */
+export const makeBatch = <E, F>(options: {
+  readonly announce: (notice: Notice) => Effect.Effect<void, E>;
+  readonly seen: (
+    groups: ReadonlyArray<ErrorGroup>,
+  ) => Effect.Effect<unknown, F>;
+}) => {
+  const handle = make({ announce: options.announce });
+  return Effect.fn("Notifier.batch")(function* (
+    messages: ReadonlyArray<Message>,
+  ) {
+    const errors: Array<{
+      readonly message: Message;
+      readonly notice: ErrorsSeen;
+    }> = [];
+    for (const message of messages) {
+      const decoded = decodeNotice(message.body);
+      if (Result.isSuccess(decoded) && decoded.success._tag === "ErrorsSeen") {
+        errors.push({ message, notice: decoded.success });
+      } else {
+        yield* handle(message);
+      }
+    }
+    if (errors.length === 0) {
+      return;
+    }
+    const groups = merged(errors.flatMap(({ notice }) => notice.groups));
+    yield* Effect.annotateCurrentSpan(
+      "durablehooks.notice.errors",
+      groups.length,
+    );
+    yield* options.seen(groups).pipe(
+      Effect.matchCauseEffect({
+        onSuccess: () =>
+          Effect.sync(() => {
+            for (const { message } of errors) message.ack();
+          }),
+        onFailure: (cause) =>
+          Effect.forEach(
+            errors,
+            ({ message }) =>
+              failed(message, "errors seen", "ErrorsSeen", cause),
+            { discard: true },
+          ),
+      }),
+    );
+  });
 };

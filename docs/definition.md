@@ -98,7 +98,7 @@ nothing is looked up).
 | Dispatch queue     | Carries one message per delivery from an environment to the dispatcher.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Dispatcher Worker  | Takes deliveries off the queue, sends each one, and reports the attempt back to the environment. Objects decide and record; they never send HTTP themselves, because an invocation may hold only six outgoing connections.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Notices queue      | Carries notices for whoever runs the service (a sign-up, a new workspace, an environment's first webhook, what an operator did) from the Workers and objects that see them to the notifier (docs/notices.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Notifier Worker    | Takes notices off their queue, looks up what each needs in the control database, words it and posts it to Slack. The only Worker that holds a Slack webhook.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Notifier Worker    | Takes notices off their queue, looks up what each needs in the control database, words it and posts it to Slack. The only Worker that holds a Slack webhook. The Tail Worker of every other Worker, so it hears their errors.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | R2 (later)         | Cold storage for old payloads.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 Tenancy follows from this. Creating a workspace writes rows to the control
@@ -201,7 +201,7 @@ edge).
   its first webhook, first delivery and first machine; what operators
   did and who signed in to the control plane, told by the operator log's
   listener once each has ended; a daily digest) or the alerts channel
-  (checks that found something wrong; later, errors). Producers never
+  (checks that found something wrong; errors). Producers never
   call Slack, so a request never waits on it and objects still make no
   outgoing calls; only the notifier holds a webhook. A notice carries
   identifiers, names, counts and times, never a tenant's data. Each
@@ -221,6 +221,22 @@ edge).
   operators' list and the canary say when they are back. The thresholds
   are first guesses, set to say little rather than much
   (docs/notices.md, "The checks").
+
+- The notifier is the Tail Worker of every other Worker (ingest, the API,
+  the web and admin Workers, the dispatcher, the meter, and the Worker
+  hosting the environment objects), never of itself: Cloudflare hands it
+  each of their invocations' traces. An error is an outcome other than
+  `ok` (but a client going away), an exception, a 5xx answered, or a
+  line logged at error level; never a 4xx, a warning, or a destination
+  that failed, which is an attempt recorded. Of each it keeps the Worker,
+  the kind, the method and path or the trigger, and the message's first
+  line, cut short, URLs reduced to hosts and credentials masked. Errors
+  are grouped by a signature with identifiers and numbers taken out: a
+  new one is said at once, one already said is counted and rolled up
+  once an hour, and one silent for six hours is forgotten
+  (docs/notices.md, "Errors"). This costs an invocation of the notifier,
+  billed, for every invocation of every other Worker; almost all of them
+  end at once with no I/O.
 
 ## Milestones
 
@@ -497,6 +513,14 @@ Each ends in something that runs.
   answered. A notice the queue would not take within a second is
   dropped: the Log has the action, Slack does not. An action whose
   `started` row could not be written was never run, and nobody is told.
+- **The error alerts are unproven on Cloudflare.** Local workerd delivers
+  tail events, and the integration test sees an error said and rolled up
+  through them, but its traces name no script, so the Worker in an alert
+  is "a Worker" there; only `prod` will show the script names, the
+  traces of the environment objects' calls, alarms and sockets, and how
+  many tail invocations the service makes. An error in the notifier
+  itself is not told: it is nobody's Tail Worker's, and is seen only in
+  its own logs.
 - **The Slack webhooks are set only by the bootstrap.** Running it
   without `DURABLEHOOKS_SLACK_WEBHOOK_URL` removes the secret, and the
   next deploy posts nothing, deploys included.

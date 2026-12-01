@@ -36,8 +36,15 @@
  * Overview does: never a percentage of nothing, and the share that failed
  * only of deliveries that settled. A day with nothing in it says "no
  * activity" rather than a list of zeros.
+ *
+ * An error (alerts) names its Worker, its kind and its message, already
+ * cleaned of anything a tenant's (`ErrorTrace.ts`) and set as code, and
+ * how many times it happened: "New error in api: HTTP 503, `...` (3
+ * times)". Many new at once are one message listing the most frequent,
+ * and what kept happening is one message an hour, most first.
  */
 import { DateTime } from "effect";
+import type { ErrorGroup } from "./ErrorGroups.ts";
 import type { EnvironmentFacts, Facts } from "./Facts.ts";
 import type { CanaryDown, Check, Found } from "./Found.ts";
 import type {
@@ -45,11 +52,14 @@ import type {
   ActionTarget,
   Admission,
   Digest,
+  ErrorsRolledUp,
+  ErrorsSeen,
   Figure,
   Finding,
   FirstDelivery,
   FirstRequest,
   MachineLinked,
+  NewErrors,
   Notice,
   OperatorActed,
   OperatorSignedIn,
@@ -770,6 +780,99 @@ const digest = (notice: Digest): SlackMessage => {
   });
 };
 
+/** An error's message, or its place when it has none, set as code. */
+const errorWhat = (group: ErrorGroup): string => {
+  const { message, where } = group.sample;
+  const quoted = (text: string) => code(text.replaceAll("`", "'"));
+  return message !== null
+    ? ` ${quoted(message)}`
+    : where !== null
+      ? ` on ${quoted(where)}`
+      : "";
+};
+
+/** One error, on a line of a list: `api: HTTP 503 `...`, 3 times`. */
+const errorLine = (group: ErrorGroup): string =>
+  `• ${escape(group.sample.worker)}: ${escape(group.sample.kind)}${errorWhat(group)}, ${counted(group.count, "time")}`;
+
+/** The Workers some errors were in, each once, in the order given. */
+const workersOf = (groups: ReadonlyArray<ErrorGroup>): string =>
+  [...new Set(groups.map((group) => group.sample.worker))]
+    .map(escape)
+    .join(", ");
+
+/** `and 4 more`, as a list ends when it was cut short. */
+const moreLine = (more: number): ReadonlyArray<string> =>
+  more === 0 ? [] : [`…and ${counted(more, "more", "more")}`];
+
+/** A list of errors, as a message lists them. */
+const errorList = (
+  line: string,
+  groups: ReadonlyArray<ErrorGroup>,
+  more: number,
+  details: ReadonlyArray<string>,
+): SlackMessage =>
+  new SlackMessage({
+    text: line,
+    blocks: [
+      new Section({ text: line }),
+      new Section({
+        text: [...groups.map(errorLine), ...moreLine(more)].join("\n"),
+      }),
+      new Context({ elements: [details.join(" · ")] }),
+    ],
+  });
+
+const newErrors = (notice: NewErrors): SlackMessage => {
+  const [only] = notice.groups;
+  if (only !== undefined && notice.groups.length === 1 && notice.more === 0) {
+    const { sample } = only;
+    const line = `New error in ${escape(sample.worker)}: ${escape(sample.kind)}${errorWhat(only)} (${counted(only.count, "time")})`;
+    return message(line, [
+      ...(sample.where === null || sample.message === null
+        ? []
+        : [`on ${code(sample.where)}`]),
+      `signature ${code(only.signature)}`,
+      "said again in the hourly roll-up while it keeps happening",
+      when(notice.at),
+    ]);
+  }
+  const all = notice.groups.length + notice.more;
+  return errorList(
+    `${counted(all, "new error")} at once, in ${workersOf(notice.groups)}; the most frequent:`,
+    notice.groups,
+    notice.more,
+    [
+      "each is said again in the hourly roll-up while it keeps happening",
+      when(notice.at),
+    ],
+  );
+};
+
+/** How many errors the roll-up's first line names; the list has the rest. */
+export const rolledUpInLine = 3;
+
+const errorsRolledUp = (notice: ErrorsRolledUp): SlackMessage => {
+  const named = notice.groups
+    .slice(0, rolledUpInLine)
+    .map(
+      (group) =>
+        `${escape(group.sample.worker)} ${escape(group.sample.kind)}${errorWhat(group)} ${counted(group.count, "time")}`,
+    );
+  const rest = notice.groups.length - named.length + notice.more;
+  const line = `Still happening in the last hour: ${named.join("; ")}${rest === 0 ? "" : `; and ${counted(rest, "more", "more")}`}`;
+  return errorList(line, notice.groups, notice.more, [
+    "counted since each was last said",
+    "one that stops for six hours is forgotten, and is new the next time",
+    when(notice.at),
+  ]);
+};
+
+const errorsSeen = (notice: ErrorsSeen): SlackMessage =>
+  errorList(`Errors seen in ${workersOf(notice.groups)}`, notice.groups, 0, [
+    when(notice.at),
+  ]);
+
 /** The message a notice is posted as. */
 export const messageOf = (notice: Notice, facts: Facts): SlackMessage => {
   switch (notice._tag) {
@@ -793,5 +896,11 @@ export const messageOf = (notice: Notice, facts: Facts): SlackMessage => {
       return recovered(notice);
     case "Digest":
       return digest(notice);
+    case "ErrorsSeen":
+      return errorsSeen(notice);
+    case "NewErrors":
+      return newErrors(notice);
+    case "ErrorsRolledUp":
+      return errorsRolledUp(notice);
   }
 };

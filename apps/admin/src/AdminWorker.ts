@@ -169,6 +169,7 @@ import {
 import { HttpApiBuilder } from "effect/http-api";
 import * as AdminShell from "./AdminShell.ts";
 import * as Canary from "@durablehooks/api/CanaryClient";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as OperatorNotices from "./OperatorNotices.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
@@ -339,8 +340,10 @@ const RetryAfter = HttpRouter.middleware(
 
 export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
   "Admin",
-  Effect.map(named, (named) => ({
+  Effect.map(Effect.all([named, ErrorTail.props]), ([named, tail]) => ({
     main: import.meta.url,
+    // Its traces go to the notifier, which tells of the errors in them.
+    ...tail,
     dev: { port: devPort },
     ...named,
     domain,

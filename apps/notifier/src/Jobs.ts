@@ -9,7 +9,8 @@
  * - `hourly`: the checks over the hour that has just ended (a burst of
  *   sign-ups, a spike of webhooks or of failures, reports not recorded),
  *   and the ones of state that change slowly (storage near the limit,
- *   operators' actions left unfinished).
+ *   operators' actions left unfinished); and the roll-up of the errors
+ *   the other Workers kept having (`ErrorAlerts.rollUp`).
  * - `daily`: the digest of the 24 hours to the hour it runs in.
  *
  * A check whose read fails is logged and left out of its run, and the
@@ -24,6 +25,7 @@
  * cron trigger's run ends. The time is the `Clock`'s, so a test moves it.
  */
 import { Alerting } from "@durablehooks/notices/application/Alerting";
+import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as Rules from "@durablehooks/notices/domain/Checks";
 import type { Check, Found } from "@durablehooks/notices/domain/Found";
@@ -137,7 +139,27 @@ export const hourly = Effect.gen(function* () {
     yield* attempt("stuck-action", Checks.stuckActions(at)),
   ];
   yield* raise("hourly", outcomes);
+  yield* rollUpErrors;
 }).pipe(ended("hourly"));
+
+/**
+ * The errors that kept happening, in one message, and those that stopped
+ * forgotten. Its own failure is logged and ends nothing else.
+ */
+const rollUpErrors = Effect.gen(function* () {
+  const alerts = yield* ErrorAlerts;
+  const rolled = yield* alerts.rollUp;
+  yield* Effect.logInfo("the errors were rolled up").pipe(
+    Effect.annotateLogs({
+      "durablehooks.notice.said": rolled.said.length,
+      "durablehooks.notice.forgotten": rolled.forgotten.length,
+    }),
+  );
+}).pipe(
+  Effect.catchCause((cause) =>
+    Effect.logError("the errors could not be rolled up", cause),
+  ),
+);
 
 /** How many of the day's busiest workspaces the digest names. */
 export const busiestShown = 5;

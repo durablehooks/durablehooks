@@ -36,6 +36,7 @@ import {
   UsageReportQueue,
 } from "@durablehooks/environment/UsageReportQueueResource";
 import { Ledger } from "@durablehooks/usage/application/Ledger";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import { Config, Effect, Layer, Stream } from "effect";
 import * as Batches from "./Batches.ts";
 
@@ -58,7 +59,8 @@ const reportBatches = {
 
 export default class MeterWorker extends Cloudflare.Worker<MeterWorker>()(
   "Meter",
-  { main: import.meta.url },
+  // Its traces go to the notifier, which tells of the errors in them.
+  Effect.map(ErrorTail.props, (tail) => ({ main: import.meta.url, ...tail })),
   Effect.gen(function* () {
     const environments = yield* Environment.from(EnvironmentHost);
     const reports = yield* UsageReportQueue;
