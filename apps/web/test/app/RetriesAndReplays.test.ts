@@ -290,10 +290,8 @@ describe("RequestPage", () => {
             .loaded("attempt", billingAnswered());
           s.click(
             Locator.inside(
-              Locator.attr("data-slot", "timeline-axis"),
-              HtmlLocator.role("button", {
-                name: "Verify: Verified as Stripe",
-              }),
+              Locator.attr("data-slot", "timeline-list"),
+              HtmlLocator.role("button", { name: "Verify: Verified" }),
             ),
           ).expectNone();
           s.expect(

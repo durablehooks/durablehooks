@@ -597,9 +597,18 @@ describe("the tester on a request's Verification card", () => {
         s.expect(Locator.attr("data-slot", "verification")).toExist();
         s.expect(trialSlot).toExist();
         s.expect(Locator.attr("data-slot", "terminal")).toExist();
-        // The timeline says it was held where its lanes would be.
-        s.expect(Locator.attr("data-slot", "timeline")).toExist();
-        s.expect(Locator.attr("data-slot", "held")).toExist();
+        // The timeline says it was held, and Deliver skipped, where its
+        // lanes would be.
+        const list = Locator.attr("data-slot", "timeline-list");
+        s.expect(
+          Locator.inside(
+            list,
+            HtmlLocator.role("button", { name: "Verify: Held" }),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(list, Locator.attr("data-slot", "nothing-delivered")),
+        ).toHaveText(/Skipped/);
         s.expect(
           HtmlLocator.role("button", { name: "Replay this request" }),
         ).toBeAbsent();

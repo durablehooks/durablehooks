@@ -627,7 +627,8 @@ describe("DeliveriesPage", () => {
 
       s.expect(Locator.text("Internal Server Error")).toExist();
       s.expect(Locator.text("Not sent yet")).toExist();
-      s.expect(Locator.text("212 ms")).toExist();
+      // How long an attempt took is the attempt's detail, not a column's.
+      s.expect(Locator.text("212 ms")).toBeAbsent();
       // The state chip shows the state the address names, and each state's
       // count beside it.
       const state = chip(s, "status");
@@ -835,8 +836,8 @@ describe("RequestPage", () => {
         const s = yield* open({ step: "route" });
         s.loaded("request", received).loaded("timeline", retrying());
 
-        s.expect(Locator.text("27 Nov, 08:55:08 UTC")).toExist();
-        s.expect(Locator.text("49 B · application/json")).toExist();
+        // Its facts, once, in the line under its title.
+        s.expect(Locator.text("49 B · 27 Nov, 08:55:08 UTC")).toExist();
         s.expect(Locator.attr("data-slot", "timeline")).toExist();
         // Route chosen: where routing sent it.
         s.expect(Locator.attr("data-slot", "route")).toHaveText(
@@ -853,7 +854,7 @@ describe("RequestPage", () => {
       const s = yield* open();
       s.loaded("request", received).loaded("timeline", unrouted());
 
-      s.expect(Locator.text("Sent nowhere")).toExist();
+      s.expect(Locator.attr("data-slot", "nothing-delivered")).toExist();
       s.expect(HtmlLocator.role("tab", { name: "Headers 2" })).toExist();
       // The tabs are the kit's, and a scene does not run a child's update:
       // the tab picked is given as the tabs would have reported it.

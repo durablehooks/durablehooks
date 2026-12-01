@@ -25,10 +25,10 @@ for Stripe.
 
 ### Find it
 
-Open **Requests**. The webhook is there within a few seconds, with its source
-and size; the list stays up to date while it is open (**Live**). Select it to
-see its headers and body. Its timeline says **No connection for stripe**
-at **Route**, and **Sent nowhere**: its source is not connected to anything
+Open **Requests**. The webhook is there within a few seconds; the list
+stays up to date while it is open (**Live**). Select it to see its headers
+and body. Its timeline says **Not routed** at **Route**, and choosing it
+says **No connection for stripe**: its source is not connected to anything
 yet.
 
 ### Connect the source to your app

@@ -9,8 +9,7 @@ arrived.
 ## The Requests list
 
 **Requests** lists every webhook the environment received, newest first,
-with what it is about, its size and when it arrived, and how its deliveries
-went. It stays up to date while it is open: **Live** means a new webhook
+with what it is about, how its deliveries went, and when it arrived. It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep
 its connection to the environment, it says **Refreshing every 5s** instead,
 and reads the list again every five seconds until it can. Narrow it with
@@ -100,10 +99,11 @@ The field across the top of every screen searches too: see
 
 ### Verification
 
-A webhook whose source [verifies](/docs/verifying-signatures) is marked
-**Verified**, **Held** (it failed, and was not delivered: its deliveries
+A webhook whose source [verifies](/docs/verifying-signatures) and that
+failed its check is marked **Held** (it was not delivered: its deliveries
 say **Not delivered**), or **Failed, delivered** (it failed under report
-mode). A test event sent from Durablehooks is marked **Test**.
+mode). One that passed is not marked: **Verification** narrows the list to
+**Verified**. A test event sent from Durablehooks is marked **Test**.
 
 ### Saved views
 
@@ -121,9 +121,11 @@ environment has its own, up to 50. There is no `dh` command for them.
 ## A request
 
 Click a request to open it beside the list, so you can read it and stay
-where you were. At the top are its event type, its method and path, when
-it was received, its size and its source; below them, what happened to it, from the moment it arrived to the
-last attempt of each delivery; and at the bottom **Body** and **Headers**,
+where you were. At the top are its event type, with its source and
+**Test** for a test event beside it, and under it its method and path, its
+size and when it was received; below them, its timeline, from the moment
+it arrived to the last attempt of each delivery; and at the bottom
+**Body** and **Headers**,
 exactly as it arrived (JSON laid out, text as text, and other bytes noted
 by their size).
 
@@ -149,27 +151,23 @@ while you work on your app.
 new test event from the same source: see
 [Deliveries](/docs/deliveries#edit-and-send).
 
-### The pipeline
-
-A line of four stages says where the webhook got to, and where it stopped:
-
-| Stage        | What it says                                                                                                                                                                                                                    |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Received** | Its method, size and content type. A test event says **Sent by Durablehooks as a test**.                                                                                                                                        |
-| **Verify**   | **Verified as Stripe**, **Held**, or **Failed, delivered** when its source only reports. Why it failed is on the timeline's Verify row, such as **Signature did not match**. A source that does not verify is **Not verified**. |
-| **Route**    | **Sent to 2 destinations**; **Skipped** for a held webhook; **No connection for stripe** when its source goes nowhere.                                                                                                          |
-| **Deliver**  | How its deliveries stand: **Delivered to 2 of 2**, **1 failed after 3 attempts**, **1 delivered, 1 retrying in 12 s**, or **Skipped**.                                                                                          |
-
-A stage that did nothing for this webhook is drawn grey, and says why.
-
 ### The timeline
 
-The **Timeline** card draws the same stages as rows, then a lane for each
-delivery, under its destination's name, with how it stands (**Delivered**,
-**Retrying · attempt 3 next**, **Failed after 3 attempts**) and where it is
-sent. Every row shares one line of time, so what happened at the same
-moment lines up. It stays up to date while it is open (**Live**), and a
-delivery waiting for a retry counts down to it: **next attempt in 12 s**.
+The **Timeline** card has a row for each stage, with how it stands in a
+word, then a lane for each delivery, under its destination's name:
+
+| Row          | What it says                                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Received** | When it arrived, on the line of time.                                                                                                    |
+| **Verify**   | **Verified**, **Held**, or **Failed, delivered** when its source only reports. **Not verified** when it does not verify.                 |
+| **Route**    | **Routed**; **Skipped** for a held webhook; **Not routed** when its source goes nowhere.                                                 |
+| **Deliver**  | A lane per delivery, each **Delivered**, **Retrying**, **Waiting** (for your machine), **Paused** or **Failed**. With none, **Skipped**. |
+
+A stage that did nothing for this webhook is drawn grey. Why it stands as
+it does is its detail, below the card: choose its row. Every row shares
+one line of time, so what happened at the same moment lines up. It stays
+up to date while it is open (**Live**), and a delivery waiting for a
+retry counts down to it: **next attempt in 12 s**.
 
 Each attempt is a bar, green where your app answered with a `2xx` and red
 where it did not, labelled with its status and how long it took
@@ -195,14 +193,14 @@ where it did not, labelled with its status and how long it took
   attempts, and says how many it leaves out between them (**25 more
   attempts**).
 
-The legend under the card names what the labels do not: the **Next
-attempt** outline, and **Folded time**, when the card draws them. On a narrow
-screen there is no line of time: each lane is a list of its attempts,
-with the time since the line before in the margin.
+When a wait is folded, a line under the card says so: **Folded time**. On a
+narrow screen there is no line of time: the stages are rows to choose, and
+each lane is a list of its attempts, with the time since the line before
+in the margin.
 
 ### Choosing what to read
 
-Choose a stage or an attempt, on the pipeline or the timeline, and its
+Choose a stage's row or an attempt's bar on the timeline, and its
 detail opens below. On a request's own page the address says what is
 chosen, so a link to it opens on the same thing; beside the list, **Open
 on its own page** opens on what you chose. With nothing chosen, a request
@@ -241,8 +239,8 @@ who asked: the header found and read, when it was signed against when it
 arrived, and which secret matched, by its last four. For one that failed,
 its **Reason**, with what to do behind the ⓘ beside it: see
 [Verifying signatures](/docs/verifying-signatures#reading-why-one-failed).
-A held webhook has no deliveries and no **Replay**: where its deliveries
-would be, the timeline says **Held · not delivered**, and **Check again**,
+A held webhook has no deliveries and no **Replay**: its Verify row says
+**Held** and its Deliver row **Skipped**, and **Check again**,
 on the Verify card, checks it with the source's secrets now, and delivers
 it if it passes. The
 timeline then draws it as it happened: the first check, how long it was
@@ -251,7 +249,7 @@ held, the check made again, and its deliveries from that moment.
 **Route** lists where routing sent it, each destination with when: **as it
 arrived**, **once it passed a check**, or **added by a replay** (a replay
 of the request gives it a delivery to a destination connected since). A
-webhook routed nowhere says so, with **See connections**.
+webhook routed nowhere says why, with **See connections**.
 
 ## Finding a request
 

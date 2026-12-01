@@ -150,7 +150,8 @@ describe("the Requests list", () => {
           ],
           next: null,
         });
-        s.expect(Locator.attr("data-verdict", "verified")).toHaveCount(2);
+        // Verified is the usual, and goes unmarked: only a failure is.
+        s.expect(Locator.attr("data-verdict", "verified")).toBeAbsent();
         s.expect(Locator.attr("data-verdict", "held")).toHaveText(/Held/);
         s.expect(Locator.attr("data-verdict", "delivered")).toHaveText(
           /Failed, delivered/,
@@ -298,10 +299,18 @@ describe("a request's Verification card", () => {
         s.expect(
           Locator.inside(card, Locator.attr("data-passed", "false")),
         ).toHaveCount(1);
-        // Said once where the lanes would be, with no button of its own.
-        s.expect(Locator.attr("data-slot", "held")).toHaveText(
-          "Held · not delivered",
-        );
+        // Held is the Verify row's word, and Deliver says it was skipped
+        // where the lanes would be, with no button of its own.
+        const axis = Locator.attr("data-slot", "timeline-axis");
+        s.expect(
+          Locator.inside(
+            axis,
+            HtmlLocator.role("button", { name: "Verify: Held" }),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(axis, Locator.attr("data-slot", "nothing-delivered")),
+        ).toHaveText(/^Deliver Skipped$/);
         s.expect(
           HtmlLocator.role("button", { name: "Replay this request" }),
         ).toBeAbsent();

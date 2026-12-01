@@ -60,8 +60,8 @@ A source can be connected to several destinations, and a destination can
 take several sources. Each webhook gets one delivery per destination its
 source is connected to, and each delivery succeeds or fails on its own.
 
-A webhook whose source no connection names is still stored, and its page
-says **Sent nowhere**.
+A webhook whose source no connection names is still stored, and its
+timeline says **Not routed**.
 
 ## Destinations
 

@@ -3,11 +3,14 @@
  * first, narrowed by source, by its verdict, by what became of its
  * deliveries, and by time.
  *
- * Each row is marked with its verdict (verified, held, or failed and
- * delivered anyway; nothing when it was not checked) and as a test event
- * when it is one. A held request has no deliveries, and says it is held
- * where they would be, never "Not routed". With none yet, it shows the
- * address to send them to, to copy, and no sentence about it.
+ * A row is what it is, how its deliveries stand, and when it arrived.
+ * It is marked when its verdict needs a look (held, or failed and
+ * delivered anyway; nothing when it was verified, which is the usual, or
+ * not checked) and as a test event when it is one. A held request has no
+ * deliveries, and says it is held where they would be, never "Not
+ * routed". Its identifier and size are the request's own page's, one
+ * click away. With none yet, it shows the address to send them to, to
+ * copy, and no sentence about it.
  *
  * A row opens its request in a panel beside the list (`#ui/split`), drawn
  * by the request's own page in its panel layout (`RequestPage`), so the
@@ -79,6 +82,7 @@ import * as Format from "#lib/format";
 import * as Columns from "../../domain/Columns.ts";
 import * as SavedViews from "../../domain/SavedViews.ts";
 import * as Since from "../../domain/Since.ts";
+import * as Verdict from "../../domain/Verdict.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
@@ -145,6 +149,14 @@ const verificationChoices = [
   { value: "none", label: "Not checked" },
 ];
 const isSince = Schema.is(Since.Since);
+
+/**
+ * Whether a row's verdict is marked: one that failed, held or delivered
+ * anyway. Verified is the usual, and the Verification filter finds it.
+ */
+const flagged = (verification: RequestListEntry["verification"]): boolean =>
+  Verdict.markOf(verification) !== null &&
+  Verdict.markOf(verification) !== "verified";
 
 const deliveriesChoices = [
   { value: "", label: "Any" },
@@ -426,7 +438,6 @@ export const RequestsPageNoDeps = Html.component({
     const { search } = route;
     const open = search.request;
     // With a request open beside it, the list has room for fewer columns.
-    const wide = open === undefined;
     const selected = Selection.selected(
       rowsOf(h.queries.page),
       open,
@@ -495,6 +506,7 @@ export const RequestsPageNoDeps = Html.component({
               current: item.id === open,
             })
               .ref(RowRef.at(item.id))
+              .attr("data-request", item.id)
               .on(
                 "click",
                 (click) =>
@@ -525,11 +537,12 @@ export const RequestsPageNoDeps = Html.component({
                         .children(`${item.method} ${item.path}`),
                     ],
               ),
-            (item.verification !== null || item.test) &&
+            (flagged(item.verification) || item.test) &&
               h.span
                 .class(cn("ml-2 inline-flex gap-1 align-middle"))
                 .children(
-                  VerdictMark(h, item.verification),
+                  flagged(item.verification) &&
+                    VerdictMark(h, item.verification),
                   item.test && TestMark(h),
                 ),
           ),
@@ -546,10 +559,6 @@ export const RequestsPageNoDeps = Html.component({
                     .children("–"),
               );
           }),
-          TableCell(h, {
-            hideBelow: "md",
-            class: cn("text-muted-foreground", !wide && "hidden"),
-          }).children(Code(h).children(Format.shortId(item.id))),
           TableCell(h).children(
             item.held
               ? Status(h)
@@ -557,11 +566,6 @@ export const RequestsPageNoDeps = Html.component({
                   .children(Dot(h, { tone: "destructive" }), "Not delivered")
               : DeliverySummary(h, item.deliveries),
           ),
-          TableCell(h, {
-            align: "end",
-            hideBelow: "sm",
-            class: cn("text-muted-foreground", !wide && "hidden"),
-          }).children(Format.bytes(item.bodySize)),
           TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(item.receivedAt))
             .children(Format.ago(now, item.receivedAt)),
@@ -739,16 +743,7 @@ export const RequestsPageNoDeps = Html.component({
                                   .children(path),
                               ),
                           ),
-                          TableHead(h, {
-                            hideBelow: "md",
-                            class: cn(!wide && "hidden"),
-                          }).children("Identifier"),
                           TableHead(h).children("Deliveries"),
-                          TableHead(h, {
-                            align: "end",
-                            hideBelow: "sm",
-                            class: cn(!wide && "hidden"),
-                          }).children("Size"),
                           TableHead(h, { align: "end" }).children("Received"),
                         ),
                       ),

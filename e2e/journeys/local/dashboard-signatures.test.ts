@@ -104,7 +104,8 @@ inChrome(
 
       // The request's page says it is held, and why.
       yield* page.navigate(`${dashboard}/requests/${heldId}`);
-      yield* page.says("Held · not delivered", "20 seconds");
+      yield* page.shows("[data-stage=verify][data-state=failed]", "20 seconds");
+      yield* page.says("Held");
       yield* page.says("No signature matched the secret ending 5a9b.");
       // It is given no delivery until it passes a check: Route is skipped.
       yield* page.shows("[data-stage=route][data-state=waiting]");
@@ -202,7 +203,7 @@ inChrome(
         "content-type: application/json\nx-tenant: acme-edited",
       );
       yield* page.click("[data-slot=edit-and-send-form] button[type=submit]");
-      yield* page.says("Sent by Durablehooks as a test", "20 seconds");
+      yield* page.shows("[data-slot=test-event]", "20 seconds");
       const opened = yield* page.address;
       expect(opened).toMatch(/\/requests\/req_\w+$/);
       expect(opened).not.toContain(heldId);

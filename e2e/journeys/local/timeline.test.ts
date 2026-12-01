@@ -7,11 +7,12 @@
  *
  * The documented promises (docs/timeline.md; the docs' "Inspecting
  * requests", "A request's timeline"):
- * - The pipeline says where the webhook got to: Verify, Route, Deliver.
+ * - The timeline's rows say where the webhook got to, a stage's state in
+ *   a word: Verify, Route, then Deliver.
  * - The timeline has a lane per delivery, under its destination's name,
  *   with every attempt in it, each named in words a screen reader reads,
  *   the wait before a retry included, and how the delivery stands.
- * - Choosing a stage or an attempt puts it in the address.
+ * - Choosing a stage's row or an attempt puts it in the address.
  * - An attempt's detail gives its response, and what was added to the
  *   request's own headers: every signature described by its secret's last
  *   four, and never its value.
@@ -157,21 +158,39 @@ inChrome(
       expect(billingSecret.code).toBe(0);
       const billingLastFour = billingSecret.stdout.trim().slice(-4);
 
-      // On a desktop's screen, the page leads with the pipeline and the
-      // timeline's axis.
+      // On a desktop's screen, the page leads with the timeline's axis, a
+      // row per stage with its state in a word, and no strip of stages
+      // above it.
       const page = yield* Chrome.launch(chromePath);
       yield* page.resize(1280, 900);
       const requestPage = `${open.webUrl}/app/env/${environment}/requests/${requestId}`;
       yield* page.navigate(requestPage);
-      yield* page.shows("[data-slot=pipeline]", "20 seconds");
-      yield* page.says("Verified as Stripe", "20 seconds");
-      yield* page.says("Sent to 2 destinations");
-      yield* page.says("Delivered to 2 of 2", "30 seconds");
+      const axis = "[data-slot=timeline-axis]";
+      expect(
+        yield* page.shows(
+          `${axis} [data-stage=verify][data-state=done] [data-slot=stage-state]`,
+          "20 seconds",
+        ),
+      ).toBe("Verified");
+      expect(
+        yield* page.shows(
+          `${axis} [data-stage=route][data-state=done] [data-slot=stage-state]`,
+        ),
+      ).toBe("Routed");
+      expect(
+        yield* page.evaluate(
+          `!!document.querySelector("[data-slot=pipeline]")`,
+        ),
+      ).toBe(false);
+      yield* page.shows(
+        `${axis} [data-lane="billing"][data-state=done]`,
+        "30 seconds",
+      );
+      yield* page.shows(`${axis} [data-lane="app"][data-state=done]`);
 
       // A lane per destination: billing's first attempt answered 500 and
       // was tried again after a wait, and its second went in; the app's
       // went in at once.
-      const axis = "[data-slot=timeline-axis]";
       const billingAttempts = yield* laneHeard(
         page,
         axis,
@@ -199,7 +218,7 @@ inChrome(
       ]);
 
       // Verify, chosen: its detail, and the address that links to it.
-      yield* page.click('[data-slot=pipeline] button[aria-label^="Verify: "]');
+      yield* page.click(`${axis} button[aria-label="Verify: Verified"]`);
       yield* page.shows("[data-slot=verification]", "10 seconds");
       yield* page.says("ending 4e1d");
       yield* page.says("Checked on arrival");
@@ -251,9 +270,13 @@ inChrome(
       expect(shown).not.toContain(secret);
       expect(shown).not.toContain(billingSecret.stdout.trim());
 
-      // On a phone's screen, each lane is a list of what happened in it.
+      // On a phone's screen, the stages are rows to choose, and each lane
+      // is a list of what happened in it.
       yield* page.resize(420, 760);
       const list = "[data-slot=timeline-list]";
+      yield* page.click(`${list} button[aria-label="Route: Routed"]`);
+      yield* page.shows("[data-slot=route]", "10 seconds");
+      yield* addressHas(page, /[?&]step=route\b/);
       yield* page.says("Attempt 1 · 500", "10 seconds");
       yield* page.says("Attempt 2 · 200");
       const listed = yield* laneHeard(

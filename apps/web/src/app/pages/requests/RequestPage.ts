@@ -1,9 +1,12 @@
 /**
  * One request: what was received, exactly as it arrived, and its timeline
- * (docs/timeline.md): the pipeline, where it got to and where it stopped;
- * the timeline's card, a row per stage and a lane per delivery on one time
- * axis; below it what is chosen there, a stage's detail or an attempt's;
- * and the body and headers as they came.
+ * (docs/timeline.md). Its head says what it is once: the title, its source
+ * and whether it is a test as badges beside it, and a line of facts (its
+ * method and path, its size, when it arrived). Then the timeline's card, a
+ * row per stage, each its name and its state in a word, and a lane per
+ * delivery on one time axis, where a stage's row or an attempt's bar is
+ * chosen; below it what is chosen there, a stage's detail or an
+ * attempt's, which says why; and the body and headers as they came.
  *
  * What is chosen is in the address (`?step=verify`, `?attempt=att_...`),
  * so it can be linked to; nothing chosen opens on the first thing that
@@ -19,10 +22,10 @@
  * (docs/signatures.md, "The dashboard"): the verdict's mark in its head,
  * then rows (checked as, mode, the secret that matched or the reason,
  * with the provider's hint and what to do behind an ⓘ), and every check
- * step by step, a line each. Each fact is said once: the pipeline and the
- * timeline say a stage's state in a word or two, the card why. A held
- * request was given no delivery, and says so in a line where its lanes
- * would be; it is checked again (**Check again**, in the card's head and
+ * step by step, a line each. Each fact is said once: the timeline says a
+ * stage's state in a word or two, the card why. A held request was given
+ * no delivery: its Deliver row says it was skipped, where its lanes would
+ * be; it is checked again (**Check again**, in the card's head and
  * nowhere else, the single-request endpoint), never replayed, which the
  * API refuses: a replay never goes round the check. What checking again
  * did is said in the endpoint's own four outcomes, until the page is
@@ -34,7 +37,8 @@
  * the panel beside the Requests and Deliveries lists (`#ui/split`), which
  * shows the same parts, with the same queries, Commands and rules, laid
  * out for its width: a bar with the identifier, its own page and a close,
- * a compact head, then the same timeline, what is chosen on it, and the
+ * a compact head with the same facts, then the same timeline (drawn as on
+ * a phone, with no axis), what is chosen on it, and the
  * body and headers. Which request a list has open is the list's (its
  * address), and the panel only says it was asked to close (`Closed`).
  * What is chosen on its timeline is the panel's own (`picked`), since the
@@ -80,10 +84,10 @@ import { Code, CodeBlock, Method, syntax } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { Hint } from "#ui/label";
 import { TextLink } from "#ui/link";
-import { Fact, Facts, Key, KeyValues, Value } from "#ui/list";
+import { Key, KeyValues, Value } from "#ui/list";
 import { Page, PageHeader } from "#ui/page";
 import { SplitPanelBar, SplitPanelBody } from "#ui/split";
-import { Loading, Note, State } from "#ui/state";
+import { Loading, Note } from "#ui/state";
 import { TabsIndicator, TabsList, TabsPanel, TabsTab } from "#ui/tabs";
 import { BadgeTip, InfoTip } from "#ui/tooltip";
 import { AttemptCard } from "../../components/AttemptDetail.ts";
@@ -91,7 +95,7 @@ import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Freshness, Problem } from "../../components/Parts.ts";
 import { ProviderName } from "../../components/Provider.ts";
-import { layout, Pipeline, TimelineCard } from "../../components/Timeline.ts";
+import { layout, TimelineCard } from "../../components/Timeline.ts";
 import {
   CheckSteps,
   Reason,
@@ -1026,7 +1030,7 @@ export const RequestPageNoDeps = Html.component({
               CardTitle(h).children("Verify"),
               h.span
                 .class(cn("text-xs text-muted-foreground"))
-                .children(Words.verifyLine(Words.verifyOf(timeline))),
+                .children(Words.verifyWord(Words.verifyOf(timeline))),
             ),
             h.div
               .class(cn("p-4"))
@@ -1257,28 +1261,6 @@ export const RequestPageNoDeps = Html.component({
         : notVerified(request);
     };
 
-    /**
-     * In the place of the lanes, when there are none, in a line: held (Check
-     * again is the Verify card's), or sent nowhere, which the Route row
-     * says why of.
-     */
-    const nothingDelivered = (request: RequestDetail) => {
-      const deliveriesNote = Verdict.deliveriesNote(request.verification);
-      return request.held && deliveriesNote !== null
-        ? State(h, {
-            title: deliveriesNote.title,
-            class: cn("py-5"),
-          }).attr("data-slot", "held")
-        : State(h, {
-            title: "Sent nowhere",
-            class: cn("py-5"),
-            action: h.a
-              .class(buttonVariants({ variant: "outline", size: "sm" }))
-              .attr("href", connections)
-              .children("See connections"),
-          });
-    };
-
     /** The request, once read, as the page or the panel lays it out. */
     const loaded = (request: RequestDetail) => {
       const path =
@@ -1286,14 +1268,6 @@ export const RequestPageNoDeps = Html.component({
           ? request.path
           : `${request.path}?${request.query}`;
       const replayingRequest = h.isRunning(ReplayRequest);
-      const sourcePage =
-        request.source === null
-          ? null
-          : href(
-              AppRoute.Source({
-                params: { environmentId, source: request.source },
-              }),
-            );
 
       const curl = CopyButton(h, {
         key: "curl",
@@ -1343,7 +1317,17 @@ export const RequestPageNoDeps = Html.component({
         eventType === null
           ? [Method(h, { class: cn("text-sm") }).children(request.method), path]
           : eventType;
-      // The page's head, with its facts; the panel's, in a line.
+      // What it is, said once, under the title: its method and path when
+      // the title is its event type, its size, and when it arrived. Its
+      // source and whether it is a test are the badges beside the title.
+      const facts = [
+        eventType === null ? undefined : `${request.method} ${path}`,
+        Format.bytes(request.body.byteLength),
+        Format.moment(request.receivedAt),
+      ]
+        .filter((part) => part !== undefined)
+        .join(" · ");
+      // The page's head; the panel's, laid out for its width.
       const head = inPanel
         ? [
             h.div
@@ -1361,18 +1345,7 @@ export const RequestPageNoDeps = Html.component({
                 h.p
                   .attr("data-slot", "facts")
                   .class(cn("mt-0.5 text-muted-foreground"))
-                  .children(
-                    [
-                      eventType === null
-                        ? undefined
-                        : `${request.method} ${path}`,
-                      Format.moment(request.receivedAt),
-                      Format.bytes(request.body.byteLength),
-                      request.headers["content-type"],
-                    ]
-                      .filter((part) => part !== undefined)
-                      .join(" · "),
-                  ),
+                  .children(facts),
                 h.div
                   .class(cn("mt-3 flex flex-wrap items-center gap-2"))
                   .children(replay, curl, editAndSend),
@@ -1381,8 +1354,7 @@ export const RequestPageNoDeps = Html.component({
         : [
             PageHeader(h, {
               title: titled,
-              meta:
-                eventType === null ? undefined : `${request.method} ${path}`,
+              meta: facts,
               beside: [
                 request.source !== null && Badge(h).children(request.source),
                 request.test && TestMark(h),
@@ -1409,25 +1381,6 @@ export const RequestPageNoDeps = Html.component({
                 ? "Nothing replayed: no source in the path."
                 : `Nothing replayed: no connection for ${request.source}.`,
             ),
-        !inPanel &&
-          Facts(h)
-            .key("facts")
-            .children(
-              Fact(h, {
-                label: "Received",
-                value: Format.moment(request.receivedAt),
-              }),
-              Fact(h, {
-                label: "Size",
-                value: [
-                  Format.bytes(request.body.byteLength),
-                  request.headers["content-type"],
-                ]
-                  .filter((part) => part !== undefined)
-                  .join(" · "),
-              }),
-              Fact(h, { label: "Source", value: request.source ?? "None" }),
-            ),
         ...AsyncResult.match(h.queries.timeline, {
           onInitial: () => [
             Card(h, { class: cn("mb-4") })
@@ -1446,8 +1399,6 @@ export const RequestPageNoDeps = Html.component({
               chosen: Words.choiceOf(shown, picked),
               names,
               choose,
-              sourcePage,
-              connections,
               replay: (lane: { readonly deliveryId: DeliveryId }) =>
                 RequestPageMessage.ClickedReplayDelivery({
                   deliveryId: lane.deliveryId,
@@ -1467,10 +1418,8 @@ export const RequestPageNoDeps = Html.component({
                 model.deliveryError?.deliveryId === lane.deliveryId,
             );
             return [
-              Pipeline(h, options).key("pipeline"),
               TimelineCard(h, {
                 ...options,
-                empty: nothingDelivered(request),
                 beside: Freshness(h, freshness),
               }).key("timeline"),
               laneFailure !== undefined &&

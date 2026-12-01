@@ -200,7 +200,7 @@ Once nothing fails that should not, take `mode` out (or write
 
 ## Reading why one failed
 
-**Requests** marks each checked webhook: **Verified**, **Held**, or
+**Requests** marks each webhook that failed its check: **Held**, or
 **Failed, delivered** under report mode. **Verification** narrows the list
 to **Verified**, **Failed** or **Not checked**. A held webhook's
 deliveries say **Not delivered**.

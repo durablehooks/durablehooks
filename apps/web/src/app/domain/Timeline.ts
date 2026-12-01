@@ -1,8 +1,9 @@
 /**
  * Every line a request's timeline says (docs/timeline.md, "What a person
- * sees"), each a short state and not a sentence: each stage's line and,
- * when it did nothing, why and the way to set it up; a lane's state, its
- * waits, marks and how it ended;
+ * sees"), each a short state and not a sentence: each stage's state in a
+ * word or two, as its row says it, and the longer line its detail heads
+ * with; when it did nothing, why; a lane's state, its waits, marks and how
+ * it ended;
  * each attempt as words a screen reader reads; who replayed; what we
  * added to an attempt, a signature described and never its value; and
  * what is chosen when the address chooses nothing.
@@ -226,14 +227,6 @@ export const deliverOf = (timeline: Timeline): DeliverStage =>
 export const stageTitle = (stage: { readonly _tag: string }): string =>
   stage._tag;
 
-/** What the request arrived as: `POST · 2.1 KB · application/json`. */
-export const receivedLine = (request: Timeline["request"]): string =>
-  request.test
-    ? "Sent by Durablehooks as a test"
-    : [request.method, Format.bytes(request.bodySize), request.contentType]
-        .filter((part): part is string => part !== null)
-        .join(" · ");
-
 /** What a reason comes to, in a few words for a stage's line. */
 export const reasonTitle = (reason: FailureReason): string => {
   switch (reason._tag) {
@@ -280,30 +273,26 @@ export const checkLine = (check: TimelineCheck, names: Names): string => {
 };
 
 /**
- * The Verify stage in a short state, as the pipeline says it: `Verified as
- * Stripe`, `Held`, `Failed, delivered`, or how a held one came out. Why it
- * failed is the check's own line on the timeline, and the Verify card's.
+ * The Verify stage's state, as its row says it: `Verified`, `Held`,
+ * `Failed, delivered`, `Not verified`; a held one checked again and let
+ * through, `Verified` or `Released`. Why it failed, and every check, are
+ * the stage's detail; the drawing shows when each was made.
  */
-export const verifyLine = (stage: VerifyStage): string => {
-  const first = stage.checks[0];
+export const verifyWord = (stage: VerifyStage): string => {
   const last = stage.checks.at(-1);
-  if (stage.state === "idle" || first === undefined || last === undefined) {
+  if (stage.state === "idle" || last === undefined) {
     return "Not verified";
   }
-  const held = stage.checks.filter(
-    (check) => failed(check) && check.verification?.mode === "enforce",
-  );
-  if (stage.checks.length > 1 && held.length > 0 && !failed(last)) {
-    const waited = millisBetween(first.at, last.at);
-    return `Held ${length(waited)}, then ${last.outcome === "released" ? "released" : "verified"}`;
-  }
-  if (stage.checks.length > 1 && failed(last)) {
-    return `Held · checked again ${stage.checks.length - 1 === 1 ? "once" : `${stage.checks.length - 1} times`}`;
+  if (last.verification === null) {
+    return "Released";
   }
   const mark = Verdict.markOf(last.verification);
-  return mark === "held" || mark === "delivered"
-    ? Verdict.markLabels[mark]
-    : checkLine(last, new Map());
+  if (mark === "verified") {
+    return stage.checks.length > 1 && last.outcome === "released"
+      ? "Released"
+      : "Verified";
+  }
+  return mark === null ? "Failed" : Verdict.markLabels[mark];
 };
 
 /** Why Verify did nothing, with the source named as code. */
@@ -314,7 +303,7 @@ export const notVerified = (
     ? { text: "Not verified: the path names no source", code: null }
     : { text: "Not verified: {} does not verify its webhooks", code: source };
 
-/** The Route stage in a line. */
+/** The Route stage in a line, as its detail says it in its head. */
 export const routeLine = (stage: RouteStage, source: string | null): string => {
   // Held: the Verify stage says so, and this one did nothing.
   if (stage.state === "waiting") {
@@ -327,16 +316,13 @@ export const routeLine = (stage: RouteStage, source: string | null): string => {
   return `Sent to ${count === 1 ? "1 destination" : `${count} destinations`}`;
 };
 
-/** Why Route did nothing, with the source named as code. */
-export const notRouted = (
-  source: string | null,
-): { readonly text: string; readonly code: string | null } =>
-  source === null
-    ? {
-        text: "The path names no source, so no connection could match it",
-        code: null,
-      }
-    : { text: "No connection sends {} anywhere", code: source };
+/** The Route stage's state, as its row says it. */
+export const routeWord = (stage: RouteStage): string =>
+  stage.state === "waiting"
+    ? "Skipped"
+    : stage.state === "idle"
+      ? "Not routed"
+      : "Routed";
 
 /** The next attempt a lane is waiting for, if it is. */
 export const nextOf = (lane: Lane): Next | undefined =>
@@ -353,71 +339,16 @@ const waitingFor = (lane: Lane): "next" | "machine" | "paused" | "none" => {
 };
 
 /**
- * The Deliver stage in a line: `Delivered to 3 of 3`, `1 failed after 6
- * attempts`, `2 delivered, 1 retrying in 1 m 12 s`.
+ * The Deliver stage's state, as its row says it when it has no lane to
+ * say it for it: `Skipped` (held, or sent nowhere); else how its
+ * deliveries stand together.
  */
-export const deliverLine = (
-  stage: DeliverStage,
-  lanes: ReadonlyArray<Lane>,
-  now: DateTime.Utc,
-): string => {
+export const deliverWord = (stage: DeliverStage): string => {
   const { delivered, failed: failures, pending } = stage;
-  const total = delivered + failures + pending;
-  if (stage.state === "idle" || total === 0) {
+  if (stage.state === "idle" || delivered + failures + pending === 0) {
     return "Skipped";
   }
-  if (pending === 0 && failures === 0) {
-    return `Delivered to ${delivered} of ${total}`;
-  }
-  const parts: Array<string> = [];
-  if (delivered > 0) {
-    parts.push(`${delivered} delivered`);
-  }
-  if (failures > 0) {
-    const failedLanes = lanes.filter((lane) => lane.status === "failed");
-    const only = failedLanes.length === 1 ? failedLanes[0] : undefined;
-    parts.push(
-      only === undefined
-        ? `${failures} failed`
-        : `${failures} failed${endedAfter(only)}`,
-    );
-  }
-  if (pending > 0) {
-    const waiting = lanes.filter((lane) => lane.status === "pending");
-    const only = pending === 1 ? waiting[0] : undefined;
-    if (only === undefined) {
-      parts.push(`${pending} pending`);
-    } else {
-      switch (waitingFor(only)) {
-        case "next": {
-          const next = nextOf(only);
-          const verb = only.attempts === 0 ? "due" : "retrying";
-          parts.push(
-            next === undefined
-              ? `1 ${verb}`
-              : `1 ${verb} ${countdown(next.at, now)}`,
-          );
-          break;
-        }
-        case "machine":
-          parts.push("1 waiting for your machine");
-          break;
-        case "paused":
-          parts.push("1 paused");
-          break;
-        case "none":
-          parts.push("1 pending");
-      }
-    }
-  }
-  return parts.join(", ");
-};
-
-const endedAfter = (lane: Lane): string => {
-  const ended = [...lane.steps].reverse().find((step) => step._tag === "Ended");
-  return ended?._tag === "Ended" && ended.reason === "attempts"
-    ? ` after ${unit(ended.attempts, "attempt")}`
-    : "";
+  return failures > 0 ? "Failed" : pending > 0 ? "Pending" : "Delivered";
 };
 
 /** How long until a moment, or that it has come: `in 1 m 12 s`, `now`. */
@@ -436,7 +367,36 @@ export const laneState = (lane: Lane): StageState =>
       ? "failed"
       : "waiting";
 
-/** How a lane stands, in words under its destination's name. */
+/**
+ * How a lane stands, in a word beside its destination's name: `Delivered`,
+ * `Failed`, `Retrying` (`Due` before its first attempt), `Waiting` (for a
+ * machine), `Paused`, `Pending`. The drawing says the rest: its attempts,
+ * a replay, where it ended.
+ */
+export const laneWord = (lane: Lane): string => {
+  switch (lane.status) {
+    case "delivered":
+      return "Delivered";
+    case "failed":
+      return "Failed";
+    case "pending":
+      switch (waitingFor(lane)) {
+        case "next":
+          return lane.attempts === 0 ? "Due" : "Retrying";
+        case "machine":
+          return "Waiting";
+        case "paused":
+          return "Paused";
+        case "none":
+          return "Pending";
+      }
+  }
+};
+
+/**
+ * How a lane stands, in the words a screen reader hears with its
+ * destination's name: what its word says, and how.
+ */
 export const laneLine = (lane: Lane): string => {
   const replayed = lane.steps.some((step) => step._tag === "Replayed");
   switch (lane.status) {
@@ -468,7 +428,7 @@ export const laneLine = (lane: Lane): string => {
   }
 };
 
-/** Where a lane's deliveries go, as written under its name. */
+/** Where a lane's deliveries go, as its name's title says. */
 export const laneAddress = (lane: Lane): string =>
   `${lane.via === "listen" ? "dh listen · " : ""}${lane.url.replace(/^https?:\/\//, "")}`;
 
@@ -493,6 +453,24 @@ export const endedText = (
       return "No machine was listening: run dh listen, then replay it.";
     case "machineDidNotTake":
       return "Not taken by the machine listening";
+  }
+};
+
+/**
+ * Why a delivery that ended with no attempt to choose ended, written where
+ * it ended: a machine's that no machine took. One that used up its
+ * attempts says so in its bars.
+ */
+export const endedWhy = (
+  ended: Extract<Step, { readonly _tag: "Ended" }>,
+): string | null => {
+  switch (ended.reason) {
+    case "attempts":
+      return null;
+    case "noMachineListening":
+      return "No machine was listening";
+    case "machineDidNotTake":
+      return "No machine took it within an hour";
   }
 };
 

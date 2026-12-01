@@ -255,8 +255,9 @@ signatures until the old one ends.
 
 ## The dashboard
 
-- **Requests.** A badge beside the path: **Verified**, **Held**, or
-  **Failed, delivered** under report mode, and **Test** for a test event.
+- **Requests.** A badge beside the path for a verdict that failed:
+  **Held**, or **Failed, delivered** under report mode (a verified one,
+  the usual, is not marked), and **Test** for a test event.
   A held row's deliveries say "Not delivered", never "Not routed". The
   filter is **Verification** (Any, Verified, Failed, Not checked), the
   API's own three, in the address as `verification`.
@@ -274,9 +275,9 @@ signatures until the old one ends.
   secret puts right (`NoSecret`, `NoMatch`). **Check again** is offered
   only while the request is held; what it did is said in the endpoint's
   four outcomes until the page is left. A held request has no Replay
-  button. Where its deliveries would be: "Held: not delivered, because
-  verification failed", or in report mode "Failed verification, delivered
-  anyway". For the two reasons a secret puts right, **Test a secret**: a
+  button. Its timeline's Verify row says "Held" (in report mode "Failed,
+  delivered"), and where its deliveries would be, its Deliver row
+  "Skipped". For the two reasons a secret puts right, **Test a secret**: a
   secret pasted there is checked in the browser, with the signatures
   context's own check, against the request's body and headers and its
   arrival, under the scheme routing gives the source now (else the one it

@@ -14,6 +14,10 @@
  * the same request; the row last moved to or opened (`cursor`, a
  * delivery) tells them apart.
  *
+ * A row is how the delivery stands, where it went, which request it is,
+ * what answered last and how many attempts it took; how long an attempt
+ * took is the attempt's own detail, in the panel.
+ *
  * "Save view", at the end of the filter bar, keeps the list as it is
  * narrowed as one of the person's saved views (`components/SaveView.ts`).
  */
@@ -556,15 +560,6 @@ export const DeliveriesPageNoDeps = Html.component({
             hideBelow: "md",
             class: cn("text-muted-foreground", !wide && "hidden"),
           }).children(String(delivery.attemptCount)),
-          TableCell(h, {
-            align: "end",
-            hideBelow: "md",
-            class: cn("text-muted-foreground", !wide && "hidden"),
-          }).children(
-            delivery.lastDurationMillis === null
-              ? "—"
-              : Format.duration(delivery.lastDurationMillis),
-          ),
           TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(delivery.createdAt))
             .children(Format.ago(now, delivery.createdAt)),
@@ -765,11 +760,6 @@ export const DeliveriesPageNoDeps = Html.component({
                             hideBelow: "md",
                             class: cn(!wide && "hidden"),
                           }).children("Attempts"),
-                          TableHead(h, {
-                            align: "end",
-                            hideBelow: "md",
-                            class: cn(!wide && "hidden"),
-                          }).children("Took"),
                           TableHead(h, { align: "end" }).children("Created"),
                         ),
                       ),

@@ -1,6 +1,6 @@
 /**
  * Every sentence a request's timeline says (`domain/Timeline.ts`), as
- * plain functions: lengths of time, each stage's line, a lane's state, its
+ * plain functions: lengths of time, each stage's word and line, a lane's state, its
  * waits and marks, an attempt read out, who replayed, a signature
  * described and never its value, and what is chosen by default.
  */
@@ -56,82 +56,71 @@ describe("lengths of time", () => {
 });
 
 describe("the stages", () => {
-  test("retrying: verified, sent to three, one retrying with its countdown", () => {
+  test("retrying: verified, routed, and how its deliveries stand together", () => {
     const timeline = retrying();
-    expect(Words.receivedLine(timeline.request)).toBe(
-      "POST · 2.1 KB · application/json",
-    );
-    expect(Words.verifyLine(Words.verifyOf(timeline))).toBe(
-      "Verified as Stripe",
-    );
+    expect(Words.verifyWord(Words.verifyOf(timeline))).toBe("Verified");
+    expect(Words.routeWord(Words.routeOf(timeline))).toBe("Routed");
+    // Its detail says where it went.
     expect(Words.routeLine(Words.routeOf(timeline), "stripe")).toBe(
       "Sent to 3 destinations",
     );
-    expect(
-      Words.deliverLine(Words.deliverOf(timeline), timeline.lanes, now),
-    ).toBe("2 delivered, 1 retrying in 1 m 12 s");
+    expect(Words.deliverWord(Words.deliverOf(timeline))).toBe("Pending");
   });
 
   test("held, then released by a check made again", () => {
     const timeline = heldThenReleased();
     const verify = Words.verifyOf(timeline);
-    expect(Words.verifyLine(verify)).toBe("Held 41 m 12 s, then verified");
+    expect(Words.verifyWord(verify)).toBe("Verified");
     const [arrival, again] = verify.checks;
     if (arrival === undefined || again === undefined) throw new Error();
-    // Held is the stage's own line: the check says why.
+    // Each check, as a screen reader hears its mark.
     expect(Words.checkLine(arrival, names)).toBe("Signature did not match");
     expect(Words.checkLine(again, names)).toBe(
       "Checked again by Sam Rivera · verified, released",
     );
-    expect(
-      Words.deliverLine(Words.deliverOf(timeline), timeline.lanes, now),
-    ).toBe("Delivered to 2 of 2");
+    expect(Words.deliverWord(Words.deliverOf(timeline))).toBe("Delivered");
   });
 
-  test("not routed: every stage says why it did nothing", () => {
+  test("not routed: each stage that did nothing says so in a word", () => {
     const timeline = unrouted();
-    expect(Words.verifyLine(Words.verifyOf(timeline))).toBe("Not verified");
+    expect(Words.verifyWord(Words.verifyOf(timeline))).toBe("Not verified");
     expect(Words.notVerified("shopify")).toEqual({
       text: "Not verified: {} does not verify its webhooks",
       code: "shopify",
     });
+    expect(Words.routeWord(Words.routeOf(timeline))).toBe("Not routed");
     expect(Words.routeLine(Words.routeOf(timeline), "shopify")).toBe(
       "No connection for shopify",
     );
-    expect(Words.notRouted("shopify").text).toBe(
-      "No connection sends {} anywhere",
-    );
-    expect(
-      Words.deliverLine(Words.deliverOf(timeline), timeline.lanes, now),
-    ).toBe("Skipped");
+    expect(Words.deliverWord(Words.deliverOf(timeline))).toBe("Skipped");
   });
 
   test("a held request is held at Verify, and skips Route", () => {
-    expect(
-      Words.routeLine(
-        {
-          _tag: "Route",
-          state: "waiting",
-          at: null,
-          destinations: [],
-          why: "held",
-        },
-        "stripe",
-      ),
-    ).toBe("Skipped");
+    const held = {
+      _tag: "Route",
+      state: "waiting",
+      at: null,
+      destinations: [],
+      why: "held",
+    } as const;
+    expect(Words.routeWord(held)).toBe("Skipped");
+    expect(Words.routeLine(held, "stripe")).toBe("Skipped");
     // Held on its first check, before any check made again.
     const verify = Words.verifyOf(heldThenReleased());
     const [arrival] = verify.checks;
     if (arrival === undefined) throw new Error();
-    expect(Words.verifyLine({ ...verify, checks: [arrival] })).toBe("Held");
+    expect(Words.verifyWord({ ...verify, checks: [arrival] })).toBe("Held");
   });
 });
 
 describe("a lane", () => {
-  test("says how it stands, and where it goes", () => {
+  test("says how it stands in a word, in words with its name, and where it goes", () => {
     const [api, billing, laptop] = retrying().lanes;
     if (api === undefined || billing === undefined || laptop === undefined)
       throw new Error();
+    expect(Words.laneWord(api)).toBe("Delivered");
+    expect(Words.laneWord(billing)).toBe("Retrying");
+    expect(Words.laneWord(laptop)).toBe("Delivered");
     expect(Words.laneLine(api)).toBe("Delivered");
     expect(Words.laneLine(billing)).toBe("Retrying · attempt 3 next");
     expect(Words.laneLine(laptop)).toBe("Delivered by your machine");
@@ -140,9 +129,11 @@ describe("a lane", () => {
     );
     const [, deploys] = failedThenReplayed().lanes;
     if (deploys === undefined) throw new Error();
+    expect(Words.laneWord(deploys)).toBe("Delivered");
     expect(Words.laneLine(deploys)).toBe("Delivered after a replay");
     const [, waiting] = machine().lanes;
     if (waiting === undefined) throw new Error();
+    expect(Words.laneWord(waiting)).toBe("Waiting");
     expect(Words.laneLine(waiting)).toBe("Waiting for your machine");
   });
 
@@ -212,6 +203,23 @@ describe("a lane", () => {
         attempts: 0,
       }),
     ).toBe("No machine was listening: run dh listen, then replay it.");
+    // Where it ended, why only where no attempt says it.
+    expect(
+      Words.endedWhy({
+        _tag: "Ended",
+        at: T0,
+        reason: "attempts",
+        attempts: 6,
+      }),
+    ).toBeNull();
+    expect(
+      Words.endedWhy({
+        _tag: "Ended",
+        at: T0,
+        reason: "noMachineListening",
+        attempts: 0,
+      }),
+    ).toBe("No machine was listening");
     expect(
       Words.nextLine(
         { _tag: "Next", at: DateTime.add(now, { seconds: 72 }) },

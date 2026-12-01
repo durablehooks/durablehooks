@@ -383,9 +383,9 @@ Each ends in something that runs.
 8. The request timeline, then outbound.
    - **8a, the request timeline.** Built, not yet deployed: a request's
      page leads with everything that happened to the webhook. The
-     pipeline (Received, Verify, Route, Deliver) says where it got to and
-     where it stopped; the timeline draws a row per stage and a lane per
-     delivery on one time axis, short intervals to scale and anything over
+     timeline's rows (Received, Verify, Route, Deliver), each with its
+     state in a word, say where it got to and where it stopped; it draws a
+     row per stage and a lane per delivery on one time axis, short intervals to scale and anything over
      a second a gap of fixed width, with every attempt, the waits for a
      retry, a machine or a pause, replays (by whom) and retargets, and a
      countdown to the next attempt. Choosing an attempt shows its response,
