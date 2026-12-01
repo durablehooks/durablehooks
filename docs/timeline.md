@@ -108,7 +108,9 @@ What a lane shows, in words a customer uses:
 A card, "Attempt 2 of 6 to `billing`", with its outcome, duration and
 start in its head, and Replay for its delivery.
 
-- **When and where:** Sent to (the URL it went to), Started, Took.
+- **When and where:** Sent to (the URL it went to; for an attempt from
+  before that was kept, the lane's address, or "Not recorded for this
+  attempt" once the destination has moved since), Started, Took.
 - **The response:** its status, its headers (a `set-cookie` by name only,
   "Its value is not kept"; past what is kept, "Only the first of its
   headers were kept."), and its body's excerpt as before. A timeout or a
@@ -122,8 +124,9 @@ start in its head, and Replay for its delivery.
   sender's own signature, sent as it came". Only the secrets that signed
   are named: a scheme whose header carries one signature signs with the
   current secret alone (`Pattern.signsWith`). The headers forwarded from
-  the request are counted and named by a link to the Headers tab, not
-  repeated.
+  the request are named, so a header of the sender's we dropped (an
+  `x-durablehooks-*`) is told apart, with a link to the Headers tab for
+  their values, which are not repeated.
 
 An attempt drawn in a run (below) says so above its detail, "Drawn as one
 bar: 5 attempts that failed alike.", with a button for each.
@@ -222,11 +225,14 @@ rows written does not move):
   headers are made (`DeliveryHeaders.ts` returns it beside them), so
   nothing reads a signature to redact it, and it names exactly the
   secrets that signed. A machine's attempt gets the same, from its `Take`.
-- **The response's headers,** at most 50 and 8 KB, by `HttpSender`
+- **The response's headers,** at most 50 and 8 KB (of names and values,
+  as UTF-8, the last value cut at a character), by `HttpSender`
   (`adapters/http`), for the dispatcher and `dh listen` alike. A
   `set-cookie` is kept by name only. A machine reports them in `Outcome`
   as a new optional field (the relay's protocol only grows); an older `dh`
-  reports none, and its attempts say so.
+  reports none, and its attempts say so. What a machine reports is its
+  client's to choose, so the same rule is applied again where every
+  attempt is recorded (`asKept`, in `settle`).
 
 - **Who asked** for a replay or a check made again, on the event the log
   already writes for it (`by`).
@@ -307,7 +313,9 @@ none of this; the admin contract has no timeline.
 ## Limits
 
 - A lane draws at most its first 10 and last 40 attempts, the rest folded
-  into one break that says how many; the answer carries the count.
+  into one break that says how many; the answer carries the count. The
+  attempts folded away cannot be chosen on the timeline; each is still
+  read whole by its identifier, which the delivery's own read lists.
 - The timeline names the destinations a request has deliveries for, at
   most what routing allows a source.
 - A replay or a check made again before who asked was recorded says only

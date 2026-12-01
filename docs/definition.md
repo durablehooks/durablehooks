@@ -385,7 +385,12 @@ Each ends in something that runs.
      step, and Check again. What is chosen is in the address. The public
      API serves it (`GET .../requests/:requestId/timeline`, and one
      attempt whole), worked out in the delivery context from what the
-     environment already keeps (see "Request timeline"). The design is
+     environment already keeps (see "Request timeline"). A lane of more
+     than 50 attempts keeps its first 10 and last 40, the attempts between
+     and what happened among them folded into one break that says how
+     many: those cannot be chosen from the timeline, and each is still
+     read whole by its identifier, which the delivery's own read
+     (`GET .../deliveries/:deliveryId`) lists. The design is
      `docs/timeline.md`. Left for later: `dh requests timeline`, a pause
      drawn on every delivery it held (see Known gaps), and filters and
      transforms, which come as stages of the same pipeline.
@@ -669,6 +674,16 @@ Each ends in something that runs.
   recorded (`DeliveryResumed`), and only from the lane's last point before
   it; on a delivery the dispatcher sends, an ended pause is not drawn at
   all, and its next attempt simply comes later.
+- **A late attempt can be shown with a later hand-out's headers.** What a
+  hand-out added is written on the delivery with its claim, and taken by
+  the attempt that claim comes to. A claim that has lapsed is not ended,
+  so a machine that reports after reconnecting is still listened to
+  (docs/relay.md); but when the delivery is handed out again, the claim
+  made over the lapsed one writes its own hand-out's headers over the
+  first's. An attempt the first claim then reports, which is taken, is
+  shown with what the second hand-out added: the same kinds of header,
+  and a signature over a newer time. Keeping a hand-out's headers per
+  claim would close it.
 - **A retry's wait, as a timeline draws it, includes the queue.** It runs
   from the end of the failed attempt to the start of the next, so the time
   a retry's message spent on the queue, or waiting for the sweep after a
