@@ -54,6 +54,15 @@ export const mapOf = (definition: RoutingDefinition): ReadonlyArray<MapRow> => {
     }));
 };
 
+/**
+ * The sources routing names, in `sources` or a connection: what the map
+ * draws on its left. Whether a source is in routing is read from here
+ * wherever the map is beside it, not from the sources' overview, which is
+ * read apart and may be older than the routing the map is drawn from.
+ */
+export const routedOf = (definition: RoutingDefinition): ReadonlySet<string> =>
+  new Set(mapOf(definition).map((row) => row.source));
+
 /** The destinations no source is connected to: nothing is sent there. */
 export const unconnected = (
   definition: RoutingDefinition,

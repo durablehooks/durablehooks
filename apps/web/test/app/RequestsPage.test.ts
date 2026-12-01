@@ -343,6 +343,21 @@ describe("RequestsPage", () => {
     );
 
     it.effect(
+      "another row's click, with a request open, moves the panel in the same step of history, so Back closes it",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.click(link(3)).expectExact(Router.PatchSearch);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: requestId(3) },
+            history: "replace",
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+        }),
+    );
+
+    it.effect(
       "the open request is drawn beside the list, its row marked, and the list narrower",
       () =>
         Effect.gen(function* () {
@@ -458,6 +473,26 @@ describe("RequestsPage", () => {
           const none = yield* open();
           none.loaded("routing", routing).loaded("page", rows);
           none.fireDocument("keydown", { key: "Escape" }).expectIgnored();
+        }),
+    );
+
+    it.effect(
+      "closed on a page its row is not on, focus goes back to the list, never to nothing",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(9) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.fireDocument("keydown", { key: "Escape" });
+          expect(asked(s)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
+          expect(s.pending[1]?.command.args).toMatchObject({
+            ref: { key: "RequestsList" },
+          });
+          s.expect(Locator.tag("table")).toHaveAttribute("tabindex", "-1");
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
         }),
     );
   });

@@ -259,8 +259,9 @@ export const DestinationSecretNoDeps = Html.component({
     const previous =
       summary !== null &&
       summary.previous.map((each) =>
+        // Two previous ones may end alike: their ends tell them apart.
         h.p
-          .key(each.lastFour)
+          .key(each.lastFour + Format.moment(each.acceptedUntil))
           .class(cn("mt-1 text-xs text-muted-foreground"))
           .children(
             `The previous one ending ${each.lastFour} is accepted until ${Format.moment(each.acceptedUntil)}.`,

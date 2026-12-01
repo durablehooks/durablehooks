@@ -31,10 +31,7 @@
  * (`AddToConfig`); secrets are set here, or from the terminal.
  */
 import type { DestinationActivity } from "@durablehooks/delivery/application/Activity";
-import type {
-  SourceOverview,
-  SourcesOverview,
-} from "@durablehooks/api/Sources";
+import { SourceOverview, SourcesOverview } from "@durablehooks/api/Sources";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import type { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { Component, Head } from "@effect/ui";
@@ -104,7 +101,7 @@ export const carries = (
   const verifying = sources.filter((source) => source.verify !== null);
   const fresh = verifying.filter((source) => source.verify?.goesStale === true);
   return [
-    "webhook-id, webhook-timestamp and webhook-signature: our signature, with the destination's secret.",
+    "webhook-id, webhook-timestamp and webhook-signature: our signature, with the destination's secret, unless the sender sent webhook-* headers of its own (above).",
     ...(verifying.length === 0
       ? []
       : [
@@ -118,11 +115,54 @@ export const carries = (
   ];
 };
 
+/**
+ * What a delivery carries, from the sources routing connects to a
+ * destination, as far as their overview has been read: until it answers,
+ * or when it could not, the lines that depend on it are left out and a
+ * line says why.
+ */
+export const carriesNow = (
+  sources: AsyncResult.AsyncResult<SourcesOverview, unknown>,
+  connected: ReadonlySet<string>,
+): ReadonlyArray<string> =>
+  AsyncResult.isSuccess(sources)
+    ? carries(
+        sources.value.sources.filter((source) => connected.has(source.name)),
+      )
+    : [
+        ...carries([]),
+        AsyncResult.isFailure(sources)
+          ? "The sources could not be read just now, so whether they add x-durablehooks-verified or a provider's fresh signature is not said here."
+          : "The sources are still being read, so whether they add x-durablehooks-verified or a provider's fresh signature is not said yet.",
+      ];
+
+/**
+ * The sources' overview, each source told whether routing names it by the
+ * routing the map is drawn from: the two are read apart, and after
+ * `dh apply` one can answer before the other, which would draw a route to
+ * a source while its row offered **Add to config**.
+ */
+export const routedBy = (
+  applied: AppliedRouting,
+  overview: SourcesOverview,
+): SourcesOverview => {
+  const routed = RoutingMap.routedOf(applied.definition);
+  return new SourcesOverview({
+    ...overview,
+    sources: overview.sources.map((source) =>
+      source.inRouting === routed.has(source.name)
+        ? source
+        : new SourceOverview({ ...source, inRouting: routed.has(source.name) }),
+    ),
+  });
+};
+
 /** A destination's health as a badge on the map. */
 const healthBadge: Readonly<Record<DestinationHealth.State, BadgeVariant>> = {
   Failing: "destructive",
   Failed: "destructive",
   Retrying: "warning",
+  Unknown: "warning",
   Healthy: "success",
   Idle: "outline",
 };
@@ -188,6 +228,21 @@ export const ConnectionsPageNoDeps = Html.component({
             (each) => each.destination === name,
           ) ?? DestinationHealth.quiet(name))
         : null;
+
+    /**
+     * Whether the activity read every pending delivery: when it did not, a
+     * destination it lists nothing retrying of may have some all the same,
+     * and one it does not list at all is not known to be quiet.
+     */
+    const retryingMore =
+      AsyncResult.isSuccess(h.queries.activity) &&
+      h.queries.activity.value.retryingMore;
+
+    /** Its state, by the Overview's rule, once the activity is read. */
+    const stateOf = (
+      health: DestinationActivity | null,
+    ): DestinationHealth.State | null =>
+      health === null ? null : DestinationHealth.of(health, retryingMore);
 
     /** What puts a source right, as a link, or the dialog that says it. */
     const fixOf = (
@@ -361,7 +416,7 @@ export const ConnectionsPageNoDeps = Html.component({
       health: DestinationActivity | null,
     ) => {
       const url = applied.definition.destinations[destination.name]?.url ?? "";
-      const state = health === null ? null : DestinationHealth.of(health);
+      const state = stateOf(health);
       return RouteEnd(h, {
         look:
           state !== null && DestinationHealth.needsPerson(state)
@@ -422,16 +477,12 @@ export const ConnectionsPageNoDeps = Html.component({
         (name) => overview?.sources.find((each) => each.name === name) ?? [],
       );
       const idle = RoutingMap.unconnected(applied.definition);
-      const stateOf = (name: string) => {
-        const health = healthOf(name);
-        return health === null ? null : DestinationHealth.of(health);
-      };
       const lines: Array<RouteLine> = rows.flatMap((row, from) =>
         row.destinations.map((destination) => {
           const to = destinations.findIndex(
             (each) => each.name === destination.name,
           );
-          const state = stateOf(destination.name);
+          const state = stateOf(healthOf(destination.name));
           const failing =
             state !== null && DestinationHealth.needsPerson(state);
           const retrying = state === "Retrying";
@@ -726,7 +777,7 @@ export const ConnectionsPageNoDeps = Html.component({
           (secret) => secret.kind === "destination" && secret.name === name,
         ) ?? null;
       const health = healthOf(name);
-      const state = health === null ? null : DestinationHealth.of(health);
+      const state = stateOf(health);
       const facts = [
         from.length === 0 ? "from no source" : `from ${from.join(", ")}`,
         listen ? "via dh listen" : null,
@@ -804,12 +855,13 @@ export const ConnectionsPageNoDeps = Html.component({
 
     const destinationsSection = (
       applied: AppliedRouting,
-      sources: ReadonlyArray<SourceOverview> | null,
+      sources: AsyncResult.AsyncResult<SourcesOverview, unknown>,
     ) => {
       const names = DestinationHealth.ordered(
         Object.keys(applied.definition.destinations)
           .sort()
           .map((name) => healthOf(name) ?? DestinationHealth.quiet(name)),
+        retryingMore,
       ).map((each) => each.destination);
       const secrets = AsyncResult.isSuccess(h.queries.secrets)
         ? h.queries.secrets.value
@@ -862,19 +914,7 @@ export const ConnectionsPageNoDeps = Html.component({
           names.length > 0 &&
             VerifyInCode(h, {
               props: {
-                carries: [
-                  ...carries(
-                    (sources ?? []).filter((source) =>
-                      connected.has(source.name),
-                    ),
-                  ),
-                  // Without the sources, whether they verify is not known.
-                  ...(sources === null
-                    ? [
-                        "The sources could not be read just now, so whether they add x-durablehooks-verified or a provider's fresh signature is not said here.",
-                      ]
-                    : []),
-                ],
+                carries: carriesNow(sources, connected),
               },
             }),
         );
@@ -886,7 +926,7 @@ export const ConnectionsPageNoDeps = Html.component({
         onFailure: (failed) => [head(undefined), Problem(h, failureOf(failed))],
         onSuccess: ({ value: applied }) => {
           const sources = AsyncResult.isSuccess(h.queries.sources)
-            ? h.queries.sources.value
+            ? routedBy(applied, h.queries.sources.value)
             : undefined;
           const names = Object.keys(applied.definition.destinations);
           return [
@@ -903,14 +943,10 @@ export const ConnectionsPageNoDeps = Html.component({
                   sourcesHeader(false),
                   Card(h).children(Problem(h, failureOf(failed))),
                 ),
-              onSuccess: ({ value }) => sourcesSection(value, names),
+              onSuccess: ({ value }) =>
+                sourcesSection(routedBy(applied, value), names),
             }),
-            destinationsSection(
-              applied,
-              AsyncResult.isFailure(h.queries.sources)
-                ? null
-                : (sources?.sources ?? []),
-            ),
+            destinationsSection(applied, h.queries.sources),
           ];
         },
       }),

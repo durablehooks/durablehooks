@@ -247,7 +247,8 @@ first arrived. One that passes is delivered to where routing sends its
 source now.
 
 - **One webhook:** **Check again** on its page, or **Set as stripe's
-  secret and check again** once a secret you tested there passes.
+  secret and check again** once a secret you tested there passes. The
+  secret it replaces is still accepted for a day, as when you roll one.
 - **Everything a source holds:** **Check N again** on the source's
   screen, under **Failed verification**. It goes through every held
   webhook a batch at a time and says what came of them in one line, such

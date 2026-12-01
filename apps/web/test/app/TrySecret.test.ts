@@ -9,6 +9,7 @@
 import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import * as Checks from "@durablehooks/signatures/domain/Check";
 import { stripe } from "@durablehooks/signatures/domain/presets/Stripe";
 import { CryptoAtOnce } from "@durablehooks/testing/CryptoAtOnce";
 import { it } from "@durablehooks/testing/it";
@@ -38,6 +39,7 @@ import { checkedTimeline } from "./timelines.ts";
 import {
   checkedAgain,
   checkedRequest,
+  current,
   failures,
   passed,
   verdict,
@@ -174,7 +176,38 @@ describe("how a scheme is shown, as its provider", () => {
       },
     ],
   ] as const)("a request checked as %s", (scheme, shown) => {
-    expect(Verdict.checkedAs(scheme)).toEqual(shown);
+    expect(Verdict.checkedAs(scheme, passed())).toEqual(shown);
+  });
+
+  test("a request checked as a preset says the time its check allowed, never the preset's own", () => {
+    // Routing allowed ten minutes: the request names only "stripe".
+    const tenMinutes = Checks.matched(
+      [
+        ...passed().steps.filter(
+          (step) =>
+            step._tag !== "TimestampWithin" && step._tag !== "SignatureMatched",
+        ),
+        Checks.timestamp({
+          header: "stripe-signature",
+          signedSeconds: Math.floor(
+            DateTime.toEpochMillis(DateTime.makeUnsafe(stripe.example.at)) /
+              1000,
+          ),
+          at: DateTime.makeUnsafe(stripe.example.at),
+          toleranceSeconds: 600,
+        }).step,
+      ],
+      "signature",
+      [current],
+      current,
+    );
+    expect(Verdict.checkedAs("stripe", tenMinutes).caption).toBe(
+      "Preset · HMAC signature in stripe-signature · within 10 minutes",
+    );
+    // A check that never read a timestamp says no time.
+    expect(Verdict.checkedAs("stripe", failures.MissingHeader).caption).toBe(
+      "Preset · HMAC signature in stripe-signature",
+    );
   });
 });
 
@@ -360,10 +393,12 @@ describe("the form that tests a secret", () => {
             }),
           )
           .expectExact(SetTriedSecret);
+        // The secret it replaces stays accepted for a day beside it.
         expect(story.pending[0]?.command.args).toMatchObject({
           environmentId,
           source: "stripe",
           verify: "stripe",
+          keepPreviousSeconds: 86_400,
           pushed: false,
         });
         story
@@ -391,6 +426,46 @@ describe("the form that tests a secret", () => {
         );
         expect(story.model.tried?.verified).toBe(false);
         expect(story.current.emitted).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "before routing is read, a secret that passed is not offered the set, which would check it only with the scheme the request was checked as",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TrySecretNoDeps, props);
+        s.keepPending("routing");
+        s.fire(Locator.attr("data-slot", "try-secret"), "submit", {
+          entries: [["secret", "whsec_right"]],
+        }).expectExact(TrySecretOnRequest);
+        s.resolve(
+          TrySecretOnRequest,
+          TrySecretMessage.CompletedTrySecret({ check: passed() }),
+        );
+        const set = HtmlLocator.role("button", {
+          name: "Set as stripe's secret and check again",
+        });
+        s.expect(set).toBeAbsent();
+        s.loaded("routing", routingWith("stripe"));
+        s.expect(set).toExist();
+        s.expect(
+          Locator.text("The secret it replaces is still accepted for a day."),
+        ).toExist();
+
+        const story = yield* Story.make(TrySecretNoDeps, props);
+        story.keepPending("routing");
+        story
+          .send(
+            TrySecretMessage.SubmittedTrySecretForm({
+              secret: Redacted.make("whsec_right"),
+              intent: "set",
+            }),
+          )
+          .expectExact(TrySecretOnRequest);
+        story.resolve(
+          TrySecretOnRequest,
+          TrySecretMessage.CompletedTrySecret({ check: passed() }),
+        );
       }),
   );
 

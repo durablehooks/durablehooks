@@ -18,6 +18,7 @@ import { Component, Query, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story, TestHost } from "@effect/ui/testing";
 import { DateTime, Effect, Redacted } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
 import * as Format from "#lib/format";
 import { Filter, FilterEvents } from "#ui/filter";
@@ -33,6 +34,7 @@ import {
 } from "../../src/app/pages/connections/AddToConfig.ts";
 import {
   carries,
+  carriesNow,
   ConnectionsPageNoDeps,
 } from "../../src/app/pages/connections/ConnectionsPage.ts";
 import {
@@ -1614,7 +1616,21 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
     () =>
       Effect.gen(function* () {
         const s = yield* open();
-        s.loaded("routing", routing())
+        s.loaded(
+          "routing",
+          routing({
+            destinations: {
+              billing: { url: "https://api.acme.test/hooks" },
+              audit: { url: "https://audit.acme.test/in" },
+            },
+            connections: [
+              { source: "stripe", destination: "billing" },
+              { source: "stripe", destination: "audit" },
+              { source: "github", destination: "billing" },
+              { source: "shopify", destination: "audit" },
+            ],
+          }),
+        )
           .loaded(
             "sources",
             sources(
@@ -1667,6 +1683,111 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
   );
 
   it.effect(
+    "a destination the activity does not list is quiet only when every pending delivery was read",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("routing", routing())
+          .loaded("sources", verifying)
+          .loaded("secrets", [])
+          .loaded("activity", activity({ destinations: [] }));
+        const audit = Locator.inside(
+          Locator.attr("data-to", "audit"),
+          Locator.attr("data-health"),
+        );
+        s.expect(audit).toHaveAttribute("data-health", "Idle");
+
+        const capped = yield* open();
+        capped
+          .loaded("routing", routing())
+          .loaded("sources", verifying)
+          .loaded("secrets", [])
+          .loaded(
+            "activity",
+            activity({ destinations: [], retryingMore: true }),
+          );
+        capped.expect(audit).toHaveAttribute("data-health", "Unknown");
+        capped
+          .expect(
+            Locator.inside(
+              Locator.attr("data-destination", "audit"),
+              Locator.attr("data-health"),
+            ),
+          )
+          .toHaveText("Unknown");
+      }),
+  );
+
+  it.effect(
+    "whether a source is in routing is read from the routing the map is drawn from, whichever answered first",
+    () =>
+      Effect.gen(function* () {
+        // The overview is older than routing: it does not know github is
+        // routed now, and still thinks shopify is.
+        const s = yield* open();
+        s.loaded("routing", routing())
+          .loaded(
+            "sources",
+            sources(
+              source("github", { inRouting: false, destinations: [] }),
+              source("shopify"),
+            ),
+          )
+          .loaded("secrets", [])
+          .loaded("activity", allHealthy);
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-route", "github"),
+            Locator.text("Not in routing"),
+          ),
+        ).toBeAbsent();
+        s.expect(Locator.attr("data-unrouted", "github")).toBeAbsent();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-source", "github"),
+            Locator.text("Not in routing"),
+          ),
+        ).toBeAbsent();
+        s.expect(Locator.attr("data-unrouted", "shopify")).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-source", "shopify"),
+            Locator.text("Not in routing"),
+          ),
+        ).toExist();
+      }),
+  );
+
+  it.effect(
+    "what a delivery carries says when the sources are still being read, and when they could not be",
+    () =>
+      Effect.sync(() => {
+        const connected = new Set(["stripe"]);
+        const read = AsyncResult.success(
+          sources(
+            source("stripe", { verify: "stripe", secret: sourceSecret() }),
+          ),
+        );
+        expect(carriesNow(read, connected)).toContain(
+          "x-durablehooks-verified: true or false, from stripe, which verifies.",
+        );
+        const reading = carriesNow(AsyncResult.initial(true), connected);
+        expect(reading.at(-1)).toMatch(/^The sources are still being read/);
+        expect(
+          reading.some((line) => line.startsWith("x-durablehooks-verified")),
+        ).toBe(false);
+        expect(
+          carriesNow(
+            AsyncResult.fail(
+              new Failure({ reason: "unreachable", message: "Try again." }),
+            ),
+            connected,
+          ).at(-1),
+        ).toMatch(/^The sources could not be read just now/);
+      }),
+  );
+
+  it.effect(
     "what a delivery carries: our signature, and a provider's made fresh for a source that verifies",
     () =>
       Effect.sync(() => {
@@ -1675,7 +1796,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           source("github"),
         ]);
         expect(lines[0]).toMatch(
-          /our signature, with the destination's secret/,
+          /our signature, with the destination's secret, unless the sender sent webhook-\* headers of its own/,
         );
         expect(lines).toContain(
           "x-durablehooks-verified: true or false, from stripe, which verifies.",
@@ -1752,6 +1873,28 @@ describe("Add to config, for a source routing does not name", () => {
           `dh apply -e ${environmentId}`,
         );
       }),
+  );
+});
+
+describe("Add to config, with no destination yet", () => {
+  it.effect("says to add a destination before the line names one", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AddToConfig, {
+        environmentId,
+        source: "shopify",
+        destinations: [],
+        local: true,
+      });
+      s.click(
+        HtmlLocator.role("button", { name: "Add shopify to the config file" }),
+      );
+      s.expect(Locator.attr("data-slot", "add-to-config-dialog")).toHaveText(
+        /Routing has no destination yet: add one to destinations in the config file/,
+      );
+      s.expect(Locator.attr("data-slot", "file")).toHaveText(
+        /destination: "<destination>"/,
+      );
+    }),
   );
 });
 

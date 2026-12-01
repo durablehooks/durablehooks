@@ -258,7 +258,7 @@ describe("OverviewPage", () => {
       s.expect(banners).toHaveText(/3 destinations need attention/);
       s.expect(banners).toHaveText(/billing, crm and audit are failing/);
       s.expect(
-        HtmlLocator.role("link", { name: "View 36 deliveries" }),
+        HtmlLocator.role("link", { name: "View pending deliveries" }),
       ).toHaveAttribute(
         "href",
         `/env/${environmentId}/deliveries?status=pending`,
@@ -328,6 +328,150 @@ describe("OverviewPage", () => {
           "href",
           `/env/${environmentId}/requests?source=stripe`,
         );
+      }),
+  );
+
+  it.effect(
+    "with more pending than were read, says the whole that waits, never a difference, and a destination counted nothing retrying after a 503 as Unknown",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "activity",
+          activity({
+            delivered: 18,
+            failed: 0,
+            pending: 1_001,
+            retryingMore: true,
+            destinations: [
+              {
+                destination: "billing",
+                delivered: 0,
+                failed: 0,
+                retried: 0,
+                pending: 1_000,
+                retrying: 1_000,
+                nextAttemptAt: at("2026-11-27T12:02:00Z"),
+                lastAttempt: {
+                  at: at("2026-11-27T11:58:00Z"),
+                  durationMillis: 12,
+                  outcome: "Responded",
+                  status: 503,
+                },
+              },
+              {
+                destination: "app",
+                delivered: 18,
+                failed: 0,
+                retried: 0,
+                lastAttempt: {
+                  at: at("2026-11-27T11:59:00Z"),
+                  durationMillis: 2,
+                  outcome: "Responded",
+                  status: 503,
+                },
+              },
+            ],
+          }),
+        );
+
+        s.expect(
+          Locator.text("18 of 1,019 · 1,000+ retrying · 1,001 pending in all"),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("link", { name: "View pending deliveries" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/deliveries?status=pending&destination=billing`,
+        );
+        const app = Locator.attr("data-destination", "app");
+        s.expect(
+          Locator.inside(app, Locator.attr("data-health", "Unknown")),
+        ).toHaveAttribute(
+          "title",
+          /whether this destination's are being retried is not known/,
+        );
+        s.expect(app).toHaveText(/503/);
+      }),
+  );
+
+  it.effect(
+    "a source's Delivered counts its own deliveries waiting, and is marked only for its own retries",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        // stripe and github both go to billing; only github's are retrying.
+        s.loaded(
+          "activity",
+          activity({
+            sources: [
+              {
+                source: "stripe",
+                received: 18,
+                delivered: 18,
+                failed: 0,
+                retried: 0,
+                pending: 1,
+              },
+              {
+                source: "github",
+                received: 5,
+                delivered: 3,
+                failed: 0,
+                retried: 2,
+                pending: 2,
+                retrying: 2,
+              },
+            ],
+          }),
+        );
+
+        const stripe = Locator.attr("data-source", "stripe");
+        const github = Locator.attr("data-source", "github");
+        // One queued and not yet tried is owed too.
+        s.expect(stripe).toHaveText(/18 of 19/);
+        s.expect(Locator.inside(stripe, Locator.attr("title"))).toHaveCount(0);
+        s.expect(github).toHaveText(/3 of 5/);
+        s.expect(Locator.inside(github, Locator.attr("title"))).toHaveAttribute(
+          "title",
+          "2 of its deliveries are retrying",
+        );
+      }),
+  );
+
+  it.effect(
+    "says a source is not routed only once the sources' overview says so",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(OverviewPageNoDeps, {
+          route: AppRoute.Overview({ params }),
+          now,
+          ingest,
+          freshness: "live",
+          local: null,
+        });
+        const quiet = activity({
+          sources: [
+            {
+              source: "stripe",
+              received: 3,
+              delivered: 0,
+              failed: 0,
+              retried: 0,
+            },
+          ],
+        });
+        s.loaded("routing", routing()).loaded("activity", quiet);
+        const stripe = Locator.attr("data-source", "stripe");
+        s.expect(
+          Locator.inside(stripe, Locator.text("Not routed")),
+        ).toBeAbsent();
+        s.expect(stripe).toHaveText(/—/);
+        s.loaded(
+          "sources",
+          sources(source("stripe", { inRouting: false, destinations: [] })),
+        );
+        s.expect(stripe).toHaveText(/Not routed/);
       }),
   );
 
@@ -478,6 +622,28 @@ describe("DeliveriesPage", () => {
       });
 
     it.effect(
+      "closed on a page none of its rows is on, focus goes back to the list, never to nothing",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(9) });
+          s.loaded("routing", routing())
+            .loaded("failed", { count: 3, more: false })
+            .loaded("pending", { count: 0, more: false })
+            .loaded("page", rows);
+          s.fireDocument("keydown", { key: "Escape" });
+          expect(s.pending.map((each) => each.command.name)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
+          expect(s.pending[1]?.command.args).toMatchObject({
+            ref: { key: "DeliveriesList" },
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
+        }),
+    );
+
+    it.effect(
       "a row opens its request beside the list, and the list reads as before",
       () =>
         Effect.gen(function* () {
@@ -506,6 +672,14 @@ describe("DeliveriesPage", () => {
           opened
             .expect(HtmlLocator.role("complementary", { name: "The request" }))
             .toExist();
+          // Another row's click, with a request open, moves the panel in
+          // the same step of history: Back closes it.
+          opened.click(link("audit")).expectExact(Router.PatchSearch);
+          expect(opened.pending[0]?.command.args).toMatchObject({
+            patch: { request: requestId(3) },
+            history: "replace",
+          });
+          opened.resolve(Router.PatchSearch, "navigated");
           // The first of its rows, while none was moved to.
           opened.expect(Locator.attr("aria-current", "true")).toHaveCount(1);
           opened

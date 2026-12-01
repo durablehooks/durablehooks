@@ -1049,6 +1049,14 @@ describe("an event beside the Canary screen", () => {
         opened.loaded("events", events);
         opened.expect(panel).toExist();
         opened.expect(link(1)).toHaveAttribute("aria-current", "true");
+        // Another row's click moves the panel in the same step of history,
+        // so Back closes it.
+        opened.click(link(2)).expectExact(Router.PatchSearch);
+        expect(opened.pending[0]?.command.args).toMatchObject({
+          patch: { event: eventId(2) },
+          history: "replace",
+        });
+        opened.resolve(Router.PatchSearch, "navigated");
         // The events' own read is the list's, whatever is open.
         expect(
           opened.current.queryInfo().find((query) => query.name === "events")
@@ -1080,6 +1088,18 @@ describe("an event beside the Canary screen", () => {
         opened.fireDocument("keydown", { key: "Escape" });
         opened.resolve(Router.PatchSearch, "navigated");
         opened.resolve(HtmlCommand.Focus, { found: true });
+
+        // An event open on another page: closed here, focus goes back to
+        // the list, never to nothing.
+        const away = yield* list({ event: eventId(9) });
+        away.loaded("report", reading(report()));
+        away.loaded("events", events);
+        away.fireDocument("keydown", { key: "Escape" });
+        expect(away.pending[1]?.command.args).toMatchObject({
+          ref: { key: "CanaryEventsList" },
+        });
+        away.resolve(Router.PatchSearch, "navigated");
+        away.resolve(HtmlCommand.Focus, { found: true });
       }),
   );
 

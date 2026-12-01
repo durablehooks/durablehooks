@@ -16,16 +16,22 @@
  *   until someone replays them, whether or not it answers again.
  * - **Retrying**: deliveries to it are retrying, and its last attempt
  *   succeeded: it answers again, and they will go on their next attempt.
+ * - **Unknown**: more deliveries are pending than the activity read
+ *   (`retryingMore`), none of this destination's among those read is
+ *   retrying, and its last attempt did not succeed (or is not known), so
+ *   whether any of its deliveries waits to be tried again cannot be said.
+ *   Short of that read, a destination counted nothing retrying would read
+ *   Healthy or Idle with its last answer a 503.
  * - **Healthy**: something was delivered to it in the window, and nothing
  *   failed or waits.
  * - **Idle**: nothing to it in the window, and nothing waits.
  *
- * Its last attempt is the last one of its newest delivery that has had
- * one, which the destination's new traffic keeps current: one that comes
- * back with nothing new sent to it reads as failing until the newest of
- * its retrying deliveries is tried again.
+ * Its last attempt is the latest one made to it, whichever delivery it was
+ * of: one that comes back says so as soon as any delivery to it is tried
+ * again.
  *
  * Failing and Failed need a person: they are the banners, Failing first.
+ * Unknown is said in the tables, with the last answer beside it.
  * Pure, so every case is a row in a table of tests.
  */
 import {
@@ -37,21 +43,29 @@ import { DateTime } from "effect";
 import * as Format from "#lib/format";
 import type { Tone } from "#ui/status";
 
-export type State = "Failing" | "Failed" | "Retrying" | "Healthy" | "Idle";
+export type State =
+  "Failing" | "Failed" | "Retrying" | "Unknown" | "Healthy" | "Idle";
 
-/** How `destination` stands, by the rule above. */
+/**
+ * How `destination` stands, by the rule above. `retryingMore` is the
+ * activity's own: whether more were pending than it read to count what is
+ * retrying.
+ */
 export const of = (
   destination: Pick<
     DestinationActivity,
     "delivered" | "failed" | "retrying" | "lastAttempt"
   >,
+  retryingMore = false,
 ): State => {
   const last = destination.lastAttempt;
-  if (destination.retrying > 0 && (last === null || !accepted(last))) {
+  const lastFailed = last === null || !accepted(last);
+  if (destination.retrying > 0 && lastFailed) {
     return "Failing";
   }
   if (destination.failed > 0) return "Failed";
   if (destination.retrying > 0) return "Retrying";
+  if (retryingMore && lastFailed) return "Unknown";
   if (destination.delivered > 0) return "Healthy";
   return "Idle";
 };
@@ -64,25 +78,34 @@ const rank: Readonly<Record<State, number>> = {
   Failing: 0,
   Failed: 1,
   Retrying: 2,
-  Healthy: 3,
-  Idle: 4,
+  Unknown: 3,
+  Healthy: 4,
+  Idle: 5,
 };
 
 /** Most in need first; otherwise in the order given. */
 export const ordered = <D extends Parameters<typeof of>[0]>(
   destinations: ReadonlyArray<D>,
+  retryingMore = false,
 ): Array<D> =>
   destinations
     .map((destination, index) => ({ destination, index }))
     .sort(
       (a, b) =>
-        rank[of(a.destination)] - rank[of(b.destination)] || a.index - b.index,
+        rank[of(a.destination, retryingMore)] -
+          rank[of(b.destination, retryingMore)] || a.index - b.index,
     )
     .map(({ destination }) => destination);
 
 /** The state in a word, as the table says it. */
 export const label = (state: State): string =>
   state === "Idle" ? "No deliveries" : state;
+
+/** What a state says beyond its word, where it needs saying. */
+export const explain = (state: State): string | undefined =>
+  state === "Unknown"
+    ? "More deliveries are waiting than were counted, so whether this destination's are being retried is not known. Its last attempt did not succeed."
+    : undefined;
 
 /** The dot beside the word. */
 export const tone = (state: State): Tone => {
@@ -91,6 +114,7 @@ export const tone = (state: State): Tone => {
     case "Failed":
       return "destructive";
     case "Retrying":
+    case "Unknown":
       return "warning";
     case "Healthy":
       return "success";
@@ -139,26 +163,41 @@ export const nextAttempt = (now: DateTime.Utc, at: DateTime.Utc): string =>
   DateTime.isGreaterThan(at, now) ? `in ${Format.between(now, at)}` : "now";
 
 /**
+ * What waits on it now: its deliveries pending, those not yet tried and
+ * those retrying. An answer from before `pending` was counted says only
+ * the retrying.
+ */
+const waitingOn = (
+  destination: Pick<DestinationActivity, "pending" | "retrying">,
+): number => Math.max(destination.pending, destination.retrying);
+
+/**
  * How many were delivered, of every delivery the window counts for it and
- * those waiting on it now: `0 of 12`. A delivery retrying is not delivered,
- * so it is in the whole and never in the part.
+ * those waiting on it now: `0 of 12`. A delivery pending, retrying or not
+ * yet tried, is not delivered, so it is in the whole and never in the
+ * part.
  */
 export const deliveredOf = (
-  destination: Pick<DestinationActivity, "delivered" | "failed" | "retrying">,
+  destination: Pick<
+    DestinationActivity,
+    "delivered" | "failed" | "pending" | "retrying"
+  >,
 ): { readonly delivered: number; readonly of: number } => ({
   delivered: destination.delivered,
-  of: destination.delivered + destination.failed + destination.retrying,
+  of: destination.delivered + destination.failed + waitingOn(destination),
 });
 
 /**
  * A destination the activity says nothing of: nothing to it in the window,
- * nothing waiting, no attempt known. It stands as Idle.
+ * nothing retrying among what was read, no attempt known. It stands as
+ * Idle, or Unknown when not every pending delivery was read.
  */
 export const quiet = (destination: string): DestinationActivity => ({
   destination,
   delivered: 0,
   failed: 0,
   retried: 0,
+  pending: 0,
   retrying: 0,
   nextAttemptAt: null,
   lastAttempt: null,
@@ -183,7 +222,7 @@ export const lastAnswer = (last: LastAttempt): string => {
 export const mapLine = (
   destination: Pick<
     DestinationActivity,
-    "delivered" | "failed" | "retrying" | "lastAttempt"
+    "delivered" | "failed" | "pending" | "retrying" | "lastAttempt"
   >,
 ): string => {
   const share = deliveredOf(destination);
@@ -219,14 +258,18 @@ export interface Alert {
 
 /**
  * The banner for a destination that needs a person, or `undefined` for one
- * that does not. `over` is the window in words: `the last day`.
+ * that does not. `over` is the window in words: `the last day`. Its link
+ * to what waits opens every pending delivery to it, those not yet tried
+ * included, and counts them all, unless not every pending delivery was
+ * read (`retryingMore`): then it counts none.
  */
 export const alertOf = (
   destination: DestinationActivity,
   now: DateTime.Utc,
   over: string,
+  retryingMore = false,
 ): Alert | undefined => {
-  const state = of(destination);
+  const state = of(destination, retryingMore);
   const { destination: name, retrying, failed, lastAttempt } = destination;
   const last =
     lastAttempt === null
@@ -256,7 +299,9 @@ export const alertOf = (
         text: `${last} ${waiting}${next}.${ranOut}`.trim(),
         actions: [
           {
-            label: `View ${deliveries(retrying)}`,
+            label: retryingMore
+              ? "View pending deliveries"
+              : `View ${deliveries(waitingOn(destination))}`,
             status: "pending",
             destination: name,
           },
@@ -290,7 +335,9 @@ export const alertsApart = 2;
 
 /**
  * One banner for several destinations that need a person: their names, and
- * links to every delivery waiting and every one that failed.
+ * links to every pending delivery and every failed one. The links open
+ * those lists whole, every destination's, so they give no count: a count
+ * of these destinations' deliveries would not be what the list shows.
  */
 export const alertOfSeveral = (
   destinations: ReadonlyArray<DestinationActivity>,
@@ -300,31 +347,32 @@ export const alertOfSeveral = (
     names.length <= 3
       ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
       : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
-  const failing = destinations.filter((each) => of(each) === "Failing");
-  const retrying = failing.reduce((sum, each) => sum + each.retrying, 0);
-  const failed = destinations.reduce((sum, each) => sum + each.failed, 0);
+  const retrying = destinations.some(
+    (each) => each.retrying > 0 && of(each) === "Failing",
+  );
+  const failed = destinations.some((each) => each.failed > 0);
   return {
     title: `${Format.count(destinations.length)} destinations need attention`,
     text: `${listed} are failing, or have deliveries that ran out of retries.`,
     actions: [
-      ...(retrying === 0
-        ? []
-        : [
+      ...(retrying
+        ? [
             {
-              label: `View ${deliveries(retrying)}`,
+              label: "View pending deliveries",
               status: "pending" as const,
               destination: null,
             },
-          ]),
-      ...(failed === 0
-        ? []
-        : [
+          ]
+        : []),
+      ...(failed
+        ? [
             {
-              label: `View ${Format.count(failed)} failed`,
+              label: "View failed deliveries",
               status: "failed" as const,
               destination: null,
             },
-          ]),
+          ]
+        : []),
     ],
   };
 };

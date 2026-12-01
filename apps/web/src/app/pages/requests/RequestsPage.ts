@@ -103,6 +103,12 @@ export const listArgs = (route: typeof RequestsRoute.Type) => {
 /** Each row's link, by its request, for J and K to move focus to. */
 const RowRef = Html.ref("RequestRow", "a");
 
+/**
+ * The list itself, where focus goes back to when the panel closes and the
+ * request's row is not on the page shown (paging keeps a request open).
+ */
+const ListRef = Html.ref("RequestsList", "table");
+
 const isDeliveriesFilter = Schema.is(DeliveriesFilter);
 const isVerificationFilter = Schema.is(VerificationFilter);
 
@@ -196,7 +202,8 @@ export const RequestsPageNoDeps = Html.component({
   init: () => ({ cursor: null }),
   // A new choice starts the list from its newest page, and is worth a step
   // of history: Back undoes it. So is opening a request, and closing it;
-  // moving the panel to the next row is not, so Back closes it.
+  // moving the panel to another row is not, by a key or a click, so Back
+  // closes it.
   update: {
     ClickedRow: ($, { requestId }) =>
       $.evolve({ cursor: requestId }).run(
@@ -204,11 +211,17 @@ export const RequestsPageNoDeps = Html.component({
           AppRoute,
           $.props.route,
           { request: requestId },
-          { history: "push" },
+          {
+            history:
+              $.props.route.search.request === undefined ? "push" : "replace",
+          },
         ).pipe(Command.asNoop),
       ),
     ClosedRequest: ($) => {
       const open = $.props.route.search.request;
+      const shown = AsyncResult.isSuccess($.queries.page)
+        ? $.queries.page.value.items.some((item) => item.id === open)
+        : false;
       return open === undefined
         ? $.model
         : $.evolve({ cursor: open }).run(
@@ -218,10 +231,11 @@ export const RequestsPageNoDeps = Html.component({
               { request: undefined },
               { history: "push" },
             ).pipe(Command.asNoop),
-            // Back on its row, so Enter opens it again.
-            HtmlCommand.Focus.make({ ref: RowRef.at(open) }).pipe(
-              Command.asNoop,
-            ),
+            // Back on its row, so Enter opens it again; or, paged away
+            // from it, on the list, never on nothing.
+            HtmlCommand.Focus.make({
+              ref: shown ? RowRef.at(open) : ListRef,
+            }).pipe(Command.asNoop),
           );
     },
     PressedNext: ($) => {
@@ -514,34 +528,37 @@ export const RequestsPageNoDeps = Html.component({
                     text: "A webhook sent to this environment's ingest address shows here within a few seconds.",
                   })
               : [
-                  Table(h).children(
-                    TableHeader(h).children(
-                      h.tr.children(
-                        TableHead(h).children("Request"),
-                        columns.map((path) =>
-                          TableHead(h)
-                            .key(`column:${path}`)
-                            .children(
-                              h.code
-                                .class(cn("font-mono text-xs"))
-                                .children(path),
-                            ),
+                  Table(h)
+                    .ref(ListRef)
+                    .attr("tabindex", "-1")
+                    .children(
+                      TableHeader(h).children(
+                        h.tr.children(
+                          TableHead(h).children("Request"),
+                          columns.map((path) =>
+                            TableHead(h)
+                              .key(`column:${path}`)
+                              .children(
+                                h.code
+                                  .class(cn("font-mono text-xs"))
+                                  .children(path),
+                              ),
+                          ),
+                          TableHead(h, {
+                            hideBelow: "md",
+                            class: cn(!wide && "hidden"),
+                          }).children("Identifier"),
+                          TableHead(h).children("Deliveries"),
+                          TableHead(h, {
+                            align: "end",
+                            hideBelow: "sm",
+                            class: cn(!wide && "hidden"),
+                          }).children("Size"),
+                          TableHead(h, { align: "end" }).children("Received"),
                         ),
-                        TableHead(h, {
-                          hideBelow: "md",
-                          class: cn(!wide && "hidden"),
-                        }).children("Identifier"),
-                        TableHead(h).children("Deliveries"),
-                        TableHead(h, {
-                          align: "end",
-                          hideBelow: "sm",
-                          class: cn(!wide && "hidden"),
-                        }).children("Size"),
-                        TableHead(h, { align: "end" }).children("Received"),
                       ),
+                      TableBody(h).children(page.items.map(row)),
                     ),
-                    TableBody(h).children(page.items.map(row)),
-                  ),
                   Pager(h, {
                     newest:
                       search.before === undefined

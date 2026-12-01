@@ -11,6 +11,12 @@
  * form again, with the secret read from it again and tried again first,
  * so a secret changed after it passed is never set unseen; set, the card
  * is told (`Saved`) and checks the request again, as **Check again** does.
+ * It is offered only once routing is read, so the secret is tried with
+ * the scheme the source verifies with now, never only with the one the
+ * request was checked as. The secret it replaces stays accepted for a day
+ * beside it (`Rolling.defaultKeep`), as a roll's would: one request
+ * passing says the new secret is this sender's, not that no other sender
+ * signs with the old one.
  *
  * The secret is read from the form when it is sent (a form here is not
  * controlled), straight into `Schema.Redacted`, so it is never a plain
@@ -41,6 +47,7 @@ import { Hint, Label } from "#ui/label";
 import { Dot, Status } from "#ui/status";
 import { CheckSteps } from "../../components/Verification.ts";
 import { field } from "../../domain/Form.ts";
+import * as Rolling from "../../domain/Rolling.ts";
 import * as Trial from "../../domain/TrySecret.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { unlessPushed, VerificationTag } from "../../queries/tags.ts";
@@ -127,9 +134,8 @@ const decodeSource = Schema.decodeUnknownEffect(SourceName);
 
 /**
  * Tries the secret again, and only if it passes sets it as the source's
- * secret, the only one (nothing previous kept: it is the one this sender
- * signs with). One that no longer passes is said as a trial is, and
- * nothing is set.
+ * secret, keeping the one it replaces accepted for `keepPreviousSeconds`.
+ * One that no longer passes is said as a trial is, and nothing is set.
  */
 export class SetTriedSecret extends Command.Service<SetTriedSecret>()(
   "requests/SetTriedSecret",
@@ -138,6 +144,8 @@ export class SetTriedSecret extends Command.Service<SetTriedSecret>()(
       ...onTrial,
       environmentId: EnvironmentId,
       source: Schema.String,
+      /** How long the secret it replaces stays accepted beside it. */
+      keepPreviousSeconds: Schema.Int,
       /** The page is Live: what this changes is pushed to it. */
       pushed: Schema.Boolean,
     },
@@ -148,7 +156,14 @@ export class SetTriedSecret extends Command.Service<SetTriedSecret>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ verify, secret, request, environmentId, source }) =>
+      return ({
+        verify,
+        secret,
+        request,
+        environmentId,
+        source,
+        keepPreviousSeconds,
+      }) =>
         Effect.gen(function* () {
           const outcome = yield* trial(verify, secret, request).pipe(
             Effect.provide(Crypto),
@@ -160,7 +175,7 @@ export class SetTriedSecret extends Command.Service<SetTriedSecret>()(
             Effect.flatMap((name) =>
               api.secrets.setSource({
                 params: { environmentId, source: name },
-                payload: { secret },
+                payload: { secret, keepPreviousSeconds },
               }),
             ),
             Effect.match({
@@ -190,6 +205,16 @@ const verifyOf = (
     source: props.source,
     scheme: props.scheme,
   });
+
+/**
+ * Whether a secret that passed may be set: the request is held, and
+ * routing has been read, so the trial used the scheme the source verifies
+ * with now.
+ */
+const settable = (
+  props: { readonly offerSet: boolean },
+  routing: AsyncResult.AsyncResult<AppliedRouting, unknown>,
+): boolean => props.offerSet && AsyncResult.isSuccess(routing);
 
 export const TrySecretNoDeps = Html.component({
   name: "TrySecret",
@@ -229,12 +254,12 @@ export const TrySecretNoDeps = Html.component({
       if (problem !== null) {
         return $.evolve({ tried: null, error: problem });
       }
-      const { request, environmentId, source, pushed, offerSet } = $.props;
+      const { request, environmentId, source, pushed } = $.props;
       const verify = verifyOf($.props, $.queries.routing);
       if (verify === null) {
         return $.evolve({});
       }
-      return intent === "set" && offerSet
+      return intent === "set" && settable($.props, $.queries.routing)
         ? $.evolve({ error: null }).run(
             SetTriedSecret.make({
               verify,
@@ -242,6 +267,7 @@ export const TrySecretNoDeps = Html.component({
               request,
               environmentId,
               source,
+              keepPreviousSeconds: Rolling.defaultKeep,
               pushed,
             }),
           )
@@ -258,7 +284,8 @@ export const TrySecretNoDeps = Html.component({
     FailedSetTriedSecret: ($, { message }) => $.evolve({ error: message }),
   },
   view: (h, model) => {
-    const { source, offerSet } = h.props;
+    const { source } = h.props;
+    const offerSet = settable(h.props, h.queries.routing);
     const verify = verifyOf(h.props, h.queries.routing);
     // Nothing to try with: the card keeps its commands for the terminal.
     if (verify === null) {
@@ -377,11 +404,20 @@ export const TrySecretNoDeps = Html.component({
                         loading: setting,
                         props: { type: "submit", disabled: trying },
                       })
-                        .attrs({ name: Trial.intentField, value: "set" })
+                        .attrs({
+                          name: Trial.intentField,
+                          value: "set",
+                          "aria-describedby": "try-secret-keeps",
+                        })
                         .children(
                           setting
                             ? "Setting…"
                             : `Set as ${source}'s secret and check again`,
+                        ),
+                      Hint(h, { class: cn("mt-1.5") })
+                        .attr("id", "try-secret-keeps")
+                        .children(
+                          "The secret it replaces is still accepted for a day.",
                         ),
                     ),
                 ),

@@ -139,6 +139,8 @@ inChrome(
       yield* page.click("[data-slot=try-secret] button[value=try]");
       yield* page.shows("[data-slot=tried][data-passed=true]", "20 seconds");
       yield* page.says("This secret verifies this request.");
+      // The one it replaces is kept a day, as a roll keeps one.
+      yield* page.says("The secret it replaces is still accepted for a day.");
       yield* page.click("[data-slot=try-secret] button[value=set]");
       yield* page.says("Verified, and delivered", "20 seconds");
       yield* page.says("Verified as Stripe, with the secret ending 7c2e.");

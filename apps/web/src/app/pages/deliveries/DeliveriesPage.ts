@@ -121,6 +121,12 @@ export const listArgs = (route: typeof DeliveriesRoute.Type) => {
 /** Each row's link, by its delivery, for J and K to move focus to. */
 const RowRef = Html.ref("DeliveryRow", "a");
 
+/**
+ * The list itself, where focus goes back to when the panel closes and no
+ * row of the request is on the page shown (paging keeps a request open).
+ */
+const ListRef = Html.ref("DeliveriesList", "table");
+
 type Listed = AsyncResult.AsyncResult<
   { readonly items: ReadonlyArray<Delivery> },
   unknown
@@ -295,14 +301,17 @@ export const DeliveriesPageNoDeps = Html.component({
   init: () => ({ cursor: null, confirming: false, outcome: null }),
   update: {
     // Opening a request, and closing it, is a step of history; moving the
-    // panel to another row is not, so Back closes it.
+    // panel to another row is not, by a key or a click, so Back closes it.
     ClickedRow: ($, { deliveryId, requestId }) =>
       $.evolve({ cursor: deliveryId }).run(
         Router.patchSearch(
           AppRoute,
           $.props.route,
           { request: requestId },
-          { history: "push" },
+          {
+            history:
+              $.props.route.search.request === undefined ? "push" : "replace",
+          },
         ).pipe(Command.asNoop),
       ),
     ClosedRequest: ($) => {
@@ -321,14 +330,11 @@ export const DeliveriesPageNoDeps = Html.component({
               { request: undefined },
               { history: "push" },
             ).pipe(Command.asNoop),
-            // Back on its row, so Enter opens it again.
-            ...(row === undefined
-              ? []
-              : [
-                  HtmlCommand.Focus.make({ ref: RowRef.at(row.key) }).pipe(
-                    Command.asNoop,
-                  ),
-                ]),
+            // Back on its row, so Enter opens it again; or, paged away
+            // from it, on the list, never on nothing.
+            HtmlCommand.Focus.make({
+              ref: row === undefined ? ListRef : RowRef.at(row.key),
+            }).pipe(Command.asNoop),
           );
     },
     PressedNext: ($) => {
@@ -695,31 +701,34 @@ export const DeliveriesPageNoDeps = Html.component({
                     text: "A delivery is made for each destination a request's source is connected to.",
                   })
               : [
-                  Table(h).children(
-                    TableHeader(h).children(
-                      h.tr.children(
-                        TableHead(h).children("Status"),
-                        TableHead(h).children("Destination"),
-                        TableHead(h, {
-                          hideBelow: "sm",
-                          class: cn(!wide && "hidden"),
-                        }).children("Request"),
-                        TableHead(h).children("Response"),
-                        TableHead(h, {
-                          align: "end",
-                          hideBelow: "md",
-                          class: cn(!wide && "hidden"),
-                        }).children("Attempts"),
-                        TableHead(h, {
-                          align: "end",
-                          hideBelow: "md",
-                          class: cn(!wide && "hidden"),
-                        }).children("Took"),
-                        TableHead(h, { align: "end" }).children("Created"),
+                  Table(h)
+                    .ref(ListRef)
+                    .attr("tabindex", "-1")
+                    .children(
+                      TableHeader(h).children(
+                        h.tr.children(
+                          TableHead(h).children("Status"),
+                          TableHead(h).children("Destination"),
+                          TableHead(h, {
+                            hideBelow: "sm",
+                            class: cn(!wide && "hidden"),
+                          }).children("Request"),
+                          TableHead(h).children("Response"),
+                          TableHead(h, {
+                            align: "end",
+                            hideBelow: "md",
+                            class: cn(!wide && "hidden"),
+                          }).children("Attempts"),
+                          TableHead(h, {
+                            align: "end",
+                            hideBelow: "md",
+                            class: cn(!wide && "hidden"),
+                          }).children("Took"),
+                          TableHead(h, { align: "end" }).children("Created"),
+                        ),
                       ),
+                      TableBody(h).children(page.items.map(row)),
                     ),
-                    TableBody(h).children(page.items.map(row)),
-                  ),
                   Pager(h, {
                     newest:
                       search.before === undefined

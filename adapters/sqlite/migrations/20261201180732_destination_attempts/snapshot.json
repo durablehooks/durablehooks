@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "cfbb5ab1-f7b5-4968-bcf9-d66d2964e636",
+  "id": "52eaba02-4a4c-4285-ad90-2cae39390e67",
   "prevIds": [
     "89e2029b-188e-4700-9685-16b576d6dd2a"
   ],
@@ -20,6 +20,10 @@
     },
     {
       "name": "delivery_stats",
+      "entityType": "tables"
+    },
+    {
+      "name": "destination_attempts",
       "entityType": "tables"
     },
     {
@@ -611,6 +615,36 @@
       "entityType": "columns"
     },
     {
+      "table": "destination_attempts",
+      "name": "destination",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "destination_attempts",
+      "name": "attempt_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "destination_attempts",
+      "name": "started_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "pause",
       "name": "id",
       "type": "integer",
@@ -857,16 +891,6 @@
       "notNull": true,
       "autoincrement": false,
       "default": "false",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "requests",
-      "name": "event_type",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
       "generated": null,
       "entityType": "columns"
     },
@@ -1477,6 +1501,15 @@
       "name": "deliveries_pk",
       "columns": [
         "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "destination_attempts",
+      "name": "destination_attempts_pk",
+      "columns": [
+        "destination"
       ],
       "nameExplicit": false,
       "entityType": "pks"

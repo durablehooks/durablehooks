@@ -270,17 +270,27 @@ export const OverviewPageNoDeps = Html.component({
      * are said apart; more, in one banner that names them.
      */
     const banners = (activity: Activity) => {
-      const needing = DestinationHealth.ordered(activity.destinations).filter(
-        (destination) =>
-          DestinationHealth.needsPerson(DestinationHealth.of(destination)),
+      const { retryingMore } = activity;
+      const needing = DestinationHealth.ordered(
+        activity.destinations,
+        retryingMore,
+      ).filter((destination) =>
+        DestinationHealth.needsPerson(
+          DestinationHealth.of(destination, retryingMore),
+        ),
       );
       const destinationAlerts = needing.flatMap((destination) => {
-        const alert = DestinationHealth.alertOf(destination, now, chosen.over);
+        const alert = DestinationHealth.alertOf(
+          destination,
+          now,
+          chosen.over,
+          retryingMore,
+        );
         return alert === undefined
           ? []
           : [
               {
-                state: DestinationHealth.of(destination),
+                state: DestinationHealth.of(destination, retryingMore),
                 view: destinationBanner(alert, destination.destination),
               },
             ];
@@ -352,8 +362,15 @@ export const OverviewPageNoDeps = Html.component({
         retrying === 0
           ? null
           : `${Format.count(retrying)}${activity.retryingMore ? "+" : ""} retrying`;
-      // Owed an attempt now and not yet tried: pending, not retrying.
-      const waiting = Math.max(0, activity.pending - retrying);
+      // Owed an attempt now and not yet tried: pending, not retrying. Only
+      // when every pending delivery was read is the difference that;
+      // otherwise some of it may be retrying too, and only the whole that
+      // waits is known.
+      const pendingWords = activity.retryingMore
+        ? `${Format.count(activity.pending)} pending in all`
+        : activity.pending - retrying > 0
+          ? `${Format.count(activity.pending - retrying)} pending`
+          : null;
       // Every delivery the window settled, and every one pending now: one
       // waiting on a destination that is down is not delivered, and the
       // share says so.
@@ -389,7 +406,7 @@ export const OverviewPageNoDeps = Html.component({
               : [
                   `${Format.count(activity.delivered)} of ${Format.count(whole)}`,
                   retryingWords,
-                  waiting > 0 && `${Format.count(waiting)} pending`,
+                  pendingWords,
                 ]
                   .filter((part) => typeof part === "string")
                   .join(" · "),
@@ -556,8 +573,14 @@ export const OverviewPageNoDeps = Html.component({
             delivered: 0,
             failed: 0,
             retried: 0,
+            pending: 0,
+            retrying: 0,
           })),
       ];
+      // Whether a source is routed is the sources' overview's to say:
+      // until it has answered, a source with nothing delivered is said as
+      // nothing, never as not routed.
+      const sourcesRead = AsyncResult.isSuccess(h.queries.sources);
       return Card(h, { class: cn("overflow-hidden") })
         .attr("data-slot", "sources")
         .children(
@@ -588,20 +611,14 @@ export const OverviewPageNoDeps = Html.component({
                 TableBody(h).children(
                   rows.map((source) => {
                     const settled = source.delivered + source.failed;
-                    const routedTo =
+                    // Settled counts leave out what waits: its own
+                    // deliveries pending now are owed too, so a source
+                    // whose deliveries are retrying is not all delivered.
+                    const owed =
+                      settled + Math.max(source.pending, source.retrying);
+                    const routed =
                       sourcesNow.find((each) => each.name === source.source)
-                        ?.destinations ?? [];
-                    const routed = routedTo.length;
-                    // Settled counts leave out what waits: a source sent to
-                    // a destination with deliveries retrying is not all
-                    // delivered, whatever its settled share says.
-                    const waitingOn = activity.destinations
-                      .filter(
-                        (each) =>
-                          each.retrying > 0 &&
-                          routedTo.includes(each.destination),
-                      )
-                      .map((each) => each.destination);
+                        ?.destinations.length ?? 0;
                     return TableRow(h, { link: source.source !== null })
                       .key(source.source ?? "")
                       .attr("data-source", source.source ?? "")
@@ -634,20 +651,20 @@ export const OverviewPageNoDeps = Html.component({
                             ? Status(h)
                                 .attr(
                                   "title",
-                                  waitingOn.length === 0
+                                  source.retrying === 0
                                     ? undefined
-                                    : `Deliveries to ${waitingOn.join(", ")} are retrying`,
+                                    : `${Format.count(source.retrying)}${activity.retryingMore ? "+" : ""} of its deliveries ${source.retrying === 1 ? "is" : "are"} retrying`,
                                 )
                                 .children(
                                   Dot(h, {
                                     tone:
                                       source.failed > 0
                                         ? "destructive"
-                                        : waitingOn.length > 0
+                                        : source.retrying > 0
                                           ? "warning"
                                           : "success",
                                   }),
-                                  `${Format.count(source.delivered)} of ${Format.count(settled)}`,
+                                  `${Format.count(source.delivered)} of ${Format.count(owed)}`,
                                 )
                             : // Held webhooks were routed, and given no delivery.
                               source.held > 0
@@ -655,26 +672,31 @@ export const OverviewPageNoDeps = Html.component({
                                   Dot(h, { tone: "destructive" }),
                                   `${Format.count(source.held)} held`,
                                 )
-                              : source.retried > 0
+                              : source.retried > 0 || source.retrying > 0
                                 ? Status(h).children(
                                     Dot(h, { tone: "warning" }),
                                     "Retrying",
                                   )
-                                : source.received === 0
-                                  ? h.span
-                                      .class(cn("text-faint-foreground"))
-                                      .children("—")
-                                  : routed === 0
-                                    ? Status(h, {
-                                        class: cn("text-faint-foreground"),
-                                      }).children(
-                                        Dot(h, { tone: "none" }),
-                                        "Not routed",
-                                      )
-                                    : Status(h).children(
-                                        Dot(h, { tone: "warning" }),
-                                        "Pending",
-                                      ),
+                                : source.pending > 0
+                                  ? Status(h).children(
+                                      Dot(h, { tone: "warning" }),
+                                      "Pending",
+                                    )
+                                  : source.received === 0 || !sourcesRead
+                                    ? h.span
+                                        .class(cn("text-faint-foreground"))
+                                        .children("—")
+                                    : routed === 0
+                                      ? Status(h, {
+                                          class: cn("text-faint-foreground"),
+                                        }).children(
+                                          Dot(h, { tone: "none" }),
+                                          "Not routed",
+                                        )
+                                      : Status(h).children(
+                                          Dot(h, { tone: "warning" }),
+                                          "Pending",
+                                        ),
                         ),
                       );
                   }),
@@ -734,56 +756,58 @@ export const OverviewPageNoDeps = Html.component({
                   ),
                 ),
                 TableBody(h).children(
-                  DestinationHealth.ordered(activity.destinations).map(
-                    (destination) => {
-                      const state = DestinationHealth.of(destination);
-                      const where = whereTo(destination.destination);
-                      const share = DestinationHealth.deliveredOf(destination);
-                      return TableRow(h, {
-                        link: true,
-                        marked: DestinationHealth.needsPerson(state),
-                      })
-                        .key(destination.destination)
-                        .attr("data-destination", destination.destination)
-                        .children(
-                          TableCell(h, { class: cn("py-2") }).children(
-                            h.div.class(cn("min-w-0 leading-snug")).children(
-                              RowLink(h, {
-                                href: href(
-                                  AppRoute.Deliveries({
-                                    params: { environmentId },
-                                    search: {
-                                      destination: destination.destination,
-                                    },
-                                  }),
-                                ),
-                                class: cn("block truncate font-medium"),
-                              }).children(destination.destination),
-                              where !== null &&
-                                h.div
-                                  .class(
-                                    cn(
-                                      "truncate text-xs text-muted-foreground",
-                                    ),
-                                  )
-                                  .children(where),
-                            ),
+                  DestinationHealth.ordered(
+                    activity.destinations,
+                    activity.retryingMore,
+                  ).map((destination) => {
+                    const state = DestinationHealth.of(
+                      destination,
+                      activity.retryingMore,
+                    );
+                    const where = whereTo(destination.destination);
+                    const share = DestinationHealth.deliveredOf(destination);
+                    return TableRow(h, {
+                      link: true,
+                      marked: DestinationHealth.needsPerson(state),
+                    })
+                      .key(destination.destination)
+                      .attr("data-destination", destination.destination)
+                      .children(
+                        TableCell(h, { class: cn("py-2") }).children(
+                          h.div.class(cn("min-w-0 leading-snug")).children(
+                            RowLink(h, {
+                              href: href(
+                                AppRoute.Deliveries({
+                                  params: { environmentId },
+                                  search: {
+                                    destination: destination.destination,
+                                  },
+                                }),
+                              ),
+                              class: cn("block truncate font-medium"),
+                            }).children(destination.destination),
+                            where !== null &&
+                              h.div
+                                .class(
+                                  cn("truncate text-xs text-muted-foreground"),
+                                )
+                                .children(where),
                           ),
-                          TableCell(h).children(HealthStatus(h, state)),
-                          TableCell(h, {
-                            hideBelow: "sm",
-                            class: cn("max-w-48 py-2"),
-                          }).children(LastAnswer(h, destination, now)),
-                          TableCell(h, { align: "end" }).children(
-                            share.of === 0
-                              ? h.span
-                                  .class(cn("text-faint-foreground"))
-                                  .children("—")
-                              : `${Format.count(share.delivered)} of ${Format.count(share.of)}`,
-                          ),
-                        );
-                    },
-                  ),
+                        ),
+                        TableCell(h).children(HealthStatus(h, state)),
+                        TableCell(h, {
+                          hideBelow: "sm",
+                          class: cn("max-w-48 py-2"),
+                        }).children(LastAnswer(h, destination, now)),
+                        TableCell(h, { align: "end" }).children(
+                          share.of === 0
+                            ? h.span
+                                .class(cn("text-faint-foreground"))
+                                .children("—")
+                            : `${Format.count(share.delivered)} of ${Format.count(share.of)}`,
+                        ),
+                      );
+                  }),
                 ),
               ),
         );

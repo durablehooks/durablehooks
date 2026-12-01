@@ -40,6 +40,7 @@ import {
   changeLog,
   deliveries,
   deliveryStats,
+  destinationAttempts,
   requests,
   usageHours,
 } from "./schema.ts";
@@ -127,12 +128,14 @@ const decodeCounts = Schema.decodeUnknownEffect(
   ),
 );
 const decodeCount = Schema.decodeUnknownEffect(Schema.Int);
-const decodeRetrying = Schema.decodeUnknownEffect(
+const decodePending = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
       destination: Schema.String,
+      source: Schema.NullOr(Schema.String),
+      pending: Schema.Int,
       retrying: Schema.Int,
-      nextAttemptAt: Schema.DateTimeUtcFromMillis,
+      nextAttemptAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
     }),
   ),
 );
@@ -303,28 +306,29 @@ export const nextDueStatement = sql`
 `;
 
 /**
- * The statements behind `retryingByDestination`, exported so a test can
+ * The statements behind `pendingByDestination`, exported so a test can
  * read their plans.
  *
  * Both walk `deliveries_pending_due_at`, named with `INDEXED BY` for the
  * reason `dueQuery` gives, the soonest due first, and stop at their limit:
- * `retryingStatement` groups the first `limit` pending deliveries' rows by
- * destination, keeping those with attempts behind them, and
- * `pendingBeyondStatement` says whether there is one more, reading the
- * index alone.
+ * `pendingStatement` groups the first `limit` pending deliveries' rows by
+ * destination and source, counting those with attempts behind them
+ * (retrying) apart, and `pendingBeyondStatement` says whether there is
+ * one more, reading the index alone.
  */
-export const retryingStatement = (limit: number) => sql`
-  SELECT destination, count(*) AS retrying,
-    min(coalesce(ready_at, created_at)) AS nextAttemptAt
+export const pendingStatement = (limit: number) => sql`
+  SELECT destination, source, count(*) AS pending,
+    sum(attempt_count > 0) AS retrying,
+    min(CASE WHEN attempt_count > 0 THEN coalesce(ready_at, created_at) END)
+      AS nextAttemptAt
   FROM (
-    SELECT destination, ready_at, created_at, attempt_count
+    SELECT destination, source, ready_at, created_at, attempt_count
     FROM deliveries INDEXED BY deliveries_pending_due_at
     WHERE status = 'pending'
     ORDER BY due_at
     LIMIT ${limit}
   )
-  WHERE attempt_count > 0
-  GROUP BY destination
+  GROUP BY destination, source
 `;
 
 export const pendingBeyondStatement = (limit: number) => sql`
@@ -337,10 +341,35 @@ export const pendingBeyondStatement = (limit: number) => sql`
 
 /**
  * The query behind `lastAttemptTo`, exported so a test can read its
- * plan: the destination's deliveries newest first on
+ * plan: the attempt `destination_attempts` names, by the primary keys of
+ * both.
+ */
+export const latestAttemptQuery = (
+  db: Database["Service"],
+  destination: string,
+) =>
+  db
+    .select()
+    .from(attempts)
+    .where(
+      eq(
+        attempts.id,
+        sql`(
+          SELECT ${destinationAttempts.attemptId} FROM ${destinationAttempts}
+          WHERE ${destinationAttempts.destination} = ${destination}
+        )`,
+      ),
+    )
+    .limit(1);
+
+/**
+ * What `lastAttemptTo` reads for a destination `destination_attempts` has
+ * no row of, tried only before it was kept: the last attempt of its newest
+ * delivery that has had one. Its deliveries newest first on
  * `deliveries_destination_id`, named so the planner never prefers an index
  * that begins with `status`, past those not yet tried, to the first that
  * was; then its attempts on `attempts_delivery_id`, the last one.
+ * Exported so a test can read its plan.
  */
 export const lastAttemptQuery = (
   db: Database["Service"],
@@ -571,25 +600,26 @@ export const layer = Layer.effect(
       Effect.withSpan("DeliveryRepository.pendingCount"),
     );
 
-    const retryingByDestination = Effect.fn(
-      "DeliveryRepository.retryingByDestination",
+    const pendingByDestination = Effect.fn(
+      "DeliveryRepository.pendingByDestination",
     )(function* (limit: number) {
       const rows = yield* db.all<Record<string, unknown>>(
-        retryingStatement(limit),
+        pendingStatement(limit),
       );
       const pending = yield* db.all<{ count: number }>(
         pendingBeyondStatement(limit),
       );
-      const destinations = yield* decodeRetrying(rows);
       return {
-        destinations,
+        rows: yield* decodePending(rows),
         more: (yield* decodeCount(pending[0]?.count ?? 0)) > limit,
       };
-    }, failAs("DeliveryRepository.retryingByDestination"));
+    }, failAs("DeliveryRepository.pendingByDestination"));
 
     const lastAttemptTo = Effect.fn("DeliveryRepository.lastAttemptTo")(
       function* (destination: string) {
-        const rows = yield* lastAttemptQuery(db, destination);
+        const latest = yield* latestAttemptQuery(db, destination);
+        const rows =
+          latest.length > 0 ? latest : yield* lastAttemptQuery(db, destination);
         const [row] = yield* decodeAttemptRows(rows);
         return row === undefined
           ? Option.none<Attempt>()
@@ -802,6 +832,23 @@ export const layer = Layer.effect(
               .update(deliveries)
               .set({ ...changes(delivery), handedOutHeaders: null })
               .where(eq(deliveries.id, delivery.id));
+            // The destination's latest attempt, unless one that started
+            // later was recorded first.
+            yield* tx
+              .insert(destinationAttempts)
+              .values({
+                destination: delivery.destination,
+                attemptId: attempt.id,
+                startedAt: DateTime.toEpochMillis(attempt.startedAt),
+              })
+              .onConflictDoUpdate({
+                target: destinationAttempts.destination,
+                set: {
+                  attemptId: sql`excluded.attempt_id`,
+                  startedAt: sql`excluded.started_at`,
+                },
+                setWhere: sql`excluded.started_at >= ${destinationAttempts.startedAt}`,
+              });
             const counted = StatsRows.attemptRecorded(
               delivery,
               attempt.durationMillis,
@@ -834,7 +881,7 @@ export const layer = Layer.effect(
       count: countIn,
       countsByRequest,
       pendingCount,
-      retryingByDestination,
+      pendingByDestination,
       lastAttemptTo,
       due,
       oldestForMachine,
