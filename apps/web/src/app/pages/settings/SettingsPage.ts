@@ -365,7 +365,8 @@ export const SettingsPageNoDeps = Html.component({
                   ),
                 ),
           ),
-        h.div.class(cn("min-w-0 flex-1")).children(
+        // A setting reads as a form does: no wider than a line of prose.
+        h.div.class(cn("max-w-3xl min-w-0 flex-1")).children(
           section === "general"
             ? general()
             : section === "members"

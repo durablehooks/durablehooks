@@ -663,10 +663,14 @@ export const EnvironmentPageNoDeps = Html.component({
         Stat(h, {
           label: "Delivered",
           value: Format.count(activity.delivered),
+          // What is still waiting is not delivered: said before a share
+          // of what settled, which would read as all well.
           note:
-            settled === 0
-              ? "No deliveries settled"
-              : `${Format.percent(activity.delivered, settled)} of those settled`,
+            activity.pending > 0
+              ? `Of ${Format.count(settled + activity.pending)}, ${Format.count(activity.pending)} still pending`
+              : settled === 0
+                ? "No deliveries settled"
+                : `${Format.percent(activity.delivered, settled)} of those settled`,
         }),
         Stat(h, {
           label: "Failed",
@@ -681,9 +685,14 @@ export const EnvironmentPageNoDeps = Html.component({
           value: Format.count(activity.pending),
           note:
             activity.retried === 0
-              ? "now, whenever received"
-              : `now; ${Format.count(activity.retried)} attempts retried in ${chosen?.over ?? "the window"}`,
-        }),
+              ? "Now, whenever received"
+              : `${Format.count(activity.retried)} attempts retried`,
+        }).attr(
+          "title",
+          activity.retried === 0
+            ? undefined
+            : `${Format.count(activity.retried)} attempts retried in ${chosen?.over ?? "the window"}`,
+        ),
         Stat(h, {
           label: "Median response",
           class: cn("max-md:col-span-2"),

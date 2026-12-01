@@ -24,8 +24,9 @@ export class ReadCanaryAgain extends Command.Service<ReadCanaryAgain>()(
 }
 
 /**
- * What a deployment without a canary is shown: what one is, and the two
- * settings that give it one. Shown on both screens.
+ * What a deployment without a canary is shown: the two settings that
+ * give it one (the page's head says what a canary is). Shown on both
+ * screens.
  */
 export const NoCanary = <M>(h: Html.H<M>) => {
   const named = (text: string) =>
@@ -39,16 +40,11 @@ export const NoCanary = <M>(h: Html.H<M>) => {
       h.p
         .class(cn("mt-1"))
         .children(
-          "A canary is a customer of the service that knows what it sent. Run from here, it sends events in named scenarios, each with what must happen to it, and checks every one, so it can say whether the service did the right thing.",
-        ),
-      h.p
-        .class(cn("mt-1"))
-        .children(
           "To show one here, set ",
           named(canaryUrlSetting),
           " to the canary's address and ",
           named(canaryTokenSetting),
-          " to the token it was deployed with, on the admin Worker, and deploy.",
+          " to its token, on the admin Worker, and deploy.",
         ),
     );
 };

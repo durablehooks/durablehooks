@@ -745,7 +745,16 @@ describe("a source's screen", () => {
           ),
         ).loaded("failures", failedPage);
         s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
-          "stripe verifies and has no secret: every webhook from it is held.",
+          "stripe verifies and has no secret: every webhook from it is held. Set its secret",
+        );
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-alert"),
+            HtmlLocator.role("link", { name: "Set its secret" }),
+          ),
+        ).toHaveAttribute("href", "#secret");
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "No secret",
         );
         s.expect(Locator.attr("data-step", "address")).toHaveAttribute(
           "data-done",

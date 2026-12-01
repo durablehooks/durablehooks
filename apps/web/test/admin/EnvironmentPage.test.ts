@@ -237,9 +237,9 @@ describe("EnvironmentPage", () => {
         s.expect(Locator.text("Retrying")).toHaveCount(1);
         s.expect(Locator.text(" · next attempt in 4 min")).toExist();
         s.expect(Locator.text("Pending")).toExist();
-        s.expect(
-          Locator.text("now; 3 attempts retried in the last day"),
-        ).toExist();
+        s.expect(Locator.text("3 attempts retried")).toExist();
+        // What waits is not counted as delivered, nor left out of it.
+        s.expect(Locator.text("Of 1,204, 2 still pending")).toExist();
         s.expect(
           HtmlLocator.role("columnheader", { name: "Retried" }),
         ).toExist();

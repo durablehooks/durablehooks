@@ -42,7 +42,7 @@ import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
-import { Dot } from "#ui/status";
+import { Dot, Status } from "#ui/status";
 import { FlowAddress } from "#ui/flow";
 import { Step, StepBody, Steps, StepTitle } from "#ui/steps";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
@@ -64,6 +64,18 @@ import { SecretSection } from "./SecretSection.ts";
 import { TestEventSection } from "./TestEventSection.ts";
 
 const SourceRoute = AppRoute.subset(["Source"]);
+
+/** What the banner offers to put an alert right. */
+const alertAction = (alert: SourceSetup.Alert): string => {
+  switch (alert._tag) {
+    case "Unsecured":
+      return SourceSetup.fixWords("secret", "whole");
+    case "Failing":
+      return "See why";
+    case "Held":
+      return "Check again";
+  }
+};
 
 /** How many of its last failures the screen lists. */
 export const failuresShown = 5;
@@ -164,14 +176,12 @@ export const SourcePageNoDeps = Html.component({
       Card(h)
         .attr("data-slot", "not-verifying")
         .children(
-          CardHeader(h).children(
-            CardTitle(h).children("This source does not verify"),
-          ),
+          CardHeader(h).children(CardTitle(h).children("Set up verification")),
           CardContent(h).children(
             h.p
               .class(cn("max-w-2xl text-muted-foreground"))
               .children(
-                "Its webhooks are stored and delivered without a check of who sent them. To check each one's signature, and hold back what fails, name how it verifies in the config file's sources, and apply it:",
+                "Its webhooks are delivered without a check of who sent them. To check each one's signature and hold back what fails, say how it verifies in the config file, and apply it:",
               ),
             Copyable(h, {
               key: "snippet",
@@ -186,9 +196,7 @@ export const SourcePageNoDeps = Html.component({
             }),
             h.p
               .class(cn("mt-3 text-xs text-muted-foreground"))
-              .children(
-                "Verification is part of routing, which comes from the config file. Then set the source's secret here.",
-              ),
+              .children("Then set its secret here."),
           ),
         );
 
@@ -209,7 +217,7 @@ export const SourcePageNoDeps = Html.component({
             h.p
               .class(cn("mt-0.5 text-muted-foreground"))
               .children(
-                "Each webhook is checked and its verdict recorded, and one that fails is still delivered, marked x-durablehooks-verified: false. To hold back what fails instead, write the source without mode, which is enforce, and apply it:",
+                "One that fails is still delivered, marked x-durablehooks-verified: false. To hold it back instead, leave mode out (enforce is the default) and apply it:",
               ),
             snippet === undefined
               ? h.p
@@ -278,7 +286,7 @@ export const SourcePageNoDeps = Html.component({
 
     const held = (source: SourceOverview) =>
       Card(h, { class: cn("overflow-hidden") })
-        .attr("data-slot", "source-failures")
+        .attrs({ id: "failures", "data-slot": "source-failures" })
         .children(
           CardHeader(h).children(
             CardTitle(h).children("Failed verification"),
@@ -376,7 +384,10 @@ export const SourcePageNoDeps = Html.component({
 
     const screen = (source: SourceOverview) => {
       const alert = SourceSetup.alertOf(source);
+      const standing = SourceSetup.standing(source);
       const verify = source.verify;
+      // Held or failing, what it held leads the screen: that is the work.
+      const failuresFirst = alert !== undefined && alert._tag !== "Unsecured";
       return [
         PageHeader(h, {
           title: name,
@@ -397,6 +408,12 @@ export const SourcePageNoDeps = Html.component({
                 ),
             verify?.mode === "report" &&
               Badge(h, { variant: "warning" }).children("Report mode"),
+            // How it stands, in Connections' words.
+            Status(h, {
+              class: cn(standing.tone === "none" && "text-muted-foreground"),
+            })
+              .attr("data-slot", "source-standing")
+              .children(Dot(h, { tone: standing.tone }), standing.label),
           ],
           description: SourceSetup.verifyWords(verify),
         }),
@@ -413,16 +430,27 @@ export const SourcePageNoDeps = Html.component({
               },
             }),
           ),
+        // What needs a person comes first, with what puts it right.
         alert !== undefined &&
-          alert._tag !== "Held" &&
-          Banner(h, { variant: "destructive", class: cn("items-start") })
+          Banner(h, {
+            variant: "destructive",
+            class: cn("items-center max-sm:items-start"),
+          })
             .key("alert")
             .attrs({ role: "status", "data-slot": "source-alert" })
             .children(
-              Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
+              Dot(h, { tone: "destructive", class: cn("max-sm:mt-1.5") }),
               h.span
                 .class(cn("min-w-0 flex-1"))
                 .children(SourceSetup.alertText(source, alert)),
+              " ",
+              h.a
+                .class(buttonVariants({ variant: "outline", size: "sm" }))
+                .attr(
+                  "href",
+                  alert._tag === "Unsecured" ? "#secret" : "#failures",
+                )
+                .children(alertAction(alert)),
             ),
         // Keyed, as is everything around it that comes and goes: the
         // banner above it goes once a source is put right, and an element
@@ -435,14 +463,18 @@ export const SourcePageNoDeps = Html.component({
           )
           .children(
             h.div.class(cn("flex min-w-0 flex-1 flex-col gap-4")).children(
-              verify === null ? notVerifying() : setup(source),
-              verify?.mode === "report" && reportMode(source),
+              failuresFirst && held(source).key("failures"),
+              (verify === null ? notVerifying() : setup(source)).key("setup"),
+              verify?.mode === "report" && reportMode(source).key("report"),
               TestEventSection(h, {
+                key: "test-event",
                 props: { environmentId, source: name, verify, local, pushed },
               }),
               // A source that stopped verifying keeps what it held, and
               // the way to release it.
-              (verify !== null || source.heldNow.count > 0) && held(source),
+              !failuresFirst &&
+                (verify !== null || source.heldNow.count > 0) &&
+                held(source).key("failures"),
             ),
             h.div
               .class(
