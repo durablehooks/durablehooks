@@ -22,6 +22,7 @@ import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Schema } from "effect";
@@ -155,6 +156,8 @@ export const RequestsPageNoDeps = Html.component({
     local: Schema.Boolean,
     /** How fresh the environment's screens are kept (`EnvironmentPage`). */
     freshness: WatchRules.Freshness,
+    /** The workspace, whose members the panel names as who replayed. */
+    workspaceId: Schema.NullOr(WorkspaceId),
   }),
   // The address is the only copy of what narrows the list and of what is
   // open, and the list itself is the query's result. What is left is the
@@ -507,6 +510,7 @@ export const RequestsPageNoDeps = Html.component({
               local,
               freshness,
               layout: "panel",
+              workspaceId: h.props.workspaceId,
             },
             onEmit: { Closed: () => RequestsPageMessage.ClosedRequest() },
           }),

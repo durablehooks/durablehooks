@@ -7,11 +7,13 @@
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { Attempt } from "../domain/Attempt.ts";
+import type { AttemptId } from "../domain/AttemptId.ts";
 import type { Delivery, DeliveryStatus } from "../domain/Delivery.ts";
 import type { DeliveryCounts } from "../domain/DeliveryCounts.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
 import type { RequestId } from "../domain/RequestId.ts";
+import type { SentHeaders } from "../domain/SentHeaders.ts";
 
 export class DeliveryRepository extends Context.Service<
   DeliveryRepository,
@@ -20,10 +22,29 @@ export class DeliveryRepository extends Context.Service<
       id: DeliveryId,
     ) => Effect.Effect<Option.Option<Delivery>, PersistenceError>;
 
-    /** A delivery's attempts, first to last. */
+    /**
+     * A delivery's attempts, first to last, without their responses'
+     * headers: a list stays small however many there are.
+     */
     readonly attemptsOf: (
       id: DeliveryId,
     ) => Effect.Effect<ReadonlyArray<Attempt>, PersistenceError>;
+
+    /**
+     * One attempt of a delivery whole: its response's headers as far as
+     * they were kept, and what its hand-out sent (`null` where that was
+     * not kept). `None` when the delivery has no such attempt.
+     */
+    readonly attempt: (
+      deliveryId: DeliveryId,
+      attemptId: AttemptId,
+    ) => Effect.Effect<
+      Option.Option<{
+        readonly attempt: Attempt;
+        readonly sent: SentHeaders | null;
+      }>,
+      PersistenceError
+    >;
 
     /**
      * The newest deliveries first. With `before`, only deliveries older than
@@ -154,12 +175,17 @@ export class DeliveryRepository extends Context.Service<
      * in meanwhile is kept, not overwritten with what was read before it.
      * The sweep, around the queue; a hand-out, around signing, where it is
      * also what lets only one of two hand-outs of a delivery claim it.
+     *
+     * A hand-out gives `handedOut`, what it sent beside the request's own
+     * headers, kept with the delivery until its attempt is recorded,
+     * which takes it (`recordAttempt`).
      */
     readonly saveIfUnchanged: (
       changes: ReadonlyArray<{
         readonly read: Delivery;
         readonly next: Delivery;
         readonly events: ReadonlyArray<DeliveryEvent>;
+        readonly handedOut?: SentHeaders;
       }>,
     ) => Effect.Effect<ReadonlyArray<DeliveryId>, PersistenceError>;
 
@@ -181,6 +207,12 @@ export class DeliveryRepository extends Context.Service<
      * Stores an attempt, the delivery as the attempt left it, and the events
      * that record both, and counts the attempt at `at`, when it was
      * recorded. Either all of it is stored or none of it is.
+     *
+     * The attempt takes what the delivery's last hand-out sent
+     * (`saveIfUnchanged`'s `handedOut`), which the delivery then no longer
+     * holds: an attempt no hand-out came before (the sweep giving up a
+     * delivery no machine took) sent nothing. A response's headers are
+     * kept beside the attempt's outcome, read only by `attempt`.
      */
     readonly recordAttempt: (
       delivery: Delivery,

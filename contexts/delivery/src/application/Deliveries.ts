@@ -54,7 +54,8 @@ import { SecureRandom } from "effect/crypto";
 import type { Delivery, DeliveryVia } from "../domain/Delivery.ts";
 import { DeliveryRetargeted } from "../domain/DeliveryEvent.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
-import { forwardedHeaders } from "../domain/ForwardedHeaders.ts";
+import { forwardedHeaders, ourHeaders } from "../domain/ForwardedHeaders.ts";
+import * as SentHeaders from "../domain/SentHeaders.ts";
 import { DeliveryNotFound } from "./DeliveryNotFound.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DeliverySigning } from "./DeliverySigning.ts";
@@ -214,8 +215,27 @@ export class Deliveries extends Context.Service<
         // The claim, and the new destination if any, are stored only over
         // the delivery as it was read before signing, so of two hand-outs
         // that signed it at once, one claims it and the other gets nothing.
+        const ids = {
+          requestId: request.value.id,
+          deliveryId: delivery.id,
+          // The number `settle` gives the attempt this job comes to.
+          attempt: delivery.attemptCount + 1,
+          test: request.value.test,
+        };
+        // What was sent, as a person is shown it, kept with the claim for
+        // the attempt it comes to.
+        const sent = SentHeaders.of({
+          received: request.value.headers,
+          ours: ourHeaders(ids),
+          signed: signed.added,
+        });
         const claimed = yield* deliveries.saveIfUnchanged([
-          { read: found, next: delivery.claimed(claimedAt), events },
+          {
+            read: found,
+            next: delivery.claimed(claimedAt),
+            events,
+            handedOut: sent,
+          },
         ]);
         if (claimed.length === 0) {
           return Option.none<DispatchJob>();
@@ -228,14 +248,8 @@ export class Deliveries extends Context.Service<
             timeoutSeconds: delivery.timeoutSeconds,
             method: request.value.method,
             headers: {
-              ...forwardedHeaders(request.value.headers, {
-                requestId: request.value.id,
-                deliveryId: delivery.id,
-                // The number `settle` gives the attempt this job comes to.
-                attempt: delivery.attemptCount + 1,
-                test: request.value.test,
-              }),
-              ...signed,
+              ...forwardedHeaders(request.value.headers, ids),
+              ...signed.headers,
             },
             body: request.value.body,
           }),

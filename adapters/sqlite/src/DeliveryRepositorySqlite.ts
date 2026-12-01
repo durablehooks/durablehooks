@@ -4,6 +4,8 @@ import {
   Attempt,
   AttemptOutcome,
   OutcomeKind,
+  Responded,
+  ResponseHeaders,
 } from "@durablehooks/delivery/domain/Attempt";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import {
@@ -11,6 +13,7 @@ import {
   DeliveryStatus,
   DeliveryVia,
   maxWaitForMachine,
+  sentNothing,
   TimeoutSeconds,
 } from "@durablehooks/delivery/domain/Delivery";
 import {
@@ -23,6 +26,7 @@ import {
 } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { SentHeaders } from "@durablehooks/delivery/domain/SentHeaders";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { and, asc, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -75,11 +79,41 @@ const AttemptRow = Schema.Struct({
   outcome: OutcomeJson,
 });
 
+/** An attempt's row whole: what it sent, and its response's headers. */
+const WholeAttemptRow = Schema.Struct({
+  ...AttemptRow.fields,
+  sentHeaders: Schema.NullOr(Schema.toCodecJson(SentHeaders)),
+  responseHeaders: Schema.NullOr(Schema.toCodecJson(ResponseHeaders)),
+});
+
 const decodeDeliveryRows = Schema.decodeUnknownEffect(
   Schema.Array(DeliveryRow),
 );
 const decodeAttemptRows = Schema.decodeUnknownEffect(Schema.Array(AttemptRow));
+const decodeWholeAttemptRows = Schema.decodeUnknownEffect(
+  Schema.Array(WholeAttemptRow),
+);
 const encodeOutcome = Schema.encodeEffect(OutcomeJson);
+const encodeSentHeaders = Schema.encodeEffect(Schema.toCodecJson(SentHeaders));
+const encodeResponseHeaders = Schema.encodeEffect(
+  Schema.toCodecJson(ResponseHeaders),
+);
+
+/**
+ * An outcome as its column keeps it, and its response's headers apart:
+ * the column a list reads stays small.
+ */
+const splitOutcome = (outcome: AttemptOutcome) =>
+  outcome._tag === "Responded" && outcome.headers !== undefined
+    ? {
+        outcome: new Responded({
+          status: outcome.status,
+          contentType: outcome.contentType,
+          bodyExcerpt: outcome.bodyExcerpt,
+        }),
+        headers: outcome.headers,
+      }
+    : { outcome, headers: null };
 const decodeMillis = Schema.decodeUnknownEffect(
   Schema.NullOr(Schema.DateTimeUtcFromMillis),
 );
@@ -390,14 +424,55 @@ export const layer = Layer.effect(
     const attemptsOf = Effect.fn("DeliveryRepository.attemptsOf")(function* (
       id: DeliveryId,
     ) {
+      // Not what was sent nor the response's headers: `attempt` reads
+      // those, for one.
       const rows = yield* db
-        .select()
+        .select({
+          id: attempts.id,
+          deliveryId: attempts.deliveryId,
+          number: attempts.number,
+          url: attempts.url,
+          startedAt: attempts.startedAt,
+          durationMillis: attempts.durationMillis,
+          outcome: attempts.outcome,
+        })
         .from(attempts)
         .where(eq(attempts.deliveryId, id))
         .orderBy(asc(attempts.number));
       const decoded = yield* decodeAttemptRows(rows);
       return decoded.map((row) => new Attempt(row));
     }, failAs("DeliveryRepository.attemptsOf"));
+
+    const attempt = Effect.fn("DeliveryRepository.attempt")(function* (
+      deliveryId: DeliveryId,
+      attemptId: AttemptId,
+    ) {
+      const rows = yield* db
+        .select()
+        .from(attempts)
+        .where(
+          and(eq(attempts.id, attemptId), eq(attempts.deliveryId, deliveryId)),
+        )
+        .limit(1);
+      const [row] = yield* decodeWholeAttemptRows(rows);
+      if (row === undefined) {
+        return Option.none();
+      }
+      const { sentHeaders, responseHeaders, ...kept } = row;
+      const outcome =
+        kept.outcome._tag === "Responded" && responseHeaders !== null
+          ? new Responded({
+              status: kept.outcome.status,
+              contentType: kept.outcome.contentType,
+              bodyExcerpt: kept.outcome.bodyExcerpt,
+              headers: responseHeaders,
+            })
+          : kept.outcome;
+      return Option.some({
+        attempt: new Attempt({ ...kept, outcome }),
+        sent: sentHeaders,
+      });
+    }, failAs("DeliveryRepository.attempt"));
 
     const list = Effect.fn("DeliveryRepository.list")(function* (query: {
       readonly limit: number;
@@ -590,23 +665,34 @@ export const layer = Layer.effect(
           readonly read: Delivery;
           readonly next: Delivery;
           readonly events: ReadonlyArray<DeliveryEvent>;
+          readonly handedOut?: SentHeaders;
         }>,
       ) {
         const withLog = yield* Effect.forEach(changed, (change) =>
-          Effect.map(
-            ChangeLog.rows(change.events, { encode: encodeEvent, subjectId }),
-            (logRows) => ({ ...change, logRows }),
-          ),
+          Effect.all({
+            logRows: ChangeLog.rows(change.events, {
+              encode: encodeEvent,
+              subjectId,
+            }),
+            handedOut:
+              change.handedOut === undefined
+                ? Effect.succeed(undefined)
+                : encodeSentHeaders(change.handedOut),
+          }).pipe(Effect.map((encoded) => ({ ...change, ...encoded }))),
         );
 
         return yield* db.transaction((tx) =>
           Effect.gen(function* () {
             const stored: Array<DeliveryId> = [];
-            for (const { read, next, logRows } of withLog) {
+            for (const { read, next, logRows, handedOut } of withLog) {
               // `IS` compares as `=` does, and also matches null to null.
               const updated = yield* tx
                 .update(deliveries)
-                .set(changes(next))
+                .set(
+                  handedOut === undefined
+                    ? changes(next)
+                    : { ...changes(next), handedOutHeaders: handedOut },
+                )
                 .where(
                   and(
                     eq(deliveries.id, read.id),
@@ -683,7 +769,12 @@ export const layer = Layer.effect(
         at: DateTime.Utc,
         events: ReadonlyArray<DeliveryEvent>,
       ) {
-        const outcome = yield* encodeOutcome(attempt.outcome);
+        const split = splitOutcome(attempt.outcome);
+        const outcome = yield* encodeOutcome(split.outcome);
+        const responseHeaders =
+          split.headers === null
+            ? null
+            : yield* encodeResponseHeaders(split.headers);
         const logRows = yield* ChangeLog.rows(events, {
           encode: encodeEvent,
           subjectId,
@@ -699,10 +790,17 @@ export const layer = Layer.effect(
               startedAt: DateTime.toEpochMillis(attempt.startedAt),
               durationMillis: attempt.durationMillis,
               outcome,
+              // What the hand-out this attempt answers sent, which the
+              // delivery holds no longer. The sweep giving up a delivery
+              // no machine took sent nothing, whatever a lapsed take did.
+              sentHeaders: sentNothing(delivery, attempt)
+                ? null
+                : sql`(SELECT ${deliveries.handedOutHeaders} FROM ${deliveries} WHERE ${deliveries.id} = ${delivery.id})`,
+              responseHeaders,
             });
             yield* tx
               .update(deliveries)
-              .set(changes(delivery))
+              .set({ ...changes(delivery), handedOutHeaders: null })
               .where(eq(deliveries.id, delivery.id));
             const counted = StatsRows.attemptRecorded(
               delivery,
@@ -730,6 +828,7 @@ export const layer = Layer.effect(
     return DeliveryRepository.of({
       findById,
       attemptsOf,
+      attempt,
       list,
       ofRequest,
       count: countIn,

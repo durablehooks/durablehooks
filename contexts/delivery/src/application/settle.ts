@@ -8,7 +8,7 @@
  * it with what they were built with.
  */
 import { DateTime, type Duration, Effect, Random } from "effect";
-import { Attempt } from "../domain/Attempt.ts";
+import { Attempt, asKept } from "../domain/Attempt.ts";
 import * as AttemptId from "../domain/AttemptId.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import { AttemptRecorded } from "../domain/DeliveryEvent.ts";
@@ -44,7 +44,9 @@ export const settle = Effect.fnUntraced(function* (
     url: delivery.url,
     startedAt: input.startedAt,
     durationMillis: input.durationMillis,
-    outcome: input.outcome,
+    // As far as an attempt keeps it, whoever reported it: a machine's
+    // report over the relay is what its client chose to send.
+    outcome: asKept(input.outcome),
   });
   const now = yield* DateTime.now;
   // `Random` is the fiber's, so a test can fix the jitter.

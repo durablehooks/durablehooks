@@ -24,6 +24,7 @@ import type { RecordAttemptInput } from "@durablehooks/delivery/application/Reco
 import type { ReplayDeliveriesQuery } from "@durablehooks/delivery/application/ReplayedBatch";
 import type { IncomingRequest } from "@durablehooks/delivery/application/Requests";
 import type { ListRequestsQuery } from "@durablehooks/delivery/application/RequestPage";
+import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
@@ -43,6 +44,7 @@ import type { Headers } from "@durablehooks/delivery/domain/ReceivedRequest";
 import {
   ActivityWire,
   AppliedRoutingWire,
+  AttemptDetailWire,
   CheckAgainQueryWire,
   CheckedAgainBatchWire,
   CheckedAgainWire,
@@ -76,6 +78,7 @@ import {
   SettledHoursWire,
   SinceWire,
   SourcesWire,
+  TimelineWire,
   UsageReportsWire,
 } from "./Environment.ts";
 import * as Jurisdiction from "./Jurisdiction.ts";
@@ -126,6 +129,8 @@ const decodeCheckedAgain = decode(CheckedAgainWire);
 const decodeCheckedAgainBatch = decode(CheckedAgainBatchWire);
 const encodeCheckAgainQuery = encode(CheckAgainQueryWire);
 const encodeTestEvent = encode(TestEventWire);
+const decodeTimeline = decode(TimelineWire);
+const decodeAttemptDetail = decode(AttemptDetailWire);
 
 /** A destination's secret as the object answered it, made `Redacted`. */
 const decodeRevealed = (wire: unknown) =>
@@ -199,15 +204,16 @@ export const make = <Stub extends EnvironmentStub>(
     receive: (input: IncomingRequest) =>
       reachable(stub.receive(input)).pipe(Effect.flatMap(decodeReceived)),
 
-    verifyRequest: (id: RequestId) =>
-      reachable(stub.verifyRequest(environmentId, id)).pipe(
+    /** `by` is who asked, as `SetBy.ts` labels a caller. */
+    verifyRequest: (id: RequestId, by?: string) =>
+      reachable(stub.verifyRequest(environmentId, id, by ?? null)).pipe(
         Effect.flatMap(decodeCheckedAgain),
       ),
 
-    verifyRequests: (query: CheckAgainQuery) =>
+    verifyRequests: (query: CheckAgainQuery, by?: string) =>
       encodeCheckAgainQuery(query).pipe(
         Effect.flatMap((wire) =>
-          reachable(stub.verifyRequests(environmentId, wire)),
+          reachable(stub.verifyRequests(environmentId, wire, by ?? null)),
         ),
         Effect.flatMap(decodeCheckedAgainBatch),
       ),
@@ -259,6 +265,16 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap(decodeDeliveryDetail),
       ),
 
+    /** A request's timeline: its stages, and a lane per delivery. */
+    requestTimeline: (id: RequestId) =>
+      reachable(stub.requestTimeline(id)).pipe(Effect.flatMap(decodeTimeline)),
+
+    /** One attempt of a delivery, whole. */
+    attempt: (deliveryId: DeliveryId, attemptId: AttemptId) =>
+      reachable(stub.attempt(deliveryId, attemptId)).pipe(
+        Effect.flatMap(decodeAttemptDetail),
+      ),
+
     /** `None` when the delivery is not pending: there is nothing to send. */
     claimDelivery: (id: DeliveryId) =>
       reachable(stub.claimDelivery(id)).pipe(
@@ -275,18 +291,23 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap(decodeDelivery),
       ),
 
-    replayDelivery: (id: DeliveryId) =>
-      reachable(stub.replayDelivery(id)).pipe(Effect.flatMap(decodeDelivery)),
+    /** `by` is who asked, as `SetBy.ts` labels a caller. */
+    replayDelivery: (id: DeliveryId, by?: string) =>
+      reachable(stub.replayDelivery(id, by ?? null)).pipe(
+        Effect.flatMap(decodeDelivery),
+      ),
 
-    replayDeliveries: (query: ReplayDeliveriesQuery) =>
+    replayDeliveries: (query: ReplayDeliveriesQuery, by?: string) =>
       encodeReplayQuery(query).pipe(
-        Effect.flatMap((wire) => reachable(stub.replayDeliveries(wire))),
+        Effect.flatMap((wire) =>
+          reachable(stub.replayDeliveries(wire, by ?? null)),
+        ),
         Effect.flatMap(decodeReplayed),
       ),
 
     /** To `destination` only, or with `null` to every one routing gives. */
-    replayRequest: (id: RequestId, destination: string | null) =>
-      reachable(stub.replayRequest(id, destination)).pipe(
+    replayRequest: (id: RequestId, destination: string | null, by?: string) =>
+      reachable(stub.replayRequest(id, destination, by ?? null)).pipe(
         Effect.flatMap(decodeDeliveries),
       ),
 

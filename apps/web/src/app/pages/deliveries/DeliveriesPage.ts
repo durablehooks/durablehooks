@@ -25,6 +25,7 @@ import {
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { AlertDialog } from "@effect/ui-kit";
@@ -239,6 +240,8 @@ export const DeliveriesPageNoDeps = Html.component({
     local: Schema.Boolean,
     /** How fresh the environment's screens are kept (`EnvironmentPage`). */
     freshness: WatchRules.Freshness,
+    /** The workspace, whose members the panel names as who replayed. */
+    workspaceId: Schema.NullOr(WorkspaceId),
   }),
   model: Schema.Struct({
     /** The row last moved to or opened, which J and K go on from. */
@@ -762,6 +765,7 @@ export const DeliveriesPageNoDeps = Html.component({
               local,
               freshness,
               layout: "panel",
+              workspaceId: h.props.workspaceId,
             },
             onEmit: { Closed: () => DeliveriesPageMessage.ClosedRequest() },
           }),

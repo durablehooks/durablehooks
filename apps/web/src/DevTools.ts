@@ -71,9 +71,13 @@ export const fields = [
  * matters stays: `ChangedFreshness` when the socket is up, lost or given
  * up on, and `HeardChanges`, at most one a second, when something
  * happened. A frame is never a message of its own.
+ *
+ * And a request's countdown to a delivery's next attempt, once a second
+ * while one waits (`RequestPage`'s `Ticked`).
  */
 export const exclude = [
   { tag: "Ticked", component: "App" },
   { tag: "TickedPoll", component: "EnvironmentPage" },
   { tag: "FinishedReading", component: "EnvironmentPage" },
+  { tag: "Ticked", component: "RequestPage" },
 ];

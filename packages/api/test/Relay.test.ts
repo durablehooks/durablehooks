@@ -78,6 +78,55 @@ describe("Relay frames", () => {
     expect(frame).toMatchObject({ _tag: "Outcome", durationMillis: 0 });
   });
 
+  test("an outcome with its response's headers reads, and one from a dh listen before them reads without", () => {
+    const responded = {
+      _tag: "Responded",
+      status: 200,
+      contentType: "text/plain",
+      bodyExcerpt: "b2s=",
+    };
+    const withHeaders = Schema.decodeUnknownSync(Relay.UpFrame)(
+      JSON.stringify({
+        _tag: "Outcome",
+        deliveryId,
+        durationMillis: 12,
+        outcome: {
+          ...responded,
+          headers: {
+            headers: [
+              { name: "x-request-id", value: "abc" },
+              { name: "set-cookie", value: null },
+            ],
+            cut: false,
+          },
+        },
+      }),
+    );
+    const without = Schema.decodeUnknownSync(Relay.UpFrame)(
+      JSON.stringify({
+        _tag: "Outcome",
+        deliveryId,
+        durationMillis: 12,
+        outcome: responded,
+      }),
+    );
+
+    expect(withHeaders).toMatchObject({
+      outcome: {
+        headers: {
+          headers: [
+            { name: "x-request-id", value: "abc" },
+            { name: "set-cookie", value: null },
+          ],
+          cut: false,
+        },
+      },
+    });
+    expect(without._tag === "Outcome" && "headers" in without.outcome).toBe(
+      false,
+    );
+  });
+
   test("the heartbeat is not a frame", () => {
     expect(
       Option.isNone(Schema.decodeUnknownOption(Relay.DownFrame)(Relay.pong)),

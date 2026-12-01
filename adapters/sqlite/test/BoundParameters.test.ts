@@ -104,7 +104,7 @@ describe("chunks", () => {
   });
 
   test("counts a row as one value per column of its table", () => {
-    expect(columnsOf(deliveries)).toBe(19);
+    expect(columnsOf(deliveries)).toBe(20);
     expect(columnsOf(changeLog)).toBe(5);
   });
 });

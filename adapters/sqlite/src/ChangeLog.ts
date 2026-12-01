@@ -9,11 +9,13 @@
  * written by two contexts, delivery and routing, and read whole, row by
  * row, by the environment object, which forwards each row as stored and
  * decides nothing from it: no use case reads it, so no context owns it.
- * A context that one day needs to read its own history would get a port
- * of its own.
+ * A context that needs to read its own history gets a port of its own:
+ * the delivery context's is `DeliveryHistory`, a request's timeline, on
+ * `forSubjects`.
  */
-import { asc, gt, max } from "drizzle-orm";
+import { asc, gt, inArray, max } from "drizzle-orm";
 import { DateTime, Effect, Schema } from "effect";
+import * as BoundParameters from "./BoundParameters.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
 import { changeLog } from "./schema.ts";
@@ -92,3 +94,32 @@ export const after = Effect.fn("ChangeLog.after")(function* (
       .limit(limit),
   );
 }, failAs("ChangeLog.after"));
+
+/**
+ * Every row whose subject is one of `subjects`, oldest first, by the
+ * index on `subject_id`. A hundred identifiers bind a hundred values, so
+ * the list is read in runs that each stay under the limit
+ * (`BoundParameters`), and the runs put back in order.
+ */
+export const forSubjects = Effect.fn("ChangeLog.forSubjects")(function* (
+  subjects: ReadonlyArray<string>,
+) {
+  const db = yield* Database;
+  const runs = yield* Effect.forEach(
+    BoundParameters.chunks([...new Set(subjects)], 1),
+    (run) =>
+      db
+        .select({
+          seq: changeLog.seq,
+          occurredAt: changeLog.occurredAt,
+          kind: changeLog.kind,
+          subjectId: changeLog.subjectId,
+          payload: changeLog.payload,
+        })
+        .from(changeLog)
+        .where(inArray(changeLog.subjectId, [...run]))
+        .orderBy(asc(changeLog.seq)),
+  );
+  const found = yield* decodeLogged(runs.flat());
+  return [...found].sort((a, b) => a.seq - b.seq);
+}, failAs("ChangeLog.forSubjects"));

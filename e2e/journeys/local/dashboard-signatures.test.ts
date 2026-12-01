@@ -6,9 +6,10 @@
  * signing secret a destination's deliveries carry.
  *
  * The documented promises (docs/signatures.md, "The dashboard"):
- * - A held request's screen says it is held, why (the reason in the
- *   service's words, naming the secret it tried by its last four), and
- *   offers Set secret and Check again, not Replay.
+ * - A held request's screen opens on its Verify stage, which says it is
+ *   held, why (the reason in the service's words, naming the secret it
+ *   tried by its last four), and offers Set secret and Check again, not
+ *   Replay; its timeline says it is not routed until it passes a check.
  * - Set secret leads to the source's screen.
  * - Test a secret, on the request's page, checks a secret against the
  *   request in the browser: a wrong one fails, the right one passes, and
@@ -103,7 +104,8 @@ inChrome(
         "20 seconds",
       );
       yield* page.says("No signature matched the secret ending 5a9b.");
-      yield* page.says("Held: not delivered, because verification failed");
+      // It is given no delivery until it passes a check.
+      yield* page.says("Not routed until it passes a check");
       const replayOffered = yield* page.evaluate(
         `!!document.querySelector('button[aria-label="Replay this request"]')`,
       );

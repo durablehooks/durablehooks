@@ -27,8 +27,9 @@ for Stripe.
 
 Open **Requests**. The webhook is there within a few seconds, with its source
 and size; the list stays up to date while it is open (**Live**). Select it to
-see its headers and body. Under **Deliveries** it says **Sent nowhere**: its
-source is not connected to anything yet.
+see its headers and body. Its timeline says **No connection for stripe**
+at **Route**, and **Sent nowhere**: its source is not connected to anything
+yet.
 
 ### Connect the source to your app
 
@@ -58,8 +59,8 @@ covers this in full.
 ### See it delivered
 
 Send another webhook to `<ingest address>/stripe`. Its page under
-**Requests** now shows a delivery to `app`, with each attempt and what your
-app answered.
+**Requests** now has a lane on its timeline for `app`, with each attempt;
+choose one to see what your app answered.
 
 :::
 

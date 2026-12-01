@@ -42,6 +42,7 @@ const open = (
     ingest: "https://in.acme.test/in/k3v8q2x9",
     local: false,
     freshness,
+    workspaceId: null,
   });
 
 describe("RequestsPage", () => {

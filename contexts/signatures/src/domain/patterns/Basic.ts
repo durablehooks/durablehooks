@@ -90,6 +90,11 @@ const verify = Effect.fn("Basic.verify")(function* (
   );
 });
 
+/** A header carries one secret: the current one's. */
+const signsWith = (
+  keys: Arr.NonEmptyReadonlyArray<Key>,
+): Arr.NonEmptyReadonlyArray<Key> => [keys[0]];
+
 const sign = (
   _settings: Settings,
   _request: SignedRequest,
@@ -97,7 +102,7 @@ const sign = (
   _at: DateTime.Utc,
 ) =>
   Effect.succeed<Headers>({
-    [header]: `Basic ${Base64.encode(Redacted.value(keys[0].bytes))}`,
+    [header]: `Basic ${Base64.encode(Redacted.value(signsWith(keys)[0].bytes))}`,
   });
 
 export const Basic: Pattern<Settings> = {
@@ -111,6 +116,7 @@ export const Basic: Pattern<Settings> = {
         ),
   verify,
   sign: Option.some(sign),
+  signsWith: (_settings, keys) => signsWith(keys),
   goesStale: () => false,
   toleranceSeconds: () => undefined,
   requires: () => [],

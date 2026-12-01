@@ -5,6 +5,8 @@
  * that is not here does not exist for clients.
  */
 import { Activity } from "@durablehooks/delivery/application/Activity";
+import { AttemptDetail } from "@durablehooks/delivery/application/AttemptDetail";
+import { AttemptNotFound } from "@durablehooks/delivery/application/AttemptNotFound";
 import { DeliveryCount } from "@durablehooks/delivery/application/DeliveryCount";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
@@ -18,6 +20,7 @@ import { EnvironmentPaused } from "@durablehooks/delivery/application/Environmen
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import {
   Delivery,
@@ -96,6 +99,7 @@ import { Presence } from "./Presence.ts";
 import { SourcesOverview } from "./Sources.ts";
 import { CheckedAppliedRouting } from "./SourcesVerify.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
+import { Timeline } from "./Timeline.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
 
 /** The page size when a client does not ask for one. */
@@ -635,6 +639,53 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
     }),
   ) {}
 
+/**
+ * A request's timeline (docs/timeline.md): everything that happened to one
+ * webhook, from its arrival to the last attempt of each delivery, and one
+ * attempt read whole when it is chosen (`Timeline.ts`).
+ */
+export class TimelineGroup extends HttpApiGroup.make("timeline")
+  .add(
+    HttpApiEndpoint.get(
+      "request",
+      "/environments/:environmentId/requests/:requestId/timeline",
+      {
+        params: { environmentId: EnvironmentId, requestId: RequestId },
+        success: Timeline,
+        error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Read a request's timeline: its stages (Received, Verify, Route, Deliver), each in a state and saying why when it did nothing, and a lane per delivery of its attempts, waits, replays and how it ended",
+      ),
+    ),
+    HttpApiEndpoint.get(
+      "attempt",
+      "/environments/:environmentId/deliveries/:deliveryId/attempts/:attemptId",
+      {
+        params: {
+          environmentId: EnvironmentId,
+          deliveryId: DeliveryId,
+          attemptId: AttemptId,
+        },
+        success: AttemptDetail,
+        error: [AttemptNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Read one attempt whole: its response, with the headers it carried, and the headers we sent beside the request's own, a signature described by its secret's last four and never by its value",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Timeline",
+      description:
+        "What happened to a webhook, stage by stage and attempt by attempt.",
+    }),
+  ) {}
+
 export class ActivityGroup extends HttpApiGroup.make("activity")
   .add(
     HttpApiEndpoint.get("get", "/environments/:environmentId/activity", {
@@ -940,6 +991,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(KeysGroup)
   .add(RequestsGroup)
   .add(DeliveriesGroup)
+  .add(TimelineGroup)
   .add(ActivityGroup)
   .add(RoutingGroup)
   .add(RelayGroup)

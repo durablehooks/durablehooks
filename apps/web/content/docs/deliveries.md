@@ -19,10 +19,12 @@ and its **×** sets it back to all. It stays up to date while it is open
 
 Click a delivery to open its request beside the list, as on
 [Requests](/docs/inspecting#a-request) (**J**, **K**, **Enter** and **Esc**
-work the same). A request shows its deliveries, each with its attempts:
-the status your app answered with, or that it could not be reached, or that
-it did not answer in time. A delivery that is being retried says when its
-next attempt is.
+work the same). A request draws its deliveries on its timeline, a lane
+each, with every attempt: the status your app answered with, or that it
+could not be reached, or that it did not answer in time, and how long it
+waited before each retry. A delivery that is being retried counts down to
+its next attempt. Choose an attempt to read your app's response and what
+Durablehooks added: see [The timeline](/docs/inspecting#the-timeline).
 
 ## Statuses
 
@@ -123,7 +125,8 @@ delivered, or one waiting for a retry, which is sent now. If the attempt
 fails, the retries start again.
 
 - **One delivery:** on a request, beside the list or on its own page,
-  **Replay** beside the delivery.
+  choose one of its attempts on the timeline, and **Replay** on the
+  attempt.
 - **A whole request:** **Replay** at the top of a request. Each of
   its deliveries is sent again, and it gets a delivery to any destination
   its source has been connected to since it arrived. So a webhook that came

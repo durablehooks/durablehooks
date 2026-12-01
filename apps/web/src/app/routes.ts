@@ -9,6 +9,7 @@
  * open in its panel (`request`): a link opens the list and the panel
  * together, Back closes it, and paging and filters keep it.
  */
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -40,6 +41,10 @@ export const SettingsSection = Schema.Literals([
   "passkeys",
 ]);
 export type SettingsSection = typeof SettingsSection.Type;
+
+/** A stage of a request's timeline that can be chosen. */
+export const TimelineStep = Schema.Literals(["verify", "route"]);
+export type TimelineStep = typeof TimelineStep.Type;
 
 export const AppRoute = Route.union({
   Home: Route.make("/"),
@@ -105,9 +110,19 @@ export const AppRoute = Route.union({
       request: Schema.optional(RequestId),
     },
   }),
-  /** One request on a page of its own, as the panel beside a list shows it. */
+  /**
+   * One request on a page of its own, as the panel beside a list shows it,
+   * and what is chosen on its timeline: a stage (`step`) or an attempt, so
+   * a link opens on it. Neither chooses the first thing that went wrong,
+   * or else the last attempt. The panel keeps its choice to itself, and
+   * hands it to this address when it is opened on its own page.
+   */
   Request: Route.make("/env/:environmentId/requests/:requestId", {
     params: { ...environment, requestId: RequestId },
+    search: {
+      step: Schema.optional(TimelineStep),
+      attempt: Schema.optional(AttemptId),
+    },
   }),
   Deliveries: Route.make("/env/:environmentId/deliveries", {
     params: environment,

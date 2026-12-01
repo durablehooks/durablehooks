@@ -4,10 +4,11 @@
  * from its request, and every failed one from the Deliveries list.
  *
  * The documented promise: a retry is what Durablehooks does on its own; a
- * replay is asked for by hand. A request's screen shows every attempt of
- * each delivery, and while one waits for a retry, when its next attempt
- * is; a failed attempt that was followed by another says how long after.
- * Replaying a delivery is one more attempt of that same delivery. The
+ * replay is asked for by hand. A request's timeline shows every attempt
+ * of each delivery, and while one waits for a retry, when its next
+ * attempt is; an attempt that followed a failed one says how long it
+ * waited. Replaying a delivery is one more attempt of that same delivery,
+ * and its lane says it was delivered after a replay. The
  * Deliveries list replays the failed deliveries its destination and time
  * name, once the person has confirmed how many and where. The counts
  * beside Deliveries in the sidebar and on the State filter, set to Failed,
@@ -150,10 +151,14 @@ inChrome(
       const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(`${flaky.dashboard}/requests/${sent.id}`);
 
-      // Its first attempt failed and was tried again; the second went in.
-      yield* page.says("Delivered on attempt 2", "30 seconds");
-      yield* page.says("tried again after");
-      yield* page.says("Attempt 2");
+      // Its first attempt failed and was tried again after a wait; the
+      // second went in.
+      yield* page.says("Delivered to 1 of 1", "30 seconds");
+      yield* page.says("Attempt 1 · 500");
+      yield* page.says("Attempt 2 · 200");
+      yield* page.shows(
+        '[data-lane="billing"] button[aria-label^="Attempt 2: 200, "][aria-label*=", after a wait of "]',
+      );
 
       // An app that is down: every attempt fails, and the delivery fails.
       const down = yield* setUp("orders", "app", { status: 500 });
@@ -169,10 +174,8 @@ inChrome(
       // attempt, and delivered.
       yield* down.acme.script(down.receiver, { status: 200 });
       yield* page.click('button[aria-label="Replay the delivery to app"]');
-      yield* page.says(
-        `Delivered on attempt ${attemptsUntilFailed + 1}`,
-        "30 seconds",
-      );
+      yield* page.says("Delivered after a replay", "30 seconds");
+      yield* page.says(`Attempt ${attemptsUntilFailed + 1} · 200`);
       const detail = yield* down.until(deliveryId, "delivered");
       expect(detail.attempts).toHaveLength(attemptsUntilFailed + 1);
       expect((yield* down.acme.received(down.receiver)).count).toBe(

@@ -75,7 +75,7 @@ import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
-import { requestOwn } from "../queries/GetRequest.ts";
+import { requestOwn } from "../queries/GetTimeline.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import {
   DeliveriesTag,
@@ -489,6 +489,10 @@ export const EnvironmentPageNoDeps = Html.component({
       icon: Icons.SlidersHorizontal(h),
     });
 
+    // Who replayed is named from the workspace's members, which a stack
+    // with sign-in off does not have.
+    const workspaceId = here?.place.workspace.id ?? null;
+
     const screen = () => {
       // Held until the watcher says the screens may read.
       if (!model.open) {
@@ -508,17 +512,25 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Requests":
           return RequestsPage(h, {
             key,
-            props: { route, now, ingest, local, freshness },
+            props: { route, now, ingest, local, freshness, workspaceId },
           });
         case "Request":
           return RequestPage(h, {
             key,
-            props: { route, now, ingest, local, freshness, layout: "page" },
+            props: {
+              route,
+              now,
+              ingest,
+              local,
+              freshness,
+              layout: "page",
+              workspaceId,
+            },
           });
         case "Deliveries":
           return DeliveriesPage(h, {
             key,
-            props: { route, now, ingest, local, freshness },
+            props: { route, now, ingest, local, freshness, workspaceId },
           });
         case "Source":
           return SourcePage(h, {

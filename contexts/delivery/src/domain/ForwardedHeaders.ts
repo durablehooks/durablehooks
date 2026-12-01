@@ -47,7 +47,8 @@ const dropped = new Set([
  */
 const droppedPrefixes = ["cf-", "x-forwarded-", "x-durablehooks-"];
 
-const isDropped = (name: string): boolean =>
+/** Whether a header of the sender's is left out of what is forwarded. */
+export const isDropped = (name: string): boolean =>
   dropped.has(name) ||
   droppedPrefixes.some((prefix) => name.startsWith(prefix));
 
@@ -62,15 +63,26 @@ export const attemptHeader = "x-durablehooks-attempt";
 /** `true` on every delivery of a test event, absent on any other. */
 export const testHeader = "x-durablehooks-test";
 
+/** What a delivery is told of itself. */
+export interface Identifiers {
+  readonly requestId: RequestId;
+  readonly deliveryId: DeliveryId;
+  readonly attempt: number;
+  /** Whether the request is a test event. */
+  readonly test: boolean;
+}
+
+/** The headers we add of our own: the identifiers, and a test's mark. */
+export const ourHeaders = (ids: Identifiers): Headers => ({
+  [requestIdHeader]: ids.requestId,
+  [deliveryIdHeader]: ids.deliveryId,
+  [attemptHeader]: String(ids.attempt),
+  ...(ids.test ? { [testHeader]: "true" } : {}),
+});
+
 export const forwardedHeaders = (
   received: Headers,
-  ids: {
-    readonly requestId: RequestId;
-    readonly deliveryId: DeliveryId;
-    readonly attempt: number;
-    /** Whether the request is a test event. */
-    readonly test: boolean;
-  },
+  ids: Identifiers,
 ): Headers => {
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(received)) {
@@ -78,11 +90,5 @@ export const forwardedHeaders = (
       headers[name] = value;
     }
   }
-  headers[requestIdHeader] = ids.requestId;
-  headers[deliveryIdHeader] = ids.deliveryId;
-  headers[attemptHeader] = String(ids.attempt);
-  if (ids.test) {
-    headers[testHeader] = "true";
-  }
-  return headers;
+  return { ...headers, ...ourHeaders(ids) };
 };

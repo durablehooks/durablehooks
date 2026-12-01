@@ -202,14 +202,16 @@ Once nothing fails that should not, take `mode` out (or write
 to **Verified**, **Failed** or **Not checked**. A held webhook's
 deliveries say **Not delivered**.
 
-A request (open beside the list, or on its own page) has a
-**Verification** card: the verdict in a sentence,
-the check step by step under **Checked as**, beside the provider it was
-checked as (Stripe's mark, and **Preset** with what it reads: the header,
-and how long after signing a webhook may arrive), and for one that
-failed, why and **What to do**:
+On a request, beside the list or on its own page, choose **Verify** on
+its timeline (a webhook that failed opens on it): the verdict in a
+sentence, the provider it was checked as under **Checked as** (Stripe's
+mark, and **Preset** with what it reads: the header, and how long after
+signing a webhook may arrive), the check step by step under **Checked on
+arrival**, and under each **Checked again** since (the header found and
+read, when it was signed against when it arrived, which secret matched, by
+its last four), and for one that failed, why and **What to do**:
 
-| Reason                       | What the card says                                                   | What to do                                                                                                                                                            |
+| Reason                       | What it says                                                         | What to do                                                                                                                                                            |
 | ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | No secret                    | The source verifies and has no secret.                               | Set the source's secret.                                                                                                                                              |
 | A missing header             | No stripe-signature header. Is this sender Stripe?                   | Make sure the provider is what sends to this address, and that it signs what it sends (GitHub and GitLab sign only once the webhook has a secret).                    |
@@ -217,9 +219,9 @@ failed, why and **What to do**:
 | Signed too long ago          | Signed 10 minutes before it arrived; 5 minutes allowed.              | A webhook sent again from a saved copy carries its old time and cannot pass: have the provider send it again. A time in the future means the sender's clock is ahead. |
 | No match                     | No signature matched the secret ending 9f2c.                         | Set the secret again, with the one this sender signs with.                                                                                                            |
 
-Where a provider has a known trap, the card adds it: for Stripe, that
+Where a provider has a known trap, it adds it: for Stripe, that
 each endpoint has its own secret, test mode and live mode differ, and
-`stripe listen` signs with a secret of its own. The card never shows the
+`stripe listen` signs with a secret of its own. It never shows the
 signature that was expected.
 
 When a secret is what puts it right (no secret, or no match), the card

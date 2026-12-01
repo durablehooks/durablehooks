@@ -34,6 +34,7 @@ import {
 } from "../../src/app/pages/requests/TrySecret.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { environmentId, requestId } from "./fixtures.ts";
+import { checkedTimeline } from "./timelines.ts";
 import {
   checkedAgain,
   checkedRequest,
@@ -424,6 +425,7 @@ describe("the tester on a request's Verification card", () => {
     ingest: "https://in.acme.test/in/k3x9",
     local: true,
     freshness: "polling" as const,
+    workspaceId: null,
     layout: "page" as const,
   };
   const trialSlot = Locator.attr("data-slot", "trial");
@@ -433,8 +435,8 @@ describe("the tester on a request's Verification card", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(RequestPageNoDeps, props);
         s.loaded("request", checkedRequest(verdict(failures[tag]))).loaded(
-          "deliveries",
-          [],
+          "timeline",
+          checkedTimeline(verdict(failures[tag])),
         );
         s.expect(trialSlot).toExist();
         s.childEmit(TrySecret, TrySecretEvents.Saved()).expectExact(
@@ -462,8 +464,8 @@ describe("the tester on a request's Verification card", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(RequestPageNoDeps, props);
         s.loaded("request", checkedRequest(verdict(failures[tag]))).loaded(
-          "deliveries",
-          [],
+          "timeline",
+          checkedTimeline(verdict(failures[tag])),
         );
         s.expect(trialSlot).toBeAbsent();
       }),
@@ -474,8 +476,8 @@ describe("the tester on a request's Verification card", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(RequestPageNoDeps, props);
       s.loaded("request", checkedRequest(verdict(passed()))).loaded(
-        "deliveries",
-        [],
+        "timeline",
+        checkedTimeline(verdict(passed())),
       );
       s.expect(trialSlot).toBeAbsent();
       s.expect(Locator.attr("data-slot", "terminal")).toBeAbsent();
@@ -486,8 +488,8 @@ describe("the tester on a request's Verification card", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(RequestPageNoDeps, props);
       s.loaded("request", checkedRequest(verdict(failures.NoMatch))).loaded(
-        "deliveries",
-        [],
+        "timeline",
+        checkedTimeline(verdict(failures.NoMatch)),
       );
       s.expect(
         Locator.inside(
@@ -507,7 +509,7 @@ describe("the tester on a request's Verification card", () => {
   );
 
   it.effect(
-    "in the panel beside a list, a held request has the same card, its trial and Check again, and says it was held where its deliveries would be",
+    "in the panel beside a list, a held request has the same card, its trial and Check again, and its timeline says it was held",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(RequestPageNoDeps, {
@@ -515,16 +517,14 @@ describe("the tester on a request's Verification card", () => {
           layout: "panel" as const,
         });
         s.loaded("request", checkedRequest(verdict(failures.NoSecret))).loaded(
-          "deliveries",
-          [],
+          "timeline",
+          checkedTimeline(verdict(failures.NoSecret)),
         );
         s.expect(Locator.attr("data-slot", "verification")).toExist();
         s.expect(trialSlot).toExist();
         s.expect(Locator.attr("data-slot", "terminal")).toExist();
-        // Its deliveries are the panel's first tab, and say it was held.
-        s.expect(
-          HtmlLocator.role("tab", { name: "Deliveries" }),
-        ).toHaveAttribute("aria-selected", "true");
+        // The timeline says it was held where its lanes would be.
+        s.expect(Locator.attr("data-slot", "timeline")).toExist();
         s.expect(Locator.attr("data-slot", "held")).toExist();
         s.expect(
           HtmlLocator.role("button", { name: "Replay this request" }),
