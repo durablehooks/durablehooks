@@ -5,7 +5,8 @@
  * - For a source that verifies: the steps that connect its provider,
  *   drawn as connecting a machine's are and marked done from what the
  *   environment can see (`SourceSetup.steps`): the address added at the
- *   provider, the secret set, a webhook verified. Its secret, set, rolled
+ *   provider, the secret set, a webhook verified; gone once all three
+ *   are. Its secret, set, rolled
  *   or removed here (`SecretSection`). **Send test event**
  *   (`TestEventSection`). What it has held, with **Check N again**
  *   (`CheckHeldSection`), and its last failures.
@@ -44,7 +45,7 @@ import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import { FlowAddress } from "#ui/flow";
-import { Step, StepBody, Steps, StepTitle } from "#ui/steps";
+import { allDone, Step, StepBody, Steps, StepTitle } from "#ui/steps";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
 import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
@@ -126,7 +127,10 @@ export const SourcePageNoDeps = Html.component({
       AppRoute.Connections({ params: { environmentId } }),
     );
 
-    const setup = (source: SourceOverview) =>
+    const setup = (
+      source: SourceOverview,
+      steps: ReadonlyArray<SourceSetup.Step>,
+    ) =>
       Card(h, { class: cn("overflow-hidden") })
         .attr("data-slot", "connect-source")
         .children(
@@ -137,17 +141,20 @@ export const SourcePageNoDeps = Html.component({
           ),
           CardContent(h).children(
             Steps(h, { label: `Connect ${name}` }).children(
-              SourceSetup.steps({ source, address, now }).map((step, index) =>
+              steps.map((step, index) =>
                 Step(h, { number: index + 1, done: step.done })
                   .key(step.id)
                   .attr("data-step", step.id)
                   .children(
                     StepBody(h).children(
                       StepTitle(h, { title: step.title, done: step.done }),
-                      h.p
-                        .class(cn("mt-0.5 text-muted-foreground"))
-                        .children(step.done ? step.doneText : step.text),
+                      // A done step is its title and its check.
+                      !step.done &&
+                        h.p
+                          .class(cn("mt-0.5 text-muted-foreground"))
+                          .children(step.text),
                       step.id === "address" &&
+                        !step.done &&
                         Copyable(h, {
                           key: "address",
                           text: address,
@@ -382,6 +389,13 @@ export const SourcePageNoDeps = Html.component({
           }),
       );
 
+    // Steps not all done yet; once they are, the card goes.
+    const setupOf = (source: SourceOverview) => {
+      if (source.verify === null) return notVerifying().key("setup");
+      const steps = SourceSetup.steps({ source, address, now });
+      return !allDone(steps) && setup(source, steps).key("setup");
+    };
+
     const screen = (source: SourceOverview) => {
       const alert = SourceSetup.alertOf(source);
       const standing = SourceSetup.standing(source);
@@ -415,7 +429,7 @@ export const SourcePageNoDeps = Html.component({
               .attr("data-slot", "source-standing")
               .children(Dot(h, { tone: standing.tone }), standing.label),
           ],
-          description: SourceSetup.verifyWords(verify),
+          meta: SourceSetup.verifyWords(verify),
         }),
         FlowAddress(h, { class: cn("-mt-2 mb-4 w-fit max-w-full text-sm") })
           .key("address")
@@ -464,7 +478,7 @@ export const SourcePageNoDeps = Html.component({
           .children(
             h.div.class(cn("flex min-w-0 flex-1 flex-col gap-4")).children(
               failuresFirst && held(source).key("failures"),
-              (verify === null ? notVerifying() : setup(source)).key("setup"),
+              setupOf(source),
               verify?.mode === "report" && reportMode(source).key("report"),
               TestEventSection(h, {
                 key: "test-event",

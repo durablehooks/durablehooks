@@ -59,30 +59,22 @@ const page = (
   });
 
 describe("SecretsKeyPage: the keys in use", () => {
-  it.effect(
-    "shows each version, which one seals, and its fingerprint, and what to compare it with",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(SecretsKeyPageNoDeps, {});
-        s.loaded("keys", rotating());
+  it.effect("shows each version, which one seals, and its fingerprint", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SecretsKeyPageNoDeps, {});
+      s.loaded("keys", rotating());
 
-        s.expect(Locator.attr("data-version", "1")).toHaveText(
-          /Version 1.*Reads only.*1111aaaa2222bbbb/,
-        );
-        s.expect(Locator.attr("data-version", "2")).toHaveText(
-          /Version 2.*Seals.*3333cccc4444dddd/,
-        );
-        s.expect(Locator.attr("data-slot", "keys")).toHaveText(
-          /Compare it with the one bun run bootstrap:key prints for the offline copy: the same fingerprint is the same key\./,
-        );
-        s.expect(
-          HtmlLocator.role("link", { name: environmentId }),
-        ).toHaveAttribute("href", `/environments/${environmentId}`);
-        s.expect(Locator.attr("data-slot", "unread-keys")).toBeAbsent();
-        s.expect(Locator.attr("data-slot", "reseal")).toHaveText(
-          /under version 2/,
-        );
-      }),
+      s.expect(Locator.attr("data-version", "1")).toHaveText(
+        /Version 1.*Reads only.*1111aaaa2222bbbb/,
+      );
+      s.expect(Locator.attr("data-version", "2")).toHaveText(
+        /Version 2.*Seals.*3333cccc4444dddd/,
+      );
+      s.expect(
+        HtmlLocator.role("link", { name: environmentId }),
+      ).toHaveAttribute("href", `/environments/${environmentId}`);
+      s.expect(Locator.attr("data-slot", "unread-keys")).toBeAbsent();
+    }),
   );
 
   it.effect("says plainly when a key could not be read", () =>
@@ -116,7 +108,7 @@ describe("SecretsKeyPage: the keys in use", () => {
       );
       s.expect(Locator.text("No environment to ask yet")).toExist();
       s.expect(Locator.attr("data-slot", "reseal")).toHaveText(
-        /under the sealing version/,
+        /Re-encrypt every environment/,
       );
     }),
   );

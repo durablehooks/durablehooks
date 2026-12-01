@@ -52,7 +52,6 @@ import { field } from "../../domain/Form.ts";
 import {
   addEnded,
   chosenName,
-  explained,
   nameLimit,
   nameOf,
   needsFreshSession,
@@ -391,10 +390,7 @@ export const PasskeysSectionNoDeps = Html.component({
     };
 
     return Section(h).children(
-      SectionHeader(h, {
-        title: "Passkeys",
-        description: `Yours alone, in every workspace you are in. ${explained}`,
-      }),
+      SectionHeader(h, { title: "Passkeys" }),
       model.staleSession &&
         Banner(h, {
           variant: "warning",

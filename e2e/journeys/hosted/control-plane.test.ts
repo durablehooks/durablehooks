@@ -132,7 +132,7 @@ const operatorPage = (chromePath: string) =>
       email: operatorOf(hosted.name),
       password: Owner.password,
     });
-    yield* page.says("Every tenant at once", "30 seconds");
+    yield* page.shows("[data-slot=tenants]", "30 seconds");
     return page;
   });
 
@@ -260,7 +260,7 @@ inChrome(
       // It opens on the Overview, at the root, under the sidebar folded
       // into a bar that says it is the control plane; its menu opens the
       // screens and the way out.
-      yield* page.says("Every tenant at once", "30 seconds");
+      yield* page.shows("[data-slot=tenants]", "30 seconds");
       yield* page.says("Control plane");
       yield* openSidebar(page);
       yield* page.says("Sign out");
@@ -269,7 +269,7 @@ inChrome(
 
       // The log has that sign-in, which succeeded.
       yield* openScreen(page, "/log");
-      yield* page.says("Everything done in the control plane");
+      yield* page.shows('main [aria-label="Outcome"]');
       yield* logRow(page, "Sign in", operatorOf(hosted.name), "Succeeded");
 
       // An address nobody has allowed cannot make an account...
@@ -290,7 +290,7 @@ inChrome(
 
       // ...until the operator allows it here, with a reason.
       yield* openScreen(page, "/sign-up");
-      yield* page.says("Who may create an account");
+      yield* page.shows("[data-slot=allow-form]");
       yield* submit(
         page,
         { email: invited, reason: "Starting on Monday" },
@@ -405,24 +405,24 @@ inChrome(
       // this webhook was counted.
       const page = yield* operatorPage(chromePath);
       yield* page.navigate(`${hosted.adminUrl}/`);
-      yield* page.says("Every tenant at once", "30 seconds");
+      yield* page.shows("[data-slot=tenants]", "30 seconds");
       yield* page.shows("[data-slot=tenants]");
       expect(yield* page.address).toBe("/");
 
       // The operator finds the workspace by its name, and opens it.
       yield* openScreen(page, "/workspaces");
-      yield* page.says("Every workspace, across every tenant");
+      yield* page.shows("main [data-slot=search-form]");
       yield* submit(page, { q: name }, "[data-slot=search-form]");
       yield* page.says(name);
       yield* follow(page, name);
-      yield* page.says("In the order they joined");
+      yield* page.shows("main [data-slot=usage]");
 
       // Its usage: the one webhook its one environment received.
       const workspaceScreen = yield* page.address;
       yield* eventually(
         Effect.gen(function* () {
           yield* page.navigate(`${hosted.adminUrl}${workspaceScreen}`);
-          yield* page.says("In the order they joined");
+          yield* page.shows("main [data-slot=usage]");
           const row = yield* page.evaluate(
             `(() => { const link = [...document.querySelectorAll("main tbody a")].find((each) => each.textContent.trim() === "shop"); return link ? link.closest("tr").querySelector("[data-slot=received]").textContent : ""; })()`,
           );
@@ -529,8 +529,17 @@ inChrome(
         { what: "the delete to be allowed", within: "5 seconds" },
       );
       yield* page.click("[data-slot=reason-form] button[type=submit]");
-      yield* page.says("In the order they joined", "30 seconds");
-      expect(yield* page.address).toBe(`/workspaces/${workspace.id}`);
+      // Back on the workspace's screen.
+      yield* eventually(
+        Effect.flatMap(page.address, (at) =>
+          holds(
+            "the workspace's screen to be shown",
+            at,
+            (value) => value === `/workspaces/${workspace.id}`,
+          ),
+        ),
+        { what: "the workspace's screen to be shown", within: "30 seconds" },
+      );
       const unknown = yield* eventually(
         Effect.flatMap(post(address), (answered) =>
           holds(
@@ -785,11 +794,11 @@ inChrome(
       yield* page.says("Sign in to the control plane");
       yield* page.says("Sign in with a passkey");
       yield* press(page, "Sign in with a passkey");
-      yield* page.says("Every tenant at once", "30 seconds");
+      yield* page.shows("[data-slot=tenants]", "30 seconds");
 
       // The log says how they came in.
       yield* openScreen(page, "/log");
-      yield* page.says("Everything done in the control plane");
+      yield* page.shows('main [aria-label="Outcome"]');
       yield* logRow(page, "Sign in with a passkey", email, "Succeeded");
     }),
   { timeout: 120_000 },

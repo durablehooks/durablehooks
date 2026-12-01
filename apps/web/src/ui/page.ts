@@ -38,9 +38,13 @@ export const Page = <Msg>(
   );
 
 /**
- * A screen's title, the line under it, and what acts on the whole screen,
- * which sits at the end of the row. The optional slots default to `never`,
- * so a head without them asks for no services.
+ * A screen's title, a badge or two beside it, and what acts on the whole
+ * screen, at the end of the row. The optional slots default to `never`, so
+ * a head without them asks for no services.
+ *
+ * `meta` is a line of facts about the thing the screen shows (a request's
+ * `POST /stripe`, "Created 3 Dec · 4 members"), never a description of the
+ * screen or of the feature: a screen's head explains nothing.
  */
 export const PageHeader = <
   Msg,
@@ -53,7 +57,8 @@ export const PageHeader = <
     readonly title: T;
     /** A badge or two beside the title, which say what kind of thing it names. */
     readonly beside?: B | undefined;
-    readonly description?: string | undefined;
+    /** Facts about the thing, faint under the title. */
+    readonly meta?: string | undefined;
     readonly actions?: C | undefined;
   },
 ) =>
@@ -71,10 +76,10 @@ export const PageHeader = <
                 .children(options.title),
               options.beside,
             ),
-          options.description !== undefined &&
+          options.meta !== undefined &&
             h.p
               .class(cn("mt-0.5 text-muted-foreground"))
-              .children(options.description),
+              .children(options.meta),
         ),
       h.span.class(cn("flex-1")),
       options.actions,
@@ -85,9 +90,11 @@ export const Section = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.section.class(cn("mt-7 first:mt-0", options.class));
 
 /**
- * A section's heading, with a badge beside it if it says what kind of
- * thing the section holds, a line under it (words, or words with code in
- * them), and what acts on the section at the end of the row.
+ * A section's heading: a noun, with a badge or a count beside it, and what
+ * acts on the section at the end of the row. `meta`, as on `PageHeader`,
+ * is facts only (a window's dates, words with code in them); a section is
+ * never described. Settings may give one short sentence there, and only
+ * for a consequence a person cannot see.
  */
 export const SectionHeader = <
   Msg,
@@ -99,7 +106,7 @@ export const SectionHeader = <
   options: ClassOption & {
     readonly title: string;
     readonly beside?: B | undefined;
-    readonly description?: D | string | undefined;
+    readonly meta?: D | string | undefined;
     readonly actions?: C | undefined;
   },
 ) =>
@@ -115,10 +122,10 @@ export const SectionHeader = <
               h.h2.class(cn("text-md font-semibold")).children(options.title),
               options.beside,
             ),
-          options.description !== undefined &&
+          options.meta !== undefined &&
             h.p
               .class(cn("mt-0.5 text-muted-foreground"))
-              .children(options.description),
+              .children(options.meta),
         ),
       h.span.class(cn("flex-1")),
       options.actions,

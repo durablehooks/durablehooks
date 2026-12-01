@@ -295,13 +295,10 @@ describe("InvitationsSection", () => {
         s.expect(Locator.text("The members")).toExist();
         s.expect(Locator.text("ken@acme.test")).toExist();
         s.expect(Locator.text("Admin, invited by Mara Lind")).toExist();
+        // Each ends when its own `expiresAt` says.
         s.expect(Locator.text("in 7 d")).toExist();
-        // Not "sent": an invitation whose mail failed is listed too, and
-        // each ends when its own `expiresAt` says.
         s.expect(
-          Locator.text(
-            "Waiting for an answer. Each ends when its Expires says; Send again mails it and gives it 7 days from then.",
-          ),
+          HtmlLocator.role("heading", { name: "Pending invitations" }),
         ).toExist();
         s.expect(
           HtmlLocator.role("button", {

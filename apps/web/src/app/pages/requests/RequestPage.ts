@@ -1343,7 +1343,7 @@ export const RequestPageNoDeps = Html.component({
         : [
             PageHeader(h, {
               title: titled,
-              description:
+              meta:
                 eventType === null ? undefined : `${request.method} ${path}`,
               beside: [
                 request.source !== null && Badge(h).children(request.source),

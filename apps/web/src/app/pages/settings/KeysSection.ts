@@ -228,11 +228,7 @@ export const KeysSectionNoDeps = Html.component({
         : undefined;
 
     return Section(h).children(
-      SectionHeader(h, {
-        title: "API keys",
-        description:
-          "For the CLI, CI and agents. A key works in this environment and no other.",
-      }),
+      SectionHeader(h, { title: "API keys" }),
       model.issued !== null &&
         Banner(h, {
           variant: "success",

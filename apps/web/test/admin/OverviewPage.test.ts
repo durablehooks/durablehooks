@@ -61,8 +61,6 @@ describe("OverviewPage", () => {
       s.loaded("overview", usageOverview());
 
       s.expect(HtmlLocator.role("heading", { name: "Overview" })).toExist();
-      // Said once: the numbers are reported, and behind.
-      s.expect(Locator.text("a few minutes behind")).toHaveCount(1);
 
       s.expect(figure("Received")).toHaveText(
         /1,551.*\+29\.3% on the day before/,
@@ -173,9 +171,7 @@ describe("OverviewPage", () => {
         const s = yield* open();
         s.loaded("overview", usageOverview());
 
-        s.expect(
-          Locator.text("The largest, against the 10 GB one may hold."),
-        ).toExist();
+        s.expect(Locator.text("Limit 10 GB each")).toExist();
         s.expect(Locator.text("8.6 GB of 10 GB")).toExist();
         s.expect(Locator.text("86.0%")).toExist();
         s.expect(
@@ -211,11 +207,7 @@ describe("OverviewPage", () => {
           }),
         );
         const letters = Locator.attr("data-slot", "dead-letters");
-        some
-          .expect(letters)
-          .toHaveText(
-            /3 reports failed, not usage lost: environments send their hours again/,
-          );
+        some.expect(letters).toHaveText(/Reports not recorded3 reports/);
         // What leads says so too, and links here.
         some
           .expect(HtmlLocator.role("link", { name: "See them" }))

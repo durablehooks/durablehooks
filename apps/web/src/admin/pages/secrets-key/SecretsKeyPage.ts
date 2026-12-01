@@ -60,7 +60,6 @@ import {
 } from "../../components/ReasonDialog.ts";
 import {
   notAskedWords,
-  offlineCopyCommand,
   outcome,
   Pass,
   resumed,
@@ -405,11 +404,7 @@ export const SecretsKeyPageNoDeps = Html.component({
         Section(h)
           .attr("data-slot", "unreadable")
           .children(
-            SectionHeader(h, {
-              title: "Secrets that did not decrypt",
-              description:
-                "Left as they were. Their version is no longer bound, or they are damaged: bind that version again as reading and run this again, or have the tenant set those secrets anew.",
-            }),
+            SectionHeader(h, { title: "Secrets that did not decrypt" }),
             TableFrame(h).children(
               Table(h).children(
                 TableHeader(h).children(
@@ -437,11 +432,7 @@ export const SecretsKeyPageNoDeps = Html.component({
         Section(h)
           .attr("data-slot", "not-asked")
           .children(
-            SectionHeader(h, {
-              title: "Environments not asked",
-              description:
-                "Nothing was changed in these. Run it again: asking again may reach them.",
-            }),
+            SectionHeader(h, { title: "Environments not asked" }),
             TableFrame(h).children(
               Table(h).children(
                 TableHeader(h).children(
@@ -472,18 +463,11 @@ export const SecretsKeyPageNoDeps = Html.component({
       sealing === null ? "the sealing version" : `version ${sealing}`;
 
     return Page(h, { width: "readable" }).children(
-      PageHeader(h, {
-        title: "Secrets key",
-        description:
-          "The key every environment's secrets are encrypted under, by version, and moving them all to the one that seals.",
-      }),
+      PageHeader(h, { title: "Secrets key" }),
       Section(h)
         .attr("data-slot", "keys")
         .children(
-          SectionHeader(h, {
-            title: "Keys in use",
-            description: `A fingerprint names a key without showing it. Compare it with the one ${offlineCopyCommand} prints for the offline copy: the same fingerprint is the same key.`,
-          }),
+          SectionHeader(h, { title: "Keys in use" }),
           AsyncResult.match(keys, {
             onInitial: () => TableFrame(h).children(Loading(h)),
             onFailure: (failed) =>
@@ -502,7 +486,6 @@ export const SecretsKeyPageNoDeps = Html.component({
         .children(
           SectionHeader(h, {
             title: "Re-encrypt every environment",
-            description: `Asks each environment, 25 at a time, to encrypt its stored secrets again under ${version}. Run it once a new version seals, and before an older one is retired. Harmless to repeat.`,
             actions:
               pass === null &&
               Button(h, {

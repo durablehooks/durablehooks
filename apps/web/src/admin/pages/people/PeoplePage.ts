@@ -124,8 +124,6 @@ export const PeoplePageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "People",
-        description:
-          "Everyone with an account, across every tenant. Open one for their workspaces and sessions.",
       }),
       FilterBar(h).children(
         FilterSearch(h, {

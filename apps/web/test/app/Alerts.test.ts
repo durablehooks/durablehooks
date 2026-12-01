@@ -75,7 +75,7 @@ describe("AlertsSection", () => {
         const s = yield* HtmlScene.make(AlertsSectionNoDeps, props);
         s.expect(Locator.text("Loading…")).toExist();
         s.loaded("alerts", noAlerts);
-        s.expect(Locator.text(Alerts.whatIsSent)).toExist();
+        s.expect(HtmlLocator.role("heading", { name: "Alerts" })).toExist();
         s.expect(Locator.text("Off: no one is mailed")).toExist();
         s.expect(HtmlLocator.role("button", { name: "Turn on" })).toExist();
         s.expect(Locator.attr("data-slot", "webhook-form")).toExist();

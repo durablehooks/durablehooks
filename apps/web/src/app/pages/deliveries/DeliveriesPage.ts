@@ -651,7 +651,6 @@ export const DeliveriesPageNoDeps = Html.component({
     const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Deliveries",
-        description: "Each request, once per destination it was sent to.",
         actions: replayButton,
       }),
       model.outcome !== null &&
@@ -726,6 +725,7 @@ export const DeliveriesPageNoDeps = Html.component({
           },
         }),
         FilterActions(h).children(
+          SplitKeys(h, { key: "keys" }),
           SaveViewControl(h, {
             key: "save-view",
             props: {
@@ -803,9 +803,6 @@ export const DeliveriesPageNoDeps = Html.component({
                 ],
         }),
       ),
-      AsyncResult.isSuccess(h.queries.page) &&
-        h.queries.page.value.items.length > 0 &&
-        SplitKeys(h),
     );
 
     // The keys work while focus is anywhere in the list or the panel.

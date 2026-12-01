@@ -30,7 +30,7 @@ import { Button, buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
 import { Filter } from "#ui/filter";
-import { FilterBar } from "#ui/filter-bar";
+import { FilterActions, FilterBar } from "#ui/filter-bar";
 import * as Icons from "#ui/icons";
 import { Hint } from "#ui/label";
 import { Pager } from "#ui/listing";
@@ -456,8 +456,6 @@ export const IssuesPageNoDeps = Html.component({
     const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Issues",
-        description:
-          "A destination's failures of one kind, grouped for as long as they last.",
       }),
       AlertsLine(h, {
         environmentId: route.params.environmentId,
@@ -483,6 +481,7 @@ export const IssuesPageNoDeps = Html.component({
               IssuesPageMessage.SelectedState({ state: value }),
           },
         }),
+        FilterActions(h).children(SplitKeys(h, { key: "keys" })),
       ),
       TableFrame(h).children(
         AsyncResult.match(h.queries.page, {
@@ -544,9 +543,6 @@ export const IssuesPageNoDeps = Html.component({
                 ],
         }),
       ),
-      AsyncResult.isSuccess(h.queries.page) &&
-        h.queries.page.value.items.length > 0 &&
-        SplitKeys(h),
     );
 
     /** How it stands now, in a line: who acknowledged it, what resolved it. */

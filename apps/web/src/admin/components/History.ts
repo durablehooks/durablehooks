@@ -109,7 +109,6 @@ export const History = <M>(
     .children(
       SectionHeader(h, {
         title: "History",
-        description: `What operators did to this ${options.noun}, newest first, and why.`,
         actions: h.a
           .class(buttonVariants({ variant: "outline", size: "sm" }))
           .attr("href", options.log)

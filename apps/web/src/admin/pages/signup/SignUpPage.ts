@@ -430,11 +430,7 @@ export const SignUpPageNoDeps = Html.component({
     // A list, so the whole width, as every list is; the form to add to it
     // stays as wide as a form reads well.
     return Page(h, { width: "full" }).children(
-      PageHeader(h, {
-        title: "Sign-up",
-        description:
-          "Who may create an account. Everyone else is told sign-up is closed.",
-      }),
+      PageHeader(h, { title: "Sign-up" }),
       model.notice !== null &&
         Banner(h, {
           variant: model.notice.tone,

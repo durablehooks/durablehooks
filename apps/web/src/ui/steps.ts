@@ -1,11 +1,15 @@
 /**
  * Things to do in order: a numbered list, each step with a title and what
- * it needs underneath. A step that is done shows a check where its number
- * was, and says so in words a screen reader hears, since the check alone
- * is a picture.
+ * it needs underneath. A step that is done is its title and a check where
+ * its number was, nothing more: what it needed is behind the person, and
+ * what it made is on the screen already. The check says "Done" only to a
+ * screen reader, since the check alone is a picture.
+ *
+ * Once every step is done the steps have nothing left to say: a screen
+ * draws none of them (`allDone`).
  *
  * The list is an `ol`, so its order is the document's, and each step a
- * `li`. Put a step's words and anything to copy inside `StepBody`.
+ * `li`. Put an undone step's words and anything to copy inside `StepBody`.
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
@@ -61,7 +65,7 @@ export const Step = <Msg>(
         ),
     );
 
-/** A step's title, and "Done" beside it in words once the step is done. */
+/** A step's title, and "Done" for a screen reader once the step is done. */
 export const StepTitle = <Msg>(
   h: Html.H<Msg>,
   options: ClassOption & {
@@ -75,11 +79,13 @@ export const StepTitle = <Msg>(
     )
     .children(
       options.title,
-      options.done === true &&
-        h.span
-          .class(cn("text-xs font-normal text-muted-foreground"))
-          .children("Done"),
+      options.done === true && h.span.class(cn("sr-only")).children(" Done"),
     );
+
+/** Whether every step is done, when a screen draws none of them. */
+export const allDone = (
+  steps: ReadonlyArray<{ readonly done: boolean }>,
+): boolean => steps.every((step) => step.done);
 
 /** What a step says and what it gives to copy, under its title. */
 export const StepBody = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>

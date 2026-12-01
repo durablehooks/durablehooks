@@ -499,13 +499,13 @@ describe("SettingsPage, with passkeys", () => {
 });
 
 describe("PasskeysSection", () => {
-  it.effect("says what a passkey is, and lists the person's own", () =>
+  it.effect("lists the person's own passkeys", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PasskeysSectionNoDeps, {});
       s.loaded("support", supported);
       s.loaded("passkeys", [laptop, key]);
 
-      s.expect(Locator.text("Your password still works.")).toExist();
+      s.expect(HtmlLocator.role("heading", { name: "Passkeys" })).toExist();
       s.expect(HtmlLocator.role("row")).toHaveCount(3);
       s.expect(Locator.text("Work laptop")).toExist();
       // One with no name is called a passkey.

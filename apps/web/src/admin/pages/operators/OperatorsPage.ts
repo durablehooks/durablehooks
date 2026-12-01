@@ -149,11 +149,7 @@ export const OperatorsPageNoDeps = Html.component({
     };
 
     return Page(h, { width: "full" }).children(
-      PageHeader(h, {
-        title: "Operators",
-        description:
-          "Who may use the control plane. Read-only: the list is kept in Cloudflare.",
-      }),
+      PageHeader(h, { title: "Operators" }),
       Banner(h, { class: cn("block") })
         .attr("data-slot", "where")
         .children(

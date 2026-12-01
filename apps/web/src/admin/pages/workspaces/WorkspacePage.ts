@@ -340,7 +340,6 @@ export const WorkspacePageNoDeps = Html.component({
         .children(
           SectionHeader(h, {
             title: "Usage",
-            description: `What its environments reported over ${words.over}, a few minutes behind.`,
             actions: Segmented(h, { label: "Window" }).children(
               Usage.windows.map((each) =>
                 SegmentedLink(h, {
@@ -419,7 +418,7 @@ export const WorkspacePageNoDeps = Html.component({
             crumbs(workspace.name),
             PageHeader(h, {
               title: workspace.name,
-              description: `Created ${Format.day(workspace.createdAt)} (${Format.ago(now, workspace.createdAt)}) · ${counted(workspace.memberCount, "member", "members")} · ${counted(workspace.environmentCount, "environment", "environments")}`,
+              meta: `Created ${Format.day(workspace.createdAt)} (${Format.ago(now, workspace.createdAt)}) · ${counted(workspace.memberCount, "member", "members")} · ${counted(workspace.environmentCount, "environment", "environments")}`,
             }),
             // What an operator did to it comes before its figures: a
             // suspended environment takes nothing until it is resumed.
@@ -450,11 +449,7 @@ export const WorkspacePageNoDeps = Html.component({
                 ),
             usageSection(),
             Section(h).children(
-              SectionHeader(h, {
-                title: "Environments",
-                description:
-                  "Open one to see its activity, or to suspend, resume or delete it.",
-              }),
+              SectionHeader(h, { title: "Environments" }),
               TableFrame(h).children(
                 detail.environments.length === 0 && deleted.length === 0
                   ? State(h, {
@@ -505,10 +500,7 @@ export const WorkspacePageNoDeps = Html.component({
                   ),
             ),
             Section(h).children(
-              SectionHeader(h, {
-                title: "Members",
-                description: "In the order they joined.",
-              }),
+              SectionHeader(h, { title: "Members" }),
               TableFrame(h).children(
                 detail.members.length === 0
                   ? State(h, {

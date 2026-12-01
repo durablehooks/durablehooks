@@ -360,7 +360,7 @@ export const PersonPageNoDeps = Html.component({
         PageHeader(h, {
           title: person.email,
           beside: disabled && DisabledBadge(h),
-          description: person.name,
+          meta: person.name,
           actions: h.div
             .class(cn("flex flex-wrap items-center gap-2"))
             .children(
@@ -451,11 +451,7 @@ export const PersonPageNoDeps = Html.component({
           }),
         ),
         Section(h).children(
-          SectionHeader(h, {
-            title: "Workspaces",
-            description:
-              "The workspaces they are a member of, their role, and each workspace's environments.",
-          }),
+          SectionHeader(h, { title: "Workspaces" }),
           TableFrame(h).children(
             detail.workspaces.length === 0
               ? State(h, {
@@ -474,11 +470,7 @@ export const PersonPageNoDeps = Html.component({
           ),
         ),
         Section(h).children(
-          SectionHeader(h, {
-            title: "Sessions",
-            description:
-              "Each browser and terminal signed in, newest first. Ending them signs them out of all.",
-          }),
+          SectionHeader(h, { title: "Sessions" }),
           TableFrame(h).children(
             detail.sessions.length === 0
               ? State(h, {

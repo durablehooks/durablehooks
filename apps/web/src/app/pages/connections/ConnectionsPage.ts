@@ -279,9 +279,6 @@ export const ConnectionsPageNoDeps = Html.component({
     const head = (applied: AppliedRouting | undefined) =>
       PageHeader(h, {
         title: "Connections",
-        description: local
-          ? "From durablehooks.config.ts: edit it, then run dh apply."
-          : "Routing is read-only here: it is applied with dh apply and an API key.",
         actions: h.div.class(cn("flex flex-wrap items-center gap-2")).children(
           applied !== undefined && versionBadge(applied),
           CopyButton(h, {
@@ -703,14 +700,8 @@ export const ConnectionsPageNoDeps = Html.component({
     const incoming = Badge(h).children(Icons.ArrowDownLeft(h, 12), "Incoming");
     const outgoing = Badge(h).children(Icons.ArrowUpRight(h, 12), "Outgoing");
 
-    const sourcesHeader = (description: boolean) =>
-      SectionHeader(h, {
-        title: "Sources",
-        beside: incoming,
-        description: description
-          ? "Where providers send webhooks. A source's secret is the provider's own."
-          : undefined,
-      });
+    const sourcesHeader = () =>
+      SectionHeader(h, { title: "Sources", beside: incoming });
 
     const sourcesSection = (
       overview: SourcesOverview,
@@ -719,7 +710,7 @@ export const ConnectionsPageNoDeps = Html.component({
       Section(h)
         .attr("data-slot", "sources")
         .children(
-          sourcesHeader(true),
+          sourcesHeader(),
           overview.sources.length === 0
             ? Card(h).children(
                 State(h, {
@@ -880,12 +871,10 @@ export const ConnectionsPageNoDeps = Html.component({
           SectionHeader(h, {
             title: "Destinations",
             beside: outgoing,
-            description: h.span.children(
-              "Each delivery is signed with its destination's Durablehooks signing secret. ",
-              TextLink(h, { href: docsPage }).children(
-                "Verify it in your code",
-              ),
-            ),
+            actions: TextLink(h, {
+              href: docsPage,
+              class: cn("text-xs"),
+            }).children("Verify signatures"),
           }),
           names.length === 0
             ? Card(h).children(
@@ -935,12 +924,12 @@ export const ConnectionsPageNoDeps = Html.component({
             AsyncResult.match(h.queries.sources, {
               onInitial: () =>
                 Section(h).children(
-                  sourcesHeader(false),
+                  sourcesHeader(),
                   Card(h).children(Loading(h)),
                 ),
               onFailure: (failed) =>
                 Section(h).children(
-                  sourcesHeader(false),
+                  sourcesHeader(),
                   Card(h).children(Problem(h, failureOf(failed))),
                 ),
               onSuccess: ({ value }) =>

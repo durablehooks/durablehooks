@@ -426,9 +426,7 @@ describe("WorkspacePage, its usage", () => {
         s.loaded("usage", workspaceUsageDetail());
 
         const usage = Locator.attr("data-slot", "usage");
-        s.expect(usage).toHaveText(
-          /over the last 7 days, a few minutes behind/,
-        );
+        s.expect(usage).toHaveText(/^Usage/);
         // Nothing the week before: said so, not as a rise from nothing.
         s.expect(figure("Received")).toHaveText(
           /1,040.*None in the week before/,

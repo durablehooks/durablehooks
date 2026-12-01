@@ -419,7 +419,7 @@ export const AlertsSectionNoDeps = Html.component({
     return Section(h)
       .attr("data-slot", "alerts-section")
       .children(
-        SectionHeader(h, { title: "Alerts", description: Alerts.whatIsSent }),
+        SectionHeader(h, { title: "Alerts" }),
         model.done !== null &&
           Banner(h, {
             variant: "success",

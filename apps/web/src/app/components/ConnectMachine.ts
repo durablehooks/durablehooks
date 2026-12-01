@@ -78,13 +78,11 @@ export const SetupPanel = <M>(
               .children(
                 StepBody(h).children(
                   StepTitle(h, { title: step.title, done: step.done }),
-                  h.p
-                    .class(cn("mt-0.5 text-muted-foreground"))
-                    .children(
-                      step.done && step.doneText !== null
-                        ? step.doneText
-                        : step.text,
-                    ),
+                  // A done step is its title and its check.
+                  !step.done &&
+                    h.p
+                      .class(cn("mt-0.5 text-muted-foreground"))
+                      .children(step.text),
                   !step.done &&
                     step.file !== null &&
                     Copyable(h, {

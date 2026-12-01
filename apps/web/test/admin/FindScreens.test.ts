@@ -247,7 +247,7 @@ describe("FindPage", () => {
         ],
       });
 
-      s.expect(Locator.text('What "acme" names.')).toExist();
+      s.expect(Locator.text('"acme"')).toExist();
       s.expect(HtmlLocator.role("heading", { name: "Environments" })).toExist();
       s.expect(HtmlLocator.role("heading", { name: "People" })).toExist();
       s.expect(HtmlLocator.role("heading", { name: "Workspaces" })).toExist();

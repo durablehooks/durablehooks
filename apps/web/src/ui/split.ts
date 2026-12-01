@@ -10,12 +10,27 @@
  * both: the panel takes the content's whole width and the list is hidden
  * until it is closed, so the panel always has a way to close.
  *
+ * The keys that move through the list are named behind a button in its
+ * filter bar (`SplitKeys`), not under it.
+ *
  * It knows nothing of what is listed. The dashboard and the control plane
  * are both drawn with it.
  */
-import type { Html } from "@effect/ui/html";
+import { UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { Tooltip } from "@effect/ui-kit";
+import { Schema } from "effect";
 import { cn } from "#lib/cn";
+import { buttonVariants } from "#ui/button";
 import { Kbd } from "#ui/code";
+import * as Icons from "#ui/icons";
+import { TooltipPopup, TooltipPositioner, tooltipProps } from "#ui/tooltip";
+
+const SplitKeysMessage = UiSchema.TaggedEnum({
+  RequestedOpenTip: {},
+  RequestedCloseTip: {},
+  PressedTrigger: {},
+});
 
 interface ClassOption {
   readonly class?: string | undefined;
@@ -70,25 +85,78 @@ export const SplitPanelBody = <Msg>(
 ) => h.div.class(cn("px-5 pt-4 pb-8 max-md:px-4", options.class));
 
 /**
- * Under a list that opens its rows: the keys that move through it, and
- * that they work only with focus in the list or the panel (a screen
+ * The keys that move through a list that opens its rows, behind a small
+ * keyboard button in the list's filter bar (`FilterActions`): J and K, Enter
+ * and Esc, which work only with focus in the list or the panel (a screen
  * listens for them only then, so a letter is never a shortcut elsewhere).
  * Only where a window is wide enough to have a keyboard worth naming.
+ *
+ * It keeps whether its tooltip is open to itself, so a screen drops it in.
  */
-export const SplitKeys = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
-  h.p
-    .attr("data-slot", "keys")
-    .class(
-      cn("mt-2.5 text-xs text-muted-foreground max-md:hidden", options.class),
-    )
-    .children(
-      "In the list or the panel: ",
-      Kbd(h).children("J"),
-      " ",
-      Kbd(h).children("K"),
-      " next and previous · ",
-      Kbd(h).children("Enter"),
-      " open · ",
-      Kbd(h).children("Esc"),
-      " close",
-    );
+export const SplitKeys = Html.component({
+  name: "SplitKeys",
+  model: Schema.Struct({ open: Schema.Boolean }),
+  message: SplitKeysMessage,
+  restore: false,
+}).make({
+  init: () => ({ open: false }),
+  update: {
+    RequestedOpenTip: ($) => $.evolve({ open: true }),
+    RequestedCloseTip: ($) => $.evolve({ open: false }),
+    PressedTrigger: ($) => $.evolve({ open: true }),
+  },
+  view: (h, model) => {
+    const row = (keys: ReadonlyArray<string>, what: string) =>
+      h.li
+        .class(cn("flex items-center justify-between gap-4"))
+        .children(
+          h.span
+            .class(cn("flex gap-1"))
+            .children(keys.map((key) => Kbd(h).children(key))),
+          h.span.class(cn("text-muted-foreground")).children(what),
+        );
+    return Tooltip(h, {
+      props: tooltipProps(model.open),
+      onEmit: {
+        RequestedOpen: () => SplitKeysMessage.RequestedOpenTip(),
+        RequestedClose: () => SplitKeysMessage.RequestedCloseTip(),
+      },
+      view: (tooltip) =>
+        h.span
+          .attr("data-slot", "keys")
+          .class(cn("inline-flex max-md:hidden"))
+          .children(
+            tooltip
+              .trigger(
+                h.button
+                  .attrs({ type: "button", "aria-label": "Keyboard shortcuts" })
+                  .class(
+                    buttonVariants({
+                      variant: "ghost",
+                      size: "icon-sm",
+                      class: cn(
+                        "text-muted-foreground data-[popup-open]:bg-accent",
+                      ),
+                    }),
+                  ),
+              )
+              .on("click", SplitKeysMessage.PressedTrigger())
+              .children(Icons.Keyboard(h, 15)),
+            TooltipPositioner(h, tooltip).children(
+              TooltipPopup(h, tooltip, { class: cn("w-56") }).children(
+                h.p
+                  .class(cn("mb-1.5 font-medium"))
+                  .children("In the list or the panel"),
+                h.ul
+                  .class(cn("flex flex-col gap-1"))
+                  .children(
+                    row(["J", "K"], "Next, previous"),
+                    row(["Enter"], "Open"),
+                    row(["Esc"], "Close"),
+                  ),
+              ),
+            ),
+          ),
+    });
+  },
+});

@@ -305,9 +305,6 @@ export const WorkspacesPageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Workspaces",
-        description: busiest
-          ? `The workspaces that received the most in ${words.over}, from what their environments report.`
-          : "Every workspace, across every tenant. Open one for its members, environments and usage.",
         actions: Segmented(h, { label: "Order" }).children(
           SegmentedLink(h, {
             href: href(AdminRoute.Workspaces({ search: {} })),

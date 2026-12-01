@@ -442,19 +442,11 @@ export const SettingsPageNoDeps = Html.component({
     };
 
     return Page(h, { width: "readable" }).children(
-      PageHeader(h, {
-        title: "Settings",
-        description:
-          "The deployment's own settings, changed here with no deploy.",
-      }),
+      PageHeader(h, { title: "Settings" }),
       Section(h)
         .attr("data-slot", "slack")
         .children(
-          SectionHeader(h, {
-            title: "Slack",
-            description:
-              "Where notices about the service are posted: who signs up and what operators do in one channel, what goes wrong in another.",
-          }),
+          SectionHeader(h, { title: "Slack" }),
           AsyncResult.match(settings, {
             onInitial: () => Card(h).children(Loading(h)),
             onFailure: (failed) =>

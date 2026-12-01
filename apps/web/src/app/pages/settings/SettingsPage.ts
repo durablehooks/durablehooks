@@ -194,10 +194,7 @@ export const SettingsPageNoDeps = Html.component({
       Section(h).children(
         SectionHeader(h, {
           title: place?.environment.name ?? "Local environment",
-          description:
-            place === null
-              ? "This stack runs with sign-in off: it has no accounts, workspaces or API keys, and anyone who can reach it can do everything."
-              : `An environment of the ${place.workspace.name} workspace, with its own webhook data and its own ingest address.`,
+          meta: place === null ? "Sign-in off" : undefined,
         }),
         Details(h).children(
           Detail(h, {
@@ -248,10 +245,7 @@ export const SettingsPageNoDeps = Html.component({
           : undefined;
       const table = membersTable();
       return Section(h).children(
-        SectionHeader(h, {
-          title: "Members",
-          description: `People who can see and change the ${place?.workspace.name ?? ""} workspace.`,
-        }),
+        SectionHeader(h, { title: "Members" }),
         place !== null && mail && role !== undefined && mayInvite(role)
           ? InvitationsSection(h, {
               // Another workspace starts over.

@@ -167,10 +167,7 @@ export const OverviewPageNoDeps = Html.component({
     const tenants = (overview: OperatorUsageOverview) => {
       const { directory, active } = overview;
       return Section(h).children(
-        SectionHeader(h, {
-          title: "Tenants",
-          description: `As they are now; active counted something in ${words.over}.`,
-        }),
+        SectionHeader(h, { title: "Tenants" }),
         Stats(h, { class: cn("grid-cols-3 max-sm:grid-cols-1") })
           .attr("data-slot", "tenants")
           .children(
@@ -196,14 +193,13 @@ export const OverviewPageNoDeps = Html.component({
     const ranked = (
       slot: string,
       title: string,
-      description: string,
       rows: OperatorUsageOverview["busiest"],
       empty: string,
     ) =>
       Section(h)
         .attr("data-slot", slot)
         .children(
-          SectionHeader(h, { title, description }),
+          SectionHeader(h, { title }),
           TableFrame(h).children(
             rows.length === 0
               ? State(h, { title: empty })
@@ -252,7 +248,7 @@ export const OverviewPageNoDeps = Html.component({
       return Section(h).children(
         SectionHeader(h, {
           title: "Storage",
-          description: `The largest, against the ${Format.storage(limitBytes)} one may hold.`,
+          meta: `Limit ${Format.storage(limitBytes)} each`,
         }),
         TableFrame(h).children(
           largest.length === 0
@@ -307,7 +303,7 @@ export const OverviewPageNoDeps = Html.component({
           .children(
             SectionHeader(h, {
               title: "Reports not recorded",
-              description: `${counted(total, "report", "reports")} failed, not usage lost: environments send their hours again. The newest:`,
+              meta: counted(total, "report", "reports"),
             }),
             TableFrame(h, { class: cn("border-destructive/30") }).children(
               Table(h).children(
@@ -352,14 +348,12 @@ export const OverviewPageNoDeps = Html.component({
             ranked(
               "busiest",
               "Busiest workspaces",
-              `Most received in ${words.over}.`,
               overview.busiest,
               `Nothing was received in ${words.over}`,
             ),
             ranked(
               "failing",
               "Most failed deliveries",
-              `The workspaces whose deliveries failed most in ${words.over}.`,
               overview.failing,
               `No delivery failed in ${words.over}`,
             ),
@@ -370,7 +364,6 @@ export const OverviewPageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Overview",
-        description: "Every tenant at once, a few minutes behind.",
         actions: Segmented(h, { label: "Window" }).children(
           Usage.windows.map((each) =>
             SegmentedLink(h, {

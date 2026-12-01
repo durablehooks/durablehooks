@@ -450,11 +450,7 @@ export const InvitationsSectionNoDeps = Html.component({
       FormProblem(h, model.inviteError),
       h.slots.members,
       Section(h).children(
-        SectionHeader(h, {
-          title: "Pending invitations",
-          description:
-            "Waiting for an answer. Each ends when its Expires says; Send again mails it and gives it 7 days from then.",
-        }),
+        SectionHeader(h, { title: "Pending invitations" }),
         TableFrame(h).children(
           AsyncResult.match(h.queries.pending, {
             onInitial: () => Loading(h),

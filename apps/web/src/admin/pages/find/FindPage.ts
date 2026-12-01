@@ -289,10 +289,8 @@ export const FindPageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Find",
-        description:
-          reading === "Secret" || reading === "Empty"
-            ? undefined
-            : `What "${q}" names.`,
+        meta:
+          reading === "Secret" || reading === "Empty" ? undefined : `"${q}"`,
       }),
       body(),
     );

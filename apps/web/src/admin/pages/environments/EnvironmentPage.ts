@@ -1073,11 +1073,7 @@ export const EnvironmentPageNoDeps = Html.component({
       Section(h)
         .attr("data-slot", "verification")
         .children(
-          SectionHeader(h, {
-            title: "Verification",
-            description:
-              "How each source's webhooks are checked, and the verdicts over the last day. Whether a secret is set is shown, never the secret.",
-          }),
+          SectionHeader(h, { title: "Verification" }),
           AsyncResult.match(h.queries.sources, {
             onInitial: () => TableFrame(h).children(Loading(h)),
             onFailure: (failed) =>
@@ -1143,11 +1139,7 @@ export const EnvironmentPageNoDeps = Html.component({
       reported(usage, name),
     ];
 
-    const usageHeader = () =>
-      SectionHeader(h, {
-        title: "Usage",
-        description: `What it reported over ${usageWords.over}, by day: the totals it sends every few minutes, kept for good. Activity is read live, so its newest minutes may not be here yet.`,
-      });
+    const usageHeader = () => SectionHeader(h, { title: "Usage" });
 
     const usageSection = (name: string) =>
       Section(h)
@@ -1231,11 +1223,7 @@ export const EnvironmentPageNoDeps = Html.component({
       return Section(h)
         .attr("id", "deliveries")
         .children(
-          SectionHeader(h, {
-            title: "Deliveries",
-            description:
-              "Newest first, whatever the window. Of where each went, only the host is shown; no body or header ever is.",
-          }),
+          SectionHeader(h, { title: "Deliveries" }),
           FilterBar(h).children(
             Filter(h, {
               key: "deliveries-state",
@@ -1384,11 +1372,7 @@ export const EnvironmentPageNoDeps = Html.component({
 
     const keys = (environment: OperatorEnvironment) =>
       Section(h).children(
-        SectionHeader(h, {
-          title: "API keys",
-          description:
-            "Newest first. Revoking one stops whatever uses it at once; its owners can make another.",
-        }),
+        SectionHeader(h, { title: "API keys" }),
         TableFrame(h).children(
           environment.record.keys.length === 0
             ? State(h, {
@@ -1583,7 +1567,7 @@ export const EnvironmentPageNoDeps = Html.component({
         Section(h).children(
           SectionHeader(h, {
             title: "Activity",
-            description: `${Format.moment(activity.from)} to ${Format.moment(activity.until)}`,
+            meta: `${Format.moment(activity.from)} to ${Format.moment(activity.until)}`,
             actions: [
               Live(h),
               Segmented(h, { label: "Window" }).children(

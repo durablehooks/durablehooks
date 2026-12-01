@@ -769,9 +769,11 @@ describe("a source's screen", () => {
           "false",
         );
         s.expect(Locator.text("Set the signing secret")).toExist();
+        // The address is said once, under the title: its done step is
+        // only its title and its check.
         s.expect(
           Locator.text("https://in.acme.test/in/k3x9/stripe"),
-        ).toHaveCount(3);
+        ).toHaveCount(1);
         s.expect(
           Locator.text("dh requests verify --failed --source stripe --local"),
         ).toExist();
@@ -1691,7 +1693,6 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           "href",
           `/env/${environmentId}/sources/shopify#secret`,
         );
-        s.expect(Locator.text("Routing is read-only here")).toExist();
       }),
   );
 

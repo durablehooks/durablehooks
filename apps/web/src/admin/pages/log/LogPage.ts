@@ -259,8 +259,6 @@ export const LogPageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Log",
-        description:
-          "Everything done in the control plane, and every sign-in to it. Each action is written before it is done.",
         actions: before === undefined && Live(h),
       }),
       FilterBar(h).children(

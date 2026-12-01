@@ -568,7 +568,6 @@ export const RequestsPageNoDeps = Html.component({
     const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Requests",
-        description: "Every webhook this environment received, as it arrived.",
       }),
       FilterBar(h).children(
         FilterSearch(h, {
@@ -645,6 +644,7 @@ export const RequestsPageNoDeps = Html.component({
           },
         }),
         FilterActions(h).children(
+          SplitKeys(h, { key: "keys" }),
           ColumnsControl(h, {
             key: "columns",
             props: { chosen: columns },
@@ -770,9 +770,6 @@ export const RequestsPageNoDeps = Html.component({
                 ],
         }),
       ),
-      AsyncResult.isSuccess(h.queries.page) &&
-        h.queries.page.value.items.length > 0 &&
-        SplitKeys(h),
     );
 
     // The keys work while focus is anywhere in the list or the panel.

@@ -340,11 +340,7 @@ export const CanaryEventPageNoDeps = Html.component({
 
     const steps = (event: CanaryEvent) =>
       Section(h).children(
-        SectionHeader(h, {
-          title: "Steps",
-          description:
-            "What was expected was written when the event was sent. What the canary saw comes from its receivers; what Durablehooks says, from reading the API.",
-        }),
+        SectionHeader(h, { title: "Steps" }),
         TableFrame(h).children(
           event.steps.length === 0
             ? State(h, {
@@ -386,7 +382,7 @@ export const CanaryEventPageNoDeps = Html.component({
           ),
         )
         .children(headline(event, now));
-      const description = `An event of ${event.scenario}, sent ${Format.ago(now, event.sentAt)}.`;
+      const meta = `${event.scenario} · sent ${Format.ago(now, event.sentAt)}`;
       return [
         crumbs(),
         // In a panel the list's screen has the page's heading.
@@ -402,14 +398,12 @@ export const CanaryEventPageNoDeps = Html.component({
                       .children(title),
                     VerdictMark(h, event.verdict),
                   ),
-                h.p
-                  .class(cn("mt-0.5 text-muted-foreground"))
-                  .children(description),
+                h.p.class(cn("mt-0.5 text-muted-foreground")).children(meta),
               )
           : PageHeader(h, {
               title,
               beside: VerdictMark(h, event.verdict),
-              description,
+              meta,
             }),
         facts(event),
         steps(event),

@@ -835,9 +835,7 @@ describe("EnvironmentPage", () => {
         s.loaded("usage", environmentUsage());
 
         const usage = Locator.attr("data-slot", "usage");
-        s.expect(usage).toHaveText(
-          /Usage.*over the last 30 days, by day.*kept for good.*Activity is read live/,
-        );
+        s.expect(usage).toHaveText(/^Usage/);
         s.expect(Locator.inside(usage, figure("Received"))).toHaveText(
           /9,000.*\+50\.0% on the 30 days before/,
         );

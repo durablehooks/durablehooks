@@ -905,16 +905,13 @@ describe("ConnectionsPage", () => {
       }),
   );
 
-  it.effect(
-    "on a local stack, says the routing comes from the config file",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* open(true);
-        s.loaded("routing", routing({ destinations: {}, connections: [] }));
+  it.effect("on a local stack with nothing connected, says so", () =>
+    Effect.gen(function* () {
+      const s = yield* open(true);
+      s.loaded("routing", routing({ destinations: {}, connections: [] }));
 
-        s.expect(Locator.text("durablehooks.config.ts")).toExist();
-        s.expect(Locator.text("No connections")).toExist();
-      }),
+      s.expect(Locator.text("No connections")).toExist();
+    }),
   );
 });
 

@@ -55,7 +55,7 @@ import { Card, CardContent } from "#ui/card";
 import { Code } from "#ui/code";
 import { TextLink } from "#ui/link";
 import { Filter } from "#ui/filter";
-import { FilterBar } from "#ui/filter-bar";
+import { FilterActions, FilterBar } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
@@ -685,11 +685,7 @@ export const CanaryPageNoDeps = Html.component({
 
     const scenarios = (report: CanaryReport) =>
       Section(h).children(
-        SectionHeader(h, {
-          title: "Scenarios",
-          description:
-            "What the canary sends when it is run, and what must happen to each. A scenario's name lists its events below; Send one sends one of its events now.",
-        }),
+        SectionHeader(h, { title: "Scenarios" }),
         runOutcome("scenario"),
         TableFrame(h).children(
           report.scenarios.length === 0
@@ -782,17 +778,7 @@ export const CanaryPageNoDeps = Html.component({
 
     const events = (report: CanaryReport) =>
       Section(h).children(
-        SectionHeader(h, {
-          title: "Events",
-          description:
-            verdict === "all"
-              ? "Every event the canary keeps, newest first."
-              : verdict === "wrong"
-                ? "The ones that came out wrong, newest first. The canary keeps those that came out right for a week."
-                : verdict === "open"
-                  ? "The ones still being checked, newest first."
-                  : "The ones that came out right, newest first. The canary keeps them for a week.",
-        }),
+        SectionHeader(h, { title: "Events" }),
         FilterBar(h).children(
           Filter(h, {
             key: "verdict",
@@ -828,6 +814,7 @@ export const CanaryPageNoDeps = Html.component({
                 CanaryPageMessage.PickedScenarioFilter({ value }),
             },
           }),
+          FilterActions(h).children(SplitKeys(h, { key: "keys" })),
         ),
         TableFrame(h).children(
           AsyncResult.match(h.queries.events, {
@@ -859,7 +846,6 @@ export const CanaryPageNoDeps = Html.component({
                         ),
                         TableBody(h).children(page.events.map(eventRow)),
                       ),
-                    SplitKeys(h, { class: cn("mx-4 mb-2.5") }),
                     Pager(h, {
                       newest:
                         search.before === undefined
@@ -882,8 +868,6 @@ export const CanaryPageNoDeps = Html.component({
     const screen = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Canary",
-        description:
-          "A customer of this deployment that knows what it sent, and says whether the service did right by each event.",
         actions: runEvery,
       }),
       runOutcome("round"),

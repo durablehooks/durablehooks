@@ -136,7 +136,7 @@ export const addPasskey = (
     yield* page.navigate(
       `${webUrl}/app/env/${environment}/settings?section=passkeys`,
     );
-    yield* page.says("Yours alone, in every workspace you are in.");
+    yield* page.shows("[data-slot=new-passkey-form]");
     yield* submit(page, { name }, "[data-slot=new-passkey-form]");
     yield* page.says(`"${name}" was added.`, "30 seconds");
   });
