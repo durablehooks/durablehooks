@@ -190,6 +190,7 @@ export const SourcePageNoDeps = Html.component({
       const snippet = SignatureCommands.enforceSnippet(
         name,
         source.verify?.preset?.name ?? null,
+        source.verify?.toleranceSeconds ?? null,
       );
       return Banner(h, { variant: "warning", class: cn("mb-0 items-start") })
         .attr("data-slot", "report-mode")
@@ -347,17 +348,17 @@ export const SourcePageNoDeps = Html.component({
               : source.destinations.join(", "),
         }),
         Detail(h, {
-          label: "Received today",
+          label: "Received, last day",
           value: Format.count(source.counts.received),
         }),
         source.verify !== null &&
           Detail(h, {
-            label: "Verified today",
+            label: "Verified, last day",
             value: Format.count(source.counts.verified),
           }),
         source.verify !== null &&
           Detail(h, {
-            label: "Failed today",
+            label: "Failed, last day",
             value: Format.count(source.counts.failed),
           }),
         source.verify !== null &&

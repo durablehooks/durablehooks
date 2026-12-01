@@ -226,6 +226,20 @@ bun dh listen --local        # stderr says where it listens; stdout a line per d
 bun dh listener              # who is listening, and whether they are online
 ```
 
+To try signature verification, say in `durablehooks.config.ts` how a
+source verifies (`sources: { stripe: { verify: "stripe" } }`), apply it,
+give the source a secret, and send a test event the stack signs with it:
+
+```bash
+bun dh secrets set stripe    # asked for without echo; any whsec_... will do locally
+bun dh trigger stripe payment_intent.succeeded
+bun dh trigger stripe invoice.paid --fault tampered   # held, and why
+```
+
+The local stack encrypts secrets under a fixed development key unless
+`DURABLEHOOKS_SECRETS_KEY` is set (see "Deploying"), so they survive a
+restart. `docs/signatures.md` is the design.
+
 To run a second stack beside one that is already up, give it its own stage
 as well as its own ports, or the two will share state:
 
@@ -341,10 +355,10 @@ sent with every request.
 
 What `prod` is deployed into, and cannot make for itself, is a stack of
 its own, `bootstrap/bootstrap.run.ts`, run by hand from a laptop, never by
-CI. It owns the operators' list; the key environments' secrets are
-encrypted with; CI's Cloudflare token, an account API token named
-`durablehooks-ci-deploy`; and the repository's `production`
-environment, from which only `main` may deploy, with the secrets
+CI. It owns four things: the operators' list; the key environments'
+secrets are encrypted with, `DURABLEHOOKS_SECRETS_KEY`; CI's Cloudflare
+token, an account API token named `durablehooks-ci-deploy`; and the
+repository's `production` environment, from which only `main` may deploy, with the secrets
 `CLOUDFLARE_API_TOKEN` (that token) and `CLOUDFLARE_ACCOUNT_ID`. Its state
 is in Cloudflare's state store, beside `prod`'s, so any laptop signed in
 to the account can run it.

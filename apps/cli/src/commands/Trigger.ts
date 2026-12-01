@@ -163,6 +163,6 @@ export const trigger = Command.make(
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Send a test event from a source, signed with the source's own secret, as its provider would send it: a real-looking event to see the whole path run, or with --fault, one that fails its check. With no event, list the events there are",
+    "Send a test event from a source, signed with the source's own secret, as its provider would send it: a real-looking event to see the whole path run, or with --fault, one that fails its check. With no event, list the provider's events, or send a small sample from a source that has none",
   ),
 );

@@ -640,7 +640,7 @@ export const RequestPageNoDeps = Html.component({
                     h.p
                       .class(cn("text-xs text-muted-foreground"))
                       .children(
-                        "Each check again is told to the sender's endpoints as a new delivery would be. A provider may also send a held webhook again by itself, and both arrive.",
+                        "A webhook that passes is delivered now, as a new one would be. Its provider was answered 401, so it may also send the same webhook again by itself, and then both arrive.",
                       ),
                     h.p
                       .class(cn("mt-3 text-xs font-medium"))

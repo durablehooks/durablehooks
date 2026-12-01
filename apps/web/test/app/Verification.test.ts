@@ -527,6 +527,12 @@ describe("every command the dashboard prints about verification", () => {
     expect(SignatureCommands.enforceSnippet("payments", "github")).toBe(
       '  sources: { payments: { verify: "github" } },',
     );
+    expect(SignatureCommands.enforceSnippet("payments", "stripe", 300)).toBe(
+      '  sources: { payments: { verify: "stripe" } },',
+    );
+    expect(SignatureCommands.enforceSnippet("payments", "stripe", 600)).toBe(
+      '  sources: { payments: { verify: { as: "stripe", toleranceSeconds: 600 } } },',
+    );
     expect(SignatureCommands.enforceSnippet("orders", null)).toBeUndefined();
   });
 });

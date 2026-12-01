@@ -138,13 +138,26 @@ export const verifySnippet = (source: string): string => {
 
 /**
  * What a source in report mode is written as to enforce instead: its
- * preset without `mode`, which is `enforce`. `undefined` for a pattern
+ * preset without `mode`, which is `enforce`, keeping a tolerance that is
+ * not the preset's own. `undefined` for a pattern
  * written out, whose `mode: "report"` is taken out where it is.
  */
 export const enforceSnippet = (
   source: string,
   preset: string | null,
-): string | undefined =>
-  preset === null
-    ? undefined
+  /** The tolerance the source has now, if its scheme signs a time. */
+  toleranceSeconds: number | null = null,
+): string | undefined => {
+  if (preset === null) {
+    return undefined;
+  }
+  // A tolerance the person set is theirs to keep: left out, the line
+  // would quietly put the preset's own back.
+  const custom =
+    toleranceSeconds !== null &&
+    isPresetName(preset) &&
+    Presets.resolve(preset).toleranceSeconds !== toleranceSeconds;
+  return custom
+    ? `  sources: { ${source}: { verify: { as: "${preset}", toleranceSeconds: ${toleranceSeconds} } } },`
     : `  sources: { ${source}: { verify: "${preset}" } },`;
+};

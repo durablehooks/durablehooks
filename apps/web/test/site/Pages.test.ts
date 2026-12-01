@@ -311,6 +311,13 @@ describe("the home page", () => {
       }),
   );
 
+  test("previews the signature header a delivery really carries", () => {
+    const text = home.replace(/<[^>]+>/g, "");
+    expect(text).toContain("webhook-signature");
+    expect(text).toContain("v1,");
+    expect(text).not.toContain("x-durablehooks-signature");
+  });
+
   test("the live feed is a list that ends as it begins, so its turn is not seen", () => {
     const visible = initialAges.length;
 

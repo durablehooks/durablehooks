@@ -61,10 +61,14 @@ environment again, keeping your session to go back to. `localhost`,
 ```bash
 dh apply                     # apply durablehooks.config.ts
 dh apply -c other.config.ts  # or another file
-dh routing                   # what is applied, and each source's address
+dh routing                   # what is applied, each source's address, and how each verifies
 ```
 
-See [Routing](/docs/routing) and [Config file](/docs/config-file).
+`dh apply` checks the file before it sends it, a source's `verify`
+included, and once it is applied warns on standard error of each source
+that verifies with no secret (every webhook from it will be held, or
+under report mode fail), with the command that sets one. See
+[Routing](/docs/routing) and [Config file](/docs/config-file).
 
 ## Sending a test webhook
 
@@ -90,6 +94,12 @@ With no `-d`, the body is a small JSON test event. The body is sent as
 `application/json` unless a `-H` sets `content-type`. `dh` asks the API
 where its ingest is, so there is no address to give.
 
+For a source that verifies, it says the verdict (`Received as req_...,
+verified (stripe), with 1 delivery:`), or that ingest answered `401` and
+held it, with why and the command that checks it again; a held webhook
+exits with 1. To send one signed with the source's own secret, use
+[`dh trigger`](#verifying-signatures).
+
 ## Watching and reading
 
 ```bash
@@ -99,19 +109,21 @@ dh tail --json                          # one event per line, for a script
 dh requests list                        # newest first, 50 at a time
 dh requests list --source stripe --since 24h
 dh requests list --deliveries failed    # or pending, or none
-dh requests get req_01...               # headers and body
+dh requests list --verification failed  # or verified, or none (not checked)
+dh requests get req_01...               # its check step by step, headers and body
 dh requests deliveries req_01...        # its deliveries and their attempts
 
 dh deliveries list --status failed      # or pending, or delivered
 dh deliveries list --destination app
 dh deliveries get dlv_01...
 
-dh activity --window 24h                # counts over 1h, 24h or 7d
+dh activity --window 24h                # counts over 1h, 24h or 7d, held webhooks among them
 ```
 
 `dh tail` follows the environment live, from the moment it starts: what
 arrived before is what `dh requests list` is for. It prints a line for each
-request as it arrives, for each attempt that failed and will be retried,
+request as it arrives (ending `verified`, or `held:` and why, for a source
+that verifies), for each held webhook checked again, for each attempt that failed and will be retried,
 with the time of the next one, and when each delivery settles, whoever sent
 it, `dh listen` included. If its connection drops, it connects again and
 carries on where it left off; if it was away too long to catch up, it says
@@ -140,6 +152,12 @@ environment at a time: a second `dh listen` takes over, and the first
 stops, saying which machine took over. On a stack running with sign-in
 off, add `--local`. See [Developing on your machine](/docs/local-development).
 
+Once listening, it prints on standard error the signing secret of each
+destination it sends to, and for each source connected to one that
+verifies, what its deliveries carry; with `--json` it prints the command
+that reveals the secret instead. Each delivery's line ends with `verified`
+or `failed verification` when its webhook was checked.
+
 ## Replaying
 
 ```bash
@@ -151,7 +169,78 @@ dh requests replay req_01... --destination app
 ```
 
 A replay is another attempt of the same delivery. See
-[Deliveries](/docs/deliveries#replay).
+[Deliveries](/docs/deliveries#replay). A held webhook is refused: it is
+checked again with `dh requests verify` instead.
+
+## Verifying signatures
+
+```bash
+dh trigger stripe                                # list Stripe's test events
+dh trigger stripe payment_intent.succeeded       # send one, signed with the source's secret
+dh trigger stripe invoice.paid --fault stale     # one that fails its check on purpose
+dh trigger internal --as stripe charge.refunded  # Stripe's events, for a source that does not verify as Stripe
+
+dh requests verify req_01...                     # check one held webhook again
+dh requests verify --failed                      # every held webhook, until none is left
+dh requests verify --failed --source stripe
+
+dh verify --as stripe --secret-env STRIPE_WEBHOOK_SECRET \
+  -H "stripe-signature: t=...,v1=..." -d @event.json --at 2026-12-01T12:00:00Z
+```
+
+`dh trigger <source> [<event>]` sends a test event from a source: the
+service signs it with the source's own secret, as its provider signs, and
+receives it as any webhook, marked as a test. A source that verifies as
+Stripe, GitHub or Shopify is offered that provider's events (`--list`
+lists them, as does naming none); `--as` chooses whose events for any
+other source; with neither, it sends a small sample. `--fault` is
+`tampered`, `stale`, `unsigned` or `wrong-secret`. `-d` replaces the body
+and `-H` adds headers, as `dh send` takes them. It says the verdict as
+`dh send` does, and exits with 1 when the event was held and no fault was
+asked for.
+
+`dh requests verify` checks held webhooks again with the secrets their
+source has now, and delivers each that passes. With an id it checks one
+and says what came of it; with `--failed` (and `--source` to narrow it),
+every held one, a hundred at a time, and then one line such as
+`Checked 50 again: 50 verified and delivered.` Either exits with 1 while
+anything it checked is still held.
+
+`dh verify` runs the service's check on your machine, with no account and
+nothing sent: `--as` the provider, the headers with `-H` and the body with
+`-d` exactly as they arrived, `--at` when it arrived (now if left out),
+and the secret from the variable `--secret-env` names, else asked for
+without echo. It prints each step, and exits with 1 if the check fails.
+
+## Secrets
+
+```bash
+dh secrets set stripe                        # asked for without echo
+dh secrets set stripe --from-env STRIPE_WEBHOOK_SECRET
+printf %s "$SECRET" | dh secrets set stripe -
+dh secrets roll stripe --keep 24h            # a new one; the old accepted for a day
+dh secrets remove stripe                     # or rm
+dh secrets list                              # or ls
+
+dh secrets reveal --destination app          # a destination's signing secret, alone
+dh secrets roll --destination app --keep 7d  # a new one, printed; the old kept 7 days
+```
+
+A source's secret is the provider's, which its webhooks are checked with.
+It is never an argument, so it never lands in your shell's history: it is
+asked for without echo, read from standard input with `-`, or from the
+variable `--from-env` names. Once set it is never shown again, only its
+last four characters. `set` takes one for a source routing does not
+verify yet, and says what to add to the config file; with `--keep`, set
+also keeps the old secret accepted, as `roll` does.
+
+A destination's signing secret is ours, which every delivery to it is
+signed with (see [Signed deliveries](/docs/signed-deliveries)). `reveal`
+and `roll --destination` print it alone on standard output, so
+`$(dh secrets reveal --destination app)` is the secret and nothing else.
+
+`--keep` takes a number and a unit of `s`, `m`, `h` or `d`, 7 days at
+most. At most three secrets are accepted at once for one name.
 
 ## Workspaces, environments and keys
 

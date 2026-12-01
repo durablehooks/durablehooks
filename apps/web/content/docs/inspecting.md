@@ -15,14 +15,20 @@ shows the moment it arrives, without a reload. If the dashboard cannot keep
 its connection to the environment, it says **Refreshing every 5s** instead,
 and reads the list again every five seconds until it can. Narrow it with:
 
-| Filter         | Choices                                                          |
-| -------------- | ---------------------------------------------------------------- |
-| **Source**     | **All**, or one source.                                          |
-| **Deliveries** | **Any**, **Failed**, **Pending**, or **Not routed** (none made). |
-| **Received**   | **Last hour**, **Last 24 hours**, **Last 7 days**, **Any time**. |
+| Filter           | Choices                                                          |
+| ---------------- | ---------------------------------------------------------------- |
+| **Source**       | **All**, or one source.                                          |
+| **Verification** | **Any**, **Verified**, **Failed**, or **Not checked**.           |
+| **Deliveries**   | **Any**, **Failed**, **Pending**, or **Not routed** (none made). |
+| **Received**     | **Last hour**, **Last 24 hours**, **Last 7 days**, **Any time**. |
 
 The filters are part of the page's address, so a link to it shows the same
 list.
+
+A webhook whose source [verifies](/docs/verifying-signatures) is marked
+**Verified**, **Held** (it failed, and was not delivered: its deliveries
+say **Not delivered**), or **Failed, delivered** (it failed under report
+mode). A test event sent from Durablehooks is marked **Test**.
 
 ## A request's page
 
@@ -31,8 +37,14 @@ size, its headers, and its body (JSON laid out, text as text, and other
 bytes noted by their size). Under **Deliveries** is each delivery with its
 attempts.
 
+For a webhook whose source verifies, a **Verification** card says whether
+it passed, step by step, and for one that failed, why and what to do: see
+[Verifying signatures](/docs/verifying-signatures#reading-why-one-failed).
+
 **Replay** at the top sends the request's deliveries again, and **Replay**
 beside a delivery sends that one: see [Deliveries](/docs/deliveries#replay).
+A held webhook has no **Replay**: **Check again** on its **Verification**
+card checks it again, and delivers it if it passes.
 
 **Copy as cURL** copies a `curl` command that sends the same request to your
 ingest address again, as a new request: a way to send it once more while you
@@ -56,6 +68,11 @@ last hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 - **Median response**: how quickly your app answered, with the 95th
   percentile.
 
+Where a source verifies, **Held** counts the webhooks held in the window,
+and how many are held now. A source that verifies with no secret, or from
+which everything failed verification in the last day, has a banner above
+the figures that leads to its screen.
+
 Below are a chart of deliveries over the window, **Needs attention** with
 the destinations whose deliveries failed (and **View all failed**), and
 **Sources** with how each source's deliveries went; a source no connection
@@ -65,6 +82,7 @@ names is **Not routed**.
 
 ```bash
 dh requests list --deliveries failed --since 24h
+dh requests list --verification failed  # or verified, or none
 dh requests get req_01...
 dh activity --window 24h
 ```

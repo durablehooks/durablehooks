@@ -8,10 +8,14 @@ webhooks to one destination, a URL of your app.
 
 ## The Connections screen
 
-**Connections** shows each source the routing names, the address it is sent
-to, and the destinations its webhooks go to, with when the routing was last
-applied. Before any routing is applied it says **Nothing applied yet**, and
-webhooks are stored and sent nowhere.
+**Connections** shows the routing in three sections, with when it was last
+applied: **Sources**, each source the routing names or a webhook came from
+in the last day, with the address it is sent to and how it is
+[verified](/docs/verifying-signatures); **Destinations**, each with its
+URL and its [signing secret](/docs/signed-deliveries); and
+**Connections**, which source goes to which destination. Before any
+routing is applied it says **Nothing applied yet**, and webhooks are
+stored and sent nowhere.
 
 :::Callout{tone="note" title="Routing is read-only in the dashboard"}
 The dashboard shows routing but cannot change it yet. Today routing is set
@@ -62,9 +66,12 @@ replaces the environment's routing as a whole. Each apply is a new version,
 which **Connections** shows. To apply from CI, use an
 [API key](/docs/api-keys).
 
-The file's fields and the checks are in [Config file](/docs/config-file).
+The same file says which sources check their webhooks' signatures, under
+`sources`: see [Verifying signatures](/docs/verifying-signatures). The
+file's fields and the checks are in [Config file](/docs/config-file).
 
 :::Callout{tone="tip"}
-A delivery keeps the URL and timeout it was made with. New routing changes
-where later webhooks go, not webhooks already received.
+New routing decides where later webhooks go: a webhook already received
+keeps the deliveries it was given. Each attempt of one is sent to its
+destination's URL, with its timeout, as routing has them at that moment.
 :::

@@ -20,7 +20,8 @@ what came of sending it on.
   it is stored in the environment.
 - **Source**: where webhooks come from, named by the first part of the path
   after the ingest address. Webhooks posted to `<ingest address>/stripe` are
-  the source `stripe`. A source needs no setting up.
+  the source `stripe`. A source needs no setting up, and can be told to
+  check that each of its webhooks was signed by its provider.
 
 ### Where they go
 
