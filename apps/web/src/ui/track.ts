@@ -87,12 +87,13 @@ export const TrackHeading = <Msg>(
 
 /**
  * Words on a track that are not at a moment, such as why a stage did
- * nothing: at the start of the track, held in place while it scrolls.
+ * nothing: at the start of the track, held in place while it scrolls, on
+ * the card's colour so a break behind it does not run through them.
  */
 export const TrackNote = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.div.class(
     cn(
-      "sticky left-[212px] inline-block max-w-[calc(100vw-260px)] px-3 py-3.5 text-xs text-muted-foreground",
+      "sticky left-[212px] z-[3] mx-1.5 my-2.5 inline-block max-w-[calc(100vw-260px)] rounded-xs bg-card px-1.5 py-1 text-xs text-muted-foreground",
       options.class,
     ),
   );
