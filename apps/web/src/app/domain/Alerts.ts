@@ -18,7 +18,10 @@ export const whenSent =
 export const mailsMembers = (view: AlertsView): boolean =>
   view.mail && view.mailOffered === "yes";
 
-/** Who is told, in a line, and whether anyone is. */
+/**
+ * Whether anyone is told, and who, as a fragment: what the link to the
+ * alert settings says on hover, beside "Set up alerts" or "Alerts on".
+ */
 export const summaryOf = (
   view: AlertsView,
 ): { readonly on: boolean; readonly text: string } => {
@@ -27,8 +30,8 @@ export const summaryOf = (
     ...(view.webhook === null ? [] : [view.webhook.host]),
   ];
   return to.length === 0
-    ? { on: false, text: "No one is alerted when a destination fails." }
-    : { on: true, text: `Alerts go to ${to.join(" and to ")}.` };
+    ? { on: false, text: "No one is alerted when a destination fails" }
+    : { on: true, text: `Alerts go to ${to.join(" and to ")}` };
 };
 
 /** Why mail is not offered here, or `null` where it is. */

@@ -159,7 +159,7 @@ inChrome(
       yield* page.navigate(`${dashboard}/sources/stripe`);
       yield* page.shows("[data-slot=test-event-form]", "20 seconds");
       yield* page.click("[data-slot=test-event-form] button[type=submit]");
-      yield* page.says("Received, verified, with 1 delivery", "20 seconds");
+      yield* page.says("Test event sent · 1 delivery", "20 seconds");
       const both = yield* acme.received(receiver, {
         wait: 2,
         timeout: 30_000,

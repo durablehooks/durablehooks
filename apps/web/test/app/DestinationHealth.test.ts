@@ -185,7 +185,7 @@ describe("DestinationHealth's words", () => {
     );
     expect(DestinationHealth.of(quiet, true)).toBe("Unknown");
     expect(DestinationHealth.explain("Unknown")).toMatch(
-      /whether this destination's are being retried is not known/,
+      /too many deliveries pending to tell/,
     );
   });
 
@@ -230,11 +230,10 @@ describe("DestinationHealth's words", () => {
           lastAttempt: answered(503),
         }),
         now,
-        "the last day",
       ),
     ).toEqual({
       title: "billing is failing",
-      text: "Its last attempt, 2m ago, was answered 503 Service Unavailable. 1 delivery is waiting to be tried again; the next attempt is in 2 min. 2 deliveries ran out of retries in the last day.",
+      text: "503 Service Unavailable · 2m ago · 1 retrying · next attempt in 2 min · 2 failed, not retried",
       actions: [
         { label: "View 1 delivery", status: "pending", destination: "billing" },
         { label: "View 2 failed", status: "failed", destination: "billing" },
@@ -248,34 +247,29 @@ describe("DestinationHealth's words", () => {
       retrying: 2,
       lastAttempt: answered(503),
     });
-    expect(
-      DestinationHealth.alertOf(failing, now, "the last day")?.actions[0],
-    ).toEqual({
+    expect(DestinationHealth.alertOf(failing, now)?.actions[0]).toEqual({
       label: "View 5 deliveries",
       status: "pending",
       destination: "billing",
     });
-    expect(
-      DestinationHealth.alertOf(failing, now, "the last day", true)?.actions[0],
-    ).toEqual({
+    expect(DestinationHealth.alertOf(failing, now, true)?.actions[0]).toEqual({
       label: "View pending deliveries",
       status: "pending",
       destination: "billing",
     });
   });
 
-  test("a failed destination's banner says whether it answers again", () => {
+  test("a failed destination's banner says what it answers now", () => {
     const failed = (last: LastAttempt) =>
       DestinationHealth.alertOf(
         destination({ failed: 1, lastAttempt: last }),
         now,
-        "the last hour",
       );
     expect(failed(answered(500))?.text).toBe(
-      "1 failed in the last hour and will not be tried again. Its last attempt, 2m ago, was answered 500 Internal Server Error.",
+      "500 Internal Server Error · 2m ago · 1 failed, not retried",
     );
     expect(failed(answered(200))?.text).toBe(
-      "1 failed in the last hour and will not be tried again. It answers again: replay them to send them again.",
+      "200 OK · 2m ago · 1 failed, not retried",
     );
     expect(failed(answered(200))?.title).toBe("A delivery to billing failed");
   });
@@ -285,7 +279,6 @@ describe("DestinationHealth's words", () => {
       DestinationHealth.alertOf(
         destination({ retrying: 3, lastAttempt: answered(200) }),
         now,
-        "the last day",
       ),
     ).toBeUndefined();
   });
@@ -304,9 +297,7 @@ describe("DestinationHealth's words", () => {
       destination({ destination: "search", failed: 4 }),
     ]);
     expect(alert.title).toBe("4 destinations need attention");
-    expect(alert.text).toBe(
-      "billing, crm and 2 more are failing, or have deliveries that ran out of retries.",
-    );
+    expect(alert.text).toBe("billing, crm and 2 more");
     // The links open every destination's pending and failed deliveries,
     // so they count nothing.
     expect(alert.actions).toEqual([

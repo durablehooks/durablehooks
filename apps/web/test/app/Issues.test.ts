@@ -122,7 +122,7 @@ describe("IssuesPage", () => {
         s.expect(Locator.attr("data-slot", "alerts-line")).toBeAbsent();
         s.loaded("alerts", noAlerts);
         s.expect(Locator.attr("data-slot", "alerts-line")).toHaveText(
-          /No one is alerted when a destination fails\. Set up alerts/,
+          "Set up alerts",
         );
         s.expect(
           HtmlLocator.role("link", { name: "Set up alerts" }),
@@ -218,9 +218,9 @@ describe("IssuesPage", () => {
             name: "billing: 503 Service Unavailable",
           }),
         ).toExist();
-        s.expect(Locator.attr("data-slot", "issue-state")).toHaveText(
-          "Open. It is resolved when a delivery to billing succeeds.",
-        );
+        // Its state is a badge; when it resolves is the badge's tooltip.
+        s.expect(Locator.attr("data-slot", "issue-state")).toHaveText("Open");
+        s.expect(Locator.text("It is resolved when")).toBeAbsent();
         s.expect(Locator.text("Answered 503 Service Unavailable")).toHaveCount(
           1,
         );
@@ -260,8 +260,9 @@ describe("IssuesPage", () => {
           .loaded("page", issues(seen))
           .loaded("issue", seen);
         a.expect(Locator.attr("data-slot", "issue-state")).toHaveText(
-          "Acknowledged with an API key, 1m ago. It is resolved when a delivery to billing succeeds.",
+          "Acknowledged",
         );
+        a.expect(Locator.text("1m ago with an API key")).toExist();
         a.expect(
           HtmlLocator.role("button", { name: "Acknowledge" }),
         ).toBeAbsent();
@@ -285,8 +286,9 @@ describe("IssuesPage", () => {
           .loaded("page", issues(resolved))
           .loaded("issue", resolved);
         r.expect(Locator.attr("data-slot", "issue-state")).toHaveText(
-          "Resolved 30s ago: a delivery to billing succeeded.",
+          "Resolved",
         );
+        r.expect(Locator.text("30s ago · a delivery succeeded")).toExist();
         r.expect(HtmlLocator.role("button", { name: "Resolve" })).toBeAbsent();
         r.expect(
           HtmlLocator.role("button", { name: "Acknowledge" }),
@@ -431,7 +433,11 @@ describe("IssuesPage's alerts line", () => {
         }),
       ).loaded("page", issues());
       on.expect(Locator.attr("data-slot", "alerts-line")).toHaveText(
-        /Alerts go to the members by mail and to hooks\.slack\.com\. Alert settings/,
+        "Alerts on",
+      );
+      on.expect(Locator.attr("data-slot", "alerts-line")).toHaveAttribute(
+        "title",
+        "Alerts go to the members by mail and to hooks.slack.com",
       );
 
       const failed = yield* HtmlScene.make(IssuesPageNoDeps, props());

@@ -41,18 +41,14 @@ const heldText = (value: unknown) =>
 
 describe("alerts in words", () => {
   test.each([
-    [noAlerts, false, "No one is alerted when a destination fails."],
-    [alertsView({ mail: true }), true, "Alerts go to the members by mail."],
+    [noAlerts, false, "No one is alerted when a destination fails"],
+    [alertsView({ mail: true }), true, "Alerts go to the members by mail"],
     [
       alertsView({ mail: true, mailOffered: "mail-off" }),
       false,
-      "No one is alerted when a destination fails.",
+      "No one is alerted when a destination fails",
     ],
-    [
-      everyone,
-      true,
-      "Alerts go to the members by mail and to hooks.slack.com.",
-    ],
+    [everyone, true, "Alerts go to the members by mail and to hooks.slack.com"],
   ])("%#: who is told", (view, on, text) => {
     expect(Alerts.summaryOf(view)).toEqual({ on, text });
   });

@@ -2,10 +2,13 @@
  * The Connections screen (docs/signatures.md, "The dashboard"): routing
  * first, and how each end of it stands beside it.
  *
- * - The head says where routing comes from (the config file, `dh apply`),
- *   which version is applied, and copies the command that applies it.
+ * - The head says which version of routing is applied (where it comes
+ *   from, the config file, on hover), and copies the command that applies
+ *   it. No sentence says either.
  * - **Where webhooks go**: each source routing names, each destination,
- *   and a line for each connection (`#ui/route-map`, `domain/RoutingMap.ts`).
+ *   and a line for each connection (`#ui/route-map`, `domain/RoutingMap.ts`),
+ *   said in words for a screen reader alone. A destination no source is
+ *   connected to says so as its badge.
  *   A source says what it sent in the last day and how it stands with
  *   verification, with what puts it right (`SourceSetup.standing`); a
  *   destination how it stands (`domain/DestinationHealth.ts`, the
@@ -101,7 +104,7 @@ export const carries = (
   const verifying = sources.filter((source) => source.verify !== null);
   const fresh = verifying.filter((source) => source.verify?.goesStale === true);
   return [
-    "webhook-id, webhook-timestamp and webhook-signature: our signature, with the destination's secret, unless the sender sent webhook-* headers of its own (above).",
+    "webhook-id, webhook-timestamp and webhook-signature: our signature, with the destination's secret, unless the sender sent webhook-* headers of its own that are not a whole Standard Webhooks set: those go as sent, with none of ours.",
     ...(verifying.length === 0
       ? []
       : [
@@ -268,13 +271,20 @@ export const ConnectionsPageNoDeps = Html.component({
 
     // The head.
 
+    // Where routing comes from is said on hover: the badge and the
+    // command beside it are how it changes.
     const versionBadge = (applied: AppliedRouting) =>
-      Badge(h).children(
-        Icons.File(h, 12),
-        applied.appliedAt === null
-          ? "Nothing applied yet"
-          : `Version ${applied.version} · applied ${Format.ago(now, applied.appliedAt)}`,
-      );
+      Badge(h)
+        .attr(
+          "title",
+          "Read-only here: applied from durablehooks.config.ts with dh apply",
+        )
+        .children(
+          Icons.File(h, 12),
+          applied.appliedAt === null
+            ? "Nothing applied yet"
+            : `Version ${applied.version} · applied ${Format.ago(now, applied.appliedAt)}`,
+        );
 
     const head = (applied: AppliedRouting | undefined) =>
       PageHeader(h, {
@@ -411,6 +421,7 @@ export const ConnectionsPageNoDeps = Html.component({
       applied: AppliedRouting,
       destination: RoutingMap.MapDestination,
       health: DestinationActivity | null,
+      connected: boolean,
     ) => {
       const url = applied.definition.destinations[destination.name]?.url ?? "";
       const state = stateOf(health);
@@ -435,7 +446,14 @@ export const ConnectionsPageNoDeps = Html.component({
               class: cn("truncate font-medium no-underline hover:underline"),
             }).children(destination.name),
             h.span.class(cn("flex-1")),
-            state !== null &&
+            // No source is connected to it, so nothing is sent there: that
+            // is its state, whatever its health would be.
+            !connected &&
+              Badge(h)
+                .attr("data-slot", "not-connected")
+                .children("Not connected"),
+            connected &&
+              state !== null &&
               Badge(h, { variant: healthBadge[state] })
                 .attr("data-health", state)
                 .children(
@@ -508,7 +526,7 @@ export const ConnectionsPageNoDeps = Html.component({
             starts === 0 && destinations.length === 0
               ? State(h, {
                   title: "No connections",
-                  text: "Received webhooks are stored and sent nowhere until a connection names a destination for their source.",
+                  text: "Webhooks are stored, not delivered.",
                 })
               : RouteMap(h).children(
                   RouteSide(h).children(
@@ -533,14 +551,17 @@ export const ConnectionsPageNoDeps = Html.component({
                         applied,
                         destination,
                         healthOf(destination.name),
+                        !idle.includes(destination.name),
                       ),
                     ),
                   ),
                 ),
+            // The lines are hidden from a screen reader, so the map is said
+            // in words for one; on screen the lines say it.
             (rows.length > 0 || idle.length > 0) &&
               h.p
                 .attr("data-slot", "routes")
-                .class(cn("mt-3 text-xs text-muted-foreground"))
+                .class(cn("sr-only"))
                 .children(
                   RoutingMap.routesText(rows),
                   idle.length > 0 && rows.length > 0 && " ",
@@ -551,10 +572,8 @@ export const ConnectionsPageNoDeps = Html.component({
                 ),
             AsyncResult.isFailure(h.queries.activity) &&
               h.p
-                .class(cn("mt-1 text-xs text-muted-foreground"))
-                .children(
-                  "How each destination stands could not be read just now.",
-                ),
+                .class(cn("mt-3 text-xs text-muted-foreground"))
+                .children("Health unavailable"),
           ),
         );
     };
@@ -695,7 +714,7 @@ export const ConnectionsPageNoDeps = Html.component({
 
     /** Sources only seen, past the fifty busiest the overview lists. */
     const unlistedSources = (count: number) =>
-      `And ${Format.count(count)} more ${count === 1 ? "source" : "sources"} webhooks came from in the last day, quieter than these.`;
+      `+${Format.count(count)} quieter ${count === 1 ? "source" : "sources"} in the last day`;
 
     const incoming = Badge(h).children(Icons.ArrowDownLeft(h, 12), "Incoming");
     const outgoing = Badge(h).children(Icons.ArrowUpRight(h, 12), "Outgoing");
@@ -712,12 +731,7 @@ export const ConnectionsPageNoDeps = Html.component({
         .children(
           sourcesHeader(),
           overview.sources.length === 0
-            ? Card(h).children(
-                State(h, {
-                  title: "No sources yet",
-                  text: "A source is named by routing, or by the first part of the path a webhook is posted to.",
-                }),
-              )
+            ? Card(h).children(State(h, { title: "No sources yet" }))
             : TableFrame(h, { class: cn("overflow-x-auto") }).children(
                 Table(h).children(
                   TableHeader(h).children(
@@ -877,12 +891,7 @@ export const ConnectionsPageNoDeps = Html.component({
             }).children("Verify signatures"),
           }),
           names.length === 0
-            ? Card(h).children(
-                State(h, {
-                  title: "No destinations",
-                  text: "A destination is named in the config file, with the address its webhooks are delivered to.",
-                }),
-              )
+            ? Card(h).children(State(h, { title: "No destinations" }))
             : TableFrame(h, { class: cn("overflow-x-auto") }).children(
                 Table(h).children(
                   TableHeader(h).children(

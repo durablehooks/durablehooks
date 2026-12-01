@@ -147,7 +147,7 @@ describe("OverviewPage", () => {
           Locator.inside(banner, Locator.text("billing is failing")),
         ).toExist();
         s.expect(banner).toHaveText(
-          /Its last attempt, 2m ago, was answered 503 Service Unavailable\. 12 deliveries are waiting to be tried again; the next attempt is in 2 min\./,
+          /503 Service Unavailable · 2m ago · 12 retrying · next attempt in 2 min/,
         );
         s.expect(
           HtmlLocator.role("link", { name: "View 12 deliveries" }),
@@ -199,6 +199,7 @@ describe("OverviewPage", () => {
     () =>
       Effect.gen(function* () {
         const line = Locator.attr("data-slot", "alerts-line");
+        const banner = Locator.attr("data-slot", "destination-alert");
         const healthy = yield* open();
         healthy.loaded(
           "activity",
@@ -212,8 +213,11 @@ describe("OverviewPage", () => {
 
         const s = yield* open();
         s.loaded("activity", billingDown);
-        s.expect(line).toHaveText(
-          /No one is alerted when a destination fails\. Set up alerts/,
+        // A link in the banner, not a sentence: who is told is on hover.
+        s.expect(Locator.inside(banner, line)).toHaveText("Set up alerts");
+        s.expect(line).toHaveAttribute(
+          "title",
+          "No one is alerted when a destination fails",
         );
         s.expect(
           HtmlLocator.role("link", { name: "Set up alerts" }),
@@ -233,9 +237,8 @@ describe("OverviewPage", () => {
             },
           }),
         );
-        s.expect(line).toHaveText(
-          /Alerts go to hooks\.slack\.com\. Alert settings/,
-        );
+        s.expect(line).toHaveText("Alerts on");
+        s.expect(line).toHaveAttribute("title", "Alerts go to hooks.slack.com");
       }),
   );
 
@@ -309,7 +312,7 @@ describe("OverviewPage", () => {
           /billing is failing.*Deliveries to audit failed/,
         );
         s.expect(Locator.attr("data-slot", "attention-list")).toHaveText(
-          /Deliveries to audit failed3 failed in the last day and will not be tried again\. Its last attempt, 30m ago, timed out after 5\.0 s\./,
+          /Deliveries to audit failedTimed out after 5\.0 s · 30m ago · 3 failed, not retried/,
         );
         s.expect(
           HtmlLocator.role("link", { name: "View 3 failed" }),
@@ -340,7 +343,7 @@ describe("OverviewPage", () => {
       const banners = Locator.attr("data-slot", "destination-alert");
       s.expect(banners).toHaveCount(1);
       s.expect(banners).toHaveText(/3 destinations need attention/);
-      s.expect(banners).toHaveText(/billing, crm and audit are failing/);
+      s.expect(banners).toHaveText(/billing, crm and audit/);
       s.expect(
         HtmlLocator.role("link", { name: "View pending deliveries" }),
       ).toHaveAttribute(
@@ -472,10 +475,7 @@ describe("OverviewPage", () => {
         const app = Locator.attr("data-destination", "app");
         s.expect(
           Locator.inside(app, Locator.attr("data-health", "Unknown")),
-        ).toHaveAttribute(
-          "title",
-          /whether this destination's are being retried is not known/,
-        );
+        ).toHaveAttribute("title", /too many deliveries pending to tell/);
         s.expect(app).toHaveText(/503/);
       }),
   );
@@ -519,7 +519,7 @@ describe("OverviewPage", () => {
         s.expect(github).toHaveText(/3 of 5/);
         s.expect(Locator.inside(github, Locator.attr("title"))).toHaveAttribute(
           "title",
-          "2 of its deliveries are retrying",
+          "2 retrying",
         );
       }),
   );

@@ -46,10 +46,11 @@ shows at first), **Open**, **Acknowledged**, **Resolved** or **All**. It
 stays up to date while it is open (**Live**).
 
 Click an issue to open it beside the list (**J**, **K**, **Enter** and
-**Esc** work as on [Requests](/docs/inspecting#a-request)). It says how
-the issue stands and what resolves it, your app's last answer, how many
-attempts failed and deliveries were affected, and when it was first and
-last seen. **View deliveries** opens the destination's deliveries, and
+**Esc** work as on [Requests](/docs/inspecting#a-request)). Its state is
+a badge (**Open**, **Acknowledged**, **Resolved**); beside one not yet resolved, ⓘ
+says what resolves it. Below are your app's last answer, how many
+attempts failed and deliveries were affected, when it was first and last
+seen, and who acknowledged it or what resolved it. **View deliveries** opens the destination's deliveries, and
 **Open the last failing request** opens the request whose attempt failed
 last, with its timeline.
 
@@ -101,8 +102,9 @@ When you are alerted:
 
 **Send a test alert** sends one to everyone who is told now, the way an
 alert is sent. The Issues screen and the Overview's banner say whether
-alerts are on for the environment, with a link to set them up when they
-are not.
+alerts are on for the environment: **Set up alerts** when they are not,
+**Alerts on** when they are, each leading to the settings, with who is
+told on hover.
 
 ## From the terminal
 

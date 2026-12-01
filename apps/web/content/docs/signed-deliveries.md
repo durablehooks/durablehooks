@@ -162,14 +162,14 @@ for a script.
 ## Rolling it
 
 **Roll** beside **Reveal** makes a new signing secret. It asks first how
-long to keep the old one: **No: accept only the new one**, **For an
-hour**, **For a day**, or **For 7 days, the most**. While both are kept,
+long to keep the old one, under **Keep old secret**: **Don't keep**,
+**1 hour**, **1 day**, or **7 days**, the most. While both are kept,
 every delivery we sign carries a signature for each, two `v1,` entries in
 `webhook-signature`, and any Standard Webhooks library accepts either. So
 put the new secret in your app at any time before the old one ends.
 
 At most three signing secrets are in force at once for a destination.
-Rolling with **No** leaves the new one alone: every older secret stops
+Rolling with **Don't keep** leaves the new one alone: every older secret stops
 signing at once, one an earlier roll kept included, so a secret that
 leaked is gone however long it was meant to be kept.
 

@@ -1,7 +1,7 @@
 /**
  * How a destination stands, as the Overview says it: the rule that puts a
  * banner at the top of the screen, a word in the Destinations table, and
- * the sentences both say. Retrying is not healthy: a destination that
+ * the facts both say. Retrying is not healthy: a destination that
  * answers every attempt with a 503 has deliveries waiting on it long before
  * any of them runs out of retries and counts as failed.
  *
@@ -101,10 +101,10 @@ export const ordered = <D extends Parameters<typeof of>[0]>(
 export const label = (state: State): string =>
   state === "Idle" ? "No deliveries" : state;
 
-/** What a state says beyond its word, where it needs saying. */
+/** Why a state is what it is, on hover, where that needs saying. */
 export const explain = (state: State): string | undefined =>
   state === "Unknown"
-    ? "More deliveries are waiting than were counted, so whether this destination's are being retried is not known. Its last attempt did not succeed."
+    ? "Last attempt failed; too many deliveries pending to tell whether this one's are retrying"
     : undefined;
 
 /** The dot beside the word. */
@@ -144,17 +144,20 @@ export const answer = (
   }
 };
 
-/** The same in a sentence: `was answered 503 Service Unavailable`. */
+/**
+ * The same as a banner's first fact: `503 Service Unavailable`,
+ * `Timed out after 5.0 s`, `Could not connect`.
+ */
 const answered = (last: LastAttempt): string => {
   switch (last.outcome) {
     case "Responded": {
       const { code, text } = answer(last);
-      return `was answered ${[code, text].filter(Boolean).join(" ")}`;
+      return [code, text].filter(Boolean).join(" ");
     }
     case "TimedOut":
-      return `timed out after ${Format.duration(last.durationMillis)}`;
+      return `Timed out after ${Format.duration(last.durationMillis)}`;
     case "Unreachable":
-      return "could not connect";
+      return "Could not connect";
   }
 };
 
@@ -249,7 +252,10 @@ export interface Action {
   readonly destination: string | null;
 }
 
-/** What a banner says of one or more destinations that need a person. */
+/**
+ * What a banner says of one or more destinations that need a person: a
+ * title, a line of facts under it, and its links.
+ */
 export interface Alert {
   readonly title: string;
   readonly text: string;
@@ -258,23 +264,27 @@ export interface Alert {
 
 /**
  * The banner for a destination that needs a person, or `undefined` for one
- * that does not. `over` is the window in words: `the last day`. Its link
- * to what waits opens every pending delivery to it, those not yet tried
- * included, and counts them all, unless not every pending delivery was
- * read (`retryingMore`): then it counts none.
+ * that does not. Its line is facts, each once: what it last answered and
+ * when, what is retrying and when the next attempt is, what failed for
+ * good (`503 Service Unavailable · 2m ago · 6 failed, not retried`); the
+ * window is the screen's. Its link to what waits opens every pending
+ * delivery to it, those not yet tried included, and counts them all,
+ * unless not every pending delivery was read (`retryingMore`): then it
+ * counts none.
  */
 export const alertOf = (
   destination: DestinationActivity,
   now: DateTime.Utc,
-  over: string,
   retryingMore = false,
 ): Alert | undefined => {
   const state = of(destination, retryingMore);
   const { destination: name, retrying, failed, lastAttempt } = destination;
   const last =
     lastAttempt === null
-      ? ""
-      : `Its last attempt, ${Format.ago(now, lastAttempt.at)}, ${answered(lastAttempt)}.`;
+      ? []
+      : [answered(lastAttempt), Format.ago(now, lastAttempt.at)];
+  const ranOut =
+    failed === 0 ? [] : [`${Format.count(failed)} failed, not retried`];
   const lost =
     failed === 0
       ? null
@@ -285,18 +295,18 @@ export const alertOf = (
         };
   switch (state) {
     case "Failing": {
-      const waiting = `${deliveries(retrying)} ${retrying === 1 ? "is" : "are"} waiting to be tried again`;
       const next =
         destination.nextAttemptAt === null
-          ? ""
-          : `; the next attempt is ${nextAttempt(now, destination.nextAttemptAt)}`;
-      const ranOut =
-        failed === 0
-          ? ""
-          : ` ${deliveries(failed)} ran out of retries in ${over}.`;
+          ? []
+          : [`next attempt ${nextAttempt(now, destination.nextAttemptAt)}`];
       return {
         title: `${name} is failing`,
-        text: `${last} ${waiting}${next}.${ranOut}`.trim(),
+        text: [
+          ...last,
+          `${Format.count(retrying)} retrying`,
+          ...next,
+          ...ranOut,
+        ].join(" · "),
         actions: [
           {
             label: retryingMore
@@ -309,22 +319,17 @@ export const alertOf = (
         ],
       };
     }
-    case "Failed": {
-      const since =
-        lastAttempt !== null && accepted(lastAttempt)
-          ? " It answers again: replay them to send them again."
-          : lastAttempt === null
-            ? ""
-            : ` ${last}`;
+    case "Failed":
+      // Its last answer says whether it answers again (`200 OK`), when
+      // replaying what failed is worth it.
       return {
         title:
           failed === 1
             ? `A delivery to ${name} failed`
             : `Deliveries to ${name} failed`,
-        text: `${Format.count(failed)} failed in ${over} and will not be tried again.${since}`,
+        text: [...last, ...ranOut].join(" · "),
         actions: lost === null ? [] : [lost],
       };
-    }
     default:
       return undefined;
   }
@@ -353,7 +358,7 @@ export const alertOfSeveral = (
   const failed = destinations.some((each) => each.failed > 0);
   return {
     title: `${Format.count(destinations.length)} destinations need attention`,
-    text: `${listed} are failing, or have deliveries that ran out of retries.`,
+    text: listed,
     actions: [
       ...(retrying
         ? [

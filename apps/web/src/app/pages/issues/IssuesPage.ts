@@ -8,9 +8,12 @@
  * (`issue`), the list's own reads leave it out, and J, K and Esc move and
  * close only while focus is in the list or the panel (`keys`).
  *
- * The panel says how the issue stands and what it counted, its last
- * failure, and leads to its deliveries and to the last request that
- * failed. A person acknowledges an open issue (it stays grouped, and is
+ * The head links to the alert settings ("Set up alerts" while nobody is
+ * told, `components/AlertsLine.ts`). The panel is the issue's title, its
+ * state as a badge (when a live one resolves is its tooltip), the actions,
+ * a row each for what it counted, its last failure, and who acknowledged
+ * or what resolved it, and links to its deliveries and to the last request
+ * that failed. A person acknowledges an open issue (it stays grouped, and is
  * still resolved on its own) or resolves a live one by hand, for good. Each
  * is a Command that invalidates nothing while the page is Live
  * (`unlessPushed`): the issue's change is pushed, and read in turn.
@@ -26,6 +29,7 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
 import * as Selection from "#lib/selection";
+import { Badge, type BadgeVariant } from "#ui/badge";
 import { Button, buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
@@ -45,6 +49,7 @@ import {
 } from "#ui/split";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
+import { InfoTip } from "#ui/tooltip";
 import {
   opensHere,
   RowLink,
@@ -73,6 +78,13 @@ import * as Failure from "../../services/Failure.ts";
 
 const IssuesRoute = AppRoute.subset(["Issues"]);
 type IssuesRoute = typeof IssuesRoute.Type;
+
+/** A state as the panel's badge: open needs a person, acknowledged is seen. */
+const stateBadge: Readonly<Record<Issue["state"], BadgeVariant>> = {
+  open: "destructive",
+  acknowledged: "warning",
+  resolved: "success",
+};
 
 export const IssuesPageMessage = UiSchema.TaggedEnum({
   /** A row was clicked: its issue opens beside the list. */
@@ -448,21 +460,18 @@ export const IssuesPageNoDeps = Html.component({
             title: "No issues match",
             text: "Try another state above.",
           })
-        : State(h, {
-            title: "No open issues",
-            text: "When attempts to a destination fail, they are grouped here by how they failed, until a delivery to it succeeds.",
-          });
+        : State(h, { title: "No open issues" });
 
     const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Issues",
-      }),
-      AlertsLine(h, {
-        environmentId: route.params.environmentId,
-        view: AsyncResult.isSuccess(h.queries.alerts)
-          ? h.queries.alerts.value
-          : undefined,
-        class: cn("-mt-2 mb-4"),
+        // Whether anyone is told of one, and the way to change it.
+        actions: AlertsLine(h, {
+          environmentId: route.params.environmentId,
+          view: AsyncResult.isSuccess(h.queries.alerts)
+            ? h.queries.alerts.value
+            : undefined,
+        }),
       }),
       FilterBar(h).children(
         Filter(h, {
@@ -545,18 +554,30 @@ export const IssuesPageNoDeps = Html.component({
       ),
     );
 
-    /** How it stands now, in a line: who acknowledged it, what resolved it. */
+    /**
+     * Who acknowledged it and when, and what resolved it, as rows of its
+     * details: the state itself is the badge.
+     */
     const standing = (issue: Issue) => {
       const resolved = issue.resolved;
-      if (resolved !== null) {
-        return resolved._tag === "Delivered"
-          ? `Resolved ${Format.ago(now, resolved.at)}: a delivery to ${issue.destination} succeeded.`
-          : `Resolved by hand${byWhom(resolved.by, names)}, ${Format.ago(now, resolved.at)}.`;
-      }
-      if (issue.acknowledged !== null) {
-        return `Acknowledged${byWhom(issue.acknowledged.by, names)}, ${Format.ago(now, issue.acknowledged.at)}. It is resolved when a delivery to ${issue.destination} succeeds.`;
-      }
-      return `Open. It is resolved when a delivery to ${issue.destination} succeeds.`;
+      const acknowledged = issue.acknowledged;
+      return [
+        acknowledged !== null &&
+          Detail(h, {
+            label: "Acknowledged",
+            value: `${Format.ago(now, acknowledged.at)}${byWhom(acknowledged.by, names)}`,
+            title: Format.moment(acknowledged.at),
+          }).key("acknowledged"),
+        resolved !== null &&
+          Detail(h, {
+            label: "Resolved",
+            value:
+              resolved._tag === "Delivered"
+                ? `${Format.ago(now, resolved.at)} · a delivery succeeded`
+                : `${Format.ago(now, resolved.at)} · by hand${byWhom(resolved.by, names)}`,
+            title: Format.moment(resolved.at),
+          }).key("resolved"),
+      ];
     };
 
     const link = (label: string, to: string, slot: string) =>
@@ -576,16 +597,20 @@ export const IssuesPageNoDeps = Html.component({
         h.h2
           .class(cn("text-lg font-semibold tracking-tight"))
           .children(`${issue.destination}: ${Issues.kindLabel(issue.kind)}`),
-        h.p
-          .class(cn("mt-1 flex items-start gap-2 text-muted-foreground"))
-          .attr("data-slot", "issue-state")
-          .children(
-            Dot(h, {
-              tone: Issues.stateTone(issue.state),
-              class: cn("mt-1.5"),
+        // Its state as a badge; a live one says on asking what ends it.
+        h.div.class(cn("mt-1.5 flex items-center gap-1")).children(
+          Badge(h, { variant: stateBadge[issue.state] })
+            .attr("data-slot", "issue-state")
+            .children(Issues.stateLabel(issue.state)),
+          issue.isLive &&
+            InfoTip(h, {
+              key: "resolves",
+              props: {
+                text: "Resolves on the next successful delivery",
+                label: "When it resolves",
+              },
             }),
-            h.span.children(standing(issue)),
-          ),
+        ),
         issue.isLive &&
           h.div.class(cn("mt-4 flex flex-wrap items-center gap-2")).children(
             issue.state === "open" &&
@@ -633,6 +658,7 @@ export const IssuesPageNoDeps = Html.component({
             value: Format.ago(now, issue.lastSeenAt),
             title: Format.moment(issue.lastSeenAt),
           }),
+          ...standing(issue),
         ),
         h.div.class(cn("mt-4 flex flex-wrap items-center gap-2")).children(
           link(

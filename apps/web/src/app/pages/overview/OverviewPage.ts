@@ -5,15 +5,19 @@
  *
  * It says what is wrong before any figure. A destination that is failing
  * now (its deliveries retrying, its last attempt not a success) or whose
- * deliveries ran out of retries leads the page with a banner that says
- * what it last answered, how many deliveries wait and when the next
- * attempt is, and links to them (`domain/DestinationHealth.ts` holds the
- * rule), and to its live issue when it has one ("Open issue", read from
- * the entry the sidebar's count reads). So does a source that verifies with no secret, or from which
- * everything fails verification. Failing destinations come first, then
- * those sources, then lost deliveries; more than two destinations are one
- * banner. Held webhooks are a figure of their own (stored, failed
- * verification, given no delivery), with how many are held now.
+ * deliveries ran out of retries leads the page with a banner: a title,
+ * and a line of facts (what it last answered and when, how many retry and
+ * when the next attempt is, how many failed), with links to them
+ * (`domain/DestinationHealth.ts` holds the rule), and to its live issue
+ * when it has one ("Open issue", read from the entry the sidebar's count
+ * reads). A source that verifies with no secret, or from which everything
+ * fails verification, has a banner too. Failing destinations come first,
+ * then those sources, then lost deliveries; more than two destinations
+ * are one banner. The first destination's banner also links to the alert
+ * settings, "Set up alerts" while nobody is told
+ * (`components/AlertsLine.ts`). Held webhooks are a figure of their own
+ * (stored, failed verification, given no delivery), with how many are
+ * held now.
  *
  * Delivered is a share of every delivery the window settled and every one
  * pending now, so a destination that is down never reads as 100%; Failed
@@ -75,6 +79,7 @@ import { Code, CodeBlock } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
+import { InfoTip } from "#ui/tooltip";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import {
@@ -107,29 +112,24 @@ const windows: ReadonlyArray<{
   readonly window: Window;
   readonly label: string;
   readonly before: string;
-  /** The window itself, as a sentence ends: "failed in the last day". */
-  readonly over: string;
   readonly chart: string;
 }> = [
   {
     window: "1h",
     label: "1h",
     before: "the hour before",
-    over: "the last hour",
     chart: "5 minutes",
   },
   {
     window: "24h",
     label: "24h",
     before: "the day before",
-    over: "the last day",
     chart: "hour",
   },
   {
     window: "7d",
     label: "7d",
     before: "the week before",
-    over: "the last week",
     chart: "6 hours",
   },
 ];
@@ -228,7 +228,6 @@ export const OverviewPageNoDeps = Html.component({
         window: "24h",
         label: "24h",
         before: "the day before",
-        over: "the last day",
         chart: "hour",
       };
 
@@ -302,8 +301,19 @@ export const OverviewPageNoDeps = Html.component({
       alert: DestinationHealth.Alert,
       key: string,
       destination: string | null,
-    ) =>
-      AttentionBanner(h, {
+      withAlerts: boolean,
+    ) => {
+      // Whether anyone is told, on the first banner alone: a link, not a
+      // sentence.
+      const alerts =
+        withAlerts &&
+        AlertsLine(h, {
+          environmentId,
+          view: AsyncResult.isSuccess(h.queries.alerts)
+            ? h.queries.alerts.value
+            : undefined,
+        });
+      return AttentionBanner(h, {
         title: alert.title,
         text: alert.text,
         actions: [
@@ -311,10 +321,12 @@ export const OverviewPageNoDeps = Html.component({
             deliveriesLink(action, index === 0),
           ),
           destination !== null && issueLink(destination),
+          alerts === false ? false : alerts.key("alerts"),
         ],
       })
         .key(`destination:${key}`)
         .attr("data-slot", "destination-alert");
+    };
 
     /**
      * What needs a person, most first: a destination failing now, a
@@ -334,25 +346,30 @@ export const OverviewPageNoDeps = Html.component({
         ),
       );
       const destinationAlerts = needing.flatMap((destination) => {
-        const alert = DestinationHealth.alertOf(
-          destination,
-          now,
-          chosen.over,
-          retryingMore,
-        );
+        const alert = DestinationHealth.alertOf(destination, now, retryingMore);
         return alert === undefined
           ? []
           : [
               {
                 state: DestinationHealth.of(destination, retryingMore),
-                view: destinationBanner(
-                  alert,
-                  destination.destination,
-                  destination.destination,
-                ),
+                destination: destination.destination,
+                alert,
               },
             ];
       });
+      // The first destination banner shown says whether anyone is told:
+      // the first failing one, else the first that failed.
+      const failingFirst = [
+        ...destinationAlerts.filter((each) => each.state === "Failing"),
+        ...destinationAlerts.filter((each) => each.state === "Failed"),
+      ];
+      const viewOf = (each: (typeof destinationAlerts)[number]) =>
+        destinationBanner(
+          each.alert,
+          each.destination,
+          each.destination,
+          each === failingFirst[0],
+        );
       const sourceAlerts = sourcesNow.flatMap((source) => {
         const alert = SourceSetup.alertOf(source);
         return alert === undefined || alert._tag === "Held"
@@ -391,38 +408,22 @@ export const OverviewPageNoDeps = Html.component({
                 DestinationHealth.alertOfSeveral(needing),
                 "several",
                 null,
+                true,
               ),
               ...sourceAlerts,
             ]
           : [
               ...destinationAlerts
                 .filter((each) => each.state === "Failing")
-                .map((each) => each.view),
+                .map(viewOf),
               ...sourceAlerts,
               ...destinationAlerts
                 .filter((each) => each.state === "Failed")
-                .map((each) => each.view),
+                .map(viewOf),
             ];
-      // Whether anyone is told of a failing destination, under its banner.
-      const alertsLine =
-        destinationAlerts.length > 0 &&
-        AlertsLine(h, {
-          environmentId,
-          view: AsyncResult.isSuccess(h.queries.alerts)
-            ? h.queries.alerts.value
-            : undefined,
-          class: cn("px-1"),
-        });
       return views.length === 0
         ? []
-        : [
-            AttentionList(h)
-              .key("attention")
-              .children([
-                ...views,
-                alertsLine === false ? false : alertsLine.key("alerts"),
-              ]),
-          ];
+        : [AttentionList(h).key("attention").children(views)];
     };
 
     const tiles = (activity: Activity) => {
@@ -504,13 +505,12 @@ export const OverviewPageNoDeps = Html.component({
             label: "Held",
             value: Format.count(activity.held),
             class: cn("max-md:col-span-2"),
+            // The window's count, and beside it how many are held now,
+            // however long ago they came.
             note:
               heldNow > 0
-                ? `${Format.count(heldNow)}${sourcesNow.some((source) => source.heldNow.more) ? "+" : ""} held now, to check again`
-                : activity.held === 0
-                  ? // A webhook failed in report mode is delivered, not held.
-                    "No webhooks held in this window"
-                  : "Failed verification, not delivered",
+                ? `${Format.count(heldNow)}${sourcesNow.some((source) => source.heldNow.more) ? "+" : ""} now`
+                : "None now",
           }),
         Stat(h, {
           label: "Median response",
@@ -729,7 +729,7 @@ export const OverviewPageNoDeps = Html.component({
                                   "title",
                                   source.retrying === 0
                                     ? undefined
-                                    : `${Format.count(source.retrying)}${activity.retryingMore ? "+" : ""} of its deliveries ${source.retrying === 1 ? "is" : "are"} retrying`,
+                                    : `${Format.count(source.retrying)}${activity.retryingMore ? "+" : ""} retrying`,
                                 )
                                 .children(
                                   Dot(h, {
@@ -899,9 +899,18 @@ export const OverviewPageNoDeps = Html.component({
     /** What a new environment shows: how to send it its first webhook. */
     const firstWebhook = () => {
       const command = `curl -X POST ${ingest}/hello \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`;
+      // What is missing and the one thing that fills it; how a path names
+      // its source is said on asking.
       return Card(h, { class: cn("mb-4") }).children(
         CardHeader(h).children(
           CardTitle(h).children("Send your first webhook"),
+          InfoTip(h, {
+            key: "first-tip",
+            props: {
+              text: "The first part of the path names the source",
+              label: "About the address",
+            },
+          }),
           h.span.class(cn("flex-1")),
           CopyButton(h, {
             key: "first",
@@ -909,11 +918,6 @@ export const OverviewPageNoDeps = Html.component({
           }),
         ),
         CodeBlock(h).children(command),
-        h.p
-          .class(cn("px-4 pb-4 text-muted-foreground"))
-          .children(
-            "Anything posted under this address is stored and shown here. The first part of the path names the source, and Connections says where each source is sent.",
-          ),
       );
     };
 

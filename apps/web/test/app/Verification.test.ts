@@ -392,20 +392,24 @@ describe("a source", () => {
     expect(SourceSetup.alertOf(overview)?._tag).toBe(alert);
   });
 
-  test("says what needs attention in a sentence that names it", () => {
+  test("says what needs attention as what becomes of its webhooks", () => {
     expect(
       SourceSetup.alertText(source("stripe", { verify: "stripe" }), {
         _tag: "Unsecured",
       }),
-    ).toBe("stripe verifies and has no secret: every webhook from it is held.");
+    ).toBe("Every webhook is held");
     expect(
       SourceSetup.alertText(
         source("github", { verify: "github", mode: "report" }),
         { _tag: "Unsecured" },
       ),
-    ).toBe(
-      "github verifies and has no secret: every webhook from it fails verification, and is delivered anyway.",
-    );
+    ).toBe("Every webhook fails verification and is delivered anyway");
+    expect(
+      SourceSetup.alertText(source("stripe", { verify: "stripe" }), {
+        _tag: "Failing",
+        failed: 3,
+      }),
+    ).toBe("3 failed in the last day · none verified · held");
     expect(
       SourceSetup.heldCount(
         source("stripe", { heldNow: { count: 100, more: true } }),
@@ -423,12 +427,8 @@ describe("a source", () => {
   });
 
   test("its steps are done as the environment sees them done", () => {
-    const address = "https://in.acme.test/in/k3x9/stripe";
     const done = (overview: ReturnType<typeof source>) =>
-      SourceSetup.steps({ source: overview, address, now }).map((step) => [
-        step.id,
-        step.done,
-      ]);
+      SourceSetup.steps(overview).map((step) => [step.id, step.done]);
     expect(done(source("stripe", { verify: "stripe" }))).toEqual([
       ["address", false],
       ["secret", false],
@@ -459,15 +459,22 @@ describe("a source", () => {
       ["secret", true],
       ["verified", true],
     ]);
-    const [, secret] = SourceSetup.steps({
-      source: source("stripe", { verify: "stripe" }),
-      address,
-      now,
-    });
-    expect(secret?.title).toBe("Set the signing secret");
-    expect(secret?.text).toBe(
-      "Stripe shows it at Developers, Webhooks, your endpoint, Signing secret. It looks like whsec_.... It is never shown again here: only its last four characters.",
+    const [, secret] = SourceSetup.steps(
+      source("stripe", { verify: "stripe" }),
     );
+    expect(secret?.title).toBe("Set the signing secret");
+  });
+
+  test("where the provider shows its secret, and what it looks like where the placeholder does not say", () => {
+    expect(
+      SourceSetup.secretTip(source("stripe", { verify: "stripe" }).verify),
+    ).toBe("In Stripe: Developers, Webhooks, your endpoint, Signing secret");
+    expect(
+      SourceSetup.secretTip(source("github", { verify: "github" }).verify),
+    ).toBe(
+      "In GitHub: the repository's or organization's Settings, Webhooks, your webhook, Secret; the text you typed when you made the webhook",
+    );
+    expect(SourceSetup.secretTip(null)).toBeUndefined();
   });
 });
 
@@ -740,7 +747,7 @@ describe("a source's secret on Connections, the provider's", () => {
       {
         _tag: "Missing",
         mode: "enforce",
-        text: "No secret yet: every webhook is held",
+        text: "Every webhook held",
       },
     ],
     [
@@ -749,7 +756,7 @@ describe("a source's secret on Connections, the provider's", () => {
       {
         _tag: "Missing",
         mode: "report",
-        text: "No secret yet: every webhook fails, and is delivered anyway",
+        text: "Every webhook fails, delivered anyway",
       },
     ],
     [

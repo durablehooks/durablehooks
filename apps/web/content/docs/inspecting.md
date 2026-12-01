@@ -266,11 +266,14 @@ Linux, **Ctrl+K**) from anywhere to go to it.
 
 **Overview** leads with what needs you. A destination that is failing (its
 deliveries are being retried and its last attempt did not succeed) has a
-banner, **billing is failing**, that says what it last answered (such as
-`503 Service Unavailable`, a timeout, or that it could not connect), how
-many deliveries are waiting to be tried again and when the next attempt
-is, with **View 12 deliveries**. Deliveries that ran out of retries have a
-banner of their own, with **View 3 failed**. A source that verifies with
+banner, **billing is failing**, with a line of facts: what it last
+answered (such as `503 Service Unavailable`, a timeout, or that it could
+not connect) and when, how many deliveries are retrying and when the next
+attempt is, as in `503 Service Unavailable · 2m ago · 12 retrying · next
+attempt in 2 min`, with **View 12 deliveries**. Deliveries that ran out of
+retries have a banner of their own (`6 failed, not retried`), with **View
+3 failed**. The first banner also has **Set up alerts**, or **Alerts on**
+once someone is told. A source that verifies with
 no secret, or from which everything failed verification in the last day,
 has one too, which leads to its screen.
 
@@ -286,8 +289,8 @@ hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
   percentile.
 
 Where a source verifies, **Held** counts the webhooks held in the window,
-and how many are held now, waiting to be checked again, however long ago
-they arrived.
+and under it how many are held now (`3 now`), however long ago they
+arrived.
 
 Below are a chart of deliveries over the window and two tables.
 **Destinations** says how each stands: **Failing**, **Failed** (deliveries

@@ -12,7 +12,8 @@
  * then the ones nothing reaches.
  *
  * The lines are hidden from a screen reader, so the map is also said in
- * words under it (`routesText`).
+ * words for one (`routesText`, `unconnectedText`); on screen the lines,
+ * and a destination's badge, say it.
  *
  * Pure, so every case is a row in a table.
  */
@@ -75,7 +76,7 @@ export const unconnected = (
     .sort();
 };
 
-/** The line under the map that names them. */
+/** The words that name them, for a screen reader. */
 export const unconnectedText = (names: ReadonlyArray<string>): string =>
   names.length === 1
     ? `Nothing is sent to ${names[0]}: no source is connected to it.`

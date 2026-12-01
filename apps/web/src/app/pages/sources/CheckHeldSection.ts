@@ -23,6 +23,8 @@ import { cn } from "#lib/cn";
 import { Banner } from "#ui/banner";
 import { Button } from "#ui/button";
 import { Hint } from "#ui/label";
+import { InfoTip } from "#ui/tooltip";
+import { Copyable } from "../../components/Copyable.ts";
 import * as CheckAgain from "../../domain/CheckAgain.ts";
 import {
   DeliveriesTag,
@@ -93,6 +95,8 @@ export const CheckHeldSectionNoDeps = Html.component({
     held: Schema.String,
     /** The page is Live: what a check changes is pushed to it. */
     pushed: Schema.Boolean,
+    /** The command that does the same from the terminal, beside the button. */
+    command: Schema.optional(Schema.String),
   }),
   model: Schema.Struct({
     /** Batches are being asked for, one after another. */
@@ -140,58 +144,68 @@ export const CheckHeldSectionNoDeps = Html.component({
       $.set({ running: false, tally: $.model.tally, error: message }),
   },
   view: (h, model) => {
-    const { source, held } = h.props;
+    const { source, held, command } = h.props;
     const said =
       model.tally === null || model.running
         ? null
         : CheckAgain.summary(model.tally, source);
     // Drawn whether or not anything is held, so what the last press did
-    // stays on screen once the count it read falls to none.
+    // stays on screen once the count it read falls to none; with nothing
+    // held and nothing done it is empty, and takes no room.
     const offered = model.running || held !== "0";
-    return h.div.attr("data-slot", "check-held").children(
-      !offered &&
-        said === null &&
-        h.p
-          .class(cn("text-muted-foreground"))
-          .children(`Nothing from ${source} is held now.`),
-      offered &&
-        h.div.class(cn("flex flex-wrap items-center gap-3")).children(
-          Button(h, {
-            loading: model.running,
-            onPress: CheckHeldSectionMessage.ClickedCheckHeld(),
-          }).children(
-            model.running
-              ? `Checking… ${model.tally?.checked ?? 0} so far`
-              : `Check ${held} again`,
-          ),
-          h.p
-            .class(cn("min-w-0 flex-1 text-xs text-muted-foreground"))
-            .children(
-              "Each is checked with the secret in force now, as of when it arrived. Those that pass are delivered.",
+    const empty = !offered && said === null && model.error === null;
+    return h.div
+      .attr("data-slot", "check-held")
+      .class(cn(!empty && "border-b px-4 py-3.5"))
+      .children(
+        offered &&
+          h.div.class(cn("flex flex-wrap items-center gap-2")).children(
+            Button(h, {
+              loading: model.running,
+              onPress: CheckHeldSectionMessage.ClickedCheckHeld(),
+            }).children(
+              model.running
+                ? `Checking… ${model.tally?.checked ?? 0} so far`
+                : `Check ${held} again`,
             ),
-        ),
-      said !== null &&
-        Banner(h, {
-          variant: said.tone === "default" ? "default" : said.tone,
-          class: cn("mt-3 mb-0 items-start"),
-        })
-          .attrs({ role: "status", "data-slot": "checked-held" })
-          .children(
-            h.div
-              .class(cn("min-w-0 flex-1"))
-              .children(
-                h.strong.class(cn("font-medium")).children(said.title),
-                said.text !== null &&
-                  h.p
-                    .class(cn("mt-0.5 text-muted-foreground"))
-                    .children(said.text),
-              ),
+            InfoTip(h, {
+              key: "how",
+              props: {
+                text: "Checked with the secret in force now, against when each arrived; those that pass are delivered",
+                label: "How they are checked",
+              },
+            }),
           ),
-      model.error !== null &&
-        Hint(h, { tone: "destructive", class: cn("mt-2") })
-          .attr("role", "alert")
-          .children(model.error),
-    );
+        held !== "0" &&
+          command !== undefined &&
+          Copyable(h, {
+            key: "command",
+            text: command,
+            label: "Copy the command that checks them again",
+            class: cn("mt-3"),
+          }),
+        said !== null &&
+          Banner(h, {
+            variant: said.tone === "default" ? "default" : said.tone,
+            class: cn("mt-3 mb-0 items-start"),
+          })
+            .attrs({ role: "status", "data-slot": "checked-held" })
+            .children(
+              h.div
+                .class(cn("min-w-0 flex-1"))
+                .children(
+                  h.strong.class(cn("font-medium")).children(said.title),
+                  said.text !== null &&
+                    h.p
+                      .class(cn("mt-0.5 text-muted-foreground"))
+                      .children(said.text),
+                ),
+            ),
+        model.error !== null &&
+          Hint(h, { tone: "destructive", class: cn("mt-2") })
+            .attr("role", "alert")
+            .children(model.error),
+      );
   },
 });
 

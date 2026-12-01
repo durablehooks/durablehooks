@@ -144,19 +144,21 @@ with the rest.
 ## Setting the secret
 
 Open **Connections**, then the source under **Sources**, to reach its
-screen. **Connect Stripe** there lists the steps, each marked done as the
-environment sees it happen: **Add this address at Stripe**, with the
-address to copy; **Set the signing secret**; **Receive a verified
-webhook**.
+screen. The address to give the provider is under the source's name, with
+a button to copy it. **Connect Stripe** lists the steps, each marked done
+as the environment sees it happen: **Add this address at Stripe**; **Set
+the signing secret**; **Receive a verified webhook**. Once all three are
+done, the steps go.
 
 Paste the secret into the card beside them, named as the provider names
-it (**Signing secret** for Stripe), and choose **Set secret**. It is
-checked first: a secret the provider's scheme cannot use is refused, such
-as a Standard Webhooks secret that is not base64 after `whsec_`.
+it (**Signing secret** for Stripe), and choose **Set secret**. The ⓘ
+beside the field's name says where the provider shows it. It is checked
+first: a secret the provider's scheme cannot use is refused, such as a
+Standard Webhooks secret that is not base64 after `whsec_`.
 
 A provider's secret is never shown again, here or anywhere: the screen
-shows only its last four characters (**Ending 9f2c**), when it was set and
-by whom. It is kept encrypted, in the environment's own storage.
+shows only its last four characters and when it was set (**Ending 9f2c ·
+set 2m ago**), and who set it on hover. It is kept encrypted, in the environment's own storage.
 **Remove** deletes it, and every webhook from the source is held until
 one is set again.
 
@@ -250,7 +252,7 @@ source now.
   secret and check again** once a secret you tested there passes. The
   secret it replaces is still accepted for a day, as when you roll one.
 - **Everything a source holds:** **Check N again** on the source's
-  screen, under **Failed verification**. It goes through every held
+  screen, under **Held**. It goes through every held
   webhook a batch at a time and says what came of them in one line, such
   as `Checked 50 again: 50 verified and delivered.`
 
@@ -271,13 +273,12 @@ by the provider's own event id, such as Stripe's `evt_...`.
 When a provider gives you a new secret but goes on signing with the old
 one for a while, set the new one and keep accepting the old. Once a
 source has a secret, its card offers **New signing secret** and **Keep
-accepting the old one?**: **No: accept only the new one**, **For an
-hour**, **For a day**, or **For 7 days, the most**. Choose **Roll
-secret**. Meanwhile a webhook signed with either passes, and the card says
-until when the old one is accepted.
+old secret**: **Don't keep**, **1 hour**, **1 day**, or **7 days**, the
+most. Choose **Roll secret**. Meanwhile a webhook signed with either
+passes, and the card says until when the old one is accepted.
 
 At most three secrets are accepted at once for a source, the current one
-and two before it. A secret set with **No** (or `dh secrets set` without
+and two before it. A secret set with **Don't keep** (or `dh secrets set` without
 `--keep`) is the only one accepted from then on: every older one stops,
 one an earlier roll kept included, so a secret that leaked is gone at
 once.
@@ -309,19 +310,21 @@ GitHub and Shopify choose one of their events under **Event**: each is
 built with fresh identifiers, as that provider shapes it. Any other
 source is sent a small sample.
 
-**Make it fail?** sends one that fails its check on purpose, to see what
-that looks like and what your alerting does with it:
+**Fault** sends one that fails its check on purpose, to see what that
+looks like and what your alerting does with it. Each choice says what it
+does on hover:
 
-| Choice                  | What is sent                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------------- |
-| **No: sign it to pass** | Signed as the provider signs, with the source's secret.                               |
-| **Tampered**            | Its body is changed after it is signed. A token or basic authentication still passes. |
-| **Stale**               | Signed twice the tolerance before it is sent. Only where the provider signs a time.   |
-| **Unsigned**            | Sent with no signature at all.                                                        |
-| **Wrong secret**        | Signed with a random secret, not the source's.                                        |
+| Choice           | What is sent                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------- |
+| **None**         | Signed as the provider signs, with the source's secret.                               |
+| **Tampered**     | Its body is changed after it is signed. A token or basic authentication still passes. |
+| **Stale**        | Signed twice the tolerance before it is sent. Only where the provider signs a time.   |
+| **Unsigned**     | Sent with no signature at all.                                                        |
+| **Wrong secret** | Signed with a random secret, not the source's.                                        |
 
-The result says what came of it, with the check step by step, and leads to
-the request. A test event is an ordinary webhook in every other way: it is
+The result says it was sent and to how many deliveries (**Test event sent ·
+1 delivery**), marks its verdict (**Verified**, **Held**), shows the check
+step by step, and leads to the request. A test event is an ordinary webhook in every other way: it is
 listed under **Requests**, marked **Test**, and delivered to your app like
 any other. A source that does not verify is sent the sample unsigned.
 
