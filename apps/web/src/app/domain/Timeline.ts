@@ -468,7 +468,9 @@ export const endedLine = (
 ): string =>
   ended.reason === "attempts"
     ? `Failed after ${unit(ended.attempts, "attempt")}`
-    : "Failed: no machine took it within an hour";
+    : ended.reason === "noMachineListening"
+      ? "Failed: no machine was listening"
+      : "Failed: no machine took it within an hour";
 
 /** Why a machine's delivery ended, in a sentence. */
 export const endedText = (

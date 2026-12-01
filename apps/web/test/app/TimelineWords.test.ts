@@ -182,7 +182,23 @@ describe("a lane", () => {
         reason: "noMachineListening",
         attempts: 0,
       }),
+    ).toBe("Failed: no machine was listening");
+    expect(
+      Words.endedLine({
+        _tag: "Ended",
+        at: T0,
+        reason: "machineDidNotTake",
+        attempts: 0,
+      }),
     ).toBe("Failed: no machine took it within an hour");
+    expect(
+      Words.endedText({
+        _tag: "Ended",
+        at: T0,
+        reason: "noMachineListening",
+        attempts: 0,
+      }),
+    ).toBe("No machine was listening: run dh listen, then replay it.");
     expect(
       Words.nextLine(
         { _tag: "Next", at: DateTime.add(now, { seconds: 72 }) },

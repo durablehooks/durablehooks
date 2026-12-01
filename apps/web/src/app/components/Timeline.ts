@@ -635,8 +635,13 @@ export const TimelineCard = <
         case "Ended":
           return h.span.key(key).children(
             // The lane's own line says how it ended: drawn, it is a mark.
-            TrackFlag(h, { tone: "destructive", left: at(step.at) }),
-            h.span.class(cn("sr-only")).children(Words.endedLine(step)),
+            TrackFlag(h, { tone: "destructive", left: at(step.at) }).attr(
+              "title",
+              Words.endedText(step),
+            ),
+            h.span
+              .class(cn("sr-only"))
+              .children(`${Words.endedLine(step)}. ${Words.endedText(step)}`),
           );
         case "Folded": {
           const from = Axis.place(axis, ms(step.from));
@@ -697,15 +702,22 @@ export const TimelineCard = <
           TrackHeading(h, {
             words: `Deliver · ${Words.deliverLine(deliver, timeline.lanes, now)}`,
           }).key("deliver"),
-          laneRows.length > 0
-            ? laneRows
-            : h.li
-                .key("nothing")
-                .class(cn("border-t"))
-                .attr("data-slot", "nothing-delivered")
-                .children(options.empty),
+          laneRows,
         ),
     );
+
+  // Why nothing was delivered (held, or sent nowhere) is read at every
+  // width, so it is drawn once below the axis and the phone's list.
+  const nothing =
+    laneRows.length === 0
+      ? [
+          h.div
+            .key("nothing")
+            .class(cn("border-t"))
+            .attr("data-slot", "nothing-delivered")
+            .children(options.empty),
+        ]
+      : [];
 
   return Card(h, { class: cn("mb-4 overflow-hidden") })
     .attrs({ "aria-label": "Timeline", "data-slot": "timeline" })
@@ -720,6 +732,7 @@ export const TimelineCard = <
       ),
       grid,
       PhoneList(h, options).key("list"),
+      ...nothing,
       Legend(h).key("legend"),
     );
 };
@@ -909,9 +922,14 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
             TrackListItem(h, { gap: "" })
               .key(`ended-${index}`)
               .children(
-                h.span
-                  .class(cn("text-destructive"))
-                  .children(Words.endedLine(step)),
+                h.span.children(
+                  h.span
+                    .class(cn("block text-destructive"))
+                    .children(Words.endedLine(step)),
+                  h.span
+                    .class(cn("block text-muted-foreground"))
+                    .children(Words.endedText(step)),
+                ),
               ),
           ];
         case "Waited":
