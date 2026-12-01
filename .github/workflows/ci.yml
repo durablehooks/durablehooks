@@ -5,7 +5,7 @@
 #
 #   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
 #                runner, and every step reports even when an earlier fails
-#   Integration  the stack in-process (`test/integration/`), on three runners
+#   Integration  the stack in-process (`test/integration/`), on four runners
 #   E2E local    `e2e/journeys/local`, own stacks, own runner, with Chrome
 #   E2E hosted   `e2e/journeys/hosted`, own stacks, own runner, with Chrome
 #   Harness      the end-to-end harness's clean-up tests, slow by design
@@ -62,11 +62,15 @@ jobs:
 
   # The files run one after another, each deploying a stack of its own
   # (about 10 seconds), so one runner takes minutes. They are split across
-  # three runners, by how long each took:
+  # four runners, by how long each took:
   #
   #   relay    waits out evictions and the sweep's alarm, over a minute alone
   #   deliver  waits out retries; admin beside it
-  #   rest     every other file, a new one included, so none is left out
+  #   rest-1   every other file, a new one included, so none is left out,
+  #   rest-2   dealt between the two in turn, in the order of their names
+  #
+  # Dealt in turn rather than cut in half, so a new file goes to whichever
+  # half it falls in and the two stay near each other's length.
   integration:
     name: Integration ${{ matrix.shard }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
@@ -74,14 +78,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [relay, deliver, rest]
+        shard: [relay, deliver, rest-1, rest-2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       # The run leaves nothing in `.alchemy/` (its preload removes what the
       # stages made), so what explains a failure is its output: the tests',
-      # Alchemy's and every Worker's console. Kept as a file as well, to
-      # download and search rather than scroll.
+      # Alchemy's and every Worker's console. That is thousands of lines a
+      # file, so only the tests' results (Bun writes them to stderr) are
+      # shown as the run goes; all of it, in order, goes to a file, which is
+      # printed and uploaded when the job fails.
       - name: Integration tests
         # `shell: bash` runs it with pipefail, so a failure is not hidden by
         # `tee` succeeding.
@@ -95,21 +101,34 @@ jobs:
           case "$SHARD" in
             relay) files=("${relay[@]}") ;;
             deliver) files=("${deliver[@]}") ;;
-            rest)
+            rest-1 | rest-2)
               # Every file `bun test` would find under the layer's root (its
-              # four name patterns, at any depth), less the other shards'.
+              # four name patterns, at any depth), less the other shards',
+              # dealt between the two rest shards in turn.
+              part=$(( ${SHARD#rest-} - 1 ))
               files=()
+              i=0
               while IFS= read -r file; do
-                [[ " ${relay[*]} ${deliver[*]} " == *" $file "* ]] || files+=("$file")
+                [[ " ${relay[*]} ${deliver[*]} " == *" $file "* ]] && continue
+                if (( i % 2 == part )); then files+=("$file"); fi
+                i=$(( i + 1 ))
               done < <(find "$dir" -type f \( -name '*.test.*' -o -name '*_test.*' \
                 -o -name '*.spec.*' -o -name '*_spec.*' \) | sort)
               ;;
           esac
+          # With no files, `bun test` would run every one.
+          (( ${#files[@]} > 0 )) || { echo "No files for $SHARD"; exit 1; }
           for file in "${files[@]}"; do
             [ -f "$file" ] || { echo "No such file: $file"; exit 1; }
           done
           echo "Running: ${files[*]}"
-          bun run test:integration "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/integration.log"
+          log="$RUNNER_TEMP/integration.log"
+          # stdout (everything but the results) to the file alone; stderr
+          # (the results) to the file and the job's log.
+          bun run test:integration "${files[@]}" 2>&1 >>"$log" | tee -a "$log"
+      - name: Print the run's output
+        if: ${{ failure() }}
+        run: cat "$RUNNER_TEMP/integration.log"
       - name: Upload the run's output
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -41,7 +41,10 @@
  * queue, which this Worker also sends to, and comes back to it there.
  *
  * Batches of up to ten, gathered for at most five seconds: notices are
- * few, and a few seconds late is still news. They are posted one at a
+ * few, and a few seconds late is still news. A deployment may gather them
+ * for less (`DURABLEHOOKS_NOTICE_BATCH_WAIT`, a duration such as
+ * `100 millis`): the integration tests do, since a test that waits for a
+ * notice would otherwise wait out the five seconds every time. They are posted one at a
  * time, since Slack takes about one message a second in a channel. What
  * becomes of each message, and how often one is tried again, is decided
  * in `Messages.ts`; this file joins it to the queue, Slack, the databases
@@ -89,7 +92,7 @@ import { OperatorLogRepository } from "@durablehooks/tenancy/application/Operato
 import { PeopleRepository } from "@durablehooks/tenancy/application/PeopleRepository";
 import { WorkspaceDirectoryRepository } from "@durablehooks/tenancy/application/WorkspaceDirectoryRepository";
 import { UsageReads } from "@durablehooks/usage/application/UsageReads";
-import { Effect, Layer, Stream } from "effect";
+import { Config, Duration, Effect, Layer, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import * as ControlPlane from "./ControlPlane.ts";
@@ -99,12 +102,22 @@ import * as Messages from "./Messages.ts";
 import * as Tail from "./Tail.ts";
 import * as WorkerNames from "./WorkerNames.ts";
 
+/**
+ * How long a batch is gathered: five seconds unless the deployment says
+ * otherwise. Read in the outer Effect, where the consumer is made: only
+ * the deploy reads it.
+ */
+const batchWait = Config.Duration("DURABLEHOOKS_NOTICE_BATCH_WAIT").pipe(
+  Config.withDefault(Duration.seconds(5)),
+);
+
 /** How the queue is consumed: see this file's comment and `Messages.ts`. */
-const noticeBatches = {
-  batchSize: 10,
-  maxWaitTime: "5 seconds",
-  maxRetries: Messages.maxRetries,
-} as const;
+const noticeBatches = (maxWaitTime: Duration.Duration) =>
+  ({
+    batchSize: 10,
+    maxWaitTime,
+    maxRetries: Messages.maxRetries,
+  }) as const;
 
 export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
   "Notifier",
@@ -210,7 +223,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
 
     yield* Cloudflare.Queues.consumeQueueMessages(
       queue,
-      noticeBatches,
+      noticeBatches(yield* batchWait),
       (messages) => messages.pipe(Stream.runCollect, Effect.flatMap(handle)),
     );
 

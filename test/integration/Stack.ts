@@ -67,6 +67,9 @@ export const make = (
 ) => {
   // Built as a deploy builds it, whatever the shell running the tests says.
   process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
+  // Notices are gathered for five seconds when deployed; a test that waits
+  // for one would wait that out each time.
+  process.env["DURABLEHOOKS_NOTICE_BATCH_WAIT"] = "100 millis";
   // Set, or unset, and put back when the file ends, as every variable a
   // file sets is.
   setting("DURABLEHOOKS_CANARY_URL", options.canary?.url);
