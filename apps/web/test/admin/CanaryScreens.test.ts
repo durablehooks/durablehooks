@@ -1,11 +1,16 @@
 /**
  * The Canary screens: the status page in each state a report can be in,
- * how its list of events is narrowed and paged, one event and its steps,
- * and the sentences they are written with. Each is given what its queries
- * would have had.
+ * how its list of events is narrowed and paged, running the canary from
+ * it, one event and its steps, and the sentences they are written with.
+ * Each is given what its queries would have had.
  */
 import { describe, expect } from "bun:test";
-import { CanaryEvent, CanaryTarget } from "@durablehooks/api/Canary";
+import {
+  CanaryEvent,
+  CanaryRun,
+  CanaryRunEvent,
+  CanaryTarget,
+} from "@durablehooks/api/Canary";
 import { it } from "@durablehooks/testing/it";
 import { Component } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
@@ -20,8 +25,9 @@ import {
   CanaryPageMessage,
   CanaryPageNoDeps,
   ReadCanaryAgain,
+  RunCanary,
 } from "../../src/admin/pages/canary/CanaryPage.ts";
-import { CanaryTag } from "../../src/admin/queries/tags.ts";
+import { CanaryTag, LogTag } from "../../src/admin/queries/tags.ts";
 import { AdminRoute, type CanaryListVerdict } from "../../src/admin/routes.ts";
 import * as Failure from "../../src/admin/services/Failure.ts";
 import {
@@ -74,7 +80,7 @@ describe("CanaryPage", () => {
         HtmlLocator.role("link", { name: environmentId }),
       ).toHaveAttribute("href", `/environments/${environmentId}`);
       s.expect(Locator.attr("data-slot", "canary-heard")).toHaveText(
-        /Last sent 40s ago · last checked 1m ago/,
+        /Last run 40s ago · last checked 1m ago/,
       );
       s.expect(Locator.attr("data-slot", "canary-quiet")).toBeAbsent();
       s.expect(Locator.attr("data-marked", "")).toBeAbsent();
@@ -169,24 +175,42 @@ describe("CanaryPage", () => {
       }),
   );
 
-  it.effect("warns that a quiet canary's counts say nothing", () =>
+  it.effect(
+    "warns that a canary that has not checked lately may have stopped",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* list();
+        s.loaded(
+          "report",
+          reading(report({ lastCheckedAt: at("2026-11-27T11:50:00Z") })),
+        );
+        s.loaded("events", { events: [], next: null });
+
+        const warning = Locator.attr("data-slot", "canary-quiet");
+        s.expect(warning).toHaveText(/The canary may have stopped\./);
+        s.expect(warning).toHaveText(
+          /It last checked the events it sent 10m ago, and checks every minute\. Until it checks again, nothing it sent is judged, and what it says here is not current\./,
+        );
+      }),
+  );
+
+  it.effect("does not take a canary nobody has run lately for stopped", () =>
     Effect.gen(function* () {
       const s = yield* list();
       s.loaded(
         "report",
-        reading(report({ lastSentAt: at("2026-11-27T11:50:00Z") })),
+        reading(report({ lastSentAt: at("2026-11-25T12:00:00Z") })),
       );
       s.loaded("events", { events: [], next: null });
 
-      const warning = Locator.attr("data-slot", "canary-quiet");
-      s.expect(warning).toHaveText(/The canary may have stopped\./);
-      s.expect(warning).toHaveText(
-        /It last sent an event 10m ago and last checked 1m ago\. Until it sends again, these counts say nothing about the service\./,
+      s.expect(Locator.attr("data-slot", "canary-quiet")).toBeAbsent();
+      s.expect(Locator.attr("data-slot", "canary-heard")).toHaveText(
+        /Last run 2d ago · last checked 1m ago/,
       );
     }),
   );
 
-  it.effect("warns when the canary has never sent", () =>
+  it.effect("warns when the canary has never checked, nor been run", () =>
     Effect.gen(function* () {
       const s = yield* list();
       s.loaded(
@@ -198,10 +222,10 @@ describe("CanaryPage", () => {
       s.loaded("events", { events: [], next: null });
 
       s.expect(Locator.attr("data-slot", "canary-quiet")).toHaveText(
-        /It has never sent an event, and has never checked one\./,
+        /It has never checked the events it sent\./,
       );
       s.expect(Locator.attr("data-slot", "canary-heard")).toHaveText(
-        /Last sent never · last checked never/,
+        /Nobody has run it yet · last checked never/,
       );
       s.expect(Locator.attr("data-slot", "canary-verdict")).toHaveText(
         "No scenarios yet",
@@ -414,6 +438,163 @@ describe("CanaryPage", () => {
   );
 });
 
+describe("CanaryPage, running the canary", () => {
+  const roundButton = HtmlLocator.role("button", {
+    name: "Run every scenario",
+  });
+  const sendRetry = HtmlLocator.role("button", {
+    name: "Send one event of retry",
+  });
+
+  const sent = (unsent: string | null = null) =>
+    new CanaryRun({
+      sentAt: now,
+      events: [
+        new CanaryRunEvent({ id: eventId(7), scenario: "steady" }),
+        new CanaryRunEvent({ id: eventId(8), scenario: "retry" }),
+      ],
+      unsent,
+    });
+
+  it.effect(
+    "runs every scenario from the top, and says what was sent, each event linked",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* list();
+        s.loaded("report", reading(report()));
+        s.loaded("events", { events: [], next: null });
+
+        s.expect(roundButton).toBeDisabled(false);
+        s.expect(sendRetry).toBeDisabled(false);
+        s.expect(
+          HtmlLocator.role("button", { name: "Send one event of steady" }),
+        ).toExist();
+        s.expect(Locator.attr("data-slot", "canary-run")).toBeAbsent();
+
+        s.click(roundButton).expectExact(RunCanary);
+        // A round names no scenario; nothing is asked first, and the log
+        // and the canary are read again after.
+        expect(s.pending[0]?.command.args).toEqual({});
+        expect(s.pending[0]?.command.invalidates).toEqual([CanaryTag, LogTag]);
+        s.expect(Locator.text("Running…")).toExist();
+        s.expect(sendRetry).toBeDisabled();
+
+        s.resolve(
+          RunCanary,
+          CanaryPageMessage.SucceededRun({
+            run: sent(
+              "Acme could not start sending timeout within its fetch budget or in time.",
+            ),
+          }),
+        );
+        const outcome = Locator.attr("data-slot", "canary-run");
+        s.expect(outcome).toHaveText(
+          /Sent 2 events, each checked as it arrives: steady, retry\./,
+        );
+        s.expect(
+          Locator.inside(outcome, HtmlLocator.role("link", { name: "retry" })),
+        ).toHaveAttribute("href", `/canary/events/${eventId(8)}`);
+        s.expect(
+          Locator.inside(outcome, HtmlLocator.role("link", { name: "steady" })),
+        ).toHaveAttribute("href", `/canary/events/${eventId(7)}`);
+        s.expect(Locator.attr("data-slot", "canary-unsent")).toHaveText(
+          "Acme could not start sending timeout within its fetch budget or in time.",
+        );
+        // Ready for the next.
+        s.expect(roundButton).toBeDisabled(false);
+        s.expect(sendRetry).toBeDisabled(false);
+      }),
+  );
+
+  it.effect("sends one of a scenario from its row", () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(CanaryPageNoDeps, {
+        route: AdminRoute.Canary({ search: {} }),
+        now,
+      });
+      story.loaded("report", reading(report()));
+      story.loaded("events", { events: [], next: null });
+
+      story
+        .send(CanaryPageMessage.ClickedSendOne({ scenario: "retry" }))
+        .expectExact(RunCanary);
+      expect(story.pending[0]?.command.args).toEqual({ scenarios: ["retry"] });
+      expect(story.model.asked).toEqual({ scenario: "retry" });
+      expect(story.model.running).toBe(true);
+      // One run at a time.
+      story.keepPending(RunCanary);
+      story.send(CanaryPageMessage.ClickedRunEvery()).expectExact(RunCanary);
+      story
+        .send(CanaryPageMessage.ClickedSendOne({ scenario: "steady" }))
+        .expectExact(RunCanary);
+      expect(story.model.asked).toEqual({ scenario: "retry" });
+      expect(story.model.running).toBe(true);
+      story.resolve(
+        RunCanary,
+        CanaryPageMessage.SucceededRun({
+          run: new CanaryRun({
+            sentAt: now,
+            events: [new CanaryRunEvent({ id: eventId(9), scenario: "retry" })],
+            unsent: null,
+          }),
+        }),
+      );
+      expect(story.model.running).toBe(false);
+      expect(story.model.sent?.events).toHaveLength(1);
+    }),
+  );
+
+  it.effect("shows which row is sending, and says why a run failed", () =>
+    Effect.gen(function* () {
+      const s = yield* list();
+      s.loaded("report", reading(report()));
+      s.loaded("events", { events: [], next: null });
+
+      s.click(sendRetry).expectExact(RunCanary);
+      s.expect(Locator.text("Sending…")).toExist();
+      s.expect(roundButton).toBeDisabled();
+
+      const refusal = Failure.fromRun({
+        _tag: "CanaryUnknownScenario",
+        scenarios: ["retry"],
+        message: 'Acme has no scenario named "retry", so it sent nothing.',
+      });
+      s.resolve(
+        RunCanary,
+        CanaryPageMessage.FailedRun({ message: refusal.message }),
+      );
+      s.expect(HtmlLocator.role("alert")).toHaveText(
+        'Acme has no scenario named "retry", so it sent nothing.',
+      );
+      s.expect(Locator.text("Sending…")).toBeAbsent();
+      s.expect(sendRetry).toBeDisabled(false);
+    }),
+  );
+
+  it.effect("has nothing to run without a canary, or before it is read", () =>
+    Effect.gen(function* () {
+      const none = yield* list();
+      none.loaded("report", reading(null));
+      none.expect(roundButton).toBeDisabled();
+      none.expect(sendRetry).toBeAbsent();
+
+      const unread = yield* list();
+      unread.expect(roundButton).toBeDisabled();
+      unread.keepPending("report");
+
+      const story = yield* Story.make(CanaryPageNoDeps, {
+        route: AdminRoute.Canary({ search: {} }),
+        now,
+      });
+      story.loaded("report", reading(null));
+      story.send(CanaryPageMessage.ClickedRunEvery()).expectNone();
+      story
+        .send(CanaryPageMessage.ClickedSendOne({ scenario: "retry" }))
+        .expectNone();
+    }),
+  );
+});
+
 describe("CanaryEventPage", () => {
   const open = (id = eventId(1)) =>
     HtmlScene.make(CanaryEventPageNoDeps, {
@@ -548,15 +729,42 @@ describe("Canary", () => {
       expect(Canary.isQuiet(now, at("2026-11-27T11:55:00Z"))).toBe(false);
       expect(Canary.isQuiet(now, at("2026-11-27T11:54:59Z"))).toBe(true);
       expect(Canary.isQuiet(now, null)).toBe(true);
+    }),
+  );
+
+  it.effect("may have stopped only when it has not checked lately", () =>
+    Effect.sync(() => {
+      const long = at("2026-11-27T11:00:00Z");
+      expect(Canary.mayHaveStopped(now, report({ lastCheckedAt: long }))).toBe(
+        true,
+      );
+      expect(Canary.mayHaveStopped(now, report({ lastCheckedAt: null }))).toBe(
+        true,
+      );
+      // It sends only when run: a long time since, or never, is no sign.
       expect(
-        Canary.mayHaveStopped(now, {
-          lastSentAt: now,
-          lastCheckedAt: at("2026-11-27T11:00:00Z"),
-        }),
-      ).toBe(true);
-      expect(
-        Canary.mayHaveStopped(now, { lastSentAt: now, lastCheckedAt: now }),
+        Canary.mayHaveStopped(
+          now,
+          report({ lastSentAt: long, lastCheckedAt: now }),
+        ),
       ).toBe(false);
+      expect(
+        Canary.mayHaveStopped(
+          now,
+          report({ lastSentAt: null, lastCheckedAt: now }),
+        ),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("says when it was last run, or that nobody has run it", () =>
+    Effect.sync(() => {
+      expect(Canary.lastRun(now, at("2026-11-27T11:59:20Z"))).toBe(
+        "Last run 40s ago",
+      );
+      expect(Canary.lastRun(now, null)).toBe("Nobody has run it yet");
+      expect(Canary.sentLine(1)).toBe("Sent 1 event");
+      expect(Canary.sentLine(8)).toBe("Sent 8 events");
     }),
   );
 
@@ -574,14 +782,21 @@ describe("Canary", () => {
       // No wrong is not right: a scenario with nothing checked is said apart.
       const silent = { ...scenario(), sent: 0, right: 0, open: 0, wrong: 0 };
       const waiting = { ...scenario(), sent: 3, right: 0, open: 3, wrong: 0 };
+      // Nobody ran it: not wrong, and not right either.
       expect(Canary.verdictLine({ scenarios: [scenario(), silent] })).toBe(
+        "1 of 2 scenarios right, 1 not run",
+      );
+      expect(Canary.verdictLine({ scenarios: [scenario(), waiting] })).toBe(
         "1 of 2 scenarios right, 1 not yet checked",
       );
       expect(
         Canary.verdictLine({ scenarios: [scenario(), silent, waiting] }),
-      ).toBe("1 of 3 scenarios right, 2 not yet checked");
+      ).toBe("1 of 3 scenarios right, 1 not yet checked, 1 not run");
       expect(Canary.verdictLine({ scenarios: [silent, waiting] })).toBe(
         "Nothing checked yet",
+      );
+      expect(Canary.verdictLine({ scenarios: [silent, silent] })).toBe(
+        "Nothing run in the last 24 hours",
       );
       expect(Canary.verdictLine({ scenarios: [retry, silent] })).toBe(
         "1 of 2 scenarios wrong",
@@ -641,7 +856,12 @@ describe("Canary", () => {
       );
       expect(
         Canary.emptyEvents({ verdict: "all", scenario: "retry" }).text,
-      ).toBe("The canary keeps no event of the scenario retry.");
+      ).toBe(
+        "The canary keeps no event of the scenario retry. It sends only when it is run: send one above.",
+      );
+      expect(Canary.emptyEvents({ verdict: "all" }).text).toBe(
+        "The canary keeps no event. It sends only when it is run: run it above.",
+      );
     }),
   );
 
@@ -703,5 +923,60 @@ describe("Failure, of the canary", () => {
         message: "This deployment has no canary.",
       });
     }),
+  );
+
+  it.effect(
+    "says why a run failed: never that nothing was sent when that is not known",
+    () =>
+      Effect.sync(() => {
+        const run = (reason: string) =>
+          Failure.fromRun({
+            _tag: "CanaryUnreadable",
+            reason,
+            message: "upstream",
+          });
+        expect(run("unreachable").reason).toBe("unreachable");
+        expect(run("unreachable").message).toContain(
+          "whether it sent anything is not known",
+        );
+        expect(run("unreadable").message).toContain(
+          "whether it sent anything is not known",
+        );
+        expect(run("refused").message).toContain("DURABLEHOOKS_CANARY_TOKEN");
+        expect(run("unsupported").reason).toBe("unreadable");
+        expect(run("unsupported").message).toContain(
+          "older than this control plane",
+        );
+        // The canary's own refusals, in its own words.
+        expect(
+          Failure.fromRun({
+            _tag: "CanaryCannotSend",
+            message: "Acme could not confirm its routing. Nothing was sent.",
+          }),
+        ).toMatchObject({
+          reason: "unreachable",
+          message: "Acme could not confirm its routing. Nothing was sent.",
+        });
+        expect(
+          Failure.fromRun({
+            _tag: "CanaryUnknownScenario",
+            scenarios: ["x"],
+            message: 'Acme has no scenario named "x".',
+          }),
+        ).toMatchObject({
+          reason: "not-found",
+          message: 'Acme has no scenario named "x".',
+        });
+        expect(
+          Failure.fromRun({ _tag: "CanaryNotConfigured", message: "x" })
+            .message,
+        ).toBe("This deployment has no canary.");
+        expect(
+          Failure.fromRun({
+            _tag: "ServiceUnavailable",
+            message: "The service could not be reached. Try again.",
+          }).message,
+        ).toBe("The service could not be reached. Try again.");
+      }),
   );
 });

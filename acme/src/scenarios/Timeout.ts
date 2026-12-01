@@ -10,7 +10,6 @@ export const timeout: Scenario = {
   name: "timeout",
   expects:
     "Its first attempt outlasts the destination's 2-second timeout, is recorded as timed out and retried, and the retry is delivered.",
-  perHour: 12,
   source: "timeout",
   provider: "github",
   body: () => "json",
@@ -25,5 +24,4 @@ export const timeout: Scenario = {
     },
   ],
   replay: false,
-  sampled: false,
 };

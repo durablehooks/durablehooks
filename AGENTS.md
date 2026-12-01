@@ -48,7 +48,8 @@ are quicker still.
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
   covers how the admin Worker serves the control plane's app, and
-  `admin-canary.test.ts` how it reads a canary, against a stand-in for one.
+  `admin-canary.test.ts` how it reads a canary and runs it, against a
+  stand-in for one.
   `usage.test.ts` is usage through the whole pipeline (ingest, the
   meter, the ledger, the admin API's usage reads: the Overview, workspaces
   ranked and listed, one workspace, one environment; a deleted
@@ -142,7 +143,8 @@ apps/          thin deployables: wiring only, no business rules
                  (`OperatorView.ts`) and of the usage ledger
                  (`UsageView.ts`), a deleted environment's last usage
                  recorded in the ledger, the canary's report, read from
-                 where it is deployed (`Canary.ts`), and the control
+                 where it is deployed, and its runs, asked for there
+                 (`Canary.ts`), and the control
                  plane's app: its built files and its one document
                  (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
@@ -206,8 +208,8 @@ packages/      shared primitives and contracts
                  outside `Authentication`), the control plane's own contract
                  (`AdminApi.ts`), the relay's wire protocol
                  (`Relay.ts`) and presence (`Presence.ts`), and the
-                 canary's report and the API a canary serves it through
-                 (`Canary.ts`)
+                 canary's report and runs, and the API a canary serves
+                 them through (`Canary.ts`)
   testing/       it.effect for bun:test
   docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
                  build time, rendered with replaceable views. Knows nothing
@@ -227,10 +229,11 @@ bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
                imports
 acme/          Acme, the canary: a customer of the hosted service, as a
                stack of its own (`acme.run.ts`) deployed into another
-               account by `.github/workflows/acme.yml`. Each minute it
-               sends webhooks to its environment, receives the deliveries,
-               and checks each event against what it expected and what the
-               API says; the control plane shows its report. Its own
+               account by `.github/workflows/acme.yml`. When asked to (a
+               run, `POST /runs`) it sends webhooks to its environment;
+               it receives the deliveries, and each minute checks each
+               event against what it expected and what the API says; the
+               control plane shows its report. Its own
                package, which nothing imports, and which imports nothing of
                ours but `@durablehooks/api/Canary` (`acme/README.md`)
 durablehooks.config.ts  the routing this checkout develops against
@@ -409,15 +412,24 @@ limit), and `Format.storage`.
 `scenario` and `verdict` in the address (wrong by default, `all` for
 none), and `pages/canary/CanaryEventPage.ts` one event and its steps. Both
 read the report, which is `null` on a deployment with no canary, and then
-say so (`NoCanary`) and list nothing. `domain/Canary.ts` is what they say:
-the verdict line, when the canary may have stopped (five minutes without
-sending or checking), each hour of a scenario's strip, and what an empty
-list means. `components/Verdict.ts` marks a check right, open or wrong.
-`Failure` names why the canary could not be read: `unreachable` (a retry)
-or `unreadable` (a refused token, or a report from a canary ahead of or
-behind this control plane). The texts of a report are the canary's own
-sentences and are shown as they are; only the times beside them are
-formatted here.
+say so (`NoCanary`) and list nothing. The canary sends only when it is
+run, and the status page is where: "Run every scenario" at the top and
+"Send one" on each scenario's row (`RunCanary`, `POST /v1/canary/runs`),
+one run at a time, disabled with no canary; what a run sent is said under
+the title, each event linked to its screen, or why it did not answer. Its
+Model holds only the run in flight and what the last came to.
+`domain/Canary.ts` is what they say: the verdict line (a scenario nobody
+ran in the window is "not run", never wrong), when the canary may have
+stopped (five minutes without checking: it checks every minute, while a
+long time without sending is only a canary nobody has run), when it was
+last run, each hour of a scenario's strip, and what an empty list means.
+`components/Verdict.ts` marks a check right, open or wrong. `Failure`
+names why the canary could not be read: `unreachable` (a retry) or
+`unreadable` (a refused token, or a report from a canary ahead of or
+behind this control plane), and `Failure.fromRun` why a run did not
+answer, never claiming nothing was sent when that is not known. The texts
+of a report, and a run's refusals, are the canary's own sentences and are
+shown as they are; only the times beside them are formatted here.
 
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
@@ -792,14 +804,18 @@ tests set. The API, ingest and admin Workers all read that switch.
   does: it asks the API where ingest is, applies the routing its
   scenarios need, sends, receives at its own public `/hooks/<receiver>`,
   and reads requests, deliveries and attempts back. It has no other way
-  in and is given none. Its receivers take an arrival only with the
-  event's token beside the event's name (`x-acme-token`, an HMAC only
-  Acme can make): an event's name can be worked out from the clock, and
+  in and is given none. It sends nothing on its own: a run
+  (`POST /runs` of `CanaryApi`) sends one event of each scenario asked
+  for, or of every one, and its cron only checks what was sent, making no
+  fetch to the service when nothing is open. Its receivers take an
+  arrival only with the event's token beside the event's name
+  (`x-acme-token`, an HMAC only Acme can make): a name is no secret, and
   without the token anybody could record arrivals. What Acme itself failed
   to do is never reported as the service's doing: an event whose send it
   did not record is judged on what arrived, or forgotten at its deadline,
-  and never sent again (ingest does not deduplicate); only the tick whose
-  insert made an event sends it. A
+  and never sent again (ingest does not deduplicate); an event's name has
+  a random suffix, so none is made twice, and only the run whose insert
+  made an event sends it. A
   check's verdict is saved only over the event as that check read it (a
   revision every arrival advances, in the arrival's own statement, by a
   trigger); `wrong` is for good, and an arrival for an event already
@@ -809,16 +825,28 @@ tests set. The API, ingest and admin Workers all read that switch.
   (`CanaryApi`) is behind a bearer token of its own. The admin Worker
   reads that report server-side (`apps/admin/src/Canary.ts`), with a
   client derived from `CanaryApi`, sending the token and nothing of the
-  operator's request, each call bounded to 10 seconds, and serves it to
+  operator's request, each read bounded to 10 seconds, and serves it to
   operators as `CanaryGroup`; the browser never reaches the canary, so the
   control plane's policy is unchanged. Reads are not logged, as no read
-  is. Where the canary is and its token are two settings of the admin
+  is. An operator runs the canary the same way (`POST /v1/canary/runs`,
+  the canary's own `CanaryRunRequest` and `CanaryRun`): the admin Worker
+  calls the canary's `POST /runs` inside `OperatorLog.record`, as
+  `canary.run` with the scenarios asked for as its target (`*` for every
+  one) and no reason, since a run only sends webhooks into the canary's
+  own environment; with no canary nothing is attempted or recorded. A run
+  is bounded to 60 seconds outside the log's row, so one cut short is
+  recorded `interrupted`, and it is never sent again: ingest does not
+  deduplicate. The canary's refusals pass through as they are
+  (`CanaryUnknownScenario` 400, `CanaryCannotSend` 503), and a canary
+  from before runs, which answers 404, is `CanaryUnreadable`
+  `unsupported`. Where the canary is and its token are two settings of the admin
   Worker, `DURABLEHOOKS_CANARY_URL` and `DURABLEHOOKS_CANARY_TOKEN`: both
   or neither, and an `https` origin (plain `http` only to `localhost` or
   `127.0.0.1`, since the token goes with every request). Neither is no canary:
-  `{ report: null }`, and `CanaryNotConfigured` for its events. A canary
-  that cannot be read is `CanaryUnreadable` (502: `unreachable`,
-  `refused` or `unreadable`), which says nothing about the service.
+  `{ report: null }`, and `CanaryNotConfigured` for its events and runs. A
+  canary that cannot be read is `CanaryUnreadable` (502: `unreachable`,
+  `refused`, `unreadable` or `unsupported`), which says nothing about the
+  service.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
@@ -1168,7 +1196,11 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
 3. The component in `admin/pages/`, exported as `XPageNoDeps` and `XPage`.
    A command that changes something names `LogTag` in `invalidates`, as
    every change is in the operator log, and asks first with
-   `ReasonDialog`. A list pages with `Pager` from `#ui/listing`, narrows
+   `ReasonDialog`. One exception, decided by the owner: running the
+   canary (`RunCanary` on the Canary screen) is logged with no reason and
+   no question first, since it only sends webhooks into the canary's own
+   environment and changes nothing of a tenant's. Nothing that touches a
+   tenant, an account or a key is an exception. A list pages with `Pager` from `#ui/listing`, narrows
    with `Search` (or, by a choice, `Filter` from `#ui/filter`), and says
    why it could not be read with `Problem`. A detail screen keeps in its
    Model only which question is open, the server's last error for it and

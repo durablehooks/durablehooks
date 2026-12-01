@@ -1,12 +1,14 @@
 /**
- * Reading the canary: its settings, what is sent to it, and every way of
- * failing to read it as the control plane's contract says it. Against a
+ * Reading the canary, and asking it to run: its settings, what is sent to
+ * it, how a run sits inside the operator log's row, and every way of
+ * failing to reach it as the control plane's contract says it. Against a
  * fake `HttpClient`, so nothing leaves the process.
  */
 import { describe, expect } from "bun:test";
 import { CanaryEventId } from "@durablehooks/api/Canary";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Fiber, Layer, Option, Redacted, Result } from "effect";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { Effect, Exit, Fiber, Layer, Option, Redacted, Result } from "effect";
 import {
   HttpClient,
   HttpClientError,
@@ -117,7 +119,7 @@ const answering = (status: number, body: unknown) =>
   fake(() => ({ status, body }));
 
 /** The failure a read ended with, which must be one. */
-const failureOf = <A, E>(effect: Effect.Effect<A, E>) =>
+const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flatMap(Effect.result(effect), (result) =>
     Result.isFailure(result)
       ? Effect.succeed(result.failure)
@@ -453,6 +455,238 @@ describe("Canary", () => {
         expect(JSON.stringify(failure)).not.toContain(token);
         expect(failure.message).not.toContain("stack trace");
       }
+    }),
+  );
+});
+
+const runBody = {
+  sentAt: at,
+  events: [
+    { id: "evt_r1", scenario: "steady" },
+    { id: "evt_r2", scenario: "retry" },
+  ],
+  unsent: null,
+};
+
+/**
+ * A stand-in for the operator log's `record`: it notes that it was asked,
+ * and how the run inside it ended.
+ */
+const log = () => {
+  const ended: Array<Exit.Exit<unknown, unknown>> = [];
+  let asked = 0;
+  const recorded: Canary.Recorded = (run) =>
+    Effect.suspend(() => {
+      asked += 1;
+      return run.pipe(
+        Effect.onExit((exit) => Effect.sync(() => ended.push(exit))),
+      );
+    });
+  return {
+    recorded,
+    ended,
+    get asked() {
+      return asked;
+    },
+  };
+};
+
+const bodyOf = (
+  request: HttpClientRequest.HttpClientRequest | undefined,
+): unknown =>
+  request?.body._tag === "Uint8Array"
+    ? JSON.parse(new TextDecoder().decode(request.body.body))
+    : undefined;
+
+describe("Canary.run", () => {
+  it.effect(
+    "asks for a round or for scenarios, with the token, inside the log's row",
+    () => {
+      const canary = answering(200, runBody);
+      return Effect.gen(function* () {
+        const reader = yield* Canary.Canary;
+        const round = log();
+        const run = yield* reader.run(undefined, round.recorded);
+        const one = log();
+        yield* reader.run(["retry"], one.recorded);
+
+        expect(run.events.map((event) => event.scenario)).toEqual([
+          "steady",
+          "retry",
+        ]);
+        expect(round.asked).toBe(1);
+        expect(round.ended.map(Exit.isSuccess)).toEqual([true]);
+        expect(canary.sent).toHaveLength(2);
+        const [first, second] = canary.sent;
+        expect(first?.request.method).toBe("POST");
+        expect(first?.url.toString()).toBe(`${origin}/runs`);
+        expect(first?.request.headers["authorization"]).toBe(`Bearer ${token}`);
+        expect(first?.request.headers["cookie"]).toBeUndefined();
+        expect(bodyOf(first?.request)).toEqual({});
+        expect(bodyOf(second?.request)).toEqual({ scenarios: ["retry"] });
+      }).pipe(Effect.provide(canary.layer));
+    },
+  );
+
+  it.effect("with no canary, fails and records nothing", () =>
+    Effect.gen(function* () {
+      const nothing = log();
+      const failure = yield* failureOf(
+        Effect.flatMap(Canary.Canary, (reader) =>
+          reader.run(undefined, nothing.recorded),
+        ),
+      );
+      expect(failure._tag).toBe("CanaryNotConfigured");
+      expect(nothing.asked).toBe(0);
+    }).pipe(
+      Effect.provide(
+        Canary.Canary.layer(Option.none()).pipe(
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("nothing is sent")),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "a log that cannot be written stops the run before it is asked",
+    () => {
+      const canary = answering(200, runBody);
+      return Effect.gen(function* () {
+        const failure = yield* failureOf(
+          Effect.flatMap(Canary.Canary, (reader) =>
+            reader.run(undefined, () =>
+              Effect.fail(
+                new PersistenceError({
+                  operation: "OperatorLog.record",
+                  cause: "the log is down",
+                }),
+              ),
+            ),
+          ),
+        );
+        expect(failure._tag).toBe("PersistenceError");
+        expect(canary.sent).toHaveLength(0);
+      }).pipe(Effect.provide(canary.layer));
+    },
+  );
+
+  it.effect("passes the canary's refusals on, in its own words", () =>
+    Effect.gen(function* () {
+      for (const [status, body] of [
+        [
+          400,
+          {
+            _tag: "CanaryUnknownScenario",
+            scenarios: ["nope"],
+            message: 'Acme has no scenario named "nope".',
+          },
+        ],
+        [
+          503,
+          {
+            _tag: "CanaryCannotSend",
+            message: "Acme could not confirm its routing. Nothing was sent.",
+          },
+        ],
+      ] as const) {
+        const canary = answering(status, body);
+        const ran = log();
+        const failure = yield* failureOf(
+          Effect.flatMap(Canary.Canary, (reader) =>
+            reader.run(["nope"], ran.recorded),
+          ).pipe(Effect.provide(canary.layer)),
+        );
+        expect(failure).toMatchObject(body);
+        expect(ran.ended.map(Exit.isFailure)).toEqual([true]);
+      }
+    }),
+  );
+
+  it.effect(
+    "a canary without runs is unsupported; anything else is as a read's",
+    () =>
+      Effect.gen(function* () {
+        for (const [canary, reason] of [
+          [answering(404, "Not Found"), "unsupported"],
+          [
+            answering(401, { _tag: "CanaryUnauthorized", message: "No." }),
+            "refused",
+          ],
+          [
+            answering(503, { _tag: "CanaryUnavailable", message: "Busy." }),
+            "unreachable",
+          ],
+          [fake(() => "unreachable"), "unreachable"],
+          [answering(200, { ...runBody, events: "two" }), "unreadable"],
+        ] as const) {
+          const failure = yield* failureOf(
+            Effect.flatMap(Canary.Canary, (reader) =>
+              reader.run(undefined, log().recorded),
+            ).pipe(Effect.provide(canary.layer)),
+          );
+          expect(failure).toMatchObject({ _tag: "CanaryUnreadable", reason });
+          expect(JSON.stringify(failure)).not.toContain(token);
+        }
+      }),
+  );
+
+  it.effect(
+    "a run with no answer in 60 seconds is cut short, and recorded as interrupted",
+    () => {
+      const canary = fake(() => "never");
+      const ran = log();
+      return Effect.gen(function* () {
+        const fiber = yield* Effect.flatMap(Canary.Canary, (reader) =>
+          reader.run(undefined, ran.recorded),
+        ).pipe(Effect.provide(canary.layer), Effect.forkChild);
+        yield* TestClock.adjust("59 seconds");
+        expect(fiber.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust("1 second");
+        const failure = yield* failureOf(Fiber.join(fiber));
+
+        expect(failure).toMatchObject({
+          _tag: "CanaryUnreadable",
+          reason: "unreachable",
+        });
+        expect(failure.message).toContain("within 60 seconds");
+        expect(failure.message).toContain("may have sent");
+        const [ended] = ran.ended;
+        expect(
+          ended !== undefined &&
+            Exit.isFailure(ended) &&
+            ended.cause.reasons.every((reason) => reason._tag === "Interrupt"),
+        ).toBe(true);
+      });
+    },
+  );
+});
+
+describe("Canary.runTarget", () => {
+  it.effect("names a round, or the scenarios asked for once each", () =>
+    Effect.sync(() => {
+      expect(Canary.runTarget(undefined)).toEqual({
+        kind: "canary",
+        id: "*",
+        label: "Every scenario",
+      });
+      expect(Canary.runTarget([])).toEqual(Canary.runTarget(undefined));
+      expect(Canary.runTarget(["retry"])).toEqual({
+        kind: "canary",
+        id: "retry",
+      });
+      expect(Canary.runTarget(["retry", "steady", "retry"]).id).toBe(
+        "retry, steady",
+      );
+      const long = Canary.runTarget(
+        Array.from({ length: 40 }, (_, index) => `scenario-${index}`),
+      );
+      expect(long.id).toHaveLength(128);
+      expect(long.id.endsWith("…")).toBe(true);
     }),
   );
 });

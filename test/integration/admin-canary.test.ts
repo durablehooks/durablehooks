@@ -1,15 +1,18 @@
 /**
- * The control plane reading a canary: the admin Worker deployed with a
- * canary's origin and token, as the hosted service is, and a small server
- * of this file's own standing in for the canary on a free port, answering
- * in the contract's shape (`@durablehooks/api/Canary`).
+ * The control plane reading a canary, and running it: the admin Worker
+ * deployed with a canary's origin and token, as the hosted service is, and
+ * a small server of this file's own standing in for the canary on a free
+ * port, answering in the contract's shape (`@durablehooks/api/Canary`).
  *
  * What is checked is what crosses the wire: an operator signed in on the
  * admin origin reads the report, a page of events with its query passed
  * on, and one event, and the canary is sent the token and nothing of the
- * operator's request. A canary that refuses the token, or does not answer,
- * is said so, as a 502. A tenant is refused, and someone signed out is told
- * to sign in, before the canary is ever asked.
+ * operator's request. An operator runs a round, or one scenario, and each
+ * run is in the operator log with what was asked for; the canary's own
+ * refusals of a run come back as they are, and a canary from before runs
+ * is said so. A canary that refuses the token, or does not answer, is said
+ * so, as a 502. A tenant is refused, and someone signed out is told to
+ * sign in, before the canary is ever asked.
  */
 import { afterAll, expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
@@ -97,15 +100,59 @@ const eventBody = {
   ],
 };
 
-/** What the stand-in was last asked, and whether it refuses every token. */
+/** The scenarios the stand-in has, in its order. */
+const scenarioNames = ["steady", "retry"];
+
+/**
+ * What the stand-in was last asked, whether it refuses every token, and
+ * whether it is a canary from before runs.
+ */
 const standIn = {
   refusing: false,
-  asked: [] as Array<{ readonly url: URL; readonly headers: Headers }>,
+  withoutRuns: false,
+  asked: [] as Array<{
+    readonly url: URL;
+    readonly headers: Headers;
+    readonly body: string;
+  }>,
 };
 
-const answer = (request: Request): Response => {
+/** A run, as the canary answers one: `broken` it cannot send. */
+const run = (body: string): Response => {
+  const asked: ReadonlyArray<string> =
+    (JSON.parse(body) as { scenarios?: Array<string> }).scenarios ?? [];
+  if (asked.includes("broken")) {
+    return Response.json(
+      {
+        _tag: "CanaryCannotSend",
+        message: "Acme could not confirm its routing. Nothing was sent.",
+      },
+      { status: 503 },
+    );
+  }
+  const unknown = asked.filter((name) => !scenarioNames.includes(name));
+  if (unknown.length > 0) {
+    return Response.json(
+      {
+        _tag: "CanaryUnknownScenario",
+        scenarios: unknown,
+        message: `Acme has no scenario named ${unknown.join(", ")}, so it sent nothing.`,
+      },
+      { status: 400 },
+    );
+  }
+  const chosen = asked.length === 0 ? scenarioNames : asked;
+  return Response.json({
+    sentAt: at,
+    events: chosen.map((scenario) => ({ id: `evt_${scenario}`, scenario })),
+    unsent: null,
+  });
+};
+
+const answer = async (request: Request): Promise<Response> => {
   const url = new URL(request.url);
-  standIn.asked.push({ url, headers: request.headers });
+  const body = await request.text();
+  standIn.asked.push({ url, headers: request.headers, body });
   if (
     standIn.refusing ||
     request.headers.get("authorization") !== `Bearer ${canaryToken}`
@@ -120,6 +167,13 @@ const answer = (request: Request): Response => {
   }
   if (url.pathname === "/events") {
     return Response.json(pageBody);
+  }
+  if (
+    url.pathname === "/runs" &&
+    request.method === "POST" &&
+    !standIn.withoutRuns
+  ) {
+    return run(body);
   }
   const event = /^\/events\/([^/]+)$/.exec(url.pathname);
   if (event?.[1] === "evt_2") {
@@ -229,6 +283,33 @@ const asOperator = (path: string) =>
     });
   });
 
+/** Asks for a run as the signed-in operator, from the admin origin. */
+const runAsOperator = (payload: object) =>
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    const cookie = yield* operatorCookie;
+    return yield* send(`${adminUrl}/v1/canary/runs`, {
+      headers: { cookie, origin: adminUrl, "x-operator-header": "mine" },
+      json: payload,
+    });
+  });
+
+/** The newest rows of the operator log for runs of the canary. */
+const runsLogged = Effect.map(
+  asOperator("/v1/log?action=canary.run&limit=10"),
+  (sent) =>
+    (
+      json(sent) as {
+        items: Array<{
+          target: { kind: string; id: string; label?: string } | null;
+          reason: string | null;
+          outcome: string;
+          operatorEmail: string;
+        }>;
+      }
+    ).items,
+);
+
 test(
   "an operator reads the canary's report, and the canary is sent its token and nothing of the operator's",
   Effect.gen(function* () {
@@ -299,6 +380,127 @@ test(
 );
 
 test(
+  "an operator runs every scenario, the canary is sent the token and nothing else, and the run is logged",
+  Effect.gen(function* () {
+    standIn.asked.length = 0;
+    const sent = yield* runAsOperator({});
+
+    expect(sent.status).toBe(200);
+    expect(json(sent)).toEqual({
+      sentAt: at,
+      events: [
+        { id: "evt_steady", scenario: "steady" },
+        { id: "evt_retry", scenario: "retry" },
+      ],
+      unsent: null,
+    });
+    expect(standIn.asked).toHaveLength(1);
+    const [asked] = standIn.asked;
+    expect(asked?.url.pathname).toBe("/runs");
+    expect(JSON.parse(asked?.body ?? "null")).toEqual({});
+    expect(asked?.headers.get("authorization")).toBe(`Bearer ${canaryToken}`);
+    expect(asked?.headers.get("cookie")).toBeNull();
+    expect(asked?.headers.get("x-operator-header")).toBeNull();
+    expect(asked?.headers.get("traceparent")).toBeNull();
+
+    const [logged] = yield* runsLogged;
+    expect(logged).toMatchObject({
+      target: { kind: "canary", id: "*", label: "Every scenario" },
+      reason: null,
+      outcome: "succeeded",
+      operatorEmail: operatorEmail,
+    });
+  }),
+  Stack.timeout,
+);
+
+test(
+  "an operator sends one of a scenario, logged by its name",
+  Effect.gen(function* () {
+    standIn.asked.length = 0;
+    const sent = yield* runAsOperator({ scenarios: ["retry"] });
+
+    expect(sent.status).toBe(200);
+    expect(json(sent)).toMatchObject({
+      events: [{ id: "evt_retry", scenario: "retry" }],
+    });
+    expect(JSON.parse(standIn.asked[0]?.body ?? "null")).toEqual({
+      scenarios: ["retry"],
+    });
+    const [logged] = yield* runsLogged;
+    expect(logged).toMatchObject({
+      target: { kind: "canary", id: "retry" },
+      outcome: "succeeded",
+    });
+  }),
+  Stack.timeout,
+);
+
+test(
+  "the canary's refusals of a run come back as they are, and are logged as failed",
+  Effect.gen(function* () {
+    const unknown = yield* runAsOperator({ scenarios: ["nope"] });
+    expect(unknown.status).toBe(400);
+    expect(json(unknown)).toEqual({
+      _tag: "CanaryUnknownScenario",
+      scenarios: ["nope"],
+      message: "Acme has no scenario named nope, so it sent nothing.",
+    });
+    const [refused] = yield* runsLogged;
+    expect(refused).toMatchObject({
+      target: { kind: "canary", id: "nope" },
+      outcome: "failed",
+    });
+
+    const broken = yield* runAsOperator({ scenarios: ["broken"] });
+    expect(broken.status).toBe(503);
+    expect(json(broken)).toEqual({
+      _tag: "CanaryCannotSend",
+      message: "Acme could not confirm its routing. Nothing was sent.",
+    });
+  }),
+  Stack.timeout,
+);
+
+test(
+  "a canary from before runs is said so, as a 502",
+  Effect.gen(function* () {
+    yield* operatorCookie;
+    standIn.withoutRuns = true;
+    const sent = yield* runAsOperator({}).pipe(
+      Effect.ensuring(Effect.sync(() => (standIn.withoutRuns = false))),
+    );
+
+    expect(sent.status).toBe(502);
+    expect(json(sent)).toMatchObject({
+      _tag: "CanaryUnreadable",
+      reason: "unsupported",
+    });
+    expect(sent.text).not.toContain(canaryToken);
+    const [logged] = yield* runsLogged;
+    expect(logged?.outcome).toBe("failed");
+  }),
+  Stack.timeout,
+);
+
+test(
+  "a run from another site is refused, and the canary is never asked",
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    const cookie = yield* operatorCookie;
+    standIn.asked.length = 0;
+    const sent = yield* send(`${adminUrl}/v1/canary/runs`, {
+      headers: { cookie, origin: "https://elsewhere.example.test" },
+      json: {},
+    });
+
+    expect(sent.status).toBe(403);
+    expect(standIn.asked).toHaveLength(0);
+  }),
+  Stack.timeout,
+);
+
+test(
   "a canary that refuses the token is said so, as a 502",
   Effect.gen(function* () {
     yield* operatorCookie;
@@ -351,15 +553,21 @@ test(
     const onWeb = yield* signIn(webUrl, tenantEmail);
     standIn.asked.length = 0;
 
-    for (const path of [
-      "/v1/canary",
-      "/v1/canary/events",
-      "/v1/canary/events/evt_2",
-    ]) {
+    for (const [path, payload] of [
+      ["/v1/canary", undefined],
+      ["/v1/canary/events", undefined],
+      ["/v1/canary/events/evt_2", undefined],
+      ["/v1/canary/runs", {}],
+    ] as const) {
+      const body = payload === undefined ? {} : { json: payload };
       const tenant = yield* send(`${adminUrl}${path}`, {
-        headers: { cookie: onWeb.cookie },
+        headers: { cookie: onWeb.cookie, origin: adminUrl },
+        ...body,
       });
-      const nobody = yield* send(`${adminUrl}${path}`);
+      const nobody = yield* send(`${adminUrl}${path}`, {
+        headers: { origin: adminUrl },
+        ...body,
+      });
       expect(tenant.status).toBe(403);
       expect(json(tenant)).toMatchObject({ _tag: "Forbidden" });
       expect(nobody.status).toBe(401);

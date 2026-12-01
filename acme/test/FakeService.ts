@@ -51,6 +51,8 @@ export interface Faults {
    * the webhook and delivers it, or `not stored`, an outage.
    */
   readonly ingestUnanswered?: "stored" | "not stored";
+  /** The API answers a read of the routing with a 503. */
+  readonly routingUnavailable?: boolean;
 }
 
 interface Delivery {
@@ -84,6 +86,8 @@ export class FakeService {
     readonly onReplay?: (deliveryId: string) => void;
     /** Run after the API has read a request's deliveries, before it answers: to hold one. */
     readonly beforeRead?: () => Effect.Effect<void>;
+    /** Told of every call made to the service, by method: each is a fetch. */
+    readonly onCall?: (method: string) => void;
   }) =>
     Layer.effect(
       Service,
@@ -273,35 +277,57 @@ export class FakeService {
             return ingested;
           });
 
+        const called = (method: string) =>
+          Effect.sync(() => options.onCall?.(method));
+
         return Service.of({
-          ingestOrigin: Effect.succeed("https://in.example.test"),
-          address: Effect.succeed("acme-slug"),
-          routing: Ref.get(routing),
-          applyRouting: (document) => Ref.set(routing, document),
-          send,
+          ingestOrigin: Effect.as(
+            called("ingestOrigin"),
+            "https://in.example.test",
+          ),
+          address: Effect.as(called("address"), "acme-slug"),
+          routing: Effect.andThen(called("routing"), () =>
+            faults.routingUnavailable === true
+              ? Effect.fail(
+                  new ServiceError({
+                    operation: "routing",
+                    status: 503,
+                    message: "The service is unavailable.",
+                  }),
+                )
+              : Ref.get(routing),
+          ),
+          applyRouting: (document) =>
+            Effect.andThen(called("applyRouting"), Ref.set(routing, document)),
+          send: (url, webhook) =>
+            Effect.andThen(called("send"), send(url, webhook)),
           deliveries: (requestId) =>
-            Effect.map(
-              // Read, then held: what it answers is as it was when asked.
-              Effect.tap(
-                Ref.get(deliveries),
-                () => options.beforeRead?.() ?? Effect.void,
+            Effect.andThen(
+              called("deliveries"),
+              Effect.map(
+                // Read, then held: what it answers is as it was when asked.
+                Effect.tap(
+                  Ref.get(deliveries),
+                  () => options.beforeRead?.() ?? Effect.void,
+                ),
+                (all) =>
+                  [...all.values()]
+                    .filter((delivery) => delivery.requestId === requestId)
+                    .map(
+                      (delivery) =>
+                        new SaidDelivery({
+                          id: delivery.id,
+                          destination: delivery.destination,
+                          status: delivery.status,
+                          attemptCount: delivery.attempts.length,
+                          attempts: delivery.attempts,
+                        }),
+                    ),
               ),
-              (all) =>
-                [...all.values()]
-                  .filter((delivery) => delivery.requestId === requestId)
-                  .map(
-                    (delivery) =>
-                      new SaidDelivery({
-                        id: delivery.id,
-                        destination: delivery.destination,
-                        status: delivery.status,
-                        attemptCount: delivery.attempts.length,
-                        attempts: delivery.attempts,
-                      }),
-                  ),
             ),
           replay: (deliveryId) =>
             Effect.gen(function* () {
+              yield* called("replay");
               options.onReplay?.(deliveryId);
               const lost = faults.replayUnanswered ?? faults.replayUnavailable;
               const unanswered = new ServiceError({

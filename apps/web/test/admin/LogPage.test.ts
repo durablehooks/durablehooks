@@ -82,6 +82,7 @@ describe("Actions", () => {
             "environment.suspend",
             "environment.resume",
             "environment.delete",
+            "canary.run",
           ].map((name) => [name, Actions.action(name)]),
         );
         expect(phrases).toEqual({
@@ -112,6 +113,7 @@ describe("Actions", () => {
           },
           "environment.resume": { text: "Resume an environment", known: true },
           "environment.delete": { text: "Delete an environment", known: true },
+          "canary.run": { text: "Run the canary", known: true },
         });
         // Nothing in the past tense, which would claim it was done.
         for (const { text } of Object.values(phrases)) {
@@ -121,7 +123,7 @@ describe("Actions", () => {
   );
 
   it.effect(
-    "links a person, a workspace or an environment to its screen, and nothing else",
+    "links a person, a workspace, an environment or the canary to its screen, and nothing else",
     () =>
       Effect.sync(() => {
         expect(
@@ -151,6 +153,23 @@ describe("Actions", () => {
         expect(
           Actions.targetHref({ kind: "environment", id: "nobody" }),
         ).toBeNull();
+        // A run of the canary: its screen, narrowed to the one scenario run.
+        expect(
+          Actions.targetHref({
+            kind: "canary",
+            id: "*",
+            label: "Every scenario",
+          }),
+        ).toBe("/canary");
+        expect(Actions.targetHref({ kind: "canary", id: "retry" })).toBe(
+          "/canary?scenario=retry",
+        );
+        expect(
+          Actions.targetHref({ kind: "canary", id: "retry, steady" }),
+        ).toBe("/canary");
+        expect(
+          Actions.target({ kind: "canary", id: "*", label: "Every scenario" }),
+        ).toEqual({ kind: "Canary", name: "Every scenario" });
       }),
   );
 
