@@ -6,7 +6,9 @@
  * An address must be confirmed with a code before its account has a
  * session; a code is void after three wrong tries and refused once it has
  * expired; signing in unconfirmed sends a code again, but never more than
- * one a minute to an address; a reset by code changes the password and
+ * one a minute to an address; a code is tried at most fifteen times an
+ * hour for an address, across every code it was sent and from any number
+ * of client addresses; a reset by code changes the password and
  * ends every session, and asking for one says the same for an address
  * with no account. Signing in is limited per client address, which a
  * test says by sending `cf-connecting-ip` itself.
@@ -40,6 +42,7 @@ const address = (who: string) => `${who}-${run}@example.test`;
 const people = {
   confirms: address("confirms"),
   guesses: address("guesses"),
+  tries: address("tries"),
   waits: address("waits"),
   resends: address("resends"),
   resets: address("resets"),
@@ -248,6 +251,73 @@ test(
       "TOO_MANY_ATTEMPTS",
     ]);
     expect((yield* signIn(email)).status).toBe(403);
+  }),
+  timeout,
+);
+
+test(
+  "a code is tried fifteen times an hour for an address, across codes and client addresses, and for an address with no account",
+  Effect.gen(function* () {
+    const email = people.tries;
+    const nobody = address("nobody-tried");
+    // Each try from a client address of its own, so the per-client limits
+    // never answer first.
+    let client = 10;
+    const from = () => ({ "cf-connecting-ip": `198.51.100.${client++}` });
+    const tryCode = (who: string, otp: string) =>
+      auth("/email-otp/verify-email", { email: who, otp }, from());
+    const askAgain = () =>
+      auth(
+        "/email-otp/send-verification-otp",
+        { email, type: "email-verification" },
+        from(),
+      );
+
+    yield* signUp(email);
+    const { code } = Mailbox.newest(email);
+    // Fourteen wrong tries over five codes: after each code's third, asking
+    // again makes a new code with new tries, though its mail is held
+    // within the minute.
+    const wrongTries = [];
+    for (let i = 0; i < 14; i++) {
+      if (i > 0 && i % 3 === 0) {
+        expect((yield* askAgain()).status).toBe(200);
+      }
+      wrongTries.push(yield* tryCode(email, wrong(code)));
+    }
+    const mailedWhileGuessing = Mailbox.to(email).length;
+    // The fifteenth, with the code now mailed, is still allowed, and works.
+    aMinutePasses(email);
+    yield* askAgain();
+    const right = yield* tryCode(email, Mailbox.newest(email).code);
+    // The sixteenth is refused before any code is looked at, on every path
+    // that checks one.
+    const sixteenth = yield* tryCode(email, "000000");
+    const reset = yield* auth(
+      "/email-otp/reset-password",
+      { email, otp: "000000", password: "a new password, quite long" },
+      from(),
+    );
+    // An address with no account is counted alike, so the refusal says
+    // nothing of who has one.
+    const unknown = [];
+    for (let i = 0; i < 16; i++) {
+      unknown.push(yield* tryCode(nobody, "000000"));
+    }
+
+    expect(wrongTries.map((t) => t.status)).toEqual(Array(14).fill(400));
+    expect(mailedWhileGuessing).toBe(1);
+    expect(right.status).toBe(200);
+    for (const refused of [sixteenth, reset, unknown[15]]) {
+      expect([refused?.status, refused?.body?.["code"]]).toEqual([
+        429,
+        "TOO_MANY_CODE_TRIES",
+      ]);
+      expect(Number(refused?.headers["retry-after"])).toBeGreaterThan(3000);
+    }
+    expect(unknown.slice(0, 15).map((t) => t.status)).toEqual(
+      Array(15).fill(400),
+    );
   }),
   timeout,
 );

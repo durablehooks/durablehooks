@@ -83,10 +83,25 @@ export const common = (refusal: Refusal): string | undefined => {
 };
 
 /**
+ * An address that had its tries at a code for the hour: the sign-in
+ * system looks at no code for it until the hour is over, the right one
+ * included, whoever typed the others. Said without blame, since the tries
+ * may not have been this person's, and with when to come back.
+ */
+export const codeTriesUsed = (retryAfter: number | null): string =>
+  `Too many codes have been tried for this address in the last hour, so none can be checked for now. Try again ${
+    retryAfter === null || retryAfter <= 0 ? "later" : `in ${wait(retryAfter)}`
+  }, with the code in your newest mail, or send a new one if it has expired.`;
+
+/**
  * Why a code was refused, for the screens that take one. A code works for
  * 10 minutes and for three wrong tries; after that, only a new one does.
+ * And an address's codes are tried at most fifteen times an hour.
  */
 export const codeRefusal = (refusal: Refusal): string =>
+  (refusal.code === "TOO_MANY_CODE_TRIES"
+    ? codeTriesUsed(refusal.retryAfter)
+    : undefined) ??
   common(refusal) ??
   (() => {
     switch (refusal.code) {

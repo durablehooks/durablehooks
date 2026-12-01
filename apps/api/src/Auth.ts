@@ -41,7 +41,12 @@
  * minutes from then, so a code already sent is never voided by asking
  * twice. It is stored encrypted, and never logged or put in a span. No
  * address is sent more than one code a minute or five an hour, however it
- * is asked for (`AccountMails`). A mail that could not be sent is a 503, never a silent
+ * is asked for (`AccountMails`). Since a used-up code is replaced with a
+ * new one whether or not its mail is sent, it is not the tries a code
+ * allows that bound guessing: no address has a code tried more than
+ * fifteen times an hour (`CodeTries`), counted for any address, with an
+ * account or not, and one more is a 429 (`TOO_MANY_CODE_TRIES`) before the
+ * code is looked at. A mail that could not be sent is a 503, never a silent
  * success. With no sender there is no mail and none of this: accounts work
  * as they did before, and `/v1/sign-in` says so to the dashboard.
  *
@@ -128,6 +133,7 @@ import {
 import type * as runtime from "@cloudflare/workers-types";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import * as CodeMailRepositoryD1 from "@durablehooks/d1/CodeMailRepositoryD1";
+import * as CodeTryRepositoryD1 from "@durablehooks/d1/CodeTryRepositoryD1";
 import * as InvitedAddressesD1 from "@durablehooks/d1/InvitedAddressesD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
@@ -137,6 +143,7 @@ import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRe
 import * as AccountMailer from "@durablehooks/email/AccountMailer";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import { AccountMails } from "@durablehooks/tenancy/application/AccountMails";
+import { CodeTries } from "@durablehooks/tenancy/application/CodeTries";
 import { InvitedAddresses } from "@durablehooks/tenancy/application/InvitedAddresses";
 import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
@@ -225,6 +232,22 @@ const mailNotSent = () =>
   );
 
 /**
+ * What a code entered for an address that had its tries for the hour
+ * answers, before the code is looked at: the same for any address, with an
+ * account or not.
+ */
+const codeTriesUsed = (retryAfter: number) =>
+  new APIError(
+    "TOO_MANY_REQUESTS",
+    {
+      code: "TOO_MANY_CODE_TRIES",
+      message:
+        "This address has had too many codes tried in the last hour. Try again later.",
+    },
+    { "retry-after": String(retryAfter) },
+  );
+
+/**
  * Runs an Effect from inside Better Auth, whose hooks and callbacks are
  * promises outside any fiber: in a scope of its own, which is all a
  * statement on the control database needs, logged if it fails.
@@ -276,6 +299,17 @@ const mailPaths = new Set([
 ]);
 
 /**
+ * The sign-in system's served paths that check a code for the address in
+ * their body. Each takes one of the address's tries for the hour
+ * (`CodeTries`) before Better Auth sees the code.
+ */
+const codePaths = new Set([
+  "/email-otp/verify-email",
+  "/email-otp/check-verification-otp",
+  "/email-otp/reset-password",
+]);
+
+/**
  * Better Auth's paths that a deployment with mail does not serve: signing
  * in by code alone, changing an address by code, links instead of codes,
  * and a deprecated twin of the reset request. A code here confirms an
@@ -317,8 +351,8 @@ const invitationPaths = [
  */
 const mailFailed = defineRequestState(() => ({ failed: false }));
 
-/** The address a sign-up asks for, if its body gives one. */
-const decodeSignUp = Schema.decodeUnknownOption(
+/** The address a sign-up, or a code entered, is for, if its body gives one. */
+const decodeAddress = Schema.decodeUnknownOption(
   Schema.Struct({ email: Schema.String }),
 );
 
@@ -344,8 +378,32 @@ const mailOf = (data: {
 /** Better Auth's options for a deployment that sends mail. */
 const withMail = (
   mails: AccountMails["Service"],
+  tries: CodeTries["Service"],
   policy: SignInPolicy["Service"],
 ) => {
+  /**
+   * Takes one of an address's tries at a code, or refuses the request
+   * before Better Auth looks at the code: a 429 for an address that had its
+   * tries, a 503 for a count that could not be kept, never a yes.
+   */
+  const takeTry = async (address: string) => {
+    const exit = await run(
+      tries.take(address).pipe(
+        Effect.map(() => Option.none<number>()),
+        Effect.catchTag("CodeTriesUsed", (used) =>
+          Effect.succeed(Option.some(used.retryAfter)),
+        ),
+      ),
+      "a code's try could not be counted",
+    );
+    if (Exit.isFailure(exit)) {
+      throw unavailable(exit.cause);
+    }
+    if (Option.isSome(exit.value)) {
+      throw codeTriesUsed(exit.value.value);
+    }
+  };
+
   /** Sends a code Better Auth made, and marks the request if it could not. */
   const deliver = async (data: {
     readonly email: string;
@@ -414,6 +472,9 @@ const withMail = (
     ],
     disabledPaths: notServed,
     hooks: {
+      // A code entered takes one of its address's tries first, so guessing
+      // is bounded per address however many codes it was sent.
+      //
       // Sign-up is refused for an address that may not sign up before
       // Better Auth runs: with addresses to confirm, it would otherwise
       // answer as if the account were made, and nobody would ever be sent a
@@ -422,10 +483,17 @@ const withMail = (
         readonly path?: string;
         readonly body?: unknown;
       }) => {
+        if (ctx.path !== undefined && codePaths.has(ctx.path)) {
+          const body = decodeAddress(ctx.body);
+          if (Option.isSome(body)) {
+            await takeTry(body.value.email);
+          }
+          return;
+        }
         if (ctx.path !== "/sign-up/email") {
           return;
         }
-        const body = decodeSignUp(ctx.body);
+        const body = decodeAddress(ctx.body);
         if (
           Option.isNone(body) ||
           !(await ask(policy.mayCreateAccount(body.value.email)))
@@ -489,6 +557,15 @@ const make = Effect.gen(function* () {
               CodeMailRepositoryD1.layer,
               Layer.succeed(Mailer, mailer.value),
             ]),
+            Layer.provide(control),
+          ),
+        ),
+        yield* Effect.provide(
+          Effect.gen(function* () {
+            return yield* CodeTries;
+          }),
+          CodeTries.layer.pipe(
+            Layer.provide(CodeTryRepositoryD1.layer),
             Layer.provide(control),
           ),
         ),

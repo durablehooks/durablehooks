@@ -19,6 +19,7 @@ import { Locator, Scene, Story } from "@effect/ui/testing";
 import { Effect, Layer, Option, Redacted } from "effect";
 import {
   codeRefusal,
+  codeTriesUsed,
   common,
   sentAgain,
   Step,
@@ -107,6 +108,13 @@ describe("the way in's words", () => {
     );
     expect(codeRefusal(refused(429, null, 42))).toBe(
       "Too many tries. Try again in 42 seconds.",
+    );
+    // The address had its fifteen tries for the hour, whoever made them.
+    expect(codeRefusal(refused(429, "TOO_MANY_CODE_TRIES", 2400))).toBe(
+      "Too many codes have been tried for this address in the last hour, so none can be checked for now. Try again in 40 minutes, with the code in your newest mail, or send a new one if it has expired.",
+    );
+    expect(codeRefusal(refused(429, "TOO_MANY_CODE_TRIES"))).toMatch(
+      /^Too many codes have been tried for this address in the last hour, so none can be checked for now. Try again later,/,
     );
     expect(codeRefusal(refused(0))).toMatch(/could not be reached/);
     expect(codeRefusal(refused(400, "PASSWORD_TOO_SHORT"))).toMatch(
@@ -802,5 +810,35 @@ describe("the way in's Commands", () => {
       ]);
       expect(seen).toEqual(["123456", "123456", "correct-horse"]);
     }),
+  );
+  it.effect(
+    "a code's step says when an address had its tries for the hour",
+    () =>
+      Effect.gen(function* () {
+        const tries = refused(429, "TOO_MANY_CODE_TRIES", 600);
+        const layer = Layer.mergeAll(
+          ConfirmEmail.layerNoDeps,
+          ResetPassword.layerNoDeps,
+        ).pipe(
+          Layer.provide(
+            signIn({
+              confirmEmail: () => Effect.fail(tries),
+              resetPassword: () => Effect.fail(tries),
+            }),
+          ),
+        );
+        const code = Redacted.make("123456");
+        const message = codeTriesUsed(600);
+        expect(message).toMatch(/Try again in 10 minutes/);
+        expect(
+          yield* Effect.all([
+            ConfirmEmail.make({ email, code }).effect,
+            ResetPassword.make({ email, code, password }).effect,
+          ]).pipe(Effect.provide(layer)),
+        ).toEqual([
+          ConfirmEmailPageMessage.FailedConfirmEmail({ message }),
+          ResetPasswordPageMessage.FailedResetPassword({ message }),
+        ]);
+      }),
   );
 });

@@ -10,10 +10,10 @@
  * and over, from however many places. Both are kept in the control
  * database (`CodeMailRepository`), so they hold across every isolate.
  *
- * The hour is also what bounds guessing. A code is six digits and void
- * after three wrong tries, and a new code needs a new mail, so an address
- * can be guessed at fifteen times an hour at most, however many machines
- * try.
+ * The hour does not bound guessing: the sign-in system stores a new code
+ * when one is asked for after the last was used up, before it asks for the
+ * mail, so a held mail still leaves a new code with new tries. Guessing is
+ * bounded by `CodeTries`, fifteen tries an hour at an address.
  *
  * A held mail is not an error: the code sent less than a minute ago still
  * works (the sign-in system sends the same code again while it is good),

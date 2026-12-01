@@ -170,6 +170,21 @@ export const codeMails = sqliteTable("code_mails", {
 });
 
 /**
+ * How many times a code was tried for each address in the hour being
+ * counted, so that none is guessed at more than fifteen times an hour
+ * however many codes it is sent (`CodeTries`). Counted for any address,
+ * whether or not an account has it. Never the code tried.
+ */
+export const codeTries = sqliteTable("code_tries", {
+  /** In lower case, as addresses are compared. */
+  address: text("address").primaryKey(),
+  /** When the hour being counted began, in milliseconds since the epoch. */
+  hourStartedAt: integer("hour_started_at").notNull(),
+  /** How many tries were counted since then, refused ones included. */
+  hourCount: integer("hour_count").notNull(),
+});
+
+/**
  * How many invitations each address was mailed in the hour being counted,
  * so that none is mailed more than three an hour, from however many
  * workspaces and operators (`InvitationMails`). The same shape as
@@ -209,6 +224,7 @@ export const relations = defineRelations({
   signUpAllowlist,
   disabledAccounts,
   codeMails,
+  codeTries,
   invitationMails,
   clientCounts,
 });

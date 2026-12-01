@@ -165,7 +165,8 @@ contexts/      bounded contexts: pure domain and use cases
                  who may sign up and sign in, the mail an account is sent
                  (`AccountMail`, worded by `RenderedMail`, sent through the
                  `Mailer` port, one code a minute and five an hour to
-                 an address by `AccountMails`), invitations into a
+                 an address by `AccountMails`, fifteen tries at a code
+                 an hour for an address by `CodeTries`), invitations into a
                  workspace (`Invitations`, the roles in `WorkspaceRole`,
                  three invitation mails an hour to an address by
                  `InvitationMails`), and the operators, their use cases
@@ -185,7 +186,8 @@ adapters/      implementations of the contexts' ports
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
-                 counts per client address), invitations read from Better
+                 tries at each address's codes, the counts per client
+                 address), invitations read from Better
                  Auth's table and written through its server API
                  (`InvitationRepositoryD1.ts`, `InvitedAddressesD1.ts`), and
                  the Usage database, the ledger (`usageSchema.ts`,
@@ -603,8 +605,14 @@ tests set. The API, ingest and admin Workers all read that switch.
   asking again never voids one already sent. Every code mail goes through
   `AccountMails`, which sends an address at most one a minute and five an
   hour (the `code_mails` table); held, the answer is unchanged and nothing
-  is sent. The hour is what bounds guessing a code: three tries a code, a
-  new code only with a new mail, so fifteen tries an hour at one address.
+  is sent. The mail's hour does not bound guessing, since Better Auth
+  stores a new code with new tries when the last is used up whether or
+  not its mail goes: `CodeTries` does. Every served path that checks a
+  code (`verify-email`, `check-verification-otp`, `reset-password`) first
+  takes one of the address's 15 tries an hour (`codeTriesAnHour`, the
+  `code_tries` table, counted for any address, with an account or not),
+  in a `before` hook in `Auth.ts`; past them it is a 429
+  `TOO_MANY_CODE_TRIES` with `Retry-After`, before the code is looked at.
   Better Auth's paths for signing in by code alone, changing an address
   and links instead of codes are not served (`notServed`). Whatever the
   setting, a password sign-in and a sign-up, with mail every code path,
@@ -877,7 +885,7 @@ tests set. The API, ingest and admin Workers all read that switch.
   when the stack deploys, among them `verification` (codes, encrypted)
   and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
   `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`,
-  `invitation_mails`, `client_counts`) are in `adapters/d1`;
+  `code_tries`, `invitation_mails`, `client_counts`) are in `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A

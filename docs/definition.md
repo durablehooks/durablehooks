@@ -319,9 +319,18 @@ Each ends in something that runs.
 - **A code asked for within the minute is not sent, and says so to
   nobody.** The answer is the same as if it had been: the code sent less
   than a minute before still works. The same holds for a sixth code
-  within an hour, which is what keeps guesses at one address's code to
-  fifteen an hour; someone who truly needs a sixth waits out the hour and
+  within an hour; someone who truly needs a sixth waits out the hour and
   is not told to.
+- **A code is tried at most fifteen times an hour for one address,**
+  however many codes it was sent, from however many machines: five codes'
+  three tries. The mail's limit alone does not bound it, since the
+  sign-in system makes a new code with new tries whenever the last is
+  used up, mail or not. A sixteenth is refused before the code is looked
+  at, for an address with an account or without, so it says nothing of
+  who has one. Someone mistyping in earnest never meets it; someone
+  guessing at a stranger's address can lock that address out of
+  confirming or resetting for the rest of the hour, which is the price of
+  the bound.
 - **An operator whose address is not confirmed cannot sign in to the
   control plane.** The admin origin passes on only sign-in, sign-out, the
   session and a passkey's sign-in, never the code's endpoints, so the code
