@@ -63,8 +63,9 @@ attempt is recorded as not sent, with the reason, and retried as any
 failed attempt is. Once the URL is put right the next retry goes there; a
 delivery whose retries ran out goes there when you
 [replay it](/docs/deliveries#replay). Marking the destination
-`via: "listen"` instead applies to webhooks received from then on: the
-ones already waiting stay with the cloud, and stay refused.
+`via: "listen"` applies only to webhooks received from then on: the ones
+already waiting are still sent by the cloud, to the destination's URL, so
+they stay refused for as long as that URL is not public.
 
 ## Setting routing
 
