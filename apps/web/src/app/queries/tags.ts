@@ -55,6 +55,11 @@ export const InvitationsTag = Query.Tag("invitations");
  * environment's change log: they are the control database's.
  */
 export const SavedViewsTag = Query.Tag("saved-views");
+/**
+ * Who an environment's alerts go to. Not in the change log: a change made
+ * here is read again by the command that made it, and nothing is pushed.
+ */
+export const AlertsTag = Query.Tag("alerts");
 /** The signed-in person's own passkeys. */
 export const PasskeysTag = Query.Tag("passkeys");
 /**

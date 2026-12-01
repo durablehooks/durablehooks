@@ -21,8 +21,23 @@
  * arguments or result. The API Worker wraps each in `Redacted` on its side.
  * The secrets keys never cross at all: `secretsKeys` answers their
  * fingerprints, and `resealSecrets` counts.
+ *
+ * An alert webhook's address is a secret too, and crosses the same way:
+ * in the clear when it is set (`SetAlertWebhookWire`) and when the alerter
+ * asks for it to post (`AlertWebhookWire`), and on no other call. Every
+ * other answer about alerts says its host and last four.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import {
+  AlertsKeyUnavailable,
+  WebhookUnreadable,
+} from "@durablehooks/alerts/application/Cipher";
+import { NothingToAlert } from "@durablehooks/alerts/application/NothingToAlert";
+import {
+  AlertSettings,
+  Channel,
+} from "@durablehooks/alerts/domain/AlertSettings";
+import { InvalidWebhookUrl } from "@durablehooks/alerts/domain/WebhookUrl";
 import { Presence } from "@durablehooks/api/Presence";
 import { SourcesOverview } from "@durablehooks/api/Sources";
 import { Activity } from "@durablehooks/delivery/application/Activity";
@@ -174,6 +189,19 @@ export const TestEventWire = Schema.toCodecJson(
     fault: Schema.NullOr(Fault),
   }),
 );
+/** Who an environment's alerts go to: never the webhook's address. */
+export const AlertSettingsWire = Schema.toCodecJson(AlertSettings);
+/** An alert webhook to set: its address, in the clear (see above). */
+export const SetAlertWebhookWire = Schema.Struct({
+  url: Schema.NonEmptyString,
+  setBy: Schema.String,
+});
+/** The alert webhook's address, in the clear, for the alerter; or none. */
+export const AlertWebhookWire = Schema.NullOr(
+  Schema.Struct({ url: Schema.NonEmptyString }),
+);
+/** How a test alert leaves: its channels. */
+export const AlertChannelsWire = Schema.Array(Channel);
 /** What re-encrypting an environment's secrets did (`Secrets.reseal`). */
 export const ResealedWire = Schema.Struct({
   resealed: Schema.Int,
@@ -488,7 +516,43 @@ export interface EnvironmentRpc {
    */
   readonly resealSecrets: (
     environmentId: EnvironmentId,
-  ) => Call<typeof ResealedWire, SecretsKeyUnavailable>;
+  ) => Call<typeof ResealedWire, SecretsKeyUnavailable | AlertsKeyUnavailable>;
+
+  /** Who the environment's alerts go to. Never the webhook's address. */
+  readonly alertSettings: () => Call<typeof AlertSettingsWire>;
+
+  /** Mails the workspace's members its alerts, or stops. */
+  readonly setMailAlerts: (on: boolean) => Call<typeof AlertSettingsWire>;
+
+  /**
+   * Sets the webhook alerts are posted to, in place of any: checked
+   * (`InvalidWebhookUrl`), encrypted, and answered by its host and last
+   * four. Whether the deployment posts to such an address is the API's
+   * to check before, and the alerter's at send time.
+   */
+  readonly setAlertWebhook: (
+    environmentId: EnvironmentId,
+    input: (typeof SetAlertWebhookWire)["Encoded"],
+  ) => Call<typeof AlertSettingsWire, InvalidWebhookUrl | AlertsKeyUnavailable>;
+
+  /** Removes the alert webhook, if one is set. */
+  readonly removeAlertWebhook: () => Call<typeof AlertSettingsWire>;
+
+  /**
+   * Hands a test alert off to everyone who is told, the way every alert
+   * leaves; answers by which channels. `NothingToAlert` with nobody.
+   */
+  readonly testAlert: (
+    environmentId: EnvironmentId,
+  ) => Call<typeof AlertChannelsWire, NothingToAlert>;
+
+  /**
+   * The alert webhook's address, decrypted, for the alerter to post to:
+   * the one call that answers it. Not on the public API.
+   */
+  readonly alertWebhook: (
+    environmentId: EnvironmentId,
+  ) => Call<typeof AlertWebhookWire, AlertsKeyUnavailable | WebhookUnreadable>;
 
   /**
    * The secrets keys this object's instance runs with: the sealing version
@@ -602,5 +666,9 @@ export class Environment extends Cloudflare.DurableObject<
     RequestHeld,
     SigningUnavailable,
     TestEventRefused,
+    AlertsKeyUnavailable,
+    WebhookUnreadable,
+    InvalidWebhookUrl,
+    NothingToAlert,
   ],
 }) {}

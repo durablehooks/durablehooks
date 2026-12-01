@@ -20,6 +20,8 @@ import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts
 import { RequestPageNoDeps } from "../../src/app/pages/requests/RequestPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
+  alertsView,
+  noAlerts,
   activity,
   delivery,
   deliveryId,
@@ -55,7 +57,8 @@ describe("OverviewPage", () => {
           s
             .loaded("sources", sources())
             .loaded("routing", routing())
-            .loaded("issues", noIssues),
+            .loaded("issues", noIssues)
+            .loaded("alerts", noAlerts),
         ),
       ),
     );
@@ -187,6 +190,51 @@ describe("OverviewPage", () => {
         ).toHaveAttribute(
           "href",
           `/env/${environmentId}/issues?issue=${issue(1).id}`,
+        );
+      }),
+  );
+
+  it.effect(
+    "a failing destination's banner says whether anyone is alerted, and nothing leads the page without one",
+    () =>
+      Effect.gen(function* () {
+        const line = Locator.attr("data-slot", "alerts-line");
+        const healthy = yield* open();
+        healthy.loaded(
+          "activity",
+          activity({
+            failed: 0,
+            pending: 0,
+            destinations: [billingDown.destinations[1]!],
+          }),
+        );
+        healthy.expect(line).toBeAbsent();
+
+        const s = yield* open();
+        s.loaded("activity", billingDown);
+        s.expect(line).toHaveText(
+          /No one is alerted when a destination fails\. Set up alerts/,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "Set up alerts" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/settings?section=alerts`,
+        );
+
+        s.loaded(
+          "alerts",
+          alertsView({
+            webhook: {
+              host: "hooks.slack.com",
+              lastFour: "WXYZ",
+              setAt: now,
+              setBy: "user_1",
+            },
+          }),
+        );
+        s.expect(line).toHaveText(
+          /Alerts go to hooks\.slack\.com\. Alert settings/,
         );
       }),
   );
@@ -332,7 +380,7 @@ describe("OverviewPage", () => {
           freshness: "live",
           local: null,
         });
-        s.loaded("issues", noIssues);
+        s.loaded("issues", noIssues).loaded("alerts", noAlerts);
         s.loaded("routing", routing())
           .loaded(
             "sources",
@@ -487,7 +535,7 @@ describe("OverviewPage", () => {
           freshness: "live",
           local: null,
         });
-        s.loaded("issues", noIssues);
+        s.loaded("issues", noIssues).loaded("alerts", noAlerts);
         const quiet = activity({
           sources: [
             {

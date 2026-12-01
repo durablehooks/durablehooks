@@ -1,6 +1,6 @@
 ---
 title: Issues
-description: How Durablehooks groups a destination's failed attempts into issues, and how an issue is acknowledged and resolved.
+description: How Durablehooks groups a destination's failed attempts into issues, how an issue is acknowledged and resolved, and who is alerted when one opens.
 ---
 
 When attempts to one of your destinations fail, Durablehooks groups them
@@ -67,6 +67,43 @@ banner has **Open issue** when the destination has an open issue.
 Neither changes a delivery: to send failed deliveries again, replay them
 from [Deliveries](/docs/deliveries#replay).
 
+## Alerts
+
+Durablehooks can tell you when an issue opens and when it is resolved, so
+you hear of a failing destination without watching the dashboard. Set it
+up in the environment's **Settings**, under **Alerts**:
+
+- **By mail**: every member of the workspace is mailed (only at an address
+  they have confirmed). Offered where your service sends mail.
+- **Webhook**: an address alerts are posted to as JSON, in the shape a
+  Slack incoming webhook takes
+  (`{"text": ..., "blocks": [...]}`), so a Slack webhook's address works as
+  it is; any endpoint that takes a JSON `POST` can read it too. The
+  address is a secret (whoever has a Slack webhook's address can post to
+  its channel): once set it is never shown again, only its host and last
+  four characters. **Replace** sets another, **Remove** stops posting.
+
+An alert says which environment and destination, how the attempts failed
+(**503 Service Unavailable**, **Timed out**, **Could not connect**), how
+many attempts failed and deliveries were affected, when it started, and
+links to the issue. It never carries a webhook's body or headers, or your
+destination's address.
+
+When you are alerted:
+
+- **When an issue opens.** At most one such alert per destination every
+  15 minutes: an issue that opens sooner is held, and once the 15 minutes
+  are up, if it is still open, one alert tells every issue of that
+  destination that was held. One resolved while it was held is never
+  alerted.
+- **When an issue you were alerted of is resolved**, on its own or by
+  hand. Acknowledging one sends nothing.
+
+**Send a test alert** sends one to everyone who is told now, the way an
+alert is sent. The Issues screen and the Overview's banner say whether
+alerts are on for the environment, with a link to set them up when they
+are not.
+
 ## From the terminal
 
 ```bash
@@ -76,6 +113,10 @@ dh issues get iss_01...           # one issue: its last failure, and how it stan
 dh issues ack iss_01...           # acknowledge it
 dh issues resolve iss_01...       # resolve it by hand
 dh tail                           # prints each issue as it opens and is resolved
+dh alerts get                     # who is alerted
+dh alerts set --mail on           # mail the workspace's members
+printf %s "$SLACK_WEBHOOK_URL" | dh alerts set --webhook-url   # post alerts to a webhook
+dh alerts test                    # send a test alert
 ```
 
-See [the CLI reference](/docs/cli#issues).
+See [the CLI reference](/docs/cli#issues), and [its alerts](/docs/cli#alerts).

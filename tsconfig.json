@@ -35,6 +35,9 @@
       "path": "contexts/notices"
     },
     {
+      "path": "contexts/alerts"
+    },
+    {
       "path": "adapters/sqlite"
     },
     {
@@ -75,6 +78,9 @@
     },
     {
       "path": "apps/notifier"
+    },
+    {
+      "path": "apps/alerter"
     },
     {
       "path": "apps/cli"

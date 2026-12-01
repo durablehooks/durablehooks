@@ -62,6 +62,8 @@ import * as Issues from "../../domain/Issues.ts";
 import { byWhom, type Names, namesMember } from "../../domain/Timeline.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import { GetIssue } from "../../queries/GetIssue.ts";
+import { GetAlerts } from "../../queries/GetAlerts.ts";
+import { AlertsLine } from "../../components/AlertsLine.ts";
 import { ListIssues } from "../../queries/ListIssues.ts";
 import { ListMembers } from "../../queries/ListMembers.ts";
 import { IssuesTag, unlessPushed } from "../../queries/tags.ts";
@@ -233,6 +235,13 @@ export const IssuesPageNoDeps = Html.component({
   message: IssuesPageMessage,
   queries: {
     page: { query: ListIssues, args: ({ props }) => listArgs(props.route) },
+    // Who is told of an issue, said in a line under the title.
+    alerts: {
+      query: GetAlerts,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
+    },
     issue: {
       query: GetIssue,
       args: ({ props }) =>
@@ -449,6 +458,13 @@ export const IssuesPageNoDeps = Html.component({
         title: "Issues",
         description:
           "A destination's failures of one kind, grouped for as long as they last.",
+      }),
+      AlertsLine(h, {
+        environmentId: route.params.environmentId,
+        view: AsyncResult.isSuccess(h.queries.alerts)
+          ? h.queries.alerts.value
+          : undefined,
+        class: cn("-mt-2 mb-4"),
       }),
       FilterBar(h).children(
         Filter(h, {
@@ -694,6 +710,7 @@ export const IssuesPage = IssuesPageNoDeps.pipe(
   Component.provide([
     ListIssues.layer,
     GetIssue.layer,
+    GetAlerts.layer,
     ListMembers.layer,
     AcknowledgeIssue.layer,
     ResolveIssue.layer,

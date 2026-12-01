@@ -72,8 +72,21 @@
  * opens, counts in or resolves its destination's issues in its own
  * transaction (`settle`), so `recordAttempt`, a machine's `Outcome` and
  * the sweep need nothing here; `acknowledgeIssue` and `resolveIssue` are
- * published, as every call that writes to the log is. Nobody is told of an
- * issue but the log's watchers yet (`IssueListener.none`).
+ * published, as every call that writes to the log is.
+ *
+ * **Alerts** (`@durablehooks/alerts`) hang off issues: the delivery
+ * context's `IssueListener` is filled here with the alerts context's
+ * `Alerts.heard`, told each issue that opened or was resolved in that
+ * context's own terms (`changeOf`: identifiers, the destination, the kind,
+ * the counts; an acknowledgement is not told). It decides by the rate rule
+ * what to tell, records it, and hands each alert off on the alerts queue
+ * (`AlertQueueResource.ts`), never failing or holding up the attempt that
+ * caused it. An alert held by the rate rule is told on the alarm, as a
+ * third asker of its own (`Alarm.ts`). A held issue is read as it stands
+ * then through the delivery context's repository (`LiveIssues`), the one
+ * other place the two meet. The alert webhook is encrypted on the same
+ * keys as secrets (`AlertsCipher`), decrypted only for the alerter
+ * (`alertWebhook`), and re-encrypted by `resealSecrets` with them.
  *
  * **The alarm** has two askers, the sweep and usage, and `Alarm.ts` keeps
  * it for both: the only code that touches it. A purge takes it back,
@@ -156,6 +169,24 @@ import {
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
 import { IssueListener } from "@durablehooks/delivery/application/IssueListener";
+import { IssueRepository } from "@durablehooks/delivery/application/IssueRepository";
+import type { Issue } from "@durablehooks/delivery/domain/Issue";
+import type { IssueEvent } from "@durablehooks/delivery/domain/IssueEvent";
+import {
+  AlertQueue as AlertQueuePort,
+  AlertQueueError,
+} from "@durablehooks/alerts/application/AlertQueue";
+import { Alerts } from "@durablehooks/alerts/application/Alerts";
+import { AlertsWakeup } from "@durablehooks/alerts/application/AlertsWakeup";
+import { Cipher as AlertsCipherPort } from "@durablehooks/alerts/application/Cipher";
+import { LiveIssues } from "@durablehooks/alerts/application/LiveIssues";
+import type {
+  AlertIssue,
+  IssueChange,
+} from "@durablehooks/alerts/domain/Alert";
+import * as AlertSettingsRepositorySqlite from "@durablehooks/sqlite/AlertSettingsRepositorySqlite";
+import * as AlertStateSqlite from "@durablehooks/sqlite/AlertStateSqlite";
+import * as AlertsCipher from "@durablehooks/secrets-store/AlertsCipher";
 import { Issues } from "@durablehooks/delivery/application/Issues";
 import { Listeners } from "@durablehooks/delivery/application/Listeners";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
@@ -246,6 +277,7 @@ import {
 import { Aead, Kdf, Mac, SecureRandom } from "effect/crypto";
 import { HttpServerResponse } from "effect/http";
 import * as Alarm from "./Alarm.ts";
+import { AlertQueue, AlertQueueMessage } from "./AlertQueueResource.ts";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
 import * as Milestones from "./Milestones.ts";
 import * as RelaySockets from "./RelaySockets.ts";
@@ -255,6 +287,10 @@ import {
 } from "./UsageReportQueueResource.ts";
 import * as WatcherSockets from "./WatcherSockets.ts";
 import {
+  AlertChannelsWire,
+  AlertSettingsWire,
+  AlertWebhookWire,
+  SetAlertWebhookWire,
   ActivityWire,
   AppliedRoutingWire,
   AttemptDetailWire,
@@ -363,6 +399,8 @@ const decodeSourceName = decode(SourceName);
 const decodeText = decode(Schema.String);
 const decodeCheckAgainQuery = decode(CheckAgainQueryWire);
 const decodeTestEvent = decode(TestEventWire);
+const decodeSetAlertWebhook = decodeSecretInput(SetAlertWebhookWire);
+const decodeOn = decode(Schema.Boolean);
 // What a marker holds was written by this code: one that does not decode
 // is a defect, as any other value of ours that does not.
 const decodeUsageReports = decode(UsageReportsWire);
@@ -399,8 +437,53 @@ const encodeCheckedAgain = encode(CheckedAgainWire);
 const encodeCheckedAgainBatch = encode(CheckedAgainBatchWire);
 const encodeTimeline = encode(TimelineWire);
 const encodeAttemptDetail = encode(AttemptDetailWire);
+const encodeAlertSettings = encode(AlertSettingsWire);
+const encodeAlertWebhook = encode(AlertWebhookWire);
+const encodeAlertChannels = encode(AlertChannelsWire);
+const encodeAlertMessage = encode(AlertQueueMessage);
+
+/** An issue as the alerts context is told it. */
+const alertIssueOf = (issue: Issue): AlertIssue => ({
+  issueId: issue.id,
+  destination: issue.destination,
+  kind: issue.kind,
+  attemptsFailed: issue.attemptsFailed,
+  deliveriesAffected: issue.deliveriesAffected,
+  startedAt: issue.firstSeenAt,
+});
+
+/**
+ * What the alerts context is told of an issue event: an opening or a
+ * resolving, as it stood then; an acknowledgement is nothing to tell.
+ */
+const changeOf = (event: IssueEvent): IssueChange | null => {
+  const issue: AlertIssue = {
+    issueId: event.issueId,
+    destination: event.destination,
+    kind: event.kind,
+    attemptsFailed: event.attemptsFailed,
+    deliveriesAffected: event.deliveriesAffected,
+    startedAt: event.occurredAt,
+  };
+  switch (event._tag) {
+    case "IssueOpened":
+      return { _tag: "IssueOpened", issue };
+    case "IssueAcknowledged":
+      return null;
+    case "IssueResolved":
+      return {
+        _tag: "IssueResolved",
+        // An event's time is its own: when the issue started is what
+        // alerts kept of its opening.
+        issue,
+        resolvedAt: event.occurredAt,
+        byHand: event.by !== null,
+      };
+  }
+};
 
 const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeStoredIssueId = Schema.decodeUnknownOption(IssueId);
 
 /**
  * The one key a deleted environment's storage keeps. Its presence is what
@@ -545,6 +628,8 @@ export default Environment.make(
     );
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const usageQueue = yield* Cloudflare.Queues.WriteQueue(UsageReportQueue);
+    // Where a tenant's alerts are handed off: never fails its caller.
+    const alertQueue = yield* Cloudflare.Queues.WriteQueue(AlertQueue);
     // Where the environment's milestones are told: never fails its caller.
     const notices = yield* QueuedNotices.bind;
     // The secrets keys, a version each: bound to this Worker alone, each
@@ -702,6 +787,12 @@ export default Environment.make(
         listSecrets: () => gone,
         resealSecrets: (_environmentId: unknown) => gone,
         secretsKeys: () => gone,
+        alertSettings: () => gone,
+        setMailAlerts: (_on: unknown) => gone,
+        setAlertWebhook: (_environmentId: unknown, _input: unknown) => gone,
+        removeAlertWebhook: () => gone,
+        testAlert: (_environmentId: unknown) => gone,
+        alertWebhook: (_environmentId: unknown) => gone,
         sources: () => gone,
         getRequest: (_id: unknown) => gone,
         requestDeliveries: (_id: unknown) => gone,
@@ -962,6 +1053,93 @@ export default Environment.make(
         Effect.provide(SecretsCrypto),
       );
 
+      // Alerts, on the same keys as secrets, bound to where they are stored.
+      const alertsCipher = yield* AlertsCipher.make(secretsKeys).pipe(
+        Effect.provide(SecretsCrypto),
+      );
+
+      // One message per alert and channel, in batches of the most one call
+      // may send.
+      const AlertQueueLive = Layer.succeed(
+        AlertQueuePort,
+        AlertQueuePort.of({
+          send: (messages) =>
+            Effect.gen(function* () {
+              const bodies = yield* Effect.forEach(
+                messages,
+                encodeAlertMessage,
+              );
+              for (const batch of Arr.chunksOf(bodies, maxBatch)) {
+                yield* alertQueue.sendBatch(batch.map((body) => ({ body })));
+              }
+            }).pipe(
+              Effect.mapError((cause) => new AlertQueueError({ cause })),
+              Effect.provideContext(runtime),
+            ),
+        }),
+      );
+
+      // An issue held by the rate rule, as it stands when it is told: read
+      // from the delivery context's own repository.
+      const LiveIssuesLive = Layer.effect(
+        LiveIssues,
+        Effect.map(Effect.service(IssueRepository), (repository) =>
+          LiveIssues.of({
+            find: (issueId) =>
+              Option.match(decodeStoredIssueId(issueId), {
+                onNone: () => Effect.succeed(Option.none<AlertIssue>()),
+                onSome: (id) =>
+                  Effect.map(repository.findById(id), (found) =>
+                    Option.map(
+                      Option.filter(found, (issue) => issue.isLive),
+                      alertIssueOf,
+                    ),
+                  ),
+              }),
+          }),
+        ),
+      );
+
+      const alertServices = yield* Layer.build(
+        Alerts.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              AlertSettingsRepositorySqlite.layer,
+              AlertStateSqlite.layer,
+              LiveIssuesLive.pipe(Layer.provide(IssueRepositorySqlite.layer)),
+            ),
+          ),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(AlertsCipherPort, alertsCipher),
+              AlertQueueLive,
+              Layer.succeed(AlertsWakeup, AlertsWakeup.of(alarm.alerts)),
+            ),
+          ),
+          Layer.provide(Layer.succeed(Database, db)),
+          Layer.provide(SecureRandom.layerWebCrypto),
+        ),
+      );
+      const alerts = Context.get(alertServices, Alerts);
+
+      // Each issue that opened or was resolved, told to alerts once
+      // stored. `heard` never fails, and the hand-off is bounded.
+      const IssueListenerLive = Layer.succeed(
+        IssueListener,
+        IssueListener.of({
+          heard: (events) => {
+            const changes = events.flatMap((event) => {
+              const change = changeOf(event);
+              return change === null ? [] : [change];
+            });
+            const first = events[0];
+            return first === undefined || changes.length === 0
+              ? Effect.void
+              : alerts.heard(first.environmentId, changes);
+          },
+        }),
+      );
+
       const services = yield* Layer.build(
         Layer.mergeAll(
           Requests.layer,
@@ -1014,9 +1192,8 @@ export default Environment.make(
               UsageWakeupLive,
               StorageSizeLive,
               FlushPolicy.layerWith(flushSchedule),
-              // Nobody is told of an issue yet but the change log's
-              // watchers, who read it from the log.
-              IssueListener.none,
+              // Alerts are told of each issue that opened or was resolved.
+              IssueListenerLive,
             ),
           ),
           Layer.provide(Layer.succeed(Database, db)),
@@ -1177,6 +1354,20 @@ export default Environment.make(
         }
       });
 
+      // Alerts' part of the alarm: issues held by the rate rule whose
+      // window is over are told. Never fails the alarm.
+      const alertsDue = Effect.gen(function* () {
+        const id = yield* environmentId;
+        if (Option.isSome(id)) {
+          yield* alerts.due(id.value);
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not tell alerts that were due", cause),
+        ),
+        Effect.withSpan("Environment.alertsDue"),
+      );
+
       // One line each time an instance starts: in a log, a line between two
       // calls means the object was evicted in between, which is how the
       // integration tests know that an eviction they waited for happened.
@@ -1191,6 +1382,8 @@ export default Environment.make(
           Effect.logError("could not schedule the sweep on start", error),
         ),
       );
+      // And alerts': issues held when an earlier instance stopped.
+      yield* alerts.schedule;
       // And usage's: hours an earlier instance counted, or sent and never
       // heard back about, are reported.
       yield* metering.schedule.pipe(
@@ -1365,7 +1558,11 @@ export default Environment.make(
             purged
               ? goneHandlers.alarm()
               : published(
-                  alarm.fired({ sweep: sweepOnAlarm(), report: reportUsage }),
+                  alarm.fired({
+                    sweep: sweepOnAlarm(),
+                    report: reportUsage,
+                    alerts: alertsDue,
+                  }),
                 ),
           ),
         pause: () =>
@@ -1816,7 +2013,69 @@ export default Environment.make(
               const id = yield* ownId(
                 yield* decodeEnvironmentId(environmentId),
               );
-              return yield* encodeResealed(yield* secrets.reseal(id));
+              const ofSecrets = yield* secrets.reseal(id);
+              // The alert webhook is under the same keys.
+              const ofAlerts = yield* alerts.reseal(id);
+              return yield* encodeResealed({
+                resealed: ofSecrets.resealed + ofAlerts.resealed,
+                unreadable: ofSecrets.unreadable + ofAlerts.unreadable,
+              });
+            }),
+          ),
+        // Alerts' settings write nothing to the change log: not published.
+        alertSettings: () =>
+          refuseIfPurged(
+            alerts.settings.pipe(Effect.flatMap(encodeAlertSettings)),
+          ),
+        setMailAlerts: (on: unknown) =>
+          refuseIfPurged(
+            decodeOn(on).pipe(
+              Effect.flatMap(alerts.setMail),
+              Effect.flatMap(encodeAlertSettings),
+            ),
+          ),
+        setAlertWebhook: (environmentId: unknown, input: unknown) =>
+          refuseIfPurged(
+            Effect.gen(function* () {
+              const id = yield* ownId(
+                yield* decodeEnvironmentId(environmentId),
+              );
+              const setting = yield* decodeSetAlertWebhook(input);
+              const settings = yield* alerts.setWebhook({
+                environmentId: id,
+                url: Redacted.make(setting.url),
+                setBy: setting.setBy,
+              });
+              return yield* encodeAlertSettings(settings);
+            }),
+          ),
+        removeAlertWebhook: () =>
+          refuseIfPurged(
+            alerts.removeWebhook.pipe(Effect.flatMap(encodeAlertSettings)),
+          ),
+        testAlert: (environmentId: unknown) =>
+          refuseIfPurged(
+            Effect.gen(function* () {
+              const id = yield* ownId(
+                yield* decodeEnvironmentId(environmentId),
+              );
+              return yield* encodeAlertChannels(yield* alerts.test(id));
+            }),
+          ),
+        // The one answer with the webhook's address: for the alerter.
+        alertWebhook: (environmentId: unknown) =>
+          refuseIfPurged(
+            Effect.gen(function* () {
+              const id = yield* ownId(
+                yield* decodeEnvironmentId(environmentId),
+              );
+              const url = yield* alerts.webhookUrl(id);
+              return yield* encodeAlertWebhook(
+                Option.match(url, {
+                  onNone: () => null,
+                  onSome: (value) => ({ url: Redacted.value(value) }),
+                }),
+              );
             }),
           ),
         secretsKeys: () =>

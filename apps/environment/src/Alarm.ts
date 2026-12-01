@@ -1,6 +1,7 @@
 /**
- * The object's one alarm, kept for its two askers: the sweep, through the
- * delivery context's `Wakeup`, and usage, through `UsageWakeup`. This is
+ * The object's one alarm, kept for its three askers: the sweep, through
+ * the delivery context's `Wakeup`, usage, through `UsageWakeup`, and
+ * alerts, through `AlertsWakeup`. This is
  * the only code that calls `setAlarm`, `getAlarm` or `deleteAlarm`
  * (AGENTS.md, "An object has one alarm"): a second caller would move the
  * other's wake-up. The rules, which time the alarm is set to and who runs
@@ -32,6 +33,7 @@ import * as AlarmTimes from "./AlarmTimes.ts";
 const keys = {
   sweep: "durablehooks.wakeup.sweep",
   usage: "durablehooks.wakeup.usage",
+  alerts: "durablehooks.wakeup.alerts",
 } as const satisfies Record<AlarmTimes.Asker, string>;
 
 /** What this instance knows; `undefined` until it is first read. */
@@ -52,12 +54,17 @@ export const make = (
     if (known !== undefined) {
       return known;
     }
-    const stored = yield* storage.get<number>([keys.sweep, keys.usage]);
+    const stored = yield* storage.get<number>([
+      keys.sweep,
+      keys.usage,
+      keys.alerts,
+    ]);
     const alarm = yield* storage.getAlarm();
     known = {
       times: {
         sweep: stored.get(keys.sweep) ?? null,
         usage: stored.get(keys.usage) ?? null,
+        alerts: stored.get(keys.alerts) ?? null,
       },
       alarm,
     };
@@ -85,7 +92,7 @@ export const make = (
   /** Stores the askers' times that changed, then sets the alarm. */
   const store = (state: Known, next: AlarmTimes.Times) =>
     Effect.gen(function* () {
-      for (const asker of ["sweep", "usage"] as const) {
+      for (const asker of AlarmTimes.askers) {
         if (next[asker] === state.times[asker]) {
           continue;
         }
@@ -135,10 +142,14 @@ export const make = (
     usage: {
       noLaterThan: noLaterThan("usage"),
     },
+    /** Alerts' wake-up: the alerts context's `AlertsWakeup`. */
+    alerts: {
+      noLaterThan: noLaterThan("alerts"),
+    },
 
     /**
      * Runs the alarm's handlers: `sweep` every time, `report` only if
-     * usage's own time has come. Each one's time is cleared before it
+     * usage's own time has come, `alerts` only if theirs has. Each one's time is cleared before it
      * runs, and each asks again for what it still needs; then the alarm is
      * set to what they asked for. A sweep that fails fails the alarm, so
      * Cloudflare runs it again; the alarm is then left as Cloudflare has
@@ -147,15 +158,19 @@ export const make = (
     fired: <A, E, R>(handlers: {
       readonly sweep: Effect.Effect<A, E, R>;
       readonly report: Effect.Effect<void, never, R>;
+      readonly alerts: Effect.Effect<void, never, R>;
     }): Effect.Effect<A, E, R> =>
       Effect.gen(function* () {
         const state = yield* load.pipe(Effect.provideContext(runtime));
         const now = DateTime.toEpochMillis(yield* DateTime.now);
-        const { usage, next } = AlarmTimes.fire(state.times, now);
+        const { usage, alerts, next } = AlarmTimes.fire(state.times, now);
         yield* store(state, next).pipe(Effect.provideContext(runtime));
         const swept = yield* Effect.exit(handlers.sweep);
         if (usage) {
           yield* handlers.report;
+        }
+        if (alerts) {
+          yield* handlers.alerts;
         }
         if (swept._tag === "Failure") {
           known = undefined;
@@ -174,7 +189,7 @@ export const make = (
      */
     clear: Effect.gen(function* () {
       yield* storage.deleteAlarm();
-      yield* storage.delete([keys.sweep, keys.usage]);
+      yield* storage.delete([keys.sweep, keys.usage, keys.alerts]);
       known = { times: AlarmTimes.none, alarm: null };
     }).pipe(Effect.provideContext(runtime)),
   };

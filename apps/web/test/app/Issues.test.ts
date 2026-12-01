@@ -8,6 +8,7 @@ import { it } from "@durablehooks/testing/it";
 import { Query, Router } from "@effect/ui";
 import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
+import { Failure } from "../../src/app/services/Failure.ts";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
@@ -24,6 +25,8 @@ import { GetIssue } from "../../src/app/queries/GetIssue.ts";
 import { ListIssues } from "../../src/app/queries/ListIssues.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
+  alertsView,
+  noAlerts,
   deliveryId,
   environmentId,
   issue,
@@ -115,6 +118,18 @@ describe("IssuesPage", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(IssuesPageNoDeps, props());
         s.expect(Locator.text("Loading…")).toExist();
+        // Nothing of alerts is said until they are read.
+        s.expect(Locator.attr("data-slot", "alerts-line")).toBeAbsent();
+        s.loaded("alerts", noAlerts);
+        s.expect(Locator.attr("data-slot", "alerts-line")).toHaveText(
+          /No one is alerted when a destination fails\. Set up alerts/,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "Set up alerts" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/settings?section=alerts`,
+        );
         s.loaded(
           "page",
           issues(
@@ -153,14 +168,14 @@ describe("IssuesPage", () => {
   it.effect("says when there is nothing open, and when nothing matches", () =>
     Effect.gen(function* () {
       const none = yield* HtmlScene.make(IssuesPageNoDeps, props());
-      none.loaded("page", issues());
+      none.loaded("alerts", noAlerts).loaded("page", issues());
       none.expect(Locator.text("No open issues")).toExist();
 
       const resolved = yield* HtmlScene.make(
         IssuesPageNoDeps,
         props({ state: "resolved" }),
       );
-      resolved.loaded("page", issues());
+      resolved.loaded("alerts", noAlerts).loaded("page", issues());
       resolved.expect(Locator.text("No issues match")).toExist();
     }),
   );
@@ -171,7 +186,7 @@ describe("IssuesPage", () => {
         IssuesPageNoDeps,
         props({ before: issue(9).id }),
       );
-      s.loaded("page", issues());
+      s.loaded("alerts", noAlerts).loaded("page", issues());
       s.childEmit(
         Filter,
         "state",
@@ -192,7 +207,9 @@ describe("IssuesPage", () => {
           IssuesPageNoDeps,
           props({ issue: issue(1).id }),
         );
-        s.loaded("page", issues(issue(1))).loaded("issue", issue(1));
+        s.loaded("alerts", noAlerts)
+          .loaded("page", issues(issue(1)))
+          .loaded("issue", issue(1));
 
         const panel = HtmlLocator.role("complementary", { name: "The issue" });
         s.expect(panel).toExist();
@@ -239,7 +256,9 @@ describe("IssuesPage", () => {
           IssuesPageNoDeps,
           props({ issue: seen.id }),
         );
-        a.loaded("page", issues(seen)).loaded("issue", seen);
+        a.loaded("alerts", noAlerts)
+          .loaded("page", issues(seen))
+          .loaded("issue", seen);
         a.expect(Locator.attr("data-slot", "issue-state")).toHaveText(
           "Acknowledged with an API key, 1m ago. It is resolved when a delivery to billing succeeds.",
         );
@@ -262,7 +281,9 @@ describe("IssuesPage", () => {
           IssuesPageNoDeps,
           props({ state: "resolved", issue: resolved.id }),
         );
-        r.loaded("page", issues(resolved)).loaded("issue", resolved);
+        r.loaded("alerts", noAlerts)
+          .loaded("page", issues(resolved))
+          .loaded("issue", resolved);
         r.expect(Locator.attr("data-slot", "issue-state")).toHaveText(
           "Resolved 30s ago: a delivery to billing succeeded.",
         );
@@ -284,7 +305,10 @@ describe("IssuesPage", () => {
           IssuesPageNoDeps,
           props({ issue: issue(1).id }),
         );
-        live.loaded("page", issues(issue(1))).loaded("issue", issue(1));
+        live
+          .loaded("alerts", noAlerts)
+          .loaded("page", issues(issue(1)))
+          .loaded("issue", issue(1));
         live
           .send(IssuesPageMessage.ClickedAcknowledge({ issueId: issue(1).id }))
           .expectExact(AcknowledgeIssue);
@@ -302,7 +326,10 @@ describe("IssuesPage", () => {
           IssuesPageNoDeps,
           props({ issue: issue(1).id }, "polling"),
         );
-        polling.loaded("page", issues(issue(1))).loaded("issue", issue(1));
+        polling
+          .loaded("alerts", noAlerts)
+          .loaded("page", issues(issue(1)))
+          .loaded("issue", issue(1));
         polling
           .send(IssuesPageMessage.ClickedResolve({ issueId: issue(1).id }))
           .expectExact(ResolveIssue);
@@ -323,7 +350,9 @@ describe("IssuesPage", () => {
         IssuesPageNoDeps,
         props({ issue: issue(1).id }),
       );
-      s.loaded("page", issues(issue(1))).loaded("issue", issue(1));
+      s.loaded("alerts", noAlerts)
+        .loaded("page", issues(issue(1)))
+        .loaded("issue", issue(1));
       const resolve = HtmlLocator.role("button", { name: "Resolve" });
       s.click(resolve).expectExact(ResolveIssue);
       s.expect(
@@ -350,7 +379,9 @@ describe("IssuesPage", () => {
           IssuesPageNoDeps,
           props({ issue: issue(2).id }),
         );
-        s.loaded("page", issues(issue(2), issue(1))).loaded("issue", issue(2));
+        s.loaded("alerts", noAlerts)
+          .loaded("page", issues(issue(2), issue(1)))
+          .loaded("issue", issue(2));
         const asked = () => s.pending.map((each) => each.command.name);
 
         // Nothing listens for a letter until focus is in the list.
@@ -380,5 +411,38 @@ describe("IssuesPage", () => {
         s.resolve(Router.PatchSearch, "navigated");
         s.resolve(HtmlCommand.Focus, { found: true });
       }),
+  );
+});
+
+describe("IssuesPage's alerts line", () => {
+  it.effect("says who is told, and says nothing when it cannot be read", () =>
+    Effect.gen(function* () {
+      const on = yield* HtmlScene.make(IssuesPageNoDeps, props());
+      on.loaded(
+        "alerts",
+        alertsView({
+          mail: true,
+          webhook: {
+            host: "hooks.slack.com",
+            lastFour: "WXYZ",
+            setAt: now,
+            setBy: "user_1",
+          },
+        }),
+      ).loaded("page", issues());
+      on.expect(Locator.attr("data-slot", "alerts-line")).toHaveText(
+        /Alerts go to the members by mail and to hooks\.slack\.com\. Alert settings/,
+      );
+
+      const failed = yield* HtmlScene.make(IssuesPageNoDeps, props());
+      failed
+        .loadFailed(
+          "alerts",
+          new Failure({ reason: "unreachable", message: "Try again." }),
+        )
+        .loaded("page", issues());
+      failed.expect(Locator.attr("data-slot", "alerts-line")).toBeAbsent();
+      failed.expect(Locator.text("No open issues")).toExist();
+    }),
   );
 });

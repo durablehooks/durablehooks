@@ -4,6 +4,9 @@
  * derived from it, and its OpenAPI document comes from it too. A capability
  * that is not here does not exist for clients.
  */
+import { NothingToAlert } from "@durablehooks/alerts/application/NothingToAlert";
+import { Channel } from "@durablehooks/alerts/domain/AlertSettings";
+import { InvalidWebhookUrl } from "@durablehooks/alerts/domain/WebhookUrl";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { AttemptDetail } from "@durablehooks/delivery/application/AttemptDetail";
 import { AttemptNotFound } from "@durablehooks/delivery/application/AttemptNotFound";
@@ -116,6 +119,7 @@ import { SourcesOverview } from "./Sources.ts";
 import { CheckedAppliedRouting } from "./SourcesVerify.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
+import { AlertsChange, AlertsView, MailNotOffered } from "./Alerts.ts";
 import { InvalidField } from "./RequestFields.ts";
 import { InvalidSearch } from "./RequestSearch.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
@@ -996,6 +1000,56 @@ export class SecretsGroup extends HttpApiGroup.make("secrets")
   ) {}
 
 /**
+ * An environment's alerts (docs/definition.md, "Alerts"): who is told when
+ * one of its issues opens and is resolved, by mail to the workspace's
+ * members and to a webhook. The webhook's address is set here and never
+ * answered: every answer under the path is sent `no-store`.
+ */
+export class AlertsGroup extends HttpApiGroup.make("alerts")
+  .add(
+    HttpApiEndpoint.get("get", "/environments/:environmentId/alerts", {
+      params: { environmentId: EnvironmentId },
+      success: AlertsView,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Say who an environment's alerts go to: mail, and the webhook by its host and last four",
+      ),
+    ),
+    HttpApiEndpoint.put("set", "/environments/:environmentId/alerts", {
+      params: { environmentId: EnvironmentId },
+      payload: AlertsChange,
+      success: AlertsView,
+      error: [
+        InvalidWebhookUrl.pipe(HttpApiSchema.status(400)),
+        MailNotOffered.pipe(HttpApiSchema.status(409)),
+        ...refused,
+      ],
+    }).annotateMerge(
+      summary(
+        "Turn mail to the workspace's members on or off, and set or remove (null) the webhook alerts are posted to",
+      ),
+    ),
+    HttpApiEndpoint.post("test", "/environments/:environmentId/alerts/test", {
+      params: { environmentId: EnvironmentId },
+      success: Schema.Struct({ channels: Schema.Array(Channel) }),
+      error: [NothingToAlert.pipe(HttpApiSchema.status(409)), ...refused],
+    }).annotateMerge(
+      summary(
+        "Send a test alert to everyone who is told, the way every alert is sent",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Alerts",
+      description:
+        "Who is told when a destination starts failing, and when it is resolved.",
+    }),
+  ) {}
+
+/**
  * An environment's sources (docs/signatures.md): each one routing names or
  * a webhook has come from, how it verifies, its secret's state, and the
  * verdicts on its webhooks over the last day (`Sources.ts`).
@@ -1177,6 +1231,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(SecretsGroup)
   .add(SourcesGroup)
   .add(SavedViewsGroup)
+  .add(AlertsGroup)
   .middleware(Authentication)
   .add(SignInGroup)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

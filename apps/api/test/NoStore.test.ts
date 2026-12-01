@@ -1,5 +1,5 @@
 /**
- * Every answer under a secret's path is `no-store`, whatever its status;
+ * Every answer under a secret's path, and under alerts', is `no-store`, whatever its status;
  * nothing else is touched.
  */
 import { afterAll, describe, expect, test } from "bun:test";
@@ -25,6 +25,16 @@ const app = HttpRouter.toWebHandler(
       HttpServerResponse.empty({ status: 404 }),
     ),
     HttpRouter.add(
+      "*",
+      "/v1/environments/:id/alerts",
+      HttpServerResponse.text("{}"),
+    ),
+    HttpRouter.add(
+      "POST",
+      "/v1/environments/:id/alerts/test",
+      HttpServerResponse.text("{}"),
+    ),
+    HttpRouter.add(
       "GET",
       "/v1/environments/:id/secrets",
       HttpServerResponse.text("[]"),
@@ -44,6 +54,9 @@ describe("NoStore", () => {
       ["GET", "/v1/environments/env_1/destinations/app/secret"],
       ["POST", "/v1/environments/env_1/destinations/app/secret/roll"],
       ["PUT", "/v1/environments/env_1/sources/stripe/secret"],
+      ["GET", "/v1/environments/env_1/alerts"],
+      ["PUT", "/v1/environments/env_1/alerts"],
+      ["POST", "/v1/environments/env_1/alerts/test"],
     ] as const) {
       const response = await send(method, path);
       expect([path, response.headers.get("cache-control")]).toEqual([
@@ -75,5 +88,6 @@ describe("NoStore", () => {
     expect(NoStore.carriesSecret("/v1/environments/env_1/secretsx")).toBe(
       false,
     );
+    expect(NoStore.carriesSecret("/v1/environments/env_1/alertsx")).toBe(false);
   });
 });

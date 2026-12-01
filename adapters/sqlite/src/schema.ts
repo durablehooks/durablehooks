@@ -554,6 +554,64 @@ export const secrets = sqliteTable(
   (table) => [primaryKey({ columns: [table.kind, table.name, table.version] })],
 );
 
+/**
+ * Who the environment's alerts go to (`@durablehooks/alerts`): one row,
+ * there once anything was chosen. The webhook's address is a secret: it
+ * is encrypted by the alerts context's `Cipher`, bound to this
+ * environment, under the same keys as `secrets`, and only its host and
+ * last four are kept in the clear, to show in its place. Its columns are
+ * all `NULL` while no webhook is set.
+ */
+export const alertSettings = sqliteTable("alert_settings", {
+  /** Always 1. */
+  id: integer("id").primaryKey(),
+  /** 1 when the workspace's members are mailed. */
+  mail: integer("mail").notNull().default(0),
+  /** The address encrypted, with its authentication tag. */
+  webhookCiphertext: bytes("webhook_ciphertext"),
+  /** The nonce it was encrypted with. */
+  webhookNonce: bytes("webhook_nonce"),
+  /** Which version of the secrets key encrypted it. */
+  webhookKeyVersion: integer("webhook_key_version"),
+  /** Shown in its place: the host it posts to. */
+  webhookHost: text("webhook_host"),
+  /** Shown in its place: its last four characters. */
+  webhookLastFour: text("webhook_last_four"),
+  /** Milliseconds since the Unix epoch. */
+  webhookSetAt: integer("webhook_set_at"),
+  /** Who set it: a label the caller gave. */
+  webhookSetBy: text("webhook_set_by"),
+});
+
+/**
+ * When each destination's last "opened" alert was sent: the rate rule
+ * holds another within 15 minutes of it. One row per destination ever
+ * alerted on.
+ */
+export const alertDestinations = sqliteTable("alert_destinations", {
+  destination: text("destination").primaryKey(),
+  /** Milliseconds since the Unix epoch. */
+  openedAlertAt: integer("opened_alert_at").notNull(),
+});
+
+/**
+ * Each live issue alerts heard open while someone was to be told: `told`,
+ * so its resolving is told too, or `held` by the rate rule until
+ * `held_until`. A row goes when its issue is resolved, or is told after
+ * all, or is found resolved when it would have been.
+ */
+export const alertIssues = sqliteTable("alert_issues", {
+  /** The issue's identifier, in `issues`. */
+  issueId: text("issue_id").primaryKey(),
+  destination: text("destination").notNull(),
+  /** `told` or `held`. */
+  standing: text("standing").notNull(),
+  /** Milliseconds since the Unix epoch; `NULL` once told. */
+  heldUntil: integer("held_until"),
+  /** The issue as it opened (`AlertIssue`), JSON-encoded. */
+  issue: text("issue", { mode: "json" }).$type<unknown>().notNull(),
+});
+
 export const relations = defineRelations({
   requests,
   changeLog,
@@ -568,4 +626,7 @@ export const relations = defineRelations({
   usageHours,
   usageFlush,
   secrets,
+  alertSettings,
+  alertDestinations,
+  alertIssues,
 });

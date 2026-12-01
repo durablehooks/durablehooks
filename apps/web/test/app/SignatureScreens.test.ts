@@ -80,6 +80,7 @@ import { ListSecrets } from "../../src/app/queries/ListSecrets.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
+  noAlerts,
   activity,
   environmentId,
   now,
@@ -2120,7 +2121,10 @@ describe("the Overview, where sources verify", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s.loaded("routing", routing()).loaded("issues", noIssues),
+          s
+            .loaded("routing", routing())
+            .loaded("issues", noIssues)
+            .loaded("alerts", noAlerts),
         ),
       ),
     );

@@ -25,6 +25,7 @@ import { Viewer } from "../../src/app/domain/Viewer.ts";
 import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
+  noAlerts,
   activity,
   environment,
   environmentId,
@@ -678,7 +679,10 @@ describe("the Overview of a local environment", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s.loaded("sources", sources()).loaded("issues", noIssues),
+          s
+            .loaded("sources", sources())
+            .loaded("issues", noIssues)
+            .loaded("alerts", noAlerts),
         ),
       ),
     );

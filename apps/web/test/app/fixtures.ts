@@ -2,6 +2,7 @@
  * Values the dashboard's tests share: an environment and its workspace, a
  * person, a time, some rows.
  */
+import { AlertsView } from "@durablehooks/api/Alerts";
 import { Presence } from "@durablehooks/api/Presence";
 import {
   SourceOverview,
@@ -409,3 +410,17 @@ export const issues = (...items: ReadonlyArray<Issue>): IssuePage => {
 
 /** No issues at all. */
 export const noIssues: IssuePage = issues();
+
+/** Who an environment's alerts go to: nobody, unless given. */
+export const alertsView = (
+  overrides: Partial<ConstructorParameters<typeof AlertsView>[0]> = {},
+) =>
+  new AlertsView({
+    mail: false,
+    mailOffered: "yes",
+    webhook: null,
+    ...overrides,
+  });
+
+/** Nobody is alerted. */
+export const noAlerts = alertsView();

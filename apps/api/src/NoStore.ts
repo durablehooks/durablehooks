@@ -1,6 +1,8 @@
 /**
  * An answer that may carry a secret is never kept by a cache: every answer
- * under a secret's path (`/secret`, `/secret/roll`) says `no-store`,
+ * under a secret's path (`/secret`, `/secret/roll`), and under an
+ * environment's alerts (`/alerts`, `/alerts/test`), whose webhook address
+ * is a secret given there, says `no-store`,
  * whatever it is, the 404 and the 403 included, so nothing has to be known
  * about which ones carry one.
  *
@@ -33,7 +35,7 @@ const pathOf = (url: string): string =>
 export const carriesSecret = (path: string): boolean =>
   /^\/v1\/environments\/[^/]+\/(sources|destinations)\/[^/]+\/secret(\/roll)?\/?$/i.test(
     asRouted(path),
-  );
+  ) || /^\/v1\/environments\/[^/]+\/alerts(\/test)?\/?$/i.test(asRouted(path));
 
 /** Adds `cache-control: no-store` to every answer under a secret's path. */
 export const layer = HttpRouter.middleware(

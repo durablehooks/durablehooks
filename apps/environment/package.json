@@ -13,6 +13,7 @@
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/drizzle": "catalog:",
+    "@durablehooks/alerts": "workspace:*",
     "@durablehooks/api": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/kernel": "workspace:*",

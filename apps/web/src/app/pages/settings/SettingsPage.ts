@@ -6,13 +6,18 @@
  * each with what it keeps while a person works in it.
  *
  * A stack with sign-in off has no accounts, workspaces or keys, so there
- * the screen is the environment alone.
+ * the screen is the environment and its alerts alone.
  *
  * On a deployment that sends mail, a member whose role may invite (an
  * owner or an admin) is also shown the form that invites someone, and the
  * invitations still pending under the members (`InvitationsSection.ts`).
  * Their role is read off the members' list, which names each member's.
  * Anyone else, and everyone where no mail is sent, sees the members alone.
+ *
+ * Alerts (`AlertsSection.ts`) say who is told when one of the
+ * environment's destinations fails: the members by mail, where offered,
+ * and a webhook. A stack with sign-in off has them too, with the webhook
+ * alone.
  *
  * Apart from those, under "Your account", are the person's own passkeys
  * (`PasskeysSection.ts`): theirs in every workspace, not this
@@ -57,6 +62,7 @@ import { GetSignInMethods } from "../../queries/GetSignInMethods.ts";
 import { ListMembers } from "../../queries/ListMembers.ts";
 import { SignInMethodsTag } from "../../queries/tags.ts";
 import { AppRoute, href, type SettingsSection } from "../../routes.ts";
+import { AlertsSection } from "./AlertsSection.ts";
 import { EnvironmentsSection } from "./EnvironmentsSection.ts";
 import { InvitationsSection } from "./InvitationsSection.ts";
 import { KeysSection } from "./KeysSection.ts";
@@ -89,7 +95,11 @@ const sections: ReadonlyArray<{
   { section: "members", label: "Members" },
   { section: "keys", label: "API keys" },
   { section: "environments", label: "Environments" },
+  { section: "alerts", label: "Alerts" },
 ];
+
+/** The sections a stack with sign-in off has. */
+const localSections: ReadonlyArray<SettingsSection> = ["general", "alerts"];
 
 /** The sections that are the person's own, in every workspace. */
 const accountSections: ReadonlyArray<{
@@ -153,7 +163,10 @@ export const SettingsPageNoDeps = Html.component({
       h.queries.methods.value.passkeys;
     const methodsFailed =
       place !== null && AsyncResult.isFailure(h.queries.methods);
-    const asked = place === null ? "general" : route.search.section;
+    const asked =
+      place === null && !localSections.includes(route.search.section)
+        ? "general"
+        : route.search.section;
     // An address that names Passkeys where none are offered shows General.
     const section =
       asked === "passkeys" &&
@@ -317,7 +330,10 @@ export const SettingsPageNoDeps = Html.component({
           .children(
             SideNav(h, { label: "Settings" }).children(
               sections
-                .filter((each) => place !== null || each.section === "general")
+                .filter(
+                  (each) =>
+                    place !== null || localSections.includes(each.section),
+                )
                 .map(link),
             ),
             methodsFailed &&
@@ -356,21 +372,23 @@ export const SettingsPageNoDeps = Html.component({
               ? members()
               : section === "keys"
                 ? KeysSection(h, { props: { environmentId, now } })
-                : section === "passkeys"
-                  ? place !== null &&
-                    AsyncResult.match(h.queries.methods, {
-                      onInitial: () => Loading(h),
-                      onFailure: () => false,
-                      onSuccess: () => PasskeysSection(h, { props: {} }),
-                    })
-                  : place !== null &&
-                    EnvironmentsSection(h, {
-                      props: {
-                        workspace: place.workspace,
-                        environmentId,
-                        environments: place.environments,
-                      },
-                    }),
+                : section === "alerts"
+                  ? AlertsSection(h, { props: { environmentId, now } })
+                  : section === "passkeys"
+                    ? place !== null &&
+                      AsyncResult.match(h.queries.methods, {
+                        onInitial: () => Loading(h),
+                        onFailure: () => false,
+                        onSuccess: () => PasskeysSection(h, { props: {} }),
+                      })
+                    : place !== null &&
+                      EnvironmentsSection(h, {
+                        props: {
+                          workspace: place.workspace,
+                          environmentId,
+                          environments: place.environments,
+                        },
+                      }),
         ),
       ),
     );

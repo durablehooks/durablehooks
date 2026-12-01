@@ -68,6 +68,8 @@ import {
 } from "#ui/chart";
 import { AttentionBanner, AttentionList } from "#ui/attention";
 import * as Issues from "../../domain/Issues.ts";
+import { GetAlerts } from "../../queries/GetAlerts.ts";
+import { AlertsLine } from "../../components/AlertsLine.ts";
 import { ListIssues, liveArgs } from "../../queries/ListIssues.ts";
 import { Code, CodeBlock } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
@@ -196,6 +198,13 @@ export const OverviewPageNoDeps = Html.component({
     issues: {
       query: ListIssues,
       args: ({ props }) => liveArgs(props.route.params.environmentId),
+    },
+    // Who is told when a destination fails: said under its banner.
+    alerts: {
+      query: GetAlerts,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
     },
     // How its sources verify: whether held webhooks are worth a figure, and
     // what needs a banner.
@@ -394,9 +403,26 @@ export const OverviewPageNoDeps = Html.component({
                 .filter((each) => each.state === "Failed")
                 .map((each) => each.view),
             ];
+      // Whether anyone is told of a failing destination, under its banner.
+      const alertsLine =
+        destinationAlerts.length > 0 &&
+        AlertsLine(h, {
+          environmentId,
+          view: AsyncResult.isSuccess(h.queries.alerts)
+            ? h.queries.alerts.value
+            : undefined,
+          class: cn("px-1"),
+        });
       return views.length === 0
         ? []
-        : [AttentionList(h).key("attention").children(views)];
+        : [
+            AttentionList(h)
+              .key("attention")
+              .children([
+                ...views,
+                alertsLine === false ? false : alertsLine.key("alerts"),
+              ]),
+          ];
     };
 
     const tiles = (activity: Activity) => {
@@ -994,5 +1020,6 @@ export const OverviewPage = OverviewPageNoDeps.pipe(
     GetRouting.layer,
     GetSources.layer,
     ListIssues.layer,
+    GetAlerts.layer,
   ]),
 );

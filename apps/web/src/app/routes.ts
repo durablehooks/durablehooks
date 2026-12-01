@@ -39,6 +39,8 @@ export const SettingsSection = Schema.Literals([
   "members",
   "keys",
   "environments",
+  /** Who is told when one of the environment's destinations fails. */
+  "alerts",
   /** The person's own passkeys, not the environment's or the workspace's. */
   "passkeys",
 ]);

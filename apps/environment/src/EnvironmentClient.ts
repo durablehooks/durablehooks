@@ -44,6 +44,9 @@ import type { CheckAgainQuery } from "@durablehooks/delivery/application/Checked
 import type { Fault } from "@durablehooks/signatures/domain/Fault";
 import type { Headers } from "@durablehooks/delivery/domain/ReceivedRequest";
 import {
+  AlertChannelsWire,
+  AlertSettingsWire,
+  AlertWebhookWire,
   ActivityWire,
   AppliedRoutingWire,
   AttemptDetailWire,
@@ -139,6 +142,10 @@ const encodeCheckAgainQuery = encode(CheckAgainQueryWire);
 const encodeTestEvent = encode(TestEventWire);
 const decodeTimeline = decode(TimelineWire);
 const decodeAttemptDetail = decode(AttemptDetailWire);
+
+const decodeAlertSettings = decode(AlertSettingsWire);
+const decodeAlertWebhook = decode(AlertWebhookWire);
+const decodeAlertChannels = decode(AlertChannelsWire);
 
 /** A destination's secret as the object answered it, made `Redacted`. */
 const decodeRevealed = (wire: unknown) =>
@@ -398,6 +405,54 @@ export const make = <Stub extends EnvironmentStub>(
     resealSecrets: () =>
       reachable(stub.resealSecrets(environmentId)).pipe(
         Effect.flatMap(decodeResealed),
+      ),
+
+    /** Who the environment's alerts go to: never the webhook's address. */
+    alertSettings: () =>
+      reachable(stub.alertSettings()).pipe(Effect.flatMap(decodeAlertSettings)),
+
+    /** Mails the workspace's members the alerts, or stops. */
+    setMailAlerts: (on: boolean) =>
+      reachable(stub.setMailAlerts(on)).pipe(
+        Effect.flatMap(decodeAlertSettings),
+      ),
+
+    /** Sets the alert webhook; `setBy` is a short label of who asked. */
+    setAlertWebhook: (input: {
+      readonly url: Redacted.Redacted<string>;
+      readonly setBy: string;
+    }) =>
+      reachable(
+        stub.setAlertWebhook(environmentId, {
+          url: Redacted.value(input.url),
+          setBy: input.setBy,
+        }),
+      ).pipe(Effect.flatMap(decodeAlertSettings)),
+
+    /** Removes the alert webhook, if one is set. */
+    removeAlertWebhook: () =>
+      reachable(stub.removeAlertWebhook()).pipe(
+        Effect.flatMap(decodeAlertSettings),
+      ),
+
+    /** Hands off a test alert; answers by which channels it leaves. */
+    testAlert: () =>
+      reachable(stub.testAlert(environmentId)).pipe(
+        Effect.flatMap(decodeAlertChannels),
+      ),
+
+    /**
+     * The alert webhook's address, decrypted and made `Redacted`, or
+     * `None`: for the alerter alone, at the moment it posts.
+     */
+    alertWebhook: () =>
+      reachable(stub.alertWebhook(environmentId)).pipe(
+        Effect.flatMap(decodeAlertWebhook),
+        Effect.map((wire) =>
+          wire === null
+            ? Option.none<Redacted.Redacted<string>>()
+            : Option.some(Redacted.make(wire.url)),
+        ),
       ),
 
     /**

@@ -24,7 +24,7 @@ import type { PermissionGroupName } from "@alchemy.run/cloudflare/ApiToken/Permi
 
 export const ciDeployPermissions = [
   // Every Worker (the meter, which binds both databases and consumes two
-  // queues, and the notifier, among them), the environments' Durable
+  // queues, the alerter, and the notifier, among them), the environments' Durable
   // Object, their `workers.dev` addresses, the notifier's cron triggers (a
   // Worker's schedules are a setting of its script), every Worker's tail
   // consumer, the notifier (`tail_consumers` is a setting of the script
@@ -36,7 +36,7 @@ export const ciDeployPermissions = [
   // the EU jurisdiction, which needs no permission of its own.
   "D1 Write",
   // The dispatch queue, the usage queue and its dead-letter queue, the
-  // notices queue, and their consumers (the usage queue's names its
+  // notices queue, the alerts queue, and their consumers (the usage queue's names its
   // dead-letter queue, a setting of the consumer), all through the Queues
   // API, in the EU jurisdiction too. And each deploy's start and end, which
   // `deploy.yml` puts on the notices queue for the notifier to post,

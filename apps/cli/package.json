@@ -15,6 +15,7 @@
     "durablehooks": "./src/main.ts"
   },
   "dependencies": {
+    "@durablehooks/alerts": "workspace:*",
     "@durablehooks/api": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/fixtures": "workspace:*",

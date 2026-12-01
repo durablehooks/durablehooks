@@ -175,6 +175,27 @@ already resolved, answers it as it is. `dh tail` prints a line as an issue
 opens (`!!`) and is resolved (`ok`). With `--json`, each command prints the
 API's answer; a list also says how many issues are live (`live`).
 
+## Alerts
+
+```bash
+dh alerts get                                  # who is told: mail, and the webhook by its host and last four
+dh alerts set --mail on                        # mail the workspace's members; --mail off to stop
+printf %s "$SLACK_WEBHOOK_URL" | dh alerts set --webhook-url   # set the webhook, read from standard input
+dh alerts set --webhook-url                    # at a terminal: asked for, without echo
+dh alerts set --webhook-url --from-env SLACK_WEBHOOK_URL   # in CI: read from that variable
+dh alerts remove-webhook                       # stop posting alerts to the webhook
+dh alerts test                                 # send a test alert to everyone who is told
+```
+
+Alerts tell people when an issue opens and when it is resolved (see
+[Alerts](/docs/issues#alerts)). `--webhook-url` takes no value: the address is a
+secret (a Slack incoming webhook's is what lets anyone post to the
+channel), so it is never typed on the command line, and never printed
+back: `dh alerts get` shows its host and last four characters. It can be
+given with `--mail` in one `set`. Mail is offered only where the
+service sends mail and there are members to mail. With `--json`, each
+command prints the API's answer.
+
 ## Listening on your machine
 
 ```bash

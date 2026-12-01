@@ -21,7 +21,11 @@
  * Its failures are grouped as an issue (docs: "Issues"): the first failed
  * attempt to a destination opens one of its kind (`500`, `timeout`,
  * `unreachable`), the sidebar's Issues counts it, and the next delivery to
- * it that succeeds resolves it.
+ * it that succeeds resolves it. With a webhook set for alerts (docs:
+ * "Alerts", `dh alerts set --webhook-url`), the issue opening is posted
+ * there as JSON in a Slack incoming webhook's shape, and so is its being
+ * resolved; `dh alerts get` shows the webhook by its host and last four
+ * only.
  *
  * While one delivery waits on a destination that does not answer, the
  * dispatcher takes no other batch, so deliveries to other destinations are
@@ -465,4 +469,97 @@ inChrome(
         { what: "the sidebar's count to go", within: "20 seconds" },
       );
     }),
+);
+
+/** The text of each alert a receiver was posted, in order. */
+const alertTexts = (page: {
+  readonly requests: ReadonlyArray<{ readonly bodyBase64: string }>;
+}) =>
+  page.requests.map(
+    (request) =>
+      (
+        JSON.parse(
+          new TextDecoder().decode(
+            Uint8Array.from(atob(request.bodyBase64), (c) => c.charCodeAt(0)),
+          ),
+        ) as { text: string }
+      ).text,
+  );
+
+journey(
+  "with a webhook set for alerts, an app that starts answering 500 is posted there, and posted again when it answers again",
+  Effect.gen(function* () {
+    const open = yield* OpenStack;
+    const acme = yield* Acme;
+    const { receiver, url } = yield* scripted("alerted", { status: 500 });
+    const alerts = yield* Names.receiver("alerts");
+    const alertUrl = acme.hook(alerts);
+    const environment = yield* Names.environment;
+    const dh = yield* Dh.make({
+      local: open,
+      environment,
+      env: { ALERT_WEBHOOK_URL: alertUrl },
+    });
+    yield* dh.write(
+      "durablehooks.config.ts",
+      `export default ${JSON.stringify({
+        destinations: { app: { url } },
+        connections: [{ source: "orders", destination: "app" }],
+      })};\n`,
+    );
+    expect((yield* dh.run("apply")).code).toBe(0);
+
+    // The webhook is set from a variable, and shown only by its host and
+    // last four.
+    const set = yield* dh.run(
+      "alerts",
+      "set",
+      "--webhook-url",
+      "--from-env",
+      "ALERT_WEBHOOK_URL",
+    );
+    expect(set.code).toBe(0);
+    const shown = (yield* dh.run("alerts", "get")).stdout;
+    expect(shown).toContain(new URL(alertUrl).host);
+    expect(shown).toContain(alertUrl.slice(-4));
+    expect(shown).not.toContain(alertUrl);
+
+    // The app fails: its issue opening is posted, once.
+    yield* acme.emit({
+      to: `${open.ingestUrl}/in/${environment}/orders`,
+      json: { order: 2001 },
+    });
+    const opened = yield* acme.received(alerts, { wait: 1, timeout: 30_000 });
+    expect(alertTexts(opened)[0]).toStartWith(
+      `app is failing in ${environment}: 500 Internal Server Error`,
+    );
+    expect(alertTexts(opened)[0]).toContain(
+      `/app/env/${environment}/issues?issue=iss_`,
+    );
+    expect(opened.requests[0]?.headers["content-type"]).toContain(
+      "application/json",
+    );
+
+    // It answers again: the next delivery resolves the issue, and that is
+    // posted too.
+    yield* acme.script(receiver, { status: 200 });
+    yield* acme.emit({
+      to: `${open.ingestUrl}/in/${environment}/orders`,
+      json: { order: 2002 },
+    });
+    const resolved = yield* acme.received(alerts, {
+      wait: 2,
+      timeout: 30_000,
+    });
+    expect(alertTexts(resolved)[1]).toStartWith(
+      `app in ${environment} is resolved: 500 Internal Server Error`,
+    );
+
+    // A test goes the same way.
+    const tested = yield* dh.run("alerts", "test");
+    expect(tested.code).toBe(0);
+    const all = yield* acme.received(alerts, { wait: 3, timeout: 30_000 });
+    expect(alertTexts(all)[2]).toContain(`A test alert for ${environment}`);
+  }),
+  { concurrent: true },
 );
