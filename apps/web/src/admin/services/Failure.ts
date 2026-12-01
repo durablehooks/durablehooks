@@ -50,7 +50,12 @@ const notFound = new Set([
   "EnvironmentUsageNotFound",
 ]);
 
-const conflicts = new Set(["OperatorAccount", "EnvironmentSlugMismatch"]);
+const conflicts = new Set([
+  "OperatorAccount",
+  "EnvironmentSlugMismatch",
+  /** Channels cannot be chosen with no Slack app's token. */
+  "SlackNotSet",
+]);
 
 /**
  * Why the canary could not be read, in words an operator can act on. The
@@ -130,11 +135,13 @@ export const from = (error: unknown): Failure => {
     });
   }
   const reason = reasonOf(error);
-  // The API words its own refusals, a 503 among them. Anything else, such
-  // as a dropped connection or an answer that could not be read, is
-  // described in words a person can act on.
+  // The API words its own refusals, a 503 among them, and Slack not
+  // answering it. Anything else, such as a dropped connection or an answer
+  // that could not be read, is described in words a person can act on.
   const worded =
-    reason !== "unreachable" || Predicate.isTagged(error, "ServiceUnavailable");
+    reason !== "unreachable" ||
+    Predicate.isTagged(error, "ServiceUnavailable") ||
+    Predicate.isTagged(error, "SlackUnreachable");
   return new Failure({
     reason,
     message:

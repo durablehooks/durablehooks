@@ -23,6 +23,7 @@ import {
   canaryHref,
   environmentHref,
   personHref,
+  settingsHref,
   workspaceHref,
 } from "../routes.ts";
 
@@ -92,7 +93,8 @@ const isEnvironmentId = Schema.is(EnvironmentId);
 
 /**
  * Where a target's own screen is, for a person, a workspace, an
- * environment or the canary: `null` for anything else, or an identifier
+ * environment, the canary or Slack's channels (the Settings screen):
+ * `null` for anything else, or an identifier
  * that is not one. An environment's link leads to it even after it was
  * deleted, where its screen says it is gone. A run of the canary leads to
  * its screen, with the events of the one scenario it named if it named
@@ -110,6 +112,8 @@ export const targetHref = (target: Target): string | null => {
       return target.id === "*" || target.id.includes(",")
         ? canaryHref()
         : canaryHref(target.id);
+    case "slack":
+      return settingsHref();
     default:
       return null;
   }

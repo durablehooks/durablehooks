@@ -169,6 +169,14 @@ describe("Actions", () => {
         expect(
           Actions.targetHref({ kind: "canary", id: "retry, steady" }),
         ).toBe("/canary");
+        // A choice of Slack channels: the Settings screen, where it is made.
+        expect(
+          Actions.targetHref({
+            kind: "slack",
+            id: "channels",
+            label: "#growth",
+          }),
+        ).toBe("/settings");
         expect(
           Actions.target({ kind: "canary", id: "*", label: "Every scenario" }),
         ).toEqual({ kind: "Canary", name: "Every scenario" });
