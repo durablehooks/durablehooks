@@ -127,16 +127,16 @@ describe("Wording", () => {
     );
     expect(body.text).toBe(
       [
-        "billing is failing in production: 503 Service Unavailable",
-        "503 Service Unavailable since 2026-12-01 12:00 UTC: 3 attempts, 2 deliveries.",
-        `Open the issue: https://durablehooks.test/app/env/${environmentId}/issues?issue=iss_01JDK3V8Q2Z5X7W9B4N6M0R1T1`,
+        "billing is failing: 503 Service Unavailable",
+        "production · since 2026-12-01 12:00 UTC · 2 deliveries · 3 failed attempts",
+        `View issue: https://durablehooks.test/app/env/${environmentId}/issues?issue=iss_01JDK3V8Q2Z5X7W9B4N6M0R1T1`,
       ].join("\n"),
     );
     expect(body.blocks[0]).toEqual({
       type: "section",
       text: {
         type: "mrkdwn",
-        text: "*billing is failing in production: 503 Service Unavailable*\n503 Service Unavailable since 2026-12-01 12:00 UTC: 3 attempts, 2 deliveries.",
+        text: "*billing is failing: 503 Service Unavailable*\nproduction · since 2026-12-01 12:00 UTC · 2 deliveries · 3 failed attempts",
       },
     });
     expect(body.blocks[1]).toEqual({
@@ -144,7 +144,7 @@ describe("Wording", () => {
       elements: [
         {
           type: "mrkdwn",
-          text: `<https://durablehooks.test/app/env/${environmentId}/issues?issue=iss_01JDK3V8Q2Z5X7W9B4N6M0R1T1|Open the issue>`,
+          text: `<https://durablehooks.test/app/env/${environmentId}/issues?issue=iss_01JDK3V8Q2Z5X7W9B4N6M0R1T1|View issue>`,
         },
       ],
     });
@@ -161,10 +161,11 @@ describe("Wording", () => {
       },
       context,
     );
-    expect(body.text.split("\n").slice(0, 3)).toEqual([
-      "billing is failing in production: 503 Service Unavailable and Timed out",
-      "503 Service Unavailable since 2026-12-01 12:00 UTC: 3 attempts, 2 deliveries.",
-      "Timed out since 2026-12-01 12:00 UTC: 1 attempt, 1 delivery.",
+    expect(body.text.split("\n").slice(0, 4)).toEqual([
+      "billing is failing: 503 Service Unavailable and Timed out",
+      "production",
+      "503 Service Unavailable · since 2026-12-01 12:00 UTC · 2 deliveries · 3 failed attempts",
+      "Timed out · since 2026-12-01 12:00 UTC · 1 delivery · 1 failed attempt",
     ]);
   });
 
@@ -176,16 +177,16 @@ describe("Wording", () => {
       byHand,
     });
     expect(Wording.webhook(resolved(false), context).text).toContain(
-      "billing in production is resolved: Timed out\nResolved by a delivery that succeeded at 2026-12-01 12:40 UTC",
+      "billing is resolved: Timed out\nproduction · started 2026-12-01 12:00 UTC · resolved 2026-12-01 12:40 UTC by a delivery · 2 deliveries · 3 failed attempts",
     );
     expect(Wording.webhook(resolved(true), context).text).toContain(
-      "Resolved by hand at",
+      "resolved 2026-12-01 12:40 UTC by hand",
     );
   });
 
   test("a test links to the alert settings", () => {
     const body = Wording.webhook({ _tag: "Test" }, context);
-    expect(body.text).toContain("A test alert for production");
+    expect(body.text.split("\n")[0]).toBe("Test alert for production");
     expect(body.text).toContain(
       `Alert settings: https://durablehooks.test/app/env/${environmentId}/settings?section=alerts`,
     );
@@ -201,7 +202,7 @@ describe("Wording", () => {
     );
     const block = body.blocks[0];
     expect(block?.type === "section" ? block.text.text : "").toContain(
-      "&lt;!here|x&gt; &amp; co is failing in prod uction",
+      "&lt;!here|x&gt; &amp; co is failing: 503 Service Unavailable*\nprod uction · ",
     );
   });
 
@@ -212,15 +213,20 @@ describe("Wording", () => {
       "ada@example.test",
     );
     expect(mail.subject).toBe(
-      "billing is failing in production: 503 Service Unavailable",
+      "billing is failing: 503 Service Unavailable (production)",
     );
     expect(mail.text.split("\n")[0]).toBe(
-      "Sent to ada@example.test as a member of the workspace Acme.",
+      "Sent to ada@example.test as a member of Acme.",
     );
     expect(mail.text).toContain(
-      `\nhttps://durablehooks.test/app/env/${environmentId}/issues?issue=iss_01JDK3V8Q2Z5X7W9B4N6M0R1T1\n`,
+      `\nView issue: https://durablehooks.test/app/env/${environmentId}/issues?issue=iss_01JDK3V8Q2Z5X7W9B4N6M0R1T1\n`,
     );
-    expect(mail.html).toContain("<strong>billing is failing in production");
+    expect(mail.text).toContain(
+      `\nManage alerts: https://durablehooks.test/app/env/${environmentId}/settings?section=alerts\n`,
+    );
+    expect(mail.html).toContain(
+      "<strong>billing is failing: 503 Service Unavailable</strong>",
+    );
     expect(mail.html).not.toContain("<script");
   });
 
@@ -230,6 +236,6 @@ describe("Wording", () => {
       { ...context, ...links(Option.none(), environmentId) },
     );
     expect(body.blocks).toHaveLength(1);
-    expect(body.text).not.toContain("Open the issue");
+    expect(body.text).not.toContain("View issue");
   });
 });

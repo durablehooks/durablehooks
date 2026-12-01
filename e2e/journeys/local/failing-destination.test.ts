@@ -535,7 +535,7 @@ journey(
     });
     const opened = yield* acme.received(alerts, { wait: 1, timeout: 30_000 });
     expect(alertTexts(opened)[0]).toStartWith(
-      `app is failing in ${environment}: 500 Internal Server Error`,
+      `app is failing: 500 Internal Server Error\n${environment} · since `,
     );
     expect(alertTexts(opened)[0]).toContain(
       `/app/env/${environment}/issues?issue=iss_`,
@@ -556,14 +556,14 @@ journey(
       timeout: 30_000,
     });
     expect(alertTexts(resolved)[1]).toStartWith(
-      `app in ${environment} is resolved: 500 Internal Server Error`,
+      `app is resolved: 500 Internal Server Error\n${environment} · started `,
     );
 
     // A test goes the same way.
     const tested = yield* dh.run("alerts", "test");
     expect(tested.code).toBe(0);
     const all = yield* acme.received(alerts, { wait: 3, timeout: 30_000 });
-    expect(alertTexts(all)[2]).toContain(`A test alert for ${environment}`);
+    expect(alertTexts(all)[2]).toContain(`Test alert for ${environment}`);
   }),
   { concurrent: true },
 );

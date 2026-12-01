@@ -9,8 +9,8 @@
  * `text/`, its HTML under `html/`, each with a random name, before the
  * request that sent it is answered. Nothing in a file names the stage that
  * wrote it, or even who it went to, except the words of the mail: every
- * account mail names its address in its first line ("Your code to confirm
- * <address> for Durablehooks is:"), and its code is a line of six digits on
+ * account mail names its address in its first line ("Use this code to confirm
+ * <address> on Durablehooks."), and its code is a line of six digits on
  * its own; a mail with a link (an invitation to a workspace, or to sign up)
  * has it on a line of its own too. That is all this reads, as the
  * documentation describes a mail; it imports nothing of Durablehooks.
@@ -58,9 +58,9 @@ export interface Mail {
 const kindOf = (text: string): Mail["kind"] =>
   text.includes("set a new password")
     ? "reset"
-    : text.includes("to join the workspace")
+    : text.includes(" to join ")
       ? "invitation"
-      : text.includes("may now create an account")
+      : text.includes("You can now sign up as ")
         ? "sign-up"
         : "confirm";
 

@@ -211,7 +211,7 @@ test(
     // Signing in unconfirmed within the minute sends nothing more.
     expect(more).toEqual([]);
     expect(mail?.kind).toBe("verification");
-    expect(mail?.text).toContain("It works for 10 minutes.");
+    expect(mail?.text).toContain("Expires in 10 minutes.");
     expect(confirmed.status).toBe(200);
     expect(yield* whoami(tokenOf(confirmed.body))).toBe("SignedInUser");
     expect(after.status).toBe(200);

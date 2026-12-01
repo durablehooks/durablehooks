@@ -31,9 +31,9 @@ export interface Mail {
 const kindOf = (text: string): Mail["kind"] =>
   text.includes("set a new password")
     ? "reset"
-    : text.includes("to join the workspace")
+    : text.includes(" to join ")
       ? "invitation"
-      : text.includes("may now create an account")
+      : text.includes("You can now sign up as ")
         ? "sign-up"
         : "verification";
 
