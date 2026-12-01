@@ -257,8 +257,13 @@ export const SourcePageNoDeps = Html.component({
               ),
               class: cn("inline-flex items-center gap-1.5"),
             }).children(
-              mark !== (heldCard ? "held" : "delivered") &&
-                VerdictMark(h, item.verification),
+              mark !== (heldCard ? "held" : "delivered")
+                ? VerdictMark(h, item.verification)
+                : // The link still needs a name: the card's word, unseen.
+                  mark !== null &&
+                    h.span
+                      .class(cn("sr-only"))
+                      .children(Verdict.markLabels[mark]),
               item.test && TestMark(h),
             ),
           ),
