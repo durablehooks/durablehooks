@@ -4,8 +4,9 @@
  * (which row is open is the screen's, in its address; moving between rows
  * is `#lib/selection`).
  *
- * From `lg` up the panel sits at the end of the list's screen, stays as the
- * list scrolls, and scrolls on its own. Below `lg` there is no room for
+ * From `lg` up the panel sits at the end of the list's screen, stays under
+ * the shell's bar (`#ui/sidebar`, `h-13`) as the list scrolls, and scrolls
+ * on its own. Below `lg` there is no room for
  * both: the panel takes the content's whole width and the list is hidden
  * until it is closed, so the panel always has a way to close.
  *
@@ -45,7 +46,7 @@ export const SplitPanel = <Msg>(
     .class(
       cn(
         "min-w-0 bg-background",
-        "lg:sticky lg:top-0 lg:max-h-screen lg:min-h-[calc(100vh-3.25rem)] lg:w-120 lg:shrink-0 lg:overflow-y-auto lg:border-l",
+        "lg:sticky lg:top-13 lg:h-[calc(100vh-3.25rem)] lg:w-120 lg:shrink-0 lg:overflow-y-auto lg:border-l",
         options.class,
       ),
     );

@@ -1,11 +1,12 @@
 /**
  * Everything that shows one environment: the frame around it
- * (`components/EnvironmentShell.ts`: the sidebar with the switchers and
- * the screens' links, the strip across the top of the content), and in it
+ * (`components/EnvironmentShell.ts`: the bar across the top with the
+ * switchers and the search, the sidebar under it with the screens' links),
+ * and in it
  * the screen the address names. It finds the environment among the
  * person's workspaces, and says so when it is not there. One an operator
  * suspended says so above every screen. The links and their counts, and
- * the screen's "Live" in the strip, are drawn here and passed to the frame,
+ * the screen's "Live" in the bar, are drawn here and passed to the frame,
  * since this is what knows the route and reads the counts; and under
  * them the person's saved views (`SavedViewsNav`).
  *
@@ -16,7 +17,7 @@
  * watcher says becomes reads: a change makes everything it touches read
  * again through the queries' tags (`ReadAgain`), so filters, pages and
  * counts stay right, and how fresh that keeps the screens is passed to
- * each, and said as "Live" in the strip over a list that is kept so.
+ * each, and said as "Live" in the bar over a list that is kept so.
  *
  * It asks for one read at a time: a change that arrives while a read is
  * under way is read when that one lands (`FinishedReading`), because
@@ -127,7 +128,7 @@ const screenOf = (
       : route._tag;
 
 /**
- * Whether the strip says how fresh the screen is kept: over every screen
+ * Whether the bar says how fresh the screen is kept: over every screen
  * whose reads a change reaches (the Overview, Connections and a source's
  * page, whose health is pushed), and over the first page of a list. An
  * older page of a list is not kept up to date; Settings reads nothing the

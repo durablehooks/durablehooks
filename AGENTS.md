@@ -646,12 +646,14 @@ them. Only a Command's name and its ending message's tag reach analytics,
 never a view's name.
 
 An environment's screens are drawn in one frame (`EnvironmentPage.ts`, on
-`#ui/sidebar`): a sidebar down the left, with the mark and the workspace
-and environment switchers at its top (and under them how a local
-environment's machine stands), the screens (Overview, Requests,
-Deliveries with what is failed now, Connections), and at its foot
-Settings, Docs and the account menu; and over the content a thin strip,
-with the search at its start and the screen's "Live" at its end. The
+`#ui/sidebar`): a bar across the whole top of the window, starting with
+the mark and the workspace and environment switchers in a row, slashes
+between them (then how a local environment's machine stands), with the
+search and the screen's "Live" at its end, and under it a sidebar down
+the left with the screens (Overview, Requests, Deliveries with what is
+failed now, Issues, Connections), and at its foot Settings, Docs and the
+account menu. From `md` up the bar stays at the top as the page scrolls,
+and the sidebar and a list's panel (`#ui/split`) stay under it. The
 search takes a request's or a delivery's identifier, which opens that
 request beside the Requests list (`request`), and anything else as a
 search of bodies and headers, which opens Requests with it (`q`, keeping
@@ -660,9 +662,10 @@ Ctrl+K focuses it from anywhere, the one shortcut that works wherever
 focus is (`PressedSearch`). `EnvironmentShell.ts` keeps the menus, the find box and the folded
 sidebar's state, and takes the links, the "Live" and the screen from the
 page in slots, since the page knows the route and reads the counts.
-Below `md` the sidebar folds into a bar across the top: the mark, the
-switchers and the machine's status stay, and the rest opens under its
-menu button, closing at the next address. Screens beside the sidebar run
+Below `md` the bar wraps: the mark, the switchers, "Live" and a menu
+button on its first line, the machine's status and the search each on a
+line of their own (`shellBarRow`), and the sidebar opens under it from
+the menu button, closing at the next address. Screens beside the sidebar run
 the content's width (`Page`'s `width: "full"`); Settings keeps a readable
 width (`"readable"`). `Page` with no width is the centred column, for a
 screen with the window to itself; no screen uses it today (the way in is
@@ -935,13 +938,14 @@ Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
 the way in, the way out for an account that is not an operator's, or
 `pages/ControlPlane.ts`: the layout, on the dashboard's `#ui/sidebar`,
-and the screen the address names. The sidebar has the mark with
-"Control plane" in the solid badge at its top, so it is never taken for
-a tenant's dashboard, then the screens in groups (`sections`: Overview;
+and the screen the address names. The bar across the top has the mark
+with "Control plane" in the solid badge, so it is never taken for a
+tenant's dashboard, and the find at its end; the sidebar under it has the
+screens in groups (`sections`: Overview;
 Directory, which is Workspaces, People and Sign-up; Service, which is
 Canary, Log, Secrets key and Operators), Settings at its foot, and under
-it the operator's address and Sign out. The strip over the content holds
-the find. Below `md` the sidebar folds as the dashboard's does
+it the operator's address and Sign out. Below `md` the bar wraps and the
+sidebar folds as the dashboard's do
 (`navOpenAt`, closed at the next address). Lists, the Overview and detail
 screens run the full width (`Page`'s `"full"`); Sign-up, Secrets key and
 Settings keep a readable one. It opens on
@@ -2707,7 +2711,7 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `queries/tags.ts`), since the change is pushed and read in turn. Give
   a new one the same.
 - **"Live" is said only while the socket is up.** `EnvironmentPage`
-  draws it in the strip over the Overview and over a list's newest page
+  draws it in the bar over the Overview and over a list's newest page
   (`saysFreshness`), with `Freshness` (`components/Parts.ts`), never with
   `Live` from `#ui/status` directly; an older page of a list says
   nothing, since nothing changes it. Screens still get the `freshness`

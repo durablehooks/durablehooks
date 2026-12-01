@@ -1,5 +1,5 @@
 /**
- * The identifiers the strip's search finds things by. A request's leads to
+ * The identifiers the bar's search finds things by. A request's leads to
  * the request and a delivery's to the request it was made for; anything
  * else is a search of bodies and headers.
  */

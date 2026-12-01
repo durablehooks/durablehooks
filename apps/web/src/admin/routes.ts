@@ -111,7 +111,7 @@ export const AdminRoute = Route.union({
       targetId: Schema.optional(Schema.String),
     },
   }),
-  /** What was pasted into the find, in the strip over every screen. */
+  /** What was pasted into the find, in the bar over every screen. */
   Find: Route.make("/find", {
     search: { q: Schema.optional(Schema.String) },
   }),

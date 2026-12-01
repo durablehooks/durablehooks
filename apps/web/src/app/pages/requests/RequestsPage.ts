@@ -21,7 +21,7 @@
  *
  * The search field at the head of the filter bar is the address's `q`, a
  * search of bodies and headers (`SearchQuery.ts` in the delivery context),
- * which the strip's search opens too. The terms it reads as are said back
+ * which the bar's search opens too. The terms it reads as are said back
  * under the bar, and a search the API cannot read says why there. A
  * search reads only so many of the newest requests a call, so a page may
  * be short, or empty, with more to search: it says how many it searched
