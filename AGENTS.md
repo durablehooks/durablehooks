@@ -609,16 +609,32 @@ of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
 under Connections in the sidebar), with a section per thing a person does there,
 each a component that keeps what was done to itself
 (`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`). A
-request (its page, and the panel beside a list) has the Verification card; Connections has three sections,
-and a destination's signing secret (`connections/DestinationSecret.ts`:
-reveal, roll) and "Verify in your code" (`VerifyInCode.ts`). What a
+request (its page, and the panel beside a list) has the Verification card.
+Connections (`pages/connections/ConnectionsPage.ts`) leads with routing:
+**Where webhooks go**, a map drawn with `#ui/route-map` (each source,
+each destination, a line per connection; its sides and words in
+`domain/RoutingMap.ts`), each source with its day's count and its
+standing (`SourceSetup.standing`, which the Overview's table says too),
+each destination with its health, read off the day's activity
+(`GetActivity`, `domain/DestinationHealth.ts`, the Overview's rule and
+words, drawn by `components/Health.ts` in both), a route to one that
+needs a person red and dashed; then the Sources and Destinations tables,
+each row's state with what puts it right beside it. A source that sent
+webhooks and that routing does not name is on the map, faint, and both
+offer **Add to config** (`connections/AddToConfig.ts`: the line to add
+and `dh apply`, from `domain/RoutingCommands.ts`). A destination's row
+holds its signing secret (`connections/DestinationSecret.ts`: reveal,
+roll), and under the table, folded, "Verify in your code"
+(`VerifyInCode.ts`, with what a delivery carries and a link to the docs
+page that shows the same snippets). What a
 verdict is said as is `domain/Verdict.ts` (the mark, the headline, each
 step, the reason and what to do), what a source is said as and the steps
 that connect its provider `domain/SourceSetup.ts`, what checking again did
 `domain/CheckAgain.ts`, the choices of how long to keep a rolled secret
 `domain/Rolling.ts`, the snippets `domain/VerifySnippets.ts` (which the
-public docs show word for word), and every command printed about
-signatures `domain/SignatureCommands.ts`. `components/Verification.ts`
+public docs show word for word), every command printed about
+signatures `domain/SignatureCommands.ts`, and about routing
+`domain/RoutingCommands.ts`. `components/Verification.ts`
 draws a verdict's mark and a check's steps; `components/Copyable.ts` a
 command to copy. Reads of a source's state, a request's verdict and the
 secrets (`GetSources`, `ListSecrets`) carry `VerificationTag`, which a
@@ -2702,8 +2718,10 @@ bun alchemy dev --stage dev_<name>`.
   source screen's banner, address and columns carry keys for that reason
   (`SourcePage.ts`); keep them, and key anything new that comes and goes.
 - **Every command the dashboard prints about signatures is in
-  `domain/SignatureCommands.ts`,** as those of connecting a machine are in
-  `domain/Local.ts`, each one `dh` runs today, in a table of tests.
+  `domain/SignatureCommands.ts`,** and about routing (`dh apply`, the line
+  **Add to config** gives) in `domain/RoutingCommands.ts`, as those of
+  connecting a machine are in `domain/Local.ts`, each one `dh` runs today,
+  in a table of tests.
   Change a flag in `apps/cli` and change it there.
 - **The docs show the dashboard's snippets word for word.**
   `apps/web/content/docs/signed-deliveries.md` has each of

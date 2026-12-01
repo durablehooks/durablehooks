@@ -6,7 +6,10 @@
  *
  * Folded under the destinations until it is opened: it is the next step
  * after revealing a secret, and the code would otherwise be most of the
- * screen. The browser keeps whether it is open.
+ * screen. The browser keeps whether it is open. Inside, beside the code,
+ * what a delivery carries besides the request (the screen says it, from
+ * which sources verify), and a link to the docs page that explains each
+ * step, which shows the same snippets.
  *
  * Which language is shown is what the person chose, so it is the Model;
  * it is worth keeping on Back, and holds nothing secret.
@@ -19,6 +22,7 @@ import { glyphSize, MarkTile } from "#ui/brand";
 import { Code, CodeBlock } from "#ui/code";
 import { Disclosure, DisclosureSummary } from "#ui/disclosure";
 import * as Icons from "#ui/icons";
+import { TextLink } from "#ui/link";
 import { Segmented, SegmentedButton } from "#ui/segmented";
 import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
@@ -32,9 +36,15 @@ export const VerifyInCodeMessage = UiSchema.TaggedEnum({
   ClickedLanguage: { language: Language },
 });
 
+/** The docs page that explains a delivery's signature, with these snippets. */
+export const docsPage = "/docs/signed-deliveries";
+
 export const VerifyInCode = Html.component({
   name: "VerifyInCode",
-  props: Schema.Struct({}),
+  props: Schema.Struct({
+    /** What a delivery carries besides the request, a line each. */
+    carries: Schema.Array(Schema.String),
+  }),
   model: Schema.Struct({ language: Language }),
   message: VerifyInCodeMessage,
 }).make({
@@ -62,9 +72,7 @@ export const VerifyInCode = Html.component({
                 .children("Verify in your code"),
               h.span
                 .class(cn("block text-xs text-muted-foreground"))
-                .children(
-                  "Check that a delivery came from Durablehooks, with its destination's signing secret.",
-                ),
+                .children("Check each delivery with its signing secret."),
             ),
           h.span
             .class(cn("text-xs text-muted-foreground max-sm:hidden"))
@@ -148,6 +156,26 @@ export const VerifyInCode = Html.component({
                   Code(h).children("webhook-*"),
                   " headers that are not a whole Standard Webhooks set go as sent, and that delivery carries no signature of ours.",
                 ),
+            ),
+          h.h4
+            .class(cn("mt-4 text-xs font-medium"))
+            .children("What a delivery carries"),
+          h.ul
+            .attr("data-slot", "carries")
+            .class(
+              cn("mt-1 flex flex-col gap-1 pl-4 text-xs text-muted-foreground"),
+            )
+            .children(
+              h.props.carries.map((line) =>
+                h.li.key(line).class(cn("list-disc")).children(line),
+              ),
+            ),
+          h.p
+            .class(cn("mt-4 text-xs text-muted-foreground"))
+            .children(
+              "Each step is explained in ",
+              TextLink(h, { href: docsPage }).children("Signed deliveries"),
+              ", in the docs.",
             ),
         ),
       );

@@ -288,29 +288,37 @@ signatures until the old one ends.
   "Use the terminal instead", the commands: `dh requests verify <id>`,
   and `dh verify --as <preset> --secret-env <SOURCE>_SECRET --at
 <arrival> -H ... -d @body.json`, and a link to the CLI's docs.
-- **Connections** leads with "Where webhooks go", a map of each source
-  routing names (its provider's mark, how it verifies) to its
-  destinations, with no addresses, under a line that says where routing
-  comes from and the version applied (`domain/RoutingMap.ts`); then
-  Sources, marked Incoming, and Destinations, marked Outgoing, whose two
-  kinds of secret are said apart: a source's is its provider's ("Stripe
-  signing secret ending a2ed"), a destination's is ours ("Durablehooks
-  signing secret"). A source's row: its provider's mark, its ingest
-  address, how it verifies and in which mode, its secret's state (last
-  four, when; or with none, by its mode: "No secret yet: every webhook is
-  held", or "fails, and is delivered anyway" under `report`,
-  `SourceSetup.secretState`), verified and failed over a day, how many
-  are held now. A destination's row: which sources send it, its signing
-  secret (**Reveal**, **Roll**) and, folded, what its deliveries carry
+- **Connections** leads with "Where webhooks go", a map of the last day
+  (`domain/RoutingMap.ts`, drawn with `#ui/route-map`): each source
+  routing names (its provider's mark, what it received, how it stands with
+  verification and what puts it right, `SourceSetup.standing`), each
+  destination (its address, its health by the Overview's rule,
+  `domain/DestinationHealth.ts`, delivered of what was owed and its last
+  answer), and a line per connection, red and dashed to a destination
+  that needs a person; a few sources only seen, faint, with **Add to
+  config** (the line for `connections` and `dh apply`,
+  `domain/RoutingCommands.ts`). The head says where routing comes from
+  and the version applied. Then Sources, marked Incoming, and
+  Destinations, marked Outgoing, as tables, whose two kinds of secret are
+  said apart: a source's is its provider's ("Stripe signing secret ending
+  a2ed"), a destination's is ours ("Durablehooks signing secret"). A
+  source's row: its provider's mark, its ingest address, its standing and
+  report mode, its secret's state (last four; or with none, by its mode:
+  "No secret yet: every webhook is held", or "fails, and is delivered
+  anyway" under `report`, `SourceSetup.secretState`), received, verified
+  and failed over a day, how many are held now, and what puts it right. A
+  destination's row: which sources send it, its health and last answer,
+  its signing secret (**Reveal**, **Roll**). Sources only seen, past the
+  fifty busiest, are said in one line under the table. "Verify in your
+  code" is one card under the destinations, folded until it is opened,
+  with Node.js, Python, Go and Ruby on the Standard Webhooks project's own
+  libraries, and the HMAC by hand in Node (`domain/VerifySnippets.ts`,
+  which the public docs show word for word), what a delivery carries
   (ours, never in place of a sender's own `webhook-*`;
   `x-durablehooks-verified` where a source verifies; a provider's
-  signature made fresh; `x-durablehooks-test` on a test event's). Sources
-  only seen, past the fifty busiest, are said in one line under the list.
-  "Verify in your code" is one card under the destinations, folded until
-  it is opened, with Node.js, Python, Go and Ruby on the Standard Webhooks
-  project's own libraries, and the HMAC by hand in Node
-  (`domain/VerifySnippets.ts`, which the public docs show word for word);
-  the variable is `DURABLEHOOKS_SIGNING_SECRET`, never the secret.
+  signature made fresh; `x-durablehooks-test` on a test event's), and a
+  link to that docs page; the variable is `DURABLEHOOKS_SIGNING_SECRET`,
+  never the secret.
 - **A source** (`/env/:id/sources/:source`, under the Connections tab):
   the steps to connect its provider, drawn as `ConnectMachine`'s are and
   marked done from what the environment can see (`domain/SourceSetup.ts`):

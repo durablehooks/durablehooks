@@ -42,7 +42,6 @@
 import type {
   Activity,
   ActivityStep,
-  DestinationActivity,
   SourceActivity,
 } from "@durablehooks/delivery/application/Activity";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
@@ -84,6 +83,7 @@ import {
 } from "#ui/table";
 import { ReconnectPanel, SetupPanel } from "../../components/ConnectMachine.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
+import { HealthStatus, LastAnswer } from "../../components/Health.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import * as DestinationHealth from "../../domain/DestinationHealth.ts";
 import * as Local from "../../domain/Local.ts";
@@ -522,33 +522,18 @@ export const OverviewPageNoDeps = Html.component({
             ),
           )
           .children(label);
-      if (!source.inRouting) {
-        return Status(h, { class: cn("text-muted-foreground") }).children(
-          Dot(h, { tone: "none" }),
-          "Not in routing",
-        );
-      }
-      const alert = SourceSetup.alertOf(source);
-      if (source.verify === null) {
-        return Status(h, { class: cn("text-muted-foreground") }).children(
-          Dot(h, { tone: "none" }),
-          "Not verified",
-          h.span.children(" · "),
-          open("Set up"),
-        );
-      }
-      if (alert === undefined) {
-        return Status(h).children(Dot(h, { tone: "success" }), "Verified");
-      }
-      return Status(h).children(
-        Dot(h, { tone: "destructive" }),
-        alert._tag === "Unsecured"
-          ? "No secret"
-          : alert._tag === "Failing"
-            ? "Failing"
-            : `Held ${Format.capped(alert)}`,
-        h.span.class(cn("text-muted-foreground")).children(" · "),
-        open(alert._tag === "Unsecured" ? "Set its secret" : "Open"),
+      const { tone, label, fix } = SourceSetup.standing(source);
+      return Status(h, {
+        class: cn(tone === "none" && "text-muted-foreground"),
+      }).children(
+        Dot(h, { tone }),
+        label,
+        // Routing is changed from Connections, which says how.
+        fix !== null &&
+          fix !== "route" && [
+            h.span.class(cn("text-muted-foreground")).children(" · "),
+            open(SourceSetup.fixWords(fix, "short")),
+          ],
       );
     };
 
@@ -718,41 +703,6 @@ export const OverviewPageNoDeps = Html.component({
     };
 
     /**
-     * What a destination last answered, and under it when it is next
-     * tried, or how long it took and when.
-     */
-    const lastResponse = (destination: DestinationActivity) => {
-      const last = destination.lastAttempt;
-      if (last === null) {
-        return h.span.class(cn("text-muted-foreground")).children("No attempt");
-      }
-      const { code, text } = DestinationHealth.answer(last);
-      const after =
-        destination.retrying > 0 && destination.nextAttemptAt !== null
-          ? `Next try ${DestinationHealth.nextAttempt(now, destination.nextAttemptAt)}`
-          : `${Format.duration(last.durationMillis)} · ${Format.ago(now, last.at)}`;
-      return h.div
-        .class(cn("min-w-0 leading-snug"))
-        .attr("title", Format.moment(last.at))
-        .children(
-          h.div
-            .class(cn("truncate"))
-            .children(
-              code === null
-                ? text
-                : [
-                    Code(h).children(code),
-                    " ",
-                    h.span.class(cn("text-muted-foreground")).children(text),
-                  ],
-            ),
-          h.div
-            .class(cn("truncate text-xs text-muted-foreground"))
-            .children(after),
-        );
-    };
-
-    /**
      * Each destination's health (`domain/DestinationHealth.ts`): how it
      * stands, what it last answered, when it is next tried, and how much of
      * what was owed it was delivered. Most in need first.
@@ -819,16 +769,11 @@ export const OverviewPageNoDeps = Html.component({
                                   .children(where),
                             ),
                           ),
-                          TableCell(h).children(
-                            Status(h).children(
-                              Dot(h, { tone: DestinationHealth.tone(state) }),
-                              DestinationHealth.label(state),
-                            ),
-                          ),
+                          TableCell(h).children(HealthStatus(h, state)),
                           TableCell(h, {
                             hideBelow: "sm",
                             class: cn("max-w-48 py-2"),
-                          }).children(lastResponse(destination)),
+                          }).children(LastAnswer(h, destination, now)),
                           TableCell(h, { align: "end" }).children(
                             share.of === 0
                               ? h.span

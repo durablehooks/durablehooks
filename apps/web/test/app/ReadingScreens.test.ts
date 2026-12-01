@@ -640,7 +640,12 @@ describe("ConnectionsPage", () => {
       freshness: "polling",
     }).pipe(
       Effect.tap((s) =>
-        Effect.sync(() => s.loaded("sources", sources()).loaded("secrets", [])),
+        Effect.sync(() =>
+          s
+            .loaded("sources", sources())
+            .loaded("secrets", [])
+            .loaded("activity", activity({ destinations: [] })),
+        ),
       ),
     );
 
@@ -651,10 +656,11 @@ describe("ConnectionsPage", () => {
         const s = yield* open(false);
         s.loaded("routing", routing());
 
+        // In words where the lines are not drawn: a narrow screen.
         s.expect(Locator.attr("data-route", "stripe")).toHaveText(
-          /stripe.*billing.*audit/,
+          /To billing, audit/,
         );
-        s.expect(Locator.attr("data-route", "github")).toHaveText(/billing/);
+        s.expect(Locator.attr("data-route", "github")).toHaveText(/To billing/);
         s.expect(Locator.text("https://audit.acme.test/in")).toExist();
         s.expect(Locator.text("5 s to answer")).toExist();
         s.expect(Locator.text("Version 4 · applied 12m ago")).toExist();

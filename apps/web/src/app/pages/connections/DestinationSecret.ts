@@ -226,27 +226,45 @@ export const DestinationSecretNoDeps = Html.component({
     const revealing = h.isRunning(RevealDestinationSecret);
     const rollingNow = h.isRunning(RollDestinationSecret);
 
-    const state = h.p
-      .class(cn("text-xs text-muted-foreground"))
-      .children(
-        summary === null
-          ? lookup === "failed"
-            ? "Its state could not be read just now. Reveal still shows it."
-            : lookup === "reading"
-              ? "…"
-              : "Made the first time a delivery is signed, or it is revealed."
-          : [
+    // One line in its cell: which secret, by its last four; when it was
+    // made is said on hover. The previous one, while a roll keeps it, is
+    // a line of its own: it is what the app may still be checking with.
+    const state =
+      summary === null
+        ? h.span
+            .class(cn("text-xs text-muted-foreground"))
+            .attr(
+              "title",
+              lookup === "failed"
+                ? "Reveal still shows it."
+                : "Made the first time a delivery is signed, or it is revealed.",
+            )
+            .children(
+              lookup === "failed"
+                ? "Could not be read just now"
+                : lookup === "reading"
+                  ? "…"
+                  : "Not made yet",
+            )
+        : h.span
+            .class(cn("text-xs whitespace-nowrap text-muted-foreground"))
+            .attr("title", `Made ${Format.ago(now, summary.setAt)}`)
+            .children(
               "Ending ",
               Code(h, { class: cn("text-foreground") }).children(
                 summary.lastFour,
               ),
-              `, made ${Format.ago(now, summary.setAt)}`,
-              ...summary.previous.map(
-                (previous) =>
-                  `. The previous one ending ${previous.lastFour} is accepted until ${Format.moment(previous.acceptedUntil)}`,
-              ),
-              ".",
-            ],
+            );
+
+    const previous =
+      summary !== null &&
+      summary.previous.map((each) =>
+        h.p
+          .key(each.lastFour)
+          .class(cn("mt-1 text-xs text-muted-foreground"))
+          .children(
+            `The previous one ending ${each.lastFour} is accepted until ${Format.moment(each.acceptedUntil)}.`,
+          ),
       );
 
     const shown =
@@ -287,115 +305,120 @@ export const DestinationSecretNoDeps = Html.component({
           ),
         );
 
-    return h.div.attr("data-slot", "destination-secret").children(
-      h.div.class(cn("flex flex-wrap items-center gap-2")).children(
-        h.div
-          .class(cn("min-w-0 flex-1"))
-          .children(
-            h.p
-              .class(cn("text-xs font-medium"))
-              .children("Durablehooks signing secret"),
-            state,
+    return h.div
+      .attrs({
+        "data-slot": "destination-secret",
+        role: "group",
+        "aria-label": `${destination}'s Durablehooks signing secret`,
+      })
+      .children(
+        h.div.class(cn("flex flex-wrap items-center gap-2")).children(
+          h.span.class(cn("min-w-0 flex-auto")).children(state),
+          // The two buttons wrap together, under the secret's last four.
+          h.span.class(cn("flex items-center gap-2")).children(
+            model.shown === null &&
+              Button(h, {
+                variant: "outline",
+                size: "sm",
+                loading: revealing,
+                onPress: DestinationSecretMessage.ClickedReveal(),
+              })
+                .attr("aria-label", `Reveal ${destination}'s signing secret`)
+                .children(Icons.Eye(h, 13), "Reveal"),
+            Button(h, {
+              variant: "outline",
+              size: "sm",
+              loading: rollingNow,
+              onPress: DestinationSecretMessage.ClickedRoll(),
+            })
+              .attr("aria-label", `Roll ${destination}'s signing secret`)
+              .children(Icons.Refresh(h, 13), "Roll"),
           ),
-        model.shown === null &&
-          Button(h, {
-            variant: "outline",
-            size: "sm",
-            loading: revealing,
-            onPress: DestinationSecretMessage.ClickedReveal(),
-          })
-            .attr("aria-label", `Reveal ${destination}'s signing secret`)
-            .children(Icons.Eye(h, 13), "Reveal"),
-        Button(h, {
-          variant: "outline",
-          size: "sm",
-          loading: rollingNow,
-          onPress: DestinationSecretMessage.ClickedRoll(),
-        })
-          .attr("aria-label", `Roll ${destination}'s signing secret`)
-          .children(Icons.Refresh(h, 13), "Roll"),
-      ),
-      shown,
-      model.error !== null &&
-        Hint(h, { tone: "destructive", class: cn("mt-2") })
-          .attr("role", "alert")
-          .children(model.error),
-      AlertDialog(h, {
-        props: { open: model.rolling },
-        onEmit: {
-          RequestedOpen: () => undefined,
-          RequestedClose: () => DestinationSecretMessage.CancelledRoll(),
-          Settled: () => undefined,
-        },
-        view: (alertDialog) =>
-          h.div.children(
-            alertDialog.portal(h.dialog)?.children(
-              AlertDialogBackdrop(h, alertDialog, {
-                class: cn("data-[ending-style]:transition-none"),
-              }),
-              AlertDialogViewport(h, alertDialog).children(
-                AlertDialogPopup(h, alertDialog, {
-                  size: "sm",
+        ),
+        previous,
+        shown,
+        model.error !== null &&
+          Hint(h, { tone: "destructive", class: cn("mt-2") })
+            .attr("role", "alert")
+            .children(model.error),
+        AlertDialog(h, {
+          props: { open: model.rolling },
+          onEmit: {
+            RequestedOpen: () => undefined,
+            RequestedClose: () => DestinationSecretMessage.CancelledRoll(),
+            Settled: () => undefined,
+          },
+          view: (alertDialog) =>
+            h.div.children(
+              alertDialog.portal(h.dialog)?.children(
+                AlertDialogBackdrop(h, alertDialog, {
                   class: cn("data-[ending-style]:transition-none"),
-                }).children(
-                  h.form
-                    .attr("data-slot", "roll-form")
-                    .on("submit", ({ entries }) =>
-                      DestinationSecretMessage.SubmittedRoll({
-                        keepSeconds: keepOf(field(entries, "keep")),
-                      }),
-                    )
-                    .children(
-                      AlertDialogHeader(h).children(
-                        AlertDialogTitle(h, alertDialog).children(
-                          `Roll ${destination}'s signing secret?`,
-                        ),
-                        AlertDialogDescription(h, alertDialog).children(
-                          "A new secret is made and shown once here. While the old one is kept, every delivery we sign carries a signature for each, so your code can change over without one refused.",
-                        ),
-                      ),
-                      Label(h, { class: cn("mt-4") }).children(
-                        "Keep accepting the old one?",
-                        h.select
-                          .class(inputVariants())
-                          .attr("name", "keep")
-                          .children(
-                            keepChoices.map((choice) =>
-                              h.option
-                                .key(String(choice.seconds))
-                                .attrs({
-                                  value: String(choice.seconds),
-                                  selected:
-                                    choice.seconds === defaultKeep
-                                      ? ""
-                                      : undefined,
-                                })
-                                .children(choice.label),
-                            ),
+                }),
+                AlertDialogViewport(h, alertDialog).children(
+                  AlertDialogPopup(h, alertDialog, {
+                    size: "sm",
+                    class: cn("data-[ending-style]:transition-none"),
+                  }).children(
+                    h.form
+                      .attr("data-slot", "roll-form")
+                      .on("submit", ({ entries }) =>
+                        DestinationSecretMessage.SubmittedRoll({
+                          keepSeconds: keepOf(field(entries, "keep")),
+                        }),
+                      )
+                      .children(
+                        AlertDialogHeader(h).children(
+                          AlertDialogTitle(h, alertDialog).children(
+                            `Roll ${destination}'s signing secret?`,
                           ),
-                      ),
-                      AlertDialogFooter(h, { class: cn("mt-5") }).children(
-                        // Focus starts on the answer that changes nothing.
-                        alertDialog
-                          .initialFocus(
-                            alertDialog.close(
-                              h.button
-                                .attr("type", "button")
-                                .class(buttonVariants({ variant: "outline" })),
+                          AlertDialogDescription(h, alertDialog).children(
+                            "A new secret is made and shown once here. While the old one is kept, every delivery we sign carries a signature for each, so your code can change over without one refused.",
+                          ),
+                        ),
+                        Label(h, { class: cn("mt-4") }).children(
+                          "Keep accepting the old one?",
+                          h.select
+                            .class(inputVariants())
+                            .attr("name", "keep")
+                            .children(
+                              keepChoices.map((choice) =>
+                                h.option
+                                  .key(String(choice.seconds))
+                                  .attrs({
+                                    value: String(choice.seconds),
+                                    selected:
+                                      choice.seconds === defaultKeep
+                                        ? ""
+                                        : undefined,
+                                  })
+                                  .children(choice.label),
+                              ),
                             ),
-                          )
-                          .children("Keep it"),
-                        Button(h, { props: { type: "submit" } }).children(
-                          "Roll secret",
+                        ),
+                        AlertDialogFooter(h, { class: cn("mt-5") }).children(
+                          // Focus starts on the answer that changes nothing.
+                          alertDialog
+                            .initialFocus(
+                              alertDialog.close(
+                                h.button
+                                  .attr("type", "button")
+                                  .class(
+                                    buttonVariants({ variant: "outline" }),
+                                  ),
+                              ),
+                            )
+                            .children("Keep it"),
+                          Button(h, { props: { type: "submit" } }).children(
+                            "Roll secret",
+                          ),
                         ),
                       ),
-                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-      }),
-    );
+        }),
+      );
   },
 });
 

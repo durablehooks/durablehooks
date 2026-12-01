@@ -104,7 +104,8 @@ inChrome(
       yield* page.says("Requests received");
       expect(yield* page.shows("[data-slot=stat-value]")).toBe("1");
       yield* page.navigate(`${dashboard}/connections`);
-      yield* page.says(acme.hook(receiver));
+      // The map names each destination by its address, without the scheme.
+      yield* page.says(acme.hook(receiver).replace(/^https?:\/\//, ""));
       yield* page.says("durablehooks.config.ts");
 
       // The dashboard asked nobody but its own origin for anything, apart

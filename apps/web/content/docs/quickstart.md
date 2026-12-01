@@ -52,7 +52,7 @@ dh apply
 ```
 
 **Connections** then shows `stripe` and where it goes, under **Where
-webhooks go**. [Routing](/docs/routing)
+webhooks go**, and how each destination stands. [Routing](/docs/routing)
 covers this in full.
 
 ### See it delivered

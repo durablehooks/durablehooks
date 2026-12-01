@@ -262,3 +262,68 @@ export const mapCaption = (verify: SourceVerify | null): string =>
     : verify.mode === "report"
       ? `${verifyWords(verify)}, report only`
       : verifyWords(verify);
+
+// How it stands, in a word, and what puts it right.
+
+/**
+ * What puts a source right, where a table or the map offers it:
+ *
+ * - `verify`: it does not verify; its screen says what to add.
+ * - `secret`: it verifies and has no secret; its screen sets one.
+ * - `open`: its webhooks fail, or some are held; its screen says why.
+ * - `route`: routing does not name it; Connections says what to add.
+ */
+export type Fix = "verify" | "secret" | "open" | "route";
+
+/**
+ * A source's standing, as the Overview's and Connections' tables say it:
+ * a dot's tone, a word or two, and what puts it right, if anything does.
+ * Read off `alertOf`, so a source that needs a person says so everywhere
+ * alike.
+ */
+export interface Standing {
+  readonly tone: "success" | "destructive" | "none";
+  readonly label: string;
+  readonly fix: Fix | null;
+}
+
+export const standing = (source: SourceOverview): Standing => {
+  if (!source.inRouting) {
+    return { tone: "none", label: "Not in routing", fix: "route" };
+  }
+  if (source.verify === null) {
+    return { tone: "none", label: "Not verified", fix: "verify" };
+  }
+  const alert = alertOf(source);
+  switch (alert?._tag) {
+    case undefined:
+      return { tone: "success", label: "Verified", fix: null };
+    case "Unsecured":
+      return { tone: "destructive", label: "No secret", fix: "secret" };
+    case "Failing":
+      return { tone: "destructive", label: "Failing", fix: "open" };
+    case "Held":
+      return {
+        tone: "destructive",
+        label: `Held ${Format.capped(alert)}`,
+        fix: "open",
+      };
+  }
+};
+
+/**
+ * A fix in words: short where a line has little room (the Overview, the
+ * map), whole where it has a column of its own.
+ */
+export const fixWords = (fix: Fix, room: "short" | "whole"): string => {
+  switch (fix) {
+    case "verify":
+      return room === "short" ? "Set up" : "Set up verification";
+    case "secret":
+      return "Set its secret";
+    case "open":
+      return "Open";
+    case "route":
+      return "Add to config";
+  }
+};

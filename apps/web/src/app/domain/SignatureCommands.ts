@@ -87,10 +87,6 @@ export const verifyRequest = (target: Target, requestId: string): string =>
 export const verifyHeld = (target: Target, source: string): string =>
   `dh requests verify --failed --source ${source}${targetFlags(target)}`;
 
-/** Applies the config file. */
-export const apply = (target: Target): string =>
-  `dh apply${targetFlags(target)}`;
-
 /**
  * The variable `dh verify` is told to read a source's secret from: the
  * source's name in capitals, with what a variable cannot hold made `_`.

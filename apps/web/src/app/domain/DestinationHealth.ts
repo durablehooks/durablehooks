@@ -150,6 +150,54 @@ export const deliveredOf = (
   of: destination.delivered + destination.failed + destination.retrying,
 });
 
+/**
+ * A destination the activity says nothing of: nothing to it in the window,
+ * nothing waiting, no attempt known. It stands as Idle.
+ */
+export const quiet = (destination: string): DestinationActivity => ({
+  destination,
+  delivered: 0,
+  failed: 0,
+  retried: 0,
+  retrying: 0,
+  nextAttemptAt: null,
+  lastAttempt: null,
+});
+
+/** What it last answered, in the fewest words: `503`, `timed out`. */
+export const lastAnswer = (last: LastAttempt): string => {
+  switch (last.outcome) {
+    case "Responded":
+      return String(last.status ?? "");
+    case "TimedOut":
+      return "timed out";
+    case "Unreachable":
+      return "could not connect";
+  }
+};
+
+/**
+ * The line the map gives a destination under its address: how many were
+ * delivered of what was owed it, and what it last answered.
+ */
+export const mapLine = (
+  destination: Pick<
+    DestinationActivity,
+    "delivered" | "failed" | "retrying" | "lastAttempt"
+  >,
+): string => {
+  const share = deliveredOf(destination);
+  const parts = [
+    share.of === 0
+      ? null
+      : `${Format.count(share.delivered)} of ${Format.count(share.of)} delivered`,
+    destination.lastAttempt === null
+      ? null
+      : `last answer ${lastAnswer(destination.lastAttempt)}`,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? "Nothing sent to it yet" : parts.join(" · ");
+};
+
 const deliveries = (count: number): string =>
   `${Format.count(count)} ${count === 1 ? "delivery" : "deliveries"}`;
 

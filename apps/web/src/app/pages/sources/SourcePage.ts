@@ -51,6 +51,7 @@ import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import { ProviderMark } from "../../components/Provider.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
+import * as RoutingCommands from "../../domain/RoutingCommands.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
@@ -180,7 +181,7 @@ export const SourcePageNoDeps = Html.component({
             }),
             Copyable(h, {
               key: "apply",
-              text: SignatureCommands.apply(target),
+              text: RoutingCommands.apply(target),
               label: "Copy the command that applies it",
             }),
             h.p
@@ -226,7 +227,7 @@ export const SourcePageNoDeps = Html.component({
                 }),
             Copyable(h, {
               key: "apply-enforce",
-              text: SignatureCommands.apply(target),
+              text: RoutingCommands.apply(target),
               label: "Copy the command that applies it",
             }),
           ),

@@ -124,6 +124,38 @@ describe("DestinationHealth's words", () => {
     ).toEqual({ code: null, text: "Could not connect" });
   });
 
+  test("the line the map gives it: delivered of what was owed, and the last answer", () => {
+    expect(
+      DestinationHealth.mapLine(
+        destination({ retrying: 12, lastAttempt: answered(503) }),
+      ),
+    ).toBe("0 of 12 delivered · last answer 503");
+    expect(
+      DestinationHealth.mapLine(
+        destination({ delivered: 18, lastAttempt: answered(200) }),
+      ),
+    ).toBe("18 of 18 delivered · last answer 200");
+    expect(
+      DestinationHealth.mapLine(
+        destination({
+          lastAttempt: { ...answered(0), outcome: "TimedOut", status: null },
+        }),
+      ),
+    ).toBe("last answer timed out");
+    expect(DestinationHealth.mapLine(destination())).toBe(
+      "Nothing sent to it yet",
+    );
+  });
+
+  test("a destination the activity says nothing of stands as Idle", () => {
+    const quiet = DestinationHealth.quiet("audit");
+    expect(quiet.destination).toBe("audit");
+    expect(DestinationHealth.of(quiet)).toBe("Idle");
+    expect(DestinationHealth.label(DestinationHealth.of(quiet))).toBe(
+      "No deliveries",
+    );
+  });
+
   test("delivered of everything counted and waiting", () => {
     expect(
       DestinationHealth.deliveredOf(
