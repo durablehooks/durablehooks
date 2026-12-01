@@ -1,90 +1,100 @@
 /**
- * One request: what was received, exactly as it arrived, its verdict, and
- * what became of each delivery it was given: every attempt, and the one to
- * come while a delivery waits for a retry.
+ * One request: what was received, exactly as it arrived, and its timeline
+ * (docs/timeline.md): the pipeline, where it got to and where it stopped;
+ * the timeline's card, a row per stage and a lane per delivery on one time
+ * axis; below it what is chosen there, a stage's detail or an attempt's;
+ * and the body and headers as they came.
+ *
+ * What is chosen is in the address (`?step=verify`, `?attempt=att_...`),
+ * so it can be linked to; nothing chosen opens on the first thing that
+ * went wrong, or else on the last attempt (`Timeline.choiceOf`). An
+ * attempt is read whole only once it is chosen. A delivery waiting for its
+ * next attempt counts down to it, once a second, only while one does.
  *
  * It is where a person replays by hand: the request, to wherever routing
- * sends its source now, or one delivery of it. Either is another attempt
- * at the same delivery, never a copy.
+ * sends its source now, or one delivery of it, from an attempt's detail.
+ * Either is another attempt at the same delivery, never a copy.
  *
- * A request its source verified has a Verification card
- * (docs/signatures.md, "The dashboard"): the verdict as a sentence, the
+ * The Verify stage's detail is what the Verification card was
+ * (docs/signatures.md, "The dashboard"): the verdict as a sentence, every
  * check step by step, and on a failure why, the provider's hint and what
- * to do. A held request was given no delivery, and says so where they
- * would be; it is checked again (**Check again**, the single-request
+ * to do. A held request was given no delivery, and says so where its
+ * lanes would be; it is checked again (**Check again**, the single-request
  * endpoint), never replayed, which the API refuses: a replay never goes
  * round the check. What checking again did is said in the endpoint's own
  * four outcomes, until the page is left. A test event says it is one.
  */
-import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
-import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
-import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
+import type { Timeline as TimelineData } from "@durablehooks/api/Timeline";
 import {
   type RequestDetail,
   RequestVerification,
 } from "@durablehooks/api/Verdicts";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Command, Component, Head, UiSchema } from "@effect/ui";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import {
+  Command,
+  Component,
+  Head,
+  Router,
+  Subscription,
+  UiSchema,
+} from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Tabs } from "@effect/ui-kit";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
+import * as Format from "#lib/format";
 import { Badge } from "#ui/badge";
+import { Banner } from "#ui/banner";
 import {
   Breadcrumb,
   BreadcrumbCurrent,
   BreadcrumbLink,
   BreadcrumbSeparator,
 } from "#ui/breadcrumb";
-import { Banner } from "#ui/banner";
 import { Button, buttonVariants } from "#ui/button";
-import { Card, CardHeader, CardRow, CardTitle } from "#ui/card";
+import { Card, CardHeader, CardTitle } from "#ui/card";
 import { Code, CodeBlock, Method, syntax } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { Hint } from "#ui/label";
 import { Fact, Facts, Key, KeyValues, Value } from "#ui/list";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, Note, State } from "#ui/state";
-import { Dot, Status } from "#ui/status";
+import { Dot } from "#ui/status";
 import { TabsIndicator, TabsList, TabsPanel, TabsTab } from "#ui/tabs";
-import { Timeline, TimelineItem, TimelineNote } from "#ui/timeline";
-import { CopyButton } from "../../components/CopyButton.ts";
-import {
-  DeliverySummary,
-  failureOf,
-  Problem,
-  stateTones,
-} from "../../components/Parts.ts";
-import { why } from "../../domain/Attempts.ts";
-import * as Curl from "../../domain/Curl.ts";
-import * as Format from "#lib/format";
-import * as DeliveryState from "../../domain/DeliveryState.ts";
-import * as Json from "../../domain/Json.ts";
-import {
-  GetRequest,
-  GetRequestDeliveries,
-  requestOwn,
-} from "../../queries/GetRequest.ts";
-import {
-  DeliveriesTag,
-  unlessPushed,
-  VerificationTag,
-} from "../../queries/tags.ts";
-import * as WatchRules from "../../domain/WatchRules.ts";
-import { AppRoute, href } from "../../routes.ts";
-import * as CheckAgain from "../../domain/CheckAgain.ts";
-import * as SignatureCommands from "../../domain/SignatureCommands.ts";
-import * as Verdict from "../../domain/Verdict.ts";
+import { AttemptCard } from "../../components/AttemptDetail.ts";
 import { Copyable } from "../../components/Copyable.ts";
+import { CopyButton } from "../../components/CopyButton.ts";
+import { failureOf, Freshness, Problem } from "../../components/Parts.ts";
+import { layout, Pipeline, TimelineCard } from "../../components/Timeline.ts";
 import {
   CheckSteps,
   Reason,
   TestMark,
   VerdictMark,
 } from "../../components/Verification.ts";
+import * as CheckAgain from "../../domain/CheckAgain.ts";
+import * as Curl from "../../domain/Curl.ts";
+import * as Json from "../../domain/Json.ts";
+import * as SignatureCommands from "../../domain/SignatureCommands.ts";
+import * as Words from "../../domain/Timeline.ts";
+import * as Verdict from "../../domain/Verdict.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
+import { GetAttempt } from "../../queries/GetAttempt.ts";
+import { GetRequest } from "../../queries/GetRequest.ts";
+import { GetTimeline, requestOwn } from "../../queries/GetTimeline.ts";
+import { ListMembers } from "../../queries/ListMembers.ts";
+import {
+  DeliveriesTag,
+  unlessPushed,
+  VerificationTag,
+} from "../../queries/tags.ts";
+import { AppRoute, href, TimelineStep } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
 
@@ -103,6 +113,15 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
   ClickedCheckAgain: {},
   SucceededCheckRequest: { check: RequestCheck },
   FailedCheckRequest: { message: Schema.String },
+  /** A stage of the timeline was chosen. */
+  ChoseStep: { step: TimelineStep },
+  /** An attempt was chosen, or a run of them by its first. */
+  ChoseAttempt: { attemptId: AttemptId },
+  /**
+   * A second passed while a delivery counts down to its next attempt.
+   * Once a second, so the devtools leave it out (`DevTools.ts`).
+   */
+  Ticked: { now: Schema.DateTimeUtc },
 });
 
 const isPane = Schema.is(Pane);
@@ -112,7 +131,7 @@ const isPane = Schema.is(Pane);
  * it changes is pushed to the page (`WatchRules.pushes`). While it is,
  * the page reads the change it is pushed, in turn, and the command
  * invalidates nothing; otherwise it reads the lists and this request's
- * page again, so the person sees what they did at once.
+ * timeline again, so the person sees what they did at once.
  */
 const onRequest = {
   environmentId: EnvironmentId,
@@ -183,7 +202,7 @@ export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
       return ({ environmentId, deliveryId }) =>
         api.deliveries.replay({ params: { environmentId, deliveryId } }).pipe(
           Effect.match({
-            // What it now is, the deliveries' read again shows.
+            // What it now is, the timeline's read again shows.
             onSuccess: () => Component.noop,
             onFailure: (error) =>
               RequestPageMessage.FailedReplayDelivery({
@@ -249,6 +268,16 @@ const onThis = (props: {
   pushed: WatchRules.pushes(props.freshness),
 });
 
+/** Whether a timeline has a delivery counting down to its next attempt. */
+const countsDown = (timeline: TimelineData): boolean =>
+  timeline.lanes.some((lane) => Words.nextOf(lane) !== undefined);
+
+/** The timeline, once it has been read. */
+const timelineOf = (
+  result: AsyncResult.AsyncResult<TimelineData, Failure.Failure>,
+): TimelineData | undefined =>
+  AsyncResult.isSuccess(result) ? result.value : undefined;
+
 export const RequestPageNoDeps = Html.component({
   name: "RequestPage",
   props: Schema.Struct({
@@ -258,8 +287,16 @@ export const RequestPageNoDeps = Html.component({
     ingest: Schema.String,
     /** Whether the stack runs with sign-in off: its commands say `--local`. */
     local: Schema.Boolean,
-    /** How fresh the page is kept: while Live, what a command changes is pushed. */
+    /**
+     * Whether what happens is pushed, said in the timeline's head. While
+     * Live, what a command here changes is pushed, and read in turn.
+     */
     freshness: WatchRules.Freshness,
+    /**
+     * The workspace the environment is in, whose members are named as who
+     * replayed; `null` with sign-in off, where there are none to read.
+     */
+    workspaceId: Schema.NullOr(WorkspaceId),
   }),
   model: Schema.Struct({
     /** What the last check again did, until the page is left. */
@@ -284,13 +321,49 @@ export const RequestPageNoDeps = Html.component({
     deliveryError: Schema.NullOr(
       Schema.Struct({ deliveryId: DeliveryId, message: Schema.String }),
     ),
+    /** The countdown's clock, a second at a time, while one counts down. */
+    clock: Schema.NullOr(Schema.DateTimeUtc),
   }),
   message: RequestPageMessage,
+  restore: (model) => ({ ...model, clock: null }),
   queries: {
     request: { query: GetRequest, args: ({ props }) => props.route.params },
-    deliveries: {
-      query: GetRequestDeliveries,
+    timeline: {
+      query: GetTimeline,
       args: ({ props }) => props.route.params,
+    },
+    // Read only once an attempt is chosen, by the address or by default.
+    attempt: {
+      query: GetAttempt,
+      // Another attempt chosen shows Loading, never the last one's answer
+      // under the new one's head.
+      dropPrevious: true,
+      args: ({ props, queries }) => {
+        const timeline = timelineOf(queries.timeline);
+        if (timeline === undefined) return undefined;
+        const choice = Words.choiceOf(timeline, props.route.search);
+        if (choice._tag !== "Attempt") return undefined;
+        const found = Words.findAttempt(timeline, choice.attemptId);
+        return found === undefined
+          ? undefined
+          : {
+              environmentId: props.route.params.environmentId,
+              deliveryId: found.lane.deliveryId,
+              attemptId: choice.attemptId,
+            };
+      },
+    },
+    // Only to name who replayed or checked again, when a member did.
+    members: {
+      query: ListMembers,
+      args: ({ props, queries }) => {
+        const timeline = timelineOf(queries.timeline);
+        return props.workspaceId === null ||
+          timeline === undefined ||
+          !Words.labels(timeline).some(Words.namesMember)
+          ? undefined
+          : { workspaceId: props.workspaceId };
+      },
     },
   },
 }).make({
@@ -302,6 +375,7 @@ export const RequestPageNoDeps = Html.component({
     replayError: null,
     replayedNowhere: false,
     deliveryError: null,
+    clock: null,
   }),
   update: {
     ClickedPane: ($, { pane }) => $.evolve({ pane }),
@@ -328,151 +402,66 @@ export const RequestPageNoDeps = Html.component({
       }).run(CheckRequest.make(onThis($.props))),
     SucceededCheckRequest: ($, { check }) => $.evolve({ checked: check }),
     FailedCheckRequest: ($, { message }) => $.evolve({ checkError: message }),
+    // What is chosen is the address's: a link opens on it, and choosing
+    // again replaces it rather than piling up history.
+    ChoseStep: ($, { step }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { step, attempt: undefined },
+          { history: "replace" },
+        ).pipe(Command.asNoop),
+      ),
+    ChoseAttempt: ($, { attemptId }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { attempt: attemptId, step: undefined },
+          { history: "replace" },
+        ).pipe(Command.asNoop),
+      ),
+    Ticked: ($, { now }) => $.evolve({ clock: now }),
+  },
+  // The countdown ticks only while a delivery waits for its next attempt.
+  subscriptions: ({ queries }) => {
+    const timeline = timelineOf(queries.timeline);
+    return [
+      timeline !== undefined &&
+        countsDown(timeline) &&
+        Subscription.make(
+          "countdown",
+          Stream.tick("1 second").pipe(
+            Stream.mapEffect(() => DateTime.now),
+            Stream.map((now) => RequestPageMessage.Ticked({ now })),
+          ),
+        ),
+    ];
   },
   head: ({ props }) => [Head.title(props.route.params.requestId)],
   view: (h, model) => {
-    const { route, now, ingest, local } = h.props;
+    const { route, ingest, local, freshness } = h.props;
     const { environmentId, requestId } = route.params;
     const requests = href(AppRoute.Requests({ params: { environmentId } }));
-
-    /** What a destination said: an error says why, a success nothing. */
-    const what = (
-      delivery: DeliveryDetail["delivery"],
-      attempt: Attempt,
-      next: Attempt | undefined,
-    ) =>
-      [
-        why(attempt),
-        next !== undefined && DeliveryState.followedBy(delivery, attempt, next),
-      ]
-        .filter((part) => typeof part === "string" && part !== "")
-        .join(" · ");
-
-    const attemptLine = (
-      delivery: DeliveryDetail["delivery"],
-      attempt: Attempt,
-      next: Attempt | undefined,
-    ) => {
-      const failed = why(attempt) !== null;
-      const note = what(delivery, attempt, next);
-      const elsewhere = DeliveryState.elsewhere(delivery, attempt);
-      return TimelineItem(h, { tone: failed ? "destructive" : "success" })
-        .key(attempt.id)
-        .children(
-          h.span.children(`Attempt ${attempt.number}`),
-          attempt.outcome._tag === "Responded" &&
-            Code(h).children(String(attempt.outcome.status)),
-          h.span
-            .class(cn("text-muted-foreground"))
-            .children(Format.duration(attempt.durationMillis)),
-          h.span.class(cn("flex-1")),
-          Code(h, { class: cn("text-faint-foreground") })
-            .attr("title", Format.moment(attempt.startedAt))
-            .children(Format.clock(attempt.startedAt)),
-          // Sent before its destination was given the URL it has now.
-          elsewhere !== null &&
-            TimelineNote(h, { class: cn("truncate") }).children(
-              "Sent to ",
-              Code(h).attr("title", elsewhere).children(elsewhere),
-            ),
-          note !== "" && TimelineNote(h).children(note),
-        );
-    };
-
-    /** The attempt still to be made at a delivery that has had some. */
-    const upcomingLine = (state: DeliveryState.DeliveryState, number: number) =>
-      TimelineItem(h)
-        .key("upcoming")
-        .children(
-          h.span.children(`Attempt ${number}`),
-          h.span
-            .class(cn("text-muted-foreground"))
-            .children(
-              state._tag === "Retrying"
-                ? `in ${Format.between(now, state.nextAttemptAt)}`
-                : "due now",
-            ),
-          h.span.class(cn("flex-1")),
-          state._tag === "Retrying" &&
-            Code(h, { class: cn("text-faint-foreground") })
-              .attr("title", Format.moment(state.nextAttemptAt))
-              .children(Format.clock(state.nextAttemptAt)),
-        );
-
-    const deliveryCard = ({ delivery, attempts }: DeliveryDetail) => {
-      const state = DeliveryState.of(delivery, now);
-      const replaying = h.isRunning(ReplayDelivery, {
-        deliveryId: delivery.id,
-      });
-      const failure =
-        model.deliveryError?.deliveryId === delivery.id
-          ? model.deliveryError.message
-          : null;
-      const last = attempts.at(-1);
-      return CardRow(h)
-        .key(delivery.id)
-        .children(
-          h.div.class(cn("flex items-center gap-2")).children(
-            Dot(h, { tone: stateTones[state._tag] }),
-            h.b
-              .class(cn("truncate font-medium"))
-              .children(delivery.destination),
-            h.span.class(cn("flex-1")),
-            h.span.class(cn("text-right text-muted-foreground")).children(
-              DeliveryState.headline(state),
-              // On a phone the timeline's last line says when.
-              state._tag === "Retrying" &&
-                h.span
-                  .class(cn("max-sm:hidden"))
-                  .children(
-                    " · ",
-                    h.span
-                      .attr("title", Format.moment(state.nextAttemptAt))
-                      .children(
-                        DeliveryState.nextAttempt(now, state.nextAttemptAt),
-                      ),
-                  ),
-            ),
-            Button(h, {
-              variant: "ghost",
-              size: "sm",
-              class: cn("-my-1 -mr-1.5"),
-              loading: replaying,
-              onPress: RequestPageMessage.ClickedReplayDelivery({
-                deliveryId: delivery.id,
-              }),
-            })
-              .attr(
-                "aria-label",
-                `Replay the delivery to ${delivery.destination}`,
-              )
-              .children(Icons.Replay(h), "Replay"),
-          ),
-          Code(h, {
-            class: cn(
-              "mt-0.5 mb-2.5 ml-4 block truncate text-muted-foreground",
-            ),
-          })
-            .attr("title", delivery.url)
-            .children(delivery.url),
-          attempts.length === 0
-            ? h.p
-                .class(cn("ml-4 text-xs text-muted-foreground"))
-                .children("No attempt has been made yet.")
-            : Timeline(h).children(
-                attempts.map((attempt, index) =>
-                  attemptLine(delivery, attempt, attempts[index + 1]),
-                ),
-                delivery.status === "pending" &&
-                  last !== undefined &&
-                  upcomingLine(state, last.number + 1),
-              ),
-          failure !== null &&
-            Hint(h, { tone: "destructive", class: cn("mt-2 ml-4") })
-              .attr("role", "alert")
-              .children(failure),
-        );
-    };
+    const connections = href(
+      AppRoute.Connections({ params: { environmentId } }),
+    );
+    // The countdown's clock, or the page's, whichever is later.
+    const now =
+      model.clock !== null && DateTime.isGreaterThan(model.clock, h.props.now)
+        ? model.clock
+        : h.props.now;
+    const timeline = timelineOf(h.queries.timeline);
+    const names: Words.Names = new Map(
+      AsyncResult.isSuccess(h.queries.members)
+        ? h.queries.members.value.map((member) => [member.userId, member.name])
+        : [],
+    );
+    const choose = (choice: Words.Choice) =>
+      choice._tag === "Step"
+        ? RequestPageMessage.ChoseStep({ step: choice.step })
+        : RequestPageMessage.ChoseAttempt({ attemptId: choice.attemptId });
 
     /** A line in the place of a body there is nothing to show of. */
     const note = (text: string) => Note(h).children(text);
@@ -550,35 +539,42 @@ export const RequestPageNoDeps = Html.component({
                   .children(String(count)),
               ],
             );
-          return tabs.root(Card(h, { class: cn("overflow-hidden") })).children(
-            CardHeader(h, { class: cn("py-0 pr-3 pl-1") }).children(
-              TabsList(h, tabs, {
-                class: cn("gap-0 data-[orientation=horizontal]:border-b-0"),
-              }).children(
-                tab("body", "Body"),
-                tab("headers", "Headers", Object.keys(request.headers).length),
-                TabsIndicator(h, tabs),
+          return tabs
+            .root(Card(h, { class: cn("overflow-hidden") }))
+            .attr("id", "received")
+            .children(
+              CardHeader(h, { class: cn("py-0 pr-3 pl-1") }).children(
+                TabsList(h, tabs, {
+                  class: cn("gap-0 data-[orientation=horizontal]:border-b-0"),
+                }).children(
+                  tab("body", "Body"),
+                  tab(
+                    "headers",
+                    "Headers",
+                    Object.keys(request.headers).length,
+                  ),
+                  TabsIndicator(h, tabs),
+                ),
+                h.span.class(cn("flex-1")),
+                model.pane === "body" &&
+                  Json.text(request.body) !== null &&
+                  request.body.byteLength > 0 &&
+                  CopyButton(h, {
+                    key: "body",
+                    props: {
+                      text: Json.text(request.body) ?? "",
+                      label: "Copy the body",
+                    },
+                  }),
               ),
-              h.span.class(cn("flex-1")),
-              model.pane === "body" &&
-                Json.text(request.body) !== null &&
-                request.body.byteLength > 0 &&
-                CopyButton(h, {
-                  key: "body",
-                  props: {
-                    text: Json.text(request.body) ?? "",
-                    label: "Copy the body",
-                  },
-                }),
-            ),
-            // Only the pane being read is drawn: a body can be long.
-            TabsPanel(h, tabs, { value: "body" })?.children(
-              model.pane === "body" && body(request),
-            ),
-            TabsPanel(h, tabs, { value: "headers" })?.children(
-              model.pane === "headers" && headers(request),
-            ),
-          );
+              // Only the pane being read is drawn: a body can be long.
+              TabsPanel(h, tabs, { value: "body" })?.children(
+                model.pane === "body" && body(request),
+              ),
+              TabsPanel(h, tabs, { value: "headers" })?.children(
+                model.pane === "headers" && headers(request),
+              ),
+            );
         },
       });
 
@@ -599,8 +595,9 @@ export const RequestPageNoDeps = Html.component({
     /**
      * What the last check again did, in the endpoint's own outcome, beside
      * the verdict the page showed when it was asked (`checkedFrom`), so a
-     * reason it already gave is not said twice. It comes and goes, so it is keyed: what follows it (the
-     * commands, each with its copy button) is then never drawn anew.
+     * reason it already gave is not said twice. It comes and goes, so it
+     * is keyed: what follows it (the commands, each with its copy button)
+     * is then never drawn anew.
      */
     const checkedAgain = () => {
       if (model.checkError !== null) {
@@ -632,11 +629,67 @@ export const RequestPageNoDeps = Html.component({
         );
     };
 
+    /** The checks the timeline has of it, in order. */
+    const recordedChecks =
+      timeline === undefined ? [] : Words.verifyOf(timeline).checks;
+
+    /** Each check the timeline has of it, in order, step by step. */
+    const everyCheck = (
+      verification: NonNullable<RequestDetail["verification"]>,
+    ) => {
+      if (recordedChecks.length === 0) {
+        return [
+          h.h3
+            .class(cn("mb-2.5 text-xs font-medium text-muted-foreground"))
+            .children(`Checked as ${Verdict.schemeTitle(verification.scheme)}`),
+          CheckSteps(h, verification.check),
+        ];
+      }
+      return checkList(recordedChecks);
+    };
+
+    /** Checks as the timeline has them, each step by step. */
+    const checkList = (checks: typeof recordedChecks) =>
+      h.ol.attr("aria-label", "Every check").children(
+        checks.map((check, index) => {
+          const checkedAs = check.verification;
+          return h.li
+            .key(String(index))
+            .attr("data-check", check.kind)
+            .class(
+              cn("mt-3 border-t pt-3 first:mt-0 first:border-t-0 first:pt-0"),
+            )
+            .children(
+              h.h3
+                .class(cn("mb-2.5 text-xs font-medium text-muted-foreground"))
+                .children(
+                  check.kind === "arrival"
+                    ? "Checked on arrival"
+                    : `Checked again${Words.byWhom(check.by, names)}`,
+                  h.span
+                    .class(cn("font-normal text-faint-foreground"))
+                    .children(
+                      ` · ${Format.moment(check.at)}`,
+                      checkedAs !== null &&
+                        ` · ${Verdict.schemeTitle(checkedAs.scheme)} · ${checkedAs.mode}`,
+                    ),
+                ),
+              checkedAs === null
+                ? h.p
+                    .class(cn("text-muted-foreground"))
+                    .children(
+                      "Its source no longer verifies, so it was released unchecked.",
+                    )
+                : CheckSteps(h, checkedAs.check),
+            );
+        }),
+      );
+
     /**
-     * The Verification card: the verdict as a sentence, why it failed and
-     * what to do, and the check step by step beside it.
+     * The Verify stage's detail: the verdict as a sentence, why it failed
+     * and what to do, and every check step by step beside it.
      */
-    const verificationCard = (
+    const verifyDetail = (
       request: RequestDetail,
       verification: NonNullable<RequestDetail["verification"]>,
     ) => {
@@ -663,7 +716,7 @@ export const RequestPageNoDeps = Html.component({
           // Its actions go under the title on a phone, rather than out of
           // the card.
           CardHeader(h, { class: cn("flex-wrap") }).children(
-            CardTitle(h).children("Verification"),
+            CardTitle(h).children("Verify"),
             VerdictMark(h, verification),
             h.span.class(cn("flex-1")),
             reason !== undefined &&
@@ -745,20 +798,275 @@ export const RequestPageNoDeps = Html.component({
                       ],
                     ),
               ),
-              h.div
-                .class(cn("min-w-0"))
-                .children(
-                  h.h3
-                    .class(
-                      cn("mb-2.5 text-xs font-medium text-muted-foreground"),
-                    )
-                    .children(
-                      `Checked as ${Verdict.schemeTitle(verification.scheme)}`,
-                    ),
-                  CheckSteps(h, verification.check),
-                ),
+              h.div.class(cn("min-w-0")).children(everyCheck(verification)),
             ),
         );
+    };
+
+    /**
+     * Verify, for a request with no verdict now. One checked before (held,
+     * then released because its source no longer verifies) lists those
+     * checks; one never checked says why, and how to set it up.
+     */
+    const notVerified = (request: RequestDetail) => {
+      if (recordedChecks.length > 0 && timeline !== undefined) {
+        return Card(h, { class: cn("mb-4 overflow-hidden") })
+          .attr("data-slot", "checks")
+          .children(
+            CardHeader(h).children(
+              CardTitle(h).children("Verify"),
+              h.span
+                .class(cn("text-xs text-muted-foreground"))
+                .children(Words.verifyLine(Words.verifyOf(timeline))),
+            ),
+            h.div
+              .class(cn("p-4"))
+              .children(checkedAgain(), checkList(recordedChecks)),
+          );
+      }
+      const source = request.source;
+      const said = Words.notVerified(source);
+      const [before = "", rest = ""] = said.text.split("{}");
+      return Card(h, { class: cn("mb-4 overflow-hidden") })
+        .attr("data-slot", "not-verified-detail")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children("Verify"),
+            h.span
+              .class(cn("text-xs text-muted-foreground"))
+              .children("Not verified"),
+          ),
+          h.div.class(cn("p-4")).children(
+            // What checking again did stays when the verdict goes: a
+            // request released because its source no longer verifies has
+            // none.
+            checkedAgain(),
+            h.p.children(
+              said.code === null
+                ? said.text
+                : [before, Code(h).children(said.code), rest],
+              ". Anybody who knows its address can send it a webhook.",
+            ),
+            source !== null &&
+              h.a
+                .class(
+                  buttonVariants({
+                    variant: "outline",
+                    size: "sm",
+                    class: cn("mt-3"),
+                  }),
+                )
+                .attr(
+                  "href",
+                  href(AppRoute.Source({ params: { environmentId, source } })),
+                )
+                .children("Set up verification"),
+          ),
+        );
+    };
+
+    /**
+     * Where a destination sent it when it was routed there: as recorded,
+     * or, where it has moved since and nothing recorded the first, the
+     * address it is sent to now, said as that.
+     */
+    const routedTo = (address: Words.RoutedTo) =>
+      h.span.class(cn("flex min-w-0 items-baseline gap-1.5")).children(
+        address.now &&
+          h.span
+            .class(cn("shrink-0 text-xs text-muted-foreground"))
+            .children("now sent to"),
+        Code(h, { class: cn("truncate text-muted-foreground") })
+          .attr("title", address.url)
+          .children(address.url),
+      );
+
+    /** The Route stage's detail: where routing sent it, or why nowhere. */
+    const routeDetail = (request: RequestDetail, shown: TimelineData) => {
+      const route = Words.routeOf(shown);
+      const source = request.source;
+      const seeConnections = h.a
+        .class(buttonVariants({ variant: "outline", size: "sm" }))
+        .attr("href", connections)
+        .children("See connections");
+      return Card(h, { class: cn("mb-4 overflow-hidden") })
+        .attr("data-slot", "route")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children("Route"),
+            h.span
+              .class(cn("text-xs text-muted-foreground"))
+              .children(Words.routeLine(route, source)),
+          ),
+          route.state === "done"
+            ? h.ul.class(cn("divide-y")).children(
+                route.destinations.map((destination) => {
+                  const lane = shown.lanes.find(
+                    (each) => each.deliveryId === destination.deliveryId,
+                  );
+                  return h.li
+                    .key(destination.deliveryId)
+                    .class(
+                      cn("flex flex-wrap items-baseline gap-x-3 px-4 py-2.5"),
+                    )
+                    .children(
+                      h.span
+                        .class(cn("font-medium"))
+                        .children(destination.destination),
+                      lane !== undefined && routedTo(Words.routedTo(lane)),
+                      h.span.class(cn("flex-1")),
+                      h.span
+                        .class(cn("text-xs text-muted-foreground"))
+                        .children(
+                          destination.by === "arrival"
+                            ? `as it arrived, ${Format.clock(destination.at)}`
+                            : destination.by === "check"
+                              ? `once it passed a check, ${Format.moment(destination.at)}`
+                              : `added by a replay, ${Format.moment(destination.at)}`,
+                        ),
+                    );
+                }),
+              )
+            : h.div
+                .class(cn("p-4"))
+                .children(
+                  h.p.children(
+                    route.state === "waiting"
+                      ? "It is held, so routing has not sent it anywhere. It is routed once it passes a check, to where routing sends its source then."
+                      : source === null
+                        ? "The path names no source, so no connection could match it: it was stored and delivered nowhere."
+                        : [
+                            "No connection sends ",
+                            Code(h).children(source),
+                            " anywhere, so this webhook was stored and delivered nowhere.",
+                          ],
+                  ),
+                  route.state === "idle" &&
+                    h.p
+                      .class(cn("mt-1 text-muted-foreground"))
+                      .children(
+                        source === null
+                          ? "A replay would match no source either. Send a new webhook to a path that names a connected source."
+                          : "Connect it to a destination and replay this request: it is delivered as if it had just arrived.",
+                      ),
+                  route.state === "idle" &&
+                    h.div.class(cn("mt-3")).children(seeConnections),
+                ),
+        );
+    };
+
+    /** An attempt's detail, with Replay for its delivery. */
+    const attemptDetail = (shown: TimelineData, found: Words.Found) => {
+      const { lane, attempt } = found;
+      const replaying = h.isRunning(ReplayDelivery, {
+        deliveryId: lane.deliveryId,
+      });
+      const failure =
+        model.deliveryError?.deliveryId === lane.deliveryId
+          ? model.deliveryError.message
+          : null;
+      const run = layout(shown)
+        .lanes.find((each) => each.lane.deliveryId === lane.deliveryId)
+        ?.drawn.find(
+          (step) =>
+            step._tag === "Run" &&
+            step.attempts.some((one) => one.attemptId === attempt.attemptId),
+        );
+      return [
+        AttemptCard(h, {
+          found,
+          detail: h.queries.attempt,
+          showHeaders: RequestPageMessage.ClickedPane({ pane: "headers" }),
+          actions: Button(h, {
+            variant: "outline",
+            size: "sm",
+            loading: replaying,
+            onPress: RequestPageMessage.ClickedReplayDelivery({
+              deliveryId: lane.deliveryId,
+            }),
+          })
+            .attr("aria-label", `Replay the delivery to ${lane.destination}`)
+            .children(Icons.Replay(h), "Replay"),
+          run:
+            run?._tag === "Run"
+              ? h.div
+                  .attr("data-slot", "run")
+                  .class(
+                    cn(
+                      "flex flex-wrap items-center gap-1.5 border-b bg-muted px-4 py-2 text-xs text-muted-foreground",
+                    ),
+                  )
+                  .children(
+                    `Drawn as one bar: ${run.attempts.length} attempts that failed alike.`,
+                    run.attempts.map((one) =>
+                      Button(h, {
+                        variant: "ghost",
+                        size: "sm",
+                        onPress: RequestPageMessage.ChoseAttempt({
+                          attemptId: one.attemptId,
+                        }),
+                      })
+                        .key(one.attemptId)
+                        .attr(
+                          "aria-pressed",
+                          one.attemptId === attempt.attemptId
+                            ? "true"
+                            : "false",
+                        )
+                        .children(`Attempt ${one.number}`),
+                    ),
+                  )
+              : undefined,
+        }).key(`attempt-${attempt.attemptId}`),
+        failure !== null &&
+          Hint(h, { tone: "destructive", class: cn("-mt-2 mb-4") })
+            .key("replay-failure")
+            .attr("role", "alert")
+            .children(failure),
+      ];
+    };
+
+    /** What is chosen on the timeline, below it. */
+    const chosenDetail = (request: RequestDetail) => {
+      if (timeline === undefined) {
+        // Before the timeline is read, the verdict is still the request's.
+        return request.verification !== null
+          ? verifyDetail(request, request.verification)
+          : null;
+      }
+      const choice = Words.choiceOf(timeline, route.search);
+      if (choice._tag === "Attempt") {
+        const found = Words.findAttempt(timeline, choice.attemptId);
+        return found === undefined ? null : attemptDetail(timeline, found);
+      }
+      if (choice.step === "route") {
+        return routeDetail(request, timeline);
+      }
+      return request.verification !== null
+        ? verifyDetail(request, request.verification)
+        : notVerified(request);
+    };
+
+    /** In the place of the lanes, when there are none: why. */
+    const nothingDelivered = (request: RequestDetail) => {
+      const deliveriesNote = Verdict.deliveriesNote(request.verification);
+      return request.held && deliveriesNote !== null
+        ? State(h, {
+            title: deliveriesNote.title,
+            text: deliveriesNote.text,
+            action: checkAgainButton("outline"),
+          }).attr("data-slot", "held")
+        : State(h, {
+            title: "Sent nowhere",
+            text:
+              request.source === null
+                ? "The path names no source, so no connection could match it."
+                : `No connection sent "${request.source}" anywhere when this arrived.`,
+            action: h.a
+              .class(buttonVariants({ variant: "outline", size: "sm" }))
+              .attr("href", connections)
+              .children("See connections"),
+          });
     };
 
     return Page(h).children(
@@ -779,13 +1087,16 @@ export const RequestPageNoDeps = Html.component({
             request.query === ""
               ? request.path
               : `${request.path}?${request.query}`;
-          const owed = AsyncResult.isSuccess(h.queries.deliveries)
-            ? h.queries.deliveries.value
-            : undefined;
-          const counts = { pending: 0, delivered: 0, failed: 0 };
           const deliveriesNote = Verdict.deliveriesNote(request.verification);
           const replayingRequest = h.isRunning(ReplayRequest);
-          for (const { delivery } of owed ?? []) counts[delivery.status] += 1;
+          const sourcePage =
+            request.source === null
+              ? null
+              : href(
+                  AppRoute.Source({
+                    params: { environmentId, source: request.source },
+                  }),
+                );
 
           return [
             PageHeader(h, {
@@ -819,9 +1130,7 @@ export const RequestPageNoDeps = Html.component({
                       replayingRequest ? "Replaying…" : "Replay",
                     ),
               ],
-            }),
-            // Keyed, as they come and go: what follows them is then never
-            // drawn anew.
+            }).key("header"),
             model.replayError !== null &&
               Hint(h, { tone: "destructive", class: cn("-mt-2 mb-3") })
                 .key("replay-error")
@@ -830,113 +1139,107 @@ export const RequestPageNoDeps = Html.component({
             model.replayedNowhere &&
               Banner(h)
                 .key("replayed-nowhere")
-                .attr("role", "status")
+                .attrs({ role: "status", "data-slot": "replayed-nowhere" })
                 .children(
                   request.source === null
                     ? "Nothing replayed: the path names no source, so routing sends this request nowhere."
                     : `Nothing replayed: routing sends "${request.source}" nowhere. Connect it to a destination, then replay it again.`,
                 ),
-            Facts(h).children(
-              Fact(h, {
-                label: "Received",
-                value: Format.moment(request.receivedAt),
-              }),
-              Fact(h, {
-                label: "Deliveries",
-                value: request.held
-                  ? Status(h).children(
-                      Dot(h, { tone: "destructive" }),
-                      "Not delivered: held",
-                    )
-                  : owed === undefined
-                    ? "…"
-                    : DeliverySummary(h, counts),
-              }),
-              Fact(h, {
-                label: "Size",
-                value: [
-                  Format.bytes(request.body.byteLength),
-                  request.headers["content-type"],
-                ]
-                  .filter((part) => part !== undefined)
-                  .join(" · "),
-              }),
-              Fact(h, { label: "Source", value: request.source ?? "None" }),
-            ),
-            // What checking again did stays when the card goes: a request
-            // released because its source no longer verifies has no verdict.
-            request.verification !== null
-              ? verificationCard(request, request.verification)
-              : h.div.class(cn("mb-4 empty:hidden")).children(checkedAgain()),
-            h.div
-              .class(
-                cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"),
-              )
+            Facts(h)
+              .key("facts")
               .children(
-                Card(h, { class: cn("col-span-5 max-md:col-span-1") }).children(
-                  CardHeader(h).children(CardTitle(h).children("Deliveries")),
-                  deliveriesNote !== null &&
-                    !request.held &&
-                    h.p
-                      .attr("data-slot", "deliveries-note")
-                      .class(
-                        cn(
-                          "flex items-start gap-2 border-b bg-warning/10 px-4 py-2.5 text-xs",
-                        ),
-                      )
-                      .children(
-                        Dot(h, { tone: "warning", class: cn("mt-1") }),
-                        h.span.children(
-                          h.strong
-                            .class(cn("font-medium"))
-                            .children(deliveriesNote.title),
-                          ". ",
-                          h.span
-                            .class(cn("text-muted-foreground"))
-                            .children(deliveriesNote.text),
-                        ),
-                      ),
-                  request.held && deliveriesNote !== null
-                    ? State(h, {
-                        title: deliveriesNote.title,
-                        text: deliveriesNote.text,
-                        action: checkAgainButton("outline"),
-                      }).attr("data-slot", "held")
-                    : AsyncResult.match(h.queries.deliveries, {
-                        onInitial: () => Loading(h),
-                        onFailure: (failed) => Problem(h, failureOf(failed)),
-                        onSuccess: ({ value }) =>
-                          value.length === 0
-                            ? State(h, {
-                                title: "Sent nowhere",
-                                text:
-                                  request.source === null
-                                    ? "The path names no source, so no connection could match it."
-                                    : `No connection sent "${request.source}" anywhere when this arrived.`,
-                                action: h.a
-                                  .class(
-                                    buttonVariants({
-                                      variant: "outline",
-                                      size: "sm",
-                                    }),
-                                  )
-                                  .attr(
-                                    "href",
-                                    href(
-                                      AppRoute.Connections({
-                                        params: { environmentId },
-                                      }),
-                                    ),
-                                  )
-                                  .children("See connections"),
-                              })
-                            : value.map(deliveryCard),
-                      }),
-                ),
-                h.div
-                  .class(cn("col-span-6 min-w-0 max-md:col-span-1"))
-                  .children(received(request)),
+                Fact(h, {
+                  label: "Received",
+                  value: Format.moment(request.receivedAt),
+                }),
+                Fact(h, {
+                  label: "Size",
+                  value: [
+                    Format.bytes(request.body.byteLength),
+                    request.headers["content-type"],
+                  ]
+                    .filter((part) => part !== undefined)
+                    .join(" · "),
+                }),
+                Fact(h, { label: "Source", value: request.source ?? "None" }),
               ),
+            // Delivered anyway, under report: said above what it led to.
+            deliveriesNote !== null &&
+              !request.held &&
+              h.p
+                .key("deliveries-note")
+                .attr("data-slot", "deliveries-note")
+                .class(
+                  cn(
+                    "mb-4 flex items-start gap-2 rounded-lg border bg-warning/10 px-4 py-2.5 text-xs",
+                  ),
+                )
+                .children(
+                  Dot(h, { tone: "warning", class: cn("mt-1") }),
+                  h.span.children(
+                    h.strong
+                      .class(cn("font-medium"))
+                      .children(deliveriesNote.title),
+                    ". ",
+                    h.span
+                      .class(cn("text-muted-foreground"))
+                      .children(deliveriesNote.text),
+                  ),
+                ),
+            ...AsyncResult.match(h.queries.timeline, {
+              onInitial: () => [
+                Card(h, { class: cn("mb-4") })
+                  .key("timeline")
+                  .children(Loading(h)),
+              ],
+              onFailure: (failed) => [
+                Card(h, { class: cn("mb-4") })
+                  .key("timeline")
+                  .children(Problem(h, failureOf(failed))),
+              ],
+              onSuccess: ({ value: shown }) => {
+                const options = {
+                  timeline: shown,
+                  now,
+                  chosen: Words.choiceOf(shown, route.search),
+                  names,
+                  choose,
+                  sourcePage,
+                  connections,
+                  replay: (lane: { readonly deliveryId: DeliveryId }) =>
+                    RequestPageMessage.ClickedReplayDelivery({
+                      deliveryId: lane.deliveryId,
+                    }),
+                  replaying: (lane: { readonly deliveryId: DeliveryId }) =>
+                    h.isRunning(ReplayDelivery, {
+                      deliveryId: lane.deliveryId,
+                    }),
+                };
+                // A lane with no attempt replays from its own row, so why
+                // that failed is said under the timeline.
+                const laneFailure = shown.lanes.find(
+                  (lane) =>
+                    lane.attempts === 0 &&
+                    model.deliveryError?.deliveryId === lane.deliveryId,
+                );
+                return [
+                  Pipeline(h, options).key("pipeline"),
+                  TimelineCard(h, {
+                    ...options,
+                    empty: nothingDelivered(request),
+                    beside: Freshness(h, freshness),
+                  }).key("timeline"),
+                  laneFailure !== undefined &&
+                    model.deliveryError !== null &&
+                    Hint(h, { tone: "destructive", class: cn("-mt-2 mb-4") })
+                      .key("lane-replay-failure")
+                      .attr("role", "alert")
+                      .children(model.deliveryError.message),
+                ];
+              },
+            }),
+            h.div.key("detail").children(chosenDetail(request)),
+            h.div.key("received").children(received(request)),
           ];
         },
       }),
@@ -947,7 +1250,9 @@ export const RequestPageNoDeps = Html.component({
 export const RequestPage = RequestPageNoDeps.pipe(
   Component.provide([
     GetRequest.layer,
-    GetRequestDeliveries.layer,
+    GetTimeline.layer,
+    GetAttempt.layer,
+    ListMembers.layer,
     ReplayRequest.layer,
     ReplayDelivery.layer,
     CheckRequest.layer,

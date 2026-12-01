@@ -29,6 +29,11 @@
  * that is not an upgrade, cannot be reached: only the API Worker calls its
  * `fetch`, and it checks both first.
  *
+ * A machine's attempt on the request's timeline (docs/timeline.md): one
+ * reported with its response's headers keeps them, as far as the rule
+ * keeps them whatever the machine sent, and what `Take` handed out; one
+ * from a `dh listen` from before them is recorded without.
+ *
  * An eviction is waited for, since only time causes one, and then seen in
  * the object's log: a second instance started.
  */
@@ -549,6 +554,102 @@ test(
     ]);
     // All three are held, so a fourth Take finds nothing.
     expect((yield* socket.nextFrame)._tag).toBe("Nothing");
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a machine's attempt keeps its response's headers (as the rule keeps them, whatever it sent) and what Take handed out; one from a dh listen before them has none",
+  Effect.gen(function* () {
+    const { environmentId, api, post, listen } = yield* setUpRouted();
+    const socket = yield* listen;
+    /** Posts a webhook, takes it and reports `outcome`; the attempt whole. */
+    const attemptOf = (outcome: Responded) =>
+      Effect.gen(function* () {
+        const received = yield* post(new TextEncoder().encode("{}"));
+        const deliveryId = received.deliveries[0]!;
+        expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+        yield* takeJob(socket);
+        yield* socket.send(
+          encodeUp(new Outcome({ deliveryId, durationMillis: 42, outcome })),
+        );
+        expect(yield* socket.nextFrame).toMatchObject({ _tag: "Settled" });
+        const timeline = yield* api.timeline.request({
+          params: { environmentId, requestId: received.id },
+        });
+        const [lane] = timeline.lanes;
+        expect(lane).toMatchObject({ via: "listen", status: "delivered" });
+        const attempts = (lane?.steps ?? []).filter(
+          (step) => step._tag === "Attempt",
+        );
+        expect(attempts).toHaveLength(1);
+        const [step] = attempts;
+        if (step?._tag !== "Attempt") throw new Error("no attempt");
+        return yield* api.timeline.attempt({
+          params: { environmentId, deliveryId, attemptId: step.attemptId },
+        });
+      });
+
+    const reported = {
+      headers: [
+        { name: "x-request-id", value: "from-the-app" },
+        { name: "set-cookie", value: null },
+      ],
+      cut: false,
+    };
+    const withHeaders = yield* attemptOf(
+      new Responded({
+        status: ok.status,
+        contentType: ok.contentType,
+        bodyExcerpt: ok.bodyExcerpt,
+        headers: reported,
+      }),
+    );
+    // Written as an older `dh listen` writes it: no headers at all.
+    const before = yield* attemptOf(ok);
+    // Written as no `dh listen` writes it: more headers than are kept, and
+    // a cookie's value. The environment keeps them by its own rule.
+    const forged = yield* attemptOf(
+      new Responded({
+        status: ok.status,
+        contentType: ok.contentType,
+        bodyExcerpt: ok.bodyExcerpt,
+        headers: {
+          headers: [
+            { name: "Set-Cookie", value: "session=secret" },
+            ...Array.from({ length: 199 }, (_, index) => ({
+              name: `x-${index}`,
+              value: "v",
+            })),
+          ],
+          cut: false,
+        },
+      }),
+    );
+
+    expect(withHeaders.attempt.outcome).toMatchObject({
+      _tag: "Responded",
+      status: 200,
+      headers: reported,
+    });
+    expect(before.attempt.outcome._tag).toBe("Responded");
+    expect("headers" in before.attempt.outcome).toBe(false);
+    const kept =
+      forged.attempt.outcome._tag === "Responded"
+        ? forged.attempt.outcome.headers
+        : undefined;
+    expect(kept?.headers).toHaveLength(50);
+    expect(kept?.headers[0]).toEqual({ name: "set-cookie", value: null });
+    expect(kept?.cut).toBe(true);
+    // `Take` kept what it handed out, ours described, for both.
+    for (const detail of [withHeaders, before]) {
+      expect(detail.sent?.added).toContainEqual(
+        expect.objectContaining({
+          _tag: "Signature",
+          name: "webhook-signature",
+        }),
+      );
+    }
   }).pipe(Effect.scoped),
   timeout,
 );

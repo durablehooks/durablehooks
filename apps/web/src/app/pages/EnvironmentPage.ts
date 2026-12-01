@@ -70,7 +70,7 @@ import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
-import { requestOwn } from "../queries/GetRequest.ts";
+import { requestOwn } from "../queries/GetTimeline.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import {
   DeliveriesTag,
@@ -474,7 +474,16 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Request":
           return RequestPage(h, {
             key,
-            props: { route, now, ingest, local, freshness },
+            props: {
+              route,
+              now,
+              ingest,
+              local,
+              freshness,
+              // Who replayed is named from the workspace's members, which
+              // a stack with sign-in off does not have.
+              workspaceId: here?.place.workspace.id ?? null,
+            },
           });
         case "Deliveries":
           return DeliveriesPage(h, {

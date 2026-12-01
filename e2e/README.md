@@ -146,8 +146,9 @@ the DevTools protocol), which makes discoverable passkeys that verify
 their person and says yes to every sheet at once. It belongs to that
 page, in that Chrome, so a journey with a passkey uses one browser
 throughout, and signs out of the dashboard before it opens the control
-plane, since locally a cookie reaches every port of `localhost`. A page is waited on with
-`page.says` and `page.shows`, never a sleep. Chrome is
+plane, since locally a cookie reaches every port of `localhost`. A page opens at a
+phone's width (420 by 760); `page.resize` draws it as a wider window. A
+page is waited on with `page.says` and `page.shows`, never a sleep. Chrome is
 looked for where macOS and Linux usually install it, or at
 `DURABLEHOOKS_E2E_CHROME`. Without it, those journeys are skipped with a
 message; with `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`, a missing Chrome fails
@@ -323,29 +324,30 @@ be seen from outside are written this way too.
 
 ## The journeys
 
-| File                        | Who, doing what                                                                                                                                                                     |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `local/receive`             | a developer reads back what a provider sent: JSON, binary, empty and 5 MiB bodies, the 413 above it, Stripe and GitHub presets, methods, paging                                     |
-| `local/deliver`             | routes a source to their app: once, byte for byte; fan-out; a source with no connection; which headers a destination gets                                                           |
-| `local/failing-destination` | their app answers 500, is slower than its destination's timeout, drops the connection, or is not there; one that hangs holds up another                                             |
-| `local/routing-changes`     | applies the config file again without a connection; an invalid file; a timeout out of range; the API's refusal                                                                      |
-| `local/burst`               | a provider sends 50 webhooks, 10 at a time                                                                                                                                          |
-| `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                                                               |
-| `local/listen`              | connects their machine with `dh listen`; a webhook `via: "listen"` reaches their app through it; one sent while it was stopped; a host off the machine refused, then `--allow-host` |
-| `local/dashboard`           | watches a webhook arrive and be delivered in the local dashboard, in Chrome: the live list, the request, the overview, connections                                                  |
-| `local/docs`                | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                          |
-| `hosted/first-login`        | an owner's first `dh login`, confirming their address with the mailed code                                                                                                          |
-| `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up and the mailed code, a stranger, Deny, a bad code, signing out, its headers; a forgotten password reset by a code         |
-| `hosted/passkeys`           | adds a passkey in Settings, in Chrome; signs in with it alone to approve `dh login`; sees it listed; removes it, after which it signs nobody in and the password does               |
-| `hosted/invitations`        | an owner invites from Members; the person follows the mailed link, signs up with the address fixed, enters the code, accepts; a revoked one, and another account at its link        |
-| `hosted/dashboard`          | a new person signs up in the dashboard, in Chrome: the workspace and environment made for them, a first webhook, a key, members, signing out                                        |
-| `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off                                                                                                      |
-| `hosted/closed-door`        | no credentials and made-up ones on every route `dh` uses; ingest's own door                                                                                                         |
-| `hosted/api-keys`           | a key shown once, used by a program, refused elsewhere, unable to manage, revoked                                                                                                   |
-| `hosted/tenant-isolation`   | two owners: every refusal the same as for a made-up identifier                                                                                                                      |
-| `hosted/context`            | `dh use`, `--local`, `dh whoami`, `dh logout`, where a change was made                                                                                                              |
-| `hosted/delivery`           | routing in a hosted environment; a second environment kept apart; private destinations                                                                                              |
-| `hosted/listen`             | an owner's `dh listen` with their session, seen online and then gone; a webhook to their slug reaches their app, also after a restart; another environment's key refused            |
+| File                        | Who, doing what                                                                                                                                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `local/receive`             | a developer reads back what a provider sent: JSON, binary, empty and 5 MiB bodies, the 413 above it, Stripe and GitHub presets, methods, paging                                                        |
+| `local/deliver`             | routes a source to their app: once, byte for byte; fan-out; a source with no connection; which headers a destination gets                                                                              |
+| `local/failing-destination` | their app answers 500, is slower than its destination's timeout, drops the connection, or is not there; one that hangs holds up another                                                                |
+| `local/routing-changes`     | applies the config file again without a connection; an invalid file; a timeout out of range; the API's refusal                                                                                         |
+| `local/burst`               | a provider sends 50 webhooks, 10 at a time                                                                                                                                                             |
+| `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                                                                                  |
+| `local/listen`              | connects their machine with `dh listen`; a webhook `via: "listen"` reaches their app through it; one sent while it was stopped; a host off the machine refused, then `--allow-host`                    |
+| `local/dashboard`           | watches a webhook arrive and be delivered in the local dashboard, in Chrome: the live list, the request, the overview, connections                                                                     |
+| `local/timeline`            | reads a signed webhook's timeline in Chrome, at a desktop's width and a phone's: verified, two lanes, a failed attempt and its retry, the attempt's response and its signatures described, never shown |
+| `local/docs`                | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                                             |
+| `hosted/first-login`        | an owner's first `dh login`, confirming their address with the mailed code                                                                                                                             |
+| `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up and the mailed code, a stranger, Deny, a bad code, signing out, its headers; a forgotten password reset by a code                            |
+| `hosted/passkeys`           | adds a passkey in Settings, in Chrome; signs in with it alone to approve `dh login`; sees it listed; removes it, after which it signs nobody in and the password does                                  |
+| `hosted/invitations`        | an owner invites from Members; the person follows the mailed link, signs up with the address fixed, enters the code, accepts; a revoked one, and another account at its link                           |
+| `hosted/dashboard`          | a new person signs up in the dashboard, in Chrome: the workspace and environment made for them, a first webhook, a key, members, signing out                                                           |
+| `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off                                                                                                                         |
+| `hosted/closed-door`        | no credentials and made-up ones on every route `dh` uses; ingest's own door                                                                                                                            |
+| `hosted/api-keys`           | a key shown once, used by a program, refused elsewhere, unable to manage, revoked                                                                                                                      |
+| `hosted/tenant-isolation`   | two owners: every refusal the same as for a made-up identifier                                                                                                                                         |
+| `hosted/context`            | `dh use`, `--local`, `dh whoami`, `dh logout`, where a change was made                                                                                                                                 |
+| `hosted/delivery`           | routing in a hosted environment; a second environment kept apart; private destinations                                                                                                                 |
+| `hosted/listen`             | an owner's `dh listen` with their session, seen online and then gone; a webhook to their slug reaches their app, also after a restart; another environment's key refused                               |
 
 ## What this suite found
 

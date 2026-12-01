@@ -260,7 +260,18 @@ contexts/      bounded contexts: pure domain and use cases
                  (`domain/Verification.ts`), held when it failed under
                  `enforce`; checking a held one again (`Rechecks.ts`);
                  the `DeliverySigning` port a hand-out asks for its
-                 headers
+                 headers. A request's timeline (docs/timeline.md):
+                 `domain/RequestTimeline.ts` folds the request, its
+                 deliveries, their attempts and the change log's events
+                 into stages and lanes, every rule of what is said there;
+                 `Timelines` reads it, and one attempt whole
+                 (`AttemptDetail.ts`), on the repositories and the
+                 `DeliveryHistory` port (the log's events about a request
+                 and its deliveries). What a hand-out sent, a signature
+                 described and never its value, is `domain/SentHeaders.ts`,
+                 kept on the delivery with the claim and taken by its
+                 attempt; who asked for a replay or a check made again is
+                 `by` on its event, a label as a secret's setter is
   routing/       which destinations a source's webhooks go to, and what is
                  said of a source (`sources.<name>.verify`), kept as
                  written and never read; which destination URLs the cloud
@@ -337,7 +348,10 @@ adapters/      implementations of the contexts' ports
                  environment's secrets, encrypted, in `secrets`
                  (`SecretRepositorySqlite.ts`). Whether a request or a
                  delivery is an environment's first, for its milestones
-                 (`Firsts.ts`)
+                 (`Firsts.ts`). `DeliveryHistory` is the change log read
+                 by subject (`DeliveryHistorySqlite.ts`, on
+                 `ChangeLog.forSubjects`, a hundred identifiers a
+                 statement)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
@@ -357,7 +371,9 @@ adapters/      implementations of the contexts' ports
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
                  directory (`OwnersD1.ts`)
   http/          sends a delivery over HTTP and reports the outcome, for the
-                 dispatcher and `dh listen` alike
+                 dispatcher and `dh listen` alike, with the response's
+                 headers as an attempt keeps them (`set-cookie` by name
+                 only)
   secrets-store/ the account's Secrets Store secrets, each made in the
                  simulator locally and looked up when deployed
                  (`AccountSecret.ts`): the operators' list
@@ -408,7 +424,11 @@ packages/      shared primitives and contracts
                  the sources' overview (`Sources.ts`), routing whose
                  `verify` the registry refuses (`SourcesVerify.ts`), a
                  request's verdict typed (`Verdicts.ts`), checking again
-                 (`CheckAgain.ts`) and a test event (`TestEvents.ts`)
+                 (`CheckAgain.ts`) and a test event (`TestEvents.ts`). A
+                 request's timeline (`Timeline.ts`, `TimelineGroup` in
+                 `Api.ts`): the delivery context's, its verdicts' checks
+                 typed; an attempt whole is that context's `AttemptDetail`
+                 as it is
   testing/       it.effect for bun:test, and `CryptoAtOnce`, WebCrypto's
                  answers at once for a test that moves the clock
   fixtures/      test events as data, by provider and event, built with
@@ -537,7 +557,7 @@ of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
 under the Connections tab), with a section per thing a person does there,
 each a component that keeps what was done to itself
 (`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`). A
-request's page has the Verification card; Connections has three sections,
+request's Verify stage has what was the Verification card; Connections has three sections,
 and a destination's signing secret (`connections/DestinationSecret.ts`:
 reveal, roll) and "Verify in your code" (`VerifyInCode.ts`). What a
 verdict is said as is `domain/Verdict.ts` (the mark, the headline, each
@@ -551,6 +571,27 @@ draws a verdict's mark and a check's steps; `components/Copyable.ts` a
 command to copy. Reads of a source's state, a request's verdict and the
 secrets (`GetSources`, `ListSecrets`) carry `VerificationTag`, which a
 secret's or a check's row in the change log invalidates.
+
+A request's page is led by its timeline (docs/timeline.md):
+`pages/requests/RequestPage.ts` draws the pipeline and the timeline's card
+(`components/Timeline.ts`), then what is chosen on it: a stage's detail
+(Verify: the verdict, every check step by step, Check again and Set
+secret; Route: where routing sent it) or an attempt's
+(`components/AttemptDetail.ts`, with Replay for its delivery), then the
+body and headers. What is chosen is in the address (`?step=`,
+`?attempt=`, set with `Router.patchSearch`, history replaced); nothing
+chosen is `Timeline.choiceOf`'s default. `GetTimeline` carries
+`RequestTag`, and a change about this request reads its entry
+(`requestOwn`); `GetAttempt` is read only for the
+attempt chosen, `ListMembers` only to name a member who replayed or
+checked again. Where each moment goes is `domain/TimelineAxis.ts` (pure:
+the place of a moment as breaks and a share of what stretches, written as
+CSS the browser fits to the card, so nothing is measured; runs of
+attempts that failed alike folded into one bar when the lanes do not fit
+`TimelineAxis.room`), and every sentence `domain/Timeline.ts`. The
+drawing's pieces are `#ui/track`. The countdown to a next attempt is
+`RequestPage`'s `Ticked`, a second at a time only while a lane has a
+`Next` step, and the devtools leave it out.
 
 The way in (`pages/signin/`) is what `App.ts` shows anyone signed out, at
 any address. `SignInPage.ts` asks how the deployment signs people in
@@ -861,6 +902,13 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     secret set, rolled or removed (`SecretSet`, `SecretRolled`,
     `SecretRemoved`, with the name and last four only) makes the
     dashboard read verification again, and `dh tail` print nothing.
+    The change log is customer data: a request's timeline reads what only
+    the log has (a check made again, a replay and who asked, a retarget, a
+    pause ended) from its rows about the request and its deliveries, so
+    those rows are kept exactly as long as the request, and any
+    retention, export or deletion of requests takes them with it; the log
+    is never pruned on a schedule of its own (docs/timeline.md, "Where it
+    comes from").
 12. Usage is counted in the transactions above (a request stored, an
     attempt recorded, a delivery settled) into the hour's row of
     `usage_hours`. After each call that can count, the object asks for
@@ -1861,7 +1909,9 @@ the address, as Twilio's) needs a pattern: code, one module.
    (every step and the verdict, never a failure for a bad request, the
    time read against `at`, which is the arrival), `sign` (`Option.none()`
    where a signature cannot be made again; otherwise a signature per key
-   where the scheme carries several), `goesStale` (whether what `sign`
+   where the scheme carries several), `signsWith` (which keys `sign`
+   signs with, which `sign` itself uses, so a hand-out names only the
+   secrets that signed), `goesStale` (whether what `sign`
    makes carries a time a receiver checks: only then is a provider's
    signature made fresh at hand-out), `toleranceSeconds` and `requires`
    (what `sign` reads and does not make, which a test event is given).
@@ -1939,7 +1989,7 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
 - **A statement on a Durable Object's SQLite binds at most 100 values.**
   Past that workerd refuses it (`too many SQL variables`), and Bun's SQLite
   would not: a multi-row insert binds a value per column of every row (a
-  delivery's is 19), an `IN (...)` list one per item. Write many rows with
+  delivery's is 20), an `IN (...)` list one per item. Write many rows with
   `BoundParameters.insertAll` (`adapters/sqlite/src/BoundParameters.ts`),
   inside the transaction you hold, and split a list with
   `BoundParameters.chunks`. `BunDatabase` refuses past the same limit, so
@@ -2248,8 +2298,8 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   tag of what it reads and `refetchInterval: WatchRules.safetyRead`, a
   minute, as a safety net. Give it a five-second interval and it polls
   even while the page says **Live**; give it no tag and nothing pushed
-  ever reaches it. A request's own deliveries (`GetRequestDeliveries`)
-  are not under `DeliveriesTag`: a change names the request it is about,
+  ever reaches it. A request's own timeline (`GetTimeline`) is not
+  under `DeliveriesTag`: a change names the request it is about,
   and only that request's entry is read again (`requestOwn`, and
   `RequestTag` for a change that cannot say whose, or a read about more
   than `WatchRules.requestsNamedAtMost`). Nothing of an environment is read

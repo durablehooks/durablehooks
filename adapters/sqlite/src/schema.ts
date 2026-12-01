@@ -219,6 +219,16 @@ export const deliveries = sqliteTable(
     dueAt: integer("due_at"),
     /** A dispatcher has the delivery to itself until this time. */
     claimedUntil: integer("claimed_until"),
+    /**
+     * What its last hand-out sent beside the request's own headers, a
+     * signature described and never its value (`SentHeaders`), written
+     * with the claim. The attempt that claim comes to takes it, and it is
+     * `NULL` again. `NULL` before any hand-out, and on deliveries from
+     * before it was kept.
+     */
+    handedOutHeaders: text("handed_out_headers", {
+      mode: "json",
+    }).$type<unknown>(),
   },
   (table) => [
     index("deliveries_request_id").on(table.requestId),
@@ -253,8 +263,28 @@ export const attempts = sqliteTable(
     /** Milliseconds since the Unix epoch. */
     startedAt: integer("started_at").notNull(),
     durationMillis: integer("duration_millis").notNull(),
-    /** What came of it, JSON-encoded with its Schema. */
+    /**
+     * What came of it, JSON-encoded with its Schema, without the
+     * response's headers, which are kept apart so a list of attempts does
+     * not read them.
+     */
     outcome: text("outcome", { mode: "json" }).$type<unknown>().notNull(),
+    /**
+     * What its hand-out sent beside the request's own headers
+     * (`SentHeaders`), taken from the delivery when it was recorded.
+     * `NULL` when nothing was sent (a delivery no machine took), and on
+     * attempts from before it was kept.
+     */
+    sentHeaders: text("sent_headers", { mode: "json" }).$type<unknown>(),
+    /**
+     * The response's headers, as far as they are kept
+     * (`ResponseHeaders`). `NULL` when there was no response, when its
+     * sender did not report them (a `dh listen` from before), and on
+     * attempts from before they were kept.
+     */
+    responseHeaders: text("response_headers", {
+      mode: "json",
+    }).$type<unknown>(),
   },
   (table) => [index("attempts_delivery_id").on(table.deliveryId)],
 );

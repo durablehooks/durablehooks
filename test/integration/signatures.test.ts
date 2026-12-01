@@ -33,6 +33,12 @@
  * verify. That a
  * paused environment refuses before it checks is `usage-object.test.ts`'s,
  * whose probe can pause one.
+ *
+ * And the request's timeline (docs/timeline.md): its Verify stage
+ * verified on arrival, or failed, held and checked again twice, each check
+ * by whoever asked; and what an attempt sent, each signature described by
+ * who made it and with which secret's last four, and no signature's value
+ * anywhere in the timeline or the attempt.
  */
 import {
   afterAll as afterAllBun,
@@ -964,6 +970,247 @@ test(
       payload: {},
     });
     expect(empty).toMatchObject({ checked: [], next: null });
+  }),
+  timeout,
+);
+
+/** An answer of the API as its JSON text, for what it must never carry. */
+const rawText = (url: string) =>
+  HttpClient.get(url).pipe(
+    Effect.flatMap((response) => response.text),
+    Effect.orDie,
+  );
+
+/**
+ * Every signature a receiver was sent in these headers: each `v1` of
+ * Stripe's and each of ours, without what precedes it.
+ */
+const signatureValues = (headers: Record<string, string>) => [
+  ...[...(headers["stripe-signature"] ?? "").matchAll(/v1=([0-9a-f]+)/g)].map(
+    (match) => match[1] ?? "",
+  ),
+  ...(headers["webhook-signature"] ?? "")
+    .split(" ")
+    .filter((entry) => entry !== "")
+    .map((entry) => entry.slice("v1,".length)),
+];
+
+/**
+ * A request's timeline and its one delivery's last attempt, read through
+ * the client and as text, once the delivery has settled.
+ */
+const timelineOf = (
+  api: Effect.Success<ReturnType<typeof Stack.client>>,
+  environmentId: EnvironmentId.EnvironmentId,
+  id: string,
+) =>
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const requestId = RequestId.make(id);
+    const pending = yield* api.timeline.request({
+      params: { environmentId, requestId },
+    });
+    const deliveryId = pending.lanes[0]?.deliveryId;
+    if (deliveryId === undefined) throw new Error("no delivery");
+    yield* Stack.settled(api, environmentId, deliveryId);
+    const timeline = yield* api.timeline.request({
+      params: { environmentId, requestId },
+    });
+    const last = (timeline.lanes[0]?.steps ?? [])
+      .filter((step) => step._tag === "Attempt")
+      .at(-1);
+    if (last?._tag !== "Attempt") throw new Error("no attempt");
+    const attempt = yield* api.timeline.attempt({
+      params: { environmentId, deliveryId, attemptId: last.attemptId },
+    });
+    const texts = [
+      yield* rawText(
+        `${apiUrl}/v1/environments/${environmentId}/requests/${requestId}/timeline`,
+      ),
+      yield* rawText(
+        `${apiUrl}/v1/environments/${environmentId}/deliveries/${deliveryId}/attempts/${last.attemptId}`,
+      ),
+    ];
+    return { timeline, attempt, texts };
+  });
+
+test(
+  "a verified webhook's timeline: Verify done on arrival, and what was sent describes each signature, never its value",
+  Effect.gen(function* () {
+    const { api, environmentId, setSecret, send, delivered } =
+      yield* setUpReceiving;
+    yield* setSecret("stripe", stripeSecret);
+    const sent = yield* send("stripe", {
+      "stripe-signature": stripeSignature(stripeSecret, yield* nowSeconds),
+    });
+    expect(sent.status).toBe(200);
+    const [arrival] = yield* delivered(1);
+
+    const { timeline, attempt, texts } = yield* timelineOf(
+      api,
+      environmentId,
+      sent.answer.id,
+    );
+    const verify = timeline.stages.find((stage) => stage._tag === "Verify");
+    expect(verify).toMatchObject({ state: "done", why: null });
+    expect(
+      verify?._tag === "Verify"
+        ? verify.checks.map((check) => [
+            check.kind,
+            check.verification?.status,
+            check.by,
+          ])
+        : [],
+    ).toEqual([["arrival", "verified", null]]);
+    // The check is typed, as a request's own verdict is.
+    expect(
+      verify?._tag === "Verify"
+        ? verify.checks[0]?.verification?.check.verdict
+        : undefined,
+    ).toMatchObject({
+      _tag: "Verified",
+      key: { lastFour: "7a1c", standing: "current" },
+    });
+    expect(timeline.request.verification?.status).toBe("verified");
+    expect(timeline.stages.map((stage) => stage.state)).toEqual([
+      "done",
+      "done",
+      "done",
+      "done",
+    ]);
+
+    const destination = yield* api.secrets.revealDestination({
+      params: { environmentId, destination: app },
+    });
+    expect(attempt.sent?.added).toEqual(
+      expect.arrayContaining([
+        {
+          _tag: "Signature",
+          name: "stripe-signature",
+          signers: [
+            {
+              _tag: "Fresh",
+              scheme: "stripe",
+              secrets: [{ lastFour: "7a1c", standing: "current" }],
+            },
+          ],
+        },
+        {
+          _tag: "Signature",
+          name: "webhook-signature",
+          signers: [
+            {
+              _tag: "Ours",
+              secrets: [
+                { lastFour: destination.lastFour, standing: "current" },
+              ],
+            },
+          ],
+        },
+        { _tag: "Shown", name: "x-durablehooks-verified", value: "true" },
+      ]),
+    );
+
+    const values = signatureValues(arrival?.headers ?? {});
+    expect(values).toHaveLength(2);
+    for (const text of texts) {
+      for (const value of values) {
+        expect(text).not.toContain(value);
+      }
+    }
+  }),
+  timeout,
+);
+
+test(
+  "a held webhook's timeline: Verify failed, then checked again twice, each by whoever asked, and released",
+  Effect.gen(function* () {
+    const { api, environmentId, setSecret, send, delivered } =
+      yield* setUpReceiving;
+    yield* setSecret("stripe", "whsec_the_wrong_endpoint_0000");
+    const sent = yield* send("stripe", {
+      "stripe-signature": stripeSignature(stripeSecret, yield* nowSeconds),
+    });
+    expect(sent.status).toBe(401);
+    const requestId = RequestId.make(sent.answer.id);
+
+    // Held: not routed until it passes a check, nothing to deliver.
+    const held = yield* api.timeline.request({
+      params: { environmentId, requestId },
+    });
+    expect(
+      held.stages.map((stage) => [
+        stage._tag,
+        stage.state,
+        "why" in stage ? stage.why : null,
+      ]),
+    ).toEqual([
+      ["Received", "done", null],
+      ["Verify", "failed", null],
+      ["Route", "waiting", "held"],
+      ["Deliver", "idle", "held"],
+    ]);
+    expect(held.lanes).toEqual([]);
+
+    const still = yield* api.requests.verify({
+      params: { environmentId, requestId },
+    });
+    expect(still.outcome).toBe("held");
+    yield* setSecret("stripe", stripeSecret);
+    const checked = yield* api.requests.verify({
+      params: { environmentId, requestId },
+    });
+    expect(checked.outcome).toBe("verified");
+    const [arrival] = yield* delivered(1);
+
+    const { timeline, attempt, texts } = yield* timelineOf(
+      api,
+      environmentId,
+      sent.answer.id,
+    );
+    const verify = timeline.stages.find((stage) => stage._tag === "Verify");
+    expect(verify?.state).toBe("done");
+    // Sign-in is off here, so whoever asked is labelled `anyone`.
+    expect(
+      verify?._tag === "Verify"
+        ? verify.checks.map((check) => [
+            check.kind,
+            check.verification?.status,
+            check.verification?.reason ?? null,
+            check.outcome,
+            check.by,
+          ])
+        : [],
+    ).toEqual([
+      ["arrival", "failed", "NoMatch", null, null],
+      ["again", "failed", "NoMatch", "held", "anyone"],
+      ["again", "verified", null, "verified", "anyone"],
+    ]);
+    const route = timeline.stages.find((stage) => stage._tag === "Route");
+    expect(route).toMatchObject({
+      state: "done",
+      destinations: [{ destination: "app", by: "check" }],
+    });
+    expect(timeline.lanes.map((lane) => lane.status)).toEqual(["delivered"]);
+    expect(attempt.sent?.added).toContainEqual({
+      _tag: "Signature",
+      name: "stripe-signature",
+      signers: [
+        {
+          _tag: "Fresh",
+          scheme: "stripe",
+          secrets: [{ lastFour: "7a1c", standing: "current" }],
+        },
+      ],
+    });
+
+    const values = signatureValues(arrival?.headers ?? {});
+    expect(values).toHaveLength(2);
+    for (const text of texts) {
+      for (const value of values) {
+        expect(text).not.toContain(value);
+      }
+    }
   }),
   timeout,
 );

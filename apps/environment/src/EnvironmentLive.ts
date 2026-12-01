@@ -138,6 +138,8 @@ import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
 import * as Sources from "@durablehooks/api/Sources";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
+import { Timelines } from "@durablehooks/delivery/application/Timelines";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import { DeliverySigning } from "@durablehooks/delivery/application/DeliverySigning";
@@ -179,6 +181,7 @@ import type {
 } from "@durablehooks/routing/domain/RoutingDefinition";
 import * as ChangeLog from "@durablehooks/sqlite/ChangeLog";
 import { Database } from "@durablehooks/sqlite/Database";
+import * as DeliveryHistorySqlite from "@durablehooks/sqlite/DeliveryHistorySqlite";
 import * as DeliveryRepositorySqlite from "@durablehooks/sqlite/DeliveryRepositorySqlite";
 import * as Firsts from "@durablehooks/sqlite/Firsts";
 import { migrationsFromWorkspaceRoot } from "@durablehooks/sqlite/migrations";
@@ -243,6 +246,7 @@ import * as WatcherSockets from "./WatcherSockets.ts";
 import {
   ActivityWire,
   AppliedRoutingWire,
+  AttemptDetailWire,
   CheckAgainQueryWire,
   CheckedAgainBatchWire,
   CheckedAgainWire,
@@ -280,6 +284,7 @@ import {
   SettledHoursWire,
   SinceWire,
   SourcesWire,
+  TimelineWire,
   UsageHoursLimit,
   UsageReportsWire,
 } from "./Environment.ts";
@@ -320,6 +325,15 @@ const decodeCountQuery = decode(CountQueryWire);
 const decodeWindow = decode(Window);
 const decodeRequestId = decode(RequestId);
 const decodeDeliveryId = decode(DeliveryId);
+const decodeAttemptId = decode(AttemptId);
+/**
+ * Who asked for a replay or a check made again, as the API labels its
+ * caller (`SetBy.ts`): `null`, or absent from a caller from before it was
+ * passed, is not known.
+ */
+const decodeAsked = decode(Schema.NullishOr(Schema.String));
+const decodeBy = (input: unknown) =>
+  Effect.map(decodeAsked(input), (by) => by ?? undefined);
 const decodeEnvironmentId = decode(EnvironmentId);
 const decodeAttempt = decode(RecordAttemptWire);
 const decodeDefinition = decode(RoutingDefinitionWire);
@@ -365,6 +379,8 @@ const encodeSources = encode(SourcesWire);
 const encodeCheck = encode(Schema.toCodecJson(Check));
 const encodeCheckedAgain = encode(CheckedAgainWire);
 const encodeCheckedAgainBatch = encode(CheckedAgainBatchWire);
+const encodeTimeline = encode(TimelineWire);
+const encodeAttemptDetail = encode(AttemptDetailWire);
 
 const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
@@ -647,8 +663,13 @@ export default Environment.make(
         alarm: () => alarm.clear,
         presence: () => gone,
         receive: (_input: unknown) => gone,
-        verifyRequest: (_environmentId: unknown, _id: unknown) => gone,
-        verifyRequests: (_environmentId: unknown, _query: unknown) => gone,
+        verifyRequest: (_environmentId: unknown, _id: unknown, _by: unknown) =>
+          gone,
+        verifyRequests: (
+          _environmentId: unknown,
+          _query: unknown,
+          _by: unknown,
+        ) => gone,
         testEvent: (_environmentId: unknown, _input: unknown) => gone,
         listRequests: (_query: unknown) => gone,
         setSourceSecret: (_environmentId: unknown, _input: unknown) => gone,
@@ -670,11 +691,14 @@ export default Environment.make(
         listDeliveries: (_query: unknown) => gone,
         countDeliveries: (_query: unknown) => gone,
         getDelivery: (_id: unknown) => gone,
+        requestTimeline: (_id: unknown) => gone,
+        attempt: (_deliveryId: unknown, _attemptId: unknown) => gone,
         claimDelivery: (_id: unknown) => gone,
         recordAttempt: (_input: unknown) => gone,
-        replayDelivery: (_id: unknown) => gone,
-        replayDeliveries: (_query: unknown) => gone,
-        replayRequest: (_id: unknown, _destination: unknown) => gone,
+        replayDelivery: (_id: unknown, _by: unknown) => gone,
+        replayDeliveries: (_query: unknown, _by: unknown) => gone,
+        replayRequest: (_id: unknown, _destination: unknown, _by: unknown) =>
+          gone,
         applyRouting: (_environmentId: unknown, _definition: unknown) => gone,
         getRouting: () => gone,
         pause: () => gone,
@@ -894,7 +918,7 @@ export default Environment.make(
                         },
                   at,
                 });
-                return made.headers;
+                return { headers: made.headers, added: made.added };
               }).pipe(
                 Effect.tapError((error) =>
                   Effect.logError("could not sign a delivery", error),
@@ -926,6 +950,7 @@ export default Environment.make(
           Pauses.layer,
           ActivityOverview.layer,
           Metering.layer,
+          Timelines.layer,
         ).pipe(
           // A delivery is signed as it is handed out, from routing and the
           // secrets: the third place routing and a context meet.
@@ -946,6 +971,7 @@ export default Environment.make(
             Layer.mergeAll(
               RequestRepositorySqlite.layer,
               DeliveryRepositorySqlite.layer,
+              DeliveryHistorySqlite.layer,
               RoutingRepositorySqlite.layer,
               StatsRepositorySqlite.layer,
               PauseRepositorySqlite.layer,
@@ -978,6 +1004,7 @@ export default Environment.make(
       const deliveryReads = Context.get(services, DeliveryReads);
       const replays = Context.get(services, Replays);
       const rechecks = Context.get(services, Rechecks);
+      const timelines = Context.get(services, Timelines);
       const testEvents = Context.get(services, TestEvents);
       const sweep = Context.get(services, Sweep);
       const pauses = Context.get(services, Pauses);
@@ -1384,7 +1411,7 @@ export default Environment.make(
           ),
         // Checking held requests again: published, since each check is
         // logged, and counted, since a request released is.
-        verifyRequest: (environmentId: unknown, id: unknown) =>
+        verifyRequest: (environmentId: unknown, id: unknown, by: unknown) =>
           published(
             refuseIfPurged(
               Effect.gen(function* () {
@@ -1394,6 +1421,7 @@ export default Environment.make(
                 const checked = yield* rechecks.checkAgain(
                   yield* decodeRequestId(id),
                   judge(own),
+                  yield* decodeBy(by),
                 );
                 yield* counted;
                 // Released, it is taken now, and may be the first webhook.
@@ -1402,7 +1430,7 @@ export default Environment.make(
               }),
             ),
           ),
-        verifyRequests: (environmentId: unknown, query: unknown) =>
+        verifyRequests: (environmentId: unknown, query: unknown, by: unknown) =>
           published(
             refuseIfPurged(
               Effect.gen(function* () {
@@ -1412,6 +1440,7 @@ export default Environment.make(
                 const batch = yield* rechecks.checkAgainMatching(
                   yield* decodeCheckAgainQuery(query),
                   judge(own),
+                  yield* decodeBy(by),
                 );
                 yield* counted;
                 yield* milestones.released(
@@ -1521,6 +1550,26 @@ export default Environment.make(
               Effect.flatMap(encodeDeliveryDetail),
             ),
           ),
+        // The timeline's reads write nothing, so they are not published.
+        requestTimeline: (id: unknown) =>
+          refuseIfPurged(
+            decodeRequestId(id).pipe(
+              Effect.flatMap(timelines.read),
+              Effect.flatMap(encodeTimeline),
+            ),
+          ),
+        attempt: (deliveryId: unknown, attemptId: unknown) =>
+          refuseIfPurged(
+            Effect.all([
+              decodeDeliveryId(deliveryId),
+              decodeAttemptId(attemptId),
+            ]).pipe(
+              Effect.flatMap(([delivery, attempt]) =>
+                timelines.attempt(delivery, attempt),
+              ),
+              Effect.flatMap(encodeAttemptDetail),
+            ),
+          ),
         claimDelivery: (id: unknown) =>
           published(
             refuseIfPurged(
@@ -1549,25 +1598,29 @@ export default Environment.make(
               ),
             ),
           ),
-        replayDelivery: (id: unknown) =>
+        replayDelivery: (id: unknown, by: unknown) =>
           published(
             refuseIfPurged(
-              decodeDeliveryId(id).pipe(
-                Effect.flatMap(replays.replay),
+              Effect.all([decodeDeliveryId(id), decodeBy(by)]).pipe(
+                Effect.flatMap(([delivery, asked]) =>
+                  replays.replay(delivery, asked),
+                ),
                 Effect.flatMap(encodeDelivery),
               ),
             ),
           ),
-        replayDeliveries: (query: unknown) =>
+        replayDeliveries: (query: unknown, by: unknown) =>
           published(
             refuseIfPurged(
-              decodeReplayQuery(query).pipe(
-                Effect.flatMap(replays.replayMatching),
+              Effect.all([decodeReplayQuery(query), decodeBy(by)]).pipe(
+                Effect.flatMap(([replayQuery, asked]) =>
+                  replays.replayMatching(replayQuery, asked),
+                ),
                 Effect.flatMap(encodeReplayed),
               ),
             ),
           ),
-        replayRequest: (id: unknown, destination: unknown) =>
+        replayRequest: (id: unknown, destination: unknown, by: unknown) =>
           published(
             refuseIfPurged(
               Effect.gen(function* () {
@@ -1580,10 +1633,10 @@ export default Environment.make(
                 const targets = targetsOf(definition, request.source).filter(
                   (target) => only === null || target.destination === only,
                 );
-                const replayed = yield* replays.replayRequest({
-                  id: requestId,
-                  targets,
-                });
+                const replayed = yield* replays.replayRequest(
+                  { id: requestId, targets },
+                  yield* decodeBy(by),
+                );
                 return yield* encodeDeliveries(replayed);
               }),
             ),

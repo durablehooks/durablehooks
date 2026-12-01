@@ -84,10 +84,14 @@ export type Judge<E> = (
 export class Rechecks extends Context.Service<
   Rechecks,
   {
-    /** Checks one request again, if it is held. */
+    /**
+     * Checks one request again, if it is held. `by` is who asked, kept on
+     * the check's event (`RequestCheckedAgain`).
+     */
     readonly checkAgain: <E>(
       id: RequestId,
       judge: Judge<E>,
+      by?: string,
     ) => Effect.Effect<CheckedAgain, RequestNotFound | PersistenceError | E>;
 
     /**
@@ -98,6 +102,7 @@ export class Rechecks extends Context.Service<
     readonly checkAgainMatching: <E>(
       query: CheckAgainQuery,
       judge: Judge<E>,
+      by?: string,
     ) => Effect.Effect<CheckedAgainBatch, PersistenceError | E>;
   }
 >()("@durablehooks/delivery/application/Rechecks") {
@@ -132,6 +137,7 @@ export class Rechecks extends Context.Service<
         judgement: Judgement,
         now: DateTime.Utc,
         untold: boolean,
+        by: string | undefined,
       ) {
         const { verification } = judgement;
         const outcome = outcomeOf(verification);
@@ -166,6 +172,7 @@ export class Rechecks extends Context.Service<
             outcome,
             created.length,
             now,
+            by,
           ),
           ...created.map((delivery) => DeliveryCreated.of(delivery)),
         ];
@@ -201,7 +208,7 @@ export class Rechecks extends Context.Service<
         return { checked, owed: created };
       });
 
-      const checkAgain = <E>(id: RequestId, judge: Judge<E>) =>
+      const checkAgain = <E>(id: RequestId, judge: Judge<E>, by?: string) =>
         Effect.gen(function* () {
           yield* Effect.annotateCurrentSpan({ "durablehooks.request.id": id });
           const found = yield* requests.findById(id);
@@ -219,6 +226,7 @@ export class Rechecks extends Context.Service<
             judgement,
             yield* DateTime.now,
             untold,
+            by,
           );
           yield* announce(owed);
           yield* Effect.annotateCurrentSpan({
@@ -227,7 +235,11 @@ export class Rechecks extends Context.Service<
           return checked;
         }).pipe(Effect.withSpan("Rechecks.checkAgain"));
 
-      const checkAgainMatching = <E>(query: CheckAgainQuery, judge: Judge<E>) =>
+      const checkAgainMatching = <E>(
+        query: CheckAgainQuery,
+        judge: Judge<E>,
+        by?: string,
+      ) =>
         Effect.gen(function* () {
           // One more than a batch says whether another is left.
           const ids = yield* requests.held({
@@ -254,7 +266,8 @@ export class Rechecks extends Context.Service<
           const untold = Option.isSome(yield* pauses.pausedSince);
           const settled = yield* Effect.forEach(
             judged.flatMap(Option.toArray),
-            ({ request, judgement }) => settle(request, judgement, now, untold),
+            ({ request, judgement }) =>
+              settle(request, judgement, now, untold, by),
           );
           yield* announce(settled.flatMap(({ owed }) => owed));
           yield* Effect.annotateCurrentSpan({

@@ -123,6 +123,14 @@ export interface Page {
   ) => Effect.Effect<void, ChromeError>;
   /** Types text into whatever has the focus, as a keyboard does. */
   readonly type: (text: string) => Effect.Effect<void, ChromeError>;
+  /**
+   * Draws the page as a window this wide and tall would: a desktop's
+   * instead of the phone's it opens at (420 by 760).
+   */
+  readonly resize: (
+    width: number,
+    height: number,
+  ) => Effect.Effect<void, ChromeError>;
   /** Lets the page read and write the clipboard, as a person can allow. */
   readonly allowClipboard: (origin: string) => Effect.Effect<void, ChromeError>;
   /** Waits until an element matches, and returns its text. */
@@ -474,6 +482,15 @@ export const launch = Effect.fn("Chrome.launch")(function* (
     tap,
     press,
     type: (text) => cdp.send("Input.insertText", { text }).pipe(Effect.asVoid),
+    resize: (width, height) =>
+      cdp
+        .send("Emulation.setDeviceMetricsOverride", {
+          width,
+          height,
+          deviceScaleFactor: 1,
+          mobile: false,
+        })
+        .pipe(Effect.asVoid),
     allowClipboard: (origin) =>
       cdp
         .send("Browser.grantPermissions", {

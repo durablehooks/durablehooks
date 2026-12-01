@@ -15,10 +15,12 @@ Narrow it by **State** (**All**, **Pending**, **Delivered**, **Failed**),
 **Destination** and **Created**. It stays up to date while it is open
 (**Live**).
 
-A request's own page shows its deliveries, each with its attempts: the
-status your app answered with, or that it could not be reached, or that it
-did not answer in time. A delivery that is being retried says when its next
-attempt is.
+A request's own page draws its deliveries on its timeline, a lane each,
+with every attempt: the status your app answered with, or that it could not
+be reached, or that it did not answer in time, and how long it waited
+before each retry. A delivery that is being retried counts down to its
+next attempt. Choose an attempt to read your app's response and what
+Durablehooks added: see [A request's page](/docs/inspecting#a-requests-page).
 
 ## Statuses
 
@@ -118,7 +120,8 @@ same delivery, whatever became of it: one that failed, one that was
 delivered, or one waiting for a retry, which is sent now. If the attempt
 fails, the retries start again.
 
-- **One delivery:** on a request's page, **Replay** beside the delivery.
+- **One delivery:** on a request's page, choose one of its attempts on
+  the timeline, and **Replay** on the attempt.
 - **A whole request:** **Replay** at the top of a request's page. Each of
   its deliveries is sent again, and it gets a delivery to any destination
   its source has been connected to since it arrived. So a webhook that came

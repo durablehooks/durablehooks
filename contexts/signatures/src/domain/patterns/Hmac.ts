@@ -460,6 +460,13 @@ interface Building {
   readonly fields: Array<readonly [string, string]>;
 }
 
+/** Every key where the header carries several signatures, else the first. */
+const signsWith = (
+  settings: Settings,
+  keys: Arr.NonEmptyReadonlyArray<Key>,
+): Arr.NonEmptyReadonlyArray<Key> =>
+  settings.signature.several === true ? keys : [keys[0]];
+
 const sign = Effect.fn("Hmac.sign")(function* (
   settings: Settings,
   request: { readonly headers: Headers; readonly body: Uint8Array },
@@ -501,10 +508,8 @@ const sign = Effect.fn("Hmac.sign")(function* (
   const mac = yield* Mac.Mac;
   const data = signedBytes(settings, values, request.body);
   const algorithm = algorithms[settings.algorithm];
-  const several = settings.signature.several === true;
-  const signing = several ? keys : [keys[0]];
   const signatures: Array<string> = [];
-  for (const each of signing) {
+  for (const each of signsWith(settings, keys)) {
     const macKey = yield* SharedSecret.macKey(algorithm, each);
     const tag = yield* mac.sign(macKey, data).pipe(Effect.orDie);
     signatures.push(
@@ -534,6 +539,7 @@ export const Hmac: Pattern<Settings> = {
   key,
   verify,
   sign: Option.some(sign),
+  signsWith,
   goesStale: (settings) => settings.timestamp !== undefined,
   toleranceSeconds: (settings) => settings.timestamp?.toleranceSeconds,
   requires: (settings) => (settings.id === undefined ? [] : [settings.id]),

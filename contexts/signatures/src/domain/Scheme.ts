@@ -67,6 +67,10 @@ export interface Scheme {
       at: DateTime.Utc,
     ) => Effect.Effect<Headers, CannotSign, Mac.Mac>
   >;
+  /** See `Pattern.signsWith`. */
+  readonly signsWith: (
+    keys: Arr.NonEmptyReadonlyArray<Key>,
+  ) => Arr.NonEmptyReadonlyArray<Key>;
   /** See `Pattern.goesStale`. */
   readonly goesStale: boolean;
   /** See `Pattern.toleranceSeconds`: `undefined` when it signs no time. */
@@ -107,6 +111,7 @@ export const make = <P extends PatternName>(options: {
         ) =>
           sign(settings, request, keys, at),
     ),
+    signsWith: (keys) => pattern.signsWith(settings, keys),
     goesStale: pattern.goesStale(settings),
     toleranceSeconds: pattern.toleranceSeconds(settings),
     requires: pattern.requires(settings),

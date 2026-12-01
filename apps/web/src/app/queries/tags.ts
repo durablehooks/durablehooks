@@ -23,10 +23,10 @@ export const KeysTag = Query.Tag("keys");
  */
 export const DeliveriesTag = Query.Tag("deliveries");
 /**
- * Every request's own deliveries (`GetRequestDeliveries`). A tag is a name,
- * the same for every request, so one request's own is its entry
- * (`GetRequest.ts`, `requestOwn`): a change about one request reads only
- * its page, and this is for a change that cannot say which.
+ * Every request's own timeline (`GetTimeline`). A tag is a name, the same
+ * for every request, so one request's own is its entry (`GetTimeline.ts`,
+ * `requestOwn`): a change about one request reads only its page, and this
+ * is for a change that cannot say which.
  */
 export const RequestTag = Query.Tag("request");
 /** The routing an environment has applied. */

@@ -88,6 +88,16 @@ export interface Pattern<Settings> {
     ) => Effect.Effect<Headers, CannotSign, Mac.Mac>
   >;
   /**
+   * The keys `sign` signs with, of `keys`: every one where the scheme can
+   * carry several, else the first. `sign` signs with exactly these, so
+   * what a hand-out says it was signed with (`DeliveryHeaders`) is never
+   * a secret that did not sign.
+   */
+  readonly signsWith: (
+    settings: Settings,
+    keys: Arr.NonEmptyReadonlyArray<Key>,
+  ) => Arr.NonEmptyReadonlyArray<Key>;
+  /**
    * Whether what `sign` makes carries a time a receiver checks, so that a
    * copy sent later must be made again rather than sent as it arrived.
    */

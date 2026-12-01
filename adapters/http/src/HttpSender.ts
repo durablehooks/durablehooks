@@ -8,11 +8,14 @@
  *
  * How a send behaves is decided here and not by the host: the dispatcher
  * Worker and `dh listen` both provide a plain `FetchHttpClient.layer`, and
- * must classify an outcome exactly alike.
+ * must classify an outcome exactly alike. Both keep the same of a
+ * response: its status, the start of its body, and its headers, bounded
+ * (`keptHeaders`), a cookie it sets by name only.
  */
 import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import {
   type AttemptOutcome,
+  keptHeaders,
   maxResponseExcerptBytes,
   Responded,
   ResponseStatus,
@@ -152,6 +155,9 @@ export const send = Effect.fn("HttpSender.send")(function* (job: DispatchJob) {
       status,
       contentType: response.headers["content-type"] ?? null,
       bodyExcerpt: yield* excerptOf(response.stream),
+      // As far as an attempt keeps them (`keptHeaders`): a destination
+      // chooses what it answers with.
+      headers: keptHeaders(Object.entries(response.headers)),
     });
   }).pipe(
     Effect.scoped,

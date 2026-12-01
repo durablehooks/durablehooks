@@ -39,11 +39,9 @@ import {
 } from "../../src/app/pages/EnvironmentPage.ts";
 import { CountDeliveries } from "../../src/app/queries/CountDeliveries.ts";
 import { GetPresence } from "../../src/app/queries/GetPresence.ts";
-import {
-  GetRequest,
-  GetRequestDeliveries,
-} from "../../src/app/queries/GetRequest.ts";
+import { GetRequest } from "../../src/app/queries/GetRequest.ts";
 import { GetRouting } from "../../src/app/queries/GetRouting.ts";
+import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
 import { GetSources } from "../../src/app/queries/GetSources.ts";
 import { ListSecrets } from "../../src/app/queries/ListSecrets.ts";
 import { ListPlaces } from "../../src/app/queries/ListPlaces.ts";
@@ -416,7 +414,7 @@ describe("EnvironmentPage, watching the environment", () => {
           [GetRouting, { environmentId }],
           [GetSources, { environmentId }],
           [GetRequest, { environmentId, requestId: requestId(1) }],
-          [GetRequestDeliveries, { environmentId, requestId: requestId(1) }],
+          [GetTimeline, { environmentId, requestId: requestId(1) }],
           [GetPresence, { environmentId }],
           [ListPlaces, {}],
         ] as const) {
@@ -569,12 +567,8 @@ describe("EnvironmentPage, watching the environment", () => {
           .expectExact(ReadAgain);
         const read = story.pending[0]!.command;
         const own = (n: number) => ({ environmentId, requestId: requestId(n) });
-        expect(Query.invalidatesEntry(read, GetRequestDeliveries, own(1))).toBe(
-          true,
-        );
-        expect(Query.invalidatesEntry(read, GetRequestDeliveries, own(2))).toBe(
-          false,
-        );
+        expect(Query.invalidatesEntry(read, GetTimeline, own(1))).toBe(true);
+        expect(Query.invalidatesEntry(read, GetTimeline, own(2))).toBe(false);
         // The lists and counts still are.
         expect(
           Query.invalidatesEntry(read, ListRequests, {
@@ -599,7 +593,7 @@ describe("EnvironmentPage, watching the environment", () => {
         expect(
           Query.invalidatesEntry(
             story.pending[0]!.command,
-            GetRequestDeliveries,
+            GetTimeline,
             own(2),
           ),
         ).toBe(true);

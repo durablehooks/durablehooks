@@ -7,6 +7,7 @@
  * page) is in the address's search, so a link to a list shows the same
  * list, and the back button undoes a filter.
  */
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -38,6 +39,10 @@ export const SettingsSection = Schema.Literals([
   "passkeys",
 ]);
 export type SettingsSection = typeof SettingsSection.Type;
+
+/** A stage of a request's timeline that can be chosen. */
+export const TimelineStep = Schema.Literals(["verify", "route"]);
+export type TimelineStep = typeof TimelineStep.Type;
 
 export const AppRoute = Route.union({
   Home: Route.make("/"),
@@ -101,8 +106,17 @@ export const AppRoute = Route.union({
       before: Schema.optional(RequestId),
     },
   }),
+  /**
+   * One request, and what is chosen on its timeline: a stage (`step`) or
+   * an attempt, so a link opens on it. Neither chooses the first thing that
+   * went wrong, or else the last attempt.
+   */
   Request: Route.make("/env/:environmentId/requests/:requestId", {
     params: { ...environment, requestId: RequestId },
+    search: {
+      step: Schema.optional(TimelineStep),
+      attempt: Schema.optional(AttemptId),
+    },
   }),
   Deliveries: Route.make("/env/:environmentId/deliveries", {
     params: environment,

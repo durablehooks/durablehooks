@@ -8,11 +8,13 @@ import {
   Requests,
 } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import { maxBodyBytes } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { it } from "@durablehooks/testing/it";
 import { asc } from "drizzle-orm";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { changeLog } from "../src/schema.ts";
@@ -197,6 +199,39 @@ describe("Requests on SQLite", () => {
 
       expect(error).toBeInstanceOf(RequestNotFound);
     }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "reads a request's summary alone, verdict and all, and nothing for one unknown",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const repository = yield* RequestRepository;
+        const verification = new Verification({
+          status: "failed",
+          mode: "report",
+          reason: "NoMatch",
+          scheme: "stripe",
+          check: { steps: [] },
+        });
+        const { request } = yield* requests.receive(
+          input({ verification, test: true }),
+        );
+
+        const found = yield* repository.findSummary(request.id);
+        const whole = yield* repository.findById(request.id);
+
+        expect(Option.getOrThrow(found)).toEqual(
+          Option.getOrThrow(whole).summary,
+        );
+        expect(Option.getOrThrow(found).verification).toEqual(verification);
+        expect(Option.getOrThrow(found).test).toBe(true);
+        expect(
+          yield* repository.findSummary(
+            RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+          ),
+        ).toEqual(Option.none());
+      }).pipe(Effect.provide(TestLayer)),
   );
 
   it.effect("records each request in the change log, in order", () =>

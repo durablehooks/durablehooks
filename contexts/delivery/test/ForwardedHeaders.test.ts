@@ -8,10 +8,12 @@ import {
   attemptHeader,
   deliveryIdHeader,
   forwardedHeaders,
+  ourHeaders,
   requestIdHeader,
   testHeader,
 } from "../src/domain/ForwardedHeaders.ts";
 import { RequestId } from "../src/domain/RequestId.ts";
+import * as SentHeaders from "../src/domain/SentHeaders.ts";
 
 const ids = {
   requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
@@ -105,5 +107,37 @@ describe("forwardedHeaders", () => {
         testHeader
       ],
     ).toBeUndefined();
+  });
+});
+
+describe("what a hand-out sent, as a person is shown it", () => {
+  test("ours and signing's added, the sender's named, nothing twice", () => {
+    const received = {
+      "content-type": "application/json",
+      "stripe-signature": "t=1,v1=abc",
+      host: "in.example.com",
+      "x-durablehooks-verified": "true",
+    };
+    const sent = SentHeaders.of({
+      received,
+      ours: ourHeaders({ ...ids, test: true }),
+      signed: [
+        {
+          _tag: "Signature",
+          name: "stripe-signature",
+          signers: [{ _tag: "Fresh", scheme: "stripe", secrets: [] }],
+        },
+      ],
+    });
+    expect(sent.added.map((header) => header.name)).toEqual([
+      requestIdHeader,
+      deliveryIdHeader,
+      attemptHeader,
+      testHeader,
+      "stripe-signature",
+    ]);
+    // Dropped (`host`, a sender's own `x-durablehooks-*`) and set over
+    // (`stripe-signature`) are not forwarded.
+    expect(sent.forwarded).toEqual(["content-type"]);
   });
 });

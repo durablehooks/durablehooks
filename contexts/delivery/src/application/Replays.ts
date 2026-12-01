@@ -53,10 +53,12 @@ export class Replays extends Context.Service<
      * forward. It is pending again, ready now, at the start of its retry
      * schedule, and its sender is told as a new delivery's is. One being
      * sent right now is left as it is, and one already pending and ready
-     * is only told of again. Returns the delivery as it now is.
+     * is only told of again. Returns the delivery as it now is. `by` is
+     * who asked, kept on the replay's event (`DeliveryReplayed`).
      */
     readonly replay: (
       id: DeliveryId,
+      by?: string,
     ) => Effect.Effect<Delivery, DeliveryNotFound | PersistenceError>;
 
     /**
@@ -66,6 +68,7 @@ export class Replays extends Context.Service<
      */
     readonly replayMatching: (
       query: ReplayDeliveriesQuery,
+      by?: string,
     ) => Effect.Effect<ReplayedBatch, PersistenceError>;
 
     /**
@@ -79,6 +82,7 @@ export class Replays extends Context.Service<
      */
     readonly replayRequest: (
       input: ReplayRequestInput,
+      by?: string,
     ) => Effect.Effect<
       ReadonlyArray<Delivery>,
       RequestNotFound | RequestHeld | PersistenceError
@@ -99,12 +103,13 @@ export class Replays extends Context.Service<
        * request that had none to a destination, then tells their senders.
        * The one way a replay is done, for one delivery, many, or a request.
        * Returns each delivery as it now is, in the order given, the created
-       * ones last.
+       * ones last. `by` is who asked, for the events.
        */
       const reopen = Effect.fnUntraced(function* (
         existing: ReadonlyArray<Delivery>,
         given: ReadonlyArray<Delivery>,
         now: DateTime.Utc,
+        by: string | undefined,
       ) {
         // Owed while nobody may be told of it: due at once, rather than
         // after a check meant for a delivery whose sender was told.
@@ -122,7 +127,7 @@ export class Replays extends Context.Service<
             case "Reopened": {
               const reopenedNow = owedNow(replay.delivery);
               reopened.push(reopenedNow);
-              events.push(DeliveryReplayed.of(delivery, reopenedNow, now));
+              events.push(DeliveryReplayed.of(delivery, reopenedNow, now, by));
               owed.push(reopenedNow);
               result.push(reopenedNow);
               break;
@@ -153,7 +158,10 @@ export class Replays extends Context.Service<
         return result;
       });
 
-      const replay = Effect.fn("Replays.replay")(function* (id: DeliveryId) {
+      const replay = Effect.fn("Replays.replay")(function* (
+        id: DeliveryId,
+        by?: string,
+      ) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
         const found = yield* deliveries.findById(id);
         if (Option.isNone(found)) {
@@ -163,6 +171,7 @@ export class Replays extends Context.Service<
           [found.value],
           [],
           yield* DateTime.now,
+          by,
         );
         yield* Effect.annotateCurrentSpan({
           "durablehooks.delivery.status": replayed.status,
@@ -172,6 +181,7 @@ export class Replays extends Context.Service<
 
       const replayMatching = Effect.fn("Replays.replayMatching")(function* (
         query: ReplayDeliveriesQuery,
+        by?: string,
       ) {
         // One more than a batch says whether another is left.
         const rows = yield* deliveries.list({
@@ -183,7 +193,7 @@ export class Replays extends Context.Service<
           destination: query.destination,
         });
         const batch = rows.slice(0, replayBatchSize);
-        yield* reopen(batch, [], yield* DateTime.now);
+        yield* reopen(batch, [], yield* DateTime.now, by);
         yield* Effect.annotateCurrentSpan({
           "durablehooks.replay.count": batch.length,
         });
@@ -196,6 +206,7 @@ export class Replays extends Context.Service<
 
       const replayRequest = Effect.fn("Replays.replayRequest")(function* (
         input: ReplayRequestInput,
+        by?: string,
       ) {
         yield* Effect.annotateCurrentSpan({
           "durablehooks.request.id": input.id,
@@ -233,7 +244,7 @@ export class Replays extends Context.Service<
             }),
           );
         }
-        const result = yield* reopen(existing, created, now);
+        const result = yield* reopen(existing, created, now, by);
         // In the targets' order, whichever were replayed or created.
         return input.targets.flatMap((target) =>
           result.filter(
