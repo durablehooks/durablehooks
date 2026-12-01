@@ -21,6 +21,7 @@ import type { DestinationNotFound } from "@durablehooks/routing/application/Dest
 import type { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import type { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
 import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
+import type { InvalidField } from "@durablehooks/api/RequestFields";
 import type { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
 import type { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
 import type { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
@@ -75,6 +76,7 @@ export type Failure =
   | InvalidSecret
   | InvalidVerify
   | InvalidDestination
+  | InvalidField
   | SecretUnreadable
   | SecretsUsage
   | ConfigFileError
@@ -150,6 +152,7 @@ export const handled = <A, R>(
           `Routing was refused, and the routing in force is unchanged: source ${error.source} says something Durablehooks cannot read.\n${error.message}`,
         ),
       InvalidDestination: (error) => exitWith(destinationRefused(error)),
+      InvalidField: (error) => exitWith(error.message),
       SecretUnreadable: (error) =>
         exitWith(
           error.kind === "source"

@@ -260,7 +260,13 @@ contexts/      bounded contexts: pure domain and use cases
                  (`domain/Verification.ts`), held when it failed under
                  `enforce`; checking a held one again (`Rechecks.ts`);
                  the `DeliverySigning` port a hand-out asks for its
-                 headers. A request's timeline (docs/timeline.md):
+                 headers. A request's event type, read once when it is
+                 received by one fixed rule (`domain/EventType.ts`: a
+                 provider's header, else a JSON body's top-level `type`
+                 and the like), and the paths into a JSON body a list
+                 may show as columns (`domain/FieldPath.ts`: what a path
+                 may be, its SQLite form, a value cut to 200 characters).
+                 A request's timeline (docs/timeline.md):
                  `domain/RequestTimeline.ts` folds the request, its
                  deliveries, their attempts and the change log's events
                  into stages and lanes, every rule of what is said there;
@@ -344,7 +350,10 @@ adapters/      implementations of the contexts' ports
                  ports. The usage meter is counted in the delivery
                  repositories' transactions (`MeterRows.ts`, beside
                  `StatsRows.ts`, which counts verdicts too). A request's
-                 verdict is in its row (`RequestRepositorySqlite.ts`), an
+                 verdict and its event type are in its row
+                 (`RequestRepositorySqlite.ts`, which also reads a
+                 page's columns from the stored bodies with SQLite's JSON
+                 functions, `fieldsQuery`), an
                  environment's secrets, encrypted, in `secrets`
                  (`SecretRepositorySqlite.ts`). Whether a request or a
                  delivery is an environment's first, for its milestones
@@ -428,7 +437,10 @@ packages/      shared primitives and contracts
                  request's timeline (`Timeline.ts`, `TimelineGroup` in
                  `Api.ts`): the delivery context's, its verdicts' checks
                  typed; an attempt whole is that context's `AttemptDetail`
-                 as it is
+                 as it is. The requests list's `fields`, one query
+                 parameter of paths separated by commas, read by the API
+                 Worker after access and refused as `InvalidField` (400)
+                 with why (`RequestFields.ts`), as `dh` reads `--field`
   testing/       it.effect for bun:test, and `CryptoAtOnce`, WebCrypto's
                  answers at once for a test that moves the clock
   fixtures/      test events as data, by provider and event, built with
@@ -605,6 +617,18 @@ opened is the screen's `cursor`, and `#lib/selection` tells them apart.
 From `lg` up the panel sits beside the list and scrolls on its own;
 below, it takes the content's width and the list is hidden until it is
 closed.
+
+A Requests row is named by its request's event type when it has one
+(`data-slot=event-type`, its method and path faint beside it), and by its
+method and path otherwise; a request's panel and page are titled with it
+too. **Columns** (`components/Columns.ts`, on `#ui/popover`), in the
+filter bar's actions, shows up to three paths into each JSON body as
+columns of the list: a small form read on submit adds one, a × removes
+one, and it tells the screen only the columns chosen now (`Chose`). They
+are the address's `columns` (`domain/Columns.ts`: comma-separated, read
+leniently, at most three), so a link shows them; `ListRequests` sends
+them as the API's `fields`, and the object reads them for the page's rows
+only (docs/definition.md, "Payload columns").
 
 Product analytics and errors go to PostHog, from the dashboard only
 (never the site, the docs or the control plane). `App.ts` alone tells the
@@ -898,7 +922,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    (`Verification.schemeOf`), and checks the request against the source's
    secrets in force, its timestamp against the moment it arrived
    (`Verification.check`). The check becomes the delivery context's
-   verdict, stored with the request; one that failed under `enforce` is
+   verdict, stored with the request (with its event type, read from its
+   headers and body by `EventType.read` in `Requests.receive`, where every
+   request is made, a test event's included); one that failed under `enforce` is
    held: given no targets, so no delivery, and ingest answers it 401 with
    a fixed message and no reason. Under `report` it is delivered as any
    other. A secret or the key that cannot be read is no verdict: the call

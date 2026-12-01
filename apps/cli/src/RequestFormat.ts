@@ -7,6 +7,9 @@
  * shows its check step by step (`VerdictFormat.ts`). One not checked is
  * shown exactly as before verdicts. A test event (`dh trigger`) is marked
  * `test` after its line; a held one in full says how to check it again.
+ * A request that says what it is about has its event type after its
+ * content type (`invoice.paid`), and a list asked for fields has each
+ * after that, as `path=value`.
  */
 import type { CheckOutcome } from "@durablehooks/delivery/domain/CheckOutcome";
 import type {
@@ -18,8 +21,8 @@ import { DateTime } from "effect";
 import * as VerdictFormat from "./VerdictFormat.ts";
 
 /**
- * One line per request: identifier, time, method, path, size, type, and
- * its verdict when it was checked.
+ * One line per request: identifier, time, method, path, size, type, its
+ * event type when it says one, and its verdict when it was checked.
  */
 export const summaryLine = (summary: ReceivedRequestSummary): string =>
   [
@@ -30,8 +33,28 @@ export const summaryLine = (summary: ReceivedRequestSummary): string =>
     `${summary.bodySize}B`,
     summary.contentType ?? "-",
   ].join("  ") +
+  eventSuffix(summary) +
   testSuffix(summary) +
   VerdictFormat.listSuffix(summary.verification);
+
+/**
+ * A request in a list: its line, then each field the list was asked for,
+ * as `path=value` (the value as compact JSON, `-` where the body has
+ * none), in the order asked.
+ */
+export const listLine = (
+  item: ReceivedRequestSummary & {
+    readonly fields: Readonly<Record<string, string | null>>;
+  },
+): string =>
+  summaryLine(item) +
+  Object.entries(item.fields)
+    .map(([path, value]) => `  ${path}=${value ?? "-"}`)
+    .join("");
+
+/** What a request that says its event type has after its type. */
+const eventSuffix = (summary: { readonly eventType: string | null }): string =>
+  summary.eventType === null ? "" : `  ${summary.eventType}`;
 
 /** What a test event's line has after its type: `  test`. */
 const testSuffix = (summary: { readonly test: boolean }): string =>
@@ -52,6 +75,7 @@ export const arrivalLine = (summary: ReceivedRequestSummary): string =>
     `${summary.bodySize}B`,
     summary.contentType ?? "-",
   ].join("  ") +
+  eventSuffix(summary) +
   testSuffix(summary) +
   VerdictFormat.tailSuffix(summary.verification);
 

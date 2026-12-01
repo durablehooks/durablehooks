@@ -204,6 +204,51 @@ journey(
     }
     expect(stripe.sent.headers["stripe-signature"]).toMatch(/^t=\d+,v1=/);
     expect(github.sent.headers["x-hub-signature-256"]).toMatch(/^sha256=/);
+
+    // Each is listed with what it says it is about: GitHub's header, the
+    // type in Stripe's body (docs/inspecting, "Event type"); and a list
+    // asked for a field shows its value from each body, a dash where there
+    // is none.
+    const listed = yield* dh.run(
+      "requests",
+      "list",
+      "--field",
+      "data.object.amount",
+    );
+    expect(listed.code).toBe(0);
+    const [githubLine, stripeLine] = listed.stdout.trim().split("\n");
+    expect(githubLine).toMatch(
+      /  POST +\/github  .*  push  data\.object\.amount=-$/,
+    );
+    expect(stripeLine).toMatch(
+      /  POST +\/stripe  .*  payment_intent\.succeeded  data\.object\.amount=2000$/,
+    );
+    const page = yield* dh.json(
+      Schema.Struct({
+        items: Schema.Array(
+          Schema.Struct({
+            eventType: Schema.NullOr(Schema.String),
+            fields: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+          }),
+        ),
+      }),
+      "requests",
+      "list",
+      "--field",
+      "data.object.currency",
+    );
+    expect(page.items).toEqual([
+      { eventType: "push", fields: { "data.object.currency": null } },
+      {
+        eventType: "payment_intent.succeeded",
+        fields: { "data.object.currency": '"usd"' },
+      },
+    ]);
+
+    // A path no body can have is refused before anything is asked.
+    const refused = yield* dh.run("requests", "list", "--field", "data.*");
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain('"data.*" is not a path a list can read');
   }),
 );
 

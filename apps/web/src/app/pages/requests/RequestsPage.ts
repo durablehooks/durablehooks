@@ -17,6 +17,13 @@
  * and previous row (focusing its link, so Enter opens it, and moving the
  * panel when one is open), and Esc closes the panel, while focus is not in
  * a field.
+ *
+ * A row is named by its event type when it says one (`invoice.paid`), its
+ * method and path faint beside it, and else by its method and path. The
+ * list may show up to three paths into each JSON body as columns of their
+ * own (`data.object.amount`), chosen with Columns at the end of the filter
+ * bar and kept in the address (`columns`, `domain/Columns.ts`), so a link
+ * shows them too; the object reads them for the page's rows only.
  */
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
@@ -43,14 +50,16 @@ import {
   TableRow,
 } from "#ui/table";
 import { Filter } from "#ui/filter";
-import { FilterBar } from "#ui/filter-bar";
+import { FilterActions, FilterBar } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
+import { ColumnsControl } from "../../components/Columns.ts";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
+import * as Columns from "../../domain/Columns.ts";
 import * as Since from "../../domain/Since.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
@@ -72,6 +81,8 @@ export const RequestsPageMessage = UiSchema.TaggedEnum({
   SelectedDeliveries: { deliveries: Schema.String },
   SelectedVerification: { verification: Schema.String },
   SelectedSince: { since: Schema.String },
+  /** Columns said which paths of the body to show now. */
+  ChoseColumns: { columns: Schema.Array(Schema.String) },
 });
 
 /**
@@ -80,8 +91,13 @@ export const RequestsPageMessage = UiSchema.TaggedEnum({
  * reads only that request.
  */
 export const listArgs = (route: typeof RequestsRoute.Type) => {
-  const { request: _, ...narrowed } = route.search;
-  return { environmentId: route.params.environmentId, ...narrowed };
+  const { request: _, columns, ...narrowed } = route.search;
+  return {
+    environmentId: route.params.environmentId,
+    ...narrowed,
+    // As read, so an address written differently is the same list.
+    columns: Columns.inAddress(Columns.chosen(columns)),
+  };
 };
 
 /** Each row's link, by its request, for J and K to move focus to. */
@@ -255,6 +271,16 @@ export const RequestsPageNoDeps = Html.component({
           { history: "push" },
         ).pipe(Command.asNoop),
       ),
+    // Another column is the same list shown differently: the page stays.
+    ChoseColumns: ($, { columns }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { columns: Columns.inAddress(Columns.chosen(columns.join(","))) },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
     SelectedSince: ($, { since }) =>
       $.run(
         Router.patchSearch(
@@ -303,6 +329,7 @@ export const RequestsPageNoDeps = Html.component({
         : [],
     );
     if (search.source !== undefined) sources.add(search.source);
+    const columns = Columns.chosen(search.columns);
 
     const row = (item: RequestListEntry) =>
       TableRow(h, {
@@ -333,8 +360,26 @@ export const RequestsPageNoDeps = Html.component({
                 { preventDefault: true },
               )
               .children(
-                Method(h).children(item.method),
-                item.query === "" ? item.path : `${item.path}?${item.query}`,
+                item.eventType === null
+                  ? [
+                      Method(h).children(item.method),
+                      item.query === ""
+                        ? item.path
+                        : `${item.path}?${item.query}`,
+                    ]
+                  : [
+                      h.span
+                        .attr("data-slot", "event-type")
+                        .class(cn("font-medium"))
+                        .children(item.eventType),
+                      // A space of its own, so it is read apart.
+                      " ",
+                      h.span
+                        .class(
+                          cn("ml-1 font-mono text-xs text-muted-foreground"),
+                        )
+                        .children(`${item.method} ${item.path}`),
+                    ],
               ),
             (item.verification !== null || item.test) &&
               h.span
@@ -344,6 +389,19 @@ export const RequestsPageNoDeps = Html.component({
                   item.test && TestMark(h),
                 ),
           ),
+          columns.map((path) => {
+            const value = item.fields[path] ?? null;
+            return TableCell(h, { class: cn("max-w-48 font-mono text-xs") })
+              .key(`column:${path}`)
+              .attr("title", value ?? `Nothing at ${path}`)
+              .children(
+                value ??
+                  h.span
+                    .class(cn("text-faint-foreground"))
+                    .attr("aria-label", "None")
+                    .children("–"),
+              );
+          }),
           TableCell(h, {
             hideBelow: "md",
             class: cn("text-muted-foreground", !wide && "hidden"),
@@ -429,6 +487,16 @@ export const RequestsPageNoDeps = Html.component({
               RequestsPageMessage.SelectedSince({ since: value }),
           },
         }),
+        FilterActions(h).children(
+          ColumnsControl(h, {
+            key: "columns",
+            props: { chosen: columns },
+            onEmit: {
+              Chose: ({ columns: chosen }) =>
+                RequestsPageMessage.ChoseColumns({ columns: chosen }),
+            },
+          }),
+        ),
       ),
       TableFrame(h).children(
         AsyncResult.match(h.queries.page, {
@@ -450,6 +518,15 @@ export const RequestsPageNoDeps = Html.component({
                     TableHeader(h).children(
                       h.tr.children(
                         TableHead(h).children("Request"),
+                        columns.map((path) =>
+                          TableHead(h)
+                            .key(`column:${path}`)
+                            .children(
+                              h.code
+                                .class(cn("font-mono text-xs"))
+                                .children(path),
+                            ),
+                        ),
                         TableHead(h, {
                           hideBelow: "md",
                           class: cn(!wide && "hidden"),

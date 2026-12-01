@@ -1,7 +1,8 @@
 /**
  * `dh requests`: webhooks as the environment received them. `list` pages
- * through them newest first, each with its verdict when it was checked
- * (narrowed by one with `--verification`), `get` shows one with its check
+ * through them newest first, each with its event type when it says one
+ * and its verdict when it was checked (narrowed by one with
+ * `--verification`), and the values at the paths `--field` names; `get` shows one with its check
  * step by step, its headers and body, `deliveries` what the routing made
  * of one, and `replay` sends one again to where routing sends its source
  * now. A held request is not replayed (`RequestHeld`, said in
@@ -9,6 +10,7 @@
  * its source says now, and delivers each that passes (`CheckAgain.ts`).
  */
 import { RequestsGroup } from "@durablehooks/api/Api";
+import * as RequestFields from "@durablehooks/api/RequestFields";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
@@ -62,6 +64,12 @@ const list = Command.make(
       Flag.optional,
     ),
     since: Paging.since,
+    field: Flag.String("field").pipe(
+      Flag.withDescription(
+        "A path into each JSON body to show after its line, such as data.object.amount. Repeat it for up to three",
+      ),
+      Flag.atLeast(0),
+    ),
   },
   Effect.fn(function* ({
     limit,
@@ -70,7 +78,12 @@ const list = Command.make(
     deliveries,
     verification,
     since,
+    field,
   }) {
+    // Refused here as the API would refuse them, before anything is asked.
+    const fields = yield* Effect.fromResult(
+      RequestFields.read(field.join(",")),
+    );
     const environmentId = yield* environment;
     const api = yield* client;
     const page = yield* api.requests.list({
@@ -82,15 +95,16 @@ const list = Command.make(
         deliveries: Option.getOrUndefined(deliveries),
         verification: Option.getOrUndefined(verification),
         since: yield* Paging.sinceTime(since),
+        fields: fields?.join(","),
       },
     });
     yield* show(answerOf(endpoints.list), page, (shown) =>
-      Paging.lines(shown, RequestFormat.summaryLine, "No requests yet."),
+      Paging.lines(shown, RequestFormat.listLine, "No requests yet."),
     );
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "List received requests, newest first, each with its verdict when its source verifies",
+    "List received requests, newest first, each with its event type and its verdict when its source verifies",
   ),
   Command.withAlias("ls"),
 );

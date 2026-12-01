@@ -17,6 +17,8 @@ import {
   RequestReceived,
 } from "../domain/DeliveryEvent.ts";
 import * as DeliveryId from "../domain/DeliveryId.ts";
+import * as EventType from "../domain/EventType.ts";
+import type { FieldValues } from "../domain/FieldPath.ts";
 import { HttpMethod } from "../domain/HttpMethod.ts";
 import {
   Headers,
@@ -196,6 +198,9 @@ export class Requests extends Context.Service<
           ...received,
           id: yield* withRandom(RequestId.generate),
           receivedAt,
+          // Read once, here, where every request is made: a sender's, a
+          // test event's, and so a held one released later too.
+          eventType: EventType.read(received.headers, received.body),
         });
         // Held: stored, and sent nowhere, whatever the caller routed it to.
         const owed = isHeld(request.verification) ? [] : targets;
@@ -254,14 +259,25 @@ export class Requests extends Context.Service<
           verification: query.verification,
         });
         const page = rows.slice(0, query.limit);
-        const counts = yield* deliveryRepository.countsByRequest(
-          page.map((request) => request.id),
-        );
+        const ids = page.map((request) => request.id);
+        const counts = yield* deliveryRepository.countsByRequest(ids);
+        // The columns asked for, read from the bodies of this page's rows
+        // only, never the one read past it.
+        const paths = query.fields ?? [];
+        const values =
+          paths.length === 0 || ids.length === 0
+            ? new Map<RequestId.RequestId, FieldValues>()
+            : yield* repository.fields(ids, paths);
         const items = page.map(
           (request) =>
             new RequestListItem({
               ...request,
               deliveries: counts.get(request.id) ?? noDeliveries,
+              fields:
+                paths.length === 0
+                  ? {}
+                  : (values.get(request.id) ??
+                    Object.fromEntries(paths.map((path) => [path, null]))),
             }),
         );
         const last = items.at(-1);

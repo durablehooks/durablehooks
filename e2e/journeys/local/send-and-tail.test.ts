@@ -114,9 +114,12 @@ journey(
       ),
     ).toMatchObject({ type: "durablehooks.test", source: "stripe" });
 
-    // Tail shows the request coming in, then its delivery going out.
+    // Tail shows the request coming in, with the type its body says, then
+    // its delivery going out.
     yield* tail.line(
-      new RegExp(`-->  ${requestId}  POST +/stripe  `),
+      new RegExp(
+        `-->  ${requestId}  POST +/stripe  \\d+B  application/json  durablehooks\\.test`,
+      ),
       "15 seconds",
     );
     yield* tail.line(

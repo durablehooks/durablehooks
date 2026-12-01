@@ -66,6 +66,83 @@ test(
 );
 
 test(
+  "a request's event type is read at receive, and a list reads the columns it is asked for",
+  Effect.gen(function* () {
+    const { ingestUrl, apiUrl } = yield* stack;
+    const environmentId = yield* newEnvironment;
+    const api = yield* Stack.client(apiUrl);
+    const json = (value: unknown) =>
+      new TextEncoder().encode(JSON.stringify(value));
+
+    const sent = [
+      yield* Stack.post(ingestUrl, environmentId, "/stripe", {
+        headers: {},
+        body: json({
+          type: "invoice.paid",
+          data: { object: { amount: 1200, currency: "usd" } },
+        }),
+      }),
+      yield* Stack.post(ingestUrl, environmentId, "/github", {
+        headers: { "x-github-event": "push" },
+        body: json({ ref: "refs/heads/main" }),
+      }),
+      yield* Stack.post(ingestUrl, environmentId, "/plain", {
+        headers: {},
+        body: new TextEncoder().encode("type=nothing"),
+        contentType: "text/plain",
+      }),
+    ];
+    // Each answered as accepted (`Stack.post` decodes the answer).
+    expect(sent).toHaveLength(3);
+
+    const page = yield* api.requests.list({
+      params: { environmentId },
+      query: { fields: "data.object.amount,data.object.currency" },
+    });
+    expect(
+      page.items.map((item) => [item.path, item.eventType, item.fields]),
+    ).toEqual([
+      [
+        "/plain",
+        null,
+        { "data.object.amount": null, "data.object.currency": null },
+      ],
+      [
+        "/github",
+        "push",
+        { "data.object.amount": null, "data.object.currency": null },
+      ],
+      [
+        "/stripe",
+        "invoice.paid",
+        { "data.object.amount": "1200", "data.object.currency": '"usd"' },
+      ],
+    ]);
+    const [, , stripe] = page.items;
+    if (stripe === undefined) throw new Error("unreachable");
+    const stored = yield* api.requests.get({
+      params: { environmentId, requestId: stripe.id },
+    });
+    expect(stored.eventType).toBe("invoice.paid");
+
+    // A path it cannot read is refused, and says why.
+    const refused = yield* HttpClient.get(
+      `${apiUrl}/v1/environments/${environmentId}/requests?fields=${encodeURIComponent("data.*")}`,
+    );
+    expect(refused.status).toBe(400);
+    expect(yield* refused.json).toMatchObject({
+      _tag: "InvalidField",
+      field: "data.*",
+    });
+    const tooMany = yield* api.requests
+      .list({ params: { environmentId }, query: { fields: "a,b,c,d" } })
+      .pipe(Effect.flip);
+    expect(tooMany).toMatchObject({ _tag: "InvalidField" });
+  }),
+  timeout,
+);
+
+test(
   "one environment never sees another's requests",
   Effect.gen(function* () {
     const { ingestUrl, apiUrl } = yield* stack;

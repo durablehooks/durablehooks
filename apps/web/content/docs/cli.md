@@ -110,6 +110,7 @@ dh requests list                        # newest first, 50 at a time
 dh requests list --source stripe --since 24h
 dh requests list --deliveries failed    # or pending, or none
 dh requests list --verification failed  # or verified, or none (not checked)
+dh requests list --field data.object.amount  # a field of each JSON body, up to three
 dh requests get req_01...               # its check step by step, headers and body
 dh requests deliveries req_01...        # its deliveries and their attempts
 
@@ -130,6 +131,14 @@ carries on where it left off; if it was away too long to catch up, it says
 so. When more happens than it can print as it happens, it says it is
 running behind, and skips ahead if it falls too far. It ends on Ctrl-C with exit code 0. An environment can be followed
 by up to 32 at once; one more stops at the start, saying so.
+
+A request that says what it is about has its event type after its content
+type (`invoice.paid`, `push`: see
+[Inspecting requests](/docs/inspecting#event-type)), in `dh requests list`
+and `dh tail` alike. `--field` adds the value at a path
+into each JSON body to the end of its line, as `data.object.amount=1200`,
+or `data.object.amount=-` where the body has nothing there; repeat it for
+up to three.
 
 A list shows up to 100 with `--limit`, and the next page with `--before`
 and the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.

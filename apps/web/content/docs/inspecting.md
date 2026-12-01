@@ -1,6 +1,6 @@
 ---
 title: Inspecting requests
-description: The Requests list and its filters, a request beside the list and on its own page, its timeline, finding a request by id, and the Overview's numbers.
+description: The Requests list, its filters and columns, a request beside the list and on its own page, its timeline, finding a request by id, and the Overview's numbers.
 ---
 
 Every webhook an environment receives is kept as a request, exactly as it
@@ -9,7 +9,7 @@ arrived.
 ## The Requests list
 
 **Requests** lists every webhook the environment received, newest first,
-with its source, path, size and when it arrived, and how its deliveries
+with what it is about, its size and when it arrived, and how its deliveries
 went. It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep
 its connection to the environment, it says **Refreshing every 5s** instead,
@@ -29,6 +29,37 @@ sets it back to the first choice in the table below (**Any time**, for
 The filters are part of the page's address, so a link to it shows the same
 list.
 
+### Event type
+
+Each row is named by the webhook's **event type** when it says one, such
+as `invoice.paid` or `push`, with its method and path beside it, and by its
+method and path when it does not. Durablehooks reads the event type once,
+as the webhook arrives:
+
+1. From the provider's own header, where it sends one: `X-GitHub-Event`
+   (GitHub), `X-Gitlab-Event` (GitLab), `X-Gitea-Event` (Gitea),
+   `X-Event-Key` (Bitbucket), `X-Shopify-Topic` (Shopify) or
+   `X-WC-Webhook-Topic` (WooCommerce).
+2. Otherwise, from a JSON body: the first of its top-level `type`,
+   `event`, `event_type`, `eventType` or `topic` that is text, as Stripe,
+   Svix and Standard Webhooks senders write `type`.
+
+A request opened beside the list, or on its own page, is titled with its
+event type too.
+
+### Columns from the body
+
+**Columns**, at the end of the filters, shows a field of each webhook's
+JSON body as a column of the list: type a path into the body, such as
+`data.object.amount`, and **Add**. A path is keys joined by dots, with
+`[0]` for an item of a list (`items[0].id`), and the list shows up to
+three. Each value is shown as JSON (`1200`, `"usd"`), and a dash where a
+body has nothing there or is not JSON. Remove a column with its **×** in
+the same place. The columns are part of the address, like the filters, so
+a link shows them too.
+
+### Verification
+
 A webhook whose source [verifies](/docs/verifying-signatures) is marked
 **Verified**, **Held** (it failed, and was not delivered: its deliveries
 say **Not delivered**), or **Failed, delivered** (it failed under report
@@ -37,8 +68,8 @@ mode). A test event sent from Durablehooks is marked **Test**.
 ## A request
 
 Click a request to open it beside the list, so you can read it and stay
-where you were. At the top are when it was received, its size and its
-source; below them, what happened to it, from the moment it arrived to the
+where you were. At the top are its event type, its method and path, when
+it was received, its size and its source; below them, what happened to it, from the moment it arrived to the
 last attempt of each delivery; and at the bottom **Body** and **Headers**,
 exactly as it arrived (JSON laid out, text as text, and other bytes noted
 by their size).
@@ -208,6 +239,7 @@ how many of its deliveries were delivered.
 ```bash
 dh requests list --deliveries failed --since 24h
 dh requests list --verification failed  # or verified, or none
+dh requests list --field data.object.amount  # up to three
 dh requests get req_01...
 dh activity --window 24h
 ```

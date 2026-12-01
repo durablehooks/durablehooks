@@ -10,6 +10,11 @@
  * the rest (the scheme's name and the check) as JSON. Checking a held
  * request again (`recheck`) rewrites those four, and only over a request
  * still held.
+ *
+ * A request's event type is a column of its own, written when it is
+ * stored. The values a list's columns show (`fields`) are read from the
+ * bodies where they are stored, by SQLite's JSON functions, so a page of
+ * bodies of up to 5 MiB each is never brought into the object.
  */
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
@@ -17,6 +22,13 @@ import {
   DeliveryEvent,
   subjectId,
 } from "@durablehooks/delivery/domain/DeliveryEvent";
+import {
+  capped,
+  type FieldPath,
+  type FieldValues,
+  jsonPath,
+  maxValueLength,
+} from "@durablehooks/delivery/domain/FieldPath";
 import { HttpMethod } from "@durablehooks/delivery/domain/HttpMethod";
 import {
   Headers,
@@ -67,6 +79,7 @@ const summaryColumns = {
   source: requests.source,
   contentType: requests.contentType,
   bodySize: requests.bodySize,
+  eventType: requests.eventType,
   ...verdictColumns,
 };
 
@@ -136,6 +149,7 @@ const SummaryRow = Schema.Struct({
   source: Schema.NullOr(Schema.String),
   contentType: Schema.NullOr(Schema.String),
   bodySize: Schema.Int,
+  eventType: Schema.NullOr(Schema.String),
   ...VerdictRow.fields,
 });
 
@@ -149,6 +163,7 @@ const RequestRow = Schema.Struct({
   source: Schema.NullOr(Schema.String),
   headers: Headers,
   body: Schema.Uint8Array,
+  eventType: Schema.NullOr(Schema.String),
   ...VerdictRow.fields,
 });
 
@@ -322,6 +337,44 @@ export const heldCountQuery = (query: {
   )
 `;
 
+/**
+ * The statement that reads `paths` from the JSON bodies of `ids`: exported
+ * so its plan and what it binds can be checked (`Migrations.test.ts`,
+ * `Requests.test.ts`).
+ *
+ * The identifiers go as one JSON value read with `json_each`, never a
+ * value each, so a page of a hundred binds one value for them, and two per
+ * path: at most seven however long the page. Each is found by its primary
+ * key. The body is a blob, which SQLite's JSON functions would read as
+ * its binary JSON, so it is read as text; one that is not valid JSON is
+ * passed over (`json_valid`), as `->` would fail on it. `->` gives the
+ * value as JSON text (`"usd"`, `1200`, `true`, `{"a":1}`), `NULL` where
+ * there is nothing; it is cut a character past the longest shown, so
+ * `capped` can tell one that was longer.
+ */
+export const fieldsQuery = (
+  ids: ReadonlyArray<RequestId>,
+  paths: ReadonlyArray<FieldPath>,
+) => {
+  const text = sql`CAST(body AS TEXT)`;
+  const columns = paths.map(
+    (path, index) =>
+      sql`CASE WHEN json_valid(${text}) THEN substr(${text} -> ${jsonPath(path)}, 1, ${sql.raw(String(maxValueLength + 1))}) END AS ${sql.raw(`f${index}`)}`,
+  );
+  return sql<Record<string, unknown>>`
+    SELECT id, ${sql.join(columns, sql`, `)} FROM requests
+    WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+  `;
+};
+
+const FieldRow = Schema.Struct({
+  id: RequestId,
+  f0: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  f1: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  f2: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+const decodeFieldRows = Schema.decodeUnknownEffect(Schema.Array(FieldRow));
+
 const decodeHeldRows = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: RequestId })),
 );
@@ -367,6 +420,7 @@ export const layer = Layer.effect(
             bodySize: request.body.byteLength,
             deliveryCount: owed.length,
             body: request.body,
+            eventType: request.eventType,
             ...verdictValues(request),
           });
           const counted = StatsRows.requestReceived(request);
@@ -408,6 +462,32 @@ export const layer = Layer.effect(
         ),
       );
     }, failAs("RequestRepository.list"));
+
+    const fields = Effect.fn("RequestRepository.fields")(function* (
+      ids: ReadonlyArray<RequestId>,
+      paths: ReadonlyArray<FieldPath>,
+    ) {
+      const found = new Map<RequestId, FieldValues>();
+      if (ids.length === 0 || paths.length === 0) {
+        return found;
+      }
+      const rows = yield* decodeFieldRows(
+        yield* db.all(fieldsQuery(ids, paths)),
+      );
+      for (const row of rows) {
+        const read = [row.f0, row.f1, row.f2];
+        found.set(
+          row.id,
+          Object.fromEntries(
+            paths.map((path, index) => {
+              const value = read[index];
+              return [path, value == null ? null : capped(value)];
+            }),
+          ),
+        );
+      }
+      return found;
+    }, failAs("RequestRepository.fields"));
 
     const findById = Effect.fn("RequestRepository.findById")(function* (
       id: RequestId,
@@ -538,6 +618,7 @@ export const layer = Layer.effect(
     return RequestRepository.of({
       add,
       list,
+      fields,
       findById,
       findSummary,
       lastFailure,

@@ -45,7 +45,9 @@ const beforeUsage = migrationsBefore("_usage");
 const beforeSentAt = migrationsBefore("_usage_sent_at");
 const beforeVerification = migrationsBefore("_verification");
 const beforeSourceVerdicts = migrationsBefore("_source_verdicts");
+const beforeEventType = migrationsBefore("_event_type");
 afterAll(() => {
+  rmSync(beforeEventType, { recursive: true, force: true });
   rmSync(beforeSourceVerdicts, { recursive: true, force: true });
   rmSync(beforeVerification, { recursive: true, force: true });
   rmSync(beforeUsage, { recursive: true, force: true });
@@ -894,6 +896,83 @@ describe("Migrations", () => {
         expect(request.test).toBe(false);
         expect(request.held).toBe(false);
         expect(read.none.map((summary) => summary.id)).toEqual([request.id]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a request stored before event types were read has none, and gives no column a value it cannot",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder: beforeEventType });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, content_type, body_size, delivery_count, body)
+          VALUES
+            ('req_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             1764158400000, 'POST', '/stripe', '', 'stripe', '{}',
+             'application/json', 22, 0,
+             CAST('{"type":"invoice.paid"}' AS BLOB))
+        `;
+
+        yield* migrate(db, { migrationsFolder });
+        const id = RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TA");
+        const read = yield* Effect.gen(function* () {
+          const repository = yield* RequestRepository;
+          return {
+            found: yield* repository.findById(id),
+            fields: yield* repository.fields([id], ["type"]),
+          };
+        }).pipe(
+          Effect.provide(
+            RequestRepositorySqlite.layer.pipe(
+              Layer.provide(Layer.succeed(Database, db)),
+            ),
+          ),
+        );
+
+        // Not read again: a request never changes.
+        expect(Option.getOrThrow(read.found).eventType).toBeNull();
+        // Its body is still read for a column.
+        expect(read.fields.get(id)).toEqual({ type: '"invoice.paid"' });
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a page's columns are read by primary key, the identifiers bound as one value",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/stripe', '', 'stripe',
+                 '{}', 0, 1, CAST(printf('{"n":%d}', i) AS BLOB)
+          FROM n
+        `;
+
+        const ids = Array.from(
+          { length: 100 },
+          (_, i) => `req_${String(1000 + i).padStart(5, "0")}` as RequestId,
+        );
+        const query = RequestRepositorySqlite.fieldsQuery(ids, [
+          "n",
+          "a.b",
+          "c[0]",
+        ]);
+        const plan = (yield* planOf(db, query)).join("\n");
+        const found = yield* db.all<{ id: string; f0: string }>(query);
+
+        expect(plan).toMatch(/SEARCH requests USING (INDEX|PRIMARY KEY)/);
+        expect(plan).not.toMatch(/SCAN requests$/m);
+        expect(found).toHaveLength(100);
+        expect(found.find((row) => row.id === "req_01042")?.f0).toBe("1042");
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 

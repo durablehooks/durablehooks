@@ -83,6 +83,12 @@ export const requests = sqliteTable(
     }>(),
     /** A test event, sent by Durablehooks rather than a sender. */
     test: integer("test", { mode: "boolean" }).notNull().default(false),
+    /**
+     * What it says it is about (`EventType.ts` in the delivery context),
+     * read from its headers and body when it was received. `NULL` when
+     * nothing said, and on requests stored before it was read.
+     */
+    eventType: text("event_type"),
   },
   (table) => [
     // A list narrowed to one source, newest first.

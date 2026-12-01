@@ -7,6 +7,7 @@ import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
+import type { FieldPath, FieldValues } from "../domain/FieldPath.ts";
 import type {
   ReceivedRequest,
   ReceivedRequestSummary,
@@ -55,6 +56,18 @@ export class RequestRepository extends Context.Service<
       ReadonlyArray<ReceivedRequestSummary>,
       PersistenceError
     >;
+
+    /**
+     * The value at each of `paths` in the JSON body of each of `requests`
+     * (`FieldPath.ts`): compact JSON text, cut to 200 characters, `null`
+     * where there is nothing or the body is not JSON. For one page of a
+     * list, so the bodies are read where they are stored and never
+     * brought out whole.
+     */
+    readonly fields: (
+      requests: ReadonlyArray<RequestId>,
+      paths: ReadonlyArray<FieldPath>,
+    ) => Effect.Effect<ReadonlyMap<RequestId, FieldValues>, PersistenceError>;
 
     readonly findById: (
       id: RequestId,

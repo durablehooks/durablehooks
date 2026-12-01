@@ -73,6 +73,8 @@ inChrome(
       expect(sent.status).toBe(200);
       yield* page.says("/stripe/invoices", "20 seconds");
       yield* page.says("1 of 1 delivered", "40 seconds");
+      // Its row is named by the type its body says (docs/inspecting).
+      expect(yield* page.shows("[data-slot=event-type]")).toBe("invoice.paid");
 
       // The request itself, beside the list: where it went, and what was
       // sent. Its address is the list's, with the request open.
@@ -98,6 +100,23 @@ inChrome(
       yield* page.press("Enter");
       yield* page.shows("[data-slot=panel]");
       expect(yield* page.address).toContain("?request=req_");
+
+      // Columns, at the end of the filter bar, adds a path into each body
+      // as a column of the list, kept in its address.
+      yield* page.navigate(`${dashboard}/requests`);
+      yield* page.says("invoice.paid");
+      yield* page.click("[data-slot=columns] button");
+      yield* page.fill("input[name=path]", "amount");
+      yield* page.press("Enter");
+      yield* eventually(
+        Effect.flatMap(page.address, (address) =>
+          holds("the column in the address", address, (at) =>
+            at.includes("columns=amount"),
+          ),
+        ),
+        { what: "Columns to add the column", within: "5 seconds" },
+      );
+      yield* page.says("4900");
 
       // The overview counts it, and Connections shows the routing applied.
       yield* page.navigate(dashboard);

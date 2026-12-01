@@ -6,6 +6,10 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
+import {
+  ColumnsControl,
+  ColumnsEvents,
+} from "../../src/app/components/Columns.ts";
 import type { Freshness } from "../../src/app/domain/WatchRules.ts";
 import {
   RequestPage,
@@ -206,6 +210,90 @@ describe("RequestsPage", () => {
       s.expect(HtmlLocator.role("alert")).toHaveText(
         /You do not have access to this environment\./,
       );
+    }),
+  );
+
+  it.effect(
+    "names a request by its event type, its method and path beside it, and else by them",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("routing", routing).loaded("page", {
+          items: [
+            request(1, { eventType: "invoice.paid" }),
+            request(2, { path: "/github" }),
+          ],
+          next: null,
+        });
+
+        s.expect(Locator.attr("data-slot", "event-type")).toHaveText(
+          "invoice.paid",
+        );
+        s.expect(Locator.text("POST /stripe")).toExist();
+        s.expect(HtmlLocator.role("link", { name: "POST/github" })).toExist();
+      }),
+  );
+
+  it.effect(
+    "shows each path the address names as a column, with a dash where a body has nothing",
+    () =>
+      Effect.gen(function* () {
+        // A path the API would refuse, in an address someone edited, is
+        // passed over.
+        const search = { columns: "data.object.amount,$.bad,type" };
+        const s = yield* open(search);
+        s.loaded("routing", routing).loaded("page", {
+          items: [
+            request(1, {
+              fields: { "data.object.amount": "1200", type: '"invoice.paid"' },
+            }),
+            request(2, {
+              fields: { "data.object.amount": null, type: null },
+            }),
+          ],
+          next: null,
+        });
+
+        s.expect(
+          HtmlLocator.role("columnheader", { name: "data.object.amount" }),
+        ).toExist();
+        s.expect(HtmlLocator.role("columnheader", { name: "type" })).toExist();
+        s.expect(HtmlLocator.role("columnheader")).toHaveCount(7);
+        s.expect(Locator.text("1200")).toExist();
+        s.expect(Locator.text('"invoice.paid"')).toExist();
+        s.expect(Locator.text("–")).toHaveCount(2);
+        // The list reads them, as the address names them once read.
+        expect(listArgs(route(search)).columns).toBe("data.object.amount,type");
+      }),
+  );
+
+  it.effect("Columns puts the columns chosen in the address", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ columns: "type", before: requestId(9) });
+      s.loaded("routing", routing).loaded("page", { items: [], next: null });
+
+      s.childEmit(
+        ColumnsControl,
+        "columns",
+        ColumnsEvents.Chose({ columns: ["type", "data.object.amount"] }),
+      ).expectExact(Router.PatchSearch);
+      // The same rows, shown differently: the page stays where it is.
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { columns: "type,data.object.amount" },
+        history: "push",
+      });
+      expect(s.pending[0]?.command.args).not.toHaveProperty("patch.before");
+      s.resolve(Router.PatchSearch, "navigated");
+
+      s.childEmit(
+        ColumnsControl,
+        "columns",
+        ColumnsEvents.Chose({ columns: [] }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { columns: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
     }),
   );
 

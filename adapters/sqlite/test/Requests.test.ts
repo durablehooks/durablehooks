@@ -262,4 +262,138 @@ describe("Requests on SQLite", () => {
       });
     }).pipe(Effect.provide(TestLayer)),
   );
+
+  it.effect(
+    "reads a request's event type when it is received, keeps it, and logs it",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const db = yield* Database;
+
+        const { request: stripe } = yield* requests.receive(input());
+        const { request: github } = yield* requests.receive(
+          input({
+            path: "/github",
+            source: "github",
+            headers: {
+              "content-type": "application/json",
+              "x-github-event": "push",
+            },
+            body: new TextEncoder().encode('{"ref":"refs/heads/main"}'),
+          }),
+        );
+        const { request: text } = yield* requests.receive(
+          input({
+            headers: { "content-type": "text/plain" },
+            body: new TextEncoder().encode("type: not json"),
+          }),
+        );
+
+        expect(stripe.eventType).toBe("payment_intent.succeeded");
+        expect(github.eventType).toBe("push");
+        expect(text.eventType).toBeNull();
+        expect((yield* requests.get(stripe.id)).eventType).toBe(
+          "payment_intent.succeeded",
+        );
+        const page = yield* requests.list({ limit: 10 });
+        expect(page.items.map((item) => item.eventType)).toEqual([
+          null,
+          "push",
+          "payment_intent.succeeded",
+        ]);
+        const log = yield* db
+          .select()
+          .from(changeLog)
+          .orderBy(asc(changeLog.seq));
+        expect(log[1]?.payload).toMatchObject({ eventType: "push" });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "reads the columns asked for from each row's body, as compact JSON",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const body = (value: unknown) =>
+          new TextEncoder().encode(JSON.stringify(value));
+
+        yield* requests.receive(
+          input({
+            body: body({
+              type: "invoice.paid",
+              data: { object: { amount: 1200, currency: "usd", paid: true } },
+              "line-items": [{ id: "li_1" }],
+            }),
+          }),
+        );
+        yield* requests.receive(
+          input({ body: new TextEncoder().encode("not json {") }),
+        );
+        yield* requests.receive(
+          input({
+            body: body({ data: { object: { amount: "x".repeat(300) } } }),
+          }),
+        );
+        yield* requests.receive(
+          input({ body: new Uint8Array([0xff, 0xfe, 0x7b]) }),
+        );
+
+        const page = yield* requests.list({
+          limit: 10,
+          fields: ["data.object.amount", "data.object", "line-items[0].id"],
+        });
+        const [bytes, long, notJson, paid] = page.items.map(
+          (item) => item.fields,
+        );
+
+        expect(paid).toEqual({
+          "data.object.amount": "1200",
+          "data.object": '{"amount":1200,"currency":"usd","paid":true}',
+          "line-items[0].id": '"li_1"',
+        });
+        expect(notJson).toEqual({
+          "data.object.amount": null,
+          "data.object": null,
+          "line-items[0].id": null,
+        });
+        expect(long?.["data.object.amount"]).toHaveLength(200);
+        expect(long?.["data.object.amount"]?.endsWith("…")).toBe(true);
+        expect(long?.["line-items[0].id"]).toBeNull();
+        expect(bytes?.["data.object"]).toBeNull();
+        // None asked for: none read.
+        const plain = yield* requests.list({ limit: 10 });
+        expect(
+          plain.items.every((item) => Object.keys(item.fields).length === 0),
+        ).toBe(true);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a full page with three columns binds no more than a Durable Object allows",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        for (let i = 0; i < 101; i++) {
+          yield* requests.receive(
+            input({
+              body: new TextEncoder().encode(
+                JSON.stringify({ data: { object: { amount: i } } }),
+              ),
+            }),
+          );
+        }
+
+        // The test database refuses a statement past a hundred values, as
+        // a Durable Object's does.
+        const page = yield* requests.list({
+          limit: 100,
+          fields: ["data.object.amount", "type", "data"],
+        });
+
+        expect(page.items).toHaveLength(100);
+        expect(page.next).not.toBeNull();
+        expect(page.items[0]?.fields["data.object.amount"]).toBe("100");
+        expect(page.items[99]?.fields["data.object.amount"]).toBe("1");
+      }).pipe(Effect.provide(TestLayer)),
+  );
 });

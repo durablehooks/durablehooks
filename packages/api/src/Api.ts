@@ -100,6 +100,7 @@ import { SourcesOverview } from "./Sources.ts";
 import { CheckedAppliedRouting } from "./SourcesVerify.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
+import { InvalidField } from "./RequestFields.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
 
 /** The page size when a client does not ask for one. */
@@ -464,12 +465,19 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         since: Schema.optional(Since),
         /** `verified`, `failed` (held or reported), or `none`: not checked. */
         verification: Schema.optional(VerificationFilter),
+        /**
+         * Up to three paths into each JSON body, separated by commas
+         * (`data.object.amount,type`), each read as the row's `fields`.
+         * A string, read by the handler (`RequestFields.ts`), so a path
+         * it refuses is a 400 that says why.
+         */
+        fields: Schema.optional(Schema.String),
       },
       success: RequestListPage,
-      error: refused,
+      error: [InvalidField.pipe(HttpApiSchema.status(400)), ...refused],
     }).annotateMerge(
       summary(
-        "List an environment's requests, newest first, each with its verdict and where its deliveries stand",
+        "List an environment's requests, newest first, each with its event type, its verdict and where its deliveries stand, and with `fields`, the value at each path in its JSON body",
       ),
     ),
     // Before `get`, and a static segment: the router takes `verify` as

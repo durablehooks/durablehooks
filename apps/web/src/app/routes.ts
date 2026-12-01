@@ -108,6 +108,11 @@ export const AppRoute = Route.union({
       before: Schema.optional(RequestId),
       /** The request open in the panel beside the list. */
       request: Schema.optional(RequestId),
+      /**
+       * Paths into each JSON body, shown as columns, separated by commas
+       * (`domain/Columns.ts`): `data.object.amount,type`.
+       */
+      columns: Schema.optional(Schema.String),
     },
   }),
   /**

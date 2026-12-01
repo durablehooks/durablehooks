@@ -39,6 +39,28 @@ describe("RequestFormat", () => {
     );
   });
 
+  test("a request that says its event type has it after its type, and a list's fields after that", () => {
+    const summary = new ReceivedRequest({
+      ...request(text("{}")),
+      eventType: "invoice.paid",
+    }).summary;
+    expect(RequestFormat.summaryLine(summary)).toBe(
+      "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  POST     /stripe  2B  application/json  invoice.paid",
+    );
+    expect(RequestFormat.arrivalLine(summary)).toBe(
+      "2026-11-26T12:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  POST     /stripe  2B  application/json  invoice.paid",
+    );
+    expect(
+      RequestFormat.listLine(
+        Object.assign(summary, {
+          fields: { "data.object.amount": "1200", currency: null },
+        }),
+      ),
+    ).toBe(
+      "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  POST     /stripe  2B  application/json  invoice.paid  data.object.amount=1200  currency=-",
+    );
+  });
+
   test("the detail lists headers in name order, then the body", () => {
     expect(
       RequestFormat.detail(request(text('{"ok":true}'))).split("\n"),

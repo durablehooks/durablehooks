@@ -3,9 +3,10 @@
  * that asks for one. The shape the API serves and its clients read, in its
  * own module so they need not load the use case that reads it.
  */
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
 import { DeliveryCounts } from "../domain/DeliveryCounts.ts";
+import { FieldPaths, FieldValues } from "../domain/FieldPath.ts";
 import { ReceivedRequestSummary } from "../domain/ReceivedRequest.ts";
 import { RequestId } from "../domain/RequestId.ts";
 import { isHeld, VerificationFilter } from "../domain/Verification.ts";
@@ -26,6 +27,11 @@ export const ListRequestsQuery = Schema.Struct({
   verification: Schema.optional(VerificationFilter),
   /** Return only requests received at or after this time. */
   since: Schema.optional(Schema.DateTimeUtc),
+  /**
+   * Read these paths from each row's JSON body (`FieldPath.ts`), at most
+   * three, as its `fields`.
+   */
+  fields: Schema.optional(FieldPaths),
 });
 export type ListRequestsQuery = typeof ListRequestsQuery.Type;
 
@@ -39,6 +45,16 @@ export class RequestListItem extends Schema.Class<RequestListItem>(
 )({
   ...ReceivedRequestSummary.fields,
   deliveries: DeliveryCounts,
+  /**
+   * The value at each path the list asked for (`fields`), as compact JSON
+   * text, cut to 200 characters: `null` where the body has nothing there
+   * or is not JSON. Empty when none was asked for, and from a server
+   * before columns were.
+   */
+  fields: FieldValues.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({})),
+    Schema.withConstructorDefault(Effect.succeed({})),
+  ),
 }) {
   /** Failed verification under `enforce`, so given no delivery. */
   get held(): boolean {

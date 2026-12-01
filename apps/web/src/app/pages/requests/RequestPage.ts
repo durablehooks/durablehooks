@@ -1252,6 +1252,13 @@ export const RequestPageNoDeps = Html.component({
             replayingRequest ? "Replaying…" : "Replay",
           );
 
+      // Titled with what it says it is about, when it says (`invoice.paid`),
+      // its method and path then said beneath; else with them.
+      const { eventType } = request;
+      const titled =
+        eventType === null
+          ? [Method(h, { class: cn("text-sm") }).children(request.method), path]
+          : eventType;
       // The page's head, with its facts; the panel's, in a line.
       const head = inPanel
         ? [
@@ -1262,13 +1269,8 @@ export const RequestPageNoDeps = Html.component({
                 h.div.class(cn("flex min-w-0 items-center gap-2.5")).children(
                   h.h2
                     .class(cn("truncate text-lg font-semibold tracking-tight"))
-                    .attr("title", path)
-                    .children(
-                      Method(h, { class: cn("text-sm") }).children(
-                        request.method,
-                      ),
-                      path,
-                    ),
+                    .attr("title", eventType ?? path)
+                    .children(titled),
                   request.source !== null && Badge(h).children(request.source),
                   request.test && TestMark(h),
                 ),
@@ -1277,6 +1279,9 @@ export const RequestPageNoDeps = Html.component({
                   .class(cn("mt-0.5 text-muted-foreground"))
                   .children(
                     [
+                      eventType === null
+                        ? undefined
+                        : `${request.method} ${path}`,
                       Format.moment(request.receivedAt),
                       Format.bytes(request.body.byteLength),
                       request.headers["content-type"],
@@ -1291,10 +1296,9 @@ export const RequestPageNoDeps = Html.component({
           ]
         : [
             PageHeader(h, {
-              title: [
-                Method(h, { class: cn("text-sm") }).children(request.method),
-                path,
-              ],
+              title: titled,
+              description:
+                eventType === null ? undefined : `${request.method} ${path}`,
               beside: [
                 request.source !== null && Badge(h).children(request.source),
                 request.test && TestMark(h),

@@ -52,6 +52,13 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
     verification: Schema.optionalKey(Schema.NullOr(Verification)),
     /** Whether it is a test event. Missing from events before: not one. */
     test: Schema.optionalKey(Schema.Boolean),
+    /**
+     * Its event type (`EventType.ts`), so `dh tail` can say what arrived.
+     * Missing from events recorded before event types were read, which
+     * had none. A client from before skips it, as it skips any field it
+     * does not know.
+     */
+    eventType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
 ) {
   static of(request: ReceivedRequest): RequestReceived {
@@ -68,6 +75,7 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
       contentType: summary.contentType,
       verification: summary.verification,
       test: summary.test,
+      eventType: summary.eventType,
     });
   }
 
@@ -99,6 +107,7 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
         bodySize: this.bodySize,
         verification: this.verification ?? null,
         test: this.test ?? false,
+        eventType: this.eventType ?? null,
       }),
     );
   }
