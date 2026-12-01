@@ -46,6 +46,14 @@ export const key = (
 const signWith = Option.getOrThrow(scheme.sign);
 
 /**
+ * The keys ours is made with, of a destination's in force: every one, as
+ * Standard Webhooks carries several.
+ */
+export const signsWith = (
+  keys: Arr.NonEmptyReadonlyArray<Key>,
+): Arr.NonEmptyReadonlyArray<Key> => scheme.signsWith(keys);
+
+/**
  * Our three headers for a delivery: a signature for every key over `id`,
  * `at` and `body`. With `alongside`, a `webhook-signature` the request
  * already carried, which ours is put after; `id` and `at` are then the

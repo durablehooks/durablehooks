@@ -707,6 +707,82 @@ describe("what a delivery's headers say of themselves", () => {
   );
 
   it.effect(
+    "a source's secret rolled: only the secrets that signed are named",
+    () =>
+      Effect.gen(function* () {
+        const previousStripe = "whsec_stripe_previous_endpoint_secret";
+        const header = { "stripe-signature": `t=${sent},v1=${stripeV1(sent)}` };
+        // Stripe carries a `v1` per secret: both signed, the current first.
+        const stripe = yield* run(
+          make({
+            headers: header,
+            verdict: verified("stripe"),
+            scheme: schemeOf("stripe"),
+            sourceSecrets: [stripeSecret, previousStripe],
+          }),
+        );
+        describedWhole(stripe);
+        expect(stripe.added[0]).toEqual({
+          _tag: "Signature",
+          name: "stripe-signature",
+          signers: [
+            {
+              _tag: "Fresh",
+              scheme: "stripe",
+              secrets: [
+                { lastFour: lastFourOf(stripeSecret), standing: "current" },
+                { lastFour: lastFourOf(previousStripe), standing: "previous" },
+              ],
+            },
+          ],
+        });
+
+        // An HMAC whose header carries one signature: the current secret
+        // signed alone, so it alone is named.
+        const single = schemeOf({
+          as: "hmac",
+          algorithm: "sha256",
+          encoding: "hex",
+          signature: { header: "x-acme-signature", field: "v1" },
+          timestamp: {
+            header: "x-acme-signature",
+            field: "t",
+            toleranceSeconds: 300,
+          },
+          signed: ["timestamp", { literal: "." }, "body"],
+        });
+        const acmeSecret = "the current acme secret";
+        const acme = yield* run(
+          make({
+            headers: {
+              "x-acme-signature": `t=${sent},v1=${nodeHmac("sha256", acmeSecret, `${sent}.${body}`, "hex")}`,
+            },
+            verdict: verified(single.name),
+            scheme: single,
+            sourceSecrets: [acmeSecret, "the previous acme secret"],
+          }),
+        );
+        describedWhole(acme);
+        expect(acme.headers["x-acme-signature"]).toBe(
+          `t=${now},v1=${nodeHmac("sha256", acmeSecret, `${now}.${body}`, "hex")}`,
+        );
+        expect(acme.added[0]).toEqual({
+          _tag: "Signature",
+          name: "x-acme-signature",
+          signers: [
+            {
+              _tag: "Fresh",
+              scheme: "hmac",
+              secrets: [
+                { lastFour: lastFourOf(acmeSecret), standing: "current" },
+              ],
+            },
+          ],
+        });
+      }),
+  );
+
+  it.effect(
     "verified as Svix: its id and time shown, its signature described",
     () =>
       Effect.gen(function* () {

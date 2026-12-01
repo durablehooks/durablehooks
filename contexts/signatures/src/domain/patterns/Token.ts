@@ -65,6 +65,11 @@ const verify = Effect.fn("Token.verify")(function* (
   );
 });
 
+/** A header carries one secret: the current one's. */
+const signsWith = (
+  keys: Arr.NonEmptyReadonlyArray<Key>,
+): Arr.NonEmptyReadonlyArray<Key> => [keys[0]];
+
 const sign = (
   settings: Settings,
   _request: SignedRequest,
@@ -72,7 +77,7 @@ const sign = (
   _at: DateTime.Utc,
 ) =>
   Effect.succeed<Headers>({
-    [settings.header]: decoder.decode(Redacted.value(keys[0].bytes)),
+    [settings.header]: decoder.decode(Redacted.value(signsWith(keys)[0].bytes)),
   });
 
 export const Token: Pattern<Settings> = {
@@ -81,6 +86,7 @@ export const Token: Pattern<Settings> = {
   key: (_settings, secret, standing) => SharedSecret.textKey(secret, standing),
   verify,
   sign: Option.some(sign),
+  signsWith: (_settings, keys) => signsWith(keys),
   goesStale: () => false,
   toleranceSeconds: () => undefined,
   requires: () => [],

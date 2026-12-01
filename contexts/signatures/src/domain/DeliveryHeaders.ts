@@ -45,8 +45,8 @@
  * **What was added, described** (`added`), for a person reading an
  * attempt (docs/timeline.md, "An attempt's detail"): every header set,
  * in the order set, with its value, except a signature, which says who
- * made it and with which secrets' last four, and never carries its
- * value. It is made here, beside the headers, so nothing reads a
+ * made it and with which secrets' last four (exactly those that signed:
+ * `Scheme.signsWith`), and never carries its value. It is made here, beside the headers, so nothing reads a
  * signature back to leave it out. Of what a provider's `sign` made, only
  * what is plainly no signature is shown: a value the request carried as
  * it is (an id), or the hand-out's time in unix seconds. Anything else it
@@ -281,7 +281,9 @@ export const make = Effect.fn("DeliveryHeaders.make")(function* (input: {
     onSome: ({ scheme, keys }) => ({
       _tag: "Fresh",
       scheme: scheme.name,
-      secrets: labelsOf(keys),
+      // Only the keys its `sign` signed with: a scheme that carries one
+      // signature signs with the current key alone.
+      secrets: labelsOf(scheme.signsWith(keys)),
     }),
   });
   const seconds = String(Math.floor(DateTime.toEpochMillis(input.at) / 1000));
@@ -289,7 +291,7 @@ export const make = Effect.fn("DeliveryHeaders.make")(function* (input: {
     if (oursAdded && name === OurSignature.signatureHeader) {
       const ourSigner: Signer = {
         _tag: "Ours",
-        secrets: labelsOf(input.ours),
+        secrets: labelsOf(OurSignature.signsWith(input.ours)),
       };
       // Beside ours, the one the request carried: made fresh just now if
       // the provider's was, else the sender's own.

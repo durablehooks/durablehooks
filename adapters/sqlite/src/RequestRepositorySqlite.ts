@@ -430,6 +430,27 @@ export const layer = Layer.effect(
       );
     }, failAs("RequestRepository.findById"));
 
+    // The summary's columns only: the body is never read.
+    const findSummary = Effect.fn("RequestRepository.findSummary")(function* (
+      id: RequestId,
+    ) {
+      const rows = yield* db
+        .select(summaryColumns)
+        .from(requests)
+        .where(eq(requests.id, id))
+        .limit(1);
+      const [row] = yield* decodeSummaryRows(rows);
+      if (row === undefined) {
+        return Option.none<ReceivedRequestSummary>();
+      }
+      return Option.some(
+        new ReceivedRequestSummary({
+          ...row,
+          verification: yield* verificationOf(row),
+        }),
+      );
+    }, failAs("RequestRepository.findSummary"));
+
     const lastFailure = Effect.fn("RequestRepository.lastFailure")(function* (
       source: string,
     ) {
@@ -518,6 +539,7 @@ export const layer = Layer.effect(
       add,
       list,
       findById,
+      findSummary,
       lastFailure,
       held,
       heldCount,

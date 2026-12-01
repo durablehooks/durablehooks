@@ -60,6 +60,15 @@ export class RequestRepository extends Context.Service<
       id: RequestId,
     ) => Effect.Effect<Option.Option<ReceivedRequest>, PersistenceError>;
 
+    /**
+     * One request without its headers and body, as a list shows it: for a
+     * read that needs only what it is (a timeline), never a body of up to
+     * 5 MiB it would not use.
+     */
+    readonly findSummary: (
+      id: RequestId,
+    ) => Effect.Effect<Option.Option<ReceivedRequestSummary>, PersistenceError>;
+
     /** The newest request from a source that failed verification. */
     readonly lastFailure: (
       source: string,

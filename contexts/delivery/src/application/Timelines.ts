@@ -5,7 +5,8 @@
  * answer. They change nothing.
  *
  * Everything is read from the environment's own database, in one call:
- * the request, its deliveries and their attempts, the change log's events
+ * the request's summary (never its body, of up to 5 MiB, which a timeline
+ * does not show), its deliveries and their attempts, the change log's events
  * about them (`DeliveryHistory`, a hundred identifiers a statement), and
  * whether the environment is paused now. A request has at most as many
  * deliveries as routing allows a source, so this is a few reads.
@@ -49,7 +50,7 @@ export class Timelines extends Context.Service<
 
       const read = Effect.fn("Timelines.read")(function* (id: RequestId) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.request.id": id });
-        const found = yield* requests.findById(id);
+        const found = yield* requests.findSummary(id);
         if (Option.isNone(found)) {
           return yield* new RequestNotFound({ id });
         }
@@ -66,7 +67,7 @@ export class Timelines extends Context.Service<
         ]);
         const pausedSince = yield* pauses.pausedSince;
         return fold({
-          request: found.value.summary,
+          request: found.value,
           deliveries: withAttempts,
           events,
           pausedSince: Option.getOrNull(pausedSince),
