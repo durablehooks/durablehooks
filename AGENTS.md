@@ -1824,7 +1824,9 @@ bun alchemy dev --stage dev_<name>`.
   when it ends (`test/integration/preload.ts`), and only what it created.
 - **A second code to one address within a minute is not sent, and nothing
   says so.** Signing up and then asking for a reset at once leaves the
-  reset's mail unsent; the earlier code still works. "Send the code again"
+  reset's mail unsent, and the sign-up's code only confirms the address:
+  it cannot set a password, so the reset waits a minute and asks again.
+  "Send the code again"
   on the way in therefore never promises a mail (`WayIn.sentAgain`), and a
   journey that needs a second mail within the minute asks again until it
   comes, as the page tells a person to (`hosted/sign-in-page`).
