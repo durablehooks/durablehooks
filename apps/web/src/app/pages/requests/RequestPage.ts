@@ -113,6 +113,7 @@ import {
 import { AppRoute, href, TimelineStep } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
+import { EditAndSend } from "./EditAndSend.ts";
 import { TrySecret } from "./TrySecret.ts";
 
 const RequestRoute = AppRoute.subset(["Request"]);
@@ -132,6 +133,8 @@ const Picked = Schema.Struct({
 export const RequestPageEvents = UiSchema.TaggedEnum({
   /** The panel's close was pressed: the list closes it. */
   Closed: {},
+  /** In the panel, another request is to be opened beside the list. */
+  Opened: { requestId: RequestId },
 });
 
 export const RequestPageMessage = UiSchema.TaggedEnum({
@@ -152,6 +155,8 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
   ChoseStep: { step: TimelineStep },
   /** An attempt was chosen, or a run of them by its first. */
   ChoseAttempt: { attemptId: AttemptId },
+  /** Edit and send made a new request: open it. */
+  SentEdited: { requestId: RequestId },
   /**
    * A second passed while a delivery counts down to its next attempt.
    * Once a second, so the devtools leave it out (`DevTools.ts`).
@@ -509,6 +514,22 @@ export const RequestPageNoDeps = Html.component({
             ).pipe(Command.asNoop),
           ),
     Ticked: ($, { now }) => $.evolve({ clock: now }),
+    // The test event is a request of its own: on the page, its page; in
+    // the panel, beside the list, which owns which request is open.
+    SentEdited: ($, { requestId }) =>
+      $.props.layout === "panel"
+        ? $.emit(RequestPageEvents.Opened({ requestId }))
+        : $.run(
+            Router.push(
+              AppRoute,
+              AppRoute.Request({
+                params: {
+                  environmentId: $.props.route.params.environmentId,
+                  requestId,
+                },
+              }),
+            ).pipe(Command.asNoop),
+          ),
   },
   // The countdown ticks only while a delivery waits for its next attempt.
   subscriptions: ({ queries }) => {
@@ -1257,7 +1278,33 @@ export const RequestPageNoDeps = Html.component({
             Icons.Replay(h),
             replayingRequest ? "Replaying…" : "Replay",
           );
+      // A new test event from its source, with what was typed: never on a
+      // request whose path names no source.
+      const editAndSend =
+        request.source !== null &&
+        EditAndSend(h, {
+          key: "edit-and-send",
+          props: {
+            environmentId,
+            request,
+            source: request.source,
+            pushed: WatchRules.pushes(freshness),
+            replayable: !request.held,
+          },
+          onEmit: {
+            Sent: ({ requestId: sent }) =>
+              RequestPageMessage.SentEdited({ requestId: sent }),
+            ReplayInstead: () => RequestPageMessage.ClickedReplayRequest(),
+          },
+        });
 
+      // Titled with what it says it is about, when it says (`invoice.paid`),
+      // its method and path then said beneath; else with them.
+      const { eventType } = request;
+      const titled =
+        eventType === null
+          ? [Method(h, { class: cn("text-sm") }).children(request.method), path]
+          : eventType;
       // The page's head, with its facts; the panel's, in a line.
       const head = inPanel
         ? [
@@ -1268,13 +1315,8 @@ export const RequestPageNoDeps = Html.component({
                 h.div.class(cn("flex min-w-0 items-center gap-2.5")).children(
                   h.h2
                     .class(cn("truncate text-lg font-semibold tracking-tight"))
-                    .attr("title", path)
-                    .children(
-                      Method(h, { class: cn("text-sm") }).children(
-                        request.method,
-                      ),
-                      path,
-                    ),
+                    .attr("title", eventType ?? path)
+                    .children(titled),
                   request.source !== null && Badge(h).children(request.source),
                   request.test && TestMark(h),
                 ),
@@ -1283,6 +1325,9 @@ export const RequestPageNoDeps = Html.component({
                   .class(cn("mt-0.5 text-muted-foreground"))
                   .children(
                     [
+                      eventType === null
+                        ? undefined
+                        : `${request.method} ${path}`,
                       Format.moment(request.receivedAt),
                       Format.bytes(request.body.byteLength),
                       request.headers["content-type"],
@@ -1292,20 +1337,19 @@ export const RequestPageNoDeps = Html.component({
                   ),
                 h.div
                   .class(cn("mt-3 flex flex-wrap items-center gap-2"))
-                  .children(replay, curl),
+                  .children(replay, curl, editAndSend),
               ),
           ]
         : [
             PageHeader(h, {
-              title: [
-                Method(h, { class: cn("text-sm") }).children(request.method),
-                path,
-              ],
+              title: titled,
+              description:
+                eventType === null ? undefined : `${request.method} ${path}`,
               beside: [
                 request.source !== null && Badge(h).children(request.source),
                 request.test && TestMark(h),
               ],
-              actions: [curl, replay],
+              actions: [curl, replay, editAndSend],
             }).key("header"),
           ];
 

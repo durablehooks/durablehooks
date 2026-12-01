@@ -108,6 +108,16 @@ export const AppRoute = Route.union({
       before: Schema.optional(RequestId),
       /** The request open in the panel beside the list. */
       request: Schema.optional(RequestId),
+      /**
+       * Paths into each JSON body, shown as columns, separated by commas
+       * (`domain/Columns.ts`): `data.object.amount,type`.
+       */
+      columns: Schema.optional(Schema.String),
+      /**
+       * A search of bodies and headers (`SearchQuery.ts` in the delivery
+       * context), as typed: the API reads it, and says why it does not.
+       */
+      q: Schema.optional(Schema.String),
     },
   }),
   /**

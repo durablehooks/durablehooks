@@ -58,6 +58,14 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
   DestinationNotFound: (error) =>
     `Routing has no destination${Predicate.hasProperty(error, "name") ? ` called ${String(error.name)}` : ""}. It may have been taken out since this page was read.`,
   PayloadTooLarge: () => "The body is larger than a webhook may be.",
+  InvalidSearch: (error) => messageOf(error) ?? "That search cannot be read.",
+  InvalidField: (error) =>
+    messageOf(error) ?? "That path cannot be read from a body.",
+  InvalidSavedView: (error) =>
+    messageOf(error) ?? "A view cannot be saved with that name.",
+  TooManySavedViews: (error) =>
+    messageOf(error) ??
+    "You have as many saved views here as you may. Remove one to save another.",
 };
 
 const messageOf = (error: unknown): string | undefined =>
@@ -85,7 +93,8 @@ const reasonOf = (error: unknown): FailureReason => {
     Predicate.isTagged(error, "RequestNotFound") ||
     Predicate.isTagged(error, "DeliveryNotFound") ||
     Predicate.isTagged(error, "ApiKeyNotFound") ||
-    Predicate.isTagged(error, "InvitationNotFound")
+    Predicate.isTagged(error, "InvitationNotFound") ||
+    Predicate.isTagged(error, "SavedViewNotFound")
   ) {
     return "not-found";
   }

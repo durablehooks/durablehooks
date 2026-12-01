@@ -15,13 +15,19 @@
  * once however often and however fast they ask, and is theirs alone to
  * make: not a key's, not a stranger's, not anyone's with no credentials.
  *
+ * A person's saved views are theirs alone: a teammate in the same
+ * workspace sees none of them and reaches none by its identifier, a
+ * stranger and a key are refused.
+ *
  * It still runs in local simulators, and no Cloudflare account is touched.
  */
+import { Database } from "bun:sqlite";
 import {
   afterAll as afterAllBun,
   beforeAll as beforeAllBun,
   expect,
 } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,14 +47,17 @@ import { DateTime, Effect, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import * as StageFiles from "../support/StageFiles.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
 process.env["DURABLEHOOKS_AUTH"] = "true";
 // The newcomer signs in with `dh login` to an account that is in no
 // workspace yet, whatever the other tests have given the owner.
+// The teammate is put in a workspace of the owner's, to see none of the
+// owner's saved views.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
-  "Owner@Example.com, Newcomer@Example.com";
+  "Owner@Example.com, Newcomer@Example.com, Teammate@Example.com";
 // The control plane is built as it is deployed, with an operator. Nobody
 // here signs in to it: `admin.test.ts` does.
 process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
@@ -1357,5 +1366,192 @@ test(
     expect(detail.delivery.status).toBe("delivered");
     expect(detail.attempts).toHaveLength(1);
   }).pipe(Effect.scoped),
+  timeout,
+);
+
+/**
+ * Runs a statement on the stage's local control database, the file the
+ * simulator keeps it in. The stage has two databases (the control database
+ * and the ledger); only the control database has the tables asked for.
+ */
+const inControlDatabase = (
+  statement: string,
+  ...values: Array<string | number>
+) => {
+  const names = StageFiles.remember(Test.defaultStage(), StageFiles.noNames());
+  let changed = 0;
+  for (const id of names.databases) {
+    const file = join(
+      StageFiles.alchemy,
+      "local",
+      "d1",
+      "cloudflare-runtime-D1DatabaseObject",
+      `${StageFiles.durableObjectFile("cloudflare-runtime-D1DatabaseObject", id)}.sqlite`,
+    );
+    if (!existsSync(file)) continue;
+    const db = new Database(file);
+    try {
+      changed += db.run(statement, values).changes;
+    } catch {
+      // The ledger, which has none of these tables.
+    } finally {
+      db.close();
+    }
+  }
+  if (changed === 0) {
+    throw new Error(`Nothing in the control database matched: ${statement}`);
+  }
+};
+
+/** Signs the teammate in, creating the account the first time. */
+const teammateToken = Effect.gen(function* () {
+  const { apiUrl } = yield* stack;
+  yield* auth(apiUrl, "/sign-up/email", {
+    name: "Teammate",
+    email: "teammate@example.com",
+    password,
+  });
+  const signedIn = yield* auth(apiUrl, "/sign-in/email", {
+    email: "teammate@example.com",
+    password,
+  });
+  expect(signedIn.status).toBe(200);
+  return (yield* Schema.decodeUnknownEffect(Token)(yield* signedIn.json)).token;
+});
+
+test(
+  "a person's saved views are their own: a teammate sees none, a stranger and a key are refused",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Views" },
+    });
+    const environment = yield* owner.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "production" },
+    });
+    const params = { environmentId: environment.id };
+
+    // The owner saves, lists and renames one.
+    const saved = yield* owner.savedViews.create({
+      params,
+      payload: {
+        name: "  Failed to app ",
+        screen: "deliveries",
+        search: { status: "failed", destination: "app" },
+      },
+    });
+    const renamed = yield* owner.savedViews.update({
+      params: { ...params, viewId: saved.id },
+      payload: { name: "Failing" },
+    });
+    const resaved = yield* owner.savedViews.update({
+      params: { ...params, viewId: saved.id },
+      payload: { search: { status: "pending" } },
+    });
+    const listed = yield* owner.savedViews.list({ params });
+    const refusedName = yield* owner.savedViews
+      .create({
+        params,
+        payload: { name: " ", screen: "requests", search: {} },
+      })
+      .pipe(Effect.flip);
+    const refusedSearch = yield* owner.savedViews
+      .create({
+        params,
+        payload: {
+          name: "A page",
+          screen: "requests",
+          search: { before: "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC" },
+        },
+      })
+      .pipe(Effect.flip);
+
+    // A stranger, signed in, may not reach the environment at all.
+    const teammate = yield* apiAs(apiUrl, yield* teammateToken);
+    const stranger = yield* teammate.savedViews
+      .list({ params })
+      .pipe(Effect.flip);
+
+    // In the workspace, the teammate has views of their own, and none of
+    // the owner's, which they cannot reach by its identifier either.
+    const { userId } = (yield* teammate.session.whoami()) as {
+      readonly userId: string;
+    };
+    inControlDatabase(
+      `insert into "member" ("id", "organizationId", "userId", "role", "createdAt") values (?, ?, ?, ?, ?)`,
+      `member-views-${userId}`,
+      workspace.id,
+      userId,
+      "member",
+      new Date().toISOString(),
+    );
+    const teammateSees = yield* teammate.savedViews.list({ params });
+    const teammateRenames = yield* teammate.savedViews
+      .update({
+        params: { ...params, viewId: saved.id },
+        payload: { name: "mine now" },
+      })
+      .pipe(Effect.flip);
+    const teammateRemoves = yield* teammate.savedViews
+      .remove({ params: { ...params, viewId: saved.id } })
+      .pipe(Effect.flip);
+    const theirs = yield* teammate.savedViews.create({
+      params,
+      payload: { name: "Mine", screen: "requests", search: { q: "x" } },
+    });
+
+    // A key of the environment has no views.
+    const key = yield* owner.keys.issue({ params, payload: { name: "ci" } });
+    const asKey = yield* apiAs(apiUrl, key.secret);
+    const byKey = yield* asKey.savedViews.list({ params }).pipe(Effect.flip);
+    const keySaves = yield* asKey.savedViews
+      .create({
+        params,
+        payload: { name: "ci", screen: "requests", search: { q: "x" } },
+      })
+      .pipe(Effect.flip);
+
+    const ownerAfter = yield* owner.savedViews.list({ params });
+    yield* owner.savedViews.remove({ params: { ...params, viewId: saved.id } });
+    const removedTwice = yield* owner.savedViews
+      .remove({ params: { ...params, viewId: saved.id } })
+      .pipe(Effect.flip);
+
+    expect(saved).toMatchObject({
+      name: "Failed to app",
+      screen: "deliveries",
+      search: { status: "failed", destination: "app" },
+    });
+    expect(saved.id).toMatch(/^view_/);
+    expect(renamed.name).toBe("Failing");
+    expect(resaved).toMatchObject({
+      name: "Failing",
+      search: { status: "pending" },
+    });
+    expect(listed).toEqual([resaved]);
+    expect(refusedName).toMatchObject({
+      _tag: "InvalidSavedView",
+      field: "name",
+    });
+    expect(refusedSearch).toMatchObject({
+      _tag: "InvalidSavedView",
+      field: "search",
+    });
+    expect(stranger._tag).toBe("Forbidden");
+    expect(teammateSees).toEqual([]);
+    expect(teammateRenames._tag).toBe("SavedViewNotFound");
+    expect(teammateRemoves._tag).toBe("SavedViewNotFound");
+    expect(byKey).toMatchObject({
+      _tag: "Forbidden",
+      message: expect.stringContaining("belong to people"),
+    });
+    expect(keySaves._tag).toBe("Forbidden");
+    expect(ownerAfter).toEqual([resaved]);
+    expect(yield* teammate.savedViews.list({ params })).toEqual([theirs]);
+    expect(yield* owner.savedViews.list({ params })).toEqual([]);
+    expect(removedTwice._tag).toBe("SavedViewNotFound");
+  }),
   timeout,
 );

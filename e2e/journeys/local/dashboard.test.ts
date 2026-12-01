@@ -73,6 +73,8 @@ inChrome(
       expect(sent.status).toBe(200);
       yield* page.says("/stripe/invoices", "20 seconds");
       yield* page.says("1 of 1 delivered", "40 seconds");
+      // Its row is named by the type its body says (docs/inspecting).
+      expect(yield* page.shows("[data-slot=event-type]")).toBe("invoice.paid");
 
       // The request itself, beside the list: where it went, and what was
       // sent. Its address is the list's, with the request open.
@@ -98,6 +100,79 @@ inChrome(
       yield* page.press("Enter");
       yield* page.shows("[data-slot=panel]");
       expect(yield* page.address).toContain("?request=req_");
+
+      // Columns, at the end of the filter bar, adds a path into each body
+      // as a column of the list, kept in its address.
+      yield* page.navigate(`${dashboard}/requests`);
+      yield* page.says("invoice.paid");
+      yield* page.click("[data-slot=columns] button");
+      yield* page.fill("input[name=path]", "amount");
+      yield* page.press("Enter");
+      yield* eventually(
+        Effect.flatMap(page.address, (address) =>
+          holds("the column in the address", address, (at) =>
+            at.includes("columns=amount"),
+          ),
+        ),
+        { what: "Columns to add the column", within: "5 seconds" },
+      );
+      yield* page.says("4900");
+
+      // Save view, at the end of the filter bar, keeps the list as it is
+      // narrowed under a name in the sidebar (docs/inspecting, "Saved
+      // views"); from another list, its link opens it again, marked. The
+      // window is wide enough for the sidebar to be open beside the list.
+      yield* page.resize(1280, 900);
+      yield* page.click("[data-slot=save-view] button");
+      yield* page.fill("input[name=name]", "Invoice amounts");
+      yield* page.press("Enter");
+      expect(
+        yield* page.shows("[data-slot=saved-views] a[aria-current=page]"),
+      ).toContain("Invoice amounts");
+      yield* page.navigate(`${dashboard}/deliveries`);
+      yield* page.says("Invoice amounts");
+      yield* page.click("[data-slot=saved-views] a");
+      yield* eventually(
+        Effect.flatMap(page.address, (address) =>
+          holds("the view's list", address, (at) =>
+            at.includes("/requests?columns=amount"),
+          ),
+        ),
+        { what: "the saved view to open its list", within: "5 seconds" },
+      );
+      yield* page.says("4900");
+      expect(
+        yield* page.shows("[data-slot=saved-views] a[aria-current=page]"),
+      ).toContain("Invoice amounts");
+
+      // The strip's search, from anywhere with Ctrl+K, opens Requests
+      // searching bodies and headers: a field of the body finds the row,
+      // and the list says the term back (docs/inspecting, "Searching").
+      yield* page.press("k", { ctrl: true });
+      yield* page.type("amount:4900");
+      yield* page.press("Enter");
+      yield* eventually(
+        Effect.flatMap(page.address, (address) =>
+          holds("the search in the address", address, (at) =>
+            decodeURIComponent(at).includes("q=amount:4900"),
+          ),
+        ),
+        { what: "the strip's search to open Requests", within: "5 seconds" },
+      );
+      expect(yield* page.shows("[data-slot=search-terms]")).toContain(
+        "amount = 4900",
+      );
+      yield* page.says("/stripe/invoices");
+      // The list's own search field is the same search; one that matches
+      // nothing says so, and one that does not read says why.
+      yield* page.fill("input[name=q]", "amount:1");
+      yield* page.press("Enter");
+      yield* page.says("No requests match");
+      yield* page.fill("input[name=q]", "a..b:1");
+      yield* page.press("Enter");
+      expect(yield* page.shows("[data-slot=search-error]")).toContain(
+        "is not a field's path",
+      );
 
       // The overview counts it, and Connections shows the routing applied.
       yield* page.navigate(dashboard);

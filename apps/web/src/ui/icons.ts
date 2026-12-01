@@ -442,6 +442,24 @@ export const BookOpen = <M>(h: Html.H<M>, size = 16) =>
       ),
     );
 
+/** A bookmark: a list as someone saved it. */
+export const Bookmark = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"),
+    );
+
+/** Three dots in a row: more to do with this. */
+export const Ellipsis = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.circle.attrs({ cx: "12", cy: "12", r: "1" }),
+      h.circle.attrs({ cx: "19", cy: "12", r: "1" }),
+      h.circle.attrs({ cx: "5", cy: "12", r: "1" }),
+    );
+
 /** Three lines: this opens a menu of where to go. */
 export const Menu = <M>(h: Html.H<M>, size = 18) =>
   h.svg

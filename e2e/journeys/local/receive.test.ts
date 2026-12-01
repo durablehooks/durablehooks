@@ -204,6 +204,95 @@ journey(
     }
     expect(stripe.sent.headers["stripe-signature"]).toMatch(/^t=\d+,v1=/);
     expect(github.sent.headers["x-hub-signature-256"]).toMatch(/^sha256=/);
+
+    // Each is listed with what it says it is about: GitHub's header, the
+    // type in Stripe's body (docs/inspecting, "Event type"); and a list
+    // asked for a field shows its value from each body, a dash where there
+    // is none.
+    const listed = yield* dh.run(
+      "requests",
+      "list",
+      "--field",
+      "data.object.amount",
+    );
+    expect(listed.code).toBe(0);
+    const [githubLine, stripeLine] = listed.stdout.trim().split("\n");
+    expect(githubLine).toMatch(
+      /  POST +\/github  .*  push  data\.object\.amount=-$/,
+    );
+    expect(stripeLine).toMatch(
+      /  POST +\/stripe  .*  payment_intent\.succeeded  data\.object\.amount=2000$/,
+    );
+    const page = yield* dh.json(
+      Schema.Struct({
+        items: Schema.Array(
+          Schema.Struct({
+            eventType: Schema.NullOr(Schema.String),
+            fields: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+          }),
+        ),
+      }),
+      "requests",
+      "list",
+      "--field",
+      "data.object.currency",
+    );
+    expect(page.items).toEqual([
+      { eventType: "push", fields: { "data.object.currency": null } },
+      {
+        eventType: "payment_intent.succeeded",
+        fields: { "data.object.currency": '"usd"' },
+      },
+    ]);
+
+    // A path no body can have is refused before anything is asked.
+    const refused = yield* dh.run("requests", "list", "--field", "data.*");
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain('"data.*" is not a path a list can read');
+
+    // A search of bodies and headers lists only what every term matches
+    // (docs/inspecting, "Searching bodies and headers"): a field of the
+    // JSON body, a header, or text anywhere.
+    const byField = yield* dh.run(
+      "requests",
+      "list",
+      "--search",
+      "data.object.amount:2000",
+    );
+    expect(byField.code).toBe(0);
+    expect(byField.stdout.trim().split("\n")).toEqual([
+      expect.stringMatching(/  POST +\/stripe  .*  payment_intent\.succeeded$/),
+    ]);
+    const byHeader = yield* dh.json(
+      Schema.Struct({
+        items: Schema.Array(Schema.Struct({ path: Schema.String })),
+        next: Schema.NullOr(Schema.String),
+        searched: Schema.Struct({
+          rows: Schema.Number,
+          until: Schema.NullOr(Schema.String),
+        }),
+      }),
+      "requests",
+      "list",
+      "--search",
+      "header.X-GitHub-Event:push",
+    );
+    expect(byHeader.items.map((item) => item.path)).toEqual(["/github"]);
+    // It searched to the oldest request: nothing more to go on to.
+    expect(byHeader.searched).toEqual({ rows: 2, until: null });
+    expect(byHeader.next).toBeNull();
+    const none = yield* dh.run(
+      "requests",
+      "list",
+      "--search",
+      '"no such text"',
+    );
+    expect(none.code).toBe(0);
+    expect(none.stdout.trim()).toBe("No requests match.");
+    // A search that does not read is refused before anything is asked.
+    const unread = yield* dh.run("requests", "list", "--search", "a..b:1");
+    expect(unread.code).toBe(1);
+    expect(unread.stderr).toContain(`"a..b" is not a field's path`);
   }),
 );
 

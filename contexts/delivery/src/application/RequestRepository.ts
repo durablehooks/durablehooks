@@ -7,11 +7,13 @@ import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
+import type { FieldPath, FieldValues } from "../domain/FieldPath.ts";
 import type {
   ReceivedRequest,
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import type { RequestId } from "../domain/RequestId.ts";
+import type { SearchTerms } from "../domain/SearchQuery.ts";
 import type {
   Verification,
   VerificationFilter,
@@ -55,6 +57,29 @@ export class RequestRepository extends Context.Service<
       ReadonlyArray<ReceivedRequestSummary>,
       PersistenceError
     >;
+
+    /**
+     * The value at each of `paths` in the JSON body of each of `requests`
+     * (`FieldPath.ts`): compact JSON text, cut to 200 characters, `null`
+     * where there is nothing or the body is not JSON. For one page of a
+     * list, so the bodies are read where they are stored and never
+     * brought out whole.
+     */
+    readonly fields: (
+      requests: ReadonlyArray<RequestId>,
+      paths: ReadonlyArray<FieldPath>,
+    ) => Effect.Effect<ReadonlyMap<RequestId, FieldValues>, PersistenceError>;
+
+    /**
+     * Which of `requests` every term of a search matches (`SearchQuery.ts`),
+     * read where the bodies are stored: of each body, its first
+     * `bodyBytes` as text, and its fields only when it is no larger. For a
+     * bounded handful of requests at a time, never a whole list.
+     */
+    readonly matching: (
+      requests: ReadonlyArray<RequestId>,
+      terms: SearchTerms,
+    ) => Effect.Effect<ReadonlySet<RequestId>, PersistenceError>;
 
     readonly findById: (
       id: RequestId,

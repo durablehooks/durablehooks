@@ -105,4 +105,25 @@ describe("RequestReceived", () => {
 
     expect(Option.isNone(new RequestReceived(rest).summary)).toBe(true);
   });
+
+  test("carries the event type, and one recorded before it reads as none", () => {
+    const received = new ReceivedRequest({
+      ...request(new Uint8Array(3)),
+      eventType: "invoice.paid",
+    });
+    const codec = Schema.toCodecJson(RequestReceived);
+    const encoded = Schema.encodeSync(codec)(
+      RequestReceived.of(received),
+    ) as Record<string, unknown>;
+    const { eventType: _e, ...old } = encoded;
+
+    expect(encoded.eventType).toBe("invoice.paid");
+    expect(
+      Option.getOrThrow(Schema.decodeUnknownSync(codec)(encoded).summary)
+        .eventType,
+    ).toBe("invoice.paid");
+    expect(
+      Option.getOrThrow(Schema.decodeUnknownSync(codec)(old).summary).eventType,
+    ).toBeNull();
+  });
 });

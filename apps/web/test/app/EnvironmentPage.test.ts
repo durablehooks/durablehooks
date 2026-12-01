@@ -22,6 +22,7 @@ import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { it } from "@durablehooks/testing/it";
 import { Component, Query, Router, Subscription } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
+import { HtmlCommand } from "@effect/ui/html";
 import { Locator, Story } from "@effect/ui/testing";
 import { Effect } from "effect";
 import {
@@ -413,33 +414,38 @@ describe("EnvironmentShell", () => {
       }),
   );
 
-  it.effect("finds the request a request's identifier names", () =>
-    Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentShellNoDeps, props);
-      story.keepPending("presence");
-      story
-        .send(
-          EnvironmentShellMessage.SubmittedFind({ text: `  ${requestId(1)} ` }),
-        )
-        .expectExact(FindRequest);
-      expect(story.pending[0]?.command.args).toEqual({
-        environmentId,
-        id: requestId(1),
-      });
-      story
-        .resolve(
-          FindRequest,
-          EnvironmentShellMessage.SucceededFind({ requestId: requestId(1) }),
-        )
-        .expectExact(Router.Push);
-      expect(story.pending[0]?.command.args).toMatchObject({
-        route: AppRoute.Request({
-          params: { environmentId, requestId: requestId(1) },
-        }),
-      });
-      story.resolve(Router.Push, "navigated");
-      expect(story.model.findError).toBeNull();
-    }),
+  it.effect(
+    "finds the request a request's identifier names, beside the list",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(EnvironmentShellNoDeps, props);
+        story.keepPending("presence");
+        story
+          .send(
+            EnvironmentShellMessage.SubmittedFind({
+              text: `  ${requestId(1)} `,
+            }),
+          )
+          .expectExact(FindRequest);
+        expect(story.pending[0]?.command.args).toEqual({
+          environmentId,
+          id: requestId(1),
+        });
+        story
+          .resolve(
+            FindRequest,
+            EnvironmentShellMessage.SucceededFind({ requestId: requestId(1) }),
+          )
+          .expectExact(Router.Push);
+        expect(story.pending[0]?.command.args).toMatchObject({
+          route: AppRoute.Requests({
+            params: { environmentId },
+            search: { request: requestId(1) },
+          }),
+        });
+        story.resolve(Router.Push, "navigated");
+        expect(story.model.findError).toBeNull();
+      }),
   );
 
   it.effect("asks the API about a delivery's, and says what it found", () =>
@@ -464,31 +470,90 @@ describe("EnvironmentShell", () => {
     }),
   );
 
-  it.effect("says what it takes, without asking, to anything else", () =>
-    Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentShellNoDeps, props);
-      story.keepPending("presence");
-      story.send(EnvironmentShellMessage.SubmittedFind({ text: "stripe" }));
-      story.expectNone();
-      expect(story.model.findError).toMatch(/req_…\) or a delivery's \(dlv_…/);
+  it.effect(
+    "opens Requests searching for anything else, keeping what narrows the list shown",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(EnvironmentShellNoDeps, props);
+        story.keepPending("presence");
+        story
+          .send(
+            EnvironmentShellMessage.SubmittedFind({
+              text: "  type:invoice.paid acme ",
+            }),
+          )
+          .expectExact(Router.Push);
+        expect(story.pending[0]?.command.args).toMatchObject({
+          route: AppRoute.Requests({
+            params: { environmentId },
+            search: { q: "type:invoice.paid acme" },
+          }),
+        });
+        story.resolve(Router.Push, "navigated");
 
-      // An empty box is not a question: it clears what was said.
-      story.send(EnvironmentShellMessage.SubmittedFind({ text: "   " }));
-      story.expectNone();
-      expect(story.model.findError).toBeNull();
-    }),
+        // On Requests, its filters stay; its search, page and panel go.
+        const listed = yield* Story.make(EnvironmentShellNoDeps, {
+          ...props,
+          requests: AppRoute.Requests({
+            params: { environmentId },
+            search: {
+              source: "stripe",
+              q: "old",
+              before: requestId(9),
+              request: requestId(8),
+            },
+          }),
+        });
+        listed.keepPending("presence");
+        listed.send(EnvironmentShellMessage.SubmittedFind({ text: "new" }));
+        expect(listed.pending[0]?.command.args).toMatchObject({
+          route: {
+            search: {
+              source: "stripe",
+              q: "new",
+              before: undefined,
+              request: undefined,
+            },
+          },
+        });
+        listed.resolve(Router.Push, "navigated");
+
+        // An empty box is not a question: it clears what was said.
+        story.send(EnvironmentShellMessage.SubmittedFind({ text: "   " }));
+        story.expectNone();
+        expect(story.model.findError).toBeNull();
+      }),
   );
 
-  it.effect("reads the box when it is submitted, and shows what it said", () =>
+  it.effect("reads the box when it is submitted, and ⌘K focuses it", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(EnvironmentShellNoDeps, props);
       s.keepPending("presence");
+      s.expect(
+        HtmlLocator.role("searchbox", {
+          name: "Search requests, bodies and headers",
+        }),
+      ).toHaveAttribute("aria-keyshortcuts", "Meta+K Control+K");
       s.fire(HtmlLocator.role("search"), "submit", {
-        entries: [["id", "nonsense"]],
+        entries: [["id", "status:paid"]],
       });
-      s.expect(HtmlLocator.role("alert")).toHaveText(
-        "Paste a request's identifier (req_…) or a delivery's (dlv_…).",
+      s.expectExact(Router.Push);
+      s.resolve(Router.Push, "navigated");
+
+      // From anywhere, a field included, and with either key.
+      s.fireDocument("keydown", { key: "k", meta: true, editable: true })
+        .expectDefaultPrevented()
+        .expectExact(HtmlCommand.Focus);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        ref: { key: "StripSearch" },
+      });
+      s.resolve(HtmlCommand.Focus, { found: true });
+      s.fireDocument("keydown", { key: "k", ctrl: true }).expectExact(
+        HtmlCommand.Focus,
       );
+      s.resolve(HtmlCommand.Focus, { found: true });
+      // A plain k is not it.
+      s.fireDocument("keydown", { key: "k" }).expectIgnored();
     }),
   );
 

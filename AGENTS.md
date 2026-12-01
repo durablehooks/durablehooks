@@ -38,7 +38,8 @@ are quicker still.
   `destinations.test.ts` is where the cloud may send (a destination that is
   not a public address refused at apply, and again at send, on a stack
   deployed again with `DURABLEHOOKS_DESTINATIONS=public`); `hosted.test.ts` is
-  sign-in, workspaces, keys, slugs, local environments and `dh login`;
+  sign-in, workspaces, keys, slugs, local environments, saved views and
+  `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
   that confirm an address, resets, one code a minute) and the limits on
   signing in; `invitations.test.ts` is invitations on such a stack (a
@@ -260,7 +261,19 @@ contexts/      bounded contexts: pure domain and use cases
                  (`domain/Verification.ts`), held when it failed under
                  `enforce`; checking a held one again (`Rechecks.ts`);
                  the `DeliverySigning` port a hand-out asks for its
-                 headers. A request's timeline (docs/timeline.md):
+                 headers. A request's event type, read once when it is
+                 received by one fixed rule (`domain/EventType.ts`: a
+                 provider's header, else a JSON body's top-level `type`
+                 and the like), and the paths into a JSON body a list
+                 may show as columns (`domain/FieldPath.ts`: what a path
+                 may be, its SQLite form, a value cut to 200 characters).
+                 The search of bodies and headers (`domain/SearchQuery.ts`:
+                 the one parser of its language, which the API, `dh` and
+                 the dashboard share, and the bounds a call keeps to: 2,000
+                 rows, 256 KiB of each body, 32 MiB in all), run by
+                 `Requests.list` a chunk at a time (`search`) through the
+                 port's `matching`.
+                 A request's timeline (docs/timeline.md):
                  `domain/RequestTimeline.ts` folds the request, its
                  deliveries, their attempts and the change log's events
                  into stages and lanes, every rule of what is said there;
@@ -303,7 +316,11 @@ contexts/      bounded contexts: pure domain and use cases
                  across tenants (rotating the secrets key among them,
                  `SecretsKeyRotation.ts`) and their log, which tells its
                  listener each action once it has ended
-                 (`OperatorLogListener.ts`)
+                 (`OperatorLogListener.ts`); and each person's saved
+                 views of an environment's lists (`SavedViews`, the value
+                 in `domain/SavedView.ts`: a name and a list's search, at
+                 most 50 a person in an environment), whose owner
+                 `Access.toOwnViews` says
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
@@ -344,7 +361,11 @@ adapters/      implementations of the contexts' ports
                  ports. The usage meter is counted in the delivery
                  repositories' transactions (`MeterRows.ts`, beside
                  `StatsRows.ts`, which counts verdicts too). A request's
-                 verdict is in its row (`RequestRepositorySqlite.ts`), an
+                 verdict and its event type are in its row
+                 (`RequestRepositorySqlite.ts`, which also reads a
+                 page's columns from the stored bodies with SQLite's JSON
+                 functions, `fieldsQuery`, and says which of a chunk
+                 a search matches, `matchingQuery`), an
                  environment's secrets, encrypted, in `secrets`
                  (`SecretRepositorySqlite.ts`). Whether a request or a
                  delivery is an environment's first, for its milestones
@@ -356,7 +377,9 @@ adapters/      implementations of the contexts' ports
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
                  tries at each address's codes, the counts per client
-                 address, and the notifier's `notice_cooldowns`: the
+                 address, each person's saved views (`saved_views`,
+                 `SavedViewRepositoryD1.ts`), and the notifier's
+                 `notice_cooldowns`: the
                  checks' rows, `CooldownRepositoryD1.ts`, and the errors'
                  rows, `ErrorCooldownsD1.ts`; its `notice_threads`, the
                  threads it keeps in Slack, `ThreadsD1.ts`; and
@@ -428,7 +451,15 @@ packages/      shared primitives and contracts
                  request's timeline (`Timeline.ts`, `TimelineGroup` in
                  `Api.ts`): the delivery context's, its verdicts' checks
                  typed; an attempt whole is that context's `AttemptDetail`
-                 as it is
+                 as it is. The requests list's `fields`, one query
+                 parameter of paths separated by commas, read by the API
+                 Worker after access and refused as `InvalidField` (400)
+                 with why (`RequestFields.ts`), as `dh` reads `--field`;
+                 and its `q`, a search read the same way and refused as
+                 `InvalidSearch` (400) naming the term (`RequestSearch.ts`),
+                 as `dh` reads `--search`; the page then says how far it
+                 searched (`searched`, `Verdicts.ts`). The admin API has
+                 neither, and never will: both read bodies
   testing/       it.effect for bun:test, and `CryptoAtOnce`, WebCrypto's
                  answers at once for a test that moves the clock
   fixtures/      test events as data, by provider and event, built with
@@ -536,14 +567,33 @@ frame around an environment's screens);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
 
+Saved views: "Save view", last in the filter bar of Requests and
+Deliveries (`components/SaveView.ts`, the `SaveView` Command), saves the
+list as narrowed, what `domain/SavedViews.ts` (`searchOf`) keeps of its
+address, and is disabled at the list's defaults. The sidebar's "Saved
+views" section (`components/SavedViewsNav.ts`, drawn by `EnvironmentPage`
+under the screens) lists the person's own (`ListSavedViews`, tagged
+`SavedViewsTag`, which `SaveView`, `RenameSavedView`, `UpdateSavedView`
+and `RemoveSavedView` invalidate) as links to `routeOf` their view, marked
+current by `isCurrent` at any page; each has a menu: Rename, "Update to
+the current filters" (on its own list narrowed otherwise, `canUpdate`)
+and Remove, asked first. They are not in the change log: nothing pushes
+them. Only a Command's name and its ending message's tag reach analytics,
+never a view's name.
+
 An environment's screens are drawn in one frame (`EnvironmentPage.ts`, on
 `#ui/sidebar`): a sidebar down the left, with the mark and the workspace
 and environment switchers at its top (and under them how a local
 environment's machine stands), the screens (Overview, Requests,
 Deliveries with what is failed now, Connections), and at its foot
 Settings, Docs and the account menu; and over the content a thin strip,
-with the find-a-request box at its start and the screen's "Live" at its
-end. `EnvironmentShell.ts` keeps the menus, the find box and the folded
+with the search at its start and the screen's "Live" at its end. The
+search takes a request's or a delivery's identifier, which opens that
+request beside the Requests list (`request`), and anything else as a
+search of bodies and headers, which opens Requests with it (`q`, keeping
+the list's other filters when Requests is shown, `requests` prop). ⌘K or
+Ctrl+K focuses it from anywhere, the one shortcut that works wherever
+focus is (`PressedSearch`). `EnvironmentShell.ts` keeps the menus, the find box and the folded
 sidebar's state, and takes the links, the "Live" and the screen from the
 page in slots, since the page knows the route and reads the counts.
 Below `md` the sidebar folds into a bar across the top: the mark, the
@@ -596,7 +646,11 @@ the request, so another row is a fresh one. A row's link keeps the
 list-and-panel address for a new tab, and a plain click opens it with a
 quiet `patchSearch` push (`opensHere` in `#ui/table`; a followed link
 would scroll to the top). J and K (`HtmlSubscription.shortcuts`, so not
-in a field or behind a dialog) move to the next and previous row by
+in a field or behind a dialog, and only while focus is in the list or the
+panel: the screen's `keys`, set by `focusin` and `focusout` on the
+`Split` that are not `within` it, and by a row's click, since Safari does
+not focus a clicked link; WCAG 2.1.4, a letter is never a shortcut
+elsewhere; the canary's events do the same) move to the next and previous row by
 focusing its link (`HtmlCommand.Focus` on a ref per row: focus scrolls it
 into view and Enter opens it), and move an open panel with it, replacing
 the history entry; Esc closes it, back on its row. A Deliveries row is a
@@ -605,6 +659,31 @@ opened is the screen's `cursor`, and `#lib/selection` tells them apart.
 From `lg` up the panel sits beside the list and scrolls on its own;
 below, it takes the content's width and the list is hidden until it is
 closed.
+
+A Requests row is named by its request's event type when it has one
+(`data-slot=event-type`, its method and path faint beside it), and by its
+method and path otherwise; a request's panel and page are titled with it
+too. **Columns** (`components/Columns.ts`, on `#ui/popover`), in the
+filter bar's actions, shows up to three paths into each JSON body as
+columns of the list: a small form read on submit adds one, a × removes
+one, and it tells the screen only the columns chosen now (`Chose`). They
+are the address's `columns` (`domain/Columns.ts`: comma-separated, read
+leniently, at most three), so a link shows them; `ListRequests` sends
+them as the API's `fields`, and the object reads them for the page's rows
+only (docs/definition.md, "Payload columns").
+
+The filter bar's search field on Requests (`FilterSearch`) is the
+address's `q`, the same search the strip opens: `ListRequests` sends it
+as the API's `q`. Under the bar the terms are said back as the delivery
+context's parser reads them (`data-slot=search-terms`), and a search the
+API refused says why there (`data-slot=search-error`, the 400's message,
+a `refused` `Failure`), with "Nothing was searched" in the list. A search
+reads so many requests a call, so a page may stop short of a page of
+matches with more to search (`stoppedShort`: `searched.until` is not the
+last row): it says "Searched the newest 2,000 requests" (or "2,000 more")
+with **Search older**, which goes on from `next`, in place of the pager's
+Older, and an empty one says "No match in the newest 2,000 requests". The
+panel's body does not highlight what a search matched.
 
 Product analytics and errors go to PostHog, from the dashboard only
 (never the site, the docs or the control plane). `App.ts` alone tells the
@@ -663,6 +742,21 @@ draws a verdict's mark and a check's steps; `components/Copyable.ts` a
 command to copy. Reads of a source's state, a request's verdict and the
 secrets (`GetSources`, `ListSecrets`) carry `VerificationTag`, which a
 secret's or a check's row in the change log invalidates.
+
+**Edit and send**, beside Replay on a request's page and in the panel,
+is `pages/requests/EditAndSend.ts`: a dialog with the stored body (text,
+up to 256 KiB, `domain/EditAndSend.ts`) and the headers the receiver
+reads, as `name: value` lines, prefilled, leaving out what the source's
+scheme makes (every header its check reads, routing's scheme now and the
+one the request was checked as), ours and those of one hop. Its Command,
+`SendEdited`, sends what the form held on submit to the test-event
+endpoint, so the server signs it and it is received as a test: no new
+server capability, and not a replay. The body goes from the submit
+message into the Command, never into the Model (whether it is open, and
+the last error). Once sent, `RequestPage` opens the new request: its page
+(`Router.push`), or, in the panel, `Opened`, which the Requests and
+Deliveries lists turn into `?request=`. A body it cannot edit offers
+Replay (`ReplayInstead`), never for a held request.
 
 A request's page is led by its timeline (docs/timeline.md):
 `pages/requests/RequestPage.ts` draws the pipeline and the timeline's card
@@ -898,7 +992,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    (`Verification.schemeOf`), and checks the request against the source's
    secrets in force, its timestamp against the moment it arrived
    (`Verification.check`). The check becomes the delivery context's
-   verdict, stored with the request; one that failed under `enforce` is
+   verdict, stored with the request (with its event type, read from its
+   headers and body by `EventType.read` in `Requests.receive`, where every
+   request is made, a test event's included); one that failed under `enforce` is
    held: given no targets, so no delivery, and ingest answers it 401 with
    a fixed message and no reason. Under `report` it is delivered as any
    other. A secret or the key that cannot be read is no verdict: the call
@@ -977,8 +1073,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    fails again stays held. The write applies only over a request still
    held, so two checks at once give one set of deliveries, announced as a
    replay's are.
-8. A test event (`dh trigger`, **Send test event**) is a body the caller
-   built (a fixture of `packages/fixtures`, or a sample) that the object
+8. A test event (`dh trigger`, **Send test event**, a request's **Edit
+   and send**) is a body the caller built (a fixture of
+   `packages/fixtures`, a sample, or a stored request's, edited) that the object
    signs with the source's own secrets as its scheme signs, optionally
    with a fault (`TestEvents`), then receives through `receiveIncoming`,
    the path a webhook from ingest takes, marked `test`. A source that does
@@ -1256,6 +1353,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   machine is online is the object's `presence`. A watcher is told when
   that changes (`ListenerChanged`, from `fetch` and `webSocketClose` in
   `RelaySockets.ts`), never told what it changed to.
+- **Saved views.** `SavedViewsGroup` (`GET` and `POST
+/v1/environments/<id>/views`, `PATCH` and `DELETE` on
+  `/views/<viewId>`), behind `Authentication`, served from the control
+  database by the API Worker, never the admin API. `Access.toOwnViews`
+  says whose views a caller manages: a person's own, once they may reach
+  the environment, and never another member's (a view of anyone else's is
+  `SavedViewNotFound`, as one that never was); with sign-in off the
+  stack's developer's, as `local`; a key is `Forbidden`. A name and a
+  search are checked after access (`InvalidSavedView`, 400); the 51st is
+  `TooManySavedViews` (409), refused by the insert itself.
 - **A local environment.** `POST /v1/workspaces/<id>/environments/local`
   answers the caller's own local environment in that workspace, making it
   the first time (`Environments.local`, behind `Access.toWorkspace`): only
@@ -1374,7 +1481,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   `EnvironmentClient`). Suspending and resuming write the object first and
   the directory's copy (`environments.suspended_at`) after; the object is
   the truth, and the operator's view reads it. Deleting goes the other way:
-  the keys and the directory row, then `purge` on the object. Every step of
+  the keys, every person's saved views of it and the directory row, then
+  `purge` on the object. Every step of
   each is harmless to repeat, so a failed action is put right by running it
   again; a delete for a row already gone purges again and succeeds.
   The control plane's app (`apps/web/src/admin`) is served by the admin
@@ -1544,7 +1652,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   when the stack deploys, among them `verification` (codes, encrypted)
   and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
   `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`,
-  `code_tries`, `invitation_mails`, `client_counts`) are in `adapters/d1`;
+  `code_tries`, `invitation_mails`, `client_counts`, `saved_views`) are in
+  `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A

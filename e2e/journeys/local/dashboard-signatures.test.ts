@@ -2,7 +2,8 @@
  * A developer whose Stripe source was given the wrong secret finds out in
  * the dashboard why a webhook was held, tests secrets against it in the
  * page, sets the one that passes and checks the webhook again from there;
- * then sends a test event from the source's screen, and reveals the
+ * then sends a test event from the source's screen, sends the request
+ * again edited as a test event, and reveals the
  * signing secret a destination's deliveries carry.
  *
  * The documented promises (docs/signatures.md, "The dashboard"):
@@ -18,6 +19,10 @@
  *   held request, and says so.
  * - Send test event sends one of the provider's events, signed with the
  *   source's own secret, and shows it verified.
+ * - Edit and send, on a request, sends its body and headers as edited as
+ *   a new test event from its source, signed by the service with the
+ *   source's own secret (never offering the signature to edit), and opens
+ *   the new request.
  * - A destination's signing secret is revealed on demand, and is the one
  *   `dh secrets reveal` prints.
  *
@@ -160,6 +165,57 @@ inChrome(
         timeout: 30_000,
       });
       expect(both.count).toBe(2);
+
+      // Edit and send, from the request that was held: its body changed and
+      // a header added, sent as a new test event from stripe, which the
+      // service signs as Stripe does. The new request's page opens.
+      const edited = '{"id":"evt_dash_1","type":"invoice.paid","amount":4200}';
+      yield* page.navigate(`${dashboard}/requests/${heldId}`);
+      yield* page.shows(
+        'button[aria-label="Edit and send this request as a test event"]',
+        "20 seconds",
+      );
+      yield* page.click(
+        'button[aria-label="Edit and send this request as a test event"]',
+      );
+      yield* page.shows("[data-slot=edit-and-send-form]", "20 seconds");
+      // The signature is the service's to make, so it is not offered.
+      const prefilled = yield* page.evaluate(
+        `document.querySelector('[data-slot=edit-and-send-form] textarea[name=headers]').value`,
+      );
+      expect(String(prefilled)).not.toMatch(/stripe-signature/);
+      yield* page.says("so stripe-signature is left out.");
+      yield* page.fill(
+        "[data-slot=edit-and-send-form] textarea[name=body]",
+        edited,
+      );
+      yield* page.fill(
+        "[data-slot=edit-and-send-form] textarea[name=headers]",
+        "content-type: application/json\nx-tenant: acme-edited",
+      );
+      yield* page.click("[data-slot=edit-and-send-form] button[type=submit]");
+      yield* page.says("Sent by Durablehooks as a test", "20 seconds");
+      const opened = yield* page.address;
+      expect(opened).toMatch(/\/requests\/req_\w+$/);
+      expect(opened).not.toContain(heldId);
+      const three = yield* acme.received(receiver, {
+        wait: 3,
+        timeout: 30_000,
+      });
+      const last = three.requests.find((each) => each.number === 3);
+      expect(last).toBeDefined();
+      const arrived = Buffer.from(last?.bodyBase64 ?? "", "base64").toString();
+      expect(arrived).toBe(edited);
+      expect(last?.headers["x-durablehooks-test"]).toBe("true");
+      expect(last?.headers["x-tenant"]).toBe("acme-edited");
+      // Signed fresh with the source's secret, over the edited body.
+      const [, t = "", v1 = ""] =
+        /t=(\d+),v1=([0-9a-f]+)/.exec(
+          last?.headers["stripe-signature"] ?? "",
+        ) ?? [];
+      expect(
+        createHmac("sha256", secret).update(`${t}.${arrived}`).digest("hex"),
+      ).toBe(v1);
 
       // A destination's signing secret, revealed: the one dh prints.
       yield* page.navigate(`${dashboard}/connections`);

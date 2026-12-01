@@ -31,7 +31,8 @@
  * open is in the address (`event`), so a link opens both, Back closes it,
  * and paging and filters keep it. J and K move to the next and previous
  * event (and the panel with them, when one is open), and Esc closes it,
- * while focus is not in a field.
+ * only while focus is in the list or the panel and not in a field
+ * (`keys`).
  */
 import {
   CanaryEventId,
@@ -109,6 +110,10 @@ export const CanaryPageMessage = UiSchema.TaggedEnum({
   /** J and K. */
   PressedNext: {},
   PressedPrevious: {},
+  /** Focus came into the list or the panel, from elsewhere. */
+  EnteredList: {},
+  /** Focus left the list and the panel. */
+  LeftList: {},
 });
 
 const isListVerdict = Schema.is(CanaryListVerdict);
@@ -219,6 +224,8 @@ export const CanaryPageNoDeps = Html.component({
     runError: Schema.NullOr(Schema.String),
     /** The event last moved to or opened, which J and K go on from. */
     cursor: Schema.NullOr(CanaryEventId),
+    /** Whether focus is in the list or the panel, where J, K and Esc work. */
+    keys: Schema.Boolean,
   }),
   message: CanaryPageMessage,
   queries: {
@@ -244,12 +251,17 @@ export const CanaryPageNoDeps = Html.component({
     sent: null,
     runError: null,
     cursor: null,
+    keys: false,
   }),
   update: {
+    EnteredList: ($) => ($.model.keys ? $.model : $.evolve({ keys: true })),
+    LeftList: ($) => ($.model.keys ? $.evolve({ keys: false }) : $.model),
     // Opening an event, and closing it, is a step of history; moving the
     // panel to another is not, by a key or a click, so Back closes it.
+    // A click is in the list, though a browser may not focus a link it
+    // clicks (Safari), so the keys work after it either way.
     ClickedEvent: ($, { eventId }) =>
-      $.evolve({ cursor: eventId }).run(
+      $.evolve({ cursor: eventId, keys: true }).run(
         Router.patchSearch(
           AdminRoute,
           $.props.route,
@@ -356,14 +368,17 @@ export const CanaryPageNoDeps = Html.component({
       ),
   },
   head: () => [Head.title("Canary")],
-  subscriptions: ({ props }) => [
-    HtmlSubscription.shortcuts([
-      { key: "j", message: CanaryPageMessage.PressedNext() },
-      { key: "k", message: CanaryPageMessage.PressedPrevious() },
-      ...(props.route.search.event === undefined
-        ? []
-        : [{ key: "Escape", message: CanaryPageMessage.ClosedEvent() }]),
-    ]),
+  // Only while focus is in the list or the panel: a letter is typing, or
+  // another screen's, anywhere else (WCAG 2.1.4).
+  subscriptions: ({ props, model }) => [
+    model.keys &&
+      HtmlSubscription.shortcuts([
+        { key: "j", message: CanaryPageMessage.PressedNext() },
+        { key: "k", message: CanaryPageMessage.PressedPrevious() },
+        ...(props.route.search.event === undefined
+          ? []
+          : [{ key: "Escape", message: CanaryPageMessage.ClosedEvent() }]),
+      ]),
   ],
   view: (h, model) => {
     const { route, now } = h.props;
@@ -891,22 +906,30 @@ export const CanaryPageNoDeps = Html.component({
       }),
     );
 
-    return Split(h, { open: open !== undefined }).children(
-      SplitList(h, { open: open !== undefined }).children(screen),
-      open !== undefined &&
-        SplitPanel(h, { label: "The event" }).children(
-          // Keyed by the event: another is a fresh panel.
-          CanaryEventPage(h, {
-            key: open,
-            props: {
-              route: AdminRoute.CanaryEvent({ params: { eventId: open } }),
-              now,
-              layout: "panel",
-            },
-            onEmit: { Closed: () => CanaryPageMessage.ClosedEvent() },
-          }),
-        ),
-    );
+    // The keys work while focus is anywhere in the list or the panel.
+    return Split(h, { open: open !== undefined })
+      .on("focusin", ({ within }) =>
+        within ? undefined : CanaryPageMessage.EnteredList(),
+      )
+      .on("focusout", ({ within }) =>
+        within ? undefined : CanaryPageMessage.LeftList(),
+      )
+      .children(
+        SplitList(h, { open: open !== undefined }).children(screen),
+        open !== undefined &&
+          SplitPanel(h, { label: "The event" }).children(
+            // Keyed by the event: another is a fresh panel.
+            CanaryEventPage(h, {
+              key: open,
+              props: {
+                route: AdminRoute.CanaryEvent({ params: { eventId: open } }),
+                now,
+                layout: "panel",
+              },
+              onEmit: { Closed: () => CanaryPageMessage.ClosedEvent() },
+            }),
+          ),
+      );
   },
 });
 

@@ -8,6 +8,9 @@
  * caller's reading of whether the sender proved who it is, and whether it
  * is a test event. A request whose verdict failed under `enforce` is
  * **held**: it is given no delivery.
+ *
+ * And what it says it is about, its event type (`EventType.ts`), read
+ * from its headers and body once, when it is received.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Effect, Schema } from "effect";
@@ -61,6 +64,17 @@ const TestField = Schema.Boolean.pipe(
   Schema.withConstructorDefault(Effect.succeed(false)),
 );
 
+/**
+ * The request's event type (`EventType.ts`): `invoice.paid`, `push`.
+ * `null` when nothing in it says, and for every request stored before
+ * event types were read; absent from an older server's answer, which
+ * reads as `null`.
+ */
+const EventTypeField = Schema.NullOr(Schema.String).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  Schema.withConstructorDefault(Effect.succeed(null)),
+);
+
 /** A request without its body: what a list shows. */
 export class ReceivedRequestSummary extends Schema.Class<ReceivedRequestSummary>(
   "@durablehooks/delivery/ReceivedRequestSummary",
@@ -84,6 +98,7 @@ export class ReceivedRequestSummary extends Schema.Class<ReceivedRequestSummary>
   bodySize: Schema.Int,
   verification: VerificationField,
   test: TestField,
+  eventType: EventTypeField,
 }) {
   /** Failed verification under `enforce`, so given no delivery. */
   get held(): boolean {
@@ -112,6 +127,7 @@ export class ReceivedRequest extends Schema.Class<ReceivedRequest>(
   body: Body,
   verification: VerificationField,
   test: TestField,
+  eventType: EventTypeField,
 }) {
   /** Failed verification under `enforce`, so given no delivery. */
   get held(): boolean {
@@ -131,6 +147,7 @@ export class ReceivedRequest extends Schema.Class<ReceivedRequest>(
       bodySize: this.body.byteLength,
       verification: this.verification,
       test: this.test,
+      eventType: this.eventType,
     });
   }
 }

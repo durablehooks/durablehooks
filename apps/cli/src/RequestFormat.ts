@@ -7,19 +7,25 @@
  * shows its check step by step (`VerdictFormat.ts`). One not checked is
  * shown exactly as before verdicts. A test event (`dh trigger`) is marked
  * `test` after its line; a held one in full says how to check it again.
+ * A request that says what it is about has its event type after its
+ * content type (`invoice.paid`), and a list asked for fields has each
+ * after that, as `path=value`. A search's page (`searchLines`) says how
+ * far it searched when it stopped before the oldest request, and the
+ * `--before` that goes on, even when it found nothing.
  */
 import type { CheckOutcome } from "@durablehooks/delivery/domain/CheckOutcome";
 import type {
   ReceivedRequest,
   ReceivedRequestSummary,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
+import type { Searched } from "@durablehooks/delivery/domain/SearchQuery";
 import type { Verification } from "@durablehooks/delivery/domain/Verification";
 import { DateTime } from "effect";
 import * as VerdictFormat from "./VerdictFormat.ts";
 
 /**
- * One line per request: identifier, time, method, path, size, type, and
- * its verdict when it was checked.
+ * One line per request: identifier, time, method, path, size, type, its
+ * event type when it says one, and its verdict when it was checked.
  */
 export const summaryLine = (summary: ReceivedRequestSummary): string =>
   [
@@ -30,8 +36,28 @@ export const summaryLine = (summary: ReceivedRequestSummary): string =>
     `${summary.bodySize}B`,
     summary.contentType ?? "-",
   ].join("  ") +
+  eventSuffix(summary) +
   testSuffix(summary) +
   VerdictFormat.listSuffix(summary.verification);
+
+/**
+ * A request in a list: its line, then each field the list was asked for,
+ * as `path=value` (the value as compact JSON, `-` where the body has
+ * none), in the order asked.
+ */
+export const listLine = (
+  item: ReceivedRequestSummary & {
+    readonly fields: Readonly<Record<string, string | null>>;
+  },
+): string =>
+  summaryLine(item) +
+  Object.entries(item.fields)
+    .map(([path, value]) => `  ${path}=${value ?? "-"}`)
+    .join("");
+
+/** What a request that says its event type has after its type. */
+const eventSuffix = (summary: { readonly eventType: string | null }): string =>
+  summary.eventType === null ? "" : `  ${summary.eventType}`;
 
 /** What a test event's line has after its type: `  test`. */
 const testSuffix = (summary: { readonly test: boolean }): string =>
@@ -52,6 +78,7 @@ export const arrivalLine = (summary: ReceivedRequestSummary): string =>
     `${summary.bodySize}B`,
     summary.contentType ?? "-",
   ].join("  ") +
+  eventSuffix(summary) +
   testSuffix(summary) +
   VerdictFormat.tailSuffix(summary.verification);
 
@@ -118,3 +145,35 @@ export const detail = (request: ReceivedRequest): string =>
     "",
     bodyText(request.body),
   ].join("\n");
+
+/**
+ * A page of a search for a person: a line per match, then, when the
+ * search stopped before the oldest request, how many it searched and the
+ * `--before` that goes on. `continued` is whether this page went on from
+ * an earlier one, so the count is of "more" requests, not the newest.
+ */
+export const searchLines = <A>(
+  page: {
+    readonly items: ReadonlyArray<A>;
+    readonly next: string | null;
+    readonly searched?: Searched | undefined;
+  },
+  line: (item: A) => string,
+  continued: boolean,
+): string => {
+  const shown = page.items.map(line);
+  const rows = page.searched?.rows ?? 0;
+  const which = continued
+    ? `${rows} more requests`
+    : `the newest ${rows} requests`;
+  const more =
+    page.next === null
+      ? []
+      : page.items.length === 0
+        ? [`Nothing matched in ${which}. More: --before ${page.next}`]
+        : ["", `Searched ${which}. More: --before ${page.next}`];
+  if (shown.length === 0 && more.length === 0) {
+    return "No requests match.";
+  }
+  return [...shown, ...more].join("\n");
+};

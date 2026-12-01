@@ -439,6 +439,8 @@ describe("a request's Verification card", () => {
               ListMembers.toLayer(() => Effect.never),
               // Nothing is chosen on the timeline here.
               Router.PatchSearch.toLayer(() => Effect.never),
+              // Nothing is sent from Edit and send here.
+              Router.Push.toLayer(() => Effect.never),
               CheckRequest.toLayer(() =>
                 Effect.succeed(
                   RequestPageMessage.SucceededCheckRequest({

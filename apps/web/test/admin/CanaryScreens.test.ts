@@ -1094,6 +1094,7 @@ describe("an event beside the Canary screen", () => {
         const away = yield* list({ event: eventId(9) });
         away.loaded("report", reading(report()));
         away.loaded("events", events);
+        away.fire(link(1), "focusin", { within: false });
         away.fireDocument("keydown", { key: "Escape" });
         expect(away.pending[1]?.command.args).toMatchObject({
           ref: { key: "CanaryEventsList" },

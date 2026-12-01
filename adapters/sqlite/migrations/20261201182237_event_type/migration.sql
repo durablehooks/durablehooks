@@ -1,0 +1,1 @@
+ALTER TABLE `requests` ADD `event_type` text;

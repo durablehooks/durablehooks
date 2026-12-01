@@ -144,6 +144,26 @@ A request's **Copy as cURL** does something else: its command sends the
 same request to your ingest address, which makes a new request and new
 deliveries.
 
+### Edit and send
+
+A replay always sends the body as it arrived. To send it changed (a
+field set otherwise, an event your app has not seen yet), use **Edit and
+send** at the top of a request. It opens the request's body and the
+headers your app reads, to edit as text, and **Send test event** sends
+them from the same source as a new test event:
+
+- It is a new request, not a replay, marked **Test**, and each of its
+  deliveries carries `x-durablehooks-test: true`.
+- If the source verifies, Durablehooks signs it with the source's own
+  secret, as the provider signs, so the dialog leaves the signature
+  headers out. Our own headers, and those that only described the
+  connection it arrived on, are left out too.
+- It goes where the source is connected now, as `POST` to the source,
+  with no query.
+
+Once sent, the new request opens. A body that is not text, or is larger
+than 256 KB, cannot be edited there: replay it instead.
+
 ## From the terminal
 
 ```bash

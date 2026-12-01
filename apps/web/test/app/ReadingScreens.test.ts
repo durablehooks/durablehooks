@@ -630,6 +630,7 @@ describe("DeliveriesPage", () => {
             .loaded("failed", { count: 3, more: false })
             .loaded("pending", { count: 0, more: false })
             .loaded("page", rows);
+          s.fire(Locator.tag("table"), "focusin", { within: false });
           s.fireDocument("keydown", { key: "Escape" });
           expect(s.pending.map((each) => each.command.name)).toEqual([
             "@effect/ui/Router/PatchSearch",

@@ -218,6 +218,42 @@ describe("RequestPage", () => {
     );
 
     it.effect(
+      "is titled with the request's event type, its method and path said beneath",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(RequestPageNoDeps, panel);
+          s.loaded(
+            "request",
+            new RequestDetail({ ...received(), eventType: "user.created" }),
+          )
+            .loaded("timeline", retryingTimeline())
+            .loaded("attempt", billingAnswered());
+
+          s.expect(
+            HtmlLocator.role("heading", { level: 2, name: "user.created" }),
+          ).toExist();
+          s.expect(Locator.attr("data-slot", "facts")).toHaveText(
+            /^POST \/clerk · /,
+          );
+
+          const page = yield* HtmlScene.make(RequestPageNoDeps, props);
+          page
+            .loaded(
+              "request",
+              new RequestDetail({ ...received(), eventType: "user.created" }),
+            )
+            .loaded("timeline", retryingTimeline())
+            .loaded("attempt", billingAnswered());
+          page
+            .expect(
+              HtmlLocator.role("heading", { level: 1, name: "user.created" }),
+            )
+            .toExist();
+          page.expect(Locator.text("POST /clerk")).toExist();
+        }),
+    );
+
+    it.effect(
       "keeps what is chosen on the timeline to itself, and its own page opens on it",
       () =>
         Effect.gen(function* () {

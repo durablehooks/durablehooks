@@ -6,6 +6,10 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
+import {
+  ColumnsControl,
+  ColumnsEvents,
+} from "../../src/app/components/Columns.ts";
 import type { Freshness } from "../../src/app/domain/WatchRules.ts";
 import {
   RequestPage,
@@ -209,6 +213,225 @@ describe("RequestsPage", () => {
     }),
   );
 
+  it.effect(
+    "names a request by its event type, its method and path beside it, and else by them",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("routing", routing).loaded("page", {
+          items: [
+            request(1, { eventType: "invoice.paid" }),
+            request(2, { path: "/github" }),
+          ],
+          next: null,
+        });
+
+        s.expect(Locator.attr("data-slot", "event-type")).toHaveText(
+          "invoice.paid",
+        );
+        s.expect(Locator.text("POST /stripe")).toExist();
+        s.expect(HtmlLocator.role("link", { name: "POST/github" })).toExist();
+      }),
+  );
+
+  it.effect(
+    "shows each path the address names as a column, with a dash where a body has nothing",
+    () =>
+      Effect.gen(function* () {
+        // A path the API would refuse, in an address someone edited, is
+        // passed over.
+        const search = { columns: "data.object.amount,$.bad,type" };
+        const s = yield* open(search);
+        s.loaded("routing", routing).loaded("page", {
+          items: [
+            request(1, {
+              fields: { "data.object.amount": "1200", type: '"invoice.paid"' },
+            }),
+            request(2, {
+              fields: { "data.object.amount": null, type: null },
+            }),
+          ],
+          next: null,
+        });
+
+        s.expect(
+          HtmlLocator.role("columnheader", { name: "data.object.amount" }),
+        ).toExist();
+        s.expect(HtmlLocator.role("columnheader", { name: "type" })).toExist();
+        s.expect(HtmlLocator.role("columnheader")).toHaveCount(7);
+        s.expect(Locator.text("1200")).toExist();
+        s.expect(Locator.text('"invoice.paid"')).toExist();
+        s.expect(Locator.text("–")).toHaveCount(2);
+        // The list reads them, as the address names them once read.
+        expect(listArgs(route(search)).columns).toBe("data.object.amount,type");
+      }),
+  );
+
+  it.effect("Columns puts the columns chosen in the address", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ columns: "type", before: requestId(9) });
+      s.loaded("routing", routing).loaded("page", { items: [], next: null });
+
+      s.childEmit(
+        ColumnsControl,
+        "columns",
+        ColumnsEvents.Chose({ columns: ["type", "data.object.amount"] }),
+      ).expectExact(Router.PatchSearch);
+      // The same rows, shown differently: the page stays where it is.
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { columns: "type,data.object.amount" },
+        history: "push",
+      });
+      expect(s.pending[0]?.command.args).not.toHaveProperty("patch.before");
+      s.resolve(Router.PatchSearch, "navigated");
+
+      s.childEmit(
+        ColumnsControl,
+        "columns",
+        ColumnsEvents.Chose({ columns: [] }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { columns: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
+    }),
+  );
+
+  describe("searching bodies and headers", () => {
+    it.effect(
+      "the search field is the address's q, and a new search starts the list again",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ before: requestId(9), source: "stripe" });
+          s.loaded("routing", routing).loaded("page", {
+            items: [],
+            next: null,
+          });
+          s.fire(Locator.attr("data-slot", "search-form"), "submit", {
+            entries: [["q", "  type:invoice.paid "]],
+          }).expectExact(Router.PatchSearch);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { q: "type:invoice.paid", before: undefined },
+            history: "push",
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+
+          const searched = yield* open({ q: "acme", source: "stripe" });
+          searched.loaded("routing", routing).loaded("page", {
+            items: [request(1)],
+            next: null,
+            searched: { rows: 3, until: null },
+          });
+          searched
+            .expect(
+              HtmlLocator.role("searchbox", {
+                name: "Search requests, bodies and headers",
+              }),
+            )
+            .toHaveAttribute("value", "acme");
+          searched
+            .expect(HtmlLocator.role("link", { name: "Clear the search" }))
+            .toHaveAttribute(
+              "href",
+              `/env/${environmentId}/requests?source=stripe`,
+            );
+          // The list reads it, as the address has it.
+          expect(listArgs(route({ q: "acme" }))).toMatchObject({ q: "acme" });
+          // It searched to the oldest: nothing more to say.
+          searched.expect(Locator.attr("data-slot", "searched")).toBeAbsent();
+        }),
+    );
+
+    it.effect("says the terms back as the API will read them", () =>
+      Effect.gen(function* () {
+        const s = yield* open({
+          q: 'type:invoice.paid "card declined" header.X-Event:push',
+        });
+        s.loaded("routing", routing).loaded("page", { items: [], next: null });
+
+        s.expect(Locator.attr("data-slot", "search-terms")).toHaveText(
+          'Every one of type = invoice.paid"card declined"header x-event ∋ push',
+        );
+        s.expect(Locator.text("No requests match")).toExist();
+      }),
+    );
+
+    it.effect("says why the API could not read a search, beside it", () =>
+      Effect.gen(function* () {
+        const s = yield* open({ q: "a..b:1" });
+        s.loaded("routing", routing).loadFailed(
+          "page",
+          new Failure({
+            reason: "refused",
+            message: `"a..b" is not a field's path: use dotted keys`,
+          }),
+        );
+
+        s.expect(Locator.attr("data-slot", "search-error"))
+          .toHaveAttribute("role", "alert")
+          .expect(Locator.attr("data-slot", "search-error"))
+          .toHaveText(`"a..b" is not a field's path: use dotted keys`);
+        s.expect(Locator.text("Nothing was searched")).toExist();
+        s.expect(Locator.attr("data-slot", "search-terms")).toBeAbsent();
+      }),
+    );
+
+    it.effect(
+      "a search that stopped short says how far, and Search older goes on from there",
+      () =>
+        Effect.gen(function* () {
+          const empty = yield* open({ q: "acme" });
+          empty.loaded("routing", routing).loaded("page", {
+            items: [],
+            next: requestId(9),
+            searched: { rows: 2000, until: requestId(9) },
+          });
+          empty
+            .expect(Locator.text("No match in the newest 2,000 requests"))
+            .toExist();
+          empty
+            .expect(HtmlLocator.role("link", { name: "Search older" }))
+            .toHaveAttribute(
+              "href",
+              `/env/${environmentId}/requests?before=${requestId(9)}&q=acme`,
+            );
+
+          const some = yield* open({ q: "acme", before: requestId(20) });
+          some.loaded("routing", routing).loaded("page", {
+            items: [request(12)],
+            next: requestId(9),
+            searched: { rows: 2000, until: requestId(9) },
+          });
+          some
+            .expect(Locator.attr("data-slot", "searched"))
+            .toHaveText("Searched 2,000 more requests. Search older");
+          some
+            .expect(HtmlLocator.role("link", { name: "Search older" }))
+            .toHaveAttribute(
+              "href",
+              `/env/${environmentId}/requests?before=${requestId(9)}&q=acme`,
+            );
+          // Said once: the pager's Older is the same step.
+          some.expect(HtmlLocator.role("link", { name: "Older" })).toBeAbsent();
+
+          // A full page of matches pages as any list does.
+          const full = yield* open({ q: "acme" });
+          full.loaded("routing", routing).loaded("page", {
+            items: [request(1)],
+            next: requestId(1),
+            searched: { rows: 40, until: requestId(1) },
+          });
+          full.expect(Locator.attr("data-slot", "searched")).toBeAbsent();
+          full
+            .expect(HtmlLocator.role("link", { name: "Older" }))
+            .toHaveAttribute(
+              "href",
+              `/env/${environmentId}/requests?before=${requestId(1)}&q=acme`,
+            );
+        }),
+    );
+  });
+
   describe("a request beside the list", () => {
     const rows = { items: [request(1), request(2), request(3)], next: null };
     const link = (n: number) =>
@@ -314,6 +537,13 @@ describe("RequestsPage", () => {
         Effect.gen(function* () {
           const closed = yield* open();
           closed.loaded("routing", routing).loaded("page", rows);
+          // Nothing listens for a letter until focus is in the list or
+          // the panel, and nothing after it leaves.
+          expect(() => closed.fireDocument("keydown", { key: "j" })).toThrow();
+          closed.fire(Locator.tag("table"), "focusin", { within: false });
+          closed.fire(Locator.tag("table"), "focusout", { within: false });
+          expect(() => closed.fireDocument("keydown", { key: "j" })).toThrow();
+          closed.fire(Locator.tag("table"), "focusin", { within: false });
           // From nothing, the first row; the address is left alone.
           closed.fireDocument("keydown", { key: "j" }).expectDefaultPrevented();
           expect(asked(closed)).toEqual([HtmlCommand.Focus.name]);
@@ -339,6 +569,7 @@ describe("RequestsPage", () => {
 
           const opened = yield* open({ request: requestId(2) });
           opened.loaded("routing", routing).loaded("page", rows);
+          opened.fire(Locator.tag("table"), "focusin", { within: false });
           opened.fireDocument("keydown", { key: "j" });
           expect(asked(opened)).toEqual([
             HtmlCommand.Focus.name,
@@ -359,6 +590,7 @@ describe("RequestsPage", () => {
         Effect.gen(function* () {
           const s = yield* open({ request: requestId(2) });
           s.loaded("routing", routing).loaded("page", rows);
+          s.fire(Locator.tag("table"), "focusin", { within: false });
           s.fireDocument("keydown", { key: "Escape" });
           expect(asked(s)).toEqual([
             "@effect/ui/Router/PatchSearch",
@@ -384,6 +616,7 @@ describe("RequestsPage", () => {
 
           const none = yield* open();
           none.loaded("routing", routing).loaded("page", rows);
+          none.fire(Locator.tag("table"), "focusin", { within: false });
           none.fireDocument("keydown", { key: "Escape" }).expectIgnored();
         }),
     );
@@ -394,6 +627,7 @@ describe("RequestsPage", () => {
         Effect.gen(function* () {
           const s = yield* open({ request: requestId(9) });
           s.loaded("routing", routing).loaded("page", rows);
+          s.fire(Locator.tag("table"), "focusin", { within: false });
           s.fireDocument("keydown", { key: "Escape" });
           expect(asked(s)).toEqual([
             "@effect/ui/Router/PatchSearch",
@@ -405,6 +639,25 @@ describe("RequestsPage", () => {
           s.expect(Locator.tag("table")).toHaveAttribute("tabindex", "-1");
           s.resolve(Router.PatchSearch, "navigated");
           s.resolve(HtmlCommand.Focus, { found: true });
+        }),
+    );
+
+    it.effect(
+      "a request the panel made (Edit and send) opens in its place, a step of history",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.childEmit(
+            RequestPage,
+            requestId(2),
+            RequestPageEvents.Opened({ requestId: requestId(7) }),
+          ).expectExact(Router.PatchSearch);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: requestId(7) },
+            history: "push",
+          });
+          s.resolve(Router.PatchSearch, "navigated");
         }),
     );
   });

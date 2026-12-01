@@ -4,9 +4,14 @@
  * the sidebar, which workspace and which environment this is, with a menu
  * to switch each; under them the screens, which the page passes in (`nav`
  * and `settings`, since it knows the route and the counts), Docs, and the
- * account menu at the foot. The strip holds the box that finds a request by
- * its identifier and, at its end, what the page passes as `status` (the
- * screen's "Live"). The screen itself is the page's too (`content`). It
+ * account menu at the foot. The strip holds the search and, at its end,
+ * what the page passes as `status` (the screen's "Live"). The search takes
+ * a request's or a delivery's identifier, which opens that request beside
+ * the Requests list, and anything else as a search of bodies and headers,
+ * which opens Requests with it (`q`, keeping what else narrows the list
+ * when Requests is shown). ⌘K, or Ctrl+K, puts focus in it from anywhere:
+ * the one shortcut that works wherever focus is, since it is never typing.
+ * The screen itself is the page's too (`content`). It
  * keeps which menu is open, what the find box last said to itself, and
  * whether the folded sidebar is open on a narrow window, so the screens
  * hold none of that.
@@ -45,14 +50,14 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Router, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Menu } from "@effect/ui-kit";
 import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Avatar, avatarVariants } from "#ui/avatar";
 import { Badge } from "#ui/badge";
-import { Code } from "#ui/code";
+import { Code, Kbd } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { InputGroup, InputIcon } from "#ui/input";
 import { MarkIcon, markVariants } from "#ui/logo";
@@ -126,6 +131,8 @@ export const EnvironmentShellMessage = UiSchema.TaggedEnum({
   ClickedSignOut: {},
   FailedSignOut: {},
   SubmittedFind: { text: Schema.String },
+  /** ⌘K or Ctrl+K, from anywhere. */
+  PressedSearch: {},
   SucceededFind: { requestId: RequestId },
   FailedFind: { message: Schema.String },
   /** Picked their own local environment, which is not made yet. */
@@ -252,6 +259,11 @@ const switcher = cn(
 /** The classes of the name in a switcher's button: cut short where it must be. */
 const switcherName = cn("min-w-0 truncate max-md:max-w-32 max-sm:max-w-20");
 
+/** The strip's search field, which ⌘K focuses. */
+const SearchRef = Html.ref("StripSearch", "input");
+
+const RequestsRoute = AppRoute.subset(["Requests"]);
+
 /** The element the folded sidebar's button opens. */
 const contentId = "environment-sidebar";
 
@@ -278,6 +290,11 @@ export const EnvironmentShellNoDeps = Html.component({
      * only at the address it was opened at.
      */
     path: Schema.String,
+    /**
+     * The Requests list shown, if it is: a search from the strip keeps
+     * what else narrows it, and replaces only its search.
+     */
+    requests: Schema.optional(RequestsRoute),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(ShellMenu),
@@ -345,26 +362,46 @@ export const EnvironmentShellNoDeps = Html.component({
       $.model.menu === menu ? $.evolve({ menu: null }) : $.model,
     ClickedSignOut: ($) => $.run(SignOut.make()),
     FailedSignOut: ($) => $.model,
+    // An identifier finds its request; anything else is a search.
     SubmittedFind: ($, { text }) => {
-      if (text.trim() === "") {
+      const q = text.trim();
+      if (q === "") {
         return $.evolve({ findError: null });
       }
-      const id = Identifier.read(text);
-      return id === undefined
-        ? $.evolve({ findError: Identifier.expected })
+      const id = Identifier.read(q);
+      const { environmentId, requests } = $.props;
+      return id !== undefined
+        ? $.evolve({ findError: null }).run(
+            FindRequest.make({ environmentId, id }),
+          )
         : $.evolve({ findError: null }).run(
-            FindRequest.make({ environmentId: $.props.environmentId, id }),
+            Router.push(
+              AppRoute,
+              AppRoute.Requests({
+                params: { environmentId },
+                search: {
+                  ...requests?.search,
+                  q,
+                  before: undefined,
+                  request: undefined,
+                },
+              }),
+            ).pipe(Command.asNoop),
           );
     },
+    // Beside the list, as a row of it opens, so J and K go on from it.
     SucceededFind: ($, { requestId }) =>
       $.evolve({ findError: null }).run(
         Router.push(
           AppRoute,
-          AppRoute.Request({
-            params: { environmentId: $.props.environmentId, requestId },
+          AppRoute.Requests({
+            params: { environmentId: $.props.environmentId },
+            search: { ...$.props.requests?.search, request: requestId },
           }),
         ).pipe(Command.asNoop),
       ),
+    PressedSearch: ($) =>
+      $.run(HtmlCommand.Focus.make({ ref: SearchRef }).pipe(Command.asNoop)),
     FailedFind: ($, { message }) => $.evolve({ findError: message }),
     PickedNewLocal: ($) => {
       const { viewer, places, environmentId } = $.props;
@@ -391,6 +428,17 @@ export const EnvironmentShellNoDeps = Html.component({
         navOpenAt: $.model.navOpenAt === $.props.path ? null : $.props.path,
       }),
   },
+  // ⌘K, or Ctrl+K, wherever focus is, a field included: it types nothing.
+  subscriptions: () => [
+    HtmlSubscription.shortcuts([
+      {
+        key: "k",
+        mod: true,
+        whileTyping: true,
+        message: EnvironmentShellMessage.PressedSearch(),
+      },
+    ]),
+  ],
   view: (h, model) => {
     const { environmentId, viewer, places, now } = h.props;
     const here =
@@ -886,19 +934,25 @@ export const EnvironmentShellNoDeps = Html.component({
               InputGroup(h, { class: cn("h-8 shadow-none") }).children(
                 InputIcon(h).children(Icons.Search(h)),
                 h.input
+                  .ref(SearchRef)
                   .class(
                     cn(
-                      "min-w-0 px-2 outline-none placeholder:text-faint-foreground",
+                      "min-w-0 flex-1 px-2 outline-none placeholder:text-faint-foreground",
                     ),
                   )
                   .attrs({
                     name: "id",
                     type: "search",
-                    placeholder: "Find a request by identifier",
-                    "aria-label": "Find a request by identifier",
+                    placeholder: "Search requests, bodies and headers",
+                    "aria-label": "Search requests, bodies and headers",
+                    "aria-keyshortcuts": "Meta+K Control+K",
                     autocomplete: "off",
                     spellcheck: "false",
+                    enterkeyhint: "search",
                   }),
+                Kbd(h, { class: cn("mr-2 shrink-0 max-md:hidden") })
+                  .attrs({ "aria-hidden": "true", title: "⌘K or Ctrl+K" })
+                  .children("⌘K"),
               ),
             ),
           h.span.class(cn("flex-1")),
