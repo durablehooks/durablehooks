@@ -617,9 +617,12 @@ inChrome(
       yield* page.says("billing");
       expect(yield* page.address).toBe(`/environments/${environment.id}`);
 
-      // Its deliveries, narrowed to the one that failed.
-      yield* page.click(
-        `[aria-label=State] a[href="/environments/${environment.id}?status=failed"]`,
+      // Its deliveries, narrowed to the one that failed: the State filter's
+      // choices, and Failed among them.
+      yield* page.click("#deliveries [role=combobox][aria-label=State]");
+      yield* page.shows("[role=option]");
+      yield* page.evaluate(
+        `[...document.querySelectorAll("[role=option]")].find((each) => each.textContent.trim() === "Failed").click()`,
       );
       const failedRows = yield* eventually(
         Effect.flatMap(

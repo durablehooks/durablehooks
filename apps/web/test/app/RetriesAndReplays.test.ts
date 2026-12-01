@@ -43,6 +43,7 @@ import {
   routing,
   sources,
 } from "./fixtures.ts";
+import { chip, choicesOf } from "../ui/chips.ts";
 
 const params = { environmentId };
 const ingest = "https://in.acme.test/in/k3v8q2x9";
@@ -418,17 +419,21 @@ describe("DeliveriesPage", () => {
       Effect.gen(function* () {
         const s = yield* open();
         s.loaded("failed", counted(0)).loaded("pending", counted(0));
-        s.expect(HtmlLocator.role("link", { name: "Failed" })).toExist();
-        s.expect(HtmlLocator.role("link", { name: "Pending" })).toExist();
+        // The state chip's choices carry them; nothing is counted at zero.
+        expect(choicesOf(chip(s, "status"))).toEqual([
+          "All",
+          "Failed",
+          "Pending",
+          "Delivered",
+        ]);
 
         s.loaded("failed", counted(3)).loaded("pending", counted(12));
-        s.expect(
-          HtmlLocator.role("link", { name: "Failed 3" }),
-        ).toHaveAttribute(
-          "href",
-          `/env/${environmentId}/deliveries?status=failed&destination=billing&since=24h`,
-        );
-        s.expect(HtmlLocator.role("link", { name: "Pending 12" })).toExist();
+        expect(choicesOf(chip(s, "status"))).toEqual([
+          "All",
+          "Failed 3",
+          "Pending 12",
+          "Delivered",
+        ]);
         // The button's number is the same count's.
         s.expect(
           HtmlLocator.role("button", { name: "Replay 3 failed" }),
@@ -438,8 +443,12 @@ describe("DeliveriesPage", () => {
           "pending",
           counted(100, true),
         );
-        s.expect(HtmlLocator.role("link", { name: "Failed 100+" })).toExist();
-        s.expect(HtmlLocator.role("link", { name: "Pending 100+" })).toExist();
+        expect(choicesOf(chip(s, "status"))).toEqual([
+          "All",
+          "Failed 100+",
+          "Pending 100+",
+          "Delivered",
+        ]);
       }),
   );
 

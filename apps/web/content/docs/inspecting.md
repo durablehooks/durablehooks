@@ -13,7 +13,11 @@ with its source, path, size and when it arrived, and how its deliveries
 went. It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep
 its connection to the environment, it says **Refreshing every 5s** instead,
-and reads the list again every five seconds until it can. Narrow it with:
+and reads the list again every five seconds until it can. Narrow it with
+the filters above the list, one chip each: click a chip to pick from its
+choices. A chip that narrows the list is filled in and has a **×**, which
+sets it back to the first choice in the table below (**Any time**, for
+**Received**).
 
 | Filter           | Choices                                                          |
 | ---------------- | ---------------------------------------------------------------- |

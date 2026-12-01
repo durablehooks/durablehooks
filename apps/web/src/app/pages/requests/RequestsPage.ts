@@ -30,7 +30,8 @@ import {
   TableRow,
 } from "#ui/table";
 import { Filter } from "#ui/filter";
-import { Filters, Pager } from "#ui/listing";
+import { FilterBar } from "#ui/filter-bar";
+import { Pager } from "#ui/listing";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
@@ -216,7 +217,7 @@ export const RequestsPageNoDeps = Html.component({
         title: "Requests",
         description: "Every webhook this environment received, as it arrived.",
       }),
-      Filters(h).children(
+      FilterBar(h).children(
         Filter(h, {
           key: "source",
           props: {
@@ -241,10 +242,6 @@ export const RequestsPageNoDeps = Html.component({
             label: "Verification",
             value: search.verification ?? "",
             choices: verificationChoices,
-            // Never hidden while it narrows the list: it is how it is cleared.
-            ...(search.verification === undefined
-              ? { hideBelow: "sm" as const }
-              : {}),
           },
           onEmit: {
             Picked: ({ value }) =>
@@ -268,11 +265,11 @@ export const RequestsPageNoDeps = Html.component({
           props: {
             label: "Received",
             value: search.since,
+            defaultValue: "all",
             choices: Since.Since.literals.map((since) => ({
               value: since,
               label: Since.labels[since],
             })),
-            hideBelow: "sm",
           },
           onEmit: {
             Picked: ({ value }) =>

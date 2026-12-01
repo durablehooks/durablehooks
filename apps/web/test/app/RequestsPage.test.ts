@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Scene } from "@effect/ui/testing";
+import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
 import type { Freshness } from "../../src/app/domain/WatchRules.ts";
@@ -16,6 +16,7 @@ import {
   requestId,
   routing as makeRouting,
 } from "./fixtures.ts";
+import { chip, chipLabels } from "../ui/chips.ts";
 
 const route = (
   search: Parameters<typeof AppRoute.Requests>[0]["search"] = {},
@@ -35,26 +36,45 @@ const open = (
 
 describe("RequestsPage", () => {
   it.effect(
-    "keeps the verification filter on a phone while it narrows the list, so it can be cleared",
+    "has a chip for each filter, each with the choice the address holds and its default",
     () =>
       Effect.gen(function* () {
-        const verificationFilter = (s: { readonly view: unknown }) =>
-          Scene.children(s.view as never, Filter).find(
-            (child) => child.key === "verification",
-          )?.props as { readonly hideBelow?: string } | undefined;
-        const narrowed = yield* open({ verification: "failed" });
-        narrowed.loaded("routing", routing).loaded("page", {
-          items: [],
-          next: null,
+        const s = yield* open({ verification: "failed", since: "24h" });
+        s.loaded("routing", routing).loaded("page", { items: [], next: null });
+
+        s.expect(HtmlLocator.role("group", { name: "Filters" })).toExist();
+        expect(chipLabels(s)).toEqual([
+          "Source",
+          "Verification",
+          "Deliveries",
+          "Received",
+        ]);
+        expect(chip(s, "verification")?.value).toBe("failed");
+        expect(chip(s, "source")?.value).toBe("");
+        // Received narrows nothing at "Any time", the address's default.
+        expect(chip(s, "since")).toMatchObject({
+          value: "24h",
+          defaultValue: "all",
         });
-        expect(verificationFilter(narrowed)?.hideBelow).toBeUndefined();
-        const any = yield* open();
-        any.loaded("routing", routing).loaded("page", {
-          items: [],
-          next: null,
-        });
-        expect(verificationFilter(any)?.hideBelow).toBe("sm");
       }),
+  );
+
+  it.effect("a chip's × widens the list to every time again", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ since: "24h" });
+      s.loaded("routing", routing).loaded("page", { items: [], next: null });
+
+      // The × reports a pick of the default, which leaves the address.
+      s.childEmit(
+        Filter,
+        "since",
+        FilterEvents.Picked({ value: "all" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { since: "all", before: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
+    }),
   );
 
   it.effect("lists each request with where its deliveries stand", () =>

@@ -19,6 +19,7 @@ import {
 import { AdminRoute } from "../../src/admin/routes.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
 import { actionId, entry, environmentId, now, operator } from "./fixtures.ts";
+import { chip, chipLabels, choicesOf } from "../ui/chips.ts";
 
 type LogSearch = (typeof AdminRoute.Type & { _tag: "Log" })["search"];
 
@@ -332,10 +333,14 @@ describe("LogPage", () => {
           next: null,
         });
 
+        // A chip of the filter bar, after the chips that have choices.
         const narrowed = Locator.attr("data-slot", "log-target");
-        s.expect(narrowed).toHaveText(
-          "Only what was done to environment k3v8q2x9m4abClear",
-        );
+        s.expect(
+          Locator.inside(
+            HtmlLocator.role("group", { name: "Filters" }),
+            narrowed,
+          ),
+        ).toHaveText("Environment k3v8q2x9m4ab");
         s.expect(
           Locator.inside(
             narrowed,
@@ -344,42 +349,36 @@ describe("LogPage", () => {
         ).toHaveAttribute("href", `/environments/${environmentId}`);
         s.expect(
           HtmlLocator.role("link", {
-            name: "Clear what the list is narrowed to",
+            name: "Remove the Environment filter",
           }),
         ).toHaveAttribute("href", "/log?action=environment.suspend");
       }),
   );
 
   it.effect(
-    "narrows by outcome with links, and by action and operator with choices",
+    "narrows by outcome, action and operator with chips, each from the newest page",
     () =>
       Effect.gen(function* () {
         const s = yield* open({ operator: "ana@example.test" });
         s.loaded("page", { items: [entry(1)], next: null });
 
-        const outcomes = HtmlLocator.role("group", { name: "Outcome" });
-        s.expect(outcomes).toExist();
-        s.expect(
-          Locator.inside(outcomes, HtmlLocator.role("link", { name: "All" })),
-        ).toHaveAttribute("aria-current", "true");
-        s.expect(
-          Locator.inside(
-            outcomes,
-            HtmlLocator.role("link", { name: "Never ended" }),
-          ),
-        ).toHaveAttribute(
-          "href",
-          "/log?operator=ana%40example.test&outcome=started",
-        );
-        s.expect(
-          Locator.inside(
-            outcomes,
-            HtmlLocator.role("link", { name: "Failed" }),
-          ),
-        ).toHaveAttribute(
-          "href",
-          "/log?operator=ana%40example.test&outcome=failed",
-        );
+        expect(chipLabels(s)).toEqual(["Outcome", "Action", "Operator"]);
+        expect(chip(s, "outcome")?.value).toBe("");
+        expect(choicesOf(chip(s, "outcome"))).toEqual([
+          "All",
+          ...Actions.outcomeOrder.map((each) => Actions.outcomes[each].text),
+        ]);
+        expect(chip(s, "operator")?.value).toBe("ana@example.test");
+
+        s.childEmit(
+          Filter,
+          "outcome",
+          FilterEvents.Picked({ value: "started" }),
+        ).expectExact(Router.PatchSearch);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          patch: { outcome: "started", before: undefined },
+        });
+        s.resolve(Router.PatchSearch, "navigated");
 
         s.childEmit(
           Filter,
@@ -431,48 +430,6 @@ describe("LogPage", () => {
         target: undefined,
       });
     }),
-  );
-
-  it.effect(
-    "leaves the operator filter off a phone, unless the list is narrowed by one",
-    () =>
-      Effect.gen(function* () {
-        /** The props the screen gives its operator filter. */
-        const operatorFilter = (node: unknown): unknown => {
-          if (typeof node !== "object" || node === null) {
-            return undefined;
-          }
-          const each = node as {
-            _tag?: string;
-            key?: string;
-            props?: unknown;
-            children?: ReadonlyArray<unknown>;
-          };
-          if (each._tag === "Child" && each.key === "operator") {
-            return each.props;
-          }
-          for (const child of each.children ?? []) {
-            const found = operatorFilter(child);
-            if (found !== undefined) {
-              return found;
-            }
-          }
-          return undefined;
-        };
-
-        const everything = yield* open();
-        everything.loaded("page", { items: [], next: null });
-        expect(operatorFilter(everything.root)).toMatchObject({
-          value: "",
-          hideBelow: "sm",
-        });
-
-        const narrowed = yield* open({ operator: "ana@example.test" });
-        narrowed.loaded("page", { items: [], next: null });
-        const props = operatorFilter(narrowed.root);
-        expect(props).toMatchObject({ value: "ana@example.test" });
-        expect(props).not.toHaveProperty("hideBelow");
-      }),
   );
 
   it.effect("asks for a target only with both its kind and identifier", () =>

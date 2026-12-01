@@ -506,8 +506,8 @@ product analytics (below); `domain/` pure helpers (`WatchRules.ts` is what the s
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
 and every command the Overview prints to connect one); `components/` what
-screens share that knows about webhooks (a delivery's status, a list's
-filter, `ConnectMachine.ts`'s steps, and `EnvironmentShell.ts`, the
+screens share that knows about webhooks (a delivery's status,
+`ConnectMachine.ts`'s steps, and `EnvironmentShell.ts`, the
 frame around an environment's screens);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
@@ -681,7 +681,7 @@ tenant's passkey exactly what it says of one that did not verify;
 retry where nothing answered), `ReasonDialog` (the question before a
 change: what will and will not happen, the reason the log keeps, and for
 what cannot be undone a word to type before it can be confirmed),
-`Search` (the field that narrows a list, kept in the address), `Marks`
+`Marks`
 (Suspended, Disabled), `Delivery` (a delivery's status and last
 response, said apart from the dashboard's), `History` (a detail
 screen's own rows of the operator log, from `ListLog` narrowed to its
@@ -1602,8 +1602,18 @@ site and the dashboard, and the linter holds every file to them.
   a file may be ahead of or behind it. The kit's components are
   controlled: the parent's Model holds whether a menu is open. Where a
   screen has several, wrap one in a small component that keeps that to
-  itself, as `ui/filter.ts` does (the dashboard's lists and the control
-  plane's log both narrow with it).
+  itself, as `ui/filter.ts` does (every filter of every list is one).
+- Every list, in the dashboard and the control plane, is narrowed by the
+  one filter bar, `#ui/filter-bar`: one row that wraps, with its search
+  field first (`FilterSearch`, read when it is sent), then a chip per
+  filter (`Filter` from `#ui/filter`, quiet at its `defaultValue` and
+  filled with a × away from it; `RemovableFilter` for one only a link
+  sets, as the Log's target), then what acts on the whole list
+  (`FilterActions`). Every filter is a chip, never a segmented control or
+  a dropdown of its own: no list has more than four, so there is no
+  "+ Filter". What it narrows by stays in the address: a screen turns a
+  chip's `Picked` into `Router.patchSearch` with `before: undefined` and
+  `history: "push"`, so paging starts again and Back undoes it.
 - Style with Tailwind classes, and write every class inside `cn(...)`:
   `h.div.class(cn("flex items-center gap-2"))`. `cn` settles conflicts, so
   a `class` option overrides a component's own classes, and it is where
@@ -1747,7 +1757,8 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
    no question first, since it only sends webhooks into the canary's own
    environment and changes nothing of a tenant's. Nothing that touches a
    tenant, an account or a key is an exception. A list pages with `Pager` from `#ui/listing`, narrows
-   with `Search` (or, by a choice, `Filter` from `#ui/filter`), and says
+   with the filter bar (`#ui/filter-bar`: `FilterSearch` for a fragment,
+   `Filter` chips for a choice), and says
    why it could not be read with `Problem`. A detail screen keeps in its
    Model only which question is open, the server's last error for it and
    what was typed to confirm one; the thing itself stays in the query's

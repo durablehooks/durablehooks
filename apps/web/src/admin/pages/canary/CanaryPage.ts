@@ -20,9 +20,9 @@
  *
  * A deployment without a canary is told what one is and how to give it
  * one; the list is then not asked for, and there is nothing to run. Which
- * events are listed is in the address, so the scenario links, the verdict
- * and the pager are all links. The Model holds only the run in flight and
- * what the last one came to.
+ * events are listed is in the address: the scenario links and the pager
+ * are links, and the filter bar's verdict and scenario chips write it.
+ * The Model holds only the run in flight and what the last one came to.
  */
 import {
   type CanaryEventSummary,
@@ -30,7 +30,7 @@ import {
   CanaryRun,
   type CanaryScenario,
 } from "@durablehooks/api/Canary";
-import { Command, Component, Head, UiSchema } from "@effect/ui";
+import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -42,9 +42,10 @@ import { Button } from "#ui/button";
 import { Card, CardContent } from "#ui/card";
 import { Code } from "#ui/code";
 import { TextLink } from "#ui/link";
-import { Filters, Pager } from "#ui/listing";
+import { Filter } from "#ui/filter";
+import { FilterBar } from "#ui/filter-bar";
+import { Pager } from "#ui/listing";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
-import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
 import { Dot } from "#ui/status";
@@ -67,6 +68,7 @@ import { ListCanaryEvents } from "../../queries/ListCanaryEvents.ts";
 import { CanaryTag, LogTag } from "../../queries/tags.ts";
 import {
   AdminRoute,
+  CanaryListVerdict,
   canaryEventHref,
   environmentHref,
   href,
@@ -87,7 +89,11 @@ export const CanaryPageMessage = UiSchema.TaggedEnum({
   ClickedSendOne: { scenario: Schema.String },
   SucceededRun: { run: CanaryRun },
   FailedRun: { message: Schema.String },
+  PickedVerdictFilter: { value: Schema.String },
+  PickedScenarioFilter: { value: Schema.String },
 });
+
+const isListVerdict = Schema.is(CanaryListVerdict);
 
 /**
  * Asks the canary to send one event of each scenario named, or of every
@@ -240,6 +246,30 @@ export const CanaryPageNoDeps = Html.component({
       $.evolve({ running: false, sent: run, runError: null }),
     FailedRun: ($, { message }) =>
       $.evolve({ running: false, sent: null, runError: message }),
+    // A new choice lists from the newest, and Back undoes it. The default
+    // verdict is left out of the address.
+    PickedVerdictFilter: ($, { value }) =>
+      $.run(
+        Router.patchSearch(
+          AdminRoute,
+          $.props.route,
+          {
+            verdict:
+              isListVerdict(value) && value !== "wrong" ? value : undefined,
+            before: undefined,
+          },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
+    PickedScenarioFilter: ($, { value }) =>
+      $.run(
+        Router.patchSearch(
+          AdminRoute,
+          $.props.route,
+          { scenario: value === "" ? undefined : value, before: undefined },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
   },
   head: () => [Head.title("Canary")],
   view: (h, model) => {
@@ -636,36 +666,41 @@ export const CanaryPageNoDeps = Html.component({
                   ? "The ones still being checked, newest first."
                   : "The ones that came out right, newest first. The canary keeps them for a week.",
         }),
-        Filters(h).children(
-          Segmented(h, { label: "Verdict" }).children(
-            Canary.listVerdicts.map((each) =>
-              SegmentedLink(h, {
-                href: listHref(search, {
-                  // The default is left out of the address.
-                  verdict: each.verdict === "wrong" ? undefined : each.verdict,
-                }),
-                current: verdict === each.verdict,
-              })
-                .key(each.verdict)
-                .children(each.label),
-            ),
-          ),
-          Segmented(h, { label: "Scenario", class: cn("flex-wrap") }).children(
-            SegmentedLink(h, {
-              href: listHref(search, { scenario: undefined }),
-              current: search.scenario === undefined,
-            })
-              .key("")
-              .children("Every scenario"),
-            scenarioNames(report).map((name) =>
-              SegmentedLink(h, {
-                href: listHref(search, { scenario: name }),
-                current: search.scenario === name,
-              })
-                .key(name)
-                .children(name),
-            ),
-          ),
+        FilterBar(h).children(
+          Filter(h, {
+            key: "verdict",
+            props: {
+              label: "Verdict",
+              value: verdict,
+              defaultValue: "wrong",
+              choices: Canary.listVerdicts.map((each) => ({
+                value: each.verdict,
+                label: each.label,
+              })),
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                CanaryPageMessage.PickedVerdictFilter({ value }),
+            },
+          }),
+          Filter(h, {
+            key: "scenario",
+            props: {
+              label: "Scenario",
+              value: search.scenario ?? "",
+              choices: [
+                { value: "", label: "Every scenario" },
+                ...scenarioNames(report).map((name) => ({
+                  value: name,
+                  label: name,
+                })),
+              ],
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                CanaryPageMessage.PickedScenarioFilter({ value }),
+            },
+          }),
         ),
         TableFrame(h).children(
           AsyncResult.match(h.queries.events, {

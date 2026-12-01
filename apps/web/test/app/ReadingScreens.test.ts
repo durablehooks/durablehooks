@@ -31,6 +31,7 @@ import {
   routing,
   sources,
 } from "./fixtures.ts";
+import { chip, chipLabels, choicesOf } from "../ui/chips.ts";
 
 const params = { environmentId };
 const ingest = "https://in.acme.test/in/k3v8q2x9";
@@ -145,7 +146,7 @@ describe("OverviewPage", () => {
 });
 
 describe("DeliveriesPage", () => {
-  it.effect("lists deliveries, and links each state with its count", () =>
+  it.effect("lists deliveries, and offers each state with its count", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(DeliveriesPageNoDeps, {
         route: AppRoute.Deliveries({ params, search: { status: "failed" } }),
@@ -174,14 +175,18 @@ describe("DeliveriesPage", () => {
       s.expect(Locator.text("Internal Server Error")).toExist();
       s.expect(Locator.text("Not sent yet")).toExist();
       s.expect(Locator.text("212 ms")).toExist();
-      s.expect(HtmlLocator.role("link", { name: "Failed 40" })).toHaveAttribute(
-        "aria-current",
-        "true",
-      );
-      s.expect(HtmlLocator.role("link", { name: "Pending 3" })).toHaveAttribute(
-        "href",
-        `/env/${environmentId}/deliveries?status=pending`,
-      );
+      // The state chip shows the state the address names, and each state's
+      // count beside it.
+      const state = chip(s, "status");
+      expect(state?.label).toBe("State");
+      expect(state?.value).toBe("failed");
+      expect(choicesOf(state)).toEqual([
+        "All",
+        "Failed 40",
+        "Pending 3",
+        "Delivered",
+      ]);
+      expect(chipLabels(s)).toEqual(["State", "Destination", "Created"]);
       s.expect(HtmlLocator.role("link", { name: "Older" })).toHaveAttribute(
         "href",
         `/env/${environmentId}/deliveries?status=failed&before=${deliveryId(2)}`,
@@ -213,6 +218,17 @@ describe("DeliveriesPage", () => {
       ).expectExact(Router.PatchSearch);
       expect(s.pending[0]?.command.args).toMatchObject({
         patch: { destination: "billing" },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
+
+      // The state chip's × (a pick of All) leaves the address, and paging.
+      s.childEmit(
+        Filter,
+        "status",
+        FilterEvents.Picked({ value: "" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { status: undefined, before: undefined },
       });
       s.resolve(Router.PatchSearch, "navigated");
     }),

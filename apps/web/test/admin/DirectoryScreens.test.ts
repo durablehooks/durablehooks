@@ -105,7 +105,7 @@ describe("WorkspacesPage", () => {
       narrowed.loaded("page", { items: [], next: null });
       narrowed.expect(Locator.text("No workspace matches")).toExist();
       narrowed
-        .expect(HtmlLocator.role("link", { name: "Clear" }))
+        .expect(HtmlLocator.role("link", { name: "Clear the search" }))
         .toHaveAttribute("href", "/workspaces");
       narrowed
         .expect(

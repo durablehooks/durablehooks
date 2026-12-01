@@ -12,10 +12,11 @@ import {
   CanaryTarget,
 } from "@durablehooks/api/Canary";
 import { it } from "@durablehooks/testing/it";
-import { Component } from "@effect/ui";
+import { Component, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
+import { Filter, FilterEvents } from "#ui/filter";
 import * as Canary from "../../src/admin/domain/Canary.ts";
 import {
   CanaryEventPageNoDeps,
@@ -30,6 +31,7 @@ import {
 import { CanaryTag, LogTag } from "../../src/admin/queries/tags.ts";
 import { AdminRoute, type CanaryListVerdict } from "../../src/admin/routes.ts";
 import * as Failure from "../../src/admin/services/Failure.ts";
+import { chip, chipLabels, choicesOf } from "../ui/chips.ts";
 import {
   allRight,
   eventId,
@@ -313,28 +315,51 @@ describe("CanaryPage", () => {
       s.loaded("report", reading(report()));
       s.loaded("events", { events: [summary(1)], next: null });
 
-      const verdict = HtmlLocator.role("group", { name: "Verdict" });
-      s.expect(verdict).toExist();
-      s.expect(HtmlLocator.role("link", { name: "Wrong" })).toHaveAttribute(
-        "aria-current",
-        "true",
-      );
-      const filters = HtmlLocator.role("group", { name: "Filters" });
-      for (const [name, address] of [
-        ["Wrong", "/canary?scenario=retry"],
-        ["Open", "/canary?scenario=retry&verdict=open"],
-        ["Right", "/canary?scenario=retry&verdict=right"],
-        ["All", "/canary?scenario=retry&verdict=all"],
-        ["Every scenario", "/canary"],
-        ["steady", "/canary?scenario=steady"],
-      ] as const) {
-        s.expect(
-          Locator.inside(filters, HtmlLocator.role("link", { name })),
-        ).toHaveAttribute("href", address);
-      }
-      s.expect(
-        Locator.inside(filters, HtmlLocator.role("link", { name: "retry" })),
-      ).toHaveAttribute("aria-current", "true");
+      s.expect(HtmlLocator.role("group", { name: "Filters" })).toExist();
+      expect(chipLabels(s)).toEqual(["Verdict", "Scenario"]);
+      // Wrong is the list's default, so its chip is quiet at it.
+      expect(chip(s, "verdict")).toMatchObject({
+        value: "wrong",
+        defaultValue: "wrong",
+      });
+      expect(choicesOf(chip(s, "verdict"))).toEqual([
+        "Wrong",
+        "Open",
+        "Right",
+        "All",
+      ]);
+      expect(chip(s, "scenario")?.value).toBe("retry");
+      expect(choicesOf(chip(s, "scenario"))[0]).toBe("Every scenario");
+      expect(choicesOf(chip(s, "scenario"))).toContain("steady");
+
+      // A verdict picked lists from the newest; the default leaves the address.
+      s.childEmit(
+        Filter,
+        "verdict",
+        FilterEvents.Picked({ value: "open" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { verdict: "open", before: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
+      s.childEmit(
+        Filter,
+        "verdict",
+        FilterEvents.Picked({ value: "wrong" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { verdict: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
+      s.childEmit(
+        Filter,
+        "scenario",
+        FilterEvents.Picked({ value: "" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { scenario: undefined, before: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
       expect(s.queryInfo.find((info) => info.name === "events")?.args).toEqual({
         scenario: "retry",
         verdict: "wrong",

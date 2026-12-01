@@ -12,6 +12,7 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
+import { FilterBar, FilterSearch } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
@@ -27,7 +28,6 @@ import {
 } from "#ui/table";
 import { DisabledBadge } from "../../components/Marks.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
-import { Search } from "../../components/Search.ts";
 import { lastActive, lastActiveMeans } from "../../domain/People.ts";
 import { ListPeople } from "../../queries/ListPeople.ts";
 import { AdminRoute, href, personHref } from "../../routes.ts";
@@ -127,14 +127,18 @@ export const PeoplePageNoDeps = Html.component({
         description:
           "Everyone with an account, across every tenant. Open one for their workspaces and sessions.",
       }),
-      Search(h, {
-        label: "Find people by address",
-        placeholder: "Part of an email address",
-        value: email,
-        clear:
-          email === undefined ? null : href(AdminRoute.People({ search: {} })),
-        onSubmit: (text) => PeoplePageMessage.SubmittedSearch({ text }),
-      }),
+      FilterBar(h).children(
+        FilterSearch(h, {
+          label: "Find people by address",
+          placeholder: "Part of an email address",
+          value: email,
+          clear:
+            email === undefined
+              ? null
+              : href(AdminRoute.People({ search: {} })),
+          onSubmit: (text) => PeoplePageMessage.SubmittedSearch({ text }),
+        }),
+      ),
       TableFrame(h).children(
         AsyncResult.match(h.queries.page, {
           onInitial: () => Loading(h),

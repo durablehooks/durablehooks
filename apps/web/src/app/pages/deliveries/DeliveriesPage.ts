@@ -11,7 +11,10 @@ import {
   type DeliveryCount,
 } from "@durablehooks/delivery/application/DeliveryCount";
 import type { ReplayedBatch } from "@durablehooks/delivery/application/ReplayedBatch";
-import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import {
+  type Delivery,
+  DeliveryStatus as Statuses,
+} from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
@@ -36,7 +39,6 @@ import { Code } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { Hint } from "#ui/label";
 import { Page, PageHeader } from "#ui/page";
-import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Loading, State } from "#ui/state";
 import {
   RowLink,
@@ -49,7 +51,8 @@ import {
   TableRow,
 } from "#ui/table";
 import { Filter } from "#ui/filter";
-import { Filters, Pager } from "#ui/listing";
+import { FilterBar } from "#ui/filter-bar";
+import { Pager } from "#ui/listing";
 import {
   DeliveryStatus,
   failureOf,
@@ -71,6 +74,7 @@ import * as Failure from "../../services/Failure.ts";
 const DeliveriesRoute = AppRoute.subset(["Deliveries"]);
 
 export const DeliveriesPageMessage = UiSchema.TaggedEnum({
+  SelectedStatus: { status: Schema.String },
   SelectedDestination: { destination: Schema.String },
   SelectedSince: { since: Schema.String },
   ClickedReplayFailed: {},
@@ -82,6 +86,7 @@ export const DeliveriesPageMessage = UiSchema.TaggedEnum({
 });
 
 const isSince = Schema.is(Since.Since);
+const isStatus = Schema.is(Statuses);
 
 /**
  * Replays every batch a bulk replay has, one after the other: each call is
@@ -235,6 +240,15 @@ export const DeliveriesPageNoDeps = Html.component({
       $.evolve({ outcome: { replayed, error: null } }),
     FailedReplayFailed: ($, { replayed, message }) =>
       $.evolve({ outcome: { replayed, error: message } }),
+    SelectedStatus: ($, { status }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { status: isStatus(status) ? status : undefined, before: undefined },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
     SelectedDestination: ($, { destination }) =>
       $.run(
         Router.patchSearch(
@@ -282,33 +296,18 @@ export const DeliveriesPageNoDeps = Html.component({
     );
     if (search.destination !== undefined) destinations.add(search.destination);
 
+    // A state's choice, with how many are in it now when there are any.
     const state = (
       label: string,
-      status: Delivery["status"] | undefined,
+      status: Delivery["status"] | "",
       counted?: DeliveryCount,
-    ) =>
-      SegmentedLink(h, {
-        href: href(
-          AppRoute.Deliveries({
-            params: route.params,
-            search: { ...search, status, before: undefined },
-          }),
-        ),
-        current: search.status === status,
-      })
-        .key(label)
-        .children(
-          label,
-          ...(counted !== undefined && counted.count > 0
-            ? [
-                // A space of its own, so the link is read "Failed 40".
-                " ",
-                h.span
-                  .class(cn("font-normal text-faint-foreground"))
-                  .children(Format.capped(counted)),
-              ]
-            : []),
-        );
+    ) => ({
+      value: status,
+      label,
+      ...(counted !== undefined && counted.count > 0
+        ? { count: Format.capped(counted) }
+        : {}),
+    });
 
     const row = (delivery: Delivery) => {
       const state = DeliveryState.of(delivery, now);
@@ -460,14 +459,24 @@ export const DeliveriesPageNoDeps = Html.component({
                   : `Replayed ${Format.count(model.outcome.replayed)}, then stopped: ${model.outcome.error}`,
               )),
       confirmation,
-      Filters(h).children(
-        Segmented(h, { label: "State" }).children(
-          state("All", undefined),
-          state("Failed", "failed", failed),
-          state("Pending", "pending", pending),
-          state("Delivered", "delivered"),
-        ),
-        h.span.class(cn("flex-1")),
+      FilterBar(h).children(
+        Filter(h, {
+          key: "status",
+          props: {
+            label: "State",
+            value: search.status ?? "",
+            choices: [
+              state("All", ""),
+              state("Failed", "failed", failed),
+              state("Pending", "pending", pending),
+              state("Delivered", "delivered"),
+            ],
+          },
+          onEmit: {
+            Picked: ({ value }) =>
+              DeliveriesPageMessage.SelectedStatus({ status: value }),
+          },
+        }),
         Filter(h, {
           key: "destination",
           props: {
@@ -493,11 +502,11 @@ export const DeliveriesPageNoDeps = Html.component({
           props: {
             label: "Created",
             value: search.since,
+            defaultValue: "all",
             choices: Since.Since.literals.map((since) => ({
               value: since,
               label: Since.labels[since],
             })),
-            hideBelow: "sm",
           },
           onEmit: {
             Picked: ({ value }) =>

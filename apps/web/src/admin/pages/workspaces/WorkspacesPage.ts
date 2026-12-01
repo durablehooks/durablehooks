@@ -25,6 +25,7 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
 import { CardFooter } from "#ui/card";
+import { FilterBar, FilterSearch } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
 import { Page, PageHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
@@ -40,7 +41,6 @@ import {
   TableRow,
 } from "#ui/table";
 import { failureOf, Problem } from "../../components/Problem.ts";
-import { Search } from "../../components/Search.ts";
 import {
   Unread,
   UsageUnread,
@@ -201,16 +201,18 @@ export const WorkspacesPageNoDeps = Html.component({
         );
 
     const newest = () => [
-      Search(h, {
-        label: "Find workspaces by name",
-        placeholder: "Part of a workspace's name",
-        value: name,
-        clear:
-          name === undefined
-            ? null
-            : href(AdminRoute.Workspaces({ search: {} })),
-        onSubmit: (text) => WorkspacesPageMessage.SubmittedSearch({ text }),
-      }),
+      FilterBar(h).children(
+        FilterSearch(h, {
+          label: "Find workspaces by name",
+          placeholder: "Part of a workspace's name",
+          value: name,
+          clear:
+            name === undefined
+              ? null
+              : href(AdminRoute.Workspaces({ search: {} })),
+          onSubmit: (text) => WorkspacesPageMessage.SubmittedSearch({ text }),
+        }),
+      ),
       TableFrame(h).children(
         AsyncResult.match(h.queries.page, {
           onInitial: () => Loading(h),
