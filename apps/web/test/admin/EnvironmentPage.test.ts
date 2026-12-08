@@ -623,6 +623,41 @@ describe("EnvironmentPage", () => {
   );
 
   it.effect(
+    "on a phone, says under each row what its hidden columns would",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(operatorEnvironment(), {
+          sources: operatorSources([
+            operatorSource(),
+            operatorSource({
+              name: "github",
+              verify: {
+                scheme: "github",
+                title: "GitHub",
+                pattern: "hmac",
+                mode: "report",
+              },
+              secretSet: false,
+            }),
+          ]),
+        });
+        for (const line of [
+          "Stripe · Secret set",
+          "GitHub · Report · No secret",
+          "github → hooks.acme.test:8443",
+          "stripe → api.acme.test",
+          "dh_Ab3dE9… · Used 30m ago",
+          "dh_Zx81Qp… · Never used",
+        ]) {
+          s.expect(Locator.text(line, { exact: true })).toHaveAttribute(
+            "data-slot",
+            "phone-line",
+          );
+        }
+      }),
+  );
+
+  it.effect(
     "narrows its deliveries to a state and pages them, in the address",
     () =>
       Effect.gen(function* () {

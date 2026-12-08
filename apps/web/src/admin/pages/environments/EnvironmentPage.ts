@@ -935,6 +935,20 @@ export const EnvironmentPageNoDeps = Html.component({
             );
     };
 
+    /** How it verifies and its secret, in a line, for a phone. */
+    const phoneVerification = (source: OperatorSource) => {
+      const scheme = Verification.schemeOf(source);
+      return scheme === null
+        ? "Not verified"
+        : [
+            scheme,
+            source.verify?.mode === "report" && "Report",
+            Verification.secretWords[Verification.secretState(source)].label,
+          ]
+            .filter((part) => part !== false)
+            .join(" · ");
+    };
+
     const sourceRow = (source: OperatorSource) =>
       TableRow(h)
         .key(source.name)
@@ -952,6 +966,11 @@ export const EnvironmentPageNoDeps = Html.component({
                     .attr("data-slot", "not-in-routing")
                     .children("Not in routing"),
               ),
+            // A phone has no room for how it verifies and its secret.
+            h.div
+              .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
+              .attr("data-slot", "phone-line")
+              .children(phoneVerification(source)),
           ),
           TableCell(h, { hideBelow: "sm" }).children(verifiesAs(source)),
           TableCell(h, { hideBelow: "sm" }).children(secretMark(source)),
@@ -1143,7 +1162,16 @@ export const EnvironmentPageNoDeps = Html.component({
       TableRow(h)
         .key(delivery.id)
         .children(
-          TableCell(h).children(DeliveryState(h, delivery, now)),
+          TableCell(h).children(
+            DeliveryState(h, delivery, now),
+            // A phone has no room for the source and the host.
+            h.div
+              .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
+              .attr("data-slot", "phone-line")
+              .children(
+                `${delivery.source ?? "No source"} → ${delivery.destinationHost ?? "No host"}`,
+              ),
+          ),
           TableCell(h, { hideBelow: "sm" }).children(
             delivery.source === null
               ? h.span.class(cn("text-muted-foreground")).children("None")
@@ -1275,9 +1303,20 @@ export const EnvironmentPageNoDeps = Html.component({
       TableRow(h)
         .key(key.id)
         .children(
-          TableCell(h, { class: cn("font-medium") })
-            .attr("title", key.name)
-            .children(key.name),
+          TableCell(h).children(
+            h.div
+              .class(cn("truncate font-medium"))
+              .attr("title", key.name)
+              .children(key.name),
+            // A phone has no room for the hint, which tells two keys of
+            // one name apart, or when it was last used.
+            h.div
+              .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
+              .attr("data-slot", "phone-line")
+              .children(
+                `${key.hint}… · ${key.lastUsedAt === null ? "Never used" : `Used ${Format.ago(now, key.lastUsedAt)}`}`,
+              ),
+          ),
           TableCell(h, {
             hideBelow: "sm",
             class: cn("text-muted-foreground"),
