@@ -21,12 +21,21 @@
  * journey up, a timeout, a crash, a harness error), so a broken test cannot
  * hide behind the mark. A `gap` that fails in a journey not marked
  * `failing` fails it like any other `expect`.
+ *
+ * `ownStack` gives a journey a stack with sign-in off of its own, as its
+ * `OpenStack`: started in its scope (`LocalStack.start`, with the run's
+ * ledger, so it is stopped and its files removed however the journey ends,
+ * and reaped after a run that was killed), whether the run started its
+ * instances or attached to `bun run e2e:up`'s. Only for a journey whose
+ * expectation depends on nothing else using the stack at the same time: a
+ * start costs about 15 seconds of a core or two.
  */
 import { beforeAll, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Cause, Console, Effect, Exit, type Layer, type Scope } from "effect";
 import { Acme } from "./Acme.ts";
+import * as LocalStack from "./LocalStack.ts";
 import { HostedStack, OpenStack } from "./LocalStack.ts";
 import { RunDirectory } from "./RunDirectory.ts";
 import * as World from "./World.ts";
@@ -47,6 +56,11 @@ export interface Options {
    * delivery's timeout, and shares nothing with the others.
    */
   readonly concurrent?: boolean;
+  /**
+   * Runs on a stack of its own, which nothing else sends to: see the module
+   * comment. Its start is given `ownStackTimeout` beside `timeout`.
+   */
+  readonly ownStack?: boolean;
 }
 
 /** The colour codes Bun puts in a message when its output is a terminal. */
@@ -103,6 +117,11 @@ const expectFailure =
     });
 
 const defaultTimeout = 120_000;
+/**
+ * How long a journey's own stack may take to start, added to its timeout:
+ * about 15 seconds on a laptop, longer on a busy runner.
+ */
+const ownStackTimeout = 120_000;
 /** How long the world may take to start: two stacks and their canaries. */
 const worldTimeout = 300_000;
 
@@ -207,20 +226,34 @@ export const journey = <E>(
   // Once per call, so every file that has journeys waits for the world
   // outside its tests' time. The world itself is built once.
   beforeAll(() => World.world.context().then(() => undefined), worldTimeout);
-  const timeout = options.timeout ?? defaultTimeout;
+  const ownStack = options.ownStack === true;
+  const timeout =
+    (options.timeout ?? defaultTimeout) + (ownStack ? ownStackTimeout : 0);
   (options.concurrent === true ? test.concurrent : test)(
     name,
-    () =>
-      run(
+    () => {
+      let own: LocalStack.Stack | undefined;
+      const journey = ownStack
+        ? Effect.flatMap(LocalStack.start({ signIn: false }), (stack) => {
+            own = stack;
+            return Effect.provideService(effect, OpenStack, stack);
+          })
+        : effect;
+      return run(
         name,
         World.world,
-        effect as Effect.Effect<void, E, WorldServices>,
+        journey as Effect.Effect<void, E, WorldServices>,
         timeout,
-        diagnostics,
+        Effect.suspend(() =>
+          own === undefined
+            ? diagnostics
+            : Effect.provideService(diagnostics, OpenStack, own),
+        ),
         options.failing === undefined
           ? undefined
           : expectFailure(name, options.failing),
-      ),
+      );
+    },
     timeout,
   );
 };

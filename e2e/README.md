@@ -307,7 +307,12 @@ Owner.once()` at the top, `yield* owner` inside), makes an environment
   `Chrome.launch` is the real one.
 - Never sleep. Wait with Acme's long poll (`received(name, { wait })`), a
   process's `line`, or `eventually`.
-- Options: `timeout`; `concurrent`; `skip`; `failing` (below).
+- Options: `timeout`; `concurrent`; `skip`; `failing` (below);
+  `ownStack`, for a journey whose expectation depends on nothing else
+  using the stack at the same time: it is given a stack with sign-in off of
+  its own as `OpenStack`, started in its scope and stopped with it, whether
+  the run started its instances or attached to `e2e:up`'s. A start costs
+  about 15 seconds of CPU, so only where sharing would decide the result.
 
 ### Expected failures
 
@@ -370,7 +375,10 @@ The expected failures, and two properties of the local stacks:
 - While one delivery waits on a destination that does not answer, the open
   stack's dispatcher takes no other batch, so deliveries to other
   destinations wait too. `local/failing-destination` states the right
-  behaviour as an expected failure. The journeys that make a destination
+  behaviour as an expected failure, on a stack of its own (`ownStack`):
+  the local queue starts a second batch beside the first once ten messages
+  wait, so on the shared stack other journeys' retries decided whether the
+  gap showed. The journeys that make a destination
   slow give it a timeout of a few seconds, so the others are held up that
   long at most.
 

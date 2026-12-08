@@ -30,7 +30,8 @@
  * While one delivery waits on a destination that does not answer, the
  * dispatcher takes no other batch, so deliveries to other destinations are
  * late (e2e/README.md, "What this suite found"). That is an expected
- * failure here too.
+ * failure here too, on a stack of the journey's own, so that nothing else
+ * sent to the stack decides whether it shows.
  */
 import { expect } from "bun:test";
 import { type Duration, Effect, Schema } from "effect";
@@ -286,11 +287,15 @@ journey(
     yield* gap(() => expect(page.count).toBe(1));
   }),
   {
-    // Not concurrent: the local queue sends one batch at a time, but starts
-    // a second beside it once ten messages wait. The file's concurrent
-    // journeys retry once a second, and can fill that backlog while this
-    // one's batch waits on the hanging destination, so the prompt delivery
-    // would go out in a second batch and say nothing of the dispatcher.
+    // On a stack of its own: the local queue sends one batch at a time, but
+    // starts a second beside it once ten messages wait. On the shared stack
+    // every other journey of the run (other files' too, in other workers)
+    // could fill that backlog while this one's batch waits on the hanging
+    // destination, so the prompt delivery went out in a second batch and the
+    // gap did not show. Alone, nothing else is on its queue.
+    ownStack: true,
+    // Its stack starts while the file's other journeys run.
+    concurrent: true,
     failing:
       "while a delivery waits on a destination that does not answer, the dispatcher takes no other batch: the other destination is sent its webhook only when the first gives up, four seconds later",
   },
