@@ -6,9 +6,12 @@
  * second set for these tests, through the object's alarm and the queue.
  * A delivery or a request replayed through the API is sent again the same
  * way, and a destination given a new URL reaches a delivery waiting for
- * its retry. A source routed to more destinations, or a bulk replay of more
- * deliveries, than one statement of the object's SQLite can store is
- * stored whole: only workerd has that limit, so only this layer shows it.
+ * its retry. A destination that does not answer holds up a delivery to
+ * another, since the dispatcher takes one batch at a time: an expected
+ * failure (`KnownGap.ts`). A source routed to more destinations, or a bulk
+ * replay of more deliveries, than one statement of the object's SQLite can
+ * store is stored whole: only workerd has that limit, so only this layer
+ * shows it.
  *
  * Every delivery is signed as it is handed out (docs/signatures.md): ours
  * under `webhook-*`, checked here with `node:crypto` as a Standard
@@ -45,8 +48,9 @@ import {
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { IssueId } from "@durablehooks/delivery/domain/IssueId";
-import { DateTime, Effect, Redacted, Schedule, Schema } from "effect";
+import { DateTime, Effect, Option, Redacted, Schedule, Schema } from "effect";
 import { HttpClient } from "effect/http";
+import { failing, gap } from "./KnownGap.ts";
 import * as Stack from "./Stack.ts";
 
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
@@ -79,6 +83,11 @@ const fixed = new Set<string>();
 let release: () => void = () => {};
 const held = new Promise<void>((resolve) => {
   release = resolve;
+});
+/** Lets `/hangs` answer: until then it does not, past any timeout. */
+let letGo: () => void = () => {};
+const hanging = new Promise<void>((resolve) => {
+  letGo = resolve;
 });
 
 beforeAllBun(() => {
@@ -118,6 +127,10 @@ beforeAllBun(() => {
       if (url.pathname === "/held") {
         await held;
         return new Response("moved away", { status: 503 });
+      }
+      // Does not answer until the test lets it, and then answers 200.
+      if (url.pathname === "/hangs") {
+        await hanging;
       }
       // Fails each delivery's first attempt, and answers every other.
       if (url.pathname === "/flaky") {
@@ -287,6 +300,60 @@ test(
     ).toEqual(["1", "2", "3"]);
   }),
   { timeout: 120_000 },
+);
+
+test(
+  "a destination that does not answer does not hold up a delivery to another destination",
+  Effect.gen(function* () {
+    const { post, settled, arrived } = yield* setUpWith((base) =>
+      Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          // Waits four seconds for an answer that does not come.
+          hanging: { url: `${base}/hangs`, timeoutSeconds: 4 },
+          prompt: { url: `${base}/ok` },
+        },
+        connections: [
+          { source: "slow", destination: "hanging" },
+          { source: "orders", destination: "prompt" },
+        ],
+      }),
+    );
+    const slow = yield* post("/slow", new TextEncoder().encode("{}"));
+    const [hangingId] = slow.deliveries;
+    if (hangingId === undefined) throw new Error("no delivery was created");
+    yield* Effect.gen(function* () {
+      // The hanging destination has its request: that delivery is being
+      // sent, and its batch is waiting on it.
+      yield* arrived(hangingId);
+      const orders = yield* post("/orders", new TextEncoder().encode("{}"));
+      const [promptId] = orders.deliveries;
+      if (promptId === undefined) throw new Error("no delivery was created");
+
+      // A delivery to an app that answers at once takes well under a
+      // second; two is generous. It must not wait for the other's four.
+      const promptly = yield* arrived(promptId).pipe(
+        Effect.timeoutOption("2 seconds"),
+      );
+      yield* gap(() => expect(Option.isSome(promptly)).toBe(true));
+    }).pipe(
+      // The stack is this file's own and its tests run one after another,
+      // so the queue holds only this test's two messages, and sends them a
+      // batch at a time. The end-to-end layer shares one stack between
+      // files, whose messages could make the local queue start a second
+      // batch beside the first and send the prompt delivery in it, passing
+      // this test.
+      failing(
+        "while a delivery waits on a destination that does not answer, the dispatcher takes no other batch: the other destination is sent its webhook only when the first gives up, four seconds later",
+      ),
+      // Let go however it ends, so a failure does not leave `/hangs` held.
+      Effect.ensuring(Effect.sync(letGo)),
+    );
+    // The hanging attempt answered, and is not retried, so it holds up none
+    // of the file's later tests. A test that could not see it settle fails,
+    // expected gap or not.
+    yield* settled(hangingId);
+  }),
+  timeout,
 );
 
 test(

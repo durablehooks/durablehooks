@@ -102,12 +102,9 @@ export const EnvironmentsSectionNoDeps = Html.component({
     FailedCreateEnvironment: ($, { message }) => $.evolve({ error: message }),
   },
   view: (h, model) => {
-    const { workspace, environmentId, environments } = h.props;
+    const { environmentId, environments } = h.props;
     return Section(h).children(
-      SectionHeader(h, {
-        title: "Environments",
-        description: `Each environment of ${workspace.name} has its own webhook data, routing, keys and ingest address.`,
-      }),
+      SectionHeader(h, { title: "Environments" }),
       h.form
         .attr("data-slot", "new-environment-form")
         .class(cn("mb-3 flex max-w-130 gap-2"))
@@ -118,7 +115,7 @@ export const EnvironmentsSectionNoDeps = Html.component({
         )
         .children(
           NameFields(h, {
-            placeholder: "Name, such as staging",
+            placeholder: "Environment name",
             label: "Name of the new environment",
             busy: h.isRunning(CreateEnvironment),
             submit: "Create environment",

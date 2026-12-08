@@ -50,7 +50,7 @@ describe("AlertsFormat.webhookFrom", () => {
     expect(AlertsFormat.webhookFrom(false)).toEqual({ _tag: "Stdin" });
     expect(AlertsFormat.webhookFrom(true)).toEqual({
       _tag: "Prompt",
-      message: "Webhook URL to post alerts to",
+      message: "Alert webhook URL",
     });
   });
 
@@ -71,9 +71,7 @@ const view = (overrides: Partial<AlertsView> = {}) =>
 
 describe("AlertsFormat.lines", () => {
   test("nobody told", () => {
-    expect(AlertsFormat.lines(view())).toBe(
-      "Mail     off\nWebhook  No webhook",
-    );
+    expect(AlertsFormat.lines(view())).toBe("Mail     off\nWebhook  none");
   });
 
   test("mail on, and the webhook by its host and last four", () => {
@@ -90,16 +88,16 @@ describe("AlertsFormat.lines", () => {
         }),
       ),
     ).toBe(
-      "Mail     on: the workspace's members are mailed\nWebhook  hooks.slack.com, ending WXYZ, set 2026-12-01T12:00:00.000Z by user_ada",
+      "Mail     on\nWebhook  hooks.slack.com  ending WXYZ  set 2026-12-01T12:00:00.000Z by user_ada",
     );
   });
 
   test("says why mail is not offered", () => {
     expect(AlertsFormat.lines(view({ mailOffered: "mail-off" }))).toContain(
-      "Mail     off (this deployment sends no mail)",
+      "Mail     off (mail unavailable here)",
     );
     expect(AlertsFormat.lines(view({ mailOffered: "sign-in-off" }))).toContain(
-      "there are no members to mail",
+      "(sign-in off: no members)",
     );
   });
 });
@@ -107,10 +105,10 @@ describe("AlertsFormat.lines", () => {
 describe("AlertsFormat.testLine", () => {
   test("names each channel it was handed to", () => {
     expect(AlertsFormat.testLine(["mail", "webhook"])).toBe(
-      "A test alert is on its way by mail to the workspace's members and to the webhook.",
+      "Sent a test alert: mail, webhook",
     );
     expect(AlertsFormat.testLine(["webhook"])).toBe(
-      "A test alert is on its way to the webhook.",
+      "Sent a test alert: webhook",
     );
   });
 });

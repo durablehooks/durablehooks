@@ -84,15 +84,20 @@ describe("SettingsPage", () => {
     }),
   );
 
-  it.effect("says the environment's address and where it belongs", () =>
-    Effect.gen(function* () {
-      const s = yield* open("general");
-      s.loaded("methods", new SignInMethods({ mail: false, passkeys: false }));
+  it.effect(
+    "says the environment's address, and not its workspace, which the bar names",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("general");
+        s.loaded(
+          "methods",
+          new SignInMethods({ mail: false, passkeys: false }),
+        );
 
-      s.expect(Locator.text("production")).toExist();
-      s.expect(Locator.text(`${ingest}/<source>`)).toExist();
-      s.expect(Locator.text("Acme")).toExist();
-    }),
+        s.expect(Locator.text("production")).toExist();
+        s.expect(Locator.text(`${ingest}/<source>`)).toExist();
+        s.expect(Locator.text("Acme")).toBeAbsent();
+      }),
   );
 
   it.effect("on a stack with sign-in off, is the environment alone", () =>
@@ -265,7 +270,10 @@ describe("KeysSection", () => {
       s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
 
       s.click(HtmlLocator.role("button", { name: "Revoke" })).expectNone();
-      s.expect(Locator.text('Revoke "deploy pipeline"?')).toExist();
+      s.expect(Locator.text("Revoke key?")).toExist();
+      s.expect(
+        Locator.text('Apps using "deploy pipeline" stop working immediately.'),
+      ).toExist();
 
       s.click(HtmlLocator.role("button", { name: "Revoke key" })).expectExact(
         RevokeKey,
@@ -299,7 +307,7 @@ describe("KeysSection", () => {
         }),
       );
       s.expect(Locator.attr("data-slot", "secret")).toHaveText("dh_secret");
-      s.expect(HtmlLocator.role("status")).toHaveText(/"ci" was created/);
+      s.expect(HtmlLocator.role("status")).toHaveText(/Key "ci" created/);
 
       s.click(HtmlLocator.role("button", { name: "Done" }));
       s.expect(Locator.attr("data-slot", "secret")).toBeAbsent();

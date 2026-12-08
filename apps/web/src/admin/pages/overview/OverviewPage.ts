@@ -6,15 +6,20 @@
  * linking to the screen that deals with it, or one quiet line when all is
  * well. Then it reads top to bottom in the order an operator asks: how
  * much the service is doing and how that went over the window; how large
- * it is; who is busiest and who is failing; the environments nearest the
- * storage limit, and any usage report that could not be recorded.
+ * it is; who is busiest and who is failing (each left out when the window
+ * has nothing to rank, which the figures above already say); the
+ * environments nearest the storage limit, and any usage report that could
+ * not be recorded.
  *
  * The canary's report is a read of its own, the Canary screen's, beside
  * the usage overview: each says what it knows while the other cannot be
  * read.
  *
  * Usage is the ledger's: what environments report, a few minutes behind,
- * and the screen says so once. The directory's sizes are as they are now.
+ * and each figure against the window before, which a tooltip beside the
+ * title says once. The directory's sizes are as they are now (suspended
+ * environments are what needs attention, above); what "active" means is a
+ * tooltip beside its section.
  * The window is in the address, and every workspace it links to opens
  * over the same window, so the numbers an operator followed are the ones
  * they find.
@@ -38,6 +43,7 @@ import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
+import { InfoTip } from "#ui/tooltip";
 import { Dot, Status } from "#ui/status";
 import {
   RowLink,
@@ -169,7 +175,13 @@ export const OverviewPageNoDeps = Html.component({
       return Section(h).children(
         SectionHeader(h, {
           title: "Tenants",
-          description: `As they are now; active counted something in ${words.over}.`,
+          beside: InfoTip(h, {
+            key: "tenants-tip",
+            props: {
+              text: `Active: counted something in ${words.over}; new: made in it`,
+              label: "About tenants",
+            },
+          }),
         }),
         Stats(h, { class: cn("grid-cols-3 max-sm:grid-cols-1") })
           .attr("data-slot", "tenants")
@@ -177,38 +189,41 @@ export const OverviewPageNoDeps = Html.component({
             Stat(h, {
               label: "Workspaces",
               value: Format.count(directory.workspaces),
-              note: `${Format.count(active.workspaces)} active · ${Format.count(directory.workspacesCreated)} new`,
+              note:
+                directory.workspacesCreated === 0
+                  ? `${Format.count(active.workspaces)} active`
+                  : `${Format.count(active.workspaces)} active · ${Format.count(directory.workspacesCreated)} new`,
             }),
             Stat(h, {
               label: "People",
               value: Format.count(directory.people),
-              note: `${Format.count(directory.peopleCreated)} new in ${words.over}`,
+              note:
+                directory.peopleCreated === 0
+                  ? undefined
+                  : `${Format.count(directory.peopleCreated)} new`,
             }),
             Stat(h, {
               label: "Environments",
               value: Format.count(directory.environments),
-              note: `${Format.count(active.environments)} active · ${Format.count(directory.suspendedEnvironments)} suspended`,
+              note: `${Format.count(active.environments)} active`,
             }),
           ),
       );
     };
 
+    // Nothing to rank is what the figures above already say (none
+    // received, none failed): the section is left out rather than empty.
     const ranked = (
       slot: string,
       title: string,
-      description: string,
       rows: OperatorUsageOverview["busiest"],
-      empty: string,
     ) =>
+      rows.length > 0 &&
       Section(h)
         .attr("data-slot", slot)
         .children(
-          SectionHeader(h, { title, description }),
-          TableFrame(h).children(
-            rows.length === 0
-              ? State(h, { title: empty })
-              : WorkspaceUsageTable(h, { rows, window }),
-          ),
+          SectionHeader(h, { title }),
+          TableFrame(h).children(WorkspaceUsageTable(h, { rows, window })),
         );
 
     const storageRow = (limit: number) => (entry: OperatorStorageEntry) => {
@@ -216,23 +231,22 @@ export const OverviewPageNoDeps = Html.component({
       return TableRow(h, { link: true })
         .key(entry.environmentId)
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              RowLink(h, {
-                href: environmentHref(entry.environmentId),
-                class: cn(
-                  "block truncate",
-                  entry.name === null ? "text-muted-foreground" : "font-medium",
-                ),
-              }).children(name),
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground"))
-                .children(
-                  entry.workspaceId === null
-                    ? "No workspace"
-                    : (entry.workspaceName ?? "Deleted workspace"),
-                ),
-            ),
+          TableCell(h).children(
+            RowLink(h, {
+              href: environmentHref(entry.environmentId),
+              class: cn(
+                "block truncate",
+                entry.name === null ? "text-muted-foreground" : "font-medium",
+              ),
+            }).children(name),
+          ),
+          TableCell(h, {
+            hideBelow: "sm",
+            class: cn("text-muted-foreground"),
+          }).children(
+            entry.workspaceId === null
+              ? "No workspace"
+              : (entry.workspaceName ?? "Deleted workspace"),
           ),
           TableCell(h).children(
             StorageUsed(h, { of: name, bytes: entry.bytes, limit }),
@@ -250,20 +264,15 @@ export const OverviewPageNoDeps = Html.component({
     const storage = (overview: OperatorUsageOverview) => {
       const { limitBytes, largest } = overview.storage;
       return Section(h).children(
-        SectionHeader(h, {
-          title: "Storage",
-          description: `The largest, against the ${Format.storage(limitBytes)} one may hold.`,
-        }),
+        SectionHeader(h, { title: "Storage" }),
         TableFrame(h).children(
           largest.length === 0
-            ? State(h, {
-                title: "No sizes reported yet",
-                text: "An environment reports how much it holds with its usage.",
-              })
+            ? State(h, { title: "No sizes reported yet" })
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
                     TableHead(h).children("Environment"),
+                    TableHead(h, { hideBelow: "sm" }).children("Workspace"),
                     TableHead(h).children("Holds"),
                     TableHead(h, { align: "end", hideBelow: "sm" }).children(
                       "Measured",
@@ -307,7 +316,7 @@ export const OverviewPageNoDeps = Html.component({
           .children(
             SectionHeader(h, {
               title: "Reports not recorded",
-              description: `${counted(total, "report", "reports")} failed, not usage lost: environments send their hours again. The newest:`,
+              meta: counted(total, "report", "reports"),
             }),
             TableFrame(h, { class: cn("border-destructive/30") }).children(
               Table(h).children(
@@ -329,10 +338,7 @@ export const OverviewPageNoDeps = Html.component({
       neverReported(overview)
         ? [
             TableFrame(h, { class: cn("mb-4") }).children(
-              State(h, {
-                title: "Nothing has been reported yet",
-                text: "Usage shows here a few minutes after an environment receives its first webhook.",
-              }),
+              State(h, { title: "Nothing has been reported yet" }),
             ),
             tenants(overview),
             deadLetters(overview),
@@ -349,20 +355,8 @@ export const OverviewPageNoDeps = Html.component({
               words,
             }),
             tenants(overview),
-            ranked(
-              "busiest",
-              "Busiest workspaces",
-              `Most received in ${words.over}.`,
-              overview.busiest,
-              `Nothing was received in ${words.over}`,
-            ),
-            ranked(
-              "failing",
-              "Most failed deliveries",
-              `The workspaces whose deliveries failed most in ${words.over}.`,
-              overview.failing,
-              `No delivery failed in ${words.over}`,
-            ),
+            ranked("busiest", "Busiest workspaces", overview.busiest),
+            ranked("failing", "Most failed deliveries", overview.failing),
             storage(overview),
             deadLetters(overview),
           ];
@@ -370,7 +364,13 @@ export const OverviewPageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Overview",
-        description: "Every tenant at once, a few minutes behind.",
+        beside: InfoTip(h, {
+          key: "overview-tip",
+          props: {
+            text: "What environments report, a few minutes behind; changes are against the window before",
+            label: "About these numbers",
+          },
+        }),
         actions: Segmented(h, { label: "Window" }).children(
           Usage.windows.map((each) =>
             SegmentedLink(h, {

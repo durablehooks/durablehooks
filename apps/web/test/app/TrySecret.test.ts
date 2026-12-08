@@ -106,10 +106,7 @@ describe("which scheme a secret is tried with", () => {
 
   test.each([
     ["", "Paste the secret first."],
-    [
-      " whsec_x",
-      "The secret starts or ends with a space. Paste it without, exactly as the provider shows it.",
-    ],
+    [" whsec_x", "The secret starts or ends with a space. Remove it."],
     ["whsec_x", null],
   ])("a secret typed as %j", (typed, problem) => {
     expect(Trial.typedProblem(typed)).toBe(problem);
@@ -297,7 +294,12 @@ describe("the form that tests a secret", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* sceneOf(props);
-        s.expect(Locator.text("The secret is not sent anywhere.")).toExist();
+        // Where the secret goes is the ⓘ beside the field's label.
+        s.expect(Locator.attr("for", "try-secret")).toHaveText("Test a secret");
+        s.expect(Locator.attr("id", "try-secret")).toHaveAttribute(
+          "type",
+          "password",
+        );
         s.fire(Locator.attr("data-slot", "try-secret"), "submit", {
           entries: [
             ["secret", "whsec_right"],
@@ -448,9 +450,6 @@ describe("the form that tests a secret", () => {
         s.expect(set).toBeAbsent();
         s.loaded("routing", routingWith("stripe"));
         s.expect(set).toExist();
-        s.expect(
-          Locator.text("The secret it replaces is still accepted for a day."),
-        ).toExist();
 
         const story = yield* Story.make(TrySecretNoDeps, props);
         story.keepPending("routing");
@@ -577,7 +576,7 @@ describe("the tester on a request's Verification card", () => {
       s.expect(
         Locator.inside(
           Locator.attr("data-slot", "terminal"),
-          HtmlLocator.role("link", { name: "dh, Verifying signatures" }),
+          HtmlLocator.role("link", { name: "CLI docs" }),
         ),
       ).toHaveAttribute("href", "/docs/cli#verifying-signatures");
     }),
@@ -598,9 +597,18 @@ describe("the tester on a request's Verification card", () => {
         s.expect(Locator.attr("data-slot", "verification")).toExist();
         s.expect(trialSlot).toExist();
         s.expect(Locator.attr("data-slot", "terminal")).toExist();
-        // The timeline says it was held where its lanes would be.
-        s.expect(Locator.attr("data-slot", "timeline")).toExist();
-        s.expect(Locator.attr("data-slot", "held")).toExist();
+        // The timeline says it was held, and Deliver skipped, where its
+        // lanes would be.
+        const list = Locator.attr("data-slot", "timeline-list");
+        s.expect(
+          Locator.inside(
+            list,
+            HtmlLocator.role("button", { name: "Verify: Held" }),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(list, Locator.attr("data-slot", "nothing-delivered")),
+        ).toHaveText(/Skipped/);
         s.expect(
           HtmlLocator.role("button", { name: "Replay this request" }),
         ).toBeAbsent();

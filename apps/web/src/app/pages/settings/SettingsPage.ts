@@ -41,7 +41,6 @@ import { Avatar } from "#ui/avatar";
 import { Button } from "#ui/button";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
-import { Hint } from "#ui/label";
 import { SideNav, SideNavLink } from "#ui/nav";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
@@ -54,6 +53,7 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
+import { BadgeTip, InfoTip } from "#ui/tooltip";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import * as Format from "#lib/format";
@@ -84,8 +84,7 @@ export class ReadMethodsAgain extends Command.Service<ReadMethodsAgain>()(
 }
 
 /** What Settings says when it could not learn what the deployment offers. */
-export const methodsUnread =
-  "Whether this deployment offers invitations and passkeys could not be read, so they are not shown.";
+export const methodsUnread = "Invitations and passkeys are hidden.";
 
 const sections: ReadonlyArray<{
   readonly section: SettingsSection;
@@ -194,23 +193,38 @@ export const SettingsPageNoDeps = Html.component({
       Section(h).children(
         SectionHeader(h, {
           title: place?.environment.name ?? "Local environment",
-          description:
+          beside:
             place === null
-              ? "This stack runs with sign-in off: it has no accounts, workspaces or API keys, and anyone who can reach it can do everything."
-              : `An environment of the ${place.workspace.name} workspace, with its own webhook data and its own ingest address.`,
+              ? BadgeTip(h, {
+                  key: "sign-in-off",
+                  props: {
+                    text: "Sign-in off",
+                    tip: "No accounts or API keys: anyone who can reach this stack can use it",
+                  },
+                })
+              : undefined,
         }),
         Details(h).children(
           Detail(h, {
             label: "Send webhooks to",
             value: Code(h).children(`${ingest}/<source>`),
             title: `${ingest}/<source>`,
-            after: CopyButton(h, {
-              key: "copy:ingest",
-              props: {
-                text: `${ingest}/<source>`,
-                label: "Copy the ingest address",
-              },
-            }),
+            after: [
+              CopyButton(h, {
+                key: "copy:ingest",
+                props: {
+                  text: `${ingest}/<source>`,
+                  label: "Copy the ingest address",
+                },
+              }),
+              InfoTip(h, {
+                key: "source-path",
+                props: {
+                  text: "The first part of the path names the source: …/stripe is the source stripe",
+                  label: "About the source in the path",
+                },
+              }),
+            ],
           }),
           Detail(h, {
             label: "Identifier",
@@ -221,20 +235,12 @@ export const SettingsPageNoDeps = Html.component({
               props: { text: environmentId, label: "Copy the identifier" },
             }),
           }),
+          // Its workspace is not a row: the bar's switcher names it.
           place !== null &&
             Detail(h, {
               label: "Created",
               value: Format.day(place.environment.createdAt),
             }),
-          place !== null &&
-            Detail(h, { label: "Workspace", value: place.workspace.name }),
-        ),
-        Hint(h, { class: cn("mt-3") }).children(
-          "The first part of the path after the address names the source: ",
-          Code(h).children(`${ingest}/stripe`),
-          " is the source ",
-          Code(h).children("stripe"),
-          ".",
         ),
       );
 
@@ -248,10 +254,7 @@ export const SettingsPageNoDeps = Html.component({
           : undefined;
       const table = membersTable();
       return Section(h).children(
-        SectionHeader(h, {
-          title: "Members",
-          description: `People who can see and change the ${place?.workspace.name ?? ""} workspace.`,
-        }),
+        SectionHeader(h, { title: "Members" }),
         place !== null && mail && role !== undefined && mayInvite(role)
           ? InvitationsSection(h, {
               // Another workspace starts over.

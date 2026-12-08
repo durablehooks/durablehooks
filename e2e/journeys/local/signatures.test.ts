@@ -82,9 +82,9 @@ journey(
     );
     expect(sent.code).toBe(1);
     const [, heldId = ""] =
-      /^Ingest answered 401: held as (req_\w+)$/m.exec(sent.stderr) ?? [];
+      /^Held {8}(req_\w+) \(401\)$/m.exec(sent.stderr) ?? [];
     expect(heldId).not.toBe("");
-    expect(sent.stderr).toContain(`\`dh requests verify ${heldId}\``);
+    expect(sent.stderr).toContain(`dh requests verify ${heldId}`);
 
     // The secret put right, every held one checked again.
     expect(
@@ -93,7 +93,7 @@ journey(
     ).toBe(0);
     const checked = yield* dh.run("requests", "verify", "--failed");
     expect(checked.code).toBe(0);
-    expect(checked.stdout).toBe("Checked 1 again: 1 verified and delivered.\n");
+    expect(checked.stdout).toBe("Checked 1 again: 1 verified and delivered\n");
     const first = yield* acme.received(receiver, {
       wait: 1,
       timeout: 30_000,
@@ -126,7 +126,7 @@ journey(
     );
     expect(triggered.code).toBe(0);
     const [, triggeredId = ""] =
-      /^Received as (req_\w+), verified \(stripe\), with 1 delivery:$/m.exec(
+      /^Received {4}(req_\w+) {2}verified \(stripe\)$/m.exec(
         triggered.stdout,
       ) ?? [];
     expect(triggeredId).not.toBe("");
@@ -165,15 +165,12 @@ journey(
     );
     expect(tampered.code).toBe(0);
     const [, tamperedId = ""] =
-      /^Received as (req_\w+), held, not delivered:$/m.exec(tampered.stdout) ??
-      [];
+      /^Received {4}(req_\w+) {2}held$/m.exec(tampered.stdout) ?? [];
     expect(tamperedId).not.toBe("");
     expect(tampered.stdout).toContain(
-      "  x  No signature matched the secret ending 4e1a.",
+      "Reason      No signature matched the secret ending 4e1a.",
     );
-    expect(tampered.stdout).toContain(
-      "It was sent with --fault tampered, so this is the failure that was asked for.",
-    );
+    expect(tampered.stdout).toContain("Fault       tampered (as asked)");
     const shown = yield* dh.run("requests", "get", tamperedId);
     expect(shown.stdout.split("\n")[0]).toMatch(/ {2}test {2}held$/);
   }),

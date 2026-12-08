@@ -125,7 +125,7 @@ describe("SettingsPage: the Slack app", () => {
           /No Slack app is set.*run the bootstrap with its bot token in DURABLEHOOKS_SLACK_BOT_TOKEN, and deploy/,
         );
         s.expect(Locator.attr("data-slot", "no-choice")).toHaveText(
-          "Nothing is posted to Slack until channels are chosen.",
+          "Not posting",
         );
         // Nothing to pick from, and nothing to save.
         s.expect(Locator.attr("data-slot", "channels")).toBeAbsent();
@@ -152,7 +152,7 @@ describe("SettingsPage: the Slack app", () => {
       s.loaded("history", none);
 
       s.expect(Locator.attr("data-slot", "app")).toHaveText(
-        /Slack refused the app's token.*\(invalid_auth\).*Reinstall the app, run the bootstrap again/,
+        /Slack refused the app's token.*invalid_auth.*Reinstall the app, run the bootstrap again/,
       );
       s.expect(HtmlLocator.role("button", { name: "Try again" })).toBeAbsent();
       s.expect(
@@ -203,7 +203,7 @@ describe("SettingsPage: the Slack app", () => {
         s.loaded("history", none);
 
         s.expect(Locator.attr("data-slot", "app")).toHaveText(
-          /Connected to Acme as @durablehooks/,
+          /WorkspaceAcme.*Bot@durablehooks/,
         );
         s.expect(Locator.attr("data-slot", "channels")).toHaveText(
           /missing_scope.*Paste docs\/slack-app\.yaml into the app's manifest, reinstall it/,
@@ -239,20 +239,24 @@ describe("SettingsPage: the channels", () => {
         s.loaded("history", none);
 
         s.expect(Locator.attr("data-slot", "app")).toHaveText(
-          "Connected to Acme as @durablehooks",
+          "WorkspaceAcmeBot@durablehooks",
         );
         s.expect(HtmlLocator.role("link", { name: "Acme" })).toHaveAttribute(
           "href",
           "https://acme.slack.com/",
         );
         s.expect(Locator.attr("data-slot", "no-choice")).toHaveText(
-          "Nothing is posted to Slack until channels are chosen.",
+          "Not posting",
         );
-        s.expect(Locator.attr("data-slot", "channels")).toHaveText(
-          /Sign-ups, workspaces and their first steps, operators' actions, the daily digest, deploys\..*Checks that found something, and errors\./,
-        );
+        // What each channel carries is its drop-down's tooltip, not a hint
+        // under it.
+        s.expect(Locator.text("Checks that found something")).toBeAbsent();
+        expect(childProps(s.root, "alerts")).toMatchObject({
+          tip: "Checks that found something, and errors",
+        });
         expect(childProps(s.root, "growth")).toMatchObject({
           label: "Growth",
+          tip: "Sign-ups, operators' actions, the digest, deploys",
           value: "",
           options: channelOptions([growth, alerts, outside], null),
           invalid: false,
@@ -284,9 +288,28 @@ describe("SettingsPage: the channels", () => {
         next: null,
       });
 
+      // The drop-downs show the channels; the list says when and by whom.
       s.expect(Locator.attr("data-slot", "choice")).toHaveText(
-        /Growth#growth.*AlertsSame as growth \(#growth\).*Chosen3m ago by operator@example\.test/,
+        "Chosen3m ago by operator@example.test",
       );
+      // With no drop-downs to show them, the channels are rows of their own.
+      const unlisted = yield* HtmlScene.make(SettingsPageNoDeps, props);
+      unlisted.loaded(
+        "settings",
+        settings({
+          choice,
+          channels: {
+            _tag: "Failed",
+            problem: { kind: "unreachable", code: "timed out" },
+          },
+        }),
+      );
+      unlisted.loaded("history", none);
+      unlisted
+        .expect(Locator.attr("data-slot", "choice"))
+        .toHaveText(
+          /Growth#growth.*AlertsSame as growth \(#growth\).*Chosen3m ago/,
+        );
       s.expect(Locator.attr("data-slot", "no-choice")).toBeAbsent();
       s.expect(Locator.attr("data-slot", "history")).toHaveText(
         /Choose the Slack channels.*Launch/,
@@ -327,7 +350,7 @@ describe("SettingsPage: the channels", () => {
           note: "Invite the app first",
         });
         s.expect(Locator.attr("data-slot", "invite")).toHaveText(
-          /cannot be picked\. In Slack, type \/invite @durablehooks in it first/,
+          /To pick a greyed-out channel, type \/invite @durablehooks in it in Slack/,
         );
       }),
   );
@@ -342,7 +365,7 @@ describe("SettingsPage: the channels", () => {
       s.loaded("history", none);
 
       s.expect(Locator.attr("data-slot", "incomplete")).toHaveText(
-        /Slack has more channels than the 2 read here/,
+        /Only the first 2 channels are listed/,
       );
       s.expect(Locator.attr("data-slot", "invite")).toBeAbsent();
     }),
@@ -396,7 +419,7 @@ describe("SettingsPage: choosing the channels", () => {
 
         // A reason is required.
         story.send(SettingsPageMessage.SubmittedSaveForm({})).expectNone();
-        expect(story.model.error).toMatch(/Give a reason/);
+        expect(story.model.error).toMatch(/Enter a reason/);
 
         story
           .send(SettingsPageMessage.SubmittedSaveForm({ reason: "Launch" }))
@@ -562,6 +585,7 @@ describe("ChannelSelect", () => {
   const open = (value: string) =>
     HtmlScene.make(ChannelSelect, {
       label: "Alerts",
+      tip: "Checks that found something, and errors",
       value,
       placeholder: "Same as growth",
       options,

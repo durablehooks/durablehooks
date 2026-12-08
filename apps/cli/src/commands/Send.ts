@@ -59,21 +59,21 @@ export const send = Command.make(
   {
     source: Argument.String("source").pipe(
       Argument.withDescription(
-        "The source to send as, such as stripe: the last part of the ingest address",
+        "Source name, the last part of the ingest address",
       ),
       Argument.withSchema(SourceName),
     ),
     data: Flag.String("data").pipe(
       Flag.withAlias("d"),
       Flag.withDescription(
-        "The body: text, @file to read a file, or - to read standard input. A small JSON test event when absent",
+        "Body: text, @file, or - for stdin (default: a small JSON event)",
       ),
       Flag.optional,
     ),
     header: Flag.String("header").pipe(
       Flag.withAlias("H"),
       Flag.withDescription(
-        'A header to send, as "name: value". Repeat it for more. The body is sent as application/json unless one sets content-type',
+        'Header as "name: value", repeatable (default content-type: application/json)',
       ),
       Flag.atLeast(0),
     ),
@@ -112,10 +112,8 @@ export const send = Command.make(
               HttpClientError.HttpClientError | Send.IngestUnreachable
             >(
               new Send.IngestUnreachable({
-                message: `Nothing answered at ${origin}, where ${where.api.url} says ingest is served.${
-                  where.api.local
-                    ? "\nStart the local stack with `bun run dev`."
-                    : ""
+                message: `Nothing answered at ${origin} (ingest).${
+                  where.api.local ? "\nStart the local stack: bun run dev" : ""
                 }`,
               }),
             )
@@ -124,7 +122,7 @@ export const send = Command.make(
             >(error),
       ),
     );
-    yield* Console.error(`Sent to ${url}.`);
+    yield* Console.error(`→ ${url}`);
     const answer = yield* response.json.pipe(
       Effect.catch(() => Effect.succeed(undefined)),
     );
@@ -146,7 +144,7 @@ export const send = Command.make(
         onSome: (refused) => `: ${refused.error}`,
       });
       return yield* new Send.IngestRefused({
-        message: `Ingest answered ${response.status}${said}. The request was not stored.`,
+        message: `Ingest answered ${response.status}${said}. Not stored.`,
       });
     }
     const accepted = yield* decodeAccepted(answer).pipe(Effect.orDie);
@@ -159,7 +157,8 @@ export const send = Command.make(
     );
   }, sessionEnded),
 ).pipe(
+  Command.withShortDescription("Send a webhook"),
   Command.withDescription(
-    "Send a webhook to the environment, as a provider would, and say what became of it: its verdict when its source verifies, and why it was held",
+    "Send a webhook to a source's ingest address, as its provider would",
   ),
 );

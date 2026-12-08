@@ -41,18 +41,14 @@ const heldText = (value: unknown) =>
 
 describe("alerts in words", () => {
   test.each([
-    [noAlerts, false, "No one is alerted when a destination fails."],
-    [alertsView({ mail: true }), true, "Alerts go to the members by mail."],
+    [noAlerts, false, "No one is alerted when a destination fails"],
+    [alertsView({ mail: true }), true, "Alerts go to the members by mail"],
     [
       alertsView({ mail: true, mailOffered: "mail-off" }),
       false,
-      "No one is alerted when a destination fails.",
+      "No one is alerted when a destination fails",
     ],
-    [
-      everyone,
-      true,
-      "Alerts go to the members by mail and to hooks.slack.com.",
-    ],
+    [everyone, true, "Alerts go to the members by mail and to hooks.slack.com"],
   ])("%#: who is told", (view, on, text) => {
     expect(Alerts.summaryOf(view)).toEqual({ on, text });
   });
@@ -75,8 +71,10 @@ describe("AlertsSection", () => {
         const s = yield* HtmlScene.make(AlertsSectionNoDeps, props);
         s.expect(Locator.text("Loading…")).toExist();
         s.loaded("alerts", noAlerts);
-        s.expect(Locator.text(Alerts.whatIsSent)).toExist();
-        s.expect(Locator.text("Off: no one is mailed")).toExist();
+        s.expect(HtmlLocator.role("heading", { name: "Alerts" })).toExist();
+        s.expect(Locator.attr("data-slot", "alerts-mail")).toHaveText(
+          /^Email membersOff/,
+        );
         s.expect(HtmlLocator.role("button", { name: "Turn on" })).toExist();
         s.expect(Locator.attr("data-slot", "webhook-form")).toExist();
         s.expect(HtmlLocator.role("button", { name: "Remove" })).toBeAbsent();
@@ -87,7 +85,9 @@ describe("AlertsSection", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AlertsSectionNoDeps, props);
       s.loaded("alerts", everyone);
-      s.expect(Locator.text("The workspace's members are mailed")).toExist();
+      s.expect(Locator.attr("data-slot", "alerts-mail")).toHaveText(
+        /^Email membersOn/,
+      );
       s.expect(HtmlLocator.role("button", { name: "Turn off" })).toExist();
       s.expect(Locator.attr("data-slot", "alerts-webhook")).toHaveText(
         /Posting to hooks\.slack\.com, ending WXYZ/,
@@ -101,8 +101,8 @@ describe("AlertsSection", () => {
   it.effect("says why mail is not offered, and offers no switch", () =>
     Effect.gen(function* () {
       for (const [offered, says] of [
-        ["mail-off", "This deployment sends no mail"],
-        ["sign-in-off", "With sign-in off there are no members to mail."],
+        ["mail-off", "Not available: this deployment sends no mail"],
+        ["sign-in-off", "Not available with sign-in off"],
       ] as const) {
         const s = yield* HtmlScene.make(AlertsSectionNoDeps, props);
         s.loaded("alerts", alertsView({ mailOffered: offered }));
@@ -127,7 +127,7 @@ describe("AlertsSection", () => {
           SetAlerts,
           AlertsSectionMessage.Succeeded({ done: { _tag: "Saved" } }),
         );
-        s.expect(HtmlLocator.role("status")).toHaveText(/Saved/);
+        s.expect(HtmlLocator.role("status")).toHaveText(/Webhook saved/);
 
         const story = yield* Story.make(AlertsSectionNoDeps, props);
         story.loaded("alerts", noAlerts);
@@ -166,7 +166,7 @@ describe("AlertsSection", () => {
           }),
         );
         story.expectNone();
-        expect(story.model.error).toBe("Give the address to post alerts to.");
+        expect(story.model.error).toBe("Enter a webhook URL.");
 
         const s = yield* HtmlScene.make(AlertsSectionNoDeps, props);
         s.loaded("alerts", noAlerts);
@@ -213,7 +213,7 @@ describe("AlertsSection", () => {
       const s = yield* HtmlScene.make(AlertsSectionNoDeps, props);
       s.loaded("alerts", everyone);
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
-      s.expect(Locator.text("Remove the webhook?")).toExist();
+      s.expect(Locator.text("Remove webhook?")).toExist();
       s.click(
         HtmlLocator.role("button", { name: "Remove webhook" }),
       ).expectExact(SetAlerts);
@@ -221,7 +221,7 @@ describe("AlertsSection", () => {
         SetAlerts,
         AlertsSectionMessage.Succeeded({ done: { _tag: "Removed" } }),
       );
-      s.expect(HtmlLocator.role("status")).toHaveText(/Removed/);
+      s.expect(HtmlLocator.role("status")).toHaveText(/Webhook removed/);
 
       const story = yield* Story.make(AlertsSectionNoDeps, props);
       story.loaded("alerts", everyone);
@@ -286,12 +286,15 @@ describe("AlertsSection", () => {
       none.resolve(
         SendTestAlert,
         AlertsSectionMessage.Failed({
-          message: "Nobody is told yet: turn on mail or set a webhook first.",
+          message:
+            "No one is alerted yet. Turn on email or set a webhook first.",
         }),
       );
       none
         .expect(HtmlLocator.role("alert"))
-        .toHaveText("Nobody is told yet: turn on mail or set a webhook first.");
+        .toHaveText(
+          "No one is alerted yet. Turn on email or set a webhook first.",
+        );
     }),
   );
 });

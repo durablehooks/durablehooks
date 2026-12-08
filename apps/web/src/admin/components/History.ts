@@ -89,9 +89,6 @@ export const History = <M>(
                   .class(cn("line-clamp-3 text-xs whitespace-normal"))
                   .attr("data-slot", "reason")
                   .children(entry.reason),
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground md:hidden"))
-                .children(entry.operatorEmail),
             ),
         ),
         TableCell(h, { hideBelow: "md", class: cn("text-muted-foreground") })
@@ -109,7 +106,6 @@ export const History = <M>(
     .children(
       SectionHeader(h, {
         title: "History",
-        description: `What operators did to this ${options.noun}, newest first, and why.`,
         actions: h.a
           .class(buttonVariants({ variant: "outline", size: "sm" }))
           .attr("href", options.log)
@@ -121,10 +117,7 @@ export const History = <M>(
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value: page }) =>
             page.items.length === 0
-              ? State(h, {
-                  title: "Nothing done to it yet",
-                  text: `No operator has acted on this ${options.noun}.`,
-                })
+              ? State(h, { title: `No actions on this ${options.noun} yet` })
               : Table(h).children(
                   TableHeader(h).children(
                     h.tr.children(

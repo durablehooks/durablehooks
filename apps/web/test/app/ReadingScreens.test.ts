@@ -56,7 +56,6 @@ describe("OverviewPage", () => {
         Effect.sync(() =>
           s
             .loaded("sources", sources())
-            .loaded("routing", routing())
             .loaded("issues", noIssues)
             .loaded("alerts", noAlerts),
         ),
@@ -101,6 +100,16 @@ describe("OverviewPage", () => {
     ],
   });
 
+  it.effect("reads routing only on the person's own local environment", () =>
+    Effect.gen(function* () {
+      const s = yield* open();
+      expect(
+        s.current.queryInfo().find((query) => query.name === "routing")?.args,
+      ).toBeUndefined();
+      s.keepPending("activity");
+    }),
+  );
+
   it.effect("sums up the window: received, delivered, failed, response", () =>
     Effect.gen(function* () {
       const s = yield* open();
@@ -110,8 +119,9 @@ describe("OverviewPage", () => {
       s.expect(Locator.text("+8.1% on the day before")).toExist();
       // The three pending now are in the whole: never 100% while some wait.
       s.expect(Locator.text("99.7%")).toExist();
-      s.expect(Locator.text("13,904 of 13,947 · 3 pending")).toExist();
-      s.expect(Locator.text("across 2 destinations")).toExist();
+      s.expect(Locator.text("13,904 of 13,947")).toExist();
+      // A figure is a value and one line: no narration under it.
+      s.expect(Locator.text("across 2 destinations")).toBeAbsent();
       s.expect(Locator.text("142 ms")).toExist();
       s.expect(Locator.text("p95 611 ms")).toExist();
     }),
@@ -147,7 +157,7 @@ describe("OverviewPage", () => {
           Locator.inside(banner, Locator.text("billing is failing")),
         ).toExist();
         s.expect(banner).toHaveText(
-          /Its last attempt, 2m ago, was answered 503 Service Unavailable\. 12 deliveries are waiting to be tried again; the next attempt is in 2 min\./,
+          /503 Service Unavailable · 2m ago · 12 retrying · next attempt in 2 min/,
         );
         s.expect(
           HtmlLocator.role("link", { name: "View 12 deliveries" }),
@@ -157,7 +167,7 @@ describe("OverviewPage", () => {
         );
         // Never "all delivered" while twelve wait.
         s.expect(Locator.text("60.0%")).toExist();
-        s.expect(Locator.text("18 of 30 · 12 retrying")).toExist();
+        s.expect(Locator.text("18 of 30")).toExist();
         s.expect(Locator.text("12 retrying")).toExist();
         s.expect(Locator.text("Nothing failed")).toBeAbsent();
         s.expect(Locator.text("Every delivery was accepted.")).toBeAbsent();
@@ -199,6 +209,7 @@ describe("OverviewPage", () => {
     () =>
       Effect.gen(function* () {
         const line = Locator.attr("data-slot", "alerts-line");
+        const banner = Locator.attr("data-slot", "destination-alert");
         const healthy = yield* open();
         healthy.loaded(
           "activity",
@@ -212,8 +223,11 @@ describe("OverviewPage", () => {
 
         const s = yield* open();
         s.loaded("activity", billingDown);
-        s.expect(line).toHaveText(
-          /No one is alerted when a destination fails\. Set up alerts/,
+        // A link in the banner, not a sentence: who is told is on hover.
+        s.expect(Locator.inside(banner, line)).toHaveText("Set up alerts");
+        s.expect(line).toHaveAttribute(
+          "title",
+          "No one is alerted when a destination fails",
         );
         s.expect(
           HtmlLocator.role("link", { name: "Set up alerts" }),
@@ -233,9 +247,8 @@ describe("OverviewPage", () => {
             },
           }),
         );
-        s.expect(line).toHaveText(
-          /Alerts go to hooks\.slack\.com\. Alert settings/,
-        );
+        s.expect(line).toHaveText("Alerts on");
+        s.expect(line).toHaveAttribute("title", "Alerts go to hooks.slack.com");
       }),
   );
 
@@ -258,7 +271,10 @@ describe("OverviewPage", () => {
         const billing = Locator.attr("data-destination", "billing");
         const app = Locator.attr("data-destination", "app");
         s.expect(billing).toHaveText(/Failing/);
-        s.expect(billing).toHaveText(/api\.acme\.test\/hooks/);
+        // Where it goes is Connections': the glance names it, no more.
+        s.expect(
+          Locator.inside(billing, Locator.text("api.acme.test/hooks")),
+        ).toBeAbsent();
         s.expect(billing).toHaveText(/503/);
         s.expect(billing).toHaveText(/Next try in 2 min/);
         s.expect(billing).toHaveText(/0 of 12/);
@@ -309,7 +325,7 @@ describe("OverviewPage", () => {
           /billing is failing.*Deliveries to audit failed/,
         );
         s.expect(Locator.attr("data-slot", "attention-list")).toHaveText(
-          /Deliveries to audit failed3 failed in the last day and will not be tried again\. Its last attempt, 30m ago, timed out after 5\.0 s\./,
+          /Deliveries to audit failedTimed out after 5\.0 s · 30m ago · 3 failed, not retried/,
         );
         s.expect(
           HtmlLocator.role("link", { name: "View 3 failed" }),
@@ -340,7 +356,7 @@ describe("OverviewPage", () => {
       const banners = Locator.attr("data-slot", "destination-alert");
       s.expect(banners).toHaveCount(1);
       s.expect(banners).toHaveText(/3 destinations need attention/);
-      s.expect(banners).toHaveText(/billing, crm and audit are failing/);
+      s.expect(banners).toHaveText(/billing, crm and audit/);
       s.expect(
         HtmlLocator.role("link", { name: "View pending deliveries" }),
       ).toHaveAttribute(
@@ -364,7 +380,8 @@ describe("OverviewPage", () => {
 
       s.expect(Locator.attr("data-slot", "attention-list")).toBeAbsent();
       s.expect(Locator.text("100%")).toExist();
-      s.expect(Locator.text("Nothing failed")).toExist();
+      // Nothing failed is the 0 alone, with no line under it.
+      s.expect(Locator.text("Nothing failed")).toBeAbsent();
       s.expect(Locator.attr("data-destination", "app")).toHaveText(/Healthy/);
     }),
   );
@@ -381,16 +398,14 @@ describe("OverviewPage", () => {
           local: null,
         });
         s.loaded("issues", noIssues).loaded("alerts", noAlerts);
-        s.loaded("routing", routing())
-          .loaded(
-            "sources",
-            sources(
-              source("stripe"),
-              source("github", { verify: "github", secret: sourceSecret() }),
-              source("linear", { inRouting: false, destinations: [] }),
-            ),
-          )
-          .loaded("activity", activity());
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe"),
+            source("github", { verify: "github", secret: sourceSecret() }),
+            source("linear", { inRouting: false, destinations: [] }),
+          ),
+        ).loaded("activity", activity());
 
         const table = Locator.attr("data-slot", "sources");
         const row = (name: string) => Locator.attr("data-source", name);
@@ -460,9 +475,11 @@ describe("OverviewPage", () => {
           }),
         );
 
-        s.expect(
-          Locator.text("18 of 1,019 · 1,000+ retrying · 1,001 pending in all"),
-        ).toExist();
+        // Of the whole that waits, and how many retry, capped: never a
+        // difference that may count some retrying as pending.
+        s.expect(Locator.text("18 of 1,019")).toExist();
+        s.expect(Locator.text("1,000+ retrying")).toExist();
+        s.expect(Locator.text("19 pending")).toBeAbsent();
         s.expect(
           HtmlLocator.role("link", { name: "View pending deliveries" }),
         ).toHaveAttribute(
@@ -472,10 +489,7 @@ describe("OverviewPage", () => {
         const app = Locator.attr("data-destination", "app");
         s.expect(
           Locator.inside(app, Locator.attr("data-health", "Unknown")),
-        ).toHaveAttribute(
-          "title",
-          /whether this destination's are being retried is not known/,
-        );
+        ).toHaveAttribute("title", /too many deliveries pending to tell/);
         s.expect(app).toHaveText(/503/);
       }),
   );
@@ -519,7 +533,7 @@ describe("OverviewPage", () => {
         s.expect(github).toHaveText(/3 of 5/);
         s.expect(Locator.inside(github, Locator.attr("title"))).toHaveAttribute(
           "title",
-          "2 of its deliveries are retrying",
+          "2 retrying",
         );
       }),
   );
@@ -547,7 +561,7 @@ describe("OverviewPage", () => {
             },
           ],
         });
-        s.loaded("routing", routing()).loaded("activity", quiet);
+        s.loaded("activity", quiet);
         const stripe = Locator.attr("data-source", "stripe");
         s.expect(
           Locator.inside(stripe, Locator.text("Not routed")),
@@ -583,7 +597,7 @@ describe("OverviewPage", () => {
       s.expect(Locator.tag("pre")).toHaveText(
         /curl -X POST https:\/\/in\.acme\.test\/in\/k3v8q2x9\/hello/,
       );
-      s.expect(Locator.text("Nothing failed")).toHaveCount(1);
+      s.expect(Locator.text("Nothing failed")).toBeAbsent();
     }),
   );
 });
@@ -620,7 +634,8 @@ describe("DeliveriesPage", () => {
 
       s.expect(Locator.text("Internal Server Error")).toExist();
       s.expect(Locator.text("Not sent yet")).toExist();
-      s.expect(Locator.text("212 ms")).toExist();
+      // How long an attempt took is the attempt's detail, not a column's.
+      s.expect(Locator.text("212 ms")).toBeAbsent();
       // The state chip shows the state the address names, and each state's
       // count beside it.
       const state = chip(s, "status");
@@ -828,8 +843,8 @@ describe("RequestPage", () => {
         const s = yield* open({ step: "route" });
         s.loaded("request", received).loaded("timeline", retrying());
 
-        s.expect(Locator.text("27 Nov, 08:55:08 UTC")).toExist();
-        s.expect(Locator.text("49 B · application/json")).toExist();
+        // Its facts, once, in the line under its title.
+        s.expect(Locator.text("49 B · 27 Nov, 08:55:08 UTC")).toExist();
         s.expect(Locator.attr("data-slot", "timeline")).toExist();
         // Route chosen: where routing sent it.
         s.expect(Locator.attr("data-slot", "route")).toHaveText(
@@ -846,7 +861,7 @@ describe("RequestPage", () => {
       const s = yield* open();
       s.loaded("request", received).loaded("timeline", unrouted());
 
-      s.expect(Locator.text("Sent nowhere")).toExist();
+      s.expect(Locator.attr("data-slot", "nothing-delivered")).toExist();
       s.expect(HtmlLocator.role("tab", { name: "Headers 2" })).toExist();
       // The tabs are the kit's, and a scene does not run a child's update:
       // the tab picked is given as the tabs would have reported it.
@@ -905,16 +920,13 @@ describe("ConnectionsPage", () => {
       }),
   );
 
-  it.effect(
-    "on a local stack, says the routing comes from the config file",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* open(true);
-        s.loaded("routing", routing({ destinations: {}, connections: [] }));
+  it.effect("on a local stack with nothing connected, says so", () =>
+    Effect.gen(function* () {
+      const s = yield* open(true);
+      s.loaded("routing", routing({ destinations: {}, connections: [] }));
 
-        s.expect(Locator.text("durablehooks.config.ts")).toExist();
-        s.expect(Locator.text("No connections")).toExist();
-      }),
+      s.expect(Locator.text("No connections")).toExist();
+    }),
   );
 });
 

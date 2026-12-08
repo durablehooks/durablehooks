@@ -50,7 +50,7 @@ export interface Said {
 
 const missingScope: Said = {
   title: "The app cannot read the channels",
-  text: `Slack answered missing_scope: the app was installed before it could list channels. Paste ${manifestPath} into the app's manifest, reinstall it to the workspace, and if Slack shows another token, run the bootstrap with it.`,
+  text: `Slack answered missing_scope. Paste ${manifestPath} into the app's manifest, reinstall it, and run the bootstrap with any new token.`,
   retry: false,
   tone: "destructive",
 };
@@ -65,8 +65,8 @@ const problemSaid = (
       title: "Slack did not answer",
       text:
         asked === "app"
-          ? `Slack could not be asked which app this is (${problem.code}). Try again in a moment.`
-          : `Slack could not be asked for the channels (${problem.code}). Try again in a moment.`,
+          ? `Asking which app this is failed (${problem.code}). Try again in a moment.`
+          : `Asking for the channels failed (${problem.code}). Try again in a moment.`,
       retry: true,
       tone: "warning",
     };
@@ -76,7 +76,7 @@ const problemSaid = (
   }
   return {
     title: "Slack refused the app's token",
-    text: `Slack refused it (${problem.code}): the token was revoked, or the app was removed from the workspace. Reinstall the app, run the bootstrap again with the token Slack shows in ${tokenName}, and deploy.`,
+    text: `Slack answered ${problem.code}. Reinstall the app, run the bootstrap again with its new token in ${tokenName}, and deploy.`,
     retry: false,
     tone: "destructive",
   };
@@ -90,7 +90,7 @@ export const appSaid = (app: typeof OperatorSlackApp.Type): Said | null => {
     case "NotSet":
       return {
         title: "No Slack app is set",
-        text: `Nothing is posted and no channel can be chosen. Make the app from ${manifestPath}, run the bootstrap with its bot token in ${tokenName}, and deploy (docs/notices.md, "Making the app").`,
+        text: `Make the app from ${manifestPath}, run the bootstrap with its bot token in ${tokenName}, and deploy.`,
         retry: false,
         tone: "unset",
       };

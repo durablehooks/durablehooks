@@ -13,8 +13,9 @@ import { it } from "@durablehooks/testing/it";
 import { Member } from "@durablehooks/tenancy/domain/Member";
 import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Story } from "@effect/ui/testing";
+import { Locator, Scene, Story } from "@effect/ui/testing";
 import { Effect, Schema } from "effect";
+import { InfoTip } from "#ui/tooltip";
 import {
   EnvironmentShellMessage,
   EnvironmentShellNoDeps,
@@ -335,11 +336,7 @@ describe("the commands", () => {
       online: false,
     });
     expect(Local.listening(viaListen)).toEqual(["app"]);
-    expect(route).toMatchObject({
-      id: "route",
-      done: true,
-      doneText: `Routing sends app through your machine, from ${ingest}/stripe.`,
-    });
+    expect(route).toMatchObject({ id: "route", done: true });
   });
 
   test("a destination through the machine that no source reaches is not done, and says what is missing", () => {
@@ -357,10 +354,8 @@ describe("the commands", () => {
       }),
       online: false,
     });
-    expect(route).toMatchObject({ id: "route", done: false, doneText: null });
-    expect(route?.text).toContain(
-      "Routing has app going through your machine, but no source is connected to it, so nothing would arrive.",
-    );
+    expect(route).toMatchObject({ id: "route", done: false });
+    expect(route?.text).toContain("No source is connected to app.");
     expect(route?.file?.text).toBe(Local.exampleConfig);
   });
 
@@ -386,7 +381,7 @@ describe("the commands", () => {
       online: false,
     });
     expect(route?.done).toBe(false);
-    expect(route?.text).toContain(`Your provider sends to ${ingest}/stripe.`);
+    expect(route?.text).toContain(`Providers send to ${ingest}/stripe.`);
   });
 });
 
@@ -564,23 +559,32 @@ describe("the bar's status", () => {
     }),
   );
 
-  it.effect("with sign-in off: the stack's environment is the local one", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
-        environmentId: EnvironmentId.local,
-        viewer: Viewer.Local(),
-        places: [],
-        now,
-        held: false,
-        path: "/env",
-      });
-      s.loaded(
-        "presence",
-        { environmentId: EnvironmentId.local },
-        presence(null),
-      );
-      s.expect(status).toHaveText("not connected");
-    }),
+  it.effect(
+    "with sign-in off: the stack's environment is the local one, and a machine never connected is no news",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
+          environmentId: EnvironmentId.local,
+          viewer: Viewer.Local(),
+          places: [],
+          now,
+          held: false,
+          path: "/env",
+        });
+        s.loaded(
+          "presence",
+          { environmentId: EnvironmentId.local },
+          presence(null),
+        );
+        s.expect(status).toHaveText("");
+        s.expect(Locator.text("not connected")).toBeAbsent();
+        s.loaded(
+          "presence",
+          { environmentId: EnvironmentId.local },
+          presence({ machine: "build-box", online: true }),
+        );
+        s.expect(status).toHaveText(/build-box\s*online/);
+      }),
   );
 });
 
@@ -733,11 +737,11 @@ describe("the Overview of a local environment", () => {
         ).toHaveText(Local.exampleConfig.replace(/\s+/g, " "));
         s.expect(
           Locator.text(
-            "Your provider sends to https://in.acme.test/in/m1n3k0ca1abc/stripe.",
+            "Providers send to https://in.acme.test/in/m1n3k0ca1abc/stripe.",
           ),
         ).toExist();
         s.expect(Locator.attr("data-slot", "waiting")).toHaveText(
-          /Waiting for a machine/,
+          /Waiting for your machine/,
         );
         // Nothing of the ordinary screen: no figures, no first webhook.
         s.expect(Locator.text("Requests received")).toBeAbsent();
@@ -791,9 +795,7 @@ describe("the Overview of a local environment", () => {
           .loaded("routing", viaListen);
         s.expect(Locator.text("Your machine is not connected")).toExist();
         s.expect(
-          Locator.text(
-            "Mara's MacBook last connected 3h ago. Run this there to connect it again.",
-          ),
+          Locator.text("Mara's MacBook · last connected 3h ago"),
         ).toExist();
         s.expect(commands).toHaveCount(1);
         // Named, since dh may have been pointed elsewhere since.
@@ -825,9 +827,9 @@ describe("the Overview of a local environment", () => {
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
         s.expect(Locator.text("Send through dh listen")).toExist();
-        s.expect(
-          Locator.text("a destination on localhost needs nothing more"),
-        ).toExist();
+        expect(Scene.children(s.view, InfoTip)[0]?.props).toMatchObject({
+          text: expect.stringMatching(/already reaches localhost/),
+        });
         s.expect(commands).toHaveCount(2);
         s.expect(commandOf("route")).toHaveText("dh apply --local");
         s.expect(commandOf("listen")).toHaveText("dh listen --local");

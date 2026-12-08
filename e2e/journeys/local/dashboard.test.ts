@@ -59,9 +59,14 @@ inChrome(
       yield* page.navigate(`${dashboard}/requests`);
       yield* page.says("No requests yet");
       yield* page.says("Live");
-      // With sign-in off there is no account, and the bar says which
-      // environment this is instead.
-      yield* page.says("Sign-in off");
+      // With sign-in off there is no account, and the bar names the
+      // stack's environment instead, sign-in off on hover.
+      expect(yield* page.shows("[data-slot=stack-environment]")).toBe("local");
+      expect(
+        yield* page.evaluate(
+          `document.querySelector("[data-slot=stack-environment]").title`,
+        ),
+      ).toBe("Sign-in off");
 
       // A webhook arrives, and shows without a reload; then its delivery
       // settles, and that shows too.
@@ -179,9 +184,9 @@ inChrome(
       yield* page.says("Requests received");
       expect(yield* page.shows("[data-slot=stat-value]")).toBe("1");
       yield* page.navigate(`${dashboard}/connections`);
-      // The map names each destination by its address, without the scheme.
-      yield* page.says(acme.hook(receiver).replace(/^https?:\/\//, ""));
-      yield* page.says("durablehooks.config.ts");
+      // Each destination is named by its address, in its row.
+      yield* page.says(acme.hook(receiver));
+      yield* page.says("Version 1");
 
       // The dashboard asked nobody but its own origin for anything, apart
       // from the font its policy allows.
@@ -242,7 +247,7 @@ inChrome(
 
         const page = yield* Chrome.launch(chromePath);
         yield* page.navigate(`${open.webUrl}/app/env/${environment}`);
-        yield* page.says("Sign-in off");
+        yield* page.shows("[data-slot=stack-environment]");
         yield* page.says(machine);
         yield* page.says("online");
       }),

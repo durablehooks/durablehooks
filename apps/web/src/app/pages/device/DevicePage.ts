@@ -123,13 +123,15 @@ export const DevicePageNoDeps = Html.component({
 
     const box = (
       title: string,
-      text: View.Input<typeof DevicePageMessage.Type>,
+      text: View.Input<typeof DevicePageMessage.Type> | null,
       ...rest: ReadonlyArray<View.Input<typeof DevicePageMessage.Type>>
     ) =>
       Centered(h).children(
         CenteredMark(h),
-        CenteredTitle(h).children(title),
-        CenteredText(h).children(text),
+        CenteredTitle(h, { class: cn(text === null && "mb-6") }).children(
+          title,
+        ),
+        text !== null && CenteredText(h).children(text),
         ...rest,
       );
 
@@ -152,7 +154,7 @@ export const DevicePageNoDeps = Html.component({
     if (code === "") {
       return box(
         "Enter the code from your terminal",
-        "dh login prints a code and waits for it to be approved here.",
+        null,
         h.form
           .class(cn("flex flex-col gap-2.5"))
           .on("submit", ({ entries }) =>
@@ -194,13 +196,10 @@ export const DevicePageNoDeps = Html.component({
       return model.outcome.decision === "approve"
         ? box(
             "The CLI is signed in",
-            "You can close this page and go back to your terminal.",
+            "Return to your terminal.",
             link(href(AppRoute.Home()), "Open the dashboard"),
           )
-        : box(
-            "The CLI was not signed in",
-            "Nothing was given access. You can close this page.",
-          );
+        : box("The CLI was not signed in", "Nothing was given access.");
     }
 
     return AsyncResult.match(h.queries.review, {
@@ -216,11 +215,11 @@ export const DevicePageNoDeps = Html.component({
           : box(
               "Sign in the CLI?",
               [
-                "A terminal is asking to sign in as ",
+                "A terminal wants to sign in as ",
                 h.b
                   .class(cn("font-medium text-foreground"))
                   .children(h.props.email),
-                ". Approve only if this is the code it shows:",
+                ". Approve only if it shows this code:",
               ],
               UserCode(h, { class: cn("mb-5") }).children(pretty(code)),
               CenteredActions(h).children(
@@ -241,7 +240,7 @@ export const DevicePageNoDeps = Html.component({
                 }).children("Deny"),
               ),
               CenteredNote(h).children(
-                "Approving gives that terminal the same access you have, until it runs dh logout.",
+                "It gets your access until it runs dh logout.",
               ),
             ),
     });

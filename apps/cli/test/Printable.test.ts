@@ -64,9 +64,9 @@ describe("a machine's name, where dh prints it", () => {
         }),
       }),
     );
-    expect(said).toContain(`${safe} is listening, online.`);
+    expect(said).toContain(`${safe}  online`);
     expect(said).not.toContain("\u001B");
-    expect(said.split("\n")[0]).toBe(`${safe} is listening, online.`);
+    expect(said.split("\n")[0]).toBe(`${safe}  online`);
   });
 
   test("the line that says who took over", () => {
@@ -74,8 +74,6 @@ describe("a machine's name, where dh prints it", () => {
       _tag: "Superseded",
       machine: Option.some(hostile),
     });
-    expect(said).toBe(
-      `${safe} is listening to this environment now, so this one has stopped.`,
-    );
+    expect(said).toBe(`Stopped: ${safe} took over listening.`);
   });
 });

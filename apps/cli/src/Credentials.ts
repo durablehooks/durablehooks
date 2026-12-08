@@ -79,7 +79,7 @@ const read = Effect.gen(function* () {
   const path = yield* file;
   const unreadable = new CredentialsUnreadable({
     path,
-    message: `${path} could not be read, so it was left as it is. A newer dh may have written it, or it is damaged: update dh, or move the file away and sign in again.`,
+    message: `Could not read ${path} (left as is). Update dh, or move the file away and log in again.`,
   });
   const text = yield* fs.readFileString(path).pipe(
     Effect.map(Option.some),

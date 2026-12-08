@@ -31,8 +31,9 @@ own). The control plane's screens (slice 5): it opens on the Overview
 workspace's received and failed over 7 days and a Busiest order (the
 ranked read), a workspace shows its usage over a window with each
 environment's, a deleted one included, and an environment a Usage
-section over 30 days beside its live Activity, shown for a deleted
-environment too. Each reads usage apart from the directory, so the
+section with its storage and last report beside its live Activity, and
+for a deleted environment, which has no Activity, its figures and chart
+over 30 days as well. Each reads usage apart from the directory, so the
 directory's part stands when the ledger cannot answer. Checked by
 `apps/web/test/admin` and the journey
 `e2e/journeys/hosted/control-plane.test.ts`, whose stacks report usage

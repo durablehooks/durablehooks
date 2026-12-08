@@ -1,7 +1,10 @@
 /**
  * A source's secret, on its screen: its state (which, when, by whom, and
  * each previous one still accepted), the form that sets it, or rolls it
- * once one is set, and **Remove**, behind a question.
+ * once one is set, and **Remove**, behind a question. With none set it is
+ * the form alone: the screen's head already says the source has no
+ * secret. The command that does the same from a terminal is in the
+ * screen's one `CLI` disclosure.
  *
  * The secret is a provider's, and is never shown again: only its last four
  * characters. It is read from the form when the form is sent (a form here
@@ -39,12 +42,17 @@ import { Button, buttonVariants } from "#ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
 import { Code } from "#ui/code";
 import { inputVariants } from "#ui/input";
-import { Hint, Label } from "#ui/label";
+import { Hint } from "#ui/label";
 import { Dot, Status } from "#ui/status";
-import { Copyable } from "../../components/Copyable.ts";
+import { InfoTip } from "#ui/tooltip";
 import { field } from "../../domain/Form.ts";
-import { defaultKeep, keepChoices, keepOf } from "../../domain/Rolling.ts";
-import * as SignatureCommands from "../../domain/SignatureCommands.ts";
+import {
+  defaultKeep,
+  keepChoices,
+  keepLabel,
+  keepOf,
+  keepTip,
+} from "../../domain/Rolling.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import { typedProblem } from "../../domain/TrySecret.ts";
 import { unlessPushed, VerificationTag } from "../../queries/tags.ts";
@@ -179,21 +187,20 @@ export const setOf = (summary: SecretSummary, verifies: boolean): Done => ({
 });
 
 /**
- * What a secret set or rolled now does, as `dh secrets set` says it, or
- * that it was removed.
+ * What was done, as a status line: the secret set or rolled, by its last
+ * four, and each previous one still accepted; or that it was removed.
  */
-export const doneText = (done: Done, source: string): string => {
+export const doneText = (done: Done): string => {
   if (done._tag === "Removed") {
-    return `Removed ${source}'s secret.`;
+    return "Secret removed";
   }
-  const kept = done.previous.map(
-    (previous) =>
-      `the one ending ${previous.lastFour} is accepted until ${Format.moment(previous.acceptedUntil)}`,
-  );
-  const first = done.verifies
-    ? `Set. ${done.name} now verifies with the secret ending ${done.lastFour}`
-    : `${done.name} now has the secret ending ${done.lastFour}`;
-  return `${[first, ...kept].join("; ")}.`;
+  return [
+    `${done.previous.length > 0 ? "Secret rolled" : "Secret set"} · ending ${done.lastFour}`,
+    ...done.previous.map(
+      (previous) =>
+        `previous ending ${previous.lastFour} accepted until ${Format.moment(previous.acceptedUntil)}`,
+    ),
+  ].join(" · ");
 };
 
 export const SecretSectionNoDeps = Html.component({
@@ -205,8 +212,6 @@ export const SecretSectionNoDeps = Html.component({
     verify: Schema.NullOr(SourceVerify),
     secret: Schema.NullOr(SourceSecret),
     now: Schema.DateTimeUtc,
-    /** Whether the stack runs with sign-in off: its commands say `--local`. */
-    local: Schema.Boolean,
     /** The page is Live: what a set or a remove changes is pushed to it. */
     pushed: Schema.Boolean,
   }),
@@ -290,47 +295,41 @@ export const SecretSectionNoDeps = Html.component({
     ClickedDismissSet: ($) => $.evolve({ done: null }),
   },
   view: (h, model) => {
-    const { source, now, local, environmentId, verify, secret } = h.props;
+    const { source, now, verify, secret } = h.props;
     const preset = verify?.preset ?? null;
     const label = SourceSetup.secretLabel(verify);
+    const tip = SourceSetup.secretTip(verify);
     const setting = h.isRunning(SetSourceSecret);
     const removingNow = model.busy === "removing";
     const rolling = secret !== null;
-    const target = { signIn: !local, environmentId };
 
+    // Which secret, by its last four, and when it was set; who set it is
+    // said on hover, beside the moment. With none, the form is the whole
+    // card: the screen's head already says the source has no secret.
     const state =
-      secret === null
-        ? Status(h, {
-            class: cn(
-              verify === null ? "text-muted-foreground" : "text-foreground",
-            ),
-          }).children(
-            Dot(h, { tone: verify === null ? "none" : "destructive" }),
-            verify === null
-              ? "No secret"
-              : "No secret: every webhook from it fails verification",
-          )
-        : h.div.children(
-            Status(h).children(
-              Dot(h, { tone: "success" }),
-              h.span.children(
-                "Ending ",
-                Code(h, { class: cn("font-medium") }).children(secret.lastFour),
-              ),
-            ),
-            h.p
-              .class(cn("mt-0.5 text-xs text-muted-foreground"))
-              .attr("title", Format.moment(secret.setAt))
-              .children(
-                `Set ${Format.ago(now, secret.setAt)}${SourceSetup.byWhom(secret.setBy)}`,
-              ),
-            secret.previous.map((previous) =>
-              h.p
-                .key(previous.lastFour + Format.moment(previous.acceptedUntil))
-                .class(cn("mt-0.5 text-xs text-muted-foreground"))
-                .children(SourceSetup.previousText(previous)),
-            ),
-          );
+      secret !== null &&
+      h.div.children(
+        Status(h).children(
+          Dot(h, { tone: "success" }),
+          h.span.children(
+            "Ending ",
+            Code(h, { class: cn("font-medium") }).children(secret.lastFour),
+          ),
+          h.span
+            .class(cn("text-muted-foreground"))
+            .attr(
+              "title",
+              `${Format.moment(secret.setAt)}${SourceSetup.byWhom(secret.setBy)}`,
+            )
+            .children(` · set ${Format.ago(now, secret.setAt)}`),
+        ),
+        secret.previous.map((previous) =>
+          h.p
+            .key(previous.lastFour + Format.moment(previous.acceptedUntil))
+            .class(cn("mt-0.5 text-xs text-muted-foreground"))
+            .children(SourceSetup.previousText(previous)),
+        ),
+      );
 
     const form = h.form
       // A new form once a secret is set, so what was typed for it is gone.
@@ -338,7 +337,7 @@ export const SecretSectionNoDeps = Html.component({
       // instance's path, which the devtools show.
       .key(`secret-form:${model.secretsSet}`)
       .attrs({ "data-slot": "secret-form", autocomplete: "off" })
-      .class(cn("mt-4 flex flex-col gap-3"))
+      .class(cn("flex flex-col gap-3"))
       .on("submit", ({ entries }) =>
         SecretSectionMessage.SubmittedSecretForm({
           secret: Redacted.make(field(entries, "secret")),
@@ -346,33 +345,54 @@ export const SecretSectionNoDeps = Html.component({
         }),
       )
       .children(
-        Label(h).children(
-          rolling ? `New ${label.toLowerCase()}` : label,
+        // Each field's name, with why beside it in a tooltip: where the
+        // provider shows the secret, and what keeping the old one is for.
+        h.div.class(cn("flex flex-col gap-1.5")).children(
+          h.div.class(cn("flex items-center gap-1")).children(
+            h.label
+              .attr("for", "source-secret")
+              .class(cn("text-sm font-medium"))
+              .children(rolling ? `New ${label.toLowerCase()}` : label),
+            tip !== undefined &&
+              InfoTip(h, {
+                key: "secret-tip",
+                props: {
+                  text: tip,
+                  label: `Where ${preset?.title ?? "the sender"} shows it`,
+                },
+              }),
+          ),
           h.input.class(inputVariants({ class: cn("font-mono") })).attrs({
+            id: "source-secret",
             name: "secret",
             type: "password",
-            // Only what reads as the start of one ("whsec_..."), never a
+            // Only what reads as the start of one ("whsec_…"), never a
             // description of it.
             placeholder:
               preset?.secret.looksLike.endsWith("...") === true
-                ? preset.secret.looksLike
+                ? preset.secret.looksLike.replace(/\.\.\.$/, "…")
                 : "",
             autocomplete: "off",
             spellcheck: "false",
             "data-1p-ignore": "",
             required: "",
           }),
-          preset !== null &&
-            h.span
-              .class(cn("text-xs font-normal text-muted-foreground"))
-              .children(`${preset.title}: ${preset.secret.foundAt}.`),
         ),
         rolling &&
-          Label(h, { class: cn("max-w-80") }).children(
-            "Keep accepting the old one?",
+          h.div.class(cn("flex max-w-80 flex-col gap-1.5")).children(
+            h.div.class(cn("flex items-center gap-1")).children(
+              h.label
+                .attr("for", "source-secret-keep")
+                .class(cn("text-sm font-medium"))
+                .children(keepLabel),
+              InfoTip(h, {
+                key: "keep-tip",
+                props: { text: keepTip, label: "About keeping it" },
+              }),
+            ),
             h.select
               .class(inputVariants())
-              .attr("name", "keep")
+              .attrs({ id: "source-secret-keep", name: "keep" })
               .children(
                 keepChoices.map((choice) =>
                   h.option
@@ -383,11 +403,6 @@ export const SecretSectionNoDeps = Html.component({
                     })
                     .children(choice.label),
                 ),
-              ),
-            h.span
-              .class(cn("text-xs font-normal text-muted-foreground"))
-              .children(
-                "While it is, a webhook signed with either passes, so the sender can change over without one held.",
               ),
           ),
         h.div.class(cn("flex flex-wrap items-center gap-2")).children(
@@ -411,18 +426,18 @@ export const SecretSectionNoDeps = Html.component({
       .attrs({ id: "secret", "data-slot": "secret-section" })
       .children(
         CardHeader(h).children(CardTitle(h).children(label)),
-        CardContent(h).children(
+        CardContent(h, { class: cn("flex flex-col gap-4") }).children(
           state,
           model.done !== null &&
             Banner(h, {
               variant: "success",
-              class: cn("mt-3 mb-0 flex-nowrap items-start"),
+              class: cn("mb-0 flex-nowrap items-start"),
             })
               .attr("role", "status")
               .children(
                 h.span
                   .class(cn("min-w-0 flex-1"))
-                  .children(doneText(model.done, source)),
+                  .children(doneText(model.done)),
                 Button(h, {
                   variant: "ghost",
                   size: "sm",
@@ -432,21 +447,9 @@ export const SecretSectionNoDeps = Html.component({
               ),
           form,
           model.error !== null &&
-            Hint(h, { tone: "destructive", class: cn("mt-2") })
+            Hint(h, { tone: "destructive" })
               .attr("role", "alert")
               .children(model.error),
-          h.p
-            .class(cn("mt-4 text-xs text-muted-foreground"))
-            .children(
-              "From the terminal, where it is asked for without echo and never kept in your shell's history:",
-            ),
-          Copyable(h, {
-            key: "set-command",
-            text: rolling
-              ? SignatureCommands.rollSecret(target, source)
-              : SignatureCommands.setSecret(target, source),
-            label: "Copy the command that sets the secret",
-          }),
         ),
         AlertDialog(h, {
           props: { open: model.removing },
@@ -472,10 +475,10 @@ export const SecretSectionNoDeps = Html.component({
                       ),
                       AlertDialogDescription(h, alertDialog).children(
                         verify === null
-                          ? "It and any previous one are deleted. It cannot be read back, so to use it again it must be set again."
+                          ? "It and any previous one are deleted."
                           : verify.mode === "enforce"
-                            ? "It and any previous one are deleted, and every webhook from it is held from now on, until a secret is set again."
-                            : "It and any previous one are deleted, and every webhook from it fails verification from now on, and is delivered anyway, until a secret is set again.",
+                            ? "Every webhook from it is held until a secret is set."
+                            : "Every webhook from it fails verification, and is still delivered, until a secret is set.",
                       ),
                     ),
                     AlertDialogFooter(h).children(

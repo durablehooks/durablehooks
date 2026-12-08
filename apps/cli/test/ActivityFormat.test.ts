@@ -39,14 +39,14 @@ describe("ActivityFormat", () => {
   test("states the window, its counts, then sources and destinations", () => {
     expect(ActivityFormat.summary(activity())).toBe(
       [
-        "The last 24 hours, to 2026-11-28T12:00:00.000Z",
+        "Last 24 hours, to 2026-11-28T12:00:00.000Z",
         "",
         "  received   12,482  (11,547 in the 24 hours before)",
         "  delivered  13,904",
         "  failed     37",
-        "  retried    0       (attempts that failed, to be tried again)",
+        "  retried    0",
         "  pending    3       (now)",
-        "  response   142 ms median, 611 ms p95",
+        "  response   142 ms p50, 611 ms p95",
         "",
         "Sources",
         "  stripe  8,214 received  9,000 delivered  0 failed  0 retried",
@@ -69,9 +69,7 @@ describe("ActivityFormat", () => {
       }),
     );
 
-    expect(text).toContain(
-      "  retried    14      (attempts that failed, to be tried again)",
-    );
+    expect(text).toContain("  retried    14\n");
     expect(text.split("\n").slice(-3)).toEqual([
       "Destinations",
       "  user-sync  1,075 delivered  37 failed  9 retried",
@@ -89,7 +87,7 @@ describe("ActivityFormat", () => {
       }),
     );
 
-    expect(text).toContain("The last hour, to");
+    expect(text).toContain("Last hour, to");
     expect(text).toContain("response   -");
     expect(text).not.toContain("Sources");
     expect(text).not.toContain("Destinations");
@@ -119,9 +117,7 @@ describe("ActivityFormat", () => {
         ],
       }),
     );
-    expect(text).toContain(
-      "  held       14      (of those received: failed verification, not delivered)",
-    );
+    expect(text).toContain("  held       14\n");
     expect(text).toContain(
       "  stripe  8,214 received  14 held  9,000 delivered  0 failed  0 retried",
     );

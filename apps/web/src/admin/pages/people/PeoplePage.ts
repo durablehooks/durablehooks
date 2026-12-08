@@ -90,13 +90,7 @@ export const PeoplePageNoDeps = Html.component({
               ),
               h.div
                 .class(cn("truncate text-xs text-muted-foreground"))
-                .children(
-                  person.name,
-                  // A phone has no room for the column of last active.
-                  h.span
-                    .class(cn("sm:hidden"))
-                    .children(` · ${lastActive(now, person.lastActiveAt)}`),
-                ),
+                .children(person.name),
             ),
           ),
           TableCell(h, {
@@ -124,8 +118,6 @@ export const PeoplePageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "People",
-        description:
-          "Everyone with an account, across every tenant. Open one for their workspaces and sessions.",
       }),
       FilterBar(h).children(
         FilterSearch(h, {
@@ -148,16 +140,13 @@ export const PeoplePageNoDeps = Html.component({
               ? email !== undefined
                 ? State(h, {
                     title: "Nobody matches",
-                    text: `No account's address has "${email}" in it.`,
                   })
                 : before !== undefined
                   ? State(h, {
                       title: "Nobody older",
-                      text: "This is the first account there was.",
                     })
                   : State(h, {
                       title: "Nobody has an account yet",
-                      text: "People appear here once they sign up.",
                     })
               : [
                   Table(h).children(

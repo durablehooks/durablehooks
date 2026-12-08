@@ -120,7 +120,11 @@ describe("RequestsPage", () => {
       s.expect(Locator.text("1 of 1 failed")).toExist();
       s.expect(Locator.text("Not routed")).toExist();
       s.expect(Locator.text("41s ago")).toHaveCount(3);
-      s.expect(Locator.text("1.2 KB")).toHaveCount(3);
+      // Its size and identifier are its own page's, not a column's.
+      s.expect(Locator.text("1.2 KB")).toBeAbsent();
+      s.expect(
+        HtmlLocator.role("columnheader", { name: "Identifier" }),
+      ).toBeAbsent();
       s.expect(
         HtmlLocator.role("link", { name: "POST/clerk?event=user.created" }),
       ).toHaveAttribute(
@@ -258,7 +262,7 @@ describe("RequestsPage", () => {
           HtmlLocator.role("columnheader", { name: "data.object.amount" }),
         ).toExist();
         s.expect(HtmlLocator.role("columnheader", { name: "type" })).toExist();
-        s.expect(HtmlLocator.role("columnheader")).toHaveCount(7);
+        s.expect(HtmlLocator.role("columnheader")).toHaveCount(5);
         s.expect(Locator.text("1200")).toExist();
         s.expect(Locator.text('"invoice.paid"')).toExist();
         s.expect(Locator.text("–")).toHaveCount(2);
@@ -435,11 +439,7 @@ describe("RequestsPage", () => {
 
   describe("a request beside the list", () => {
     const rows = { items: [request(1), request(2), request(3)], next: null };
-    const link = (n: number) =>
-      Locator.inside(
-        HtmlLocator.role("row", { name: new RegExp(requestId(n).slice(-4)) }),
-        Locator.attr("data-slot", "row-link"),
-      );
+    const link = (n: number) => Locator.attr("data-request", requestId(n));
     const panel = HtmlLocator.role("complementary", { name: "The request" });
     /** The commands the last step asked for, by name, in order. */
     const asked = (s: {
@@ -494,7 +494,7 @@ describe("RequestsPage", () => {
     );
 
     it.effect(
-      "the open request is drawn beside the list, its row marked, and the list narrower",
+      "the open request is drawn beside the list, and its row marked",
       () =>
         Effect.gen(function* () {
           const s = yield* open({ request: requestId(2) });
@@ -503,12 +503,6 @@ describe("RequestsPage", () => {
           s.expect(panel).toExist();
           s.expect(link(2)).toHaveAttribute("aria-current", "true");
           s.expect(Locator.attr("aria-current", "true")).toHaveCount(1);
-          expect(
-            String(
-              s.get(HtmlLocator.role("columnheader", { name: "Identifier" }))
-                .attrs?.class,
-            ),
-          ).toMatch(/(^| )hidden( |$)/);
           // Its read is the list's without the request open.
           expect(
             s.current.queryInfo().find((query) => query.name === "page")?.args,

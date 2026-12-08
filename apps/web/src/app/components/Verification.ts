@@ -1,9 +1,10 @@
 /**
  * How every screen shows a verdict (docs/signatures.md, "The dashboard"):
  * the mark a request's row carries, the mark of a test event, the check
- * step by step, and why a check failed with what to do about it. The
- * request's Verification card and a test event's result on a source's
- * screen draw a check with the same pieces, so the two read alike.
+ * step by step, a line each, and why a check failed, with what to do
+ * about it behind an ⓘ. The request's Verify card and a test event's
+ * result on a source's screen draw a check with the same pieces, so the
+ * two read alike.
  *
  * View functions: what they say is `domain/Verdict.ts`'s, the look is the
  * component library's.
@@ -15,13 +16,12 @@ import { cn } from "#lib/cn";
 import { Badge, type BadgeVariant } from "#ui/badge";
 import {
   Checklist,
-  ChecklistDetail,
   ChecklistFacts,
   ChecklistItem,
   ChecklistTitle,
 } from "#ui/checklist";
-import { Code } from "#ui/code";
 import * as Icons from "#ui/icons";
+import { InfoTip } from "#ui/tooltip";
 import * as Verdict from "../domain/Verdict.ts";
 
 const markVariants: Readonly<Record<Verdict.Mark, BadgeVariant>> = {
@@ -58,18 +58,16 @@ export const TestMark = <M>(
 ) =>
   Badge(h, { class: options.class })
     .attrs({
-      title: "A test event, sent from Durablehooks, not by the provider.",
+      title: "Signed and sent by Durablehooks, not the provider",
       "data-slot": "test-event",
     })
     .children(Icons.Flask(h, 10), "Test");
 
-/** Text that may name commands in backticks, with those set as code. */
-export const Said = <M>(h: Html.H<M>, text: string) =>
-  Verdict.pieces(text).map((piece, index) =>
-    piece.code ? Code(h).key(String(index)).children(piece.text) : piece.text,
-  );
-
-/** Every step of a check, each passed or not, with what it found. */
+/**
+ * Every step of a check, each passed or not: one line each, its short name
+ * and what it found beside it, and under a step that compares times, the
+ * times.
+ */
 export const CheckSteps = <M>(
   h: Html.H<M>,
   check: Check,
@@ -79,19 +77,28 @@ export const CheckSteps = <M>(
     .attr("data-slot", "check-steps")
     .children(
       Verdict.stepsOf(check).map((step, index) =>
-        ChecklistItem(h, { passed: step.passed })
+        ChecklistItem(h, { passed: step.passed, class: cn("pb-2.5") })
           .key(String(index))
           .children(
-            ChecklistTitle(h, { title: step.title, passed: step.passed }),
-            ChecklistDetail(h).children(step.detail),
+            ChecklistTitle(h, {
+              title: step.title,
+              passed: step.passed,
+              class: cn("flex-wrap gap-x-2 gap-y-0"),
+            }).children(
+              step.detail !== "" &&
+                h.span
+                  .attr("data-slot", "step-detail")
+                  .class(cn("min-w-0 text-xs text-muted-foreground"))
+                  .children(step.detail),
+            ),
             step.facts.length > 0 && ChecklistFacts(h, { facts: step.facts }),
           ),
       ),
     );
 
 /**
- * Why a check failed, and what to do about it: the reason, as the
- * signatures context says it, the provider's hint, and the remedy.
+ * Why a check failed, as the signatures context says it, with what the
+ * provider is known to do and what to do about it behind an ⓘ beside it.
  */
 export const Reason = <M>(
   h: Html.H<M>,
@@ -99,30 +106,20 @@ export const Reason = <M>(
   scheme: string,
   options: {
     readonly class?: string | undefined;
-    /** Whether it is held, so checking it again is worth saying. */
+    /** Whether it is held. What to do is the same either way. */
     readonly held?: boolean | undefined;
   } = {},
-) => {
-  const hint = Verdict.hintOf(reason, scheme);
-  return h.div
+) =>
+  h.div
     .attrs({ "data-slot": "reason", "data-reason": reason._tag })
-    .class(
-      cn(
-        "rounded-md border border-destructive/30 bg-destructive/5 px-3.5 py-3",
-        options.class,
-      ),
-    )
+    .class(cn("flex items-start gap-1", options.class))
     .children(
-      h.p
-        .class(cn("font-medium text-foreground"))
-        .children(Verdict.reasonText(reason, scheme)),
-      hint !== undefined &&
-        h.p.class(cn("mt-1 text-muted-foreground")).children(Said(h, hint)),
-      h.p
-        .class(cn("mt-2 text-foreground"))
-        .children(
-          h.span.class(cn("font-medium")).children("What to do: "),
-          Verdict.remedy(reason, scheme, options.held ?? true),
-        ),
+      h.span.class(cn("min-w-0")).children(Verdict.reasonText(reason, scheme)),
+      InfoTip(h, {
+        key: "reason-tip",
+        props: {
+          text: Verdict.reasonTip(reason, scheme),
+          label: "What to do",
+        },
+      }),
     );
-};

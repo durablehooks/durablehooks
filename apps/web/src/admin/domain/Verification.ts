@@ -36,27 +36,28 @@ export const secretState = (source: OperatorSource): SecretState =>
         ? "missing-held"
         : "missing-delivered";
 
-/** The words beside a secret's mark, and what they mean, for a pointer. */
+/**
+ * The words beside a secret's mark, and why it stands so, for a pointer:
+ * a fragment that says what the label cannot.
+ */
 export const secretWords: Readonly<
   Record<SecretState, { readonly label: string; readonly title: string }>
 > = {
   set: {
     label: "Secret set",
-    title: "The source has a secret to check its webhooks with.",
+    title: "Which secret is never shown here",
   },
   "missing-held": {
-    label: "No secret: all held",
-    title:
-      "It verifies and has no secret, so every webhook from it fails verification and is held.",
+    label: "No secret",
+    title: "Every webhook fails its check and is held",
   },
   "missing-delivered": {
     label: "No secret",
-    title:
-      "It verifies in report mode and has no secret, so every webhook from it fails verification, and is delivered anyway.",
+    title: "Every webhook fails its check; report mode delivers it",
   },
   unused: {
     label: "Not verified",
-    title: "Its webhooks are not checked.",
+    title: "Its webhooks are not checked",
   },
 };
 

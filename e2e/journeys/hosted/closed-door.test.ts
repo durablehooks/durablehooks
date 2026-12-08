@@ -82,9 +82,7 @@ journey(
         code: 1,
         stdout: "",
       });
-      expect(result.stderr).toContain(
-        "Sign in with `dh login`, or give a key with --api-key or DURABLEHOOKS_API_KEY.",
-      );
+      expect(result.stderr).toContain("Log in (dh login), or pass --api-key.");
     }
     // Nothing was made or changed for the stranger.
     const dh = yield* (yield* owner).cli({ environment: place });
@@ -100,12 +98,8 @@ journey(
       "list",
     );
     expect(environments.map((one) => one.name)).not.toContain("stolen");
-    expect((yield* dh.run("routing")).stdout).toContain(
-      "No routing has been applied.",
-    );
-    expect((yield* dh.run("keys", "list")).stdout).toContain(
-      "This environment has no API keys.",
-    );
+    expect((yield* dh.run("routing")).stdout).toContain("No routing applied:");
+    expect((yield* dh.run("keys", "list")).stdout).toContain("No API keys.");
   }),
 );
 

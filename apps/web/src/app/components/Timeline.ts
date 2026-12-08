@@ -1,9 +1,11 @@
 /**
- * A request's timeline, as its page draws it (docs/timeline.md): the
- * pipeline, a line of four stages that says where the webhook got to; and
- * the timeline's card, a row per stage and a lane per delivery on one
- * time axis, every attempt a bar that can be chosen, every wait a labelled
- * break, and each lane's state at its end.
+ * A request's timeline, as its page draws it (docs/timeline.md): one card,
+ * a row per stage (Received, Verify, Route, then Deliver) and a lane per
+ * delivery on one time axis, every attempt a bar that can be chosen, every
+ * wait a labelled break. A row says its stage's name and its state in a
+ * word; why, and what each attempt came to in full, are the detail of
+ * what is chosen, below the card. Verify and Route are chosen by their
+ * rows, an attempt by its bar.
  *
  * View functions, in the page's own messages: choosing a stage or an
  * attempt is the `choose` the page gives. What is said is
@@ -13,8 +15,9 @@
  * It is a list to a screen reader, row by row, each attempt a button named
  * in words ("Attempt 2: 500, 1.2 seconds, after a wait of 30 seconds"),
  * the bars beside the words and never instead of them. Narrower than
- * `sm` there is no axis: each lane is a list of what happened in it, the
- * time since the line before in the margin.
+ * `sm` there is no axis: the stages are rows to choose, as on the axis,
+ * and each lane a list of what happened in it, the time since the line
+ * before in the margin.
  */
 import type { Timeline as TimelineData } from "@durablehooks/api/Timeline";
 import type { Lane } from "@durablehooks/delivery/domain/RequestTimeline";
@@ -24,8 +27,6 @@ import { DateTime, Duration } from "effect";
 import { cn } from "#lib/cn";
 import { Button } from "#ui/button";
 import { Card, CardHeader, CardTitle } from "#ui/card";
-import { Code } from "#ui/code";
-import { TextLink } from "#ui/link";
 import {
   StageMark,
   TrackBar,
@@ -42,7 +43,6 @@ import {
   TrackListItem,
   TrackName,
   TrackNext,
-  TrackNote,
   TrackRow,
   TrackRows,
   TrackScroller,
@@ -67,10 +67,6 @@ export interface TimelineOptions<Msg> {
   readonly chosen: Words.Choice;
   readonly names: Words.Names;
   readonly choose: (choice: Words.Choice) => Msg;
-  /** Where setting up verification is: the source's screen, if it has one. */
-  readonly sourcePage: string | null;
-  /** Where connections are made. */
-  readonly connections: string;
   /**
    * Replay for a delivery that ended with no attempt (a machine's no
    * machine took): it has no attempt's detail to replay it from, so its
@@ -81,7 +77,7 @@ export interface TimelineOptions<Msg> {
   readonly replaying: (lane: Lane) => boolean;
   /**
    * Drawn in a narrow column whatever the window's width (the panel beside
-   * a list): the pipeline stacked and each lane a list, as on a phone.
+   * a list): no axis, as on a phone.
    */
   readonly narrow?: boolean | undefined;
 }
@@ -102,15 +98,122 @@ const isChosen = (chosen: Words.Choice, choice: Words.Choice): boolean =>
     ? choice._tag === "Step" && choice.step === chosen.step
     : choice._tag === "Attempt" && choice.attemptId === chosen.attemptId;
 
-/** Text naming something as code where it says `{}`. */
-const withCode = <M>(
+/** A stage as its row says it, on the axis and on a phone alike. */
+interface Stage {
+  readonly key: "received" | "verify" | "route" | "deliver";
+  readonly title: string;
+  readonly state: Words.StageState;
+  /** Its state in a word; none for Received, which is always done. */
+  readonly word: string | null;
+  /** What choosing its row chooses, if it can be chosen. */
+  readonly choice: Words.Choice | null;
+}
+
+/**
+ * The stages before the lanes: Received, Verify and Route; and Deliver
+ * too, as a row of its own, when there is no lane to say how it stands.
+ */
+const stagesOf = (timeline: TimelineData): ReadonlyArray<Stage> => {
+  const verify = Words.verifyOf(timeline);
+  const route = Words.routeOf(timeline);
+  const deliver = Words.deliverOf(timeline);
+  return [
+    {
+      key: "received",
+      title: "Received",
+      state: "done",
+      word: null,
+      choice: null,
+    },
+    {
+      key: "verify",
+      title: "Verify",
+      state: verify.state,
+      word: Words.verifyWord(verify),
+      choice: { _tag: "Step", step: "verify" },
+    },
+    {
+      key: "route",
+      title: "Route",
+      state: route.state,
+      word: Words.routeWord(route),
+      choice: { _tag: "Step", step: "route" },
+    },
+    ...(timeline.lanes.length === 0
+      ? [
+          {
+            key: "deliver",
+            title: "Deliver",
+            state: deliver.state,
+            word: Words.deliverWord(deliver),
+            choice: null,
+          } as const,
+        ]
+      : []),
+  ];
+};
+
+/**
+ * A row's name in a line: its mark, its title, and its state in a word at
+ * the end, red where it failed.
+ */
+const StageName = <M>(
   h: Html.H<M>,
-  said: { readonly text: string; readonly code: string | null },
+  title: string,
+  word: string | null,
+  state: Words.StageState,
+) => [
+  StageMark(h, { state }),
+  h.span
+    .class(
+      cn("truncate font-medium", state === "idle" && "text-faint-foreground"),
+    )
+    .children(title),
+  word !== null && " ",
+  word !== null &&
+    h.span
+      .attr("data-slot", "stage-state")
+      .class(
+        cn(
+          "ml-auto shrink-0 pl-2 text-xs",
+          state === "failed"
+            ? "text-destructive"
+            : state === "idle"
+              ? "text-faint-foreground"
+              : "text-muted-foreground",
+        ),
+      )
+      .children(word),
+];
+
+/** A stage's row, as a button that chooses it where it can be chosen. */
+const StageChooser = <M>(
+  h: Html.H<M>,
+  options: TimelineOptions<M>,
+  stage: Stage,
+  className: string,
 ) => {
-  const [before = "", rest = ""] = said.text.split("{}");
-  return said.code === null
-    ? said.text
-    : [before, Code(h).children(said.code), rest];
+  const line = StageName(h, stage.title, stage.word, stage.state);
+  if (stage.choice === null) {
+    return h.span
+      .class(cn("flex min-w-0 items-center gap-1.5", className))
+      .children(line);
+  }
+  const pressed = isChosen(options.chosen, stage.choice);
+  return h.button
+    .attrs({
+      type: "button",
+      "aria-pressed": pressed ? "true" : "false",
+      "aria-label": `${stage.title}: ${stage.word ?? ""}`,
+    })
+    .class(
+      cn(
+        "flex min-w-0 cursor-pointer items-center gap-1.5 text-left hover:bg-accent",
+        className,
+      ),
+    )
+    .on("click", options.choose(stage.choice))
+    .children(line);
 };
 
 /** Replay for a lane that ended with no attempt, named for its delivery. */
@@ -126,122 +229,6 @@ const ReplayLane = <M>(h: Html.H<M>, options: TimelineOptions<M>, lane: Lane) =>
       "data-slot": "replay-lane",
     })
     .children("Replay");
-
-// The pipeline.
-
-/**
- * The four stages in a line, each with its mark and a line saying how it
- * stands: where the webhook got to, and where it stopped. Verify and
- * Route can be chosen.
- */
-export const Pipeline = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
-  const { timeline, now, chosen, choose } = options;
-  const source = timeline.request.source;
-  const stages = timeline.stages.map((stage) => {
-    switch (stage._tag) {
-      case "Received":
-        return {
-          key: "received",
-          title: "Received",
-          state: stage.state,
-          said: Words.receivedLine(timeline.request),
-          choice: null,
-        };
-      case "Verify":
-        return {
-          key: "verify",
-          title: "Verify",
-          state: stage.state,
-          said: Words.verifyLine(stage),
-          choice: { _tag: "Step", step: "verify" } as const,
-        };
-      case "Route":
-        return {
-          key: "route",
-          title: "Route",
-          state: stage.state,
-          said: Words.routeLine(stage, source),
-          choice: { _tag: "Step", step: "route" } as const,
-        };
-      case "Deliver":
-        return {
-          key: "deliver",
-          title: "Deliver",
-          state: stage.state,
-          said: Words.deliverLine(stage, timeline.lanes, now),
-          choice: null,
-        };
-    }
-  });
-  return Card(h, { class: cn("mb-4") })
-    .attrs({ "aria-label": "Pipeline", "data-slot": "pipeline" })
-    .children(
-      h.ol
-        .class(
-          cn(
-            "flex items-stretch p-3.5 max-sm:flex-col max-sm:gap-2.5",
-            options.narrow === true && "flex-col gap-2.5",
-          ),
-        )
-        .children(
-          stages.map((stage) => {
-            const body = [
-              StageMark(h, { state: stage.state, class: cn("mt-0.5") }),
-              h.span.class(cn("min-w-0 text-left")).children(
-                h.span
-                  .class(
-                    cn(
-                      "block font-medium",
-                      stage.state === "idle" && "text-faint-foreground",
-                    ),
-                  )
-                  .children(stage.title),
-                h.span
-                  .class(
-                    cn(
-                      "block text-xs",
-                      stage.state === "idle"
-                        ? "text-faint-foreground"
-                        : "text-muted-foreground",
-                    ),
-                  )
-                  .attr("data-slot", "stage-said")
-                  .children(stage.said),
-              ),
-            ];
-            const pressed =
-              stage.choice !== null && isChosen(chosen, stage.choice);
-            return h.li
-              .key(stage.key)
-              .attrs({ "data-stage": stage.key, "data-state": stage.state })
-              .class(
-                cn(
-                  "min-w-0 flex-1 border-l pl-3.5 first:border-l-0 first:pl-0 max-sm:border-l-0 max-sm:pl-0",
-                  options.narrow === true && "border-l-0 pl-0",
-                ),
-              )
-              .children(
-                stage.choice === null
-                  ? h.div.class(cn("flex items-start gap-2.5")).children(body)
-                  : h.button
-                      .attrs({
-                        type: "button",
-                        "aria-pressed": pressed ? "true" : "false",
-                        "aria-label": `${stage.title}: ${stage.said}`,
-                      })
-                      .class(
-                        cn(
-                          "-m-1 flex w-full cursor-pointer items-start gap-2.5 rounded-md p-1 hover:bg-accent",
-                          pressed && "bg-accent",
-                        ),
-                      )
-                      .on("click", choose(stage.choice))
-                      .children(body),
-              );
-          }),
-        ),
-    );
-};
 
 // The card.
 
@@ -293,18 +280,12 @@ const outcomeBefore = (step: Axis.Drawn | undefined): string | null =>
 
 /**
  * The timeline's card: a row per stage, then a lane per delivery, all on
- * one axis. `empty` is shown in the place of the lanes when there are
- * none: why nothing was delivered.
+ * one axis. With no lane (held, or sent nowhere), Deliver is a row of its
+ * own that says so in its word.
  */
-export const TimelineCard = <
-  M,
-  C extends View.Input<M, unknown> = never,
-  B extends View.Input<M, unknown> = never,
->(
+export const TimelineCard = <M, B extends View.Input<M, unknown> = never>(
   h: Html.H<M>,
   options: TimelineOptions<M> & {
-    /** What stands in the place of the lanes when there are none. */
-    readonly empty?: C | undefined;
     /** What the card's head says beside its title: how fresh it is. */
     readonly beside?: B | undefined;
   },
@@ -313,7 +294,6 @@ export const TimelineCard = <
   const { axis, lanes } = layout(timeline);
   const verify = Words.verifyOf(timeline);
   const route = Words.routeOf(timeline);
-  const deliver = Words.deliverOf(timeline);
   const source = timeline.request.source;
   const at = (time: DateTime.Utc) => Axis.left(axis, ms(time));
   const minWidth =
@@ -326,73 +306,24 @@ export const TimelineCard = <
     }).key(`break-${index}`),
   );
 
-  /** A row's name: its mark, its title, and a line under it. */
-  const name = (
-    title: string,
-    lines: ReadonlyArray<string>,
-    state: Words.StageState,
-  ) => [
-    h.span
-      .class(
-        cn(
-          "flex min-w-0 items-center gap-1.5 font-medium",
-          state === "idle" && "text-faint-foreground",
-        ),
-      )
-      .children(
-        StageMark(h, { state }),
-        h.span.class(cn("truncate")).children(title),
-      ),
-    ...lines.map((line, index) =>
-      h.span
-        .key(String(index))
-        .class(
-          cn(
-            "truncate text-xs",
-            state === "idle" || index > 0
-              ? "text-faint-foreground"
-              : "text-muted-foreground",
-          ),
-        )
-        .attr("title", line)
-        .children(line),
-    ),
-  ];
-
-  /** A stage's row, which can be chosen when `choice` is given. */
-  const stageRow = <T extends View.Input<M, unknown>>(
-    key: string,
-    title: string,
-    line: string,
-    state: Words.StageState,
-    track: T,
-    choice: Words.Choice | null,
-  ) => {
-    const pressed = choice !== null && isChosen(chosen, choice);
-    return TrackRow(h, { chosen: pressed })
-      .key(key)
-      .attr("data-row", key)
+  /** A stage's row: its name, and what happened in it on the axis. */
+  const stageRow = <T extends View.Input<M, unknown>>(stage: Stage, track: T) =>
+    TrackRow(h, {
+      chosen: stage.choice !== null && isChosen(chosen, stage.choice),
+    })
+      .key(stage.key)
+      .attrs({
+        "data-row": stage.key,
+        "data-stage": stage.key,
+        "data-state": stage.state,
+        "data-slot": stage.key === "deliver" ? "nothing-delivered" : undefined,
+      })
       .children(
         TrackName(h).children(
-          choice === null
-            ? name(title, [line], state)
-            : h.button
-                .attrs({
-                  type: "button",
-                  "aria-pressed": pressed ? "true" : "false",
-                  "aria-label": `${title}: ${line}`,
-                })
-                .class(
-                  cn(
-                    "-mx-1 flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-sm px-1 text-left hover:bg-accent",
-                  ),
-                )
-                .on("click", choose(choice))
-                .children(name(title, [line], state)),
+          StageChooser(h, options, stage, cn("-mx-1 rounded-sm px-1 py-0.5")),
         ),
         TrackCell(h).children(TrackBox(h).children(breaks, track)),
       );
-  };
 
   // Along the top: a clock where each burst begins, and each break's length.
   const shownClocks = Axis.clocks(axis, (moment) =>
@@ -432,91 +363,75 @@ export const TimelineCard = <
       ),
     );
 
-  const received = stageRow(
+  /**
+   * A moment on a stage's row: a dot, its words to a pointer and a screen
+   * reader. The row's word says how the stage stands, and the detail
+   * below why, so nothing is written beside it.
+   */
+  const moment = (
+    key: string,
+    time: DateTime.Utc,
+    tone: "success" | "destructive" | "link",
+    said: string,
+  ) => [
+    TrackDot(h, { tone, left: at(time) })
+      .key(key)
+      .attr("title", `${said} · ${Words.clockMillis(time)}`),
+    h.span.key(`${key}-said`).class(cn("sr-only")).children(said),
+  ];
+
+  const received = moment(
     "received",
-    "Received",
-    Words.receivedLine(timeline.request),
-    "done",
-    [
-      TrackDot(h, { tone: "success", left: at(timeline.request.receivedAt) }),
-      TrackLabel(h, {
-        left: after(at(timeline.request.receivedAt), 8),
-        mono: true,
-      }).children(Words.clockMillis(timeline.request.receivedAt)),
-    ],
-    null,
+    timeline.request.receivedAt,
+    "success",
+    `Received at ${Words.clockMillis(timeline.request.receivedAt)}`,
   );
 
-  const verifyTrack =
-    verify.state === "idle"
-      ? TrackNote(h)
-          .attr("data-slot", "not-verified")
-          .children(
-            withCode(h, Words.notVerified(source)),
-            options.sourcePage !== null && [
-              " · ",
-              TextLink(h, { href: options.sourcePage }).children(
-                "Set up verification",
-              ),
-            ],
-          )
-      : [
-          ...verify.checks.flatMap((check, index) => {
-            const failed = check.verification?.status === "failed";
-            const last = index === verify.checks.length - 1;
-            return [
-              TrackDot(h, {
-                tone: failed ? "destructive" : "success",
-                left: at(check.at),
-              }).key(`check-${index}`),
-              TrackLabel(h, {
-                left: last ? after(at(check.at), 8) : at(check.at),
-                place: last ? "middle" : "below",
-                tone: last ? "default" : failed ? "destructive" : "success",
-              })
-                .key(`check-label-${index}`)
-                .children(Words.checkLine(check, names)),
-            ];
-          }),
-          ...verify.checks.slice(1).flatMap((check, index) => {
-            const before = verify.checks[index];
-            if (before === undefined) return [];
-            const from = Axis.place(axis, ms(before.at));
-            const to = Axis.place(axis, ms(check.at));
-            return [
-              TrackWait(h, {
-                left: after(Axis.cssOf(axis, from), 6),
-                width: after(Axis.span(axis, from, to), -12),
-              }).key(`check-wait-${index}`),
-            ];
-          }),
-        ];
+  const verifyTrack = [
+    ...verify.checks.flatMap((check, index) =>
+      moment(
+        `check-${index}`,
+        check.at,
+        check.verification?.status === "failed" ? "destructive" : "success",
+        Words.checkLine(check, names),
+      ),
+    ),
+    ...verify.checks.slice(1).flatMap((check, index) => {
+      const before = verify.checks[index];
+      if (before === undefined) return [];
+      const from = Axis.place(axis, ms(before.at));
+      const to = Axis.place(axis, ms(check.at));
+      return [
+        TrackWait(h, {
+          left: after(Axis.cssOf(axis, from), 6),
+          width: after(Axis.span(axis, from, to), -12),
+        }).key(`check-wait-${index}`),
+      ];
+    }),
+  ];
 
+  // Held or sent nowhere, Route did nothing, and its row's word says so.
   const routeTrack =
-    route.state === "idle"
-      ? TrackNote(h)
-          .attr("data-slot", "not-routed")
-          .children(withCode(h, Words.notRouted(source)), [
-            " · ",
-            TextLink(h, { href: options.connections }).children(
-              "See connections",
-            ),
-          ])
-      : route.state === "waiting" || route.at === null
-        ? TrackNote(h).children(Words.routeLine(route, source))
-        : [
-            TrackDot(h, { tone: "success", left: at(route.at) }),
-            TrackLabel(h, { left: after(at(route.at), 8) }).children(
-              Words.routeLine(route, source),
-            ),
-            ...route.destinations
-              .filter((destination) => destination.by === "replay")
-              .map((destination) =>
-                TrackDot(h, { tone: "link", left: at(destination.at) }).key(
-                  destination.deliveryId,
-                ),
+    route.state !== "done" || route.at === null
+      ? null
+      : [
+          ...moment(
+            "routed",
+            route.at,
+            "success",
+            Words.routeLine(route, source),
+          ),
+          ...route.destinations
+            .filter((destination) => destination.by === "replay")
+            .flatMap((destination) =>
+              moment(
+                destination.deliveryId,
+                destination.at,
+                "link",
+                `${destination.destination} added by a replay`,
               ),
-          ];
+            ),
+        ];
 
   /** Everything drawn on a lane's track. */
   const laneTrack = ({ lane, drawn }: DrawnLane) =>
@@ -677,9 +592,12 @@ export const TimelineCard = <
               .attr("title", Words.clockMillis(step.at))
               .children(Words.nextLine(step, now)),
           );
-        case "Ended":
+        case "Ended": {
+          // The lane's word says it failed; why is written where it ended
+          // only when no attempt says it, beside its own Replay.
+          const why = Words.endedWhy(step);
+          const replays = replayedFromLane(lane, index === drawn.length - 1);
           return h.span.key(key).children(
-            // The lane's own line says how it ended: drawn, it is a mark.
             TrackFlag(h, { tone: "destructive", left: at(step.at) }).attr(
               "title",
               Words.endedText(step),
@@ -687,12 +605,18 @@ export const TimelineCard = <
             h.span
               .class(cn("sr-only"))
               .children(`${Words.endedLine(step)}. ${Words.endedText(step)}`),
-            replayedFromLane(lane, index === drawn.length - 1) &&
+            (why !== null || replays) &&
               TrackLabel(h, {
                 left: after(at(step.at), 10),
-                class: cn("pointer-events-auto"),
-              }).children(ReplayLane(h, options, lane)),
+                tone: "destructive",
+                class: cn("pointer-events-auto inline-flex items-center gap-2"),
+              }).children(
+                why !== null &&
+                  h.span.attr("aria-hidden", "true").children(why),
+                replays && ReplayLane(h, options, lane),
+              ),
           );
+        }
         case "Folded": {
           const from = Axis.place(axis, ms(step.from));
           return h.span.key(key).children(
@@ -710,19 +634,31 @@ export const TimelineCard = <
       .key(drawn.lane.deliveryId)
       .attrs({
         "data-lane": drawn.lane.destination,
+        "data-state": Words.laneState(drawn.lane),
         "aria-label": `${drawn.lane.destination}: ${Words.laneLine(drawn.lane)}`,
       })
       .children(
-        TrackName(h).children(
-          name(
-            drawn.lane.destination,
-            [Words.laneLine(drawn.lane), Words.laneAddress(drawn.lane)],
-            Words.laneState(drawn.lane),
+        // Where it is sent is the attempt's detail, and the name's title.
+        TrackName(h)
+          .attr("title", Words.laneAddress(drawn.lane))
+          .children(
+            h.span
+              .class(cn("flex min-w-0 items-center gap-1.5"))
+              .children(
+                StageName(
+                  h,
+                  drawn.lane.destination,
+                  Words.laneWord(drawn.lane),
+                  Words.laneState(drawn.lane),
+                ),
+              ),
           ),
-        ),
         TrackCell(h).children(TrackBox(h).children(breaks, laneTrack(drawn))),
       ),
   );
+
+  const [receivedStage, verifyStage, routeStage, deliverStage] =
+    stagesOf(timeline);
 
   const grid = TrackScroller(h, { class: cn(wideOnly(options.narrow)) })
     .key("axis")
@@ -732,58 +668,31 @@ export const TimelineCard = <
         .attr("aria-label", "What happened, stage by stage")
         .children(
           ticks,
-          received,
-          stageRow(
-            "verify",
-            "Verify",
-            Words.verifyLine(verify),
-            verify.state,
-            verifyTrack,
-            { _tag: "Step", step: "verify" },
-          ),
-          stageRow(
-            "route",
-            "Route",
-            Words.routeLine(route, source),
-            route.state,
-            routeTrack,
-            { _tag: "Step", step: "route" },
-          ),
-          TrackHeading(h, {
-            words: `Deliver · ${Words.deliverLine(deliver, timeline.lanes, now)}`,
-          }).key("deliver"),
-          laneRows,
+          receivedStage !== undefined && stageRow(receivedStage, received),
+          verifyStage !== undefined && stageRow(verifyStage, verifyTrack),
+          routeStage !== undefined && stageRow(routeStage, routeTrack),
+          // With lanes, each says how it stands; with none, Deliver does.
+          ...(deliverStage === undefined
+            ? [
+                TrackHeading(h, { words: "Deliver" }).key("deliver"),
+                ...laneRows,
+              ]
+            : [stageRow(deliverStage, null)]),
         ),
     );
-
-  // Why nothing was delivered (held, or sent nowhere) is read at every
-  // width, so it is drawn once below the axis and the phone's list.
-  const nothing =
-    laneRows.length === 0
-      ? [
-          h.div
-            .key("nothing")
-            .class(cn("border-t"))
-            .attr("data-slot", "nothing-delivered")
-            .children(options.empty),
-        ]
-      : [];
 
   return Card(h, { class: cn("mb-4 overflow-hidden") })
     .attrs({ "aria-label": "Timeline", "data-slot": "timeline" })
     .children(
       CardHeader(h).children(
         CardTitle(h).children("Timeline"),
-        h.span
-          .class(cn("text-xs text-muted-foreground", wideOnly(options.narrow)))
-          .children("Choose a stage or an attempt"),
         h.span.class(cn("flex-1")),
         options.beside,
       ),
       grid,
       PhoneList(h, options).key("list"),
-      ...nothing,
-      Legend(h, options.narrow).key("legend"),
+      axis.breaks.length > 0 &&
+        Legend(h, options.narrow).key("legend").attr("data-slot", "legend"),
     );
 };
 
@@ -798,105 +707,57 @@ const waitedBefore = (
     : null;
 };
 
-/** What each colour on the track means. For the eye only. */
+/**
+ * The one thing the drawing shows that nothing on it says: time folded,
+ * every long wait drawn the same width. Only where a wait was folded, for
+ * the eye only. A bar says its own outcome, and the next attempt's
+ * outline its countdown.
+ */
 const Legend = <M>(h: Html.H<M>, narrow: boolean | undefined) =>
   TrackLegend(h, {
     class: cn(wideOnly(narrow)),
     items: [
-      { swatch: "success", label: "Delivered" },
-      { swatch: "destructive", label: "Failed attempt" },
-      { swatch: "next", label: "Next attempt" },
       {
         swatch: "folded",
-        label: "Time folded: over a second, drawn the same width",
+        label: "Folded time",
+        title: "Each wait over a second is drawn the same width",
       },
     ],
   });
 
 /**
- * The timeline narrower than `sm`: no axis, each lane a list of what
- * happened in it, the time since the line before in the margin.
+ * The timeline narrower than `sm`: no axis. The stages are rows, chosen
+ * as on the axis, each its name and its word; then each lane a list of
+ * what happened in it, the time since the line before in the margin.
  */
 const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
   const { timeline, now, chosen, names, choose } = options;
-  const verify = Words.verifyOf(timeline);
-  const route = Words.routeOf(timeline);
-  const source = timeline.request.source;
   const gap = (from: DateTime.Utc, to: DateTime.Utc) =>
     `+${Words.length(ms(to) - ms(from))}`;
 
-  const chooser = (choice: Words.Choice, label: string) =>
-    h.button
+  const stages = stagesOf(timeline).map((stage) =>
+    h.li
+      .key(stage.key)
       .attrs({
-        type: "button",
-        "aria-pressed": isChosen(chosen, choice) ? "true" : "false",
+        "data-stage": stage.key,
+        "data-state": stage.state,
+        "data-slot": stage.key === "deliver" ? "nothing-delivered" : undefined,
       })
-      .class(
-        cn(
-          "cursor-pointer rounded-xs text-left hover:underline",
-          isChosen(chosen, choice) && "font-medium",
+      .class(cn("border-t"))
+      .children(
+        StageChooser(
+          h,
+          options,
+          stage,
+          cn(
+            "w-full px-4 py-2.5",
+            stage.choice !== null &&
+              isChosen(chosen, stage.choice) &&
+              "bg-accent",
+          ),
         ),
-      )
-      .on("click", choose(choice))
-      .children(label);
-
-  const stages = h.li
-    .key("stages")
-    .class(cn("border-t px-4 py-2.5"))
-    .children(
-      h.ol.children(
-        // The time it arrived, and its day on a line above when that was
-        // not today: the margin is no wider than a time.
-        TrackListItem(h, {
-          gap: Words.axisClock(timeline.request.receivedAt, now).replace(
-            / (?=\S+$)/,
-            "\n",
-          ),
-        })
-          .key("received")
-          .children(
-            h.span.children(
-              `Received · ${Words.receivedLine(timeline.request)}`,
-            ),
-          ),
-        verify.state === "idle"
-          ? TrackListItem(h, { gap: "" })
-              .key("verify")
-              .children(
-                h.span
-                  .class(cn("text-faint-foreground"))
-                  .children(withCode(h, Words.notVerified(source))),
-              )
-          : verify.checks.map((check, index) => {
-              const before = verify.checks[index - 1];
-              return TrackListItem(h, {
-                gap: gap(before?.at ?? timeline.request.receivedAt, check.at),
-              })
-                .key(`verify-${index}`)
-                .children(
-                  chooser(
-                    { _tag: "Step", step: "verify" },
-                    `${check.verification?.status === "failed" ? "✕" : "✓"} ${Words.checkLine(check, names)}`,
-                  ),
-                );
-            }),
-        TrackListItem(h, { gap: "" })
-          .key("route")
-          .children(
-            route.state === "idle"
-              ? h.span
-                  .class(cn("text-faint-foreground"))
-                  .children(withCode(h, Words.notRouted(source)))
-              : chooser(
-                  { _tag: "Step", step: "route" },
-                  // Held, it was not routed: the line says so alone.
-                  route.state === "waiting"
-                    ? Words.routeLine(route, source)
-                    : `Routed · ${Words.routeLine(route, source)}`,
-                ),
-          ),
       ),
-    );
+  );
 
   const lane = (each: Lane) => {
     let previous = Words.routeOf(timeline).at ?? timeline.request.receivedAt;
@@ -975,7 +836,15 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
                   .children(Words.retargetedLine(step.url)),
               ),
           ];
-        case "Ended":
+        case "Ended": {
+          // The lane's word says it failed; this line says where, and why:
+          // a machine's reason, or its retries used up, which a lane
+          // replayed since would otherwise not show.
+          const why = Words.endedWhy(step);
+          const replays = replayedFromLane(
+            each,
+            index === each.steps.length - 1,
+          );
           return [
             TrackListItem(h, { gap: "" })
               .key(`ended-${index}`)
@@ -983,17 +852,19 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
                 h.span.children(
                   h.span
                     .class(cn("block text-destructive"))
-                    .children(Words.endedLine(step)),
-                  h.span
-                    .class(cn("block text-muted-foreground"))
-                    .children(Words.endedText(step)),
-                  replayedFromLane(each, index === each.steps.length - 1) &&
+                    .attr(
+                      "title",
+                      why === null ? undefined : Words.endedText(step),
+                    )
+                    .children(why ?? Words.endedText(step)),
+                  replays &&
                     h.span
                       .class(cn("mt-1.5 block"))
                       .children(ReplayLane(h, options, each)),
                 ),
               ),
           ];
+        }
         case "Waited":
           return step.reason === "retry"
             ? []
@@ -1027,16 +898,21 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
     return h.li
       .key(each.deliveryId)
       .class(cn("border-t px-4 py-2.5"))
-      .attr("data-lane", each.destination)
+      .attrs({
+        "data-lane": each.destination,
+        "data-state": Words.laneState(each),
+      })
       .children(
         h.div
-          .class(cn("mb-1 flex items-center gap-1.5"))
+          .class(cn("mb-1 flex min-w-0 items-center gap-1.5"))
+          .attr("title", Words.laneAddress(each))
           .children(
-            StageMark(h, { state: Words.laneState(each) }),
-            h.span.class(cn("font-medium")).children(each.destination),
-            h.span
-              .class(cn("text-xs text-muted-foreground"))
-              .children(Words.laneLine(each)),
+            StageName(
+              h,
+              each.destination,
+              Words.laneWord(each),
+              Words.laneState(each),
+            ),
           ),
         h.ol.children(items),
       );
@@ -1048,6 +924,18 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
     .children(
       h.ol
         .attr("aria-label", "What happened, stage by stage")
-        .children(stages, timeline.lanes.map(lane)),
+        .children(
+          stages,
+          timeline.lanes.length > 0 &&
+            h.li
+              .key("deliver")
+              .class(
+                cn(
+                  "border-t bg-muted px-4 pt-2 pb-1.5 text-2xs font-medium tracking-wide text-faint-foreground uppercase",
+                ),
+              )
+              .children("Deliver"),
+          timeline.lanes.map(lane),
+        ),
     );
 };

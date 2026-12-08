@@ -74,9 +74,9 @@ export const protocolStopMessage = (
 ): string => {
   switch (stop._tag) {
     case "Outdated":
-      return `This environment speaks a newer relay protocol than this dh. Update dh, then run \`dh ${command}\` again.`;
+      return `Stopped: this dh is too old for the environment's relay. Update dh, then run dh ${command} again.`;
     case "Unreadable":
-      return `The environment could not read what this dh sent (closed with ${stop.code}), so it has stopped. Update dh, then run \`dh ${command}\` again.`;
+      return `Stopped: the environment could not read what dh sent (closed with ${stop.code}). Update dh, then run dh ${command} again.`;
   }
 };
 
@@ -91,6 +91,13 @@ export const endingText = (ending: Ending): string => {
       return ending.why;
   }
 };
+
+/**
+ * What `dh listen` and `dh tail` say on stderr when the connection was
+ * lost: how it ended, and how soon they connect again.
+ */
+export const lostLine = (ending: Ending, retryInMillis: number): string =>
+  `Connection lost (${endingText(ending)}); reconnecting in ${Math.ceil(retryInMillis / 1000)}s`;
 
 /**
  * How many connections in a row have failed, once one has ended: the count

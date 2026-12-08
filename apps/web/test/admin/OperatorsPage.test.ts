@@ -1,10 +1,11 @@
 /**
- * The Operators screen: where the list is kept and how it is changed, each
+ * The Operators screen: where the list is kept and how it is changed (the
+ * Read-only badge's tooltip, a child drawn by its own scene), each
  * address with its account or none yet, the operator looking marked, and
  * what it says when the list could not be read. It is given what its query
  * would have had.
  */
-import { describe } from "bun:test";
+import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { OperatorAddress } from "@durablehooks/tenancy/domain/OperatorAddress";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
@@ -45,6 +46,23 @@ const newcomer = new OperatorAddress({
 
 const open = () => HtmlScene.make(OperatorsPageNoDeps, { now });
 
+/** The props a child component under `key` was given, found in the scene's tree. */
+const childProps = (root: unknown, key: string): unknown => {
+  const pending: Array<unknown> = [root];
+  while (pending.length > 0) {
+    const node = pending.pop() as {
+      readonly _tag?: string;
+      readonly key?: string;
+      readonly props?: unknown;
+      readonly children?: ReadonlyArray<unknown>;
+    } | null;
+    if (node === null || typeof node !== "object") continue;
+    if (node._tag === "Child" && node.key === key) return node.props;
+    pending.push(...(node.children ?? []));
+  }
+  return undefined;
+};
+
 describe("OperatorsPage", () => {
   it.effect(
     "says the list is the secret in Cloudflare, set by the bootstrap and never here, and how soon",
@@ -53,18 +71,13 @@ describe("OperatorsPage", () => {
         const s = yield* open();
         s.loaded("operators", [you]);
 
-        const where = Locator.attr("data-slot", "where");
-        s.expect(where).toHaveText(
-          /DURABLEHOOKS_OPERATORS secret in the account's Secrets Store/,
-        );
-        s.expect(where).toHaveText(
-          /set by running bun run bootstrap with the whole list in DURABLEHOOKS_OPERATORS/,
-        );
-        s.expect(where).toHaveText(/cannot be changed here/);
-        s.expect(where).toHaveText(
-          /an edit made in the Cloudflare dashboard stays until the bootstrap runs with a different list/,
-        );
-        s.expect(where).toHaveText(/within about 30 seconds, with no deploy/);
+        s.expect(Locator.attr("data-slot", "where")).toExist();
+        expect(childProps(s.root, "read-only")).toMatchObject({
+          text: "Read-only",
+          tip: expect.stringMatching(
+            /DURABLEHOOKS_OPERATORS secret in the account's Secrets Store, set by bun run bootstrap with the whole list; a change applies within 30 seconds/,
+          ),
+        });
         // Read-only: nothing on the screen changes anything.
         s.expect(HtmlLocator.role("button")).toHaveCount(0);
         s.expect(Locator.tag("form")).toHaveCount(0);
@@ -94,12 +107,14 @@ describe("OperatorsPage", () => {
         s.expect(
           HtmlLocator.role("link", { name: "founder@example.test" }),
         ).toBeAbsent();
-        s.expect(
-          Locator.text(
-            "No account yet. This address may sign up, and its account will be an operator's.",
-          ),
-        ).toExist();
-        s.expect(Locator.text("No account")).toExist();
+        s.expect(Locator.attr("data-slot", "no-account")).toHaveCount(1);
+        s.expect(Locator.attr("data-slot", "no-account")).toHaveText(
+          "No account",
+        );
+        s.expect(Locator.attr("data-slot", "no-account")).toHaveAttribute(
+          "title",
+          "May sign up, as an operator",
+        );
       }),
   );
 

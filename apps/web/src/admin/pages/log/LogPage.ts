@@ -259,8 +259,6 @@ export const LogPageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Log",
-        description:
-          "Everything done in the control plane, and every sign-in to it. Each action is written before it is done.",
         actions: before === undefined && Live(h),
       }),
       FilterBar(h).children(
@@ -333,9 +331,6 @@ export const LogPageNoDeps = Html.component({
               ? before !== undefined
                 ? State(h, {
                     title: "Nothing older",
-                    text: narrowed
-                      ? "This is the first of what the list is narrowed to."
-                      : "This is the start of the log.",
                     action: h.a
                       .class(buttonVariants({ variant: "outline", size: "sm" }))
                       .attr("href", logHref(search))
@@ -344,7 +339,6 @@ export const LogPageNoDeps = Html.component({
                 : narrowed
                   ? State(h, {
                       title: "Nothing matches",
-                      text: "Nothing in the log is what the list is narrowed to.",
                       action: h.a
                         .class(
                           buttonVariants({ variant: "outline", size: "sm" }),
@@ -352,10 +346,7 @@ export const LogPageNoDeps = Html.component({
                         .attr("href", everything)
                         .children("Show everything"),
                     })
-                  : State(h, {
-                      title: "Nothing in the log yet",
-                      text: "Each sign-in to the control plane, and each change made here, appears here.",
-                    })
+                  : State(h, { title: "Nothing in the log yet" })
               : [
                   Table(h).children(
                     TableHeader(h).children(

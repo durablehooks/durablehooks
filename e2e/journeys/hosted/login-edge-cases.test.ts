@@ -68,18 +68,16 @@ journey(
 
     expect(yield* login.finished).toBe(1);
     expect(yield* login.outputOf("stderr")).toContain(
-      "Sign-in was denied in the browser. Nothing was stored.",
+      "Login denied in the browser. Nothing stored.",
     );
     expect(existsSync(join(dh.configDir, "credentials.json"))).toBe(false);
     // Plain commands still go to the local stack.
     const who = yield* dh.run("whoami");
-    expect(who.stdout).toContain("(the local stack)");
+    expect(who.stdout).toContain("(local stack)");
     // With no address given and none remembered, it asks for one.
     const unknown = yield* dh.run("login", "--no-browser");
     expect(unknown.code).toBe(1);
-    expect(unknown.stderr).toContain(
-      "Which API? Give its address once, as --api-url",
-    );
+    expect(unknown.stderr).toContain("Which API? Pass --api-url");
   }),
 );
 
@@ -104,7 +102,7 @@ journey(
 
     const who = yield* dh.run("whoami");
     expect(who.code).toBe(0);
-    expect(who.stdout).toContain(`Signed in as ${email}`);
+    expect(who.stdout).toContain(`Logged in as ${email}`);
   }),
 );
 
@@ -160,7 +158,7 @@ journey(
     yield* browser.approve(userCode);
     expect(yield* login.finished).toBe(0);
     expect(yield* login.outputOf("stdout")).toContain(
-      `Signed in to ${hosted.apiUrl} as ${email}.`,
+      `Logged in to ${hosted.apiUrl} as ${email}`,
     );
 
     const after = yield* Owner.storedToken(dh, hosted.apiUrl);
@@ -189,7 +187,7 @@ journey(
     );
     expect(result.code).toBe(0);
     expect(result.stdout).toContain(
-      `Sign-in is off on ${open.apiUrl}: there is nothing to sign in to. Commands work without it.`,
+      `Sign-in is off on ${open.apiUrl}; no login needed.`,
     );
     expect(result.stderr).not.toContain("/device?user_code=");
     expect(existsSync(join(dh.configDir, "credentials.json"))).toBe(false);

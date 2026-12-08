@@ -94,11 +94,11 @@ export const AddToConfig = Html.component({
                         // With no destination yet, the line names one the
                         // file must define first, or applying it fails.
                         destinations.length === 0
-                          ? "Routing has no destination yet: add one to destinations in the config file, with the address to deliver to, and name it in this line. "
+                          ? "Routing has no destination yet: add one to destinations first. "
                           : "",
                         local
-                          ? "Add this to connections in the config file, then apply it:"
-                          : "Add this to connections in the config file, then apply it with an API key for this environment:",
+                          ? "Add this to connections, then apply."
+                          : "Add this to connections, then apply with an API key.",
                       ),
                     ),
                     h.div.children(

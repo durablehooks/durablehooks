@@ -38,6 +38,9 @@ export const targetFlags = (target: Target): string =>
 /** Where the docs say every command of verifying signatures, and its flags. */
 export const cliDocs = "/docs/cli#verifying-signatures";
 
+/** Where the docs say why a check fails, reason by reason, and what to do. */
+export const reasonDocs = "/docs/verifying-signatures#reading-why-one-failed";
+
 /** How long the dashboard suggests keeping a rolled secret. */
 export const suggestedKeep = "24h";
 

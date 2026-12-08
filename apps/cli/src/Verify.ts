@@ -58,7 +58,7 @@ export const arrivedAt = (
 /** No secret was given, and nobody is at the keyboard to be asked. */
 export const noSecret = new VerifyUsage({
   message:
-    "Give the secret with --secret-env NAME, the environment variable that holds it, or run dh verify in a terminal to be asked for it.",
+    "No secret given. Use --secret-env NAME, or run in a terminal to be prompted.",
 });
 
 /** `--secret-env` names a variable that is not set. */
@@ -76,33 +76,33 @@ const readingWords = {
   credentials: "the credentials",
 } as const;
 
-/** One step, as a line: whether it passed, then what it found. */
+/** One step, as a line: whether it passed (`✓`, `✕`), then what it found. */
 export const stepLine = (step: Step): string => {
-  const mark = step.passed ? "ok" : "x ";
+  const mark = step.passed ? "✓" : "✕";
   switch (step._tag) {
     case "HeaderFound":
       return step.passed
-        ? `${mark}  Found ${step.header}.`
-        : `${mark}  No ${step.header} header.`;
+        ? `${mark} Found ${step.header}.`
+        : `${mark} No ${step.header} header.`;
     case "HeaderRead": {
       if (!step.passed) {
-        return `${mark}  Could not read ${readingWords[step.reading]} in ${step.header}.`;
+        return `${mark} Could not read ${readingWords[step.reading]} in ${step.header}.`;
       }
       if (step.reading === "signature" && step.count !== undefined) {
         const count =
           step.count === 1 ? "1 signature" : `${step.count} signatures`;
-        return `${mark}  Read ${count} in ${step.header}.`;
+        return `${mark} Read ${count} in ${step.header}.`;
       }
-      return `${mark}  Read ${readingWords[step.reading]} in ${step.header}.`;
+      return `${mark} Read ${readingWords[step.reading]} in ${step.header}.`;
     }
     case "TimestampWithin": {
       const when = step.differenceSeconds >= 0 ? "before" : "after";
-      return `${mark}  Signed ${step.signedAt}, ${duration(step.differenceSeconds)} ${when} it arrived at ${step.arrivedAt}; ${duration(step.toleranceSeconds)} allowed.`;
+      return `${mark} Signed ${step.signedAt}, ${duration(step.differenceSeconds)} ${when} it arrived at ${step.arrivedAt}; ${duration(step.toleranceSeconds)} allowed.`;
     }
     case "SignatureMatched":
       return step.matched === null
-        ? `${mark}  No ${step.compared} matched ${step.tried.map(secretWords).join(" or ")}.`
-        : `${mark}  The ${step.compared} matched ${secretWords(step.matched)}.`;
+        ? `${mark} No ${step.compared} matched ${step.tried.map(secretWords).join(" or ")}.`
+        : `${mark} The ${step.compared} matched ${secretWords(step.matched)}.`;
   }
 };
 
@@ -116,8 +116,8 @@ export type Described = Pick<Scheme, "name" | "sentence">;
 /** The verdict as a sentence, with the preset's hint when it failed. */
 export const verdictLine = (check: Check, scheme: Described): string =>
   check.verdict._tag === "Verified"
-    ? `Verified as ${scheme.name}, with ${secretWords(check.verdict.key)}.`
-    : `Not verified as ${scheme.name}. ${scheme.sentence(check.verdict.reason)}`;
+    ? `Verified as ${scheme.name}${check.verdict.key.lastFour === "" ? "" : ` (secret ending ${check.verdict.key.lastFour})`}`
+    : `Not verified as ${scheme.name}: ${scheme.sentence(check.verdict.reason)}`;
 
 /** A whole check, as `dh verify` prints it. */
 export const report = (check: Check, scheme: Described): string =>

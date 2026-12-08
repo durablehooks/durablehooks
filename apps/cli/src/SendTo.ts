@@ -51,6 +51,6 @@ export const refusal = (
     return Option.none();
   }
   return Option.some(
-    `dh listen sends only to this machine, and ${hostname} is not it. Start dh listen with --allow-host ${bare(hostname)} to send there.`,
+    `Not sent: ${hostname} is not this machine. Restart dh listen with --allow-host ${bare(hostname)} to allow it.`,
   );
 };

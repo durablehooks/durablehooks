@@ -3,10 +3,14 @@
  * first, narrowed by source, by its verdict, by what became of its
  * deliveries, and by time.
  *
- * Each row is marked with its verdict (verified, held, or failed and
- * delivered anyway; nothing when it was not checked) and as a test event
- * when it is one. A held request has no deliveries, and says it is held
- * where they would be, never "Not routed".
+ * A row is what it is, how its deliveries stand, and when it arrived.
+ * It is marked when its verdict needs a look (held, or failed and
+ * delivered anyway; nothing when it was verified, which is the usual, or
+ * not checked) and as a test event when it is one. A held request has no
+ * deliveries, and says it is held where they would be, never "Not
+ * routed". Its identifier and size are the request's own page's, one
+ * click away. With none yet, it shows the address to send them to, to
+ * copy, and no sentence about it.
  *
  * A row opens its request in a panel beside the list (`#ui/split`), drawn
  * by the request's own page in its panel layout (`RequestPage`), so the
@@ -69,6 +73,7 @@ import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
 import { ColumnsControl } from "../../components/Columns.ts";
+import { Copyable } from "../../components/Copyable.ts";
 import { SaveViewControl } from "../../components/SaveView.ts";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
@@ -77,6 +82,7 @@ import * as Format from "#lib/format";
 import * as Columns from "../../domain/Columns.ts";
 import * as SavedViews from "../../domain/SavedViews.ts";
 import * as Since from "../../domain/Since.ts";
+import * as Verdict from "../../domain/Verdict.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
@@ -143,6 +149,14 @@ const verificationChoices = [
   { value: "none", label: "Not checked" },
 ];
 const isSince = Schema.is(Since.Since);
+
+/**
+ * Whether a row's verdict is marked: one that failed, held or delivered
+ * anyway. Verified is the usual, and the Verification filter finds it.
+ */
+const flagged = (verification: RequestListEntry["verification"]): boolean =>
+  Verdict.markOf(verification) !== null &&
+  Verdict.markOf(verification) !== "verified";
 
 const deliveriesChoices = [
   { value: "", label: "Any" },
@@ -424,7 +438,6 @@ export const RequestsPageNoDeps = Html.component({
     const { search } = route;
     const open = search.request;
     // With a request open beside it, the list has room for fewer columns.
-    const wide = open === undefined;
     const selected = Selection.selected(
       rowsOf(h.queries.page),
       open,
@@ -493,6 +506,7 @@ export const RequestsPageNoDeps = Html.component({
               current: item.id === open,
             })
               .ref(RowRef.at(item.id))
+              .attr("data-request", item.id)
               .on(
                 "click",
                 (click) =>
@@ -523,11 +537,12 @@ export const RequestsPageNoDeps = Html.component({
                         .children(`${item.method} ${item.path}`),
                     ],
               ),
-            (item.verification !== null || item.test) &&
+            (flagged(item.verification) || item.test) &&
               h.span
                 .class(cn("ml-2 inline-flex gap-1 align-middle"))
                 .children(
-                  VerdictMark(h, item.verification),
+                  flagged(item.verification) &&
+                    VerdictMark(h, item.verification),
                   item.test && TestMark(h),
                 ),
           ),
@@ -544,10 +559,6 @@ export const RequestsPageNoDeps = Html.component({
                     .children("–"),
               );
           }),
-          TableCell(h, {
-            hideBelow: "md",
-            class: cn("text-muted-foreground", !wide && "hidden"),
-          }).children(Code(h).children(Format.shortId(item.id))),
           TableCell(h).children(
             item.held
               ? Status(h)
@@ -555,11 +566,6 @@ export const RequestsPageNoDeps = Html.component({
                   .children(Dot(h, { tone: "destructive" }), "Not delivered")
               : DeliverySummary(h, item.deliveries),
           ),
-          TableCell(h, {
-            align: "end",
-            hideBelow: "sm",
-            class: cn("text-muted-foreground", !wide && "hidden"),
-          }).children(Format.bytes(item.bodySize)),
           TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(item.receivedAt))
             .children(Format.ago(now, item.receivedAt)),
@@ -568,7 +574,6 @@ export const RequestsPageNoDeps = Html.component({
     const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Requests",
-        description: "Every webhook this environment received, as it arrived.",
       }),
       FilterBar(h).children(
         FilterSearch(h, {
@@ -645,6 +650,7 @@ export const RequestsPageNoDeps = Html.component({
           },
         }),
         FilterActions(h).children(
+          SplitKeys(h, { key: "keys" }),
           ColumnsControl(h, {
             key: "columns",
             props: { chosen: columns },
@@ -701,7 +707,6 @@ export const RequestsPageNoDeps = Html.component({
               ? stoppedShort(page)
                 ? State(h, {
                     title: `No match in ${searchedWords(page, search.before)}`,
-                    text: "A search reads so many requests at a time.",
                     action: TextLink(h, { href: older(page) ?? "" })
                       .attr("data-slot", "search-older")
                       .children("Search older"),
@@ -711,9 +716,15 @@ export const RequestsPageNoDeps = Html.component({
                       title: "No requests match",
                       text: "Try a wider choice above.",
                     })
-                  : State(h, {
+                  : // What is missing, then where to send one.
+                    State(h, {
                       title: "No requests yet",
-                      text: "A webhook sent to this environment's ingest address shows here within a few seconds.",
+                      action: Copyable(h, {
+                        key: "ingest",
+                        text: `${ingest}/<source>`,
+                        label: "Copy the address to send webhooks to",
+                        class: cn("mx-auto max-w-md text-left"),
+                      }),
                     })
               : [
                   Table(h)
@@ -732,16 +743,7 @@ export const RequestsPageNoDeps = Html.component({
                                   .children(path),
                               ),
                           ),
-                          TableHead(h, {
-                            hideBelow: "md",
-                            class: cn(!wide && "hidden"),
-                          }).children("Identifier"),
                           TableHead(h).children("Deliveries"),
-                          TableHead(h, {
-                            align: "end",
-                            hideBelow: "sm",
-                            class: cn(!wide && "hidden"),
-                          }).children("Size"),
                           TableHead(h, { align: "end" }).children("Received"),
                         ),
                       ),
@@ -770,9 +772,6 @@ export const RequestsPageNoDeps = Html.component({
                 ],
         }),
       ),
-      AsyncResult.isSuccess(h.queries.page) &&
-        h.queries.page.value.items.length > 0 &&
-        SplitKeys(h),
     );
 
     // The keys work while focus is anywhere in the list or the panel.

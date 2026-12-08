@@ -161,14 +161,14 @@ describe("ListenRules.stopMessage", () => {
         _tag: "Superseded",
         machine: Option.some("desk"),
       }),
-    ).toContain("desk is listening to this environment now");
+    ).toContain("Stopped: desk took over listening.");
   });
 });
 
 describe("ListenRules.stopMessage, for a frame not read", () => {
   test("says to update dh", () => {
     expect(ListenRules.stopMessage({ _tag: "Unreadable", code: 1007 })).toBe(
-      "The environment could not read what this dh sent (closed with 1007), so it has stopped. Update dh, then run `dh listen` again.",
+      "Stopped: the environment could not read what dh sent (closed with 1007). Update dh, then run dh listen again.",
     );
   });
 });

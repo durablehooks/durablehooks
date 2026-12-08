@@ -19,7 +19,7 @@ import {
   SignUpPageNoDeps,
 } from "../../src/admin/pages/signup/SignUpPage.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
-import { added, both, configured, now } from "./fixtures.ts";
+import { added, both, configured, now, rowWith } from "./fixtures.ts";
 
 const props = { now };
 const mailOff = new SignUpMailing({ mail: false });
@@ -36,9 +36,10 @@ describe("SignUpPage", () => {
 
         s.expect(HtmlLocator.role("row")).toHaveCount(4);
         s.expect(Locator.text("Deployment")).toHaveCount(2);
-        s.expect(
-          Locator.text("Added by operator@example.test, 2h ago"),
-        ).toExist();
+        // Who added it and when, each in its column.
+        s.expect(rowWith("mara@example.test")).toHaveText(
+          /mara@example\.test.*operator@example\.test.*2h ago.*Remove/,
+        );
         // Only an operator's own addition can be taken back here.
         s.expect(
           HtmlLocator.role("button", { name: "Remove mara@example.test" }),
@@ -49,7 +50,8 @@ describe("SignUpPage", () => {
         s.expect(
           HtmlLocator.role("button", { name: "Remove both@example.test" }),
         ).toBeAbsent();
-        s.expect(Locator.text("Set by deploy")).toHaveCount(2);
+        // Its Deployment badge says why: nothing beside it says it again.
+        s.expect(Locator.text("Set by deploy")).toBeAbsent();
       }),
   );
 
@@ -81,7 +83,7 @@ describe("SignUpPage", () => {
       expect(story.model.allowed).toBe(1);
       expect(story.model.notice).toEqual({
         tone: "success",
-        text: "new@example.test can now create an account.",
+        text: "new@example.test added",
       });
     }),
   );
@@ -156,9 +158,7 @@ describe("SignUpPage", () => {
         }),
       );
       expect(story.model.removing).toBeNull();
-      expect(story.model.notice?.text).toMatch(
-        /no longer create an account, unless it is an operator's\. Any account already made with it is unchanged/,
-      );
+      expect(story.model.notice?.text).toBe("mara@example.test removed");
     }),
   );
 
@@ -231,7 +231,7 @@ describe("SignUpPage", () => {
         s.expect(Locator.text("Send the mail again")).toBeAbsent();
         expect(allowedNotice("new@example.test", null, false)).toEqual({
           tone: "success",
-          text: "new@example.test can now create an account.",
+          text: "new@example.test added",
         });
       }),
   );
@@ -257,18 +257,18 @@ describe("SignUpPage", () => {
         );
         expect(story.model.notice).toEqual({
           tone: "success",
-          text: "new@example.test can now create an account. A mail with a link to sign up was sent to it.",
+          text: "new@example.test added · sign-up link mailed",
         });
 
         expect(allowedNotice("a@example.test", "held", true).text).toMatch(
-          /No mail was sent: the address was already mailed three times this hour/,
+          /not mailed: three mails this hour already/,
         );
         expect(allowedNotice("a@example.test", "failed", true)).toEqual({
           tone: "warning",
-          text: "a@example.test can now create an account. The mail with a link to sign up could not be sent: send it again in a moment.",
+          text: "a@example.test added · the mail failed. Send it again in a moment.",
         });
-        expect(allowedNotice("a@example.test", null, true).text).toMatch(
-          /had been added before, so no mail was sent/,
+        expect(allowedNotice("a@example.test", null, true).text).toBe(
+          "a@example.test was already added · not mailed",
         );
       }),
   );
@@ -327,7 +327,7 @@ describe("SignUpPage", () => {
         expect(story.model.mailing).toBeNull();
         expect(story.model.notice).toEqual({
           tone: "success",
-          text: "The mail with a link to sign up was sent to mara@example.test again.",
+          text: "Sign-up link mailed to mara@example.test again",
         });
       }),
   );

@@ -74,27 +74,26 @@ export const verifyWords = (verify: SourceVerify): string =>
 
 /** What `dh secrets set <source>` would be run as, for a person to copy. */
 export const setCommand = (source: string): string =>
-  `  dh secrets set ${source}`;
+  `dh secrets set ${source}`;
 
 /**
- * What `dh apply` warns of for a source, on stderr, or nothing: one that
- * verifies with no secret (every webhook from it will be held, or under
- * `report` fail and be delivered anyway), with the command that sets one;
- * and one in report mode, which delivers what fails.
+ * What `dh apply` warns of for a source, on stderr, one line, or nothing:
+ * one that verifies with no secret (every webhook from it will be held, or
+ * under `report` fail and be delivered anyway), with the command that sets
+ * one; and one in report mode, which delivers what fails.
  */
 export const applyWarning = (source: SourceOverview): string | undefined => {
   const verify = source.verify;
   if (verify === null) {
     return undefined;
   }
-  const how = verifyWords(verify);
   if (source.secret === null) {
     return verify.mode === "enforce"
-      ? `${source.name} ${how} and has no secret: every webhook from it will be held.\n${setCommand(source.name)}`
-      : `${source.name} ${how} in report mode and has no secret: every webhook from it will fail verification, and be delivered anyway.\n${setCommand(source.name)}`;
+      ? `Warning: ${source.name} has no secret; its webhooks will be held. Set one: ${setCommand(source.name)}`
+      : `Warning: ${source.name} has no secret; its webhooks will fail verification (report mode). Set one: ${setCommand(source.name)}`;
   }
   return verify.mode === "report"
-    ? `${source.name} ${how} in report mode: a webhook that fails verification is delivered anyway.`
+    ? `Warning: ${source.name} is in report mode; webhooks that fail verification are delivered.`
     : undefined;
 };
 
@@ -128,8 +127,8 @@ export const routingSources = (
         onNone: () => "does not verify",
         onSome: (verify) =>
           verify === undefined
-            ? "verifies in a way this dh cannot read: update dh"
-            : `${verifyWords(verify)}${verify.mode === "report" ? ", in report mode: what fails is delivered anyway" : ""}`,
+            ? "unreadable verify (update dh)"
+            : `${verifyWords(verify)}${verify.mode === "report" ? ", report mode" : ""}`,
       });
       return `  ${name.padEnd(width)}  ${said}`;
     }),

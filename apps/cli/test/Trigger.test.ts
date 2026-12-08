@@ -97,7 +97,7 @@ describe("Trigger.providerOf", () => {
       preset: Option.none(),
     });
     expect(Result.isFailure(chosen) && chosen.failure.message).toBe(
-      "There are no test events of gitlab. --as takes one of: stripe, github, shopify.",
+      "No test events for gitlab. --as takes: stripe, github, shopify.",
     );
   });
 });
@@ -141,7 +141,7 @@ describe("Trigger.choose", () => {
       event: Option.some("invoice.sent"),
     });
     expect(Result.isFailure(chosen) && chosen.failure.message).toBe(
-      "stripe has no test event invoice.sent. There are: payment_intent.succeeded, checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.created, customer.subscription.deleted, charge.refunded.",
+      "No stripe event invoice.sent. Events: payment_intent.succeeded, checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.created, customer.subscription.deleted, charge.refunded.",
     );
   });
 
@@ -158,7 +158,7 @@ describe("Trigger.choose", () => {
     ]) {
       const chosen = Trigger.choose(input);
       expect(Result.isFailure(chosen) && chosen.failure.message).toContain(
-        "zapier does not verify as a provider that has test events",
+        "zapier has no test events of its own. Pick a provider with --as",
       );
     }
   });
@@ -172,11 +172,11 @@ describe("Trigger.list", () => {
       "orders/paid      A test order of $49.00 was paid",
       "app/uninstalled  The app was uninstalled from the shop",
       "",
-      "Send one with `dh trigger shop <event>`.",
+      "Send one: dh trigger shop <event>",
     ]);
     // Chosen with --as, the command keeps it: without, nothing chooses one.
     expect(Trigger.list("stripe", "orders", "as").split("\n").at(-1)).toBe(
-      "Send one with `dh trigger orders <event> --as stripe`.",
+      "Send one: dh trigger orders <event> --as stripe",
     );
     expect(Trigger.listed("github").map((each) => each.event)).toEqual([
       "ping",
@@ -190,12 +190,9 @@ describe("Trigger.list", () => {
 describe("Trigger.received", () => {
   test("verified and delivered is said as dh send says it", () => {
     expect(Trigger.received(received(passed), "stripe")).toBe(
-      [
-        `Received as ${id}, verified (stripe), with 1 delivery:`,
-        `  ${delivery}`,
-        "",
-        "`dh tail` shows each outcome as it happens; `dh deliveries get <id>` shows one in full.",
-      ].join("\n"),
+      [`Received    ${id}  verified (stripe)`, `Deliveries  ${delivery}`].join(
+        "\n",
+      ),
     );
     expect(Trigger.failed(received(passed))).toBe(false);
   });
@@ -204,11 +201,11 @@ describe("Trigger.received", () => {
     const shown = received(stale, "stale");
     expect(Trigger.received(shown, "stripe")).toBe(
       [
-        `Received as ${id}, held, not delivered:`,
-        "  x  Signed 10 minutes before it arrived; 5 minutes allowed.",
-        "     Stripe signs every attempt when it sends it, so a webhook sent again from a",
-        "     saved copy carries its old time.",
-        "It was sent with --fault stale, so this is the failure that was asked for.",
+        `Received    ${id}  held`,
+        "Reason      Signed 10 minutes before it arrived; 5 minutes allowed.",
+        "            Stripe signs every attempt when it sends it, so a webhook sent again",
+        "            from a saved copy carries its old time.",
+        "Fault       stale (as asked)",
       ].join("\n"),
     );
     expect(Trigger.failed(shown)).toBe(false);
@@ -217,7 +214,7 @@ describe("Trigger.received", () => {
   test("held with no fault asked for is a failure, and says how to check it again", () => {
     const shown = received(stale);
     expect(Trigger.received(shown, "stripe").split("\n").at(-1)).toBe(
-      `Once its source's secret is right, check it again: \`dh requests verify ${id}\`.`,
+      `Fix the secret, then check again: dh requests verify ${id}`,
     );
     expect(Trigger.failed(shown)).toBe(true);
   });
@@ -227,8 +224,6 @@ describe("Trigger.received", () => {
       Trigger.received(received(passed, "tampered"), "gitlab")
         .split("\n")
         .at(-1),
-    ).toBe(
-      "It was sent with --fault tampered, and still verified: what stripe checks does not cover that.",
-    );
+    ).toBe("Fault       tampered (no effect: stripe does not check it)");
   });
 });

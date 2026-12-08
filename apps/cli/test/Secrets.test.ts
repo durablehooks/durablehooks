@@ -35,13 +35,13 @@ describe("Secrets.keepSeconds", () => {
 
   test("refuses longer than seven days, and what is not a duration", () => {
     expect(failure(Secrets.keepSeconds(Option.some("8d")))).toBe(
-      "--keep keeps the old secret 7 days at most. Got: 8d",
+      "--keep is 7d at most. Got: 8d",
     );
     expect(failure(Secrets.keepSeconds(Option.some("169h")))).toBe(
-      "--keep keeps the old secret 7 days at most. Got: 169h",
+      "--keep is 7d at most. Got: 169h",
     );
     expect(failure(Secrets.keepSeconds(Option.some("a day")))).toBe(
-      "--keep wants a number and a unit of s, m, h or d, such as 24h or 7d. Got: a day",
+      "--keep wants a number and s, m, h or d, such as 24h. Got: a day",
     );
   });
 });
@@ -69,7 +69,7 @@ describe("Secrets.secretFrom", () => {
 
   test("never an argument, and never two ways at once", () => {
     expect(failure(from("whsec_typed_into_history"))).toContain(
-      "never given as an argument",
+      "as an argument",
     );
     expect(failure(from("whsec_typed_into_history"))).not.toContain(
       "whsec_typed_into_history",
@@ -121,7 +121,7 @@ describe("Secrets.rollTarget", () => {
           destination: Option.some("app"),
         }),
       ),
-    ).toContain("not both at once");
+    ).toContain("not both");
   });
 });
 
@@ -153,9 +153,12 @@ const app = new SecretSummary({
 describe("what a person is told", () => {
   test("a source set, with the one kept beside it", () => {
     expect(Secrets.setLine(stripe)).toBe(
-      "stripe now has the secret ending 9f2c; the one ending 1111 is accepted until 2026-12-01T12:00:00.000Z.",
+      [
+        "Set stripe's secret, ending 9f2c",
+        "Kept the one ending 1111 until 2026-12-01T12:00:00.000Z",
+      ].join("\n"),
     );
-    expect(Secrets.setLine(app)).toBe("app now has the secret ending ab12.");
+    expect(Secrets.setLine(app)).toBe("Set app's secret, ending ab12");
   });
 
   test("every secret, a line each, previous ones beneath", () => {
@@ -166,16 +169,16 @@ describe("what a person is told", () => {
         "destination  app     ending ab12  set 2026-11-29T08:00:00.000Z by durablehooks",
       ].join("\n"),
     );
-    expect(Secrets.listLines([])).toBe("This environment has no secrets set.");
+    expect(Secrets.listLines([])).toBe("No secrets.");
   });
 
   test("a destination rolled, with or without the old one kept", () => {
     const now = at("2026-11-30T12:00:00Z");
     expect(Secrets.rolledDestination("app", 0, now)).toBe(
-      "app has a new signing secret, and it is the only one: no older one is in force.",
+      "Rolled app's signing secret",
     );
     expect(Secrets.rolledDestination("app", 86_400, now)).toBe(
-      "app has a new signing secret. The old one stays in force beside it until 2026-12-01T12:00:00.000Z.",
+      "Rolled app's signing secret; the old one works until 2026-12-01T12:00:00.000Z",
     );
   });
 
@@ -218,28 +221,16 @@ describe("what a person is told", () => {
     );
   });
 
-  test("a source that verifies is told what it now verifies with", () => {
-    expect(
-      Secrets.setLine(
-        new SecretSummary({ ...stripe, previous: [] }),
-        stripeVerify,
-      ),
-    ).toBe("Set. stripe now verifies with the secret ending 9f2c.");
-  });
-
   test("a source routing does not verify is told what to add", () => {
     expect(Secrets.notVerified("stripe")).toBe(
-      [
-        "Routing does not verify stripe, so its secret checks nothing yet. To verify its webhooks, add it to the config file's sources and run `dh apply`:",
-        '  sources: { "stripe": { verify: "stripe" } },',
-      ].join("\n"),
+      'Warning: routing does not verify stripe yet. Add sources: { "stripe": { verify: "stripe" } } to the config file, then dh apply',
     );
     expect(Secrets.notVerified("billing")).toContain(
       'verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab>"',
     );
     // A name with `-` is still a key the config file reads.
     expect(Secrets.notVerified("stripe-prod")).toContain(
-      '  sources: { "stripe-prod": { verify: "<',
+      'sources: { "stripe-prod": { verify: "<',
     );
   });
 
@@ -260,7 +251,7 @@ describe("what a person is told", () => {
         "source       stripe  ending 9f2c  set 2026-11-30T12:00:00.000Z by u_owner  verifies as stripe",
         "                     ending 1111  accepted until 2026-12-01T12:00:00.000Z",
         "destination  app     ending ab12  set 2026-11-29T08:00:00.000Z by durablehooks",
-        "source       github  no secret  verifies with an HMAC signature, in report mode: every webhook from it fails",
+        "source       github  no secret (webhooks fail)  verifies with an HMAC signature, report mode",
       ].join("\n"),
     );
   });

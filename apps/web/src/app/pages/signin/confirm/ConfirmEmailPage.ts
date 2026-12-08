@@ -180,13 +180,10 @@ export const ConfirmEmailPageNoDeps = Html.component({
       CenteredMark(h),
       CenteredTitle(h).children("Check your email"),
       CenteredText(h).children(
-        "We sent a six-digit code to ",
+        "Code sent to ",
         h.strong
           .class(cn("font-medium break-all text-foreground"))
           .children(email),
-        asks
-          ? ". Enter it, and the password your account will have, to confirm your address and sign in."
-          : ". Enter it to confirm your address and sign in with the password you just entered.",
       ),
       h.form
         .class(cn("flex flex-col gap-3 text-left"))
@@ -207,10 +204,7 @@ export const ConfirmEmailPageNoDeps = Html.component({
               autocomplete: "new-password",
               minlength: "8",
             }),
-          asks &&
-            Hint(h).children(
-              "Whoever confirms the address chooses its password. If you already chose one, enter it again.",
-            ),
+          asks && Hint(h).children("Already chose one? Enter it again."),
           model.error !== null && Problem(h, model.error),
           model.sentAgain && Done(h, sentAgain(email)),
           Button(h, {
@@ -229,13 +223,12 @@ export const ConfirmEmailPageNoDeps = Html.component({
           }).children(sending ? "Asking…" : "Send the code again"),
         ),
       CenteredNote(h).children(
-        "The code works for 10 minutes. No mail? Look in your spam folder. Wrong address? ",
+        "Expires in 10 minutes · ",
         TextButton(
           h,
-          "Use a different one",
+          "Use a different address",
           ConfirmEmailPageMessage.ClickedOtherAddress(),
         ),
-        ".",
       ),
     );
   },

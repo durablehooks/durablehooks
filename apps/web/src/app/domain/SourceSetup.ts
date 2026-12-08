@@ -75,18 +75,25 @@ export const alertOf = (source: SourceOverview): Alert | undefined => {
   return undefined;
 };
 
-/** What an alert says, in a sentence that names the source. */
+/**
+ * What an alert says under a title that names the source ("stripe has no
+ * secret"): what becomes of its webhooks, as a line of facts.
+ */
 export const alertText = (source: SourceOverview, alert: Alert): string => {
   const verify = source.verify;
   switch (alert._tag) {
     case "Unsecured":
       return verify?.mode === "report"
-        ? `${source.name} verifies and has no secret: every webhook from it fails verification, and is delivered anyway.`
-        : `${source.name} verifies and has no secret: every webhook from it is held.`;
+        ? "Every webhook fails verification and is delivered anyway"
+        : "Every webhook is held";
     case "Failing":
-      return `Every webhook from ${source.name} in the last day failed verification (${Format.count(alert.failed)}).${verify?.mode === "enforce" ? " None was delivered." : ""}`;
+      return [
+        `${Format.count(alert.failed)} failed in the last day`,
+        "none verified",
+        verify?.mode === "enforce" ? "held" : "delivered anyway",
+      ].join(" · ");
     case "Held":
-      return `${alert.more ? `More than ${alert.count}` : Format.count(alert.count)} ${alert.count === 1 && !alert.more ? "webhook" : "webhooks"} from ${source.name} ${alert.count === 1 && !alert.more ? "is" : "are"} held, waiting to be checked again.`;
+      return `${Format.capped(alert)} held`;
   }
 };
 
@@ -121,19 +128,20 @@ export const secretText = (
 export const previousText = (
   previous: NonNullable<SourceOverview["secret"]>["previous"][number],
 ): string =>
-  `The previous one ending ${previous.lastFour} is accepted until ${Format.moment(previous.acceptedUntil)}.`;
+  `Previous ending ${previous.lastFour}, accepted until ${Format.moment(previous.acceptedUntil)}`;
 
 // The steps.
 
-/** One step of connecting a source's provider. */
+/**
+ * One step of connecting a source's provider: an imperative title, and
+ * whether it is done. What a step needs is on the screen already (the
+ * address under the source's name, the secret's form), so a step says
+ * nothing more.
+ */
 export interface Step {
   /** Stable, for a key and a test. */
   readonly id: "address" | "secret" | "verified";
   readonly title: string;
-  /** What it does, in a sentence. */
-  readonly text: string;
-  /** What is true once it is done, said in place of `text`. */
-  readonly doneText: string;
   readonly done: boolean;
 }
 
@@ -145,17 +153,8 @@ export interface Step {
  * 2. The secret set: done once it has one.
  * 3. A webhook verified: done once one was, in the last day.
  */
-export const steps = (input: {
-  readonly source: SourceOverview;
-  /** Where its webhooks are sent: ingest, then the source's name. */
-  readonly address: string;
-  readonly now: DateTime.Utc;
-}): ReadonlyArray<Step> => {
-  const { source, address, now } = input;
+export const steps = (source: SourceOverview): ReadonlyArray<Step> => {
   const verify = source.verify;
-  const provider = providerOf(verify);
-  const preset = verify?.preset ?? null;
-  const label = secretLabel(verify);
   const arrived =
     source.counts.received > 0 ||
     source.lastFailure !== null ||
@@ -163,36 +162,45 @@ export const steps = (input: {
   return [
     {
       id: "address",
-      title: `Add this address at ${provider}`,
-      text:
-        preset === null
-          ? `Give the sender this address to send its webhooks to.`
-          : `In ${preset.title}, add a webhook endpoint with this address as its URL.`,
-      doneText: `Webhooks from ${source.name} are arriving at ${address}.`,
+      title: `Add this address at ${providerOf(verify)}`,
       done: arrived,
     },
     {
       id: "secret",
-      title: `Set the ${label.toLowerCase()}`,
-      text:
-        preset === null
-          ? "The secret the sender signs with. It is checked against what the source's scheme can use, and never shown again: only its last four characters."
-          : `${preset.title} shows it at ${preset.secret.foundAt}. It looks like ${preset.secret.looksLike}. It is never shown again here: only its last four characters.`,
-      doneText:
-        source.secret === null
-          ? ""
-          : `The secret ending ${source.secret.lastFour} is set, since ${Format.ago(now, source.secret.setAt)}.`,
+      title: `Set the ${secretLabel(verify).toLowerCase()}`,
       done: source.secret !== null,
     },
     {
       id: "verified",
       title: "Receive a verified webhook",
-      text: `Send one from ${provider}, or a test event below, signed with this source's own secret.`,
-      doneText: `${Format.count(source.counts.verified)} verified in the last day.`,
       done: source.counts.verified > 0,
     },
   ];
 };
+
+/**
+ * Where the provider shows a source's secret, as the tooltip beside the
+ * secret's field says it, with what it looks like where that is not the
+ * field's placeholder already (`whsec_...`). `undefined` for a source
+ * written out as a pattern, whose sender is not known.
+ */
+export const secretTip = (verify: SourceVerify | null): string | undefined => {
+  const preset = verify?.preset ?? null;
+  if (preset === null) return undefined;
+  const { foundAt, looksLike } = preset.secret;
+  return looksLike.endsWith("...")
+    ? `In ${preset.title}: ${foundAt}`
+    : `In ${preset.title}: ${foundAt}; ${looksLike}`;
+};
+
+/**
+ * The scheme a source verifies with, as the badge beside its name says
+ * it: its provider, or its pattern for one written out.
+ */
+export const schemeTitle = (verify: SourceVerify): string =>
+  verify.preset?.title ??
+  titles[verify.pattern as keyof typeof titles] ??
+  verify.pattern;
 
 // Its secret, on Connections.
 
@@ -240,8 +248,8 @@ export const secretState = (source: SourceOverview): SecretState => {
       mode: verify.mode,
       text:
         verify.mode === "report"
-          ? "No secret yet: every webhook fails, and is delivered anyway"
-          : "No secret yet: every webhook is held",
+          ? "Every webhook fails, delivered anyway"
+          : "Every webhook held",
     };
   }
   return {
@@ -251,17 +259,6 @@ export const secretState = (source: SourceOverview): SecretState => {
     setAt: source.secret.setAt,
   };
 };
-
-/**
- * How a source verifies, in the few words the map at the top of
- * Connections gives it: the mode only when it is not the usual one.
- */
-export const mapCaption = (verify: SourceVerify | null): string =>
-  verify === null
-    ? "Not verified"
-    : verify.mode === "report"
-      ? `${verifyWords(verify)}, report only`
-      : verifyWords(verify);
 
 // How it stands, in a word, and what puts it right.
 

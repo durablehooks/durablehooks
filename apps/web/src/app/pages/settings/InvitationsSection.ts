@@ -55,9 +55,10 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
+import { InfoTip } from "#ui/tooltip";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import { field } from "../../domain/Form.ts";
-import { asRole, givable, roleName, sent } from "../../domain/Invitations.ts";
+import { givable, roleName, sent } from "../../domain/Invitations.ts";
 import { ListInvitations } from "../../queries/ListInvitations.ts";
 import { InvitationsTag } from "../../queries/tags.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
@@ -243,7 +244,7 @@ export const InvitationsSectionNoDeps = Html.component({
       const address = email.trim();
       if (!isEmail(address)) {
         return $.evolve({
-          inviteError: "Give one email address, such as name@example.com.",
+          inviteError: "Enter one email address.",
         });
       }
       if (!isRole(role) || !mayGive($.props.role, role)) {
@@ -300,7 +301,7 @@ export const InvitationsSectionNoDeps = Html.component({
       $.evolve({
         notice: {
           tone: "default",
-          text: `The invitation to ${email} was revoked: the link in its mail no longer works.`,
+          text: `Invitation to ${email} revoked`,
         },
       }),
     FailedRevoke: ($, { message }) =>
@@ -422,7 +423,7 @@ export const InvitationsSectionNoDeps = Html.component({
             .attrs({
               name: "email",
               type: "email",
-              placeholder: "Email address to invite",
+              placeholder: "name@company.com",
               "aria-label": "Email address to invite",
               autocomplete: "off",
               spellcheck: "false",
@@ -450,21 +451,14 @@ export const InvitationsSectionNoDeps = Html.component({
       FormProblem(h, model.inviteError),
       h.slots.members,
       Section(h).children(
-        SectionHeader(h, {
-          title: "Pending invitations",
-          description:
-            "Waiting for an answer. Each ends when its Expires says; Send again mails it and gives it 7 days from then.",
-        }),
+        SectionHeader(h, { title: "Pending invitations" }),
         TableFrame(h).children(
           AsyncResult.match(h.queries.pending, {
             onInitial: () => Loading(h),
             onFailure: (failed) => Problem(h, failureOf(failed)),
             onSuccess: ({ value }) =>
               value.length === 0
-                ? State(h, {
-                    title: "No pending invitations",
-                    text: "Invite someone by their address above. They are mailed a link to join.",
-                  })
+                ? State(h, { title: "No pending invitations" })
                 : Table(h).children(
                     TableHeader(h).children(
                       h.tr.children(
@@ -472,7 +466,20 @@ export const InvitationsSectionNoDeps = Html.component({
                         TableHead(h, {
                           align: "end",
                           hideBelow: "sm",
-                        }).children("Expires"),
+                        }).children(
+                          h.span
+                            .class(cn("inline-flex items-center gap-1"))
+                            .children(
+                              "Expires",
+                              InfoTip(h, {
+                                key: "expires",
+                                props: {
+                                  text: "Send again extends it by 7 days",
+                                  label: "About expiry",
+                                },
+                              }),
+                            ),
+                        ),
                         TableHead(h, { align: "end" }).children(
                           h.span.class(cn("sr-only")).children("Actions"),
                         ),
@@ -505,12 +512,12 @@ export const InvitationsSectionNoDeps = Html.component({
                 }).children(
                   AlertDialogHeader(h).children(
                     AlertDialogTitle(h, alertDialog).children(
-                      `Revoke the invitation to ${revoking?.email ?? "this address"}?`,
+                      "Revoke invitation?",
                     ),
                     AlertDialogDescription(h, alertDialog).children(
                       revoking === undefined
-                        ? "The link in its mail stops working at once."
-                        : `The link in its mail stops working at once, and they will not join as ${asRole[revoking.role]}. You can invite the address again later.`,
+                        ? "The link in its mail stops working immediately."
+                        : `The link sent to ${revoking.email} stops working immediately.`,
                     ),
                   ),
                   AlertDialogFooter(h).children(

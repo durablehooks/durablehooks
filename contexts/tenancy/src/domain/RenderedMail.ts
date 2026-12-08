@@ -1,9 +1,9 @@
 /**
  * An account mail in words: its subject, a plain-text body and the same
- * in simple HTML. A mail with a code says what the code is for, the code,
- * how long it works, and that it can be ignored if nobody asked for it. A
- * mail with a link says who sent it and why, the link, what opening it
- * does, and that it can be ignored too.
+ * in simple HTML. Each is short, as a transactional mail is: a subject
+ * that says what it is, one line of context naming the address, the code
+ * or the link, when it expires, and one line for whoever did not ask for
+ * it ("Didn't ask for this? Ignore this email.").
  *
  * The HTML is a few paragraphs and nothing else: no image, no stylesheet,
  * so nothing is fetched when it is opened and nothing in it can track
@@ -60,12 +60,12 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** What a mail says, before it is put in either form. */
 interface Words {
   readonly subject: string;
-  /** Why it was sent, naming the address, ending where what follows is. */
+  /** Why it was sent, in one line naming the address. */
   readonly lead: string;
   /** The code, or the link: what the mail is for. */
   readonly carries: { readonly code: string } | { readonly link: string };
-  /** What to do with it, and for how long. */
-  readonly use: string;
+  /** When it expires, and what to do with it, if anything needs saying. */
+  readonly use?: string;
   /** What happens if nobody asked for it. */
   readonly ignore: string;
 }
@@ -74,9 +74,15 @@ const carried = (words: Words): string =>
   "code" in words.carries ? words.carries.code : words.carries.link;
 
 const toText = (words: Words): string =>
-  [words.lead, "", carried(words), "", words.use, "", words.ignore, ""].join(
-    "\n",
-  );
+  [
+    words.lead,
+    "",
+    carried(words),
+    "",
+    ...(words.use === undefined ? [] : [words.use, ""]),
+    words.ignore,
+    "",
+  ].join("\n");
 
 const carriedHtml = (words: Words): string =>
   "code" in words.carries
@@ -93,7 +99,7 @@ const toHtml = (words: Words): string =>
     "<body>",
     `<p>${escape(words.lead)}</p>`,
     carriedHtml(words),
-    `<p>${escape(words.use)}</p>`,
+    ...(words.use === undefined ? [] : [`<p>${escape(words.use)}</p>`]),
     `<p>${escape(words.ignore)}</p>`,
     "</body>",
     "</html>",
@@ -102,20 +108,19 @@ const toHtml = (words: Words): string =>
 
 const verification = (mail: VerificationCode): Words => ({
   subject: "Confirm your email address for Durablehooks",
-  lead: `Your code to confirm ${mail.to} for Durablehooks is:`,
+  lead: `Use this code to confirm ${mail.to} on Durablehooks.`,
   carries: { code: Redacted.value(mail.code) },
-  use: `Enter it where you signed up or signed in. It works for ${lasts}.`,
-  ignore:
-    "If you did not ask for this, you can ignore this mail: nothing happens without the code.",
+  use: `Expires in ${lasts}.`,
+  ignore: "Didn't ask for this? Ignore this email.",
 });
 
 const passwordReset = (mail: PasswordResetCode): Words => ({
   subject: "Reset your Durablehooks password",
-  lead: `Your code to set a new password for ${mail.to} on Durablehooks is:`,
+  lead: `Use this code to set a new password for ${mail.to} on Durablehooks.`,
   carries: { code: Redacted.value(mail.code) },
-  use: `Enter it where you asked to reset your password. It works for ${lasts}. Setting a new password signs you out everywhere you are signed in.`,
+  use: `Expires in ${lasts}. A new password signs you out everywhere.`,
   ignore:
-    "If you did not ask for this, you can ignore this mail: your password stays as it is.",
+    "Didn't ask for this? Ignore this email. Your password stays the same.",
 });
 
 /** The role an invitation gives, as a sentence says it. */
@@ -130,21 +135,18 @@ const workspaceInvitation = (mail: WorkspaceInvitation): Words => {
   const workspace = oneLine(mail.workspace);
   return {
     subject: `${inviter} invited you to ${workspace} on Durablehooks`,
-    lead: `${inviter} (${mail.inviter.email}) invited ${mail.to} to join the workspace ${workspace} on Durablehooks, as ${asRole[mail.role]}. To accept, open:`,
+    lead: `${inviter} (${mail.inviter.email}) invited ${mail.to} to join ${workspace} on Durablehooks as ${asRole[mail.role]}.`,
     carries: { link: mail.link },
-    use: `Sign in there with this address, or create an account with it if you have none, and you can accept or decline. The invitation works for ${invitationLasts}.`,
-    ignore:
-      "If you do not know who this is, you can ignore this mail: nothing happens unless you accept.",
+    use: `Expires in ${invitationLasts}. Sign in or sign up with this address to accept.`,
+    ignore: "Didn't expect this? Ignore this email.",
   };
 };
 
 const signUpInvitation = (mail: SignUpInvitation): Words => ({
   subject: "You can now create a Durablehooks account",
-  lead: `The address ${mail.to} may now create an account on Durablehooks. To sign up, open:`,
+  lead: `You can now sign up as ${mail.to} on Durablehooks.`,
   carries: { link: mail.link },
-  use: "You will be sent a code to confirm the address as you sign up.",
-  ignore:
-    "If you did not expect this, you can ignore this mail: no account is made unless you sign up.",
+  ignore: "Didn't expect this? Ignore this email.",
 });
 
 /** The mail in words. Every kind of mail has a case here. */

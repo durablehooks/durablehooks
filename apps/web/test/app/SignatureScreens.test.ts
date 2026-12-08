@@ -77,6 +77,7 @@ import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
 import { ListMembers } from "../../src/app/queries/ListMembers.ts";
 import { GetRouting } from "../../src/app/queries/GetRouting.ts";
 import { ListSecrets } from "../../src/app/queries/ListSecrets.ts";
+import * as Verdict from "../../src/app/domain/Verdict.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
@@ -149,7 +150,8 @@ describe("the Requests list", () => {
           ],
           next: null,
         });
-        s.expect(Locator.attr("data-verdict", "verified")).toHaveCount(2);
+        // Verified is the usual, and goes unmarked: only a failure is.
+        s.expect(Locator.attr("data-verdict", "verified")).toBeAbsent();
         s.expect(Locator.attr("data-verdict", "held")).toHaveText(/Held/);
         s.expect(Locator.attr("data-verdict", "delivered")).toHaveText(
           /Failed, delivered/,
@@ -231,7 +233,7 @@ describe("a request's Verification card", () => {
     }),
   );
 
-  it.effect("verified: the sentence, and every step passed", () =>
+  it.effect("verified: its rows, and every step passed", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("request", checkedRequest(verdict(passed()))).loaded(
@@ -239,8 +241,9 @@ describe("a request's Verification card", () => {
         checkedTimeline(verdict(passed())),
       );
       s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
-        "Verified as Stripe, with the secret ending 9f2c.",
+        /^Checked asStripePreset · .*ModeEnforceSecretending 9f2c$/,
       );
+      s.expect(Locator.attr("data-slot", "reason")).toBeAbsent();
       s.expect(
         Locator.inside(card, Locator.attr("data-passed", "true")),
       ).toHaveCount(4);
@@ -266,7 +269,7 @@ describe("a request's Verification card", () => {
           checkedTimeline(verdict(passed(previous))),
         );
         s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
-          /the previous secret ending 1a2b, still accepted while the secret is rolled/,
+          /Secretending 1a2b · previous$/,
         );
       }),
   );
@@ -278,69 +281,79 @@ describe("a request's Verification card", () => {
     "TimestampOutside",
     "NoMatch",
   ] as const) {
-    it.effect(
-      `held for ${tag}: why, what to do, Check again, and no Replay`,
-      () =>
-        Effect.gen(function* () {
-          const s = yield* open();
-          s.loaded("request", checkedRequest(verdict(failures[tag]))).loaded(
-            "timeline",
-            checkedTimeline(verdict(failures[tag])),
+    it.effect(`held for ${tag}: why, Check again once, and no Replay`, () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("request", checkedRequest(verdict(failures[tag]))).loaded(
+          "timeline",
+          checkedTimeline(verdict(failures[tag])),
+        );
+        const reason = Verdict.reasonOf(failures[tag]);
+        s.expect(Locator.attr("data-reason", tag)).toHaveText(
+          reason === undefined ? "" : Verdict.reasonText(reason, "stripe"),
+        );
+        s.expect(Locator.attr("data-verdict", "held")).toHaveText(/Held/);
+        s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
+          /ModeEnforce/,
+        );
+        s.expect(
+          Locator.inside(card, Locator.attr("data-passed", "false")),
+        ).toHaveCount(1);
+        // Held is the Verify row's word, and Deliver says it was skipped
+        // where the lanes would be, with no button of its own.
+        const axis = Locator.attr("data-slot", "timeline-axis");
+        s.expect(
+          Locator.inside(
+            axis,
+            HtmlLocator.role("button", { name: "Verify: Held" }),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(axis, Locator.attr("data-slot", "nothing-delivered")),
+        ).toHaveText(/^Deliver Skipped$/);
+        s.expect(
+          HtmlLocator.role("button", { name: "Replay this request" }),
+        ).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("button", { name: "Check this request again" }),
+        ).toHaveCount(1);
+        s.expect(
+          Locator.text(
+            "dh requests verify req_01M8E3EC4TV8ZV9Y0EM9DK4201 --local",
+          ),
+        ).toExist();
+        // Set secret only where a secret is what puts it right.
+        const fixable = tag === "NoSecret" || tag === "NoMatch";
+        const setSecret = s.expect(
+          HtmlLocator.role("link", { name: "Set secret" }),
+        );
+        if (fixable) {
+          setSecret.toHaveAttribute(
+            "href",
+            `/env/${environmentId}/sources/stripe`,
           );
-          s.expect(Locator.attr("data-reason", tag)).toHaveText(/What to do:/);
-          s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
-            "Held: it failed verification as Stripe, so it was not delivered.",
-          );
-          s.expect(
-            Locator.inside(card, Locator.attr("data-passed", "false")),
-          ).toHaveCount(1);
-          s.expect(Locator.attr("data-slot", "held")).toHaveText(
-            /Held: not delivered, because verification failed/,
-          );
-          s.expect(
-            HtmlLocator.role("button", { name: "Replay this request" }),
-          ).toBeAbsent();
-          s.expect(
-            HtmlLocator.role("button", { name: "Check this request again" }),
-          ).toHaveCount(2);
-          s.expect(
-            Locator.text(
-              "dh requests verify req_01M8E3EC4TV8ZV9Y0EM9DK4201 --local",
-            ),
-          ).toExist();
-          // Set secret only where a secret is what puts it right.
-          const fixable = tag === "NoSecret" || tag === "NoMatch";
-          const setSecret = s.expect(
-            HtmlLocator.role("link", { name: "Set secret" }),
-          );
-          if (fixable) {
-            setSecret.toHaveAttribute(
-              "href",
-              `/env/${environmentId}/sources/stripe`,
-            );
-          } else {
-            setSecret.toBeAbsent();
-          }
-        }),
+        } else {
+          setSecret.toBeAbsent();
+        }
+      }),
     );
   }
 
-  it.effect("the provider's hint names a command, set as code", () =>
+  // What to do is the reason's tooltip (`Verdict.reasonTip`, tested with
+  // the words); the docs say more.
+  it.effect("the reason links to the docs on why one fails", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("request", checkedRequest(verdict(failures.NoMatch))).loaded(
         "timeline",
         checkedTimeline(verdict(failures.NoMatch)),
       );
-      s.expect(Locator.attr("data-reason", "NoMatch")).toHaveText(
-        /`?stripe listen`? signs with a secret of its own/,
-      );
       s.expect(
-        Locator.inside(
-          Locator.attr("data-slot", "reason"),
-          Locator.tag("code"),
-        ),
-      ).toExist();
+        Locator.inside(card, HtmlLocator.role("link", { name: "Docs" })),
+      ).toHaveAttribute(
+        "href",
+        "/docs/verifying-signatures#reading-why-one-failed",
+      );
     }),
   );
 
@@ -354,9 +367,11 @@ describe("a request's Verification card", () => {
         "timeline",
         checkedTimeline(verdict(failures.NoMatch, "report")),
       );
-      s.expect(Locator.attr("data-slot", "deliveries-note")).toHaveText(
-        /Failed verification, delivered anyway/,
-      );
+      // Said by its mark and its mode, and by no banner above.
+      s.expect(Locator.attr("data-slot", "deliveries-note")).toBeAbsent();
+      s.expect(
+        Locator.inside(card, Locator.attr("data-verdict", "delivered")),
+      ).toHaveText(/Failed, delivered/);
       s.expect(
         HtmlLocator.role("button", { name: "Replay this request" }),
       ).toExist();
@@ -373,8 +388,11 @@ describe("a request's Verification card", () => {
         "timeline",
         checkedTimeline(verdict(passed()), true),
       );
+      // Its mark in the head says it, and nothing else does again.
       s.expect(Locator.attr("data-slot", "test-event")).toExist();
-      s.expect(Locator.text("A test event: signed by Durablehooks")).toExist();
+      s.expect(
+        Locator.text("A test event: signed by Durablehooks"),
+      ).toBeAbsent();
     }),
   );
 
@@ -461,7 +479,7 @@ describe("a request's Verification card", () => {
           props,
         );
         yield* TestHost.settle;
-        expect(root.text()).toContain("Use the terminal instead");
+        expect(root.text()).toContain("CLI");
         const copyButtons = () =>
           root
             .log()
@@ -478,9 +496,7 @@ describe("a request's Verification card", () => {
         ]);
         root.send(RequestPageMessage.ClickedCheckAgain());
         yield* TestHost.settle;
-        expect(root.text()).toContain(
-          "Still heldIt failed the same way again, and is not delivered.",
-        );
+        expect(root.text()).toContain("Still heldFailed the same way again");
         expect(copyButtons()).toEqual([
           "Mounted CopyButton[verify-request]",
           "Mounted CopyButton[verify-locally]",
@@ -745,7 +761,7 @@ describe("a source's screen", () => {
           ),
         ).loaded("failures", failedPage);
         s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
-          "stripe verifies and has no secret: every webhook from it is held. Set its secret",
+          "Every webhook is held Set its secret",
         );
         s.expect(
           Locator.inside(
@@ -769,12 +785,40 @@ describe("a source's screen", () => {
           "false",
         );
         s.expect(Locator.text("Set the signing secret")).toExist();
+        // The address is said once, under the title: its done step is
+        // only its title and its check.
         s.expect(
           Locator.text("https://in.acme.test/in/k3x9/stripe"),
-        ).toHaveCount(3);
+        ).toHaveCount(1);
+        // Its failures, titled for all of them: the count held is the
+        // head's and the button's, and each row is marked held or
+        // delivered.
         s.expect(
-          Locator.text("dh requests verify --failed --source stripe --local"),
+          Locator.inside(
+            Locator.attr("data-slot", "source-failures"),
+            HtmlLocator.role("heading", { name: "Failed verification" }),
+          ),
         ).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-failures"),
+            Locator.attr("data-verdict", "held"),
+          ),
+        ).toExist();
+        // Its facts are what the head does not say.
+        s.expect(Locator.text("Held now")).toBeAbsent();
+        s.expect(Locator.text("Verifies")).toBeAbsent();
+        s.expect(Locator.text("3 received · 3 failed verification")).toExist();
+        // One CLI disclosure for the screen, with what its buttons do.
+        const cli = Locator.attr("data-slot", "cli");
+        s.expect(Locator.attr("data-slot", "command")).toHaveCount(3);
+        for (const command of [
+          "dh requests verify --failed --source stripe --local",
+          "dh trigger stripe payment_intent.succeeded --local",
+          "dh secrets set stripe --local",
+        ]) {
+          s.expect(Locator.inside(cli, Locator.text(command))).toExist();
+        }
         s.expect(
           Locator.text(
             "No signature matched the secret ending 9f2c, nor the previous one ending 1a2b.",
@@ -804,7 +848,7 @@ describe("a source's screen", () => {
           ),
         ).loaded("failures", { items: [], next: null });
         s.expect(Locator.attr("data-slot", "report-mode")).toHaveText(
-          /Report mode: what fails is delivered anyway/,
+          /Hold failures/,
         );
         s.expect(
           Locator.text('  sources: { "payments": { verify: "github" } },'),
@@ -844,7 +888,15 @@ describe("a source's screen", () => {
         ).loaded("failures", { items: [], next: null });
         s.expect(Locator.attr("data-slot", "not-verifying")).toExist();
         s.expect(Locator.attr("data-slot", "source-failures")).toExist();
-        s.expect(Locator.text("Held now")).toExist();
+        // How many is the button's; the command beside the others.
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "cli"),
+            Locator.text(
+              `dh requests verify --failed --source stripe -e ${environmentId}`,
+            ),
+          ),
+        ).toExist();
       }),
   );
 });
@@ -856,7 +908,6 @@ describe("a source's secret", () => {
     verify: source("stripe", { verify: "stripe" }).verify,
     secret: null,
     now,
-    local: true,
     pushed: false,
   };
   const summary = new SecretSummary({
@@ -871,9 +922,8 @@ describe("a source's secret", () => {
   it.effect("sets it from the form, read on submit as a redacted secret", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(SecretSectionNoDeps, props);
-      s.expect(
-        Locator.text("No secret: every webhook from it fails verification"),
-      ).toExist();
+      // With none, the form is the card: the screen's head says it.
+      s.expect(Locator.text("No secret")).toBeAbsent();
       s.expect(HtmlLocator.role("button", { name: "Remove" })).toBeAbsent();
       s.fire(Locator.attr("data-slot", "secret-form"), "submit", {
         entries: [["secret", "whsec_right"]],
@@ -890,9 +940,10 @@ describe("a source's secret", () => {
         SecretSectionMessage.SucceededSetSecret({ summary }),
       );
       s.expect(HtmlLocator.role("status")).toHaveText(
-        /Set\. stripe now verifies with the secret ending 4e1a\./,
+        /Secret set · ending 4e1a/,
       );
-      s.expect(Locator.text("dh secrets set stripe --local")).toExist();
+      // The command is the screen's CLI disclosure's, not the card's.
+      s.expect(Locator.attr("data-slot", "command")).toBeAbsent();
     }),
   );
 
@@ -941,8 +992,8 @@ describe("a source's secret", () => {
         ],
         verifies: true,
       });
-      expect(story.model.done && doneText(story.model.done, "stripe")).toBe(
-        `Set. stripe now verifies with the secret ending 4e1a; the one ending 9f2c is accepted until ${Format.moment(DateTime.add(now, { days: 1 }))}.`,
+      expect(story.model.done && doneText(story.model.done)).toBe(
+        `Secret rolled · ending 4e1a · previous ending 9f2c accepted until ${Format.moment(DateTime.add(now, { days: 1 }))}`,
       );
     }),
   );
@@ -998,9 +1049,7 @@ describe("a source's secret", () => {
         RemoveSourceSecret,
         SecretSectionMessage.CompletedRemoveSecret({ message: null }),
       );
-      s.expect(HtmlLocator.role("status")).toHaveText(
-        /Removed stripe's secret\./,
-      );
+      s.expect(HtmlLocator.role("status")).toHaveText(/Secret removed/);
     }),
   );
 
@@ -1049,7 +1098,6 @@ describe("sending a test event", () => {
     environmentId,
     source: "stripe",
     verify: source("stripe", { verify: "stripe" }).verify,
-    local: true,
     pushed: false,
   };
 
@@ -1062,9 +1110,7 @@ describe("sending a test event", () => {
           HtmlLocator.role("option", { name: /^payment_intent\.succeeded/ }),
         ).toExist();
         s.expect(HtmlLocator.role("radio")).toHaveCount(5);
-        s.expect(
-          Locator.text("dh trigger stripe payment_intent.succeeded --local"),
-        ).toExist();
+        s.expect(Locator.attr("data-slot", "command")).toBeAbsent();
 
         const github = yield* HtmlScene.make(TestEventSectionNoDeps, {
           ...props,
@@ -1111,7 +1157,7 @@ describe("sending a test event", () => {
           }),
         );
         s.expect(Locator.attr("data-slot", "test-result")).toHaveText(
-          /Received, verified, with 1 delivery/,
+          /Test event sent · 1 delivery/,
         );
         s.expect(
           HtmlLocator.role("link", { name: "Open the request" }),
@@ -1141,8 +1187,10 @@ describe("sending a test event", () => {
             received: testEvent(verdict(failures.NoSecret, "report")),
           }),
         );
+        // Why, with what to do behind its ⓘ (`Verdict.reasonTip`), which
+        // never says to check it again.
         s.expect(Locator.attr("data-slot", "reason")).toHaveText(
-          /Set the source's secret/,
+          "The source verifies and has no secret.",
         );
         s.expect(Locator.text("check this request again")).toBeAbsent();
       }),
@@ -1183,10 +1231,15 @@ describe("sending a test event", () => {
           received: testEvent(verdict(failures.TimestampOutside), "stale"),
         }),
       );
-      s.expect(Locator.attr("data-slot", "test-result")).toHaveText(
-        /Sent with the fault stale, so this is the failure that was asked for\./,
-      );
-      // What was asked for needs no advice.
+      // The mark says it failed, as asked: what was asked for needs no
+      // word more, and no advice.
+      s.expect(
+        Locator.inside(
+          Locator.attr("data-slot", "test-result"),
+          Locator.attr("data-verdict", "held"),
+        ),
+      ).toExist();
+      s.expect(Locator.text("Sent with the fault")).toBeAbsent();
       s.expect(Locator.attr("data-slot", "reason")).toBeAbsent();
     }),
   );
@@ -1247,7 +1300,10 @@ describe("checking a source's held requests again", () => {
           held: 1,
         });
 
+        // The command that does the same is the screen's, not beside the
+        // button.
         const s = yield* HtmlScene.make(CheckHeldSectionNoDeps, props);
+        s.expect(Locator.attr("data-slot", "command")).toBeAbsent();
         s.click(
           HtmlLocator.role("button", { name: "Check 150 again" }),
         ).expectExact(CheckHeldBatch);
@@ -1394,13 +1450,13 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           .loaded("secrets", [])
           .loaded("activity", activity({ destinations: [] }));
         s.expect(Locator.attr("data-slot", "unlisted-sources")).toHaveText(
-          "And 1 more source webhooks came from in the last day, quieter than these.",
+          "+1 quieter source in the last day",
         );
       }),
   );
 
   it.effect(
-    "leads with where webhooks go: each source, how it verifies and what it sent, a line to each destination, and the routes in words",
+    "leads with where webhooks go: each source and what it sent, a line to each destination, and the routes in words",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
@@ -1415,11 +1471,13 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(
           HtmlLocator.role("heading", { name: "Connections" }),
         ).toHaveCount(1);
+        // What it sent; how it stands is its row's in the table, with
+        // what puts it right.
         s.expect(Locator.attr("data-route", "stripe")).toHaveText(
-          /stripe\s*12 received\s*Verifies as Stripe/,
+          /^stripe\s*12 received(To billing, audit)?$/,
         );
-        s.expect(Locator.attr("data-route", "github")).toHaveText(
-          /Verifies as GitHub, report only/,
+        s.expect(Locator.attr("data-source", "github")).toHaveText(
+          /Verified\s*Report/,
         );
         for (const line of [
           "stripe billing",
@@ -1429,19 +1487,26 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           s.expect(Locator.attr("data-line", line)).toExist();
         }
         s.expect(Locator.attr("data-line")).toHaveCount(3);
-        s.expect(Locator.attr("data-to", "audit")).toHaveText(
+        // Where a destination is, is its row's; the map says how it is.
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-to", "audit"),
+            Locator.text("audit.acme.test/in", { exact: false }),
+          ),
+        ).toBeAbsent();
+        s.expect(Locator.attr("data-destination", "audit")).toHaveText(
           /audit\.acme\.test\/in/,
         );
         s.expect(Locator.attr("data-slot", "routes")).toHaveText(
           "github goes to billing; stripe goes to billing and audit.",
         );
-        s.expect(Locator.text("Incoming")).toExist();
-        s.expect(Locator.text("Outgoing")).toExist();
+        s.expect(Locator.text("Incoming")).toBeAbsent();
+        s.expect(Locator.text("Outgoing")).toBeAbsent();
       }),
   );
 
   it.effect(
-    "a failing destination: marked on the map with its last answer, its routes red and dashed, first in the table",
+    "a failing destination: marked on the map with its last answer, its routes red and dashed, first and marked in the table",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
@@ -1476,7 +1541,8 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           "data-tone",
           "default",
         );
-        // The table: the failing one first, marked, with what it answered.
+        // The table: the failing one first, marked; what it answered is
+        // the map's, said once.
         const rows = s.all(Locator.attr("data-destination"));
         expect(rows.map((row) => row.attrs?.["data-destination"])).toEqual([
           "billing",
@@ -1486,12 +1552,12 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           "data-marked",
           "",
         );
-        s.expect(Locator.attr("data-destination", "billing")).toHaveText(
-          /Failing\s*503\s*Service Unavailable\s*Next try in 2 min/,
-        );
-        s.expect(Locator.attr("data-destination", "audit")).toHaveText(
-          /Healthy/,
-        );
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-destination", "billing"),
+            Locator.attr("data-health"),
+          ),
+        ).toBeAbsent();
       }),
   );
 
@@ -1506,7 +1572,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           .loaded("activity", allHealthy);
         s.expect(Locator.attr("data-marked")).toHaveCount(0);
         s.expect(Locator.attr("data-tone", "destructive")).toHaveCount(0);
-        s.expect(Locator.attr("data-health", "Healthy")).toHaveCount(4);
+        s.expect(Locator.attr("data-health", "Healthy")).toHaveCount(2);
         s.expect(Locator.attr("data-unrouted")).toHaveCount(0);
         s.expect(Locator.text("Add to config")).toBeAbsent();
         for (const name of ["stripe", "github"]) {
@@ -1516,7 +1582,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
   );
 
   it.effect(
-    "a source routing does not name: faint on the map and in the table, with Add to config",
+    "a source routing does not name: faint on the map, and in the table with Add to config",
     () =>
       Effect.gen(function* () {
         const s = yield* open(true);
@@ -1535,8 +1601,15 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           .loaded("secrets", [])
           .loaded("activity", allHealthy);
         s.expect(Locator.attr("data-unrouted", "shopify")).toHaveText(
-          /shopify\s*not in routing\s*1 received/,
+          /shopify\s*1 received\s*Not in routing/,
         );
+        // What puts it right is its row's, not the map's too.
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-unrouted", "shopify"),
+            HtmlLocator.role("button"),
+          ),
+        ).toBeAbsent();
         // Not a route: no line from it.
         s.expect(Locator.attr("data-line")).toHaveCount(3);
         s.expect(Locator.attr("data-source", "shopify")).toHaveText(
@@ -1570,15 +1643,13 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(
           Locator.inside(
             Locator.attr("data-source", "github"),
-            Locator.text(
-              "No secret yet: every webhook fails, and is delivered anyway",
-            ),
+            Locator.text("Every webhook fails, delivered anyway"),
           ),
         ).toExist();
         s.expect(
           Locator.inside(
             Locator.attr("data-source", "shopify"),
-            Locator.text("No secret yet: every webhook is held"),
+            Locator.text("Every webhook held"),
           ),
         ).toExist();
       }),
@@ -1609,18 +1680,16 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(Locator.attr("data-slot", "unconnected")).toHaveText(
           "Nothing is sent to audit: no source is connected to it.",
         );
-        s.expect(Locator.attr("data-to", "laptop")).toHaveText(
-          /via dh listen · localhost:3000\/hooks/,
-        );
         s.expect(Locator.attr("data-to", "audit")).toHaveText(
-          /No deliveries.*Nothing sent to it yet/,
+          /Not connected.*Nothing sent to it yet/,
         );
+        // Which sources go there is the map's lines; how it is reached,
+        // when not as usual, its row's.
         s.expect(Locator.attr("data-destination", "laptop")).toHaveText(
-          /from stripe · via dh listen/,
+          /laptop\s*http:\/\/localhost:3000\/hooks · via dh listen/,
         );
-        s.expect(Locator.attr("data-destination", "audit")).toHaveText(
-          /from no source/,
-        );
+        s.expect(Locator.text("from stripe", { exact: false })).toBeAbsent();
+        s.expect(Locator.text("from no source", { exact: false })).toBeAbsent();
       }),
   );
 
@@ -1664,12 +1733,16 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(
           Locator.inside(stripe, HtmlLocator.role("link", { name: "stripe" })),
         ).toHaveAttribute("href", `/env/${environmentId}/sources/stripe`);
+        // How many it holds is its standing, once; the day's counts are
+        // the map's.
+        s.expect(stripe).toHaveText(/Held 2/);
         s.expect(
           Locator.inside(stripe, Locator.attr("data-slot", "held")),
-        ).toHaveText("2");
-        s.expect(stripe).toHaveText(/Held 2/);
-        s.expect(Locator.inside(stripe, Locator.text("7 verified"))).toExist();
-        s.expect(Locator.inside(stripe, Locator.text("2 failed"))).toExist();
+        ).toBeAbsent();
+        s.expect(
+          Locator.inside(stripe, Locator.text("7 verified")),
+        ).toBeAbsent();
+        s.expect(Locator.attr("data-route", "stripe")).toHaveText(/9 received/);
         s.expect(
           Locator.inside(stripe, Locator.text("in.acme.test/in/k3x9/stripe")),
         ).toExist();
@@ -1691,7 +1764,6 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           "href",
           `/env/${environmentId}/sources/shopify#secret`,
         );
-        s.expect(Locator.text("Routing is read-only here")).toExist();
       }),
   );
 
@@ -1723,7 +1795,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         capped
           .expect(
             Locator.inside(
-              Locator.attr("data-destination", "audit"),
+              Locator.attr("data-to", "audit"),
               Locator.attr("data-health"),
             ),
           )
@@ -1876,9 +1948,7 @@ describe("Add to config, for a source routing does not name", () => {
             name: "Add shopify to the config file",
           }),
         );
-        s.expect(
-          Locator.text("with an API key for this environment"),
-        ).toExist();
+        s.expect(Locator.text("then apply with an API key")).toExist();
         s.expect(Locator.attr("data-slot", "file")).toHaveText(
           /destination: "<app \| billing>"/,
         );
@@ -1902,7 +1972,7 @@ describe("Add to config, with no destination yet", () => {
         HtmlLocator.role("button", { name: "Add shopify to the config file" }),
       );
       s.expect(Locator.attr("data-slot", "add-to-config-dialog")).toHaveText(
-        /Routing has no destination yet: add one to destinations in the config file/,
+        /Routing has no destination yet: add one to destinations first/,
       );
       s.expect(Locator.attr("data-slot", "file")).toHaveText(
         /destination: "<destination>"/,
@@ -2067,7 +2137,7 @@ describe("a destination's signing secret", () => {
           }),
         );
         s.expect(Locator.attr("data-slot", "signing-secret")).toHaveText(
-          /The old one stays in force beside it until 28 Nov, 12:00:00 UTC/,
+          /Secret rolled · old one accepted until 28 Nov, 12:00:00 UTC/,
         );
       }),
   );
@@ -2097,11 +2167,12 @@ describe("verify in your code", () => {
           /new Webhook\(process\.env\.DURABLEHOOKS_SIGNING_SECRET\)/,
         );
         s.expect(Locator.text("npm install standardwebhooks")).toExist();
-        // The one delivery that carries none of ours, and still refused.
+        // The one mistake everyone makes, said beside the code; the rest
+        // is the docs page's.
         s.expect(
-          Locator.text("that are not a whole Standard Webhooks set"),
+          Locator.text("Check the raw body, exactly as it arrived."),
         ).toExist();
-        s.expect(Locator.text("refusing any that does not verify")).toExist();
+        s.expect(Locator.text("Check each delivery with")).toBeAbsent();
         s.click(HtmlLocator.role("button", { name: "Python" }));
         s.expect(Locator.attr("data-slot", "snippet")).toHaveText(
           /Webhook\(os\.environ\["DURABLEHOOKS_SIGNING_SECRET"\]\)/,
@@ -2109,9 +2180,10 @@ describe("verify in your code", () => {
         s.expect(Locator.attr("data-slot", "carries")).toHaveText(
           "x-durablehooks-test: true on a test event's deliveries.",
         );
-        s.expect(
-          HtmlLocator.role("link", { name: "Signed deliveries" }),
-        ).toHaveAttribute("href", "/docs/signed-deliveries");
+        s.expect(HtmlLocator.role("link", { name: "Docs" })).toHaveAttribute(
+          "href",
+          "/docs/signed-deliveries",
+        );
         const story = yield* Story.make(VerifyInCode, { carries: [] });
         story.send(VerifyInCodeMessage.ClickedLanguage({ language: "go" }));
         expect(story.model.language).toBe("go");
@@ -2130,10 +2202,7 @@ describe("the Overview, where sources verify", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s
-            .loaded("routing", routing())
-            .loaded("issues", noIssues)
-            .loaded("alerts", noAlerts),
+          s.loaded("issues", noIssues).loaded("alerts", noAlerts),
         ),
       ),
     );
@@ -2160,9 +2229,9 @@ describe("the Overview, where sources verify", () => {
             Locator.text("Held"),
           ),
         ).toExist();
-        s.expect(Locator.text("3 held now, to check again")).toExist();
+        s.expect(Locator.text("3 still held", { exact: true })).toExist();
         s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
-          /github verifies and has no secret: every webhook from it is held\./,
+          /github has no secretEvery webhook is held/,
         );
         s.expect(
           Locator.inside(
@@ -2193,7 +2262,7 @@ describe("the Overview, where sources verify", () => {
             }),
           ),
         ).loaded("activity", activity({ held: 0 }));
-        s.expect(Locator.text("1 held now, to check again")).toExist();
+        s.expect(Locator.text("1 still held", { exact: true })).toExist();
         s.expect(Locator.text("Nothing failed verification")).toBeAbsent();
         // Verification since turned off: the backlog still shows.
         const off = yield* open();
@@ -2203,8 +2272,8 @@ describe("the Overview, where sources verify", () => {
             sources(source("stripe", { heldNow: { count: 2, more: false } })),
           )
           .loaded("activity", activity({ held: 0 }));
-        off.expect(Locator.text("2 held now, to check again")).toExist();
-        // None held, now or in the window: said as that, not as a pass.
+        off.expect(Locator.text("2 still held", { exact: true })).toExist();
+        // None held, now or in the window: the 0 alone, never a pass.
         const none = yield* open();
         none
           .loaded(
@@ -2214,7 +2283,8 @@ describe("the Overview, where sources verify", () => {
             ),
           )
           .loaded("activity", activity({ held: 0 }));
-        none.expect(Locator.text("No webhooks held in this window")).toExist();
+        none.expect(Locator.text("still held", { exact: false })).toBeAbsent();
+        none.expect(Locator.text("Nothing failed verification")).toBeAbsent();
       }),
   );
 

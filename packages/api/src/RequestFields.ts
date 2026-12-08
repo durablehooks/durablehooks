@@ -48,7 +48,7 @@ export const read = (
     return Result.fail(
       new InvalidField({
         field: refused,
-        message: `"${refused}" is not a path a list can read: use dotted keys of letters, digits, _ and -, with [n] for an index, such as data.object.amount, at most 100 characters`,
+        message: `"${refused}" is not a path a list can read. Use dotted keys of letters, digits, _ and -, with [n] for an index (data.object.amount), 100 characters at most.`,
       }),
     );
   }
@@ -56,7 +56,7 @@ export const read = (
     return Result.fail(
       new InvalidField({
         field: "",
-        message: `A list reads at most ${maxFields} fields; ${paths.length} were asked for`,
+        message: `${paths.length} fields asked for. A list reads at most ${maxFields}.`,
       }),
     );
   }

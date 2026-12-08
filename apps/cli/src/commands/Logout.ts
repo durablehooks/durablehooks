@@ -33,7 +33,7 @@ export const logout = Command.make(
 
     const known = yield* rememberedApi;
     if (Option.isNone(known)) {
-      yield* say(["There is no session to sign out of."]);
+      yield* say(["Not logged in."]);
       return yield* result({
         apiUrl: null,
         signedOut: false,
@@ -44,7 +44,7 @@ export const logout = Command.make(
     const before = yield* Credentials.load;
     const session = before.sessions[where.url];
     if (session === undefined) {
-      yield* say([`There was no session for ${where.url}.`]);
+      yield* say([`Not logged in to ${where.url}.`]);
       return yield* result({
         apiUrl: where.url,
         signedOut: false,
@@ -58,20 +58,16 @@ export const logout = Command.make(
     );
     yield* Credentials.modify(Credentials.withoutSession(where.url));
 
-    const lines = [`Signed out of ${where.url}.`];
+    const lines = [`Logged out of ${where.url}`];
     if (!ended) {
       lines.push(
-        "The API could not be told, so the session stays valid there until it expires. It is forgotten here.",
+        "Warning: the API could not be reached; the session stays valid there until it expires.",
       );
     }
     if (before.current === where.url && !where.local) {
-      lines.push(`Commands now go to the local stack, at ${local.apiUrl}.`);
+      lines.push(`Using the local stack (${local.apiUrl})`);
     }
     yield* say(lines);
     yield* result({ apiUrl: where.url, signedOut: true, endedOnApi: ended });
   }),
-).pipe(
-  Command.withDescription(
-    "End the session on the API and forget it here; commands go back to the local stack",
-  ),
-);
+).pipe(Command.withDescription("Log out"));

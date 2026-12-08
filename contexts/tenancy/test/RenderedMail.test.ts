@@ -1,6 +1,6 @@
 /**
  * Every account mail in words: what the code is for, the code, that it
- * works for 10 minutes, that it can be ignored, in plain text and in HTML
+ * expires in 10 minutes, that it can be ignored, in plain text and in HTML
  * that fetches nothing. An invitation says who sent it, to what, and its
  * one link, in both forms, and nothing someone typed is read as markup.
  */
@@ -32,22 +32,20 @@ describe("RenderedMail", () => {
       expect(verification.subject).toBe(
         "Confirm your email address for Durablehooks",
       );
-      expect(verification.text).toContain(
-        "Your code to confirm mara@example.com for Durablehooks is:",
+      expect(verification.text.split("\n")[0]).toBe(
+        "Use this code to confirm mara@example.com on Durablehooks.",
       );
       expect(reset.subject).toBe("Reset your Durablehooks password");
-      expect(reset.text).toContain(
-        "Your code to set a new password for mara@example.com on Durablehooks is:",
+      expect(reset.text.split("\n")[0]).toBe(
+        "Use this code to set a new password for mara@example.com on Durablehooks.",
       );
-      expect(reset.text).toContain("signs you out everywhere");
+      expect(reset.text).toContain("A new password signs you out everywhere.");
       for (const mail of [verification, reset]) {
         expect(mail.text).toContain("\n042917\n");
-        expect(mail.text).toContain("It works for 10 minutes.");
-        expect(mail.text).toContain(
-          "If you did not ask for this, you can ignore this mail",
-        );
+        expect(mail.text).toContain("Expires in 10 minutes.");
+        expect(mail.text).toContain("Didn't ask for this? Ignore this email.");
         expect(mail.html).toContain(">042917</p>");
-        expect(mail.html).toContain("It works for 10 minutes.");
+        expect(mail.html).toContain("Expires in 10 minutes.");
       }
     }),
   );
@@ -111,10 +109,10 @@ describe("RenderedMail", () => {
           "Mara <b> invited you to Acme Payments on Durablehooks",
         );
         expect(mail.text.split("\n")[0]).toBe(
-          "Mara <b> (mara@example.com) invited ines@example.com to join the workspace Acme Payments on Durablehooks, as an admin. To accept, open:",
+          "Mara <b> (mara@example.com) invited ines@example.com to join Acme Payments on Durablehooks as an admin.",
         );
         expect(mail.text).toContain(`\n${link}\n`);
-        expect(mail.text).toContain("works for 7 days");
+        expect(mail.text).toContain("Expires in 7 days.");
         expect(mail.html).toContain(`<a href="${link}">${link}</a>`);
         expect(mail.html).not.toContain("<b>");
         expect(mail.html.match(/href=/g)).toHaveLength(1);
@@ -131,7 +129,9 @@ describe("RenderedMail", () => {
       );
 
       expect(mail.subject).toBe("You can now create a Durablehooks account");
-      expect(mail.text.split("\n")[0]).toContain(" ines@example.com ");
+      expect(mail.text.split("\n")[0]).toBe(
+        "You can now sign up as ines@example.com on Durablehooks.",
+      );
       expect(mail.text).toContain(`\n${link}\n`);
       expect(mail.html).toContain(`<a href="${link}">${link}</a>`);
     }),

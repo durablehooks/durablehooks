@@ -71,13 +71,11 @@ export const sent = (email: string, mail: MailSent, again: boolean): Sent =>
   mail === "sent"
     ? {
         tone: "success",
-        text: again
-          ? `The invitation was sent to ${email} again. It works for 7 days from now.`
-          : `An invitation was sent to ${email}. It works for 7 days.`,
+        text: again ? `Invitation sent to ${email} again` : `Invited ${email}`,
       }
     : {
         tone: "warning",
-        text: `The invitation to ${email} stands, but its mail could not be sent. Send it again in a moment.`,
+        text: `Invited ${email}, but the mail was not sent. Send it again.`,
       };
 
 /** Whoever sent an invitation, as a sentence names them. */
@@ -97,27 +95,27 @@ export const ended = (
   state: Exclude<InvitationState, "pending">,
   workspace: string,
   inviter: string,
-): { readonly title: string; readonly text: string } => {
+): { readonly title: string; readonly text: string | null } => {
   switch (state) {
     case "expired":
       return {
         title: "This invitation has expired",
-        text: `An invitation works for 7 days. Ask ${inviter} to send it again.`,
+        text: `Ask ${inviter} to send it again.`,
       };
     case "canceled":
       return {
         title: "This invitation was revoked",
-        text: `It can no longer be accepted. If you still expect to join ${workspace}, ask ${inviter} to invite you again.`,
+        text: `Ask ${inviter} to invite you again.`,
       };
     case "accepted":
       return {
         title: `You have joined ${workspace}`,
-        text: "This invitation was accepted, so there is nothing more to do here.",
+        text: null,
       };
     case "rejected":
       return {
         title: "You declined this invitation",
-        text: `If that was a mistake, ask ${inviter} to invite you again.`,
+        text: `Changed your mind? Ask ${inviter} to invite you again.`,
       };
   }
 };

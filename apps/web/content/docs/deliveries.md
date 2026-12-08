@@ -9,8 +9,9 @@ app. Each try is an attempt.
 
 ## Where to see them
 
-**Deliveries** lists every delivery, newest first, with its request,
-destination, status, attempts, your app's response, and how long it took.
+**Deliveries** lists every delivery, newest first, with its status,
+destination, request, your app's last response, and how many attempts it
+took.
 Narrow it with the filters above the list: **State** (**All**, **Failed**,
 **Pending**, **Delivered**; the choices say how many are failed and pending
 now), **Destination** and **Created**. Each is a chip: click it to pick,

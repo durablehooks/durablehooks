@@ -6,9 +6,13 @@
  * secret and receives it as any webhook, marked as a test. A fault makes
  * it fail its check on purpose: tampered, stale, unsigned, wrong secret.
  *
- * The answer is shown as a request's page shows a verdict: the sentence,
- * why it failed when it did, and the check step by step, with a link to
- * the request. A failure that was asked for says so.
+ * The form is an event, a fault as a row of names (what each does is its
+ * tooltip) and the button; how it is signed, and the header its
+ * deliveries carry, are the title's tooltip. The answer is shown as a
+ * request's page shows a verdict: its mark, the sentence, why it failed
+ * when it did, and the check step by step, with a link to the request. A
+ * fault that changed nothing says so; one that failed as asked needs no
+ * word beyond the mark.
  *
  * A source whose provider has no fixtures is sent the small sample `dh
  * trigger` sends. A source that does not verify takes no fault (there is
@@ -33,7 +37,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
 import { Code } from "#ui/code";
 import { inputVariants } from "#ui/input";
 import { Hint, Label } from "#ui/label";
-import { Copyable } from "../../components/Copyable.ts";
+import { InfoTip } from "#ui/tooltip";
 import {
   CheckSteps,
   Reason,
@@ -54,7 +58,10 @@ import * as Failure from "../../services/Failure.ts";
 /** What the event choice is when the provider has no fixtures. */
 export const sampleEvent = "sample";
 
-/** Each fault, as the form offers it. */
+/**
+ * Each fault, as the form offers it: its name, and what it does in a
+ * fragment, which the name's tooltip says.
+ */
 export const faultChoices: ReadonlyArray<{
   readonly fault: Fault;
   readonly label: string;
@@ -63,24 +70,31 @@ export const faultChoices: ReadonlyArray<{
   {
     fault: "tampered",
     label: "Tampered",
-    text: "Its body is changed after it is signed, as a proxy that rewrites one would.",
+    text: "Body changed after signing",
   },
   {
     fault: "stale",
     label: "Stale",
-    text: "Signed twice the tolerance before it is sent, as a copy sent again later is.",
+    text: "Signed twice the tolerance before it is sent",
   },
   {
     fault: "unsigned",
     label: "Unsigned",
-    text: "Sent with no signature at all.",
+    text: "Sent with no signature",
   },
   {
     fault: "wrong-secret",
     label: "Wrong secret",
-    text: "Signed with a random secret, not the source's.",
+    text: "Signed with a random secret",
   },
 ];
+
+/** The choice of no fault: the event signed to pass. */
+export const noFault = {
+  fault: "",
+  label: "None",
+  text: "Signed as the provider signs, with the source's secret",
+} as const;
 
 const isFault = Schema.is(Fault);
 
@@ -94,6 +108,26 @@ export const faultsFor = (
         (choice) =>
           choice.fault !== "stale" || verify.toleranceSeconds !== null,
       );
+
+/**
+ * The command that sends a test event from a terminal: the provider's
+ * first event, or the sample. The source's screen puts it in its one
+ * `CLI` disclosure, with the others, rather than under the form.
+ */
+export const triggerCommand = (
+  target: SignatureCommands.Target,
+  source: string,
+  verify: SourceVerify | null,
+): string => {
+  const provider = providerOf(verify);
+  return provider === undefined
+    ? SignatureCommands.trigger(target, source)
+    : SignatureCommands.trigger(
+        target,
+        source,
+        Fixtures.forProvider(provider)[0]?.event,
+      );
+};
 
 /** The provider whose events a source is offered: the preset it verifies as. */
 export const providerOf = (verify: SourceVerify | null): string | undefined => {
@@ -185,35 +219,35 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
-/** What the result's first line says. */
+/**
+ * What the result's first line says: that it was sent, and how many
+ * deliveries it was given. Its verdict is the mark beside it, so a held
+ * one says no more.
+ */
 export const resultTitle = (received: TestEventReceived): string => {
-  const deliveries =
-    received.deliveries.length === 1
-      ? "1 delivery"
-      : `${received.deliveries.length} deliveries`;
   if (received.held) {
-    return "Received, and held: not delivered";
+    return "Test event sent";
   }
-  if (received.verification === null) {
-    return `Received, not checked, with ${deliveries}`;
-  }
-  return received.verification.status === "verified"
-    ? `Received, verified, with ${deliveries}`
-    : `Received, failed verification, and delivered anyway with ${deliveries}`;
+  const count = received.deliveries.length;
+  return `Test event sent · ${count === 0 ? "not routed" : count === 1 ? "1 delivery" : `${count} deliveries`}`;
 };
 
-/** What a fault that was asked for came to, if one was. */
+/**
+ * What a fault came to, where it is not what was asked for: one that
+ * changed nothing. A fault that made the check fail says nothing more
+ * than the verdict's mark.
+ */
 export const faultText = (received: TestEventReceived): string | null => {
   const { fault, verification } = received;
   if (fault === null) {
     return null;
   }
   if (verification === null) {
-    return `Sent with the fault ${fault}, which changed nothing: the source does not verify.`;
+    return `Fault ${fault} changed nothing: this source does not verify.`;
   }
   return verification.status === "verified"
-    ? `Sent with the fault ${fault}, and still verified: what ${Verdict.schemeTitle(verification.scheme)} checks does not cover that.`
-    : `Sent with the fault ${fault}, so this is the failure that was asked for.`;
+    ? `Still verified: ${Verdict.schemeTitle(verification.scheme)} does not check for ${fault}.`
+    : null;
 };
 
 export const TestEventSectionNoDeps = Html.component({
@@ -222,8 +256,6 @@ export const TestEventSectionNoDeps = Html.component({
     environmentId: EnvironmentId,
     source: Schema.String,
     verify: Schema.NullOr(SourceVerify),
-    /** Whether the stack runs with sign-in off: its commands say `--local`. */
-    local: Schema.Boolean,
     /** The page is Live: what a test event changes is pushed to it. */
     pushed: Schema.Boolean,
   }),
@@ -255,13 +287,12 @@ export const TestEventSectionNoDeps = Html.component({
     FailedSendTestEvent: ($, { message }) => $.evolve({ error: message }),
   },
   view: (h, model) => {
-    const { environmentId, source, verify, local } = h.props;
+    const { environmentId, verify } = h.props;
     const provider = providerOf(verify);
     const fixtures =
       provider === undefined ? [] : Fixtures.forProvider(provider);
     const faults = faultsFor(verify);
     const sending = h.isRunning(SendTestEvent);
-    const target = { signIn: !local, environmentId };
 
     const result = (sent: {
       readonly event: string;
@@ -321,27 +352,26 @@ export const TestEventSectionNoDeps = Html.component({
     };
 
     return Card(h)
-      .attr("data-slot", "send-test-event")
+      .attrs({ id: "test-event", "data-slot": "send-test-event" })
       .children(
-        CardHeader(h).children(CardTitle(h).children("Send test event")),
+        CardHeader(h).children(
+          CardTitle(h).children("Send test event"),
+          // How it is sent, said only on asking: the form is the point.
+          InfoTip(h, {
+            key: "how",
+            props: {
+              text:
+                verify === null
+                  ? "Sent unsigned; its deliveries carry x-durablehooks-test: true"
+                  : "Signed with this source's secret; its deliveries carry x-durablehooks-test: true",
+              label: "How a test event is sent",
+            },
+          }),
+        ),
         CardContent(h).children(
-          h.p
-            .class(cn("max-w-2xl text-muted-foreground"))
-            .children(
-              verify === null
-                ? "A sample event, sent unsigned, since this source does not verify, and marked as a test."
-                : provider === undefined
-                  ? "A sample event, signed with this source's secret and marked as a test."
-                  : `A ${verify?.preset?.title ?? provider} event with fresh identifiers, signed with this source's secret and marked as a test.`,
-              " Its deliveries carry ",
-              Code(h, { class: cn("whitespace-nowrap") }).children(
-                "x-durablehooks-test: true",
-              ),
-              ".",
-            ),
           h.form
             .attr("data-slot", "test-event-form")
-            .class(cn("mt-4 flex flex-col gap-4"))
+            .class(cn("flex flex-col gap-4"))
             .on("submit", ({ entries }) =>
               TestEventSectionMessage.SubmittedTestEvent({
                 event: field(entries, "event") || sampleEvent,
@@ -364,51 +394,40 @@ export const TestEventSectionNoDeps = Html.component({
                       ),
                     ),
                 ),
+              // The faults as one segmented row of radios, each a name; what
+              // it does is its tooltip.
               faults.length > 0 &&
                 h.fieldset.children(
                   h.legend
                     .class(cn("mb-1.5 text-sm font-medium"))
-                    .children("Make it fail?"),
+                    .children("Fault"),
                   h.div
-                    .class(cn("grid grid-cols-2 gap-1.5 max-sm:grid-cols-1"))
+                    .class(
+                      cn(
+                        "inline-flex flex-wrap gap-0.5 rounded-md border bg-card p-0.5",
+                      ),
+                    )
                     .children(
-                      [
-                        {
-                          fault: "",
-                          label: "No: sign it to pass",
-                          text: "Signed as the provider signs, with the source's secret.",
-                        },
-                        ...faults,
-                      ].map((choice) =>
+                      [noFault, ...faults].map((choice) =>
                         h.label
                           .key(choice.fault === "" ? "none" : choice.fault)
+                          .attr("title", choice.text)
                           .class(
                             cn(
-                              "flex cursor-pointer items-start gap-2.5 rounded-md border bg-card px-3 py-2.5",
-                              "has-checked:border-foreground/45 has-checked:bg-accent",
+                              "inline-flex h-7 cursor-pointer items-center rounded-xs px-2.5 text-xs whitespace-nowrap text-muted-foreground",
+                              "transition-colors duration-150 hover:text-foreground",
+                              "has-checked:bg-accent has-checked:font-medium has-checked:text-foreground",
+                              "has-focus-visible:outline-2 has-focus-visible:outline-ring",
                             ),
                           )
                           .children(
-                            h.input
-                              .class(cn("mt-0.5 accent-foreground"))
-                              .attrs({
-                                type: "radio",
-                                name: "fault",
-                                value: choice.fault,
-                                checked: choice.fault === "" ? "" : undefined,
-                              }),
-                            h.span
-                              .class(cn("min-w-0"))
-                              .children(
-                                h.span
-                                  .class(cn("block font-medium"))
-                                  .children(choice.label),
-                                h.span
-                                  .class(
-                                    cn("block text-xs text-muted-foreground"),
-                                  )
-                                  .children(choice.text),
-                              ),
+                            h.input.class(cn("sr-only")).attrs({
+                              type: "radio",
+                              name: "fault",
+                              value: choice.fault,
+                              checked: choice.fault === "" ? "" : undefined,
+                            }),
+                            choice.label,
                           ),
                       ),
                     ),
@@ -425,17 +444,6 @@ export const TestEventSectionNoDeps = Html.component({
               .attr("role", "alert")
               .children(model.error),
           model.sent !== null && result(model.sent),
-          h.p
-            .class(cn("mt-5 text-xs text-muted-foreground"))
-            .children("From the terminal:"),
-          Copyable(h, {
-            key: "trigger",
-            text:
-              provider === undefined
-                ? SignatureCommands.trigger(target, source)
-                : SignatureCommands.trigger(target, source, fixtures[0]?.event),
-            label: "Copy the command that sends a test event",
-          }),
         ),
       );
   },

@@ -29,14 +29,11 @@ const list = Command.make(
     });
     yield* show(answerOf(endpoints.list), all, (environments) =>
       environments.length === 0
-        ? "No environments yet. Create one with `dh environments create <name>`."
+        ? "No environments. Create one: dh environments create <name>"
         : environments.map(TenancyFormat.environmentLine).join("\n"),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription("List a workspace's environments"),
-  Command.withAlias("ls"),
-);
+).pipe(Command.withDescription("List environments"), Command.withAlias("ls"));
 
 const create = Command.make(
   "create",
@@ -48,19 +45,17 @@ const create = Command.make(
       params: { workspaceId },
       payload: { name: input.name },
     });
-    yield* actedOn(`In workspace ${workspaceId}`);
+    yield* actedOn(`workspace ${workspaceId}`);
     yield* show(
       answerOf(endpoints.create),
       environment,
       TenancyFormat.environmentCreated,
     );
   }, sessionEnded),
-).pipe(Command.withDescription("Create an environment in a workspace"));
+).pipe(Command.withDescription("Create an environment"));
 
 export const environments = Command.make("environments").pipe(
-  Command.withDescription(
-    "Each environment has its own webhook data and its own ingest address",
-  ),
+  Command.withDescription("Manage environments"),
   Command.withAlias("envs"),
   Command.withSubcommands([list, create]),
 );

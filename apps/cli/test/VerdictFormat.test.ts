@@ -134,11 +134,11 @@ describe("VerdictFormat.heldAtIngest", () => {
       }),
     ).toBe(
       [
-        "Ingest answered 401: held as req_01J",
-        "  x  No signature matched the secret ending 9f2c.",
-        "     Each Stripe endpoint has its own secret, test mode and live mode differ,",
-        "     and `stripe listen` signs with a secret of its own.",
-        "Once its source's secret is right, check it again: `dh requests verify req_01J`.",
+        "Held        req_01J (401)",
+        "Reason      No signature matched the secret ending 9f2c.",
+        "            Each Stripe endpoint has its own secret, test mode and live mode",
+        "            differ, and `stripe listen` signs with a secret of its own.",
+        "Fix the secret, then check again: dh requests verify req_01J",
       ].join("\n"),
     );
   });
@@ -146,9 +146,9 @@ describe("VerdictFormat.heldAtIngest", () => {
   test("when it could not be read, what ingest said and how to read it", () => {
     expect(VerdictFormat.heldUnread("req_01J", "The webhook failed")).toBe(
       [
-        "Ingest answered 401: The webhook failed (req_01J).",
-        "Read why with `dh requests get req_01J`.",
-        "Once its source's secret is right, check it again: `dh requests verify req_01J`.",
+        "Held        req_01J (401): The webhook failed",
+        "See why: dh requests get req_01J",
+        "Fix the secret, then check again: dh requests verify req_01J",
       ].join("\n"),
     );
   });
@@ -160,18 +160,18 @@ describe("VerdictFormat.block", () => {
       VerdictFormat.block(verdict("failed", "enforce", noMatch, "hmac")),
     ).toBe(
       [
-        "Verification: held, not delivered, because it failed.",
+        "Verification  held",
         "",
-        "  ok  Found stripe-signature.",
-        "  ok  Read 1 signature in stripe-signature.",
-        "  x   No signature matched the secret ending 9f2c.",
+        "  ✓ Found stripe-signature.",
+        "  ✓ Read 1 signature in stripe-signature.",
+        "  ✕ No signature matched the secret ending 9f2c.",
         "",
-        "  Not verified as hmac. No signature matched the secret ending 9f2c.",
+        "  Not verified as hmac: No signature matched the secret ending 9f2c.",
       ].join("\n"),
     );
     expect(
       VerdictFormat.block(verdict("verified", "report", passed)).split("\n")[0],
-    ).toBe("Verification: verified.");
+    ).toBe("Verification  verified");
   });
 });
 

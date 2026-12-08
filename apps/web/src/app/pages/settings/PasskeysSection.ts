@@ -47,12 +47,12 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
+import { InfoTip } from "#ui/tooltip";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import { field } from "../../domain/Form.ts";
 import {
   addEnded,
   chosenName,
-  explained,
   nameLimit,
   nameOf,
   needsFreshSession,
@@ -393,7 +393,13 @@ export const PasskeysSectionNoDeps = Html.component({
     return Section(h).children(
       SectionHeader(h, {
         title: "Passkeys",
-        description: `Yours alone, in every workspace you are in. ${explained}`,
+        beside: InfoTip(h, {
+          key: "scope",
+          props: {
+            text: "Sign in with your fingerprint, face or PIN, in every workspace",
+            label: "About passkeys",
+          },
+        }),
       }),
       model.staleSession &&
         Banner(h, {
@@ -406,9 +412,7 @@ export const PasskeysSectionNoDeps = Html.component({
               h.strong.class(cn("font-medium")).children(signInAgain),
               h.p
                 .class(cn("mt-0.5 text-muted-foreground"))
-                .children(
-                  "A passkey is added only within a day of signing in. Sign in again, and you will be brought back here.",
-                ),
+                .children("Your session is more than a day old."),
               model.signOutFailed &&
                 Hint(h, { tone: "destructive", class: cn("mt-1") })
                   .attr("role", "alert")
@@ -424,15 +428,13 @@ export const PasskeysSectionNoDeps = Html.component({
       model.justAdded !== null &&
         Banner(h, { variant: "success" })
           .attr("role", "status")
-          .children(
-            `"${model.justAdded}" was added. You can sign in with it from now on.`,
-          ),
+          .children(`Passkey "${model.justAdded}" added`),
       canAdd &&
         h.form
           // A new form once a passkey is added, so the name typed for it is gone.
           .key(`new-passkey:${model.added}`)
           .attr("data-slot", "new-passkey-form")
-          .class(cn("mb-1.5 flex max-w-130 gap-2"))
+          .class(cn("mb-3 flex max-w-130 gap-2"))
           .on("submit", ({ entries }) =>
             PasskeysSectionMessage.SubmittedAddForm({
               name: field(entries, "name"),
@@ -453,10 +455,6 @@ export const PasskeysSectionNoDeps = Html.component({
               adding ? "Waiting for your passkey…" : "Add a passkey",
             ),
           ),
-      canAdd &&
-        Hint(h, { class: cn("mb-3") }).children(
-          `Name it for where it lives, or leave the name empty and it is called "${support.device}".`,
-        ),
       FormProblem(h, model.error),
       TableFrame(h).children(
         AsyncResult.match(h.queries.passkeys, {
@@ -464,12 +462,7 @@ export const PasskeysSectionNoDeps = Html.component({
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.length === 0
-              ? State(h, {
-                  title: "No passkeys",
-                  text: canAdd
-                    ? "Add one to sign in without typing your password."
-                    : "Passkeys you add in a browser that can make them are listed here.",
-                })
+              ? State(h, { title: "No passkeys" })
               : Table(h).children(
                   TableHeader(h).children(
                     h.tr.children(
@@ -510,7 +503,7 @@ export const PasskeysSectionNoDeps = Html.component({
                       `Remove "${removing === undefined ? "this passkey" : nameOf(removing)}"?`,
                     ),
                     AlertDialogDescription(h, alertDialog).children(
-                      "It will no longer sign you in. Your password still works, and so do your other passkeys. The device keeps its copy until you delete it there.",
+                      "It will no longer sign you in. Your password still works.",
                     ),
                   ),
                   AlertDialogFooter(h).children(

@@ -115,11 +115,11 @@ describe("ListenSigning", () => {
     ).toEqual([
       "  app     http://localhost:3000/webhooks",
       "          Signing secret: whsec_MfKQ9r8GKYqrTwjUPD8ILPZI   (webhook-signature, Standard Webhooks)",
-      "          github is verified in report mode: when it verifies, deliveries carry its X-Hub-Signature-256 as it was sent, which does not go stale; what fails is delivered as sent, marked failed.",
-      "          stripe is verified: deliveries carry a fresh Stripe-Signature for your Stripe secret.",
+      "          github: verified ones carry its X-Hub-Signature-256 as sent; failed ones go as sent (report mode)",
+      "          stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret",
       "  worker  http://localhost:8787/in",
       "          Signing secret: whsec_other   (webhook-signature, Standard Webhooks)",
-      "          custom is verified: deliveries carry a fresh X-Acme-Signature for its secret.",
+      "          custom: deliveries carry a fresh X-Acme-Signature for its secret",
     ]);
   });
 
@@ -136,7 +136,7 @@ describe("ListenSigning", () => {
       overview: overview(["github"]),
     });
     expect(stripe).toBe(
-      "       stripe is verified: deliveries carry a fresh Stripe-Signature for your Stripe secret. It has no secret yet, so every webhook from it fails: dh secrets set stripe",
+      "       stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret. No secret, so its webhooks fail: dh secrets set stripe",
     );
   });
 
@@ -156,10 +156,10 @@ describe("ListenSigning", () => {
         })[1],
     );
     expect(withheld).toBe(
-      "       Signing secret: not printed with --json; dh secrets reveal --destination app prints it   (webhook-signature, Standard Webhooks)",
+      "       Signing secret: hidden with --json (dh secrets reveal --destination app)   (webhook-signature, Standard Webhooks)",
     );
     expect(unread).toBe(
-      "       Signing secret: could not be read just now; dh secrets reveal --destination app prints it   (webhook-signature, Standard Webhooks)",
+      "       Signing secret: unavailable (dh secrets reveal --destination app)   (webhook-signature, Standard Webhooks)",
     );
   });
 

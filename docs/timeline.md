@@ -21,7 +21,7 @@ under Observability, for later, and nothing here depends on it.
 | Who it is for    | The customer, about their own webhooks. Never shown to operators: the admin contract gains nothing.                                                                                                                                                                                                                                                                              |
 | Where            | The request's page, led by the timeline. The deliveries card became the timeline, and the Verification card the Verify stage's detail. Body and Headers stay below.                                                                                                                                                                                                              |
 | What it says     | The webhook's pipeline in the product's own words: Received, Verify, Route, Deliver. Nothing of how we are built: no queue, dispatcher, object, sweep, claim or alarm.                                                                                                                                                                                                           |
-| Stages           | The whole pipeline is always drawn. A stage that did nothing for this webhook says why, greyed, with the way to set it up. Filters and transforms, when they come, are stages of the same list.                                                                                                                                                                                  |
+| Stages           | The whole pipeline is always drawn. A stage that did nothing for this webhook is greyed and says so in a word; its detail says why, with the way to set it up. Filters and transforms, when they come, are stages of the same list.                                                                                                                                              |
 | Time             | One axis shared by every lane, compressed: a short interval is drawn wider as it is longer, ever more slowly, and any interval over a second is a break of fixed width labelled with its length. Readable whether it all took 80 ms or a day. It is placed in CSS and stretched by the browser to the card: nothing is measured.                                                 |
 | What is recorded | Only what is recorded today, read from the environment's own tables and its change log: no new row is written for the timeline. Three things are kept that were not, on rows already written: the headers we added to each attempt (signatures as their kind and secret, never their value), the headers its response carried, and who asked for a replay or a check made again. |
 | Surfaces         | The dashboard, through a new read in the public API contract (agents can read it too). No `dh` command yet.                                                                                                                                                                                                                                                                      |
@@ -31,35 +31,41 @@ under Observability, for later, and nothing here depends on it.
 
 ## What a person sees
 
-The request's page, top to bottom (the mockup draws each state):
+The request's page, top to bottom. Each fact is said once: a stage's
+state in a word on its row, why in its detail.
 
-1. **The title,** as now: the request's identifier, method and path, its
-   source, when it arrived, and Copy as cURL and Replay. A test event says
-   so beside the title.
-2. **The pipeline,** a line of four stages with a mark each: Received,
-   Verify, Route, Deliver. It is the summary a person reads first: where
-   the webhook got to, and where it stopped.
-3. **The timeline,** one card, "Choose a stage or an attempt" in its
-   head beside whether it is Live. A row per stage of the request
-   (Received, Verify, Route), then a lane per delivery, under its
-   destination's name, with how it stands and where it is sent, every
-   attempt as a bar on the shared axis, and every wait as a labelled
-   break. Verify, Route and each attempt can be chosen, on the pipeline or
-   the card. A legend under it says what each colour means. A request
-   with no delivery has, in the place of its lanes, why: held (with Check
-   again), or sent nowhere (with See connections).
-4. **What was chosen,** below the timeline: an attempt's detail (its
+1. **The title:** the event type (or the method and path), with its
+   source and **Test** for a test event as badges beside it, and one line
+   of facts under it: the method and path, its size, when it arrived. Copy
+   as cURL, Replay and Edit and send are its actions.
+2. **The timeline,** one card, Live in its head. A row per stage
+   (Received, Verify, Route), each its mark, its name and its state in a
+   word, then under a Deliver heading a lane per delivery, its
+   destination's name and its state in a word, with every attempt as a
+   bar on the shared axis and every wait as a labelled break. A moment on
+   a stage's row (its arrival, a check, its routing) is a dot, its words
+   read out to a screen reader and shown to a pointer, and not written
+   beside it. Verify's and Route's rows are chosen by clicking them; an
+   attempt by its bar. A request with no delivery (held, or sent nowhere)
+   has a Deliver row in the place of its lanes, **Skipped**. The one line
+   under the card, **Folded time**, is there only when a wait was folded,
+   which the drawing cannot say alone; the next attempt's outline says its
+   countdown beside it. On a phone, and in the panel beside a list, there
+   is no axis: the stages are rows to choose, as on the axis, and each
+   lane a list of its attempts.
+3. **What was chosen,** below the timeline: an attempt's detail (its
    response, what we sent, and Replay for its delivery), or a stage's (the
    Verify stage's is what the Verification card was: the verdict, every
    check made of it step by step, Check again and Set secret, and the
    commands from the terminal; Route's, each destination and how it came
-   to be one). What is chosen is in the address (`?step=verify`,
-   `?step=route`, `?attempt=att_...`), so it can be linked to; choosing
-   replaces the address rather than adding to the history, so Back leaves
-   the page. Nothing chosen opens on the first thing that went wrong (a
-   check that failed, a source routed nowhere, then the last failed
-   attempt of the first lane that has one), or else on the last attempt.
-5. **Body and Headers,** as now.
+   to be one, or why there were none). What is chosen is in the address
+   (`?step=verify`, `?step=route`, `?attempt=att_...`), so it can be
+   linked to; choosing replaces the address rather than adding to the
+   history, so Back leaves the page. Nothing chosen opens on the first
+   thing that went wrong (a check that failed, a source routed nowhere,
+   then the last failed attempt of the first lane that has one), or else
+   on the last attempt.
+4. **Body and Headers,** as they arrived.
 
 ### The stages
 
@@ -67,18 +73,18 @@ Each stage is in one of four states: done, failed, waiting (it has not
 happened yet, and will), or idle (it does nothing for this webhook, and
 says why).
 
-| Stage    | Done                                                                                                                                                          | Failed                                                                                                       | Waiting                                     | Idle                                                                                                                       |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Received | "POST · 2.1 KB · application/json" (the path and source are in the title), and its moment to the millisecond. A test event: "Sent by Durablehooks as a test". | (never: a request refused at the door is not stored)                                                         |                                             |                                                                                                                            |
-| Verify   | "Verified as Stripe", and its steps. Held and then checked again: "Held 2 h, then verified".                                                                  | "Signature did not match · held", or "· delivered anyway" under report; the reason's sentence in its detail. | (never)                                     | "Not verified" on the pipeline; on its row "Not verified: `stripe` does not verify its webhooks", and Set up verification. |
-| Route    | "Sent to 3 destinations"; one a replay added is a mark at its time; the detail names each, "as it arrived", "once it passed a check" or "added by a replay".  |                                                                                                              | Held: "Not routed until it passes a check". | "No connection for `stripe`"; on its row "No connection sends `stripe` anywhere", and See connections.                     |
-| Deliver  | "Delivered to 3 of 3".                                                                                                                                        | "1 failed after 6 attempts".                                                                                 | "2 delivered, 1 retrying in 1 m 12 s".      | Nothing to deliver (unrouted or held).                                                                                     |
+| Stage    | Done                                                                                                                                            | Failed                                                                 | Waiting                          | Idle                                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Received | No word: its moment, to the millisecond, on the dot. Its method, size and arrival are the title's facts, and a test event is the title's badge. | (never: a request refused at the door is not stored)                   |                                  |                                                                                                             |
+| Verify   | "Verified"; held and then let through, "Verified" or "Released". Its detail: the steps.                                                         | "Held", or "Failed, delivered" under report; the reason in its detail. | (never)                          | "Not verified"; its detail: "Not verified: `stripe` does not verify its webhooks", and Set up verification. |
+| Route    | "Routed"; one a replay added is a mark at its time; the detail names each, "as it arrived", "once it passed a check" or "added by a replay".    |                                                                        | Held: "Skipped".                 | "Not routed"; its detail: "No connection for `stripe`", and See connections.                                |
+| Deliver  | Each lane's word: "Delivered".                                                                                                                  | "Failed".                                                              | "Retrying", "Waiting", "Paused". | With no lane (unrouted or held), a row of its own: "Skipped".                                               |
 
 A webhook held and then checked again is drawn as it happened: Verify
 failed, a break of however long it waited, the check made again (passed,
 "Released"), and Route and Deliver from that moment. The first check and
-every later one are each a mark on the Verify row; the row's detail lists
-them in order.
+every later one are each a mark on the Verify row; the stage's detail
+lists them in order.
 
 Received, Verify and Route are one call to the environment, and only the
 arrival is kept, so on arrival the three share that moment: the timeline
@@ -88,20 +94,24 @@ own.
 
 ### A delivery's lane
 
-What a lane shows, in words a customer uses:
+What a lane shows, in words a customer uses. Beside its destination's
+name the lane says how it stands in a word ("Delivered", "Retrying",
+"Due", "Waiting", "Paused", "Failed"); a screen reader hears it in full
+with the name ("billing: Retrying · attempt 3 next"), and where it is sent
+is the name's title.
 
-| What happened (the record)                           | What the lane says                                                                                                                                                                                                                   |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| An attempt (`AttemptRecorded`)                       | A bar, green or red, labelled with its status and duration (`503 · 312 ms`) or how it failed ("Timed out", "Could not connect").                                                                                                     |
-| A failed attempt with a retry scheduled              | A break after it, labelled from the attempt: "503 · retry after 30 s", or the status alone where that would run into what follows (the break's length is on the axis above).                                                         |
-| A pending delivery                                   | A faint bar at its end: "next attempt in 1 m 12 s", counting down. The lane says "Retrying · attempt 3 next", or "Due" before its first.                                                                                             |
-| Its retries used up                                  | A mark where it ended, and the lane says "Failed after 6 attempts".                                                                                                                                                                  |
-| A delivery a machine sends, waiting                  | A break: "waiting for your machine · 4 m" (`dh listen`).                                                                                                                                                                             |
-| A machine delivery not taken within the hour         | A mark, and the lane says why: "Failed: no machine was listening" or "Failed: no machine took it within an hour", with what to do ("run dh listen, then replay it").                                                                 |
-| A replay (`DeliveryReplayed`)                        | A mark, "Replayed by Sam" ("with an API key", "by a member" for one no longer in the workspace, nothing more with sign-in off), and the attempts after it continue the lane, which says "Delivered after a replay" once one goes in. |
-| The destination's URL changed (`DeliveryRetargeted`) | A mark, "Now sent to `https://…`"; each attempt's detail says where it went.                                                                                                                                                         |
-| The environment suspended, then resumed              | A break: "paused · 2 h", on every pending delivery while it lasts; once it has ended, only on a machine's delivery (see Limits).                                                                                                     |
-| Queued again, offered, claimed, swept                | Nothing. These are how we work, not what happened to the webhook.                                                                                                                                                                    |
+| What happened (the record)                           | What the lane says                                                                                                                                                                                                              |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An attempt (`AttemptRecorded`)                       | A bar, green or red, labelled with its status and duration (`503 · 312 ms`) or how it failed ("Timed out", "Could not connect").                                                                                                |
+| A failed attempt with a retry scheduled              | A break after it, labelled from the attempt: "503 · retry after 30 s", or the status alone where that would run into what follows (the break's length is on the axis above).                                                    |
+| A pending delivery                                   | A faint bar at its end: "next attempt in 1 m 12 s", counting down. The lane says "Retrying" (heard "Retrying · attempt 3 next"), or "Due".                                                                                      |
+| Its retries used up                                  | A mark where it ended, and the lane says "Failed" (heard "Failed after 6 attempts").                                                                                                                                            |
+| A delivery a machine sends, waiting                  | A break: "waiting for your machine · 4 m" (`dh listen`).                                                                                                                                                                        |
+| A machine delivery not taken within the hour         | A mark, the lane says "Failed", and where it ended "No machine was listening" or "No machine took it within an hour", with Replay; what to do is the mark's title.                                                              |
+| A replay (`DeliveryReplayed`)                        | A mark, "Replayed by Sam" ("with an API key", "by a member" for one no longer in the workspace, nothing more with sign-in off), and the attempts after it continue the lane, heard "Delivered after a replay" once one goes in. |
+| The destination's URL changed (`DeliveryRetargeted`) | A mark, "Now sent to `https://…`"; each attempt's detail says where it went.                                                                                                                                                    |
+| The environment suspended, then resumed              | A break: "paused · 2 h", on every pending delivery while it lasts; once it has ended, only on a machine's delivery (see Limits).                                                                                                |
+| Queued again, offered, claimed, swept                | Nothing. These are how we work, not what happened to the webhook.                                                                                                                                                               |
 
 ### An attempt's detail
 
@@ -298,10 +308,11 @@ client draws a stage it does not know by its title and state alone.
   `queries/GetAttempt.ts` (read only for the attempt chosen), and
   `ListMembers` only to name a member who replayed or checked again, never
   with sign-in off; `domain/TimelineAxis.ts` (the axis) and
-  `domain/Timeline.ts` (every sentence); `#ui/track` (rows on one axis:
-  bars that are buttons, breaks, marks and labels, names held in place
-  while the rows scroll); `components/Timeline.ts` (the pipeline and the
-  card), `components/AttemptDetail.ts`; `pages/requests/RequestPage.ts`
+  `domain/Timeline.ts` (every sentence, and each stage's and lane's word);
+  `#ui/track` (rows on one axis: bars that are buttons, breaks, marks and
+  labels, names held in place while the rows scroll);
+  `components/Timeline.ts` (the card, its rows the way to choose a stage),
+  `components/AttemptDetail.ts`; `pages/requests/RequestPage.ts`
   laid out again around them, the Verification card's content moved into
   the Verify stage's detail. `?step` and `?attempt` in the route's search.
   The countdown ticks once a second only while a lane is pending, and is

@@ -9,8 +9,7 @@ arrived.
 ## The Requests list
 
 **Requests** lists every webhook the environment received, newest first,
-with what it is about, its size and when it arrived, and how its deliveries
-went. It stays up to date while it is open: **Live** means a new webhook
+with what it is about, how its deliveries went, and when it arrived. It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep
 its connection to the environment, it says **Refreshing every 5s** instead,
 and reads the list again every five seconds until it can. Narrow it with
@@ -100,10 +99,11 @@ The field across the top of every screen searches too: see
 
 ### Verification
 
-A webhook whose source [verifies](/docs/verifying-signatures) is marked
-**Verified**, **Held** (it failed, and was not delivered: its deliveries
+A webhook whose source [verifies](/docs/verifying-signatures) and that
+failed its check is marked **Held** (it was not delivered: its deliveries
 say **Not delivered**), or **Failed, delivered** (it failed under report
-mode). A test event sent from Durablehooks is marked **Test**.
+mode). One that passed is not marked: **Verification** narrows the list to
+**Verified**. A test event sent from Durablehooks is marked **Test**.
 
 ### Saved views
 
@@ -121,9 +121,11 @@ environment has its own, up to 50. There is no `dh` command for them.
 ## A request
 
 Click a request to open it beside the list, so you can read it and stay
-where you were. At the top are its event type, its method and path, when
-it was received, its size and its source; below them, what happened to it, from the moment it arrived to the
-last attempt of each delivery; and at the bottom **Body** and **Headers**,
+where you were. At the top are its event type, with its source and
+**Test** for a test event beside it, and under it its method and path, its
+size and when it was received; below them, its timeline, from the moment
+it arrived to the last attempt of each delivery; and at the bottom
+**Body** and **Headers**,
 exactly as it arrived (JSON laid out, text as text, and other bytes noted
 by their size).
 
@@ -149,27 +151,23 @@ while you work on your app.
 new test event from the same source: see
 [Deliveries](/docs/deliveries#edit-and-send).
 
-### The pipeline
-
-A line of four stages says where the webhook got to, and where it stopped:
-
-| Stage        | What it says                                                                                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Received** | Its method, size and content type. A test event says **Sent by Durablehooks as a test**.                                                                                             |
-| **Verify**   | **Verified as Stripe**, or why it failed and whether it was held or delivered anyway, such as **Signature did not match · held**. A source that does not verify is **Not verified**. |
-| **Route**    | **Sent to 2 destinations**; **Not routed until it passes a check** for a held webhook; **No connection for stripe** when its source goes nowhere.                                    |
-| **Deliver**  | How its deliveries stand: **Delivered to 2 of 2**, **1 failed after 3 attempts**, **1 delivered, 1 retrying in 12 s**, or **Nothing to deliver**.                                    |
-
-A stage that did nothing for this webhook is drawn grey, and says why.
-
 ### The timeline
 
-The **Timeline** card draws the same stages as rows, then a lane for each
-delivery, under its destination's name, with how it stands (**Delivered**,
-**Retrying · attempt 3 next**, **Failed after 3 attempts**) and where it is
-sent. Every row shares one line of time, so what happened at the same
-moment lines up. It stays up to date while it is open (**Live**), and a
-delivery waiting for a retry counts down to it: **next attempt in 12 s**.
+The **Timeline** card has a row for each stage, with how it stands in a
+word, then a lane for each delivery, under its destination's name:
+
+| Row          | What it says                                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Received** | When it arrived, on the line of time.                                                                                                    |
+| **Verify**   | **Verified**, **Held**, or **Failed, delivered** when its source only reports. **Not verified** when it does not verify.                 |
+| **Route**    | **Routed**; **Skipped** for a held webhook; **Not routed** when its source goes nowhere.                                                 |
+| **Deliver**  | A lane per delivery, each **Delivered**, **Retrying**, **Waiting** (for your machine), **Paused** or **Failed**. With none, **Skipped**. |
+
+A stage that did nothing for this webhook is drawn grey. Why it stands as
+it does is its detail, below the card: choose its row. Every row shares
+one line of time, so what happened at the same moment lines up. It stays
+up to date while it is open (**Live**), and a delivery waiting for a
+retry counts down to it: **next attempt in 12 s**.
 
 Each attempt is a bar, green where your app answered with a `2xx` and red
 where it did not, labelled with its status and how long it took
@@ -195,13 +193,14 @@ where it did not, labelled with its status and how long it took
   attempts, and says how many it leaves out between them (**25 more
   attempts**).
 
-The legend under the card says what each colour means. On a narrow
-screen there is no line of time: each lane is a list of its attempts,
-with the time since the line before in the margin.
+When a wait is folded, a line under the card says so: **Folded time**. On a
+narrow screen there is no line of time: the stages are rows to choose, and
+each lane is a list of its attempts, with the time since the line before
+in the margin.
 
 ### Choosing what to read
 
-Choose a stage or an attempt, on the pipeline or the timeline, and its
+Choose a stage's row or an attempt's bar on the timeline, and its
 detail opens below. On a request's own page the address says what is
 chosen, so a link to it opens on the same thing; beside the list, **Open
 on its own page** opens on what you chose. With nothing chosen, a request
@@ -213,8 +212,8 @@ took, and then:
 
 - **Response**: the status and the headers your app answered with, and
   the start of its body. An attempt that **Timed out** or **Could not
-  connect** says which, in a sentence. A cookie your app set is named, and
-  **Its value is not kept**.
+  connect** says which, and after how long or why. A cookie your app set
+  is named, and its value is **Not kept**.
 - **What we added**: every header Durablehooks added to the request's own,
   with its value (`x-durablehooks-delivery-id`, `x-durablehooks-attempt`
   and the rest), except a signature, which is described instead: **Signed
@@ -222,7 +221,8 @@ took, and then:
   verified webhook the provider's made again, such as **Stripe signature
   made fresh with the source's secret ending 9c1e**. While a secret is
   being rolled, a second line names the previous one. The headers your
-  sender sent are not repeated: **see them under Headers**.
+  sender sent are named under **Forwarded**, not repeated: **View in
+  Headers** shows them.
 
 A signature's value is never shown, here or anywhere: a test event's body
 is whatever its sender chose, so a signature shown back would sign any
@@ -232,21 +232,24 @@ before Durablehooks kept these says **Not recorded for this attempt**.
 **Replay** on an attempt sends its delivery again: another attempt of the
 same delivery, at the end of its lane.
 
-**Verify** shows the verdict in a sentence and the check step by step,
-under **Checked on arrival** and each **Checked again**, with who asked:
-the header found and read, when it was signed against when it arrived,
-and which secret matched, by its last four. For one that failed, it says
-why and **What to do**: see
+**Verify** shows the verdict's mark, what it was checked as, its
+**Mode**, and the secret that matched; then the check step by step, a
+line each, under **Checked on arrival** and each **Checked again**, with
+who asked: the header found and read, when it was signed against when it
+arrived, and which secret matched, by its last four. For one that failed,
+its **Reason**, with what to do behind the ⓘ beside it: see
 [Verifying signatures](/docs/verifying-signatures#reading-why-one-failed).
-A held webhook has no deliveries and no **Replay**: **Check again** checks
-it with the source's secrets now, and delivers it if it passes. The
+A held webhook has no deliveries and no **Replay**: its Verify row says
+**Held** and its Deliver row **Skipped**, and **Check again**,
+on the Verify card, checks it with the source's secrets now, and delivers
+it if it passes. The
 timeline then draws it as it happened: the first check, how long it was
 held, the check made again, and its deliveries from that moment.
 
 **Route** lists where routing sent it, each destination with when: **as it
 arrived**, **once it passed a check**, or **added by a replay** (a replay
 of the request gives it a delivery to a destination connected since). A
-webhook routed nowhere says so, with **See connections**.
+webhook routed nowhere says why, with **See connections**.
 
 ## Finding a request
 
@@ -266,11 +269,14 @@ Linux, **Ctrl+K**) from anywhere to go to it.
 
 **Overview** leads with what needs you. A destination that is failing (its
 deliveries are being retried and its last attempt did not succeed) has a
-banner, **billing is failing**, that says what it last answered (such as
-`503 Service Unavailable`, a timeout, or that it could not connect), how
-many deliveries are waiting to be tried again and when the next attempt
-is, with **View 12 deliveries**. Deliveries that ran out of retries have a
-banner of their own, with **View 3 failed**. A source that verifies with
+banner, **billing is failing**, with a line of facts: what it last
+answered (such as `503 Service Unavailable`, a timeout, or that it could
+not connect) and when, how many deliveries are retrying and when the next
+attempt is, as in `503 Service Unavailable · 2m ago · 12 retrying · next
+attempt in 2 min`, with **View 12 deliveries**. Deliveries that ran out of
+retries have a banner of their own (`6 failed, not retried`), with **View
+3 failed**. The first banner also has **Set up alerts**, or **Alerts on**
+once someone is told. A source that verifies with
 no secret, or from which everything failed verification in the last day,
 has one too, which leads to its screen.
 
@@ -278,15 +284,16 @@ Then it counts what the environment received and delivered over the last
 hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 
 - **Requests received**, against the window before.
-- **Delivered**: the share delivered of every delivery in the window and
-  every one still pending, such as `18 of 30 · 12 retrying`, so it never
-  says everything was delivered while some wait.
-- **Failed**, across how many destinations, and how many are retrying.
+- **Delivered**: the share delivered of the deliveries settled in the
+  window (a replayed one each time it settles) and those pending now, such
+  as `18 of 30`, so it never says everything was delivered while some
+  wait.
+- **Failed**, and how many are retrying (`12 retrying`).
 - **Median response**: how quickly your app answered, with the 95th
   percentile.
 
 Where a source verifies, **Held** counts the webhooks held in the window,
-and how many are held now, waiting to be checked again, however long ago
+and under it how many are held now (`3 still held`), however long ago
 they arrived.
 
 Below are a chart of deliveries over the window and two tables.

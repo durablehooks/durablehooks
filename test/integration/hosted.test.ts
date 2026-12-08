@@ -783,10 +783,10 @@ test(
     expect(approved.status).toBe(200);
     expect(loggedIn.code).toBe(0);
     expect(loggedIn.stdout).toContain(
-      `Signed in to ${apiUrl} as newcomer@example.com.`,
+      `Logged in to ${apiUrl} as newcomer@example.com`,
     );
     expect(loggedIn.stdout).toContain(
-      "Created the workspace Personal and its environment production.",
+      "Created workspace Personal and environment production.",
     );
 
     // The session it was given is stored, and the API takes it: the
@@ -1007,7 +1007,10 @@ test(
       });
     expect(yield* plain({})).toEqual({
       status: 401,
-      body: { _tag: "Unauthorized", message: "Sign in, or send an API key." },
+      body: {
+        _tag: "Unauthorized",
+        message: "Not signed in. Sign in or send an API key.",
+      },
     });
     expect(yield* plain(bearer(otherKey.secret))).toEqual({
       status: 403,
@@ -1213,7 +1216,8 @@ test(
       status: 403,
       body: {
         _tag: "Forbidden",
-        message: "A session cookie opens the relay only from the dashboard.",
+        message:
+          "Session cookies open the relay only from the dashboard. Send a bearer token.",
       },
     };
     const plain = (base: string, headers: Record<string, string>) =>
@@ -1545,7 +1549,7 @@ test(
     expect(teammateRemoves._tag).toBe("SavedViewNotFound");
     expect(byKey).toMatchObject({
       _tag: "Forbidden",
-      message: expect.stringContaining("belong to people"),
+      message: expect.stringContaining("API keys have no saved views"),
     });
     expect(keySaves._tag).toBe("Forbidden");
     expect(ownerAfter).toEqual([resaved]);

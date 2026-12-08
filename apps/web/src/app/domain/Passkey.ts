@@ -42,10 +42,6 @@ export class PasskeySupport extends Schema.Class<PasskeySupport>(
   device: Schema.String,
 }) {}
 
-/** What a passkey is, in the one sentence Settings says it in. */
-export const explained =
-  "A passkey signs you in with this device's fingerprint, face or PIN instead of your password. Your password still works.";
-
 /** A passkey's name as a list shows it. */
 export const nameOf = (passkey: Passkey): string =>
   passkey.name === null || passkey.name.trim() === ""
@@ -143,13 +139,13 @@ export const addEnded = (end: CeremonyEnd): string | null => {
     case "cancelled":
       return null;
     case "already-added":
-      return "This device already has a passkey for your account, so there is nothing to add.";
+      return "This device already has a passkey for your account.";
     case "unsuitable":
-      return "This device cannot make a passkey that verifies you with a fingerprint, face or PIN. Try another device, or a password manager that makes passkeys.";
+      return "This device can't make a passkey that verifies you. Try another device or a password manager.";
     case "unsupported":
       return "This browser cannot use passkeys.";
     case "failed":
-      return "The passkey could not be made on this device. Try again.";
+      return "The passkey could not be made. Try again.";
   }
 };
 
@@ -163,13 +159,13 @@ export const passkeyRefusal = (refusal: Refusal): string =>
   (() => {
     switch (refusal.code) {
       case "CHALLENGE_NOT_FOUND":
-        return "That took too long, so the passkey was not added. Try again.";
+        return "That took too long. Try again.";
       case "FAILED_TO_VERIFY_REGISTRATION":
-        return "The passkey this device made could not be checked, so it was not added. Try again.";
+        return "The passkey could not be checked, so it was not added. Try again.";
       case "PASSKEY_NEEDS_BROWSER_SESSION":
-        return "A passkey is added from a browser signed in to the dashboard.";
+        return "Add a passkey from a browser signed in to the dashboard.";
       case "EMAIL_NOT_VERIFIED":
-        return "Confirm your address before adding a passkey: sign out, and sign in with your password to be sent a code.";
+        return "Confirm your address first: sign out and sign in again for a code.";
       case "PASSKEY_NOT_FOUND":
         return "That passkey is no longer on your account.";
       default:

@@ -12,8 +12,8 @@ import * as AlertMailer from "../src/AlertMailer.ts";
 
 const mail = {
   to: "ada@example.test",
-  subject: "billing is failing in production: 503 Service Unavailable",
-  text: "Sent to ada@example.test as a member of the workspace Acme.\n",
+  subject: "billing is failing: 503 Service Unavailable (production)",
+  text: "Sent to ada@example.test as a member of Acme.\n",
   html: "<p>Sent to ada@example.test</p>",
 };
 

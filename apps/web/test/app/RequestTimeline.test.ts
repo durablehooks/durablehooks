@@ -73,10 +73,21 @@ const onAxis = (locator: Locator.Locator) =>
 /** Inside the list a phone shows. */
 const onPhone = (locator: Locator.Locator) =>
   Locator.inside(Locator.attr("data-slot", "timeline-list"), locator);
-const pipeline = (stage: string) =>
-  Locator.inside(
-    Locator.attr("data-stage", stage),
-    Locator.attr("data-slot", "stage-said"),
+/** A stage's word, on its row of the axis. */
+const stageWord = (stage: string) =>
+  onAxis(
+    Locator.inside(
+      Locator.attr("data-stage", stage),
+      Locator.attr("data-slot", "stage-state"),
+    ),
+  );
+/** A lane's word, beside its destination on the axis. */
+const laneWord = (destination: string) =>
+  onAxis(
+    Locator.inside(
+      Locator.attr("data-lane", destination),
+      Locator.attr("data-slot", "stage-state"),
+    ),
   );
 const attemptCard = Locator.attr("data-slot", "attempt");
 
@@ -104,21 +115,39 @@ const open = (
 
 describe("the timeline's states", () => {
   it.effect(
-    "retrying: the pipeline, a lane per delivery, and a countdown to the next attempt",
+    "retrying: a row per stage with its word, a lane per delivery, and a countdown to the next attempt",
     () =>
       Effect.gen(function* () {
         const s = yield* open(retrying());
         // Nothing chosen: the last thing that went wrong, billing's second.
         s.loaded("attempt", billingAnswered());
 
-        s.expect(pipeline("received")).toHaveText(
-          "POST · 2.1 KB · application/json",
+        // One timeline: no strip of stages above it.
+        s.expect(Locator.attr("data-slot", "pipeline")).toBeAbsent();
+        s.expect(
+          onAxis(
+            Locator.inside(
+              Locator.attr("data-stage", "received"),
+              Locator.attr("data-slot", "stage-state"),
+            ),
+          ),
+        ).toBeAbsent();
+        s.expect(stageWord("verify")).toHaveText("Verified");
+        s.expect(stageWord("route")).toHaveText("Routed");
+        // With lanes, each says how it stands, and Deliver is a heading.
+        s.expect(stageWord("deliver")).toBeAbsent();
+        s.expect(laneWord("api-prod")).toHaveText("Delivered");
+        s.expect(laneWord("billing")).toHaveText("Retrying");
+        s.expect(laneWord("kai-laptop")).toHaveText("Delivered");
+        // The row says the stage's word, and the detail why: a moment on
+        // the track is a mark, its words read out and not written beside it.
+        s.expect(onAxis(Locator.text("Verified as Stripe"))).toHaveAttribute(
+          "class",
+          "sr-only",
         );
-        s.expect(pipeline("verify")).toHaveText("Verified as Stripe");
-        s.expect(pipeline("route")).toHaveText("Sent to 3 destinations");
-        s.expect(pipeline("deliver")).toHaveText(
-          "2 delivered, 1 retrying in 1 m 12 s",
-        );
+        s.expect(
+          onAxis(Locator.text("Sent to 3 destinations")),
+        ).toHaveAttribute("class", "sr-only");
         s.expect(
           onAxis(
             HtmlLocator.role("listitem", {
@@ -157,6 +186,9 @@ describe("the timeline's states", () => {
         ).toHaveAttribute("aria-pressed", "false");
         s.expect(attemptCard).toHaveText(/Attempt 2 of 2 to billing/);
         s.expect(Locator.text("Live")).toExist();
+        // The legend says only what the drawing cannot: time folded, not
+        // the next attempt, whose outline says its countdown.
+        s.expect(Locator.attr("data-slot", "legend")).toHaveText("Folded time");
       }),
   );
 
@@ -167,12 +199,9 @@ describe("the timeline's states", () => {
         const s = yield* open(heldThenReleased(), { workspace: workspaceId });
         s.loaded("members", members);
 
-        s.expect(pipeline("verify")).toHaveText(
-          "Held 41 m 12 s, then verified",
-        );
-        s.expect(
-          onAxis(Locator.text("Signature did not match · held")),
-        ).toExist();
+        s.expect(stageWord("verify")).toHaveText("Verified");
+        // Each check a mark, read out in its words.
+        s.expect(onAxis(Locator.text("Signature did not match"))).toExist();
         s.expect(
           onAxis(
             Locator.text("Checked again by Sam Rivera · verified, released"),
@@ -182,36 +211,38 @@ describe("the timeline's states", () => {
         const card = Locator.attr("data-slot", "verification");
         s.expect(card).toExist();
         s.expect(
+          onAxis(HtmlLocator.role("button", { name: "Verify: Verified" })),
+        ).toHaveAttribute("aria-pressed", "true");
+        s.expect(
           Locator.inside(card, Locator.attr("data-check", "arrival")),
         ).toHaveText(/Checked on arrival/);
         s.expect(
           Locator.inside(card, Locator.attr("data-check", "again")),
         ).toHaveText(/Checked again by Sam Rivera/);
-        s.expect(pipeline("deliver")).toHaveText("Delivered to 2 of 2");
       }),
   );
 
   it.effect(
-    "not routed: each stage that did nothing says why, and the way to set it up",
+    "not routed: each stage that did nothing says so in a word, and Route's detail why",
     () =>
       Effect.gen(function* () {
         const s = yield* open(unrouted(), { request: shopifyRequest() });
 
-        s.expect(pipeline("verify")).toHaveText("Not verified");
-        s.expect(pipeline("route")).toHaveText("No connection for shopify");
-        s.expect(pipeline("deliver")).toHaveText("Nothing to deliver");
-        s.expect(onAxis(Locator.attr("data-slot", "not-verified"))).toHaveText(
-          "Not verified: shopify does not verify its webhooks · Set up verification",
-        );
+        s.expect(stageWord("verify")).toHaveText("Not verified");
+        s.expect(stageWord("route")).toHaveText("Not routed");
+        // No lane: Deliver is a row of its own, and says it was skipped.
+        s.expect(stageWord("deliver")).toHaveText("Skipped");
         s.expect(
-          onAxis(HtmlLocator.role("link", { name: "Set up verification" })),
-        ).toHaveAttribute("href", `/env/${environmentId}/sources/shopify`);
-        s.expect(Locator.attr("data-slot", "nothing-delivered")).toHaveText(
-          /Sent nowhere/,
-        );
+          onAxis(Locator.attr("data-slot", "nothing-delivered")),
+        ).toHaveText(/Skipped/);
+        // Why, and what puts it right, are the detail's, once.
+        s.expect(onAxis(Locator.text("does not verify"))).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("link", { name: "See connections" }),
+        ).toHaveCount(1);
         // Nothing chosen: Route, which sent it nowhere.
         s.expect(Locator.attr("data-slot", "route")).toHaveText(
-          /No connection sends shopify anywhere/,
+          /No connection for shopify/,
         );
       }),
   );
@@ -237,13 +268,14 @@ describe("the timeline's states", () => {
             }),
           ),
         ).toHaveAttribute("aria-pressed", "true");
-        s.expect(onAxis(Locator.text("Failed after 6 attempts"))).toExist();
         s.expect(onAxis(Locator.text("Replayed with an API key"))).toExist();
         s.expect(onAxis(Locator.text("200 · 140 ms"))).toExist();
-        s.expect(pipeline("deliver")).toHaveText("Delivered to 2 of 2");
+        s.expect(laneWord("deploys")).toHaveText("Delivered");
         s.expect(Locator.attr("data-slot", "no-response")).toHaveText(
-          "No response: the destination did not answer within 30 s, so the attempt was ended.",
+          "Timed out after 30 s",
         );
+        // Long waits are folded, which the drawing cannot say alone.
+        s.expect(Locator.attr("data-slot", "legend")).toHaveText("Folded time");
       }),
   );
 
@@ -254,7 +286,7 @@ describe("the timeline's states", () => {
       });
       s.loaded("attempt", timedOut(3));
       s.expect(Locator.attr("data-slot", "run")).toHaveText(
-        /Drawn as one bar: 5 attempts that failed alike/,
+        /^5 attempts in this bar/,
       );
       s.expect(
         Locator.inside(
@@ -302,16 +334,17 @@ describe("the timeline's states", () => {
             }),
           ),
         ).toExist();
+        s.expect(laneWord("kai-desktop")).toHaveText("Waiting");
+        // Where it goes is the name's title, not a line under it.
         s.expect(
-          onAxis(Locator.text("dh listen · localhost:3000/api/stripe")),
-        ).toHaveCount(1);
+          onAxis(
+            Locator.attr("title", "dh listen · localhost:3000/api/stripe"),
+          ),
+        ).toExist();
         // Still waiting: as long as it has, up to now.
         s.expect(
           onAxis(Locator.text("waiting for your machine · 6 m")),
         ).toExist();
-        s.expect(pipeline("deliver")).toHaveText(
-          "1 delivered, 1 waiting for your machine",
-        );
       }),
   );
 });
@@ -328,7 +361,7 @@ describe("an attempt's detail", () => {
           "500 Internal Server Error",
         );
         s.expect(Locator.text("retry-after")).toExist();
-        s.expect(Locator.text("Its value is not kept")).toExist();
+        s.expect(Locator.text("Not kept")).toExist();
         s.expect(Locator.attr("data-slot", "response-body")).toHaveText(
           '{"error":"upstream database unavailable"}',
         );
@@ -339,7 +372,7 @@ describe("an attempt's detail", () => {
         ).toExist();
         s.expect(
           Locator.text(
-            "Also signed with the previous secret ending c0de, accepted while it is rolled",
+            "Also signed with the previous secret ending c0de (rolling)",
           ),
         ).toExist();
         s.expect(
@@ -348,18 +381,14 @@ describe("an attempt's detail", () => {
           ),
         ).toExist();
         s.expect(Locator.text("x-durablehooks-verified")).toExist();
-        s.expect(
-          Locator.text(
-            "The other 3 headers were forwarded as the sender sent them:",
-          ),
-        ).toExist();
+        s.expect(Locator.text("Forwarded:")).toExist();
         // Named, so a header of the sender's we dropped is told apart.
         s.expect(Locator.attr("data-slot", "forwarded")).toHaveText(
           "content-type, user-agent, accept",
         );
         s.expect(Locator.attr("data-slot", "not-recorded")).toBeAbsent();
         // The way to the Headers tab.
-        s.click(HtmlLocator.role("button", { name: "see them under Headers" }));
+        s.click(HtmlLocator.role("button", { name: "View in Headers" }));
         s.expect(HtmlLocator.role("tabpanel", { name: "Headers 2" })).toExist();
       }),
   );
@@ -585,7 +614,7 @@ describe("the Route stage's detail", () => {
           }),
         });
         s.expect(route).toHaveText(
-          /Send a new webhook to a path that names a connected source/,
+          /Send it to a path that names a connected source/,
         );
         s.expect(
           Locator.inside(route, Locator.text("replay this request")),
@@ -598,9 +627,7 @@ describe("the Route stage's detail", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open(unrouted(), { request: shopifyRequest() });
-        s.expect(route).toHaveText(
-          /Connect it to a destination and replay this request/,
-        );
+        s.expect(route).toHaveText(/Connect shopify, then replay this request/);
       }),
   );
 });
@@ -642,7 +669,7 @@ describe("the Verify stage's detail", () => {
         ).toHaveText(/Checked on arrival/);
         s.expect(
           Locator.inside(checks, Locator.attr("data-check", "again")),
-        ).toHaveText(/released unchecked/);
+        ).toHaveText(/Released unchecked/);
         s.expect(Locator.attr("data-slot", "not-verified-detail")).toBeAbsent();
       }),
   );
@@ -717,20 +744,31 @@ describe("a delivery that ended with no attempt", () => {
 });
 
 describe("on a phone, held", () => {
-  it.effect("Route says it is not routed, and can still be chosen", () =>
-    Effect.gen(function* () {
-      const s = yield* open(checkedTimeline(verdict(failures.NoMatch)), {
-        request: checkedRequest(verdict(failures.NoMatch)),
-      });
-      s.expect(
-        onPhone(
-          HtmlLocator.role("button", {
-            name: "Not routed until it passes a check",
-          }),
-        ),
-      ).toExist();
-      s.expect(onPhone(Locator.text("Routed ·"))).toBeAbsent();
-    }),
+  it.effect(
+    "the stages are rows to choose, Route saying it was skipped, and Deliver too",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(checkedTimeline(verdict(failures.NoMatch)), {
+          request: checkedRequest(verdict(failures.NoMatch)),
+        });
+        // What the strip of stages did on a phone, the rows do.
+        const verify = onPhone(
+          HtmlLocator.role("button", { name: "Verify: Held" }),
+        );
+        s.expect(verify).toHaveAttribute("aria-pressed", "true");
+        const route = onPhone(
+          HtmlLocator.role("button", { name: "Route: Skipped" }),
+        );
+        s.expect(route).toHaveAttribute("aria-pressed", "false");
+        s.expect(
+          onPhone(Locator.attr("data-slot", "nothing-delivered")),
+        ).toHaveText(/Deliver Skipped/);
+        s.click(route).expectExact(Router.PatchSearch);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          patch: { step: "route", attempt: undefined },
+        });
+        s.resolve(Router.PatchSearch, "navigated");
+      }),
   );
 });
 
@@ -742,10 +780,10 @@ describe("on a phone", () => {
         const s = yield* open(retrying());
         s.loaded("attempt", billingAnswered());
         s.expect(
-          onPhone(Locator.text("Received · POST · 2.1 KB · application/json")),
+          onPhone(HtmlLocator.role("button", { name: "Verify: Verified" })),
         ).toExist();
         s.expect(onPhone(Locator.attr("data-lane", "billing"))).toHaveText(
-          /Attempt 1 · 503 · 312 ms.*Attempt 2 · 500 · 640 ms.*in 1 m 12 sNext attempt/,
+          /Retrying.*Attempt 1 · 503 · 312 ms.*Attempt 2 · 500 · 640 ms.*in 1 m 12 sNext attempt/,
         );
         s.expect(onPhone(Locator.attr("data-lane", "kai-laptop"))).toHaveText(
           /4 m 12 sWaiting for your machine/,
@@ -758,6 +796,20 @@ describe("on a phone", () => {
           ),
         ).toHaveAttribute("aria-pressed", "true");
       }),
+  );
+});
+
+describe("on a phone, a delivery that used up its retries", () => {
+  it.effect("says where they ran out, before a replay", () =>
+    Effect.gen(function* () {
+      const s = yield* open(failedThenReplayed(), {
+        search: { attempt: attemptId(5, 7) },
+      });
+      s.loaded("attempt", billingAnswered());
+      s.expect(onPhone(Locator.attr("data-lane", "deploys"))).toHaveText(
+        /Attempt 6 · .*Retries used up.*Replayed.*Attempt 7/,
+      );
+    }),
   );
 });
 
@@ -833,9 +885,7 @@ describe("choosing on the timeline", () => {
       });
       s.resolve(Router.PatchSearch, "navigated");
       s.click(
-        onAxis(
-          HtmlLocator.role("button", { name: "Verify: Verified as Stripe" }),
-        ),
+        onAxis(HtmlLocator.role("button", { name: "Verify: Verified" })),
       ).expectExact(Router.PatchSearch);
       expect(s.pending[0]?.command.args).toMatchObject({
         patch: { step: "verify", attempt: undefined },

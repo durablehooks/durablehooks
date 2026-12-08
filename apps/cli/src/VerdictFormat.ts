@@ -2,9 +2,12 @@
  * How a request's verdict (docs/signatures.md) is told in a terminal:
  * the word a list or `dh tail` marks it with, the reason a failed one
  * failed for as a sentence with its preset's hint, the check step by step
- * for `dh requests get`, and what `dh send` says of a webhook ingest held
- * or delivered after a failed check. Kept apart from the commands so the
- * text is tested without running one.
+ * for `dh requests get`, and what `dh send` says of a webhook ingest held.
+ * Kept apart from the commands so the text is tested without running one.
+ *
+ * What `dh send`, `dh trigger` and `dh requests verify` print is a few
+ * rows of a key and a value (`row`): `Received`, `Reason`, `Deliveries`,
+ * the keys aligned, so the result reads at a glance.
  *
  * A request keeps its scheme's name and its check, never the scheme: the
  * preset, for its title and hints, is found in the registry by that name
@@ -120,6 +123,25 @@ export const tailSuffix = (
 /** The width a wrapped paragraph keeps within, indent included: a terminal's. */
 const width = 80;
 
+/** The width of a row's key: the longest, `Deliveries`. */
+const keyWidth = 10;
+
+/** Where a row's value starts, for the lines that continue it. */
+export const valueIndent = " ".repeat(keyWidth + 2);
+
+/** A row of a result: its key, aligned, then its value. */
+export const row = (key: string, value: string): string =>
+  `${key.padEnd(keyWidth)}  ${value}`;
+
+/** Values under one key: the first beside it, the rest beneath. */
+export const rows = (
+  key: string,
+  values: ReadonlyArray<string>,
+): ReadonlyArray<string> =>
+  values.map((value, index) =>
+    index === 0 ? row(key, value) : `${valueIndent}${value}`,
+  );
+
 /**
  * Text wrapped at word breaks to `width`, the first line after `first`
  * and the rest after `rest`, which are as wide as each other.
@@ -142,8 +164,8 @@ export const wrap = (text: string, first: string, rest: string): string => {
 };
 
 /**
- * A failed reason as `dh send` tells it, under its line: `x`, the reason
- * in our words, then the preset's hint on lines of its own, all wrapped.
+ * A failed reason as `dh send` tells it, as a row: `Reason`, the reason
+ * in our words, then the preset's hint beneath, all wrapped.
  */
 const reasonLines = (scheme: string, reason: FailureReason): string => {
   const preset = presetNamed(scheme);
@@ -153,18 +175,18 @@ const reasonLines = (scheme: string, reason: FailureReason): string => {
   );
   const hint = preset?.hints[reason._tag];
   return [
-    wrap(said, "  x  ", "     "),
-    ...(hint === undefined ? [] : [wrap(hint, "     ", "     ")]),
+    wrap(said, row("Reason", ""), valueIndent),
+    ...(hint === undefined ? [] : [wrap(hint, valueIndent, valueIndent)]),
   ].join("\n");
 };
 
 /** How a held request is checked again, once its source's secret is right. */
 export const checkAgainHint = (id: string): string =>
-  `Once its source's secret is right, check it again: \`dh requests verify ${id}\`.`;
+  `Fix the secret, then check again: dh requests verify ${id}`;
 
 /**
- * Why a verdict failed, under its line as `dh send` tells it: `x`, the
- * reason, and its preset's hint. Nothing when its check cannot be read.
+ * Why a verdict failed, as `dh send` tells it: the `Reason` row, with its
+ * preset's hint. Nothing when its check cannot be read.
  */
 export const reasonBlock = (verification: {
   readonly scheme: string;
@@ -184,7 +206,7 @@ export const heldAtIngest = (
   verification: { readonly scheme: string; readonly check: unknown },
 ): string =>
   [
-    `Ingest answered 401: held as ${id}`,
+    row("Held", `${id} (401)`),
     ...reasonBlock(verification),
     checkAgainHint(id),
   ].join("\n");
@@ -196,41 +218,19 @@ export const heldAtIngest = (
  */
 export const heldUnread = (id: string, said: string): string =>
   [
-    `Ingest answered 401: ${said} (${id}).`,
-    `Read why with \`dh requests get ${id}\`.`,
+    row("Held", `${id} (401): ${said}`),
+    `See why: dh requests get ${id}`,
     checkAgainHint(id),
   ].join("\n");
 
 /**
- * What `dh send` adds about a webhook that failed its check under
- * `report`: it was delivered anyway, and why it failed.
- */
-export const deliveredAnyway = (verification: {
-  readonly scheme: string;
-  readonly check: unknown;
-}): string =>
-  [
-    `It failed verification as ${verification.scheme}, and was delivered anyway: the source reports, and does not enforce.`,
-    ...Option.match(reasonOf(verification), {
-      onNone: () => [],
-      onSome: (reason) => [reasonLines(verification.scheme, reason)],
-    }),
-  ].join("\n");
-
-/**
- * A request's verdict, as `dh requests get` shows it below its line: what
- * became of it, then each step and the verdict, as `dh verify` prints a
- * check.
+ * A request's verdict, as `dh requests get` shows it below its line: its
+ * mark, then each step and the verdict, as `dh verify` prints a check.
  */
 export const block = (
   verification: Verdict & { readonly scheme: string; readonly check: unknown },
 ): string => {
-  const outcome =
-    verification.status === "verified"
-      ? "Verification: verified."
-      : verification.mode === "enforce"
-        ? "Verification: held, not delivered, because it failed."
-        : "Verification: failed, delivered anyway.";
+  const outcome = `Verification  ${mark(verification) ?? ""}`;
   return Option.match(checkOf(verification.check), {
     onNone: () => outcome,
     onSome: (check) =>
@@ -270,8 +270,8 @@ export const checkedAgainWords = (event: {
       return `verified (${event.verification?.scheme ?? "?"}), ${given}`;
     case "released":
       return event.verification === null
-        ? `released, its source no longer verifies, ${given}`
-        : `released, its source only reports, ${given}`;
+        ? `released (source no longer verifies), ${given}`
+        : `released (report mode), ${given}`;
     case "held": {
       const why =
         event.verification === null

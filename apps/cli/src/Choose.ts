@@ -38,7 +38,7 @@ export const ask = Effect.fnUntraced(function* (all: ReadonlyArray<Placed>) {
     return Option.none<Placed>();
   }
   return yield* Prompt.Select({
-    message: "Which environment should commands act on?",
+    message: "Choose an environment",
     choices: all.map((placed) => ({
       title: `${placed.workspace.name} / ${placed.environment.name}`,
       description: `/in/${placed.environment.slug}`,

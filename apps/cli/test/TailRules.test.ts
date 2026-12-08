@@ -696,16 +696,16 @@ describe("TailRules.after", () => {
 describe("TailRules.stopMessage", () => {
   test("a full environment says how many it allows", () => {
     expect(TailRules.stopMessage({ _tag: "Full" })).toContain(
-      `as many times as it allows (${Relay.watcherLimit})`,
+      `the most watchers it allows (${Relay.watcherLimit})`,
     );
   });
 
   test("the protocol's stops say to update dh and run dh tail again", () => {
     expect(TailRules.stopMessage({ _tag: "Outdated" })).toContain(
-      "Update dh, then run `dh tail` again.",
+      "Update dh, then run dh tail again.",
     );
     expect(TailRules.stopMessage({ _tag: "Unreadable", code: 1007 })).toContain(
-      "Update dh, then run `dh tail` again.",
+      "Update dh, then run dh tail again.",
     );
   });
 });

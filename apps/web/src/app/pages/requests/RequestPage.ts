@@ -1,9 +1,12 @@
 /**
  * One request: what was received, exactly as it arrived, and its timeline
- * (docs/timeline.md): the pipeline, where it got to and where it stopped;
- * the timeline's card, a row per stage and a lane per delivery on one time
- * axis; below it what is chosen there, a stage's detail or an attempt's;
- * and the body and headers as they came.
+ * (docs/timeline.md). Its head says what it is once: the title, its source
+ * and whether it is a test as badges beside it, and a line of facts (its
+ * method and path, its size, when it arrived). Then the timeline's card, a
+ * row per stage, each its name and its state in a word, and a lane per
+ * delivery on one time axis, where a stage's row or an attempt's bar is
+ * chosen; below it what is chosen there, a stage's detail or an
+ * attempt's, which says why; and the body and headers as they came.
  *
  * What is chosen is in the address (`?step=verify`, `?attempt=att_...`),
  * so it can be linked to; nothing chosen opens on the first thing that
@@ -16,22 +19,26 @@
  * Either is another attempt at the same delivery, never a copy.
  *
  * The Verify stage's detail is what the Verification card was
- * (docs/signatures.md, "The dashboard"): the verdict as a sentence, every
- * check step by step, and on a failure why, the provider's hint and what
- * to do. A held request was given no delivery, and says so where its
- * lanes would be; it is checked again (**Check again**, the single-request
- * endpoint), never replayed, which the API refuses: a replay never goes
- * round the check. What checking again did is said in the endpoint's own
- * four outcomes, until the page is left. A test event says it is one.
- * Where a secret is what puts a failure right, the Verify stage's detail
- * also tests one on the request in the page (`TrySecret`), under the
- * provider it was checked as.
+ * (docs/signatures.md, "The dashboard"): the verdict's mark in its head,
+ * then rows (checked as, mode, the secret that matched or the reason,
+ * with the provider's hint and what to do behind an ⓘ), and every check
+ * step by step, a line each. Each fact is said once: the timeline says a
+ * stage's state in a word or two, the card why. A held request was given
+ * no delivery: its Deliver row says it was skipped, where its lanes would
+ * be; it is checked again (**Check again**, in the card's head and
+ * nowhere else, the single-request endpoint), never replayed, which the
+ * API refuses: a replay never goes round the check. What checking again
+ * did is said in the endpoint's own four outcomes, until the page is
+ * left. A test event carries the Test mark in the head. Where a secret is
+ * what puts a failure right, the Verify stage's detail also tests one on
+ * the request in the page (`TrySecret`).
  *
  * It is drawn in two places (`layout`): on the request's own page, and in
  * the panel beside the Requests and Deliveries lists (`#ui/split`), which
  * shows the same parts, with the same queries, Commands and rules, laid
  * out for its width: a bar with the identifier, its own page and a close,
- * a compact head, then the same timeline, what is chosen on it, and the
+ * a compact head with the same facts, then the same timeline (drawn as on
+ * a phone, with no axis), what is chosen on it, and the
  * body and headers. Which request a list has open is the list's (its
  * address), and the panel only says it was asked to close (`Closed`).
  * What is chosen on its timeline is the panel's own (`picked`), since the
@@ -55,6 +62,7 @@ import {
   Router,
   Subscription,
   UiSchema,
+  type View,
 } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Tabs } from "@effect/ui-kit";
@@ -76,18 +84,18 @@ import { Code, CodeBlock, Method, syntax } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { Hint } from "#ui/label";
 import { TextLink } from "#ui/link";
-import { Fact, Facts, Key, KeyValues, Value } from "#ui/list";
+import { Key, KeyValues, Value } from "#ui/list";
 import { Page, PageHeader } from "#ui/page";
 import { SplitPanelBar, SplitPanelBody } from "#ui/split";
-import { Loading, Note, State } from "#ui/state";
-import { Dot } from "#ui/status";
+import { Loading, Note } from "#ui/state";
 import { TabsIndicator, TabsList, TabsPanel, TabsTab } from "#ui/tabs";
+import { BadgeTip, InfoTip } from "#ui/tooltip";
 import { AttemptCard } from "../../components/AttemptDetail.ts";
 import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Freshness, Problem } from "../../components/Parts.ts";
 import { ProviderName } from "../../components/Provider.ts";
-import { layout, Pipeline, TimelineCard } from "../../components/Timeline.ts";
+import { layout, TimelineCard } from "../../components/Timeline.ts";
 import {
   CheckSteps,
   Reason,
@@ -583,9 +591,20 @@ export const RequestPageNoDeps = Html.component({
         case "Empty":
           return note("The request had no body.");
         case "Binary":
-          return note(
-            `${Format.bytes(shown.size)} that are not text. The CLI prints them as base64: dh requests get ${request.id} --json`,
-          );
+          return Note(h, {
+            class: cn("flex items-center justify-center gap-1"),
+          })
+            .key("binary")
+            .children(
+              `${Format.bytes(shown.size)}, not text`,
+              InfoTip(h, {
+                key: "binary-tip",
+                props: {
+                  text: `dh requests get ${request.id} --json prints it as base64`,
+                  label: "Read it from the CLI",
+                },
+              }),
+            );
         case "Json":
           return CodeBlock(h).children(
             shown.tokens.map((token, index) =>
@@ -692,16 +711,27 @@ export const RequestPageNoDeps = Html.component({
     const target = { signIn: !local, environmentId };
     const checking = h.isRunning(CheckRequest);
 
-    /** Check again, for a held request: the one way out of being held. */
-    const checkAgainButton = (variant: "default" | "outline") =>
+    /**
+     * Check again, for a held request: the one way out of being held, in
+     * the Verify card's head and nowhere else. Why a pass may arrive twice
+     * is the ⓘ beside it.
+     */
+    const checkAgainButton = () => [
+      InfoTip(h, {
+        key: "check-again-tip",
+        props: {
+          text: "Delivered at once if it passes. The provider was answered 401 and may send it again too",
+          label: "About checking again",
+        },
+      }),
       Button(h, {
-        variant,
         size: "sm",
         loading: checking,
         onPress: RequestPageMessage.ClickedCheckAgain(),
       })
         .attr("aria-label", "Check this request again")
-        .children(Icons.Refresh(h, 13), checking ? "Checking…" : "Check again");
+        .children(Icons.Refresh(h, 13), checking ? "Checking…" : "Check again"),
+    ];
 
     /**
      * What the last check again did, in the endpoint's own outcome, beside
@@ -745,33 +775,44 @@ export const RequestPageNoDeps = Html.component({
       timeline === undefined ? [] : Words.verifyOf(timeline).checks;
 
     /**
-     * The provider it is checked as, and each check the timeline has of
-     * it, in order, step by step; before the timeline is read, the
-     * verdict's own.
+     * Each check the timeline has of it, in order, step by step; before
+     * the timeline is read, the verdict's own.
      */
     const everyCheck = (
       verification: NonNullable<RequestDetail["verification"]>,
-    ) => {
-      const shown = Verdict.checkedAs(verification.scheme, verification.check);
-      return [
-        h.h3
-          .class(cn("mb-1.5 text-xs font-medium text-muted-foreground"))
-          .children("Checked as"),
-        ProviderName(h, shown, {
-          caption: shown.caption,
-          class: cn("mb-3 flex"),
-        }),
-        recordedChecks.length === 0
-          ? CheckSteps(h, verification.check)
-          : checkList(recordedChecks),
-      ];
-    };
+    ) =>
+      recordedChecks.length === 0
+        ? CheckSteps(h, verification.check)
+        : checkList(recordedChecks, verification);
+
+    /** One fact of the Verify card: its name, then its value. */
+    const row = <C extends View.Input<typeof RequestPageMessage.Type, unknown>>(
+      label: string,
+      value: C,
+    ) =>
+      h.div
+        .key(label)
+        .class(cn("flex min-w-0 gap-3.5 py-1"))
+        .children(
+          h.dt.class(cn("w-24 shrink-0 text-muted-foreground")).children(label),
+          h.dd.class(cn("min-w-0 flex-1")).children(value),
+        );
 
     /** Checks as the timeline has them, each step by step. */
-    const checkList = (checks: typeof recordedChecks) =>
+    const checkList = (
+      checks: typeof recordedChecks,
+      current: { readonly scheme: string; readonly mode: string } | null,
+    ) =>
       h.ol.attr("aria-label", "Every check").children(
         checks.map((check, index) => {
           const checkedAs = check.verification;
+          // What it was checked as is said once, in the rows beside: a
+          // check made as something else says what.
+          const asOther =
+            checkedAs !== null &&
+            (current === null ||
+              checkedAs.scheme !== current.scheme ||
+              checkedAs.mode !== current.mode);
           return h.li
             .key(String(index))
             .attr("data-check", check.kind)
@@ -789,7 +830,8 @@ export const RequestPageNoDeps = Html.component({
                     .class(cn("font-normal text-faint-foreground"))
                     .children(
                       ` · ${Format.moment(check.at)}`,
-                      checkedAs !== null &&
+                      asOther &&
+                        checkedAs !== null &&
                         ` · ${Verdict.schemeTitle(checkedAs.scheme)} · ${checkedAs.mode}`,
                     ),
                 ),
@@ -797,15 +839,19 @@ export const RequestPageNoDeps = Html.component({
                 ? h.p
                     .class(cn("text-muted-foreground"))
                     .children(
-                      "Its source no longer verifies, so it was released unchecked.",
+                      "Released unchecked: its source no longer verifies",
                     )
                 : CheckSteps(h, checkedAs.check),
             );
         }),
       );
 
-    /** The commands that do from a terminal what the card does. */
-    const terminal = (source: string | null, locally: string | undefined) =>
+    /**
+     * The commands that do from a terminal what the card does: check it
+     * again, and try a secret on this machine with the webhook's own
+     * headers (the command names the file and the variable it reads).
+     */
+    const terminal = (locally: string | undefined) =>
       h.details
         .key("terminal")
         .attr("data-slot", "terminal")
@@ -817,46 +863,31 @@ export const RequestPageNoDeps = Html.component({
                 "w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground",
               ),
             )
-            .children("Use the terminal instead"),
-          h.p
-            .class(cn("mt-2 text-muted-foreground"))
-            .children("Check it again:"),
+            .children("CLI"),
           Copyable(h, {
             key: "verify-request",
             text: SignatureCommands.verifyRequest(target, requestId),
             label: "Copy the command that checks it again",
           }),
-          locally !== undefined && [
-            h.p
-              .class(cn("mt-3 text-muted-foreground"))
-              .children(
-                "Try a secret on your machine: save the body as body.json, put the secret in ",
-                Code(h).children(
-                  SignatureCommands.secretVariable(source ?? ""),
-                ),
-                ", and run the service's own check:",
-              ),
+          locally !== undefined &&
             Copyable(h, {
               key: "verify-locally",
               text: locally,
               label: "Copy the command that checks it on your machine",
             }),
-          ],
-          h.p
-            .class(cn("mt-3 text-muted-foreground"))
-            .children(
-              "Every command and flag: ",
-              TextLink(h, { href: SignatureCommands.cliDocs }).children(
-                "dh, Verifying signatures",
-              ),
-              ".",
-            ),
+          h.p.class(cn("mt-2")).children(
+            TextLink(h, {
+              href: SignatureCommands.cliDocs,
+              class: cn("text-muted-foreground"),
+            }).children("CLI docs"),
+          ),
         );
 
     /**
-     * The Verify stage's detail: the verdict as a sentence, why it failed
-     * and what to do, a secret to test in the page, and every check step
-     * by step beside it, under the provider it was checked as.
+     * The Verify stage's detail: its mark and Check again in the head; the
+     * provider it was checked as, the mode, the secret that matched or why
+     * it failed (what to do behind the ⓘ), as rows; a secret to test in
+     * the page, and the commands; and every check step by step beside it.
      */
     const verifyDetail = (
       request: RequestDetail,
@@ -870,6 +901,8 @@ export const RequestPageNoDeps = Html.component({
           ? null
           : href(AppRoute.Source({ params: { environmentId, source } }));
       const fixable = reason !== undefined && Verdict.secretCouldFix(reason);
+      const shown = Verdict.checkedAs(verification.scheme, verification.check);
+      const matched = Verdict.matchedSecret(verification.check);
       const locally =
         reason === undefined || source === null
           ? undefined
@@ -895,7 +928,7 @@ export const RequestPageNoDeps = Html.component({
                 .class(buttonVariants({ variant: "outline", size: "sm" }))
                 .attr("href", sourcePage)
                 .children("Set secret"),
-            held && checkAgainButton("default"),
+            held && checkAgainButton(),
           ),
           h.div
             .class(
@@ -907,29 +940,52 @@ export const RequestPageNoDeps = Html.component({
             )
             .children(
               h.div.class(cn("min-w-0")).children(
-                h.p
+                // What comes and goes in this column is keyed, so the rest
+                // keep their place (and the copy buttons what they were
+                // doing).
+                h.dl
+                  .key("facts")
                   .attr("data-slot", "verdict")
-                  .class(cn("text-md font-medium text-foreground"))
-                  .children(Verdict.headline(verification)),
-                // The headline already says what a failure came to. What
-                // comes and goes in this column is keyed, so the rest keep
-                // their place (and the copy buttons what they were doing).
-                (request.test || reason === undefined) &&
-                  h.p
-                    .key("about")
-                    .class(cn("mt-1 text-muted-foreground"))
-                    .children(
-                      request.test
-                        ? "A test event: signed by Durablehooks, as the source's scheme signs, and checked as any webhook is."
-                        : verification.mode === "enforce"
-                          ? "Its source enforces: a webhook that fails is held, and given no delivery."
-                          : "Its source reports: a webhook that fails is delivered anyway, marked as failed.",
+                  .class(cn("flex flex-col"))
+                  .children(
+                    row(
+                      "Checked as",
+                      ProviderName(h, shown, { caption: shown.caption }),
                     ),
-                reason !== undefined &&
-                  Reason(h, reason, verification.scheme, {
-                    class: cn("mt-3"),
-                    held,
-                  }).key("reason"),
+                    row(
+                      "Mode",
+                      verification.mode === "report"
+                        ? BadgeTip(h, {
+                            key: "mode",
+                            props: {
+                              text: "Report mode",
+                              tip: Verdict.modeTips.report,
+                              variant: "warning",
+                            },
+                          })
+                        : h.span
+                            .class(cn("inline-flex items-center gap-1"))
+                            .children(
+                              "Enforce",
+                              InfoTip(h, {
+                                key: "mode",
+                                props: {
+                                  text: Verdict.modeTips.enforce,
+                                  label: "About enforce",
+                                },
+                              }),
+                            ),
+                    ),
+                    matched !== undefined && row("Secret", matched),
+                    reason !== undefined &&
+                      row("Reason", [
+                        Reason(h, reason, verification.scheme, { held }),
+                        TextLink(h, {
+                          href: SignatureCommands.reasonDocs,
+                          class: cn("text-xs text-muted-foreground"),
+                        }).children("Docs"),
+                      ]),
+                  ),
                 // Only where a secret is what puts it right: a missing
                 // header or a stale time fails whatever the secret.
                 mayTry(request) &&
@@ -953,14 +1009,7 @@ export const RequestPageNoDeps = Html.component({
                       }),
                     ),
                 checkedAgain(),
-                held &&
-                  h.p
-                    .key("passes")
-                    .class(cn("mt-4 text-xs text-muted-foreground"))
-                    .children(
-                      "One that passes is delivered now. Its provider was answered 401, so it may also send it again by itself, and then both arrive.",
-                    ),
-                held && terminal(source, locally),
+                held && terminal(locally),
               ),
               h.div.class(cn("min-w-0")).children(everyCheck(verification)),
             ),
@@ -981,11 +1030,11 @@ export const RequestPageNoDeps = Html.component({
               CardTitle(h).children("Verify"),
               h.span
                 .class(cn("text-xs text-muted-foreground"))
-                .children(Words.verifyLine(Words.verifyOf(timeline))),
+                .children(Words.verifyWord(Words.verifyOf(timeline))),
             ),
             h.div
               .class(cn("p-4"))
-              .children(checkedAgain(), checkList(recordedChecks)),
+              .children(checkedAgain(), checkList(recordedChecks, null)),
           );
       }
       const source = request.source;
@@ -994,12 +1043,7 @@ export const RequestPageNoDeps = Html.component({
       return Card(h, { class: cn("mb-4 overflow-hidden") })
         .attr("data-slot", "not-verified-detail")
         .children(
-          CardHeader(h).children(
-            CardTitle(h).children("Verify"),
-            h.span
-              .class(cn("text-xs text-muted-foreground"))
-              .children("Not verified"),
-          ),
+          CardHeader(h).children(CardTitle(h).children("Verify")),
           h.div.class(cn("p-4")).children(
             // What checking again did stays when the verdict goes: a
             // request released because its source no longer verifies has
@@ -1009,22 +1053,26 @@ export const RequestPageNoDeps = Html.component({
               said.code === null
                 ? said.text
                 : [before, Code(h).children(said.code), rest],
-              ". Anybody who knows its address can send it a webhook.",
             ),
             source !== null &&
-              h.a
-                .class(
-                  buttonVariants({
-                    variant: "outline",
-                    size: "sm",
-                    class: cn("mt-3"),
-                  }),
-                )
-                .attr(
-                  "href",
-                  href(AppRoute.Source({ params: { environmentId, source } })),
-                )
-                .children("Set up verification"),
+              h.div.class(cn("mt-3 flex items-center gap-1.5")).children(
+                h.a
+                  .class(buttonVariants({ variant: "outline", size: "sm" }))
+                  .attr(
+                    "href",
+                    href(
+                      AppRoute.Source({ params: { environmentId, source } }),
+                    ),
+                  )
+                  .children("Set up verification"),
+                InfoTip(h, {
+                  key: "unverified-tip",
+                  props: {
+                    text: "Anybody who knows its address can send it a webhook",
+                    label: "Why verify",
+                  },
+                }),
+              ),
           ),
         );
     };
@@ -1091,28 +1139,23 @@ export const RequestPageNoDeps = Html.component({
                     );
                 }),
               )
-            : h.div
+            : // The head says what came of it; here, what puts it right.
+              h.div
                 .class(cn("p-4"))
                 .children(
-                  h.p.children(
-                    route.state === "waiting"
-                      ? "It is held, so routing has not sent it anywhere. It is routed once it passes a check, to where routing sends its source then."
-                      : source === null
-                        ? "The path names no source, so no connection could match it: it was stored and delivered nowhere."
-                        : [
-                            "No connection sends ",
-                            Code(h).children(source),
-                            " anywhere, so this webhook was stored and delivered nowhere.",
-                          ],
-                  ),
-                  route.state === "idle" &&
-                    h.p
-                      .class(cn("mt-1 text-muted-foreground"))
-                      .children(
-                        source === null
-                          ? "A replay would match no source either. Send a new webhook to a path that names a connected source."
-                          : "Connect it to a destination and replay this request: it is delivered as if it had just arrived.",
-                      ),
+                  h.p
+                    .class(cn("text-muted-foreground"))
+                    .children(
+                      route.state === "waiting"
+                        ? "Routed once it passes a check."
+                        : source === null
+                          ? "Send it to a path that names a connected source."
+                          : [
+                              "Connect ",
+                              Code(h).children(source),
+                              ", then replay this request.",
+                            ],
+                    ),
                   route.state === "idle" &&
                     h.div.class(cn("mt-3")).children(seeConnections),
                 ),
@@ -1168,7 +1211,7 @@ export const RequestPageNoDeps = Html.component({
                     ),
                   )
                   .children(
-                    `Drawn as one bar: ${run.attempts.length} attempts that failed alike.`,
+                    `${run.attempts.length} attempts in this bar`,
                     run.attempts.map((one) =>
                       Button(h, {
                         variant: "ghost",
@@ -1218,44 +1261,13 @@ export const RequestPageNoDeps = Html.component({
         : notVerified(request);
     };
 
-    /** In the place of the lanes, when there are none: why. */
-    const nothingDelivered = (request: RequestDetail) => {
-      const deliveriesNote = Verdict.deliveriesNote(request.verification);
-      return request.held && deliveriesNote !== null
-        ? State(h, {
-            title: deliveriesNote.title,
-            text: deliveriesNote.text,
-            action: checkAgainButton("outline"),
-          }).attr("data-slot", "held")
-        : State(h, {
-            title: "Sent nowhere",
-            text:
-              request.source === null
-                ? "The path names no source, so no connection could match it."
-                : `No connection sent "${request.source}" anywhere when this arrived.`,
-            action: h.a
-              .class(buttonVariants({ variant: "outline", size: "sm" }))
-              .attr("href", connections)
-              .children("See connections"),
-          });
-    };
-
     /** The request, once read, as the page or the panel lays it out. */
     const loaded = (request: RequestDetail) => {
       const path =
         request.query === ""
           ? request.path
           : `${request.path}?${request.query}`;
-      const deliveriesNote = Verdict.deliveriesNote(request.verification);
       const replayingRequest = h.isRunning(ReplayRequest);
-      const sourcePage =
-        request.source === null
-          ? null
-          : href(
-              AppRoute.Source({
-                params: { environmentId, source: request.source },
-              }),
-            );
 
       const curl = CopyButton(h, {
         key: "curl",
@@ -1305,7 +1317,17 @@ export const RequestPageNoDeps = Html.component({
         eventType === null
           ? [Method(h, { class: cn("text-sm") }).children(request.method), path]
           : eventType;
-      // The page's head, with its facts; the panel's, in a line.
+      // What it is, said once, under the title: its method and path when
+      // the title is its event type, its size, and when it arrived. Its
+      // source and whether it is a test are the badges beside the title.
+      const facts = [
+        eventType === null ? undefined : `${request.method} ${path}`,
+        Format.bytes(request.body.byteLength),
+        Format.moment(request.receivedAt),
+      ]
+        .filter((part) => part !== undefined)
+        .join(" · ");
+      // The page's head; the panel's, laid out for its width.
       const head = inPanel
         ? [
             h.div
@@ -1323,18 +1345,7 @@ export const RequestPageNoDeps = Html.component({
                 h.p
                   .attr("data-slot", "facts")
                   .class(cn("mt-0.5 text-muted-foreground"))
-                  .children(
-                    [
-                      eventType === null
-                        ? undefined
-                        : `${request.method} ${path}`,
-                      Format.moment(request.receivedAt),
-                      Format.bytes(request.body.byteLength),
-                      request.headers["content-type"],
-                    ]
-                      .filter((part) => part !== undefined)
-                      .join(" · "),
-                  ),
+                  .children(facts),
                 h.div
                   .class(cn("mt-3 flex flex-wrap items-center gap-2"))
                   .children(replay, curl, editAndSend),
@@ -1343,8 +1354,7 @@ export const RequestPageNoDeps = Html.component({
         : [
             PageHeader(h, {
               title: titled,
-              description:
-                eventType === null ? undefined : `${request.method} ${path}`,
+              meta: facts,
               beside: [
                 request.source !== null && Badge(h).children(request.source),
                 request.test && TestMark(h),
@@ -1368,50 +1378,8 @@ export const RequestPageNoDeps = Html.component({
             .attrs({ role: "status", "data-slot": "replayed-nowhere" })
             .children(
               request.source === null
-                ? "Nothing replayed: the path names no source, so routing sends this request nowhere."
-                : `Nothing replayed: routing sends "${request.source}" nowhere. Connect it to a destination, then replay it again.`,
-            ),
-        !inPanel &&
-          Facts(h)
-            .key("facts")
-            .children(
-              Fact(h, {
-                label: "Received",
-                value: Format.moment(request.receivedAt),
-              }),
-              Fact(h, {
-                label: "Size",
-                value: [
-                  Format.bytes(request.body.byteLength),
-                  request.headers["content-type"],
-                ]
-                  .filter((part) => part !== undefined)
-                  .join(" · "),
-              }),
-              Fact(h, { label: "Source", value: request.source ?? "None" }),
-            ),
-        // Delivered anyway, under report: said above what it led to.
-        deliveriesNote !== null &&
-          !request.held &&
-          h.p
-            .key("deliveries-note")
-            .attr("data-slot", "deliveries-note")
-            .class(
-              cn(
-                "mb-4 flex items-start gap-2 rounded-lg border bg-warning/10 px-4 py-2.5 text-xs",
-              ),
-            )
-            .children(
-              Dot(h, { tone: "warning", class: cn("mt-1") }),
-              h.span.children(
-                h.strong
-                  .class(cn("font-medium"))
-                  .children(deliveriesNote.title),
-                ". ",
-                h.span
-                  .class(cn("text-muted-foreground"))
-                  .children(deliveriesNote.text),
-              ),
+                ? "Nothing replayed: no source in the path."
+                : `Nothing replayed: no connection for ${request.source}.`,
             ),
         ...AsyncResult.match(h.queries.timeline, {
           onInitial: () => [
@@ -1431,8 +1399,6 @@ export const RequestPageNoDeps = Html.component({
               chosen: Words.choiceOf(shown, picked),
               names,
               choose,
-              sourcePage,
-              connections,
               replay: (lane: { readonly deliveryId: DeliveryId }) =>
                 RequestPageMessage.ClickedReplayDelivery({
                   deliveryId: lane.deliveryId,
@@ -1452,10 +1418,8 @@ export const RequestPageNoDeps = Html.component({
                 model.deliveryError?.deliveryId === lane.deliveryId,
             );
             return [
-              Pipeline(h, options).key("pipeline"),
               TimelineCard(h, {
                 ...options,
-                empty: nothingDelivered(request),
                 beside: Freshness(h, freshness),
               }).key("timeline"),
               laneFailure !== undefined &&

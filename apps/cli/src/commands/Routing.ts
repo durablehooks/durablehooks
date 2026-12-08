@@ -50,7 +50,7 @@ export const apply = Command.make(
   {
     config: Flag.String("config").pipe(
       Flag.withAlias("c"),
-      Flag.withDescription("The config file to apply"),
+      Flag.withDescription("Config file (default: durablehooks.config.ts)"),
       Flag.withDefault(ConfigFile.defaultPath),
     ),
   },
@@ -84,8 +84,9 @@ export const apply = Command.make(
     }
   }, sessionEnded),
 ).pipe(
+  Command.withShortDescription("Apply a config file"),
   Command.withDescription(
-    "Make a config file the environment's routing, replacing what was there, and warn of each source that verifies with no secret, or only reports",
+    "Replace the environment's routing with a config file's",
   ),
 );
 
@@ -103,8 +104,4 @@ export const routing = Command.make(
       routingFor(api, environmentId, where.api.local),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Show the environment's routing, and how each of its sources verifies",
-  ),
-);
+).pipe(Command.withDescription("Show routing"));

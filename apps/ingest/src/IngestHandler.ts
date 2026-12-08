@@ -132,7 +132,7 @@ export const make = <R>(options: {
         ? Effect.interrupt
         : Effect.logError("request not stored", cause).pipe(
             Effect.andThen(
-              refuse(503, "Could not store the request", {
+              refuse(503, "Request not stored. Send it again.", {
                 "retry-after": retryAfterSeconds,
               }),
             ),

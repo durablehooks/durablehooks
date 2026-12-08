@@ -37,7 +37,7 @@ import { Detail, Details } from "#ui/details";
 import { TextLink } from "#ui/link";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
-import { Dot, Status } from "#ui/status";
+import { Dot } from "#ui/status";
 import {
   Table,
   TableBody,
@@ -48,7 +48,7 @@ import {
   TableRow,
 } from "#ui/table";
 import { History, historyLength } from "../../components/History.ts";
-import { DisabledBadge, SuspendedBadge } from "../../components/Marks.ts";
+import { SuspendedBadge } from "../../components/Marks.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
 import {
   maxReasonLength,
@@ -167,8 +167,8 @@ export class EnablePerson extends Command.Service<EnablePerson>()(
 
 const isReason = Schema.is(Reason);
 
-const tooLong = `A reason is at most ${maxReasonLength} characters.`;
-const missing = "Give a reason. It is kept in the log with the change.";
+const tooLong = `Keep the reason to ${maxReasonLength} characters.`;
+const missing = "Enter a reason.";
 
 export const PersonPageNoDeps = Html.component({
   name: "PersonPage",
@@ -248,8 +248,8 @@ export const PersonPageNoDeps = Html.component({
         error: null,
         notice:
           ended === 0
-            ? "They had no session to end."
-            : `Ended ${ended === 1 ? "their one session" : `${Format.count(ended)} sessions`}. They are signed out everywhere, and can sign in again.`,
+            ? "No session to end"
+            : `Ended ${ended === 1 ? "1 session" : `${Format.count(ended)} sessions`}`,
       }),
     SucceededChangeAccount: ($) => $.evolve({ asking: null, error: null }),
     // The question stays open, with the server's words under the field: an
@@ -287,10 +287,9 @@ export const PersonPageNoDeps = Html.component({
           TextLink(h, {
             href: environmentHref(environment.id),
             class: cn("truncate"),
-          }).children(environment.name),
-          Code(h, { class: cn("text-muted-foreground") }).children(
-            environment.slug,
-          ),
+          })
+            .attr("title", environment.slug)
+            .children(environment.name),
           environment.suspendedAt !== null && SuspendedBadge(h),
         );
 
@@ -305,14 +304,11 @@ export const PersonPageNoDeps = Html.component({
               href: workspaceHref(workspace.workspaceId),
               class: cn("font-medium"),
             }).children(workspace.name),
-            workspace.environments.length === 0
-              ? h.p
-                  .class(cn("mt-1 text-xs text-muted-foreground"))
-                  .children("No environments")
-              : h.ul
-                  .class(cn("mt-1 flex flex-col gap-1 text-xs"))
-                  .attr("aria-label", `Environments of ${workspace.name}`)
-                  .children(workspace.environments.map(environmentItem)),
+            workspace.environments.length > 0 &&
+              h.ul
+                .class(cn("mt-1 flex flex-col gap-1 text-xs"))
+                .attr("aria-label", `Environments of ${workspace.name}`)
+                .children(workspace.environments.map(environmentItem)),
           ),
           TableCell(h, {
             align: "end",
@@ -324,17 +320,9 @@ export const PersonPageNoDeps = Html.component({
       TableRow(h)
         .key(String(index))
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              h.div
-                .attr("title", Format.moment(session.createdAt))
-                .children(Format.ago(now, session.createdAt)),
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground md:hidden"))
-                .attr("title", session.userAgent ?? undefined)
-                .children(session.userAgent ?? "Program not given"),
-            ),
-          ),
+          TableCell(h)
+            .attr("title", Format.moment(session.createdAt))
+            .children(Format.ago(now, session.createdAt)),
           TableCell(h, { class: cn("text-muted-foreground") })
             .attr("title", Format.moment(session.expiresAt))
             .children(Format.day(session.expiresAt)),
@@ -357,10 +345,10 @@ export const PersonPageNoDeps = Html.component({
       const disabled = person.disabledAt !== null;
       return [
         crumbs(person.email),
+        // Disabled is said once, by the banner below, which enables it.
         PageHeader(h, {
           title: person.email,
-          beside: disabled && DisabledBadge(h),
-          description: person.name,
+          meta: person.name,
           actions: h.div
             .class(cn("flex flex-wrap items-center gap-2"))
             .children(
@@ -368,14 +356,12 @@ export const PersonPageNoDeps = Html.component({
                 variant: "outline",
                 onPress: PersonPageMessage.ClickedEndSessions(),
               }).children("End sessions"),
-              disabled
-                ? Button(h, {
-                    onPress: PersonPageMessage.ClickedEnable(),
-                  }).children("Enable")
-                : Button(h, {
-                    variant: "destructive-outline",
-                    onPress: PersonPageMessage.ClickedDisable(),
-                  }).children("Disable"),
+              // A disabled account is enabled from its banner, below.
+              !disabled &&
+                Button(h, {
+                  variant: "destructive-outline",
+                  onPress: PersonPageMessage.ClickedDisable(),
+                }).children("Disable"),
             ),
         }),
         model.notice !== null &&
@@ -393,47 +379,23 @@ export const PersonPageNoDeps = Html.component({
               }).children("Dismiss"),
             ),
         person.disabledAt !== null &&
-          Banner(h, { variant: "destructive", class: cn("items-start") })
+          Banner(h, { variant: "destructive" })
             .attr("role", "status")
             .attr("data-slot", "disabled-banner")
             .children(
-              Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
-              h.div
-                .class(cn("min-w-0 flex-1"))
-                .children(
-                  h.strong
-                    .class(cn("font-semibold"))
-                    .children(
-                      `Disabled ${Format.ago(now, person.disabledAt)}, since ${Format.moment(person.disabledAt)}`,
-                    ),
-                  h.p
-                    .class(cn("mt-0.5 text-muted-foreground"))
-                    .children(
-                      "They cannot sign in. Their workspaces keep receiving webhooks, and API keys keep working.",
-                    ),
-                ),
+              Dot(h, { tone: "destructive" }),
+              h.strong
+                .class(cn("min-w-0 flex-1 font-semibold"))
+                .attr("title", Format.moment(person.disabledAt))
+                .children(`Disabled ${Format.ago(now, person.disabledAt)}`),
+              Button(h, {
+                size: "sm",
+                onPress: PersonPageMessage.ClickedEnable(),
+              }).children("Enable"),
             ),
+        // The name and address are the header's; whether it is disabled
+        // the banner's.
         Details(h).children(
-          Detail(h, { label: "Name", value: person.name }),
-          Detail(h, {
-            label: "Address",
-            value: person.email,
-            title: person.email,
-          }),
-          Detail(h, {
-            label: "State",
-            value: disabled
-              ? Status(h, {
-                  class: cn("font-medium text-destructive"),
-                }).children(
-                  Dot(h, { tone: "destructive" }),
-                  "Disabled: cannot sign in",
-                )
-              : Status(h).children(
-                  Dot(h, { tone: "success" }),
-                  "Active: can sign in",
-                ),
-          }),
           Detail(h, {
             label: "Last active",
             value: lastActive(now, person.lastActiveAt),
@@ -441,7 +403,7 @@ export const PersonPageNoDeps = Html.component({
           }),
           Detail(h, {
             label: "Joined",
-            value: `${Format.day(person.createdAt)} (${Format.ago(now, person.createdAt)})`,
+            value: Format.day(person.createdAt),
             title: Format.moment(person.createdAt),
           }),
           Detail(h, {
@@ -451,17 +413,10 @@ export const PersonPageNoDeps = Html.component({
           }),
         ),
         Section(h).children(
-          SectionHeader(h, {
-            title: "Workspaces",
-            description:
-              "The workspaces they are a member of, their role, and each workspace's environments.",
-          }),
+          SectionHeader(h, { title: "Workspaces" }),
           TableFrame(h).children(
             detail.workspaces.length === 0
-              ? State(h, {
-                  title: "In no workspace",
-                  text: "They are given one when they first log in.",
-                })
+              ? State(h, { title: "In no workspace" })
               : Table(h).children(
                   TableHeader(h).children(
                     h.tr.children(
@@ -474,17 +429,10 @@ export const PersonPageNoDeps = Html.component({
           ),
         ),
         Section(h).children(
-          SectionHeader(h, {
-            title: "Sessions",
-            description:
-              "Each browser and terminal signed in, newest first. Ending them signs them out of all.",
-          }),
+          SectionHeader(h, { title: "Sessions" }),
           TableFrame(h).children(
             detail.sessions.length === 0
-              ? State(h, {
-                  title: "Not signed in anywhere",
-                  text: "They have no session.",
-                })
+              ? State(h, { title: "Not signed in anywhere" })
               : Table(h).children(
                   TableHeader(h).children(
                     h.tr.children(
@@ -508,9 +456,9 @@ export const PersonPageNoDeps = Html.component({
           open: model.asking === "end-sessions",
           title: `Sign ${person.email} out everywhere?`,
           description:
-            "Every session they have ends now, in browsers and terminals alike.",
+            "Every session ends now, in browsers and terminals alike.",
           points: [
-            "They can sign in again at once; nothing stops them.",
+            "They can sign in again at once.",
             "Their workspaces, webhooks and API keys are not touched.",
           ],
           confirm: "End sessions",
@@ -527,9 +475,8 @@ export const PersonPageNoDeps = Html.component({
           title: `Disable ${person.email}?`,
           description: "They are signed out, and cannot sign in until enabled.",
           points: [
-            "Every session they have ends now, and no new one can begin.",
             "Their workspaces keep receiving webhooks and sending deliveries.",
-            "API keys keep working: they belong to environments, not people. Revoke one from its environment.",
+            "API keys keep working; revoke one from its environment.",
           ],
           confirm: "Disable account",
           reason: "required",
@@ -544,7 +491,7 @@ export const PersonPageNoDeps = Html.component({
           key: "enable",
           open: model.asking === "enable",
           title: `Enable ${person.email}?`,
-          description: "They can sign in again, as before.",
+          description: "They can sign in again.",
           confirm: "Enable account",
           reason: "required",
           busy: h.isRunning(EnablePerson),
@@ -568,7 +515,6 @@ export const PersonPageNoDeps = Html.component({
                 ? State(h, {
                     alert: true,
                     title: "No such person",
-                    text: "There is no account with this identifier.",
                     action: h.a
                       .class(buttonVariants({ variant: "outline", size: "sm" }))
                       .attr("href", list)

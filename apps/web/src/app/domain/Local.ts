@@ -285,8 +285,8 @@ export interface Step {
   /** Stable, for a key and a test. */
   readonly id: "login" | "use" | "route" | "listen";
   readonly title: string;
-  /** What it does, in a sentence. */
-  readonly text: string;
+  /** What it needs that its command does not say, in a line, if anything. */
+  readonly text: string | null;
   /** A file to save before the command, with its name. */
   readonly file: { readonly name: string; readonly text: string } | null;
   /** The command, exactly as it is to be typed. */
@@ -297,8 +297,6 @@ export interface Step {
    * happen on the machine, where the dashboard cannot see.
    */
   readonly done: boolean;
-  /** What is true once it is done, said in place of `text`. */
-  readonly doneText: string | null;
 }
 
 /**
@@ -331,23 +329,19 @@ export const steps = (input: {
     id: "route",
     title: "Send a destination through your machine",
     text: unconnected
-      ? `Routing has ${through.join(", ")} going through your machine, but no source is connected to it, so nothing would arrive. Add a connection from a source, as below, and apply it. Your provider sends to ${ingest}/${exampleSource}.`
-      : `Save this as durablehooks.config.ts with your app's address in place of ${exampleApp}, then apply it. A destination marked via: "listen" is sent by your machine instead of from the cloud, so it can be on localhost. Your provider sends to ${ingest}/${exampleSource}.`,
+      ? `No source is connected to ${through.join(", ")}. Add a connection, as below, and apply. Providers send to ${ingest}/${exampleSource}.`
+      : `Set your app's address in place of ${exampleApp}, save as durablehooks.config.ts, and apply. Providers send to ${ingest}/${exampleSource}.`,
     file: { name: "durablehooks.config.ts", text: exampleConfig },
     command: applyCommand(stack, environment.id),
     done: routed,
-    doneText: routed
-      ? `Routing sends ${through.join(", ")} through your machine, from ${sources.map((source) => `${ingest}/${source}`).join(", ")}.`
-      : null,
   };
   const listen: Step = {
     id: "listen",
     title: "Start listening",
-    text: "Leave it running. Deliveries for your machine wait up to an hour for it, and this page says when it connects.",
+    text: "Leave it running. Deliveries wait up to an hour for it.",
     file: null,
     command: listenCommand(stack, environment.id),
     done: online,
-    doneText: online ? "A machine is listening." : null,
   };
   if (!stack.signIn) {
     return [route, listen];
@@ -356,20 +350,18 @@ export const steps = (input: {
     {
       id: "login",
       title: "Sign dh in",
-      text: "It opens this site in your browser to approve the sign-in, and remembers this stack for the commands after it.",
+      text: null,
       file: null,
       command: loginCommand(stack),
       done: false,
-      doneText: null,
     },
     {
       id: "use",
       title: "Point dh at this environment",
-      text: "Commands act on it from now on, until you choose another.",
+      text: null,
       file: null,
       command: `dh use ${environment.slug}`,
       done: false,
-      doneText: null,
     },
     route,
     listen,
@@ -384,4 +376,4 @@ export const reconnectText = (
   now: DateTime.Utc,
   connection: Extract<Connection, { readonly _tag: "Offline" }>,
 ): string =>
-  `${connection.machine} last connected ${Format.ago(now, connection.connectedAt)}. Run this there to connect it again.`;
+  `${connection.machine} · last connected ${Format.ago(now, connection.connectedAt)}`;

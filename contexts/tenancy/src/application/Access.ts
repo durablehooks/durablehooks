@@ -51,25 +51,23 @@ const noWorkspace = new Forbidden({
   message: "You do not have access to this workspace.",
 });
 const signInOff = new Forbidden({
-  message:
-    "This stack runs with sign-in off, so it has no accounts, workspaces or keys.",
+  message: "Sign-in is off: there are no accounts, workspaces or keys.",
 });
 const mayNotInvite = new Forbidden({
-  message: "Your role in this workspace does not let you invite people.",
+  message: "Only owners and admins can invite people.",
 });
 const roleAboveYours = new Forbidden({
   message: "You cannot give a role above your own.",
 });
 const replacesRoleAboveYours = new Forbidden({
   message:
-    "This address has a pending invitation with a role above your own, which only someone who may give that role can replace.",
+    "This address has a pending invitation with a role above yours. Ask someone who can give that role.",
 });
 const peopleOnly = new Forbidden({
   message: "An API key cannot do this. Sign in instead.",
 });
 const viewsArePeoples = new Forbidden({
-  message:
-    "Saved views belong to people, and an API key has none. Sign in instead.",
+  message: "API keys have no saved views. Sign in instead.",
 });
 
 export class Access extends Context.Service<

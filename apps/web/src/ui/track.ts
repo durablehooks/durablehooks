@@ -396,13 +396,17 @@ const swatches = {
     "border border-dashed border-input bg-[repeating-linear-gradient(135deg,transparent_0_3px,var(--input)_3px_4px)]",
 } as const;
 
-/** What each mark on a track means, in a line under the rows. For the eye only. */
+/**
+ * What each mark on a track means, in a line under the rows. For the eye
+ * only; an item's `title` says more to a pointer.
+ */
 export const TrackLegend = <Msg>(
   h: Html.H<Msg>,
   options: ClassOption & {
     readonly items: ReadonlyArray<{
       readonly swatch: keyof typeof swatches;
       readonly label: string;
+      readonly title?: string | undefined;
     }>;
   },
 ) =>
@@ -418,6 +422,7 @@ export const TrackLegend = <Msg>(
       options.items.map((item) =>
         h.span
           .key(item.label)
+          .attrs({ title: item.title })
           .class(cn("inline-flex items-center gap-1.5"))
           .children(
             h.i.class(

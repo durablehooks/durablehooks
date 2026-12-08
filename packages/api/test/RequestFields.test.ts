@@ -30,7 +30,7 @@ describe("RequestFields.read", () => {
   test("refuses a fourth", () => {
     const read = RequestFields.read("a,b,c,d");
     expect(Result.isFailure(read) && read.failure.message).toBe(
-      "A list reads at most 3 fields; 4 were asked for",
+      "4 fields asked for. A list reads at most 3.",
     );
   });
 });

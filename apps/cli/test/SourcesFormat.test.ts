@@ -86,9 +86,9 @@ describe("SourcesFormat.applyWarnings", () => {
     });
 
     expect(SourcesFormat.applyWarnings(overview)).toEqual([
-      "github verifies as github in report mode and has no secret: every webhook from it will fail verification, and be delivered anyway.\n  dh secrets set github",
-      "shopify verifies as github in report mode: a webhook that fails verification is delivered anyway.",
-      "stripe verifies as stripe and has no secret: every webhook from it will be held.\n  dh secrets set stripe",
+      "Warning: github has no secret; its webhooks will fail verification (report mode). Set one: dh secrets set github",
+      "Warning: shopify is in report mode; webhooks that fail verification are delivered.",
+      "Warning: stripe has no secret; its webhooks will be held. Set one: dh secrets set stripe",
     ]);
   });
 });
@@ -99,7 +99,7 @@ describe("SourcesFormat.routingSources", () => {
       "",
       "Sources",
       "  stripe  verifies as stripe",
-      "  github  verifies as github, in report mode: what fails is delivered anyway",
+      "  github  verifies as github, report mode",
       "  gitlab  verifies with a shared token",
       "  quiet   does not verify",
     ]);

@@ -39,7 +39,8 @@ export interface Item {
   readonly key: string;
   readonly tone: "destructive" | "warning";
   readonly title: string;
-  readonly text: string;
+  /** Facts about it, in a line: what the title cannot say. */
+  readonly text?: string | undefined;
   /** The screen that deals with it, and the link's words; none for nowhere. */
   readonly link: { readonly href: string; readonly label: string } | null;
 }
@@ -68,7 +69,7 @@ export const fromCanary = (
         key: "canary-unreadable",
         tone: "warning",
         title: "The canary could not be read",
-        text: "Nothing is known of it until it answers; this says nothing of the service.",
+        text: "Says nothing of the service",
         link: { href: canaryHref, label: "Open the canary" },
       },
     ];
@@ -79,7 +80,10 @@ export const fromCanary = (
       key: "canary-stopped",
       tone: "destructive",
       title: "The canary may have stopped",
-      text: `It checks every minute, and last checked ${Canary.when(now, report.lastCheckedAt)}.`,
+      text:
+        report.lastCheckedAt === null
+          ? "Never checked · checks every minute"
+          : `Last checked ${Canary.when(now, report.lastCheckedAt)} · checks every minute`,
       link: { href: canaryHref, label: "Open the canary" },
     });
   }
@@ -89,7 +93,7 @@ export const fromCanary = (
       key: "canary-wrong",
       tone: "destructive",
       title: Canary.verdictLine(report),
-      text: "Events the canary sent in the last 24 hours came out wrong.",
+      text: "In the last 24 hours",
       link: {
         href: href(AdminRoute.Canary({ search: { verdict: "wrong" } })),
         label: "See what is wrong",
@@ -130,7 +134,7 @@ export const fromUsage = (
         key: `failing:${workspace.workspaceId ?? "none"}`,
         tone: "destructive",
         title: `${name}: ${Format.percent(failed, settled)} of deliveries failed`,
-        text: `${Format.count(failed)} of ${Format.count(settled)} failed in ${words.over}.`,
+        text: `${Format.count(failed)} of ${Format.count(settled)} failed in ${words.over}`,
         link:
           workspace.workspaceId === null
             ? null
@@ -149,7 +153,7 @@ export const fromUsage = (
       key: "dead-letters",
       tone: "warning",
       title: `${Format.count(total)} usage ${total === 1 ? "report" : "reports"} could not be recorded`,
-      text: "Each environment sends its hours again until they are; the newest are listed below.",
+      text: "Sent again until recorded, so no usage is lost",
       link: { href: "#reports-not-recorded", label: "See them" },
     });
   }
@@ -158,7 +162,6 @@ export const fromUsage = (
       key: "suspended",
       tone: "warning",
       title: `${Format.count(suspendedEnvironments)} ${suspendedEnvironments === 1 ? "environment is" : "environments are"} suspended`,
-      text: "A suspended environment takes no webhook and sends nothing until it is resumed.",
       link: {
         href: href(
           AdminRoute.Log({

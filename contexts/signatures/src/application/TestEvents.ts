@@ -160,7 +160,7 @@ export class TestEvents extends Context.Service<
           if (fault !== null) {
             return yield* new TestEventRefused({
               source,
-              message: `${source} does not verify, so a test event from it is not checked, and there is no check for a fault to fail. Say how it verifies in the config file, or send it without a fault.`,
+              message: `${source} does not verify, so a fault has nothing to fail. Send without a fault, or set its verify in the config file.`,
             });
           }
           return request;
@@ -178,7 +178,7 @@ export class TestEvents extends Context.Service<
         if (signWith === undefined) {
           return yield* new TestEventRefused({
             source,
-            message: `${scheme.name}'s signature cannot be made here, so a test event cannot be signed as it.`,
+            message: `${scheme.name} signatures cannot be made here. Send without a fault.`,
           });
         }
         const keys = yield* verification.keys({

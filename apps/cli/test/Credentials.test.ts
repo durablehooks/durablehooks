@@ -143,7 +143,7 @@ describe("Credentials", () => {
             ).pipe(Effect.flip);
             expect(refused._tag).toBe("CredentialsUnreadable");
             expect(refused.message).toContain(file);
-            expect(refused.message).toContain("update dh");
+            expect(refused.message).toContain("Update dh");
             expect(yield* fs.readFileString(file)).toBe(text);
           }
         }),

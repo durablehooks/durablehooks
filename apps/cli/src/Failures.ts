@@ -56,7 +56,7 @@ import * as Target from "./Target.ts";
 
 /** What a replay of a held request is answered with. */
 export const heldNotReplayed = (id: string): string =>
-  `${id} is held: it failed verification, and a replay never goes round the check. \`dh requests get ${id}\` shows why it failed. Once its source's secret is right, the webhooks that come after it are verified; this one stays held until it is checked again with \`dh requests verify ${id}\`.`;
+  `${id} is held (failed verification) and cannot be replayed. Fix the secret, then check again: dh requests verify ${id}`;
 
 /**
  * What a routing refused for a destination's URL is answered with: where,
@@ -66,7 +66,7 @@ export const heldNotReplayed = (id: string): string =>
 export const destinationRefused = (
   error: Pick<InvalidDestination, "destination" | "field" | "message">,
 ): string =>
-  `Routing was refused, and the routing in force is unchanged:\ndestinations.${error.destination}.${error.field}: ${error.message}`;
+  `Routing refused (unchanged):\ndestinations.${error.destination}.${error.field}: ${error.message}`;
 
 /** Prints a message for a failure the user can act on, and exits 1. */
 export const exitWith = (message: string) =>
@@ -120,7 +120,7 @@ export type Failure =
   | Schema.SchemaError;
 
 export const versionsDiffer =
-  "dh could not read the API's answer, so this dh and the API are most likely different versions. Update dh, then try again.";
+  "Unexpected answer from the API; dh is likely out of date. Update dh and try again.";
 
 const nothingAnswered = (error: HttpClientError.HttpClientError) =>
   Effect.flatMap(localStack, (local) => {
@@ -130,8 +130,8 @@ const nothingAnswered = (error: HttpClientError.HttpClientError) =>
     const origin = new URL(error.reason.request.url).origin;
     return exitWith(
       Target.isLocal(origin, local.apiUrl)
-        ? `Nothing answered at ${origin}.\nStart the local stack with \`bun run dev\`, or name a running one with --api-url.`
-        : `Nothing answered at ${origin}.\nCheck the address, or add --local to use the local stack.`,
+        ? `Nothing answered at ${origin}.\nStart the local stack (bun run dev), or pass --api-url.`
+        : `Nothing answered at ${origin}.\nCheck the address, or pass --local.`,
     );
   });
 
@@ -153,21 +153,19 @@ export const handled = <A, R>(
       SecretNotFound: (error) => exitWith(`${error.name} has no secret set.`),
       DestinationNotFound: (error) =>
         exitWith(
-          `No destination ${error.name} in this environment's routing. A destination's secret is for a destination routing has: add it to the config file and run \`dh apply\`.`,
+          `No destination ${error.name} in routing. Add it to the config file, then dh apply`,
         ),
       TooManySecrets: (error) =>
         exitWith(
-          `${error.name} already has ${error.max} secrets accepted at once. Roll it without --keep, which leaves only the new one, or after ${error.freeAt}, when the oldest one ends.`,
+          `${error.name} already has ${error.max} secrets. Roll without --keep, or wait until ${error.freeAt}.`,
         ),
       // Its message names what the source's scheme expects, never the
       // secret.
       InvalidSecret: (error) =>
-        exitWith(
-          `The secret was refused, and nothing was set: ${error.message} How a source verifies says what its secret looks like (\`dh routing\`).`,
-        ),
+        exitWith(`Secret refused; nothing set: ${error.message}`),
       InvalidVerify: (error) =>
         exitWith(
-          `Routing was refused, and the routing in force is unchanged: source ${error.source} says something Durablehooks cannot read.\n${error.message}`,
+          `Routing refused (unchanged): source ${error.source} has a verify that cannot be read.\n${error.message}`,
         ),
       InvalidDestination: (error) => exitWith(destinationRefused(error)),
       InvalidField: (error) => exitWith(error.message),
@@ -175,21 +173,19 @@ export const handled = <A, R>(
       SecretUnreadable: (error) =>
         exitWith(
           error.kind === "source"
-            ? `${error.name}'s secret could not be decrypted. Set it again with \`dh secrets set ${error.name}\`.`
-            : `${error.name}'s signing secret could not be decrypted. Make a new one with \`dh secrets roll --destination ${error.name}\`.`,
+            ? `${error.name}'s secret could not be decrypted. Set it again: dh secrets set ${error.name}`
+            : `${error.name}'s signing secret could not be decrypted. Roll it: dh secrets roll --destination ${error.name}`,
         ),
       SecretsUsage: (error) => exitWith(error.message),
       AlertsUsage: (error) => exitWith(error.message),
       InvalidWebhookUrl: (error) => exitWith(invalidWebhook(error.reason)),
       MailNotOffered: (error) =>
-        exitWith(`Mail was not turned on: ${error.message}`),
+        exitWith(`Mail not turned on: ${error.message}`),
       NothingToAlert: () => exitWith(nothingToAlert),
       ConfigFileError: (error) => exitWith(`${error.path}\n${error.message}`),
       ServiceUnavailable: (error) => exitWith(error.message),
       Unauthorized: (error) =>
-        exitWith(
-          `${error.message}\nSign in with \`dh login\`, or give a key with --api-key or DURABLEHOOKS_API_KEY.`,
-        ),
+        exitWith(`${error.message}\nLog in (dh login), or pass --api-key.`),
       SessionEnded: (error) => exitWith(error.message),
       Forbidden: (error) => exitWith(error.message),
       SignInError: (error) => exitWith(error.message),
@@ -203,15 +199,12 @@ export const handled = <A, R>(
       ReplayUsage: (error) => exitWith(error.message),
       CheckAgainUsage: (error) => exitWith(error.message),
       TriggerUsage: (error) => exitWith(error.message),
-      TestEventRefused: (error) =>
-        exitWith(`Nothing was sent. ${error.message}`),
+      TestEventRefused: (error) => exitWith(`Not sent: ${error.message}`),
       EnvironmentPaused: () =>
-        exitWith(
-          "This environment is suspended: it takes no webhooks, a test event among them, until it is resumed.",
-        ),
+        exitWith("This environment is suspended; it accepts no webhooks."),
       PayloadTooLarge: (error) =>
         exitWith(
-          `The body is ${error.size} bytes, more than the ${error.limit} a webhook may carry. Nothing was sent.`,
+          `Body too large: ${error.size} bytes (max ${error.limit}). Not sent.`,
         ),
       IngestUnreachable: (error) => exitWith(error.message),
       IngestRefused: (error) => exitWith(error.message),

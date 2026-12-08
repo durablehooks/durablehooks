@@ -838,13 +838,13 @@ test(
 
     expect(yield* get("/v1/environments/nope/relay")).toEqual({
       status: 400,
-      body: { _tag: "BadRequest", message: "Not an environment's identifier." },
+      body: { _tag: "BadRequest", message: "Invalid environment ID." },
     });
     expect(yield* get(address)).toEqual({
       status: 426,
       body: {
         _tag: "UpgradeRequired",
-        message: "The relay is a WebSocket: connect with `dh listen`.",
+        message: "WebSocket required. Connect with `dh listen`.",
       },
     });
   }),

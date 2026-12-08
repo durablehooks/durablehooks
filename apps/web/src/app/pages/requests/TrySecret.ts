@@ -45,6 +45,7 @@ import { Button } from "#ui/button";
 import { inputVariants } from "#ui/input";
 import { Hint, Label } from "#ui/label";
 import { Dot, Status } from "#ui/status";
+import { InfoTip } from "#ui/tooltip";
 import { CheckSteps } from "../../components/Verification.ts";
 import { field } from "../../domain/Form.ts";
 import * as Rolling from "../../domain/Rolling.ts";
@@ -312,35 +313,44 @@ export const TrySecretNoDeps = Html.component({
             }),
           )
           .children(
-            // The label names the field alone, and the line under it says
-            // where the secret goes: the button beside it is no part of
-            // the field's name.
+            // The label names the field alone, with where the secret goes
+            // behind the ⓘ beside it: the button is no part of the
+            // field's name.
             h.div.class(cn("flex flex-col gap-1.5")).children(
+              h.div.class(cn("flex items-center gap-1")).children(
+                Label(h).attr("for", "try-secret").children("Test a secret"),
+                InfoTip(h, {
+                  key: "where",
+                  props: {
+                    text: "Checked in your browser against this request. The secret is not sent anywhere",
+                    label: "Where the secret goes",
+                  },
+                }),
+              ),
               h.div
                 .class(
                   cn(
-                    "flex items-end gap-2 max-sm:flex-col max-sm:items-stretch",
+                    "flex items-center gap-2 max-sm:flex-col max-sm:items-stretch",
                   ),
                 )
                 .children(
-                  Label(h, { class: cn("flex-1") }).children(
-                    "Test a secret",
-                    h.input
-                      .class(inputVariants({ class: cn("font-mono") }))
-                      .attrs({
-                        name: "secret",
-                        type: "password",
-                        "aria-describedby": "try-secret-where",
-                        // Only what reads as the start of one ("whsec_...").
-                        placeholder:
-                          preset?.secret.looksLike.endsWith("...") === true
-                            ? preset.secret.looksLike
-                            : "",
-                        autocomplete: "off",
-                        spellcheck: "false",
-                        "data-1p-ignore": "",
-                      }),
-                  ),
+                  h.input
+                    .class(
+                      inputVariants({ class: cn("min-w-0 flex-1 font-mono") }),
+                    )
+                    .attrs({
+                      id: "try-secret",
+                      name: "secret",
+                      type: "password",
+                      // Only what reads as the start of one ("whsec_...").
+                      placeholder:
+                        preset?.secret.looksLike.endsWith("...") === true
+                          ? preset.secret.looksLike
+                          : "",
+                      autocomplete: "off",
+                      spellcheck: "false",
+                      "data-1p-ignore": "",
+                    }),
                   Button(h, {
                     variant: "outline",
                     loading: trying,
@@ -348,11 +358,6 @@ export const TrySecretNoDeps = Html.component({
                   })
                     .attrs({ name: Trial.intentField, value: "try" })
                     .children(trying ? "Testing…" : "Test secret"),
-                ),
-              Hint(h)
-                .attr("id", "try-secret-where")
-                .children(
-                  "Checked in your browser against this request's body and headers. The secret is not sent anywhere.",
                 ),
             ),
             // What comes and goes is keyed, so the field above keeps what
@@ -399,27 +404,28 @@ export const TrySecretNoDeps = Html.component({
                     ),
                   line.passed &&
                     offerSet &&
-                    h.div.key("set").children(
-                      Button(h, {
-                        loading: setting,
-                        props: { type: "submit", disabled: trying },
-                      })
-                        .attrs({
-                          name: Trial.intentField,
-                          value: "set",
-                          "aria-describedby": "try-secret-keeps",
+                    h.div
+                      .key("set")
+                      .class(cn("flex items-center gap-1.5"))
+                      .children(
+                        Button(h, {
+                          loading: setting,
+                          props: { type: "submit", disabled: trying },
                         })
-                        .children(
-                          setting
-                            ? "Setting…"
-                            : `Set as ${source}'s secret and check again`,
-                        ),
-                      Hint(h, { class: cn("mt-1.5") })
-                        .attr("id", "try-secret-keeps")
-                        .children(
-                          "The secret it replaces is still accepted for a day.",
-                        ),
-                    ),
+                          .attrs({ name: Trial.intentField, value: "set" })
+                          .children(
+                            setting
+                              ? "Setting…"
+                              : `Set as ${source}'s secret and check again`,
+                          ),
+                        InfoTip(h, {
+                          key: "keeps",
+                          props: {
+                            text: "The secret it replaces is still accepted for a day",
+                            label: "About the secret it replaces",
+                          },
+                        }),
+                      ),
                 ),
           ),
       );

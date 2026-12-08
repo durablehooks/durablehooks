@@ -19,8 +19,7 @@ const code: DeviceSignIn.DeviceCode = {
 type Answer =
   { readonly status: number; readonly body: unknown } | "unreachable";
 
-const expired =
-  "The code expired before it was approved. Run `dh login` again for a new one.";
+const expired = "The code expired. Run dh login again.";
 
 const pending = { status: 400, body: { error: "authorization_pending" } };
 const slowDown = { status: 400, body: { error: "slow_down" } };
@@ -129,7 +128,7 @@ describe("DeviceSignIn.awaitApproval", () => {
       );
 
       expect(outcome(result)).toEqual({
-        message: "Sign-in was denied in the browser. Nothing was stored.",
+        message: "Login denied in the browser. Nothing stored.",
       });
       expect(asked).toHaveLength(2);
     }),

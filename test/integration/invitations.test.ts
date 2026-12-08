@@ -277,7 +277,7 @@ test(
     expect(mail.link).toBe(
       `${webUrl.replace(/\/+$/, "")}/app/invitations/${sent.invitation.id}?email=${encodeURIComponent(nia)}`,
     );
-    expect(mail.text).toContain("to join the workspace Acme");
+    expect(mail.text).toContain("to join Acme on Durablehooks as an admin.");
     expect(read.state).toBe("pending");
     expect(read.workspace).toEqual({ id: workspaceId, name: "Acme" });
     expect(read.role).toBe("admin");
@@ -513,7 +513,7 @@ test(
     );
     expect(fourth._tag).toBe("InvitedRecently");
     expect(fourth.message).toBe(
-      "This address was already invited a moment ago. Try again in an hour.",
+      "This address was invited recently. Try again in an hour.",
     );
     expect(pending.map(({ id, role }) => ({ id, role }))).toEqual([
       { id: second.invitation.id, role: "member" },

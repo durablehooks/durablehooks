@@ -23,14 +23,12 @@ import { Html } from "@effect/ui/html";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
-import { Badge } from "#ui/badge";
 import { Button } from "#ui/button";
 import {
   Centered,
   CenteredDivider,
   CenteredMark,
   CenteredNote,
-  CenteredText,
   CenteredTitle,
 } from "#ui/centered";
 import { inputVariants } from "#ui/input";
@@ -253,13 +251,8 @@ export const SignInPageNoDeps = Html.component({
 
     return Centered(h).children(
       CenteredMark(h),
-      h.div
-        .class(cn("mb-3"))
-        .children(Badge(h, { variant: "solid" }).children("Control plane")),
+      // The title says it is the control plane: no badge says it again.
       CenteredTitle(h).children("Sign in to the control plane"),
-      CenteredText(h).children(
-        "For the people who run Durablehooks. Sign in with your own account.",
-      ),
       h.form
         .class(cn("flex flex-col gap-3 text-left"))
         .on("submit", ({ entries }) => {
@@ -299,22 +292,21 @@ export const SignInPageNoDeps = Html.component({
               class: cn("w-full"),
               loading: waitingForPasskey,
               onPress: SignInPageMessage.ClickedSignInWithPasskey(),
-            }).children(
-              waitingForPasskey
-                ? "Waiting for your passkey…"
-                : "Sign in with a passkey",
-            ),
+            })
+              // Where one is added, for a pointer that rests on it: not a
+              // line under the button.
+              .attr("title", "Add one in the dashboard: Settings, Passkeys")
+              .children(
+                waitingForPasskey
+                  ? "Waiting for your passkey…"
+                  : "Sign in with a passkey",
+              ),
             model.passkeyError !== null &&
               Hint(h, { tone: "destructive" })
                 .attr("role", "alert")
                 .children(model.passkeyError),
-            Hint(h).children(
-              "Add a passkey in the dashboard, under Settings, then Passkeys.",
-            ),
           ),
-      CenteredNote(h).children(
-        "This is not the dashboard. Only an operator's account can sign in here, and everything done here is recorded in the operator log.",
-      ),
+      CenteredNote(h).children("Operators only. Every action is logged."),
     );
   },
 });

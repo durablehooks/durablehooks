@@ -82,7 +82,7 @@ journey(
     const applied = yield* dh.run("apply");
     expect(applied.code).toBe(0);
     expect(applied.stderr).toContain(
-      "stripe verifies as stripe and has no secret: every webhook from it will be held.\n  dh secrets set stripe\n",
+      "Warning: stripe has no secret; its webhooks will be held. Set one: dh secrets set stripe\n",
     );
     expect(applied.stdout).toContain("Sources\n  stripe  verifies as stripe");
 
@@ -95,13 +95,11 @@ journey(
       "STRIPE_WEBHOOK_SECRET",
     );
     expect(set.code).toBe(0);
-    expect(set.stdout).toBe(
-      "Set. stripe now verifies with the secret ending 9f2c.\n",
-    );
+    expect(set.stdout).toBe("Set stripe's secret, ending 9f2c\n");
     expect(`${set.stdout}${set.stderr}`).not.toContain(secret);
 
     const tail = yield* dh.start("tail");
-    yield* tail.line(/^Watching .+ Press Ctrl-C to stop\.$/, "15 seconds");
+    yield* tail.line(/^Watching .+ Ctrl-C to stop\.$/, "15 seconds");
 
     // Signed with the secret two minutes ago: verified, and delivered.
     const signed = stripeSigned(secret, 120);
@@ -115,9 +113,8 @@ journey(
     );
     expect(verified.code).toBe(0);
     const [, verifiedId = ""] =
-      /^Received as (req_\w+), verified \(stripe\), with 1 delivery:$/m.exec(
-        verified.stdout,
-      ) ?? [];
+      /^Received {4}(req_\w+) {2}verified \(stripe\)$/m.exec(verified.stdout) ??
+      [];
     expect(verifiedId).not.toBe("");
     const arrived = yield* acme.received(receiver, {
       wait: 1,
@@ -167,10 +164,10 @@ journey(
     );
     expect(forged.code).toBe(1);
     const [, heldId = ""] =
-      /^Ingest answered 401: held as (req_\w+)$/m.exec(forged.stderr) ?? [];
+      /^Held {8}(req_\w+) \(401\)$/m.exec(forged.stderr) ?? [];
     expect(heldId).not.toBe("");
     expect(forged.stderr).toContain(
-      "  x  No signature matched the secret ending 9f2c.\n     Each Stripe endpoint has its own secret",
+      "Reason      No signature matched the secret ending 9f2c.\n            Each Stripe endpoint has its own secret",
     );
     expect(forged.stdout).toBe("");
 

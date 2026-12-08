@@ -99,9 +99,7 @@ export const ForgotPasswordPageNoDeps = Html.component({
     return Centered(h).children(
       CenteredMark(h),
       CenteredTitle(h).children("Reset your password"),
-      CenteredText(h).children(
-        "Enter the email address of your account, and we will mail it a code to set a new password.",
-      ),
+      CenteredText(h).children("We'll email you a code."),
       h.form
         .class(cn("flex flex-col gap-3 text-left"))
         .on("submit", ({ entries }) =>

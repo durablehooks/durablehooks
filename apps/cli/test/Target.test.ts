@@ -232,7 +232,7 @@ describe("Target.resolve", () => {
       empty,
       {
         error:
-          "--local and --api-url (or DURABLEHOOKS_API_URL) name different APIs. Give one of them.",
+          "--local and --api-url (or DURABLEHOOKS_API_URL) name different APIs. Pass one.",
       },
     ],
   ];
@@ -337,7 +337,7 @@ describe("Target.keyEnvironment", () => {
       hosted,
       new SignedInUser({ userId: UserId.make("user_1") }),
       {
-        error: `You are not signed in to ${hosted}.\nSign in with \`dh login\`, or give a key with --api-key.`,
+        error: `Not logged in to ${hosted}.\nLog in: dh login (or pass --api-key)`,
       },
     ],
   ];

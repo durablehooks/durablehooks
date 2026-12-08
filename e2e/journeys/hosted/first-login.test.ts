@@ -64,9 +64,9 @@ journey(
     // The CLI says who signed in, and what it made.
     expect(yield* login.finished).toBe(0);
     const said = yield* login.outputOf("stdout");
-    expect(said).toContain(`Signed in to ${hosted.apiUrl} as ${email}.`);
+    expect(said).toContain(`Logged in to ${hosted.apiUrl} as ${email}`);
     expect(said).toContain(
-      "Created the workspace Personal and its environment production.",
+      "Created workspace Personal and environment production.",
     );
     const sendTo = /send to\s+(\S*\/in\/[^/\s]+)\/<source>/.exec(said)?.[1];
     expect(sendTo?.slice(0, hosted.ingestUrl.length)).toBe(hosted.ingestUrl);

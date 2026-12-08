@@ -40,7 +40,12 @@ import { Hint, Label } from "#ui/label";
 import { Secret, SecretValue } from "#ui/secret";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { field } from "../../domain/Form.ts";
-import { defaultKeep, keepChoices, keepOf } from "../../domain/Rolling.ts";
+import {
+  defaultKeep,
+  keepChoices,
+  keepLabel,
+  keepOf,
+} from "../../domain/Rolling.ts";
 import { unlessPushed, VerificationTag } from "../../queries/tags.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
@@ -264,7 +269,7 @@ export const DestinationSecretNoDeps = Html.component({
           .key(each.lastFour + Format.moment(each.acceptedUntil))
           .class(cn("mt-1 text-xs text-muted-foreground"))
           .children(
-            `The previous one ending ${each.lastFour} is accepted until ${Format.moment(each.acceptedUntil)}.`,
+            `Previous ending ${each.lastFour}, accepted until ${Format.moment(each.acceptedUntil)}`,
           ),
       );
 
@@ -278,16 +283,17 @@ export const DestinationSecretNoDeps = Html.component({
           ),
         )
         .children(
-          h.p
-            .class(cn("text-xs"))
-            .children(
-              model.shown.rolled
-                ? model.shown.keptUntil === null
-                  ? `${destination} has a new signing secret, and it is the only one in force: put it where your code reads it now.`
-                  : `${destination} has a new signing secret. The old one stays in force beside it until ${Format.moment(model.shown.keptUntil)}: signed deliveries carry both signatures until then.`
-                : `${destination}'s signing secret. Keep it where your code reads it, never in the code itself.`,
-            ),
-          h.div.class(cn("mt-2 flex items-center gap-2")).children(
+          // A roll says so, and how long the old one still passes; a
+          // secret revealed is only itself.
+          model.shown.rolled &&
+            h.p
+              .class(cn("mb-2 text-xs"))
+              .children(
+                model.shown.keptUntil === null
+                  ? "Secret rolled · old one no longer accepted"
+                  : `Secret rolled · old one accepted until ${Format.moment(model.shown.keptUntil)}`,
+              ),
+          h.div.class(cn("flex items-center gap-2")).children(
             Secret(h, { class: cn("min-w-0 flex-1") }).children(
               SecretValue(h).children(Redacted.value(model.shown.secret)),
               CopyButton(h, {
@@ -373,11 +379,11 @@ export const DestinationSecretNoDeps = Html.component({
                             `Roll ${destination}'s signing secret?`,
                           ),
                           AlertDialogDescription(h, alertDialog).children(
-                            "A new secret is made and shown once here. While the old one is kept, every delivery we sign carries a signature for each, so your code can change over without one refused.",
+                            "While the old one is kept, each delivery carries a signature for both.",
                           ),
                         ),
                         Label(h, { class: cn("mt-4") }).children(
-                          "Keep accepting the old one?",
+                          keepLabel,
                           h.select
                             .class(inputVariants())
                             .attr("name", "keep")

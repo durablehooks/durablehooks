@@ -14,9 +14,8 @@
  *
  * `set`, `roll` of a source and `list` read the routing in force first, to
  * say what routing says of each source: the prompt in a preset's own
- * words, what a source now verifies with once set, what to add to the
- * config file for a source routing does not verify (on stderr), and in
- * `list` how each source verifies.
+ * words, what to add to the config file for a source routing does not
+ * verify (on stderr), and in `list` how each source verifies.
  */
 import { SecretsGroup } from "@durablehooks/api/Api";
 import {
@@ -43,32 +42,28 @@ import * as SourcesFormat from "../SourcesFormat.ts";
 const { endpoints } = SecretsGroup;
 
 const sourceArgument = Argument.String("source").pipe(
-  Argument.withDescription("The source, as routing names it, such as stripe"),
+  Argument.withDescription("Source name"),
   Argument.withSchema(SourceName),
 );
 
 /** Where `-` may be given, to read the secret from standard input. */
 const dashArgument = Argument.String("-").pipe(
-  Argument.withDescription(
-    "- to read the secret from standard input. Never the secret itself",
-  ),
+  Argument.withDescription("- to read the secret from stdin"),
   Argument.optional,
 );
 
 const fromEnvFlag = Flag.String("from-env").pipe(
-  Flag.withDescription("The environment variable that holds the secret"),
+  Flag.withDescription("Variable holding the secret"),
   Flag.optional,
 );
 
 const keepFlag = Flag.String("keep").pipe(
-  Flag.withDescription(
-    "Keep the old secret accepted this long beside the new one, such as 24h or 7d (7d at most). Without it, the new one is the only one: every older secret, one an earlier --keep kept included, stops being accepted",
-  ),
+  Flag.withDescription("Keep the old secret this long, such as 24h (max 7d)"),
   Flag.optional,
 );
 
 const destinationFlag = Flag.String("destination").pipe(
-  Flag.withDescription("The destination, as routing names it"),
+  Flag.withDescription("Destination name"),
   Flag.withSchema(DestinationName),
 );
 
@@ -111,7 +106,7 @@ const setSource = Effect.fnUntraced(function* (input: {
     yield* Console.error(Secrets.notVerified(input.source));
   }
   yield* show(answerOf(endpoints.setSource), summary, (shown) =>
-    Secrets.setLine(shown, verify),
+    Secrets.setLine(shown),
   );
 });
 
@@ -126,11 +121,7 @@ const set = Command.make(
   Effect.fn(function* (input) {
     yield* setSource(input);
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Set a source's secret, asked for without echo. With --keep, the old one stays accepted that long; without it, the new one is the only one accepted",
-  ),
-);
+).pipe(Command.withDescription("Set a source's secret"));
 
 const roll = Command.make(
   "roll",
@@ -176,8 +167,9 @@ const roll = Command.make(
     );
   }, sessionEnded),
 ).pipe(
+  Command.withShortDescription("Roll a secret"),
   Command.withDescription(
-    "Roll a source's secret (asked for as set asks), or with --destination make a destination's new one and print it. --keep keeps the old one that long; without it, the new one is the only one accepted",
+    "Roll a source's secret, or a destination's with --destination (printed)",
   ),
 );
 
@@ -195,7 +187,7 @@ const remove = Command.make(
     }
   }, sessionEnded),
 ).pipe(
-  Command.withDescription("Remove a source's secret, and any previous one"),
+  Command.withDescription("Remove a source's secret"),
   Command.withAlias("rm"),
 );
 
@@ -215,12 +207,7 @@ const list = Command.make(
       Secrets.listLines(shown, verifies),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "List the environment's secrets by their last four characters, and how routing says each source verifies",
-  ),
-  Command.withAlias("ls"),
-);
+).pipe(Command.withDescription("List secrets"), Command.withAlias("ls"));
 
 const reveal = Command.make(
   "reveal",
@@ -235,15 +222,9 @@ const reveal = Command.make(
       Redacted.value(answer.secret),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Print a destination's signing secret, alone, made the first time it is asked for",
-  ),
-);
+).pipe(Command.withDescription("Print a destination's signing secret"));
 
 export const secrets = Command.make("secrets").pipe(
-  Command.withDescription(
-    "A source's secret, which its webhooks are checked with, and a destination's, which its deliveries are signed with",
-  ),
+  Command.withDescription("Manage signing secrets"),
   Command.withSubcommands([set, roll, remove, list, reveal]),
 );

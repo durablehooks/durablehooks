@@ -120,7 +120,7 @@ const api = (url: string, localUrl: string): Api => ({
 
 const conflict = new TargetUnclear({
   message:
-    "--local and --api-url (or DURABLEHOOKS_API_URL) name different APIs. Give one of them.",
+    "--local and --api-url (or DURABLEHOOKS_API_URL) name different APIs. Pass one.",
 });
 
 /** The API a command names outright, if it names one. */
@@ -198,8 +198,8 @@ export const unselected = (where: Target): EnvironmentUnselected =>
   new EnvironmentUnselected({
     message:
       where.credential._tag === "Session"
-        ? `No environment is selected for ${where.api.url}.\nChoose one with \`dh use\`, or name one with -e.`
-        : `You are not signed in to ${where.api.url}.\nSign in with \`dh login\`, or give a key with --api-key.`,
+        ? `No environment selected for ${where.api.url}.\nChoose one: dh use (or pass -e)`
+        : `Not logged in to ${where.api.url}.\nLog in: dh login (or pass --api-key)`,
   });
 
 /**

@@ -67,7 +67,7 @@ export const typedProblem = (secret: string): string | null =>
   secret === ""
     ? "Paste the secret first."
     : secret.trim() !== secret
-      ? "The secret starts or ends with a space. Paste it without, exactly as the provider shows it."
+      ? "The secret starts or ends with a space. Remove it."
       : null;
 
 /** What a trial came to, in one line. */

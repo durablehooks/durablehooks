@@ -127,26 +127,25 @@ export default defineConfig({
 
 ```
 $ dh apply
-In acme-prod, at https://api.durablehooks.dev.
-Routing version 4, applied 2026-12-01T12:00:00.000Z
+→ acme-prod (env_01J...) at https://api.durablehooks.dev
+Routing v4, applied 2026-12-01T12:00:00.000Z
 
 https://in.durablehooks.dev/in/k3x9/stripe
   -> app (http://localhost:3000/webhooks, via dh listen)
 
 Sources
   stripe  verifies as stripe
-  github  verifies as github, in report mode: what fails is delivered anyway
-stripe verifies as stripe and has no secret: every webhook from it will be held.
-  dh secrets set stripe
-github verifies as github in report mode and has no secret: every webhook from it will fail verification, and be delivered anyway.
-  dh secrets set github
+  github  verifies as github, report mode
+Warning: github has no secret; its webhooks will fail verification (report mode). Set one: dh secrets set github
+Warning: stripe has no secret; its webhooks will be held. Set one: dh secrets set stripe
 
 $ dh secrets set stripe
 Stripe signing secret (whsec_...): ········
-Set. stripe now verifies with the secret ending 9f2c.
+→ acme-prod (env_01J...) at https://api.durablehooks.dev
+Set stripe's secret, ending 9f2c
 ```
 
-The warnings are on stderr. The secret is prompted for without echo, or
+The warnings, one line each, are on stderr. The secret is prompted for without echo, or
 read with `--from-env NAME` or from standard input (`-`). It is never an
 argument, so it is never in a shell's history. `dh secrets set` takes a
 secret for a source routing does not verify, and says on stderr what to
@@ -156,8 +155,8 @@ add to the config file.
 
 ```
 $ dh trigger stripe payment_intent.succeeded
-Received as req_01J..., verified (stripe), with 1 delivery:
-  dlv_01J...
+Received    req_01J...  verified (stripe)
+Deliveries  dlv_01J...
 
 $ dh trigger stripe --list
 payment_intent.succeeded       A payment of $20.00 succeeded
@@ -165,11 +164,11 @@ checkout.session.completed     A Checkout session was paid for and completed
 ...
 
 $ dh trigger stripe invoice.paid --fault stale
-Received as req_01J..., held, not delivered:
-  x  Signed 10 minutes before it arrived; 5 minutes allowed.
-     Stripe signs every attempt when it sends it, so a webhook sent again from a
-     saved copy carries its old time.
-It was sent with --fault stale, so this is the failure that was asked for.
+Received    req_01J...  held
+Reason      Signed 10 minutes before it arrived; 5 minutes allowed.
+            Stripe signs every attempt when it sends it, so a webhook sent again
+            from a saved copy carries its old time.
+Fault       stale (as asked)
 ```
 
 The reason is said in the words, and with the hint, that `dh send` uses
@@ -191,18 +190,18 @@ failure looks like and what alerting does with it.
 
 ```
 $ dh listen
-Listening to acme-dev, at https://api.durablehooks.dev, as kais-mbp. Press Ctrl-C to stop.
+Listening to acme-dev (env_01J...) at https://api.durablehooks.dev as kais-mbp. Ctrl-C to stop.
   app  http://localhost:3000/webhooks
        Signing secret: whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw   (webhook-signature, Standard Webhooks)
-       stripe is verified: deliveries carry a fresh Stripe-Signature for your Stripe secret.
+       stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret
 dlv_01J...  delivered     41ms  http://localhost:3000/webhooks  200  text/plain  verified
 ```
 
 Each delivery's line ends with `verified` or `failed verification` when
 its source verified it, read from the job's own `x-durablehooks-verified`,
 so no call is made. The secret is printed whole, on stderr, read through
-the reveal endpoint; under `--json` it is not printed, and the line says
-to run `dh secrets reveal --destination app`, as it does when the reveal
+the reveal endpoint; under `--json` it is not printed, and the line names
+`dh secrets reveal --destination app` instead, as it does when the reveal
 is refused or fails. Listening never waits on either: they are read in
 a fiber of their own once the first connection is up, and printed when
 they have been, so connecting and every delivery go on meanwhile. A source that
@@ -218,11 +217,12 @@ any Standard Webhooks library.
 
 ```
 $ dh send stripe -d @event.json -H "stripe-signature: t=1,v1=abc"
-Sent to https://in.durablehooks.dev/in/k3x9/stripe.
-Ingest answered 401: held as req_01J...
-  x  No signature matched the secret ending 9f2c.
-     Each Stripe endpoint has its own secret, test mode and live mode differ,
-     and `stripe listen` signs with a secret of its own.
+→ https://in.durablehooks.dev/in/k3x9/stripe
+Held        req_01J... (401)
+Reason      No signature matched the secret ending 9f2c.
+            Each Stripe endpoint has its own secret, test mode and live mode
+            differ, and `stripe listen` signs with a secret of its own.
+Fix the secret, then check again: dh requests verify req_01J...
 
 $ dh verify --as stripe --secret-env STRIPE_WEBHOOK_SECRET \
     -H "stripe-signature: t=...,v1=..." -d @event.json --at 2026-12-01T12:00:00Z
@@ -235,7 +235,8 @@ secret is fixed:
 
 ```
 $ dh requests verify --failed --source stripe
-Checked 50 again: 50 verified and delivered.
+→ acme-prod (env_01J...) at https://api.durablehooks.dev
+Checked 50 again: 50 verified and delivered
 ```
 
 `dh requests verify <id>` checks one and says what came of it (verified
@@ -255,8 +256,9 @@ signatures until the old one ends.
 
 ## The dashboard
 
-- **Requests.** A badge beside the path: **Verified**, **Held**, or
-  **Failed, delivered** under report mode, and **Test** for a test event.
+- **Requests.** A badge beside the path for a verdict that failed:
+  **Held**, or **Failed, delivered** under report mode (a verified one,
+  the usual, is not marked), and **Test** for a test event.
   A held row's deliveries say "Not delivered", never "Not routed". The
   filter is **Verification** (Any, Verified, Failed, Not checked), the
   API's own three, in the address as `verification`.
@@ -274,9 +276,9 @@ signatures until the old one ends.
   secret puts right (`NoSecret`, `NoMatch`). **Check again** is offered
   only while the request is held; what it did is said in the endpoint's
   four outcomes until the page is left. A held request has no Replay
-  button. Where its deliveries would be: "Held: not delivered, because
-  verification failed", or in report mode "Failed verification, delivered
-  anyway". For the two reasons a secret puts right, **Test a secret**: a
+  button. Its timeline's Verify row says "Held" (in report mode "Failed,
+  delivered"), and where its deliveries would be, its Deliver row
+  "Skipped". For the two reasons a secret puts right, **Test a secret**: a
   secret pasted there is checked in the browser, with the signatures
   context's own check, against the request's body and headers and its
   arrival, under the scheme routing gives the source now (else the one it
@@ -292,25 +294,26 @@ signatures until the old one ends.
 <arrival> -H ... -d @body.json`, and a link to the CLI's docs.
 - **Connections** leads with "Where webhooks go", a map of the last day
   (`domain/RoutingMap.ts`, drawn with `#ui/route-map`): each source
-  routing names (its provider's mark, what it received, how it stands with
-  verification and what puts it right, `SourceSetup.standing`), each
-  destination (its address, its health by the Overview's rule,
+  routing names (its provider's mark and what it received), each
+  destination (its health by the Overview's rule,
   `domain/DestinationHealth.ts`, delivered of what was owed and its last
   answer), and a line per connection, red and dashed to a destination
-  that needs a person; a few sources only seen, faint, with **Add to
-  config** (the line for `connections` and `dh apply`,
-  `domain/RoutingCommands.ts`). The head says where routing comes from
-  and the version applied. Then Sources, marked Incoming, and
-  Destinations, marked Outgoing, as tables, whose two kinds of secret are
-  said apart: a source's is its provider's ("Stripe signing secret ending
-  a2ed"), a destination's is ours ("Durablehooks signing secret"). A
-  source's row: its provider's mark, its ingest address, its standing and
-  report mode, its secret's state (last four; or with none, by its mode:
-  "No secret yet: every webhook is held", or "fails, and is delivered
-  anyway" under `report`, `SourceSetup.secretState`), received, verified
-  and failed over a day, how many are held now, and what puts it right. A
-  destination's row: which sources send it, its health and last answer,
-  its signing secret (**Reveal**, **Roll**). Sources only seen, past the
+  that needs a person; a few sources only seen, faint. The map offers
+  nothing to do: each fact is said once on the screen, and the tables
+  under it say only what it does not, beside what acts on it. The head
+  says where routing comes from and the version applied. Then Sources and
+  Destinations as tables, whose two kinds of secret are said apart: a
+  source's is its provider's ("Stripe signing secret ending a2ed"), a
+  destination's is ours (its column is "Signing secret", in the
+  Destinations table alone). A source's row: its provider's mark, its
+  ingest address, its standing (`SourceSetup.standing`, "Held 2" with how
+  many) and report mode, its secret's state (last four; or with none, by
+  its mode: "Every webhook held", or "fails, delivered anyway" under
+  `report`, `SourceSetup.secretState`), and what puts it right, **Add to
+  config** for one only seen (the line for `connections` and `dh apply`,
+  `domain/RoutingCommands.ts`). A destination's row: its address, how it
+  is reached when not as usual (`via dh listen`, a timeout of its own),
+  and its signing secret (**Reveal**, **Roll**). Sources only seen, past the
   fifty busiest, are said in one line under the table. "Verify in your
   code" is one card under the destinations, folded until it is opened,
   with Node.js, Python, Go and Ruby on the Standard Webhooks project's own
@@ -334,7 +337,12 @@ signatures until the old one ends.
   as `dh requests verify --failed` does. Report mode is a banner with the
   line that enforces. A source that does not verify is told what to add
   to the config file, offered a sample test event (unsigned, with no
-  fault), and no secret form unless one is set.
+  fault), and no secret form unless one is set. Each fact once: how many
+  are held is the head's standing and the button's count, how it verifies
+  its badges, and the facts beside the sections only the tolerance, where
+  it sends and the day's count. The `dh` commands for what its buttons do
+  (check again, trigger, set or roll the secret) are in one folded `CLI`
+  disclosure at the foot of the screen.
 - **Overview.** The **Held** figure shows where a source verifies or
   anything was held, in the window or now, with how many are held now
   (none held in the window is "No webhooks held in this window", never
@@ -929,12 +937,12 @@ sealing version and each bound version's fingerprint, from the key as the
 Worker read it (`null` for one it could not read). The control plane's
 **Secrets key** screen (`/secrets-key`, `GET /v1/secrets-key` on the admin
 origin) shows it under **Keys in use**: each bound version, whether it
-**Seals** or **Reads only**, and its fingerprint, read through the first of
+**Seals** or **Reads**, and its fingerprint, read through the first of
 the directory's environments whose object answers (`SecretsKeyRotation`
-in `contexts/tenancy`). It says what the fingerprint is for: compare it
-with the one `bun run bootstrap:key` prints for the offline copy; the same
-fingerprint is the same key. A key the Worker could not read is "Could not
-be read", with a banner; a directory with no environment is "No
+in `contexts/tenancy`). A tooltip on the Fingerprint column says what it
+is for: compare it with the one `bun run bootstrap:key` prints for the
+offline copy; the same fingerprint is the same key. A key the Worker could not read is "Could not
+be read" in its row, with what to do in a tooltip; a directory with no environment is "No
 environment to ask yet"; none answering is "No environment answered", with
 why the last did not. Nothing public reaches it.
 
@@ -1075,8 +1083,9 @@ Two groups in `packages/api/src/Api.ts`, above
   the walk counts and environment identifiers. It is read apart from the
   environment's own endpoint, so the control plane's environment screen
   draws without it and says in its **Verification** section when it could
-  not be read. A source that verifies with no secret is marked there ("No
-  secret: all held" in `enforce`, and a banner above the table). A
+  not be read. A source that verifies with no secret is marked there, in
+  its row ("No secret", in red under `enforce`, where everything from it
+  is held). A
   delivery's request verdict is not shown on the control plane's
   deliveries: the object's page of deliveries does not carry it, and a
   held webhook has no delivery to show it on; the control plane lists no
@@ -1095,7 +1104,7 @@ Two groups in `packages/api/src/Api.ts`, above
   `requests` or `request_bytes`; one that failed under `report` counts as
   any other; a test event's request on none, its attempts as any
   (docs/usage.md). The control plane's usage figures (the Overview, a
-  workspace, an environment) say under **Received** how many more were
+  workspace, a deleted environment) say under **Received** how many were
   held wherever any were, since a tenant whose webhooks are all held
   receives nothing.
 - **The canary** has two scenarios, `verified` and `forged`

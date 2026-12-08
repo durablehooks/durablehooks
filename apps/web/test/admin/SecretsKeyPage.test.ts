@@ -25,7 +25,7 @@ import {
 } from "../../src/admin/pages/secrets-key/SecretsKeyPage.ts";
 import { LogTag, SecretsKeyTag } from "../../src/admin/queries/tags.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
-import { environmentId } from "./fixtures.ts";
+import { environmentId, propsOfChild } from "./fixtures.ts";
 
 const other = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TD");
 const third = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TE");
@@ -59,30 +59,25 @@ const page = (
   });
 
 describe("SecretsKeyPage: the keys in use", () => {
-  it.effect(
-    "shows each version, which one seals, and its fingerprint, and what to compare it with",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(SecretsKeyPageNoDeps, {});
-        s.loaded("keys", rotating());
+  it.effect("shows each version, which one seals, and its fingerprint", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SecretsKeyPageNoDeps, {});
+      s.loaded("keys", rotating());
 
-        s.expect(Locator.attr("data-version", "1")).toHaveText(
-          /Version 1.*Reads only.*1111aaaa2222bbbb/,
-        );
-        s.expect(Locator.attr("data-version", "2")).toHaveText(
-          /Version 2.*Seals.*3333cccc4444dddd/,
-        );
-        s.expect(Locator.attr("data-slot", "keys")).toHaveText(
-          /Compare it with the one bun run bootstrap:key prints for the offline copy: the same fingerprint is the same key\./,
-        );
-        s.expect(
-          HtmlLocator.role("link", { name: environmentId }),
-        ).toHaveAttribute("href", `/environments/${environmentId}`);
-        s.expect(Locator.attr("data-slot", "unread-keys")).toBeAbsent();
-        s.expect(Locator.attr("data-slot", "reseal")).toHaveText(
-          /under version 2/,
-        );
-      }),
+      s.expect(Locator.attr("data-version", "1")).toHaveText(
+        /Version 1.*Reads.*1111aaaa2222bbbb/,
+      );
+      s.expect(Locator.attr("data-version", "2")).toHaveText(
+        /Version 2.*Seals.*3333cccc4444dddd/,
+      );
+      // Which environment answered is the fingerprint's tooltip, not a
+      // footnote under the table.
+      s.expect(Locator.attr("data-slot", "asked")).toBeAbsent();
+      expect(propsOfChild(s.root, "fingerprint-tip")).toMatchObject({
+        text: expect.stringContaining(`Read through ${environmentId}.`),
+      });
+      s.expect(Locator.attr("data-slot", "unread-key")).toBeAbsent();
+    }),
   );
 
   it.effect("says plainly when a key could not be read", () =>
@@ -95,12 +90,14 @@ describe("SecretsKeyPage: the keys in use", () => {
           { version: 2, fingerprint: "3333cccc4444dddd" },
         ]),
       );
+      // Said once, in its row, with what to do beside it.
       s.expect(Locator.attr("data-slot", "unread-key")).toHaveText(
         "Could not be read",
       );
-      s.expect(Locator.attr("data-slot", "unread-keys")).toHaveText(
-        /could not read version 1 just now/,
-      );
+      s.expect(Locator.attr("data-slot", "unread-keys")).toBeAbsent();
+      expect(propsOfChild(s.root, "unread-tip-1")).toMatchObject({
+        text: expect.stringContaining("Check its secret in the Secrets Store"),
+      });
     }),
   );
 
@@ -116,7 +113,7 @@ describe("SecretsKeyPage: the keys in use", () => {
       );
       s.expect(Locator.text("No environment to ask yet")).toExist();
       s.expect(Locator.attr("data-slot", "reseal")).toHaveText(
-        /under the sealing version/,
+        /Re-encrypt every environment/,
       );
     }),
   );
@@ -170,7 +167,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
           Locator.text("Re-encrypt every environment's secrets?"),
         ).toExist();
         s.expect(Locator.attr("data-slot", "consequences")).toHaveText(
-          /No secret changes.*No customer sees anything.*running it again is harmless/,
+          /No secret changes, and no tenant sees anything.*Keep this screen open/,
         );
         s.expect(Locator.attr("name", "reason")).toHaveAttribute(
           "required",
@@ -179,7 +176,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
         s.fire(Locator.attr("data-slot", "reason-form"), "submit", {
           entries: [["reason", ""]],
         }).expectNone();
-        s.expect(HtmlLocator.role("alert")).toHaveText(/Give a reason/);
+        s.expect(HtmlLocator.role("alert")).toHaveText(/Enter a reason/);
       }),
   );
 
@@ -321,7 +318,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
         SecretsKeyPageMessage.FailedResealSecrets({ message: "Not now." }),
       );
       s.expect(Locator.attr("data-slot", "pass")).toHaveText(
-        /Stopped.*Not now\. Continue goes on from where it stopped/,
+        /Stopped.*Continue.*Not now\./,
       );
     }),
   );
@@ -348,7 +345,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
           /Every environment's secrets are under version 2/,
         );
         s.expect(Locator.attr("data-slot", "outcome")).toHaveText(
-          /An older version can be retired: docs\/signatures\.md, “The secrets key's life” says how\./,
+          /An older version can be retired \(docs\/signatures\.md, “The secrets key's life”\)\./,
         );
         s.click(HtmlLocator.role("button", { name: "Run again" })).expectNone();
         s.expect(
@@ -390,7 +387,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
           }),
         );
         s.expect(Locator.attr("data-slot", "outcome")).toHaveText(
-          /Run it again to make sure/,
+          /Run it again: once a pass finds nothing left/,
         );
 
         const problems = yield* HtmlScene.make(SecretsKeyPageNoDeps, {});
@@ -419,7 +416,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
         problems
           .expect(Locator.attr("data-slot", "outcome"))
           .toHaveText(
-            /1 environment holds secrets that did not decrypt, and 1 environment could not be asked\. An older version cannot be retired/,
+            /1 environment holds secrets that did not decrypt, and 1 environment could not be asked\. Retire no older version/,
           );
         problems
           .expect(Locator.attr("data-slot", "unreadable"))

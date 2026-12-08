@@ -40,8 +40,7 @@ const textOf = (bytes: Uint8Array) =>
     try: () => utf8.decode(bytes),
     catch: () =>
       new Send.SendUsage({
-        message:
-          "-d: a test event's body is sent as text, and this is not UTF-8 text.",
+        message: "-d: a test event's body must be UTF-8 text.",
       }),
   });
 
@@ -50,44 +49,40 @@ export const trigger = Command.make(
   {
     source: Argument.String("source").pipe(
       Argument.withDescription(
-        "The source to send it from, such as stripe: its secret signs it",
+        "Source to send from; its secret signs the event",
       ),
       Argument.withSchema(SourceName),
     ),
     event: Argument.String("event").pipe(
       Argument.withDescription(
-        "The event to send, as the provider names it, such as payment_intent.succeeded. Absent: list them",
+        "Event name, such as invoice.paid (omit to list them, or send a sample)",
       ),
       Argument.optional,
     ),
     list: Flag.Boolean("list").pipe(
-      Flag.withDescription("List the events there are for the source"),
+      Flag.withDescription("List the source's events"),
       Flag.withDefault(false),
     ),
     as: Flag.String("as").pipe(
       Flag.withDescription(
-        `Whose events to send, for a source that does not verify as one of them: ${Fixtures.providers.join(", ")}`,
+        `Provider whose events to send (${Fixtures.providers.join(", ")})`,
       ),
       Flag.optional,
     ),
     fault: Flag.Literals("fault", Fault.literals).pipe(
-      Flag.withDescription(
-        "Make it fail its check on purpose: tampered (the body changed after signing), stale (signed too long ago), unsigned, or wrong-secret",
-      ),
+      Flag.withDescription("Make it fail its check on purpose"),
       Flag.optional,
     ),
     data: Flag.String("data").pipe(
       Flag.withAlias("d"),
       Flag.withDescription(
-        "The body instead of the event's: text, @file to read a file, or - to read standard input",
+        "Body instead of the event's: text, @file, or - for stdin",
       ),
       Flag.optional,
     ),
     header: Flag.String("header").pipe(
       Flag.withAlias("H"),
-      Flag.withDescription(
-        'A header to send besides the event\'s, as "name: value". Repeat it for more',
-      ),
+      Flag.withDescription('Extra header as "name: value", repeatable'),
       Flag.atLeast(0),
     ),
   },
@@ -166,7 +161,8 @@ export const trigger = Command.make(
     }
   }, sessionEnded),
 ).pipe(
+  Command.withShortDescription("Send a signed test event"),
   Command.withDescription(
-    "Send a test event from a source, signed with the source's own secret, as its provider would send it: a real-looking event to see the whole path run, or with --fault, one that fails its check. With no event, list the provider's events, or send a small sample from a source that has none",
+    "Send a provider's test event from a source, signed with the source's secret. With no event, list the events, or send a sample if the source has none",
   ),
 );

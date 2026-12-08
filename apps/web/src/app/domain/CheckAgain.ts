@@ -4,12 +4,13 @@
  * endpoint's own four outcomes, and, for **Check N again**, when to ask
  * for the next batch and what every batch together did.
  *
- * The words follow `dh requests verify`'s (`apps/cli/src/CheckAgain.ts`):
- * verified and delivered (or sent nowhere, where no connection sends its
- * source); released, and why; still held, and why (or, where the page
- * already gives that reason, only that it failed the same way); not held,
- * so nothing done. And for many: "Checked 50 again: 50 verified and
- * delivered.", with the reason most of those still held failed for.
+ * The outcomes follow `dh requests verify`'s (`apps/cli/src/CheckAgain.ts`),
+ * said shorter, a title and a line of facts: verified and delivered (or
+ * sent nowhere, where no connection sends its source); released, and why;
+ * still held, and why (or, where the page already gives that reason, only
+ * that it failed the same way); not held, so nothing done. And for many:
+ * "Checked 50 again: 50 verified and delivered.", with the reason most of
+ * those still held failed for.
  *
  * The bulk endpoint answers a hundred at a time, newest first, with `next`
  * to go on from. The screen asks one batch at a time, and stops when the
@@ -65,8 +66,8 @@ export const one = (
   const source = check.source ?? "its source";
   const given =
     check.deliveries.length === 0
-      ? `No connection sends ${source} anywhere, so it is stored and sent nowhere.`
-      : `It was given ${deliveriesWord(check.deliveries.length)}.`;
+      ? `no connection for ${source}`
+      : deliveriesWord(check.deliveries.length);
   switch (check.outcome) {
     case "verified":
       return {
@@ -75,7 +76,7 @@ export const one = (
           check.deliveries.length === 0
             ? "Verified"
             : "Verified, and delivered",
-        text: `Checked again with the secrets in force now, it passed as ${Verdict.schemeTitle(verification?.scheme ?? "")}. ${given}`,
+        text: `Passed as ${Verdict.schemeTitle(verification?.scheme ?? "")} · ${given}`,
       };
     case "released":
       return {
@@ -86,8 +87,8 @@ export const one = (
             : "Released, and delivered",
         text:
           verification === null
-            ? `Its source no longer verifies, so nothing holds it: it was delivered with no verdict. ${given}`
-            : `It failed as ${Verdict.schemeTitle(verification.scheme)} again, and was delivered anyway: its source now reports, and does not enforce. ${given}`,
+            ? `Its source no longer verifies · ${given}`
+            : `Failed as ${Verdict.schemeTitle(verification.scheme)} again, delivered (report mode) · ${given}`,
       };
     case "held": {
       const reason =
@@ -99,9 +100,9 @@ export const one = (
         title: "Still held",
         text:
           reason === undefined || verification === null
-            ? "It failed again, and is not delivered."
+            ? "Failed again"
             : sameReason(verification, shown)
-              ? "It failed the same way again, and is not delivered."
+              ? "Failed the same way again"
               : `${Verdict.reasonText(reason, verification.scheme)} ${
                   Verdict.secretCouldFix(reason)
                     ? "Set the source's secret, then check it again."
@@ -110,15 +111,11 @@ export const one = (
       };
     }
     case "notHeld":
+      // The card beside it says what it is.
       return {
         tone: "default",
         title: "Not held, so nothing was done",
-        text:
-          verification === null
-            ? "Its source did not verify it."
-            : verification.status === "verified"
-              ? "It is verified."
-              : "It failed verification under report, and was delivered anyway.",
+        text: null,
       };
   }
 };

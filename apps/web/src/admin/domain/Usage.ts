@@ -84,7 +84,27 @@ export const compare = (now: number, before: number): Comparison => {
   return now > before ? { _tag: "Up", change } : { _tag: "Down", change };
 };
 
-/** The words for a comparison, against `before` ("the 24 hours before"). */
+/**
+ * A comparison as a figure's note says it: the change alone (`+12.5%`),
+ * `New` when there was none before, `No change`, or nothing at all when
+ * there was nothing either time. What it is against is said in full by
+ * `comparisonText`, for a pointer that rests on it.
+ */
+export const comparisonShort = (comparison: Comparison): string | null => {
+  switch (comparison._tag) {
+    case "Nothing":
+      return null;
+    case "New":
+      return "New";
+    case "Same":
+      return "No change";
+    case "Up":
+    case "Down":
+      return comparison.change;
+  }
+};
+
+/** The words for a comparison, against `before` ("the 24 hours before"), in full. */
 export const comparisonText = (comparison: Comparison, before: string) => {
   switch (comparison._tag) {
     case "Nothing":

@@ -2,7 +2,7 @@
  * What was pasted into the find, and what it names. One thing found
  * is opened at once, in place of this screen in the history, so Back
  * returns to where the operator was; several are listed by kind, each a
- * link; none says so, and what can be pasted.
+ * link; none says so (what can be pasted is the find's own placeholder).
  *
  * The text is in the address (`q`), and is read with the same function the
  * server reads it with (`FindQuery.read`) before anything is asked: text
@@ -46,13 +46,9 @@ export const FindPageMessage = UiSchema.TaggedEnum({
   ChangedHits: {},
 });
 
-/** What can be pasted, said where nothing was found or nothing was asked. */
-export const pastable =
-  "Paste an environment's identifier or slug, an ingest URL, an API key's identifier or hint, a workspace's name or identifier, or part of a person's address.";
-
 /** Said for text that holds an API key's secret. */
 export const secretText =
-  "Nothing was looked up. Paste the key's hint (its first nine characters) or its identifier instead.";
+  "Nothing was looked up. Paste the key's hint (its first nine characters) or its identifier.";
 
 /** What of an environment the pasted text was. */
 const matches: Readonly<Record<EnvironmentMatch, string>> = {
@@ -123,16 +119,11 @@ export const FindPageNoDeps = Html.component({
       TableRow(h, { link: true })
         .key(hit.environmentId)
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              RowLink(h, {
-                href: href(routeOf(hit)),
-                class: cn("truncate font-medium"),
-              }).children(hit.name),
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
-                .children(hit.workspaceName ?? "Its workspace is gone"),
-            ),
+          TableCell(h).children(
+            RowLink(h, {
+              href: href(routeOf(hit)),
+              class: cn("truncate font-medium"),
+            }).children(hit.name),
           ),
           TableCell(h, { class: cn("text-muted-foreground") }).children(
             Code(h).children(hit.slug),
@@ -266,9 +257,7 @@ export const FindPageNoDeps = Html.component({
         );
       }
       if (reading === "Empty") {
-        return TableFrame(h).children(
-          State(h, { title: "Nothing to find", text: pastable }),
-        );
+        return TableFrame(h).children(State(h, { title: "Nothing to find" }));
       }
       return AsyncResult.match(h.queries.found, {
         onInitial: () => TableFrame(h).children(Loading(h)),
@@ -276,9 +265,7 @@ export const FindPageNoDeps = Html.component({
           TableFrame(h).children(Problem(h, failureOf(failed))),
         onSuccess: ({ value }) =>
           value.hits.length === 0
-            ? TableFrame(h).children(
-                State(h, { title: "Nothing found", text: pastable }),
-              )
+            ? TableFrame(h).children(State(h, { title: "Nothing found" }))
             : value.hits.length === 1
               ? // Opened at once: this shows only until it is.
                 TableFrame(h).children(Loading(h, { label: "Opening…" }))
@@ -289,10 +276,8 @@ export const FindPageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Find",
-        description:
-          reading === "Secret" || reading === "Empty"
-            ? undefined
-            : `What "${q}" names.`,
+        meta:
+          reading === "Secret" || reading === "Empty" ? undefined : `"${q}"`,
       }),
       body(),
     );

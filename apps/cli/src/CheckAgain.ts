@@ -8,15 +8,16 @@
  * Exactly one form is given; anything else is refused before the API is
  * called.
  *
- * What one check did is said as `dh send` says a verdict: verified and
- * delivered, with its deliveries; released and why; still held, with the
+ * What one check did is said in rows, as `dh send` says a verdict:
+ * verified, with its deliveries; released and why; still held, with the
  * reason and its preset's hint (`VerdictFormat.reasonBlock`); or not held,
  * with nothing done. Every held request is said as one line of counts, as
- * the doc shows: "Checked 50 again: 50 verified and delivered."
+ * the doc shows: "Checked 50 again: 50 verified and delivered"
  */
 import type { RequestCheck } from "@durablehooks/api/CheckAgain";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Option, Result, Schema } from "effect";
+import { deliveriesRows } from "./Send.ts";
 import * as VerdictFormat from "./VerdictFormat.ts";
 
 /** A call of `dh requests verify` that names neither form, or both. */
@@ -39,8 +40,7 @@ export const choose = (input: {
   if (Option.isSome(input.id) && input.failed) {
     return Result.fail(
       new CheckAgainUsage({
-        message:
-          "Give a request to check again, or --failed for every held one: not both.",
+        message: "Give a request or --failed, not both.",
       }),
     );
   }
@@ -49,7 +49,7 @@ export const choose = (input: {
       ? Result.fail(
           new CheckAgainUsage({
             message:
-              "--source narrows --failed. A request named by its identifier is checked as it is.",
+              "--source narrows --failed; it does not go with a request.",
           }),
         )
       : Result.succeed({ _tag: "One", id: input.id.value });
@@ -60,31 +60,14 @@ export const choose = (input: {
   return Result.fail(
     new CheckAgainUsage({
       message:
-        "Give a request to check again, such as `dh requests verify req_01...`, or --failed for every held one.",
+        "Which request? Give one (dh requests verify req_01...) or --failed for every held one.",
     }),
   );
 };
 
-const deliveriesWord = (count: number) =>
-  count === 1 ? "1 delivery" : `${count} deliveries`;
-
-/** Its deliveries: with how many, then one per line; or sent nowhere. */
+/** Its deliveries, as the `Deliveries` row: each, or none. */
 const delivered = (check: RequestCheck): ReadonlyArray<string> =>
-  check.deliveries.length === 0
-    ? [
-        `No connection sends ${check.source ?? "its source"} anywhere: it is stored and sent nowhere. \`dh routing\` shows the routing.`,
-      ]
-    : check.deliveries.map((delivery) => `  ${delivery}`);
-
-/** The first line's end: how many deliveries follow, if any do. */
-const withDeliveries = (check: RequestCheck) =>
-  check.deliveries.length === 0
-    ? "."
-    : `, with ${deliveriesWord(check.deliveries.length)}:`;
-
-/** "and delivered", only where a connection gave it a delivery. */
-const andDelivered = (check: RequestCheck) =>
-  check.deliveries.length === 0 ? "" : ", and delivered";
+  deliveriesRows(check.deliveries, check.source ?? "its source");
 
 /** What one check did, as `dh requests verify <id>` says it. */
 export const one = (check: RequestCheck): string => {
@@ -93,44 +76,41 @@ export const one = (check: RequestCheck): string => {
   switch (check.outcome) {
     case "verified":
       return [
-        `Checked ${id} again: verified (${verification?.scheme ?? "?"})${andDelivered(check)}${withDeliveries(check)}`,
+        VerdictFormat.row(
+          "Checked",
+          `${id}  verified (${verification?.scheme ?? "?"})`,
+        ),
         ...delivered(check),
       ].join("\n");
     case "released":
       return [
-        `Checked ${id} again: released${andDelivered(check)}${withDeliveries(check)}`,
-        ...delivered(check),
+        VerdictFormat.row(
+          "Checked",
+          `${id}  released (${verification === null ? "source no longer verifies" : "report mode"})`,
+        ),
         ...(verification === null
-          ? [
-              check.deliveries.length === 0
-                ? `Its source no longer verifies, so nothing holds it.`
-                : `Its source no longer verifies, so nothing holds it: it was delivered with no verdict.`,
-            ]
-          : [
-              check.deliveries.length === 0
-                ? `It failed as ${verification.scheme} again, and is no longer held: its source now reports, and does not enforce.`
-                : `It failed as ${verification.scheme} again, and was delivered anyway: its source now reports, and does not enforce.`,
-              ...VerdictFormat.reasonBlock(verification),
-            ]),
+          ? []
+          : VerdictFormat.reasonBlock(verification)),
+        ...delivered(check),
       ].join("\n");
     case "held":
       return [
-        `Checked ${id} again: still held, and not delivered.`,
+        VerdictFormat.row("Checked", `${id}  still held`),
         ...(verification === null
           ? []
           : VerdictFormat.reasonBlock(verification)),
         check.source === null
-          ? "Once its source's secret is right, check it again."
-          : `Set the source's secret with \`dh secrets set ${check.source}\`, then check it again.`,
+          ? "Fix the source's secret, then check again."
+          : `Fix the secret, then check again: dh secrets set ${check.source}`,
       ].join("\n");
     case "notHeld":
-      return `${id} is not held, so nothing was done: ${
+      return `${id} is not held (${
         verification === null
-          ? "its source did not verify it."
+          ? "not checked"
           : verification.status === "verified"
-            ? "it is verified."
-            : "it failed verification under report, and was delivered anyway."
-      }`;
+            ? "verified"
+            : "failed, delivered in report mode"
+      }); nothing to do.`;
   }
 };
 
@@ -168,9 +148,8 @@ export const summary = (
 ): string => {
   if (checks.length === 0) {
     return Option.match(source, {
-      onNone: () => "No request is held: there is nothing to check again.",
-      onSome: (name) =>
-        `No request from ${name} is held: there is nothing to check again.`,
+      onNone: () => "No held requests.",
+      onSome: (name) => `No held requests from ${name}.`,
     });
   }
   const count = (outcome: RequestCheck["outcome"], nowhere?: boolean) =>
@@ -193,7 +172,7 @@ export const summary = (
     .map(([counted, words]) => `${counted} ${words}`)
     .join(", ");
   return [
-    `Checked ${checks.length} again: ${said}.`,
+    `Checked ${checks.length} again: ${said}`,
     ...Option.match(commonestReason(checks), {
       onNone: () => [],
       onSome: (reason) => [

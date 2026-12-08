@@ -47,7 +47,7 @@ address in place of the example's, and run `dh apply`. A destination
 marked `via: "listen"` is sent by your machine, not from the cloud, so it
 can be on `localhost`; one without it is refused there, since the cloud
 sends only to public addresses. Once it is applied and a source is connected to that
-destination, the step says **Done**.
+destination, the step shows a check.
 
 ### Start listening
 
@@ -63,7 +63,7 @@ also says that deliveries carry a fresh `Stripe-Signature` for your Stripe
 secret, so your app's own Stripe check passes too. Each delivery's line
 ends with `verified` when its webhook was.
 
-The page says **Waiting for a machine** until one connects. When `dh listen`
+The page says **Waiting for your machine** until one connects. When `dh listen`
 connects, the sidebar says the machine's name and **online** at once, and the
 Overview shows the environment as usual.
 

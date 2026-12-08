@@ -50,7 +50,7 @@ export const make = ({ signIn, auth }: Options) =>
           .pipe(unavailable);
         if (Option.isNone(holder)) {
           return yield* new Unauthorized({
-            message: "This API key is not valid.",
+            message: "Invalid API key. Use another, or sign in.",
           });
         }
         return holder.value;
@@ -66,7 +66,7 @@ export const make = ({ signIn, auth }: Options) =>
                 Effect.andThen(
                   Effect.fail(
                     new ServiceUnavailable({
-                      message: "Sign-in could not be reached. Try again.",
+                      message: "Sign-in unavailable. Try again.",
                     }),
                   ),
                 ),
@@ -78,7 +78,7 @@ export const make = ({ signIn, auth }: Options) =>
       );
       if (session === null) {
         return yield* new Unauthorized({
-          message: "Sign in, or send an API key.",
+          message: "Not signed in. Sign in or send an API key.",
         });
       }
       return new SignedInUser({

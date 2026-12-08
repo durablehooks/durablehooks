@@ -138,11 +138,9 @@ export const AppNoDeps = Html.component({
                   Badge(h, { variant: "solid" }).children("Control plane"),
                 ),
               CenteredTitle(h).children("This account is not an operator"),
-              CenteredText(h).children(
-                viewer.email === null
-                  ? "You are signed in, but not with an operator's account. Sign out, then sign in with one."
-                  : `You are signed in as ${viewer.email}, which is not an operator's account. Sign out, then sign in with one.`,
-              ),
+              // The button below says what to do; this says who is in.
+              viewer.email !== null &&
+                CenteredText(h).children(`Signed in as ${viewer.email}`),
               CenteredActions(h).children(
                 Button(h, {
                   variant: "outline",

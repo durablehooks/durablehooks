@@ -58,13 +58,7 @@ const warnIfNothingGoesHere = Effect.fnUntraced(function* (
   if (destinations.some((destination) => destination.via === "listen")) {
     return;
   }
-  yield* Console.error(
-    [
-      "No destination in this environment's routing goes via dh listen, so nothing will be sent here.",
-      'Give one `via: "listen"` in durablehooks.config.ts, then run `dh apply`:',
-      '  app: { url: "http://localhost:3000/webhooks", via: "listen" },',
-    ].join("\n"),
-  );
+  yield* Console.error(ListenSigning.noListenedDestination);
 });
 
 /**
@@ -131,13 +125,13 @@ export const listen = Command.make(
   {
     name: Flag.String("name").pipe(
       Flag.withDescription(
-        "What to call this machine (or DURABLEHOOKS_MACHINE). Defaults to the computer's name",
+        "Machine name (default: the computer's) [$DURABLEHOOKS_MACHINE]",
       ),
       Flag.optional,
     ),
     allowHost: Flag.String("allow-host").pipe(
       Flag.withDescription(
-        "Also send to this host, not only to this machine (localhost, 127.0.0.0/8, [::1]). Repeat for more than one",
+        "Also send to this host, not only this machine (repeatable)",
       ),
       Flag.atLeast(0),
     ),
@@ -179,16 +173,16 @@ export const listen = Command.make(
       switch (event._tag) {
         case "Welcomed":
           return event.again
-            ? Console.error("Connected again.")
+            ? Console.error("Reconnected.")
             : Console.error(
-                `Listening to ${label}, at ${where.api.url}, as ${machine}. Press Ctrl-C to stop.`,
+                `Listening to ${label} at ${where.api.url} as ${machine}. Ctrl-C to stop.`,
               ).pipe(
                 Effect.andThen(Deferred.succeed(welcomed, undefined)),
                 Effect.asVoid,
               );
         case "Lost":
           return Console.error(
-            `The connection was lost (${RelayRules.endingText(event.ending)}). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,
+            RelayRules.lostLine(event.ending, event.retryInMillis),
           );
         case "Settled":
           return Console.log(
@@ -205,7 +199,7 @@ export const listen = Command.make(
           );
         case "Forgotten":
           return Console.error(
-            `The environment has no delivery ${event.deliveryId}, so what came of it was not recorded.`,
+            `Not recorded: no delivery ${event.deliveryId} in this environment.`,
           );
       }
     };
@@ -225,7 +219,8 @@ export const listen = Command.make(
     yield* exitWith(ListenRules.stopMessage(stop));
   }),
 ).pipe(
+  Command.withShortDescription("Deliver to this machine"),
   Command.withDescription(
-    "Connect this machine to the environment, and send it the deliveries that go via dh listen, until Ctrl-C",
+    'Send the environment\'s via: "listen" deliveries from this machine, until Ctrl-C',
   ),
 );

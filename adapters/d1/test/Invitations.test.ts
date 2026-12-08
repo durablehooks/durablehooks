@@ -333,7 +333,7 @@ describe("Invitations", () => {
         );
 
         expect(byMember._tag).toBe("Forbidden");
-        expect(byMember.message).toContain("does not let you invite");
+        expect(byMember.message).toContain("Only owners and admins can invite");
         expect(ownerByAdmin._tag).toBe("Forbidden");
         expect(ownerByAdmin.message).toContain("above your own");
         expect(byOutsider._tag).toBe("Forbidden");
@@ -800,7 +800,7 @@ describe("Invitations", () => {
 
         expect(fourth._tag).toBe("InvitedRecently");
         expect(fourth.message).toBe(
-          "This address was already invited a moment ago. Try again in an hour.",
+          "This address was invited recently. Try again in an hour.",
         );
         expect(sendAgain._tag).toBe("InvitedRecently");
         expect(listed.map(({ id, role }) => ({ id, role }))).toEqual([

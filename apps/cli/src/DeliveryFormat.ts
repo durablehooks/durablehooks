@@ -29,7 +29,7 @@ const attemptsText = (count: number): string =>
  */
 const statusNote = (delivery: Delivery): string | null => {
   if (isRetrying(delivery)) {
-    return `retrying: next attempt at ${DateTime.formatIso(delivery.readyAt)}`;
+    return `retrying, next at ${DateTime.formatIso(delivery.readyAt)}`;
   }
   if (delivery.status === "failed") {
     return `after ${attemptsText(delivery.attemptCount)}`;
@@ -133,10 +133,10 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
     lines.push(
       "",
       delivery.dueAt === null
-        ? "No attempt yet."
+        ? "No attempts yet."
         : delivery.via === "listen"
-          ? `No attempt yet. Waiting for a machine running dh listen; fails at ${DateTime.formatIso(DateTime.addDuration(delivery.createdAt, maxWaitForMachine))} if none takes it.`
-          : `No attempt yet. Queued again at ${DateTime.formatIso(delivery.dueAt)} if it is still pending.`,
+          ? `No attempts yet: waiting for dh listen (fails at ${DateTime.formatIso(DateTime.addDuration(delivery.createdAt, maxWaitForMachine))})`
+          : `No attempts yet (queued again at ${DateTime.formatIso(delivery.dueAt)})`,
     );
   }
   for (const attempt of attempts) {
@@ -157,8 +157,8 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
     lines.push(
       "",
       isRetrying(delivery)
-        ? `attempt ${last.number + 1}  ${DateTime.formatIso(delivery.readyAt)}  to come: a retry, after attempt ${last.number} failed`
-        : `attempt ${last.number + 1}  to come, now: the delivery was replayed`,
+        ? `attempt ${last.number + 1}  ${DateTime.formatIso(delivery.readyAt)}  next (retry)`
+        : `attempt ${last.number + 1}  next (replayed)`,
     );
   }
   return lines.join("\n");
@@ -175,16 +175,13 @@ export const routing = (
   ingestPath: string,
 ): string => {
   if (applied.appliedAt === null) {
-    return "No routing has been applied. Received webhooks are stored and sent nowhere.";
+    return "No routing applied: webhooks are stored, not delivered.";
   }
   const lines = [
-    `Routing version ${applied.version}, applied ${DateTime.formatIso(applied.appliedAt)}`,
+    `Routing v${applied.version}, applied ${DateTime.formatIso(applied.appliedAt)}`,
   ];
   if (applied.definition.connections.length === 0) {
-    lines.push(
-      "",
-      "No connections. Received webhooks are stored and sent nowhere.",
-    );
+    lines.push("", "No connections: webhooks are stored, not delivered.");
   }
   for (const connection of applied.definition.connections) {
     const destination = applied.definition.destinations[connection.destination];

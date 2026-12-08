@@ -61,9 +61,7 @@ journey(
     );
     const applied = yield* dh.run("apply");
     expect(applied.code).toBe(0);
-    expect(applied.stderr).toContain(
-      `In ${production.name} (${production.id})`,
-    );
+    expect(applied.stderr).toContain(`→ ${production.name} (${production.id})`);
 
     const emitted = yield* acme.emitStripe({
       to: `${ingest(production)}/stripe`,

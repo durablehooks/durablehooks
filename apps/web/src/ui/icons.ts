@@ -532,3 +532,31 @@ export const Bird = <M>(h: Html.H<M>, size = 16) =>
       h.path.attr("d", "M14 17.75V21"),
       h.path.attr("d", "M7 18a6 6 0 0 0 3.84-10.61"),
     );
+
+// What explains, and what is explained.
+
+/** A circled i: there is more to know here, in a tooltip. */
+export const Info = <M>(h: Html.H<M>, size = 14) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.circle.attrs({ cx: "12", cy: "12", r: "10" }),
+      h.path.attr("d", "M12 16v-4"),
+      h.path.attr("d", "M12 8h.01"),
+    );
+
+/** A keyboard: the keys a list answers to. */
+export const Keyboard = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M10 8h.01"),
+      h.path.attr("d", "M12 12h.01"),
+      h.path.attr("d", "M14 8h.01"),
+      h.path.attr("d", "M16 12h.01"),
+      h.path.attr("d", "M18 8h.01"),
+      h.path.attr("d", "M6 8h.01"),
+      h.path.attr("d", "M7 16h10"),
+      h.path.attr("d", "M8 12h.01"),
+      h.rect.attrs({ width: "20", height: "16", x: "2", y: "4", rx: "2" }),
+    );

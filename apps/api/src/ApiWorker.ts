@@ -178,7 +178,7 @@ const invitesPerMinute = 10;
 
 /** What every invitation endpoint answers on a deployment with no mail. */
 const noInvitations = new MailOff({
-  message: "This deployment sends no mail, so it has no invitations.",
+  message: "Invitations need mail, which is off on this deployment.",
 });
 
 /** Whether requests must carry credentials. On unless explicitly turned off. */
@@ -391,7 +391,7 @@ export default ApiWorker.make(
           onNone: () =>
             Effect.fail(
               new ServiceUnavailable({
-                message: "This API was not told where ingest is served.",
+                message: "Ingest address not configured.",
               }),
             ),
           onSome: (origin) =>
@@ -931,7 +931,7 @@ export default ApiWorker.make(
             ? Effect.fail(
                 new WebhookUrl.InvalidWebhookUrl({
                   reason:
-                    "Alerts are posted only to a public address: not to this machine, a private network or a name that is not public.",
+                    "Webhook URL must be public. Local and private addresses are refused.",
                 }),
               )
             : Effect.succeed(read.url),
@@ -956,7 +956,7 @@ export default ApiWorker.make(
                 return yield* new MailNotOffered({
                   message:
                     mailOffered === "sign-in-off"
-                      ? "With sign-in off there are no members to mail."
+                      ? "Sign-in is off, so there are no members to mail."
                       : "This deployment sends no mail.",
                 });
               }

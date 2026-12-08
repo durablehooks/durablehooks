@@ -8,46 +8,46 @@ webhooks to one destination, a URL of your app.
 
 ## The Connections screen
 
-**Connections** says where routing comes from, which version is applied
-and when, and **dh apply** copies the command that applies it. Before any
-routing is applied it says **Nothing applied yet**, and webhooks are
-stored and sent nowhere.
+**Connections** says which version of routing is applied and when (where
+it comes from on hover), and **dh apply** copies the command that applies
+it. Before any routing is applied it says **Nothing applied yet**, and
+webhooks are stored and sent nowhere.
 
 It opens on **Where webhooks go**, a map of the last day: each source the
 routing names on one side, each destination on the other, and a line for
-each connection. A source says how many webhooks it received and how it
-stands with verification, with what puts it right (**Set up**, **Set its
-secret**, **Open**). A destination says its address (a machine's marked
-**via dh listen**), how it stands, in the Overview's words (**Healthy**,
+each connection. A source says how many webhooks it received. A
+destination (a machine's drawn with a terminal) says how it stands, in
+the Overview's words (**Healthy**,
 **Retrying**, **Failing**, **Failed** or **No deliveries**), how many were
 delivered and what it last answered, such as `0 of 12 delivered · last
 answer 503`. A route to a destination that is failing, or whose
-deliveries ran out of retries, is drawn red and dashed. Under the map the
-routes are said in a line, with any destination no source is connected
-to.
+deliveries ran out of retries, is drawn red and dashed. A destination no
+source is connected to is marked **Not connected**.
 
 A source that sent webhooks in the last day but that the routing does not
-name is drawn after the others, dashed, with **Add to config**: it shows
-the line to add to `connections` in the config file and the `dh apply`
-command, each to copy.
+name is drawn after the others, dashed, **Not in routing**. Its row below
+has **Add to config**: it shows the line to add to `connections` in the
+config file and the `dh apply` command, each to copy. The map offers
+nothing to do; the tables below do.
 
 Below the map are the two ends, each a table:
 
-- **Sources**, marked **Incoming**: where providers send webhooks. Each
-  source the routing names and the fifty busiest others a webhook came
-  from in the last day (a line under them says how many more there were),
-  with the address to give the provider, how it stands with
-  [verification](/docs/verifying-signatures) and its secret, which is the
-  provider's (**Stripe signing secret ending a2ed**, or **No secret yet**),
-  what it received in the last day, how many are held, and what puts it
-  right: **Set up verification**, **Set its secret**, **Open**, or **Add to
-  config** for a source **Not in routing**. Open one for its own screen.
-- **Destinations**, marked **Outgoing**: where webhooks are delivered,
-  the one that most needs you first. Each with its URL, the sources sent
-  to it, its health and last answer, and its **Durablehooks signing
-  secret**, which your app checks each delivery with
-  ([Signed deliveries](/docs/signed-deliveries)): **Reveal** and **Roll**.
-  **Verify in your code**, under them, opens on the code that does it.
+- **Sources**: where providers send webhooks. Each source the routing
+  names and the fifty busiest others a webhook came from in the last day
+  (a line under them says how many more there were), with the address to
+  give the provider, how it stands with
+  [verification](/docs/verifying-signatures) (**Held** and how many, for
+  one) and its secret, which is the provider's (**Stripe signing secret
+  ending a2ed**, or what becomes of its webhooks with none), and what puts
+  it right: **Set up verification**, **Set its secret**, **Open**, or
+  **Add to config** for a source **Not in routing**. Open one for its own
+  screen. What each received in the last day is on the map.
+- **Destinations**: where webhooks are delivered, the one that most needs
+  you first. Each with its URL (and **via dh listen** for a machine's) and
+  its **Signing secret**, which is ours, and which your app checks each
+  delivery with ([Signed deliveries](/docs/signed-deliveries)): **Reveal**
+  and **Roll**. How each stands is on the map. **Verify in your code**,
+  under them, opens on the code that does it.
 
 :::Callout{tone="note" title="Routing is read-only in the dashboard"}
 The dashboard shows routing but cannot change it yet. Today routing is set
@@ -60,8 +60,8 @@ A source can be connected to several destinations, and a destination can
 take several sources. Each webhook gets one delivery per destination its
 source is connected to, and each delivery succeeds or fails on its own.
 
-A webhook whose source no connection names is still stored, and its page
-says **Sent nowhere**.
+A webhook whose source no connection names is still stored, and its
+timeline says **Not routed**.
 
 ## Destinations
 

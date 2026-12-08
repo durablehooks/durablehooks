@@ -140,9 +140,9 @@ const alertMails = (to: string) =>
     .map((mail) => mail.text)
     .filter(
       (text) =>
-        text.includes(" is failing in ") ||
+        text.includes(" is failing: ") ||
         text.includes(" is resolved: ") ||
-        text.includes("A test alert for "),
+        text.includes("Test alert for "),
     );
 
 /** Waits until `check` holds, for up to 20 seconds. */
@@ -250,20 +250,18 @@ test(
       }>;
     };
     expect(body.text).toStartWith(
-      "billing is failing in production: 500 Internal Server Error",
+      "billing is failing: 500 Internal Server Error\nproduction · since ",
     );
     expect(body.blocks.map((block) => block.type)).toEqual([
       "section",
       "context",
     ]);
     expect(body.blocks[1]?.elements?.[0]?.text).toContain(
-      `/app/env/${environmentId}/issues?issue=${issue!.id}|Open the issue>`,
+      `/app/env/${environmentId}/issues?issue=${issue!.id}|View issue>`,
     );
     const mail = alertMails(member)[0]!;
-    expect(mail.split("\n")[0]).toBe(
-      `Sent to ${member} as a member of the workspace Acme.`,
-    );
-    expect(mail).toContain("billing is failing in production");
+    expect(mail.split("\n")[0]).toBe(`Sent to ${member} as a member of Acme.`);
+    expect(mail).toContain("billing is failing: 500 Internal Server Error");
     expect(mail).not.toContain("until-fixed");
 
     // Another kind of failure of the same destination, within 15 minutes:
@@ -294,8 +292,8 @@ test(
       .filter((one) => one.path === hook)
       .map((one) => (one.body as { text: string }).text.split("\n")[0]);
     expect(bodies).toEqual([
-      "billing is failing in production: 500 Internal Server Error",
-      "billing in production is resolved: 500 Internal Server Error",
+      "billing is failing: 500 Internal Server Error",
+      "billing is resolved: 500 Internal Server Error",
     ]);
     expect(alertMails(owner)).toHaveLength(2);
     expect(alertMails(member)).toHaveLength(2);
@@ -311,7 +309,7 @@ test(
     expect(
       (posted.filter((one) => one.path === hook)[2]?.body as { text: string })
         .text,
-    ).toContain("A test alert for production");
+    ).toContain("Test alert for production");
 
     // Removed, the webhook is posted nothing; mail stays as it was.
     const removed = yield* ownerApi.alerts.set({

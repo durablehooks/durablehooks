@@ -1,19 +1,27 @@
 /**
  * One source (`/env/:id/sources/:source`, docs/signatures.md, "The
  * dashboard"): where its webhooks come from and how they are verified.
+ * Its head is its name, what it verifies as and how it stands, as badges,
+ * and the address to give its provider, said once, with a copy button.
  *
  * - For a source that verifies: the steps that connect its provider,
  *   drawn as connecting a machine's are and marked done from what the
  *   environment can see (`SourceSetup.steps`): the address added at the
- *   provider, the secret set, a webhook verified. Its secret, set, rolled
- *   or removed here (`SecretSection`). **Send test event**
- *   (`TestEventSection`). What it has held, with **Check N again**
- *   (`CheckHeldSection`), and its last failures.
- * - In report mode: that what fails is delivered anyway, and how to
- *   enforce.
+ *   provider, the secret set, a webhook verified; each a title, and gone
+ *   once all three are done. Its secret, set, rolled or removed here
+ *   (`SecretSection`), with a banner above everything while it has none.
+ *   **Send test event** (`TestEventSection`). What it holds, with
+ *   **Check N again** (`CheckHeldSection`), and its last failures.
+ * - In report mode: the lines that hold failures instead.
  * - For a source that does not verify: what to add to the config file,
  *   and the command that applies it. Verification is routing, and routing
  *   is the config file's: this screen never changes it.
+ *
+ * Each fact once: how many are held is the head's standing (and the
+ * button's count), how it verifies and in which mode its badges, so the
+ * facts beside the sections are only what the head does not say. The
+ * commands that do from `dh` what its buttons do are in one folded `CLI`
+ * disclosure at the foot of the screen (`components/CliCommands.ts`).
  *
  * Everything is read from the sources' overview, and the last failures
  * from the requests list narrowed to this source and failed. Neither is
@@ -44,8 +52,11 @@ import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import { FlowAddress } from "#ui/flow";
-import { Step, StepBody, Steps, StepTitle } from "#ui/steps";
+import { TextLink } from "#ui/link";
+import { InfoTip } from "#ui/tooltip";
+import { allDone, Step, StepBody, Steps, StepTitle } from "#ui/steps";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
+import { CliCommands } from "../../components/CliCommands.ts";
 import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
@@ -61,21 +72,12 @@ import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { CheckHeldSection } from "./CheckHeldSection.ts";
 import { SecretSection } from "./SecretSection.ts";
-import { TestEventSection } from "./TestEventSection.ts";
+import { TestEventSection, triggerCommand } from "./TestEventSection.ts";
 
 const SourceRoute = AppRoute.subset(["Source"]);
 
-/** What the banner offers to put an alert right. */
-const alertAction = (alert: SourceSetup.Alert): string => {
-  switch (alert._tag) {
-    case "Unsecured":
-      return SourceSetup.fixWords("secret", "whole");
-    case "Failing":
-      return "See why";
-    case "Held":
-      return "Check again";
-  }
-};
+/** The docs page that says how a source verifies. */
+const verifyingDocs = "/docs/verifying-signatures";
 
 /** How many of its last failures the screen lists. */
 export const failuresShown = 5;
@@ -126,7 +128,10 @@ export const SourcePageNoDeps = Html.component({
       AppRoute.Connections({ params: { environmentId } }),
     );
 
-    const setup = (source: SourceOverview) =>
+    const setup = (
+      source: SourceOverview,
+      steps: ReadonlyArray<SourceSetup.Step>,
+    ) =>
       Card(h, { class: cn("overflow-hidden") })
         .attr("data-slot", "connect-source")
         .children(
@@ -137,34 +142,16 @@ export const SourcePageNoDeps = Html.component({
           ),
           CardContent(h).children(
             Steps(h, { label: `Connect ${name}` }).children(
-              SourceSetup.steps({ source, address, now }).map((step, index) =>
+              steps.map((step, index) =>
                 Step(h, { number: index + 1, done: step.done })
                   .key(step.id)
                   .attr("data-step", step.id)
                   .children(
+                    // A step is its title: what it needs is on the screen
+                    // already, the address under the source's name and the
+                    // secret's form, which the banner above links to.
                     StepBody(h).children(
                       StepTitle(h, { title: step.title, done: step.done }),
-                      h.p
-                        .class(cn("mt-0.5 text-muted-foreground"))
-                        .children(step.done ? step.doneText : step.text),
-                      step.id === "address" &&
-                        Copyable(h, {
-                          key: "address",
-                          text: address,
-                          label: `Copy the address ${name} is sent to`,
-                        }),
-                      step.id === "secret" &&
-                        !step.done &&
-                        h.a
-                          .class(
-                            buttonVariants({
-                              variant: "outline",
-                              size: "sm",
-                              class: cn("mt-2"),
-                            }),
-                          )
-                          .attr("href", "#secret")
-                          .children(`Set it below`),
                     ),
                   ),
               ),
@@ -172,31 +159,32 @@ export const SourcePageNoDeps = Html.component({
           ),
         );
 
+    // The line to add and the command that applies it: the file's name
+    // and the command say what each is.
     const notVerifying = () =>
       Card(h)
         .attr("data-slot", "not-verifying")
         .children(
-          CardHeader(h).children(CardTitle(h).children("Set up verification")),
+          CardHeader(h).children(
+            CardTitle(h).children("Set up verification"),
+            h.span.class(cn("flex-1")),
+            TextLink(h, { href: verifyingDocs, class: cn("text-xs") }).children(
+              "Docs",
+            ),
+          ),
           CardContent(h).children(
-            h.p
-              .class(cn("max-w-2xl text-muted-foreground"))
-              .children(
-                "Its webhooks are delivered without a check of who sent them. To check each one's signature and hold back what fails, say how it verifies in the config file, and apply it:",
-              ),
             Copyable(h, {
               key: "snippet",
               name: "durablehooks.config.ts",
               text: SignatureCommands.verifySnippet(name),
               label: "Copy the line to add to the config file",
+              class: cn("mt-0"),
             }),
             Copyable(h, {
               key: "apply",
               text: RoutingCommands.apply(target),
               label: "Copy the command that applies it",
             }),
-            h.p
-              .class(cn("mt-3 text-xs text-muted-foreground"))
-              .children("Then set its secret here."),
           ),
         );
 
@@ -211,14 +199,18 @@ export const SourcePageNoDeps = Html.component({
         .children(
           Dot(h, { tone: "warning", class: cn("mt-1.5") }),
           h.div.class(cn("min-w-0 flex-1")).children(
-            h.strong
-              .class(cn("font-medium"))
-              .children("Report mode: what fails is delivered anyway"),
-            h.p
-              .class(cn("mt-0.5 text-muted-foreground"))
-              .children(
-                "One that fails is still delivered, marked x-durablehooks-verified: false. To hold it back instead, leave mode out (enforce is the default) and apply it:",
-              ),
+            // The header's badge says it reports; this is how to hold
+            // failures instead, with what reporting does on asking.
+            h.div.class(cn("flex items-center gap-1")).children(
+              h.strong.class(cn("font-medium")).children("Hold failures"),
+              InfoTip(h, {
+                key: "report",
+                props: {
+                  text: "In report mode a webhook that fails is delivered, marked x-durablehooks-verified: false",
+                  label: "About report mode",
+                },
+              }),
+            ),
             snippet === undefined
               ? h.p
                   .class(cn("mt-2 text-muted-foreground"))
@@ -242,6 +234,10 @@ export const SourcePageNoDeps = Html.component({
         );
     };
 
+    /**
+     * A row of the last failures: its mark (held, or delivered anyway),
+     * whether it is a test, why, and when.
+     */
     const failureRow = (item: RequestListEntry) => {
       const reason =
         item.verification === null
@@ -284,6 +280,9 @@ export const SourcePageNoDeps = Html.component({
         );
     };
 
+    // Its last failures, held or delivered anyway, each row marked which.
+    // How many are held is the head's standing and the button's, so the
+    // title carries no count.
     const held = (source: SourceOverview) =>
       Card(h, { class: cn("overflow-hidden") })
         .attrs({ id: "failures", "data-slot": "source-failures" })
@@ -307,47 +306,31 @@ export const SourcePageNoDeps = Html.component({
           // Report mode, and a source that no longer verifies, hold
           // nothing new, but what was held before is still held.
           (source.verify?.mode === "enforce" || source.heldNow.count > 0) &&
-            h.div.class(cn("border-b px-4 py-3.5")).children(
-              CheckHeldSection(h, {
-                props: {
-                  environmentId,
-                  source: name,
-                  held: SourceSetup.heldCount(source),
-                  pushed,
-                },
-              }),
-              source.heldNow.count > 0 &&
-                Copyable(h, {
-                  key: "verify-held",
-                  text: SignatureCommands.verifyHeld(target, name),
-                  label: "Copy the command that checks them again",
-                  class: cn("mt-3"),
-                }),
-            ),
+            CheckHeldSection(h, {
+              props: {
+                environmentId,
+                source: name,
+                held: SourceSetup.heldCount(source),
+                pushed,
+              },
+            }),
           AsyncResult.match(h.queries.failures, {
             onInitial: () => Loading(h),
             onFailure: (failed) => Problem(h, failureOf(failed)),
             onSuccess: ({ value: page }) =>
               page.items.length === 0
-                ? State(h, {
-                    title: "Nothing has failed",
-                    text: `No webhook from ${name} has failed verification.`,
-                  })
+                ? State(h, { title: "Nothing has failed" })
                 : Table(h).children(
                     TableBody(h).children(page.items.map(failureRow)),
                   ),
           }),
         );
 
+    // What the head does not say: the tolerance, where it goes, and the
+    // day's count, with what failed beside it when anything did. How it
+    // verifies, its mode and what it holds are the head's badges.
     const facts = (source: SourceOverview) =>
       Details(h).children(
-        Detail(h, {
-          label: "Verifies",
-          value:
-            source.verify === null
-              ? "No"
-              : `${SourceSetup.verifyWords(source.verify).replace("Verifies ", "")}, ${source.verify.mode}`,
-        }),
         source.verify?.toleranceSeconds !== null &&
           source.verify?.toleranceSeconds !== undefined &&
           Detail(h, {
@@ -362,25 +345,54 @@ export const SourcePageNoDeps = Html.component({
               : source.destinations.join(", "),
         }),
         Detail(h, {
-          label: "Received, last day",
-          value: Format.count(source.counts.received),
+          label: "Last day",
+          value: [
+            `${Format.count(source.counts.received)} received`,
+            source.counts.failed > 0 &&
+              ` · ${Format.count(source.counts.failed)} failed verification`,
+          ],
         }),
-        source.verify !== null &&
-          Detail(h, {
-            label: "Verified, last day",
-            value: Format.count(source.counts.verified),
-          }),
-        source.verify !== null &&
-          Detail(h, {
-            label: "Failed, last day",
-            value: Format.count(source.counts.failed),
-          }),
-        (source.verify !== null || source.heldNow.count > 0) &&
-          Detail(h, {
-            label: "Held now",
-            value: SourceSetup.heldCount(source),
-          }),
       );
+
+    // The screen's one way to the terminal: what its buttons do, from dh.
+    const terminal = (source: SourceOverview) =>
+      CliCommands(h, {
+        commands: [
+          ...(source.heldNow.count > 0
+            ? [
+                {
+                  key: "verify-held",
+                  text: SignatureCommands.verifyHeld(target, name),
+                  label: "Copy the command that checks them again",
+                },
+              ]
+            : []),
+          {
+            key: "trigger",
+            text: triggerCommand(target, name, source.verify),
+            label: "Copy the command that sends a test event",
+          },
+          ...(source.verify !== null || source.secret !== null
+            ? [
+                {
+                  key: "set-secret",
+                  text:
+                    source.secret === null
+                      ? SignatureCommands.setSecret(target, name)
+                      : SignatureCommands.rollSecret(target, name),
+                  label: "Copy the command that sets the secret",
+                },
+              ]
+            : []),
+        ],
+      });
+
+    // Steps not all done yet; once they are, the card goes.
+    const setupOf = (source: SourceOverview) => {
+      if (source.verify === null) return notVerifying().key("setup");
+      const steps = SourceSetup.steps(source);
+      return !allDone(steps) && setup(source, steps).key("setup");
+    };
 
     const screen = (source: SourceOverview) => {
       const alert = SourceSetup.alertOf(source);
@@ -389,23 +401,29 @@ export const SourcePageNoDeps = Html.component({
       // Held or failing, what it held leads the screen: that is the work.
       const failuresFirst = alert !== undefined && alert._tag !== "Unsecured";
       return [
+        // The source, what it verifies as and how it stands: the badges
+        // say it, and the address under them is the one fact more.
         PageHeader(h, {
           title: name,
           beside: [
             // The provider it verifies as, by its mark: a Stripe source
-            // reads as one at a glance.
-            verify?.preset !== null &&
-              verify?.preset !== undefined &&
-              Badge(h)
-                .attrs({
-                  "data-slot": "provider",
-                  "data-provider": verify.preset.name,
-                  title: `${verify.preset.title}'s built-in preset`,
-                })
-                .children(
-                  ProviderMark(h, verify.preset, { size: "xs" }),
-                  verify.preset.title,
-                ),
+            // reads as one at a glance. One written out as a pattern is
+            // its pattern's name.
+            verify?.preset !== null && verify?.preset !== undefined
+              ? Badge(h)
+                  .attrs({
+                    "data-slot": "provider",
+                    "data-provider": verify.preset.name,
+                    title: `Verifies with ${verify.preset.title}'s built-in preset`,
+                  })
+                  .children(
+                    ProviderMark(h, verify.preset, { size: "xs" }),
+                    verify.preset.title,
+                  )
+              : verify !== null &&
+                Badge(h)
+                  .attrs({ "data-slot": "provider", title: "Verifies with" })
+                  .children(SourceSetup.schemeTitle(verify)),
             verify?.mode === "report" &&
               Badge(h, { variant: "warning" }).children("Report mode"),
             // How it stands, in Connections' words.
@@ -415,7 +433,6 @@ export const SourcePageNoDeps = Html.component({
               .attr("data-slot", "source-standing")
               .children(Dot(h, { tone: standing.tone }), standing.label),
           ],
-          description: SourceSetup.verifyWords(verify),
         }),
         FlowAddress(h, { class: cn("-mt-2 mb-4 w-fit max-w-full text-sm") })
           .key("address")
@@ -430,8 +447,11 @@ export const SourcePageNoDeps = Html.component({
               },
             }),
           ),
-        // What needs a person comes first, with what puts it right.
-        alert !== undefined &&
+        // A source with no secret: what becomes of its webhooks, and what
+        // puts it right, which is in the other column. What it holds, or
+        // fails, leads the screen as a section of its own, with its count
+        // and its button, so it has no banner too.
+        alert?._tag === "Unsecured" &&
           Banner(h, {
             variant: "destructive",
             class: cn("items-center max-sm:items-start"),
@@ -446,11 +466,8 @@ export const SourcePageNoDeps = Html.component({
               " ",
               h.a
                 .class(buttonVariants({ variant: "outline", size: "sm" }))
-                .attr(
-                  "href",
-                  alert._tag === "Unsecured" ? "#secret" : "#failures",
-                )
-                .children(alertAction(alert)),
+                .attr("href", "#secret")
+                .children(SourceSetup.fixWords("secret", "whole")),
             ),
         // Keyed, as is everything around it that comes and goes: the
         // banner above it goes once a source is put right, and an element
@@ -464,17 +481,18 @@ export const SourcePageNoDeps = Html.component({
           .children(
             h.div.class(cn("flex min-w-0 flex-1 flex-col gap-4")).children(
               failuresFirst && held(source).key("failures"),
-              (verify === null ? notVerifying() : setup(source)).key("setup"),
+              setupOf(source),
               verify?.mode === "report" && reportMode(source).key("report"),
               TestEventSection(h, {
                 key: "test-event",
-                props: { environmentId, source: name, verify, local, pushed },
+                props: { environmentId, source: name, verify, pushed },
               }),
               // A source that stopped verifying keeps what it held, and
               // the way to release it.
               !failuresFirst &&
                 (verify !== null || source.heldNow.count > 0) &&
                 held(source).key("failures"),
+              terminal(source),
             ),
             h.div
               .class(
@@ -490,7 +508,6 @@ export const SourcePageNoDeps = Html.component({
                       verify,
                       secret: source.secret,
                       now,
-                      local,
                       pushed,
                     },
                   }),
@@ -514,8 +531,8 @@ export const SourcePageNoDeps = Html.component({
           // name: one left out may well have sent webhooks today.
           return source === undefined && overview.unlisted > 0
             ? State(h, {
-                title: "Not among the sources listed",
-                text: `Routing does not name ${name}, and only the busiest sources it does not name are listed here, so what came from ${name} is not shown on this screen. Its requests are.`,
+                title: "Not in routing",
+                text: "Only the busiest sources outside routing are shown here.",
                 action: h.a
                   .class(buttonVariants({ variant: "outline", size: "sm" }))
                   .attr(
@@ -532,7 +549,7 @@ export const SourcePageNoDeps = Html.component({
             : source === undefined
               ? State(h, {
                   title: "No such source",
-                  text: `Routing does not name ${name}, and nothing has come from it in the last day.`,
+                  text: "Not in routing, and nothing received in the last day.",
                   action: h.a
                     .class(buttonVariants({ variant: "outline", size: "sm" }))
                     .attr("href", connections)

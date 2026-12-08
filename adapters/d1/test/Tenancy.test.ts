@@ -475,7 +475,7 @@ describe("A member's local environment", () => {
       expect(byKey).toBeInstanceOf(Forbidden);
       expect(byKey.message).toContain("An API key cannot do this");
       expect(signedOut).toBeInstanceOf(Forbidden);
-      expect(signedOut.message).toContain("sign-in off");
+      expect(signedOut.message).toContain("Sign-in is off");
       expect(
         yield* environments.list(mara, environment.workspaceId),
       ).toHaveLength(1);

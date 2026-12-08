@@ -46,12 +46,13 @@ shows at first), **Open**, **Acknowledged**, **Resolved** or **All**. It
 stays up to date while it is open (**Live**).
 
 Click an issue to open it beside the list (**J**, **K**, **Enter** and
-**Esc** work as on [Requests](/docs/inspecting#a-request)). It says how
-the issue stands and what resolves it, your app's last answer, how many
-attempts failed and deliveries were affected, and when it was first and
-last seen. **View deliveries** opens the destination's deliveries, and
-**Open the last failing request** opens the request whose attempt failed
-last, with its timeline.
+**Esc** work as on [Requests](/docs/inspecting#a-request)). Its state is
+a badge (**Open**, **Acknowledged**, **Resolved**); beside one not yet resolved, ⓘ
+says what resolves it. Below are your app's last answer and when it came
+(click it to open the request whose attempt failed last, with its
+timeline), how many attempts failed and deliveries were affected, when
+it was first seen, and who acknowledged it or what resolved it. **View
+deliveries** opens the destination's deliveries.
 
 On the **Overview**, a destination that is failing leads the page; its
 banner has **Open issue** when the destination has an open issue.
@@ -73,7 +74,7 @@ Durablehooks can tell you when an issue opens and when it is resolved, so
 you hear of a failing destination without watching the dashboard. Set it
 up in the environment's **Settings**, under **Alerts**:
 
-- **By mail**: every member of the workspace is mailed (only at an address
+- **Email members**: every member of the workspace is mailed (only at an address
   they have confirmed). Offered where your service sends mail.
 - **Webhook**: an address alerts are posted to as JSON, in the shape a
   Slack incoming webhook takes
@@ -101,8 +102,9 @@ When you are alerted:
 
 **Send a test alert** sends one to everyone who is told now, the way an
 alert is sent. The Issues screen and the Overview's banner say whether
-alerts are on for the environment, with a link to set them up when they
-are not.
+alerts are on for the environment: **Set up alerts** when they are not,
+**Alerts on** when they are, each leading to the settings, with who is
+told on hover.
 
 ## From the terminal
 

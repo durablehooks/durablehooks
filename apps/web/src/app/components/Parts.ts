@@ -183,6 +183,6 @@ export const Freshness = <M>(h: Html.H<M>, freshness: WatchRules.Freshness) =>
     live: freshness === "live",
     quiet:
       freshness === "reload"
-        ? `Refreshing every ${WatchRules.pollEverySeconds}s. Reload for live updates`
+        ? `Refreshing every ${WatchRules.pollEverySeconds}s · Reload for live`
         : `Refreshing every ${WatchRules.pollEverySeconds}s`,
   });

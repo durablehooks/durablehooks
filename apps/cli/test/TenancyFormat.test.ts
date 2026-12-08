@@ -103,10 +103,11 @@ describe("TenancyFormat", () => {
 
   test("a new environment says how to select it, by slug", () => {
     const text = TenancyFormat.environmentCreated(environment);
-    expect(text).toStartWith("Created staging\n");
-    expect(text).toContain(`  identifier  ${environmentId}`);
-    expect(text).toContain("  send to     /in/k3v8q2z5x7w9/<source>");
-    expect(text).toEndWith("  dh use k3v8q2z5x7w9");
+    expect(text.split("\n")).toEqual([
+      `Created staging (${environmentId})`,
+      "  send to  /in/k3v8q2z5x7w9/<source>",
+      "Use it: dh use k3v8q2z5x7w9",
+    ]);
   });
 
   test("the environment in use, with the whole address to send to", () => {
@@ -146,7 +147,7 @@ describe("TenancyFormat", () => {
       "",
       `  ${secret}`,
       "",
-      "This is the only time the secret is shown. Give it to a program as:",
+      "Copy it now: it is not shown again.",
       `  export DURABLEHOOKS_API_KEY=${secret}`,
       `  export DURABLEHOOKS_ENVIRONMENT=${environmentId}`,
     ]);
@@ -154,15 +155,15 @@ describe("TenancyFormat", () => {
 
   test("each kind of principal", () => {
     expect(TenancyFormat.principal(new Anyone({}))).toBe(
-      "Sign-in is off on this stack: every request may do everything.",
+      "Sign-in off: every request is allowed",
     );
     expect(
       TenancyFormat.principal(
         new SignedInUser({ userId: UserId.make("user_1") }),
       ),
-    ).toBe("Signed in as user user_1.");
+    ).toBe("Logged in as user user_1");
     expect(
       TenancyFormat.principal(new KeyHolder({ keyId, environmentId })),
-    ).toBe(`API key ${keyId}, for environment ${environmentId}.`);
+    ).toBe(`API key ${keyId} (environment ${environmentId})`);
   });
 });

@@ -85,7 +85,7 @@ export const ControlPlaneMessage = UiSchema.TaggedEnum({
 
 /** What the strip says when what was pasted holds an API key's secret. */
 export const secretRefused =
-  "That looks like an API key. Nothing was looked up. Paste the key's hint (its first nine characters) or its identifier instead.";
+  "That looks like an API key. Nothing was looked up. Paste the key's hint (its first nine characters) or its identifier.";
 
 export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
   success: Schema.Union([ControlPlaneMessage, Component.Noop]),
@@ -408,7 +408,6 @@ export const ControlPlaneNoDeps = Html.component({
           return Page(h, { width: "full" }).children(
             State(h, {
               title: "Page not found",
-              text: "There is nothing at this address in the control plane.",
               action: h.a
                 .class(buttonVariants({ variant: "outline", size: "sm" }))
                 .attr("href", href(AdminRoute.Overview({ search: {} })))

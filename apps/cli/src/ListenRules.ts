@@ -126,9 +126,9 @@ export const stopMessage = (stop: Stop): string => {
   switch (stop._tag) {
     case "Superseded":
       // The other machine's name is its own choice: see `Printable.ts`.
-      return `${Option.match(stop.machine, { onNone: () => "Another machine", onSome: printable })} is listening to this environment now, so this one has stopped.`;
+      return `Stopped: ${Option.match(stop.machine, { onNone: () => "another machine", onSome: printable })} took over listening.`;
     case "Duplicate":
-      return "Another dh listen is using this one's identifier, so this one has stopped.";
+      return "Stopped: another dh listen has this one's identifier.";
     case "Outdated":
     case "Unreadable":
       return RelayRules.protocolStopMessage(stop, "listen");

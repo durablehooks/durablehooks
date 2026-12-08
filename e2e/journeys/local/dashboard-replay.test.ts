@@ -8,7 +8,7 @@
  * of each delivery, and while one waits for a retry, when its next
  * attempt is; an attempt that followed a failed one says how long it
  * waited. Replaying a delivery is one more attempt of that same delivery,
- * and its lane says it was delivered after a replay. The
+ * and its lane, marked where it was replayed, says it was delivered. The
  * Deliveries list replays the failed deliveries its destination and time
  * name, once the person has confirmed how many and where. The counts
  * beside Deliveries in the sidebar and on the State filter, set to Failed,
@@ -153,7 +153,10 @@ inChrome(
 
       // Its first attempt failed and was tried again after a wait; the
       // second went in.
-      yield* page.says("Delivered to 1 of 1", "30 seconds");
+      yield* page.shows(
+        '[data-slot=timeline-list] [data-lane="billing"][data-state=done]',
+        "30 seconds",
+      );
       yield* page.says("Attempt 1 · 500");
       yield* page.says("Attempt 2 · 200");
       yield* page.shows(
@@ -165,16 +168,21 @@ inChrome(
       const failing = yield* down.send;
       const [deliveryId = ""] = failing.deliveries;
       yield* page.navigate(`${down.dashboard}/requests/${failing.id}`);
-      yield* page.says(
-        `Failed after ${attemptsUntilFailed} attempts`,
+      yield* page.shows(
+        '[data-slot=timeline-list] [data-lane="app"][data-state=failed]',
         "45 seconds",
       );
+      yield* page.says(`Attempt ${attemptsUntilFailed} · 500`);
 
       // It is fixed, and the delivery is replayed from its card: one more
       // attempt, and delivered.
       yield* down.acme.script(down.receiver, { status: 200 });
       yield* page.click('button[aria-label="Replay the delivery to app"]');
-      yield* page.says("Delivered after a replay", "30 seconds");
+      yield* page.shows(
+        '[data-slot=timeline-list] [data-lane="app"][data-state=done]',
+        "30 seconds",
+      );
+      yield* page.says("Replayed");
       yield* page.says(`Attempt ${attemptsUntilFailed + 1} · 200`);
       const detail = yield* down.until(deliveryId, "delivered");
       expect(detail.attempts).toHaveLength(attemptsUntilFailed + 1);

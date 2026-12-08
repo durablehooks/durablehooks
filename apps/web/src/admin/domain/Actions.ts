@@ -134,30 +134,31 @@ export const outcomes: Readonly<
     {
       readonly text: string;
       readonly tone: "success" | "destructive" | "warning" | "none";
-      /** What the word means, for a pointer that rests on it. */
-      readonly title: string;
+      /**
+       * What the word leaves open, for a pointer that rests on it: none
+       * where the word says it all.
+       */
+      readonly title?: string | undefined;
     }
   >
 > = {
   succeeded: {
     text: "Succeeded",
     tone: "success",
-    title: "It was done.",
   },
   failed: {
     text: "Failed",
     tone: "destructive",
-    title: "It was refused or went wrong, and was not done.",
+    title: "Refused or went wrong, so not done",
   },
   interrupted: {
     text: "Interrupted",
     tone: "none",
-    title: "It was stopped part-way: whether it took effect is not known.",
+    title: "Stopped part-way; whether it took effect is not known",
   },
   started: {
     text: "Never ended",
     tone: "warning",
-    title:
-      "Its end could not be recorded: it may or may not have taken effect.",
+    title: "Its end was not recorded; it may or may not have taken effect",
   },
 };

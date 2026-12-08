@@ -49,9 +49,12 @@ describe("SignInPage, with passkeys", () => {
       s.loaded("methods", offered);
       s.loaded("passkeySupport", true);
       s.expect(button).toExist();
-      s.expect(
-        Locator.text("Add a passkey in the dashboard, under Settings"),
-      ).toExist();
+      // Where one is added is the button's tooltip, not a line under it.
+      s.expect(Locator.text("Add a passkey in the dashboard")).toBeAbsent();
+      s.expect(button).toHaveAttribute(
+        "title",
+        "Add one in the dashboard: Settings, Passkeys",
+      );
 
       s.click(button).expectExact(SignInWithPasskey);
       s.resolve(

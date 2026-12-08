@@ -68,7 +68,7 @@ describe("Attention.fromUsage", () => {
   test("its words and link", () => {
     const [item] = failingOf({ delivered: 190, failed: 10 });
     expect(item?.title).toBe("Acme: 5.0% of deliveries failed");
-    expect(item?.text).toBe("10 of 200 failed in the last 24 hours.");
+    expect(item?.text).toBe("10 of 200 failed in the last 24 hours");
     expect(item?.link?.label).toBe("Open the workspace");
   });
 

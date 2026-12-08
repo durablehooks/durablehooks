@@ -263,7 +263,7 @@ export const after = (ending: RelayRules.Ending): RelayRules.Next<Stop> =>
 export const stopMessage = (stop: Stop): string => {
   switch (stop._tag) {
     case "Full":
-      return `This environment is already watched as many times as it allows (${watcherLimit}), so dh tail has stopped. Close another dh tail or dashboard tab watching it, then run \`dh tail\` again.`;
+      return `Stopped: this environment has the most watchers it allows (${watcherLimit}). Close another dh tail or dashboard tab, then run dh tail again.`;
     case "Outdated":
     case "Unreadable":
       return RelayRules.protocolStopMessage(stop, "tail");
@@ -272,8 +272,8 @@ export const stopMessage = (stop: Stop): string => {
 
 /** What tail says when rows it asked for will never be sent. */
 export const missedMessage =
-  "Some of what happened while dh tail was connecting again is not shown: it was too much to catch up on. Run `dh requests list` or `dh deliveries list` to see it.";
+  "Missed some events while reconnecting. See them: dh requests list, dh deliveries list";
 
 /** What tail says when more is happening than it can show as it happens. */
 export const behindMessage =
-  "More is happening than dh tail can show as it happens, so it is running behind. If it falls too far behind it skips ahead, and says so.";
+  "Falling behind; dh tail skips ahead if it falls too far, and says so.";

@@ -49,7 +49,7 @@ once.
 Revoking stops the key, not what it read: a signing secret it revealed
 still signs for its destination until that secret is rolled. So after
 revoking a key that leaked, roll each destination's signing secret with
-**No: accept only the new one**, and set each source's secret again.
+**Don't keep**, and set each source's secret again.
 
 ## From the terminal
 

@@ -89,9 +89,9 @@ export const common = (refusal: Refusal): string | undefined => {
  * may not have been this person's, and with when to come back.
  */
 export const codeTriesUsed = (retryAfter: number | null): string =>
-  `Too many codes have been tried for this address in the last hour, so none can be checked for now. Try again ${
+  `Too many codes tried for this address. Try again ${
     retryAfter === null || retryAfter <= 0 ? "later" : `in ${wait(retryAfter)}`
-  }, with the code in your newest mail, or send a new one if it has expired.`;
+  } with the newest code.`;
 
 /**
  * Why a code was refused, for the screens that take one. A code works for
@@ -106,13 +106,13 @@ export const codeRefusal = (refusal: Refusal): string =>
   (() => {
     switch (refusal.code) {
       case "INVALID_OTP":
-        return "That code is not the one we sent. Check the newest mail and try again: after three wrong tries, a code stops working and you need a new one.";
+        return "Incorrect code. Use the one in your newest mail.";
       case "OTP_EXPIRED":
-        return "That code has expired: a code works for 10 minutes. Send a new one below.";
+        return "Code expired. Send a new one.";
       case "TOO_MANY_ATTEMPTS":
-        return "That code was entered wrong three times, so it no longer works. Send a new one below.";
+        return "Too many wrong tries for this code. Send a new one.";
       case "ACCOUNT_DISABLED":
-        return "Your address is confirmed, but this account is disabled, so it cannot be signed in to.";
+        return "Address confirmed, but this account is disabled.";
       case "PASSWORD_TOO_SHORT":
         return "The new password is too short: use at least 8 characters.";
       case "PASSWORD_TOO_LONG":
@@ -129,7 +129,7 @@ export const codeRefusal = (refusal: Refusal): string =>
  * this never promises a new mail.
  */
 export const sentAgain = (email: string): string =>
-  `If a code can be sent, it is on its way to ${email}. Mail can take a minute, so wait that long before asking again.`;
+  `If a code can be sent, it is on its way to ${email}. Allow a minute before asking again.`;
 
 /**
  * What signing in with a passkey says when the browser's sheet ended
@@ -144,12 +144,12 @@ export const passkeySheetEnded = (
   switch (end) {
     case "cancelled":
     case "already-added":
-      return "No passkey was used. If this device has none for Durablehooks, sign in with your password.";
+      return "No passkey was used. Sign in with your password instead.";
     case "unsuitable":
     case "unsupported":
-      return "This browser cannot sign in with a passkey here. Sign in with your password.";
+      return "Passkeys don't work in this browser here. Sign in with your password.";
     case "failed":
-      return "The passkey could not be used. Try again, or sign in with your password.";
+      return "The passkey could not be used. Try again or use your password.";
   }
 };
 
@@ -163,14 +163,14 @@ export const passkeyRefusal = (refusal: Refusal): string =>
   (() => {
     switch (refusal.code) {
       case "CHALLENGE_NOT_FOUND":
-        return "That took too long, and the request expired. Try again.";
+        return "The request expired. Try again.";
       case "PASSKEY_NOT_FOUND":
-        return "That passkey was removed from its account, so it no longer signs in. Sign in with your password.";
+        return "That passkey was removed. Sign in with your password.";
       case "ACCOUNT_DISABLED":
-        return "This account is disabled, so it cannot be signed in to.";
+        return "This account is disabled.";
       case "EMAIL_NOT_VERIFIED":
-        return "Your address is not confirmed yet. Sign in with your password: a code will be sent to confirm it.";
+        return "Address not confirmed. Sign in with your password to get a code.";
       default:
-        return "That passkey did not work. Try again, or sign in with your password.";
+        return "That passkey did not work. Try again or use your password.";
     }
   })();

@@ -14,6 +14,10 @@
  * the same request; the row last moved to or opened (`cursor`, a
  * delivery) tells them apart.
  *
+ * A row is how the delivery stands, where it went, which request it is,
+ * what answered last and how many attempts it took; how long an attempt
+ * took is the attempt's own detail, in the panel.
+ *
  * "Save view", at the end of the filter bar, keeps the list as it is
  * narrowed as one of the person's saved views (`components/SaveView.ts`).
  */
@@ -556,15 +560,6 @@ export const DeliveriesPageNoDeps = Html.component({
             hideBelow: "md",
             class: cn("text-muted-foreground", !wide && "hidden"),
           }).children(String(delivery.attemptCount)),
-          TableCell(h, {
-            align: "end",
-            hideBelow: "md",
-            class: cn("text-muted-foreground", !wide && "hidden"),
-          }).children(
-            delivery.lastDurationMillis === null
-              ? "—"
-              : Format.duration(delivery.lastDurationMillis),
-          ),
           TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(delivery.createdAt))
             .children(Format.ago(now, delivery.createdAt)),
@@ -581,10 +576,10 @@ export const DeliveriesPageNoDeps = Html.component({
       search.destination === undefined
         ? "every destination"
         : search.destination;
-    const when =
+    const created =
       search.since === "all"
         ? ""
-        : `, created in the ${Since.labels[search.since].toLowerCase()}`;
+        : `Created in the ${Since.labels[search.since].toLowerCase()}. `;
 
     const replayButton =
       (failedCount !== null || replaying) &&
@@ -622,9 +617,7 @@ export const DeliveriesPageNoDeps = Html.component({
                       : `Replay every failed delivery to ${where}?`,
                   ),
                   AlertDialogDescription(h, alertDialog).children(
-                    exact
-                      ? `Each is attempted again now${when}, as another attempt of its own, at the URL its destination has today.`
-                      : `More than ${countCap} match${when}. Each is attempted again now, as another attempt of its own, at the URL its destination has today.`,
+                    `${exact ? "" : `More than ${countCap} match. `}${created}Each is sent again now, to its destination's current URL.`,
                   ),
                 ),
                 AlertDialogFooter(h).children(
@@ -651,7 +644,6 @@ export const DeliveriesPageNoDeps = Html.component({
     const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Deliveries",
-        description: "Each request, once per destination it was sent to.",
         actions: replayButton,
       }),
       model.outcome !== null &&
@@ -726,6 +718,7 @@ export const DeliveriesPageNoDeps = Html.component({
           },
         }),
         FilterActions(h).children(
+          SplitKeys(h, { key: "keys" }),
           SaveViewControl(h, {
             key: "save-view",
             props: {
@@ -747,10 +740,7 @@ export const DeliveriesPageNoDeps = Html.component({
                     title: "No deliveries match",
                     text: "Try a wider choice above.",
                   })
-                : State(h, {
-                    title: "No deliveries yet",
-                    text: "A delivery is made for each destination a request's source is connected to.",
-                  })
+                : State(h, { title: "No deliveries yet" })
               : [
                   Table(h)
                     .ref(ListRef)
@@ -770,11 +760,6 @@ export const DeliveriesPageNoDeps = Html.component({
                             hideBelow: "md",
                             class: cn(!wide && "hidden"),
                           }).children("Attempts"),
-                          TableHead(h, {
-                            align: "end",
-                            hideBelow: "md",
-                            class: cn(!wide && "hidden"),
-                          }).children("Took"),
                           TableHead(h, { align: "end" }).children("Created"),
                         ),
                       ),
@@ -803,9 +788,6 @@ export const DeliveriesPageNoDeps = Html.component({
                 ],
         }),
       ),
-      AsyncResult.isSuccess(h.queries.page) &&
-        h.queries.page.value.items.length > 0 &&
-        SplitKeys(h),
     );
 
     // The keys work while focus is anywhere in the list or the panel.

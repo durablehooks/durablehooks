@@ -246,13 +246,13 @@ export const InvitationPageNoDeps = Html.component({
     type Msg = typeof InvitationPageMessage.Type;
     const box = (
       title: string,
-      text: View.Input<Msg>,
+      text: View.Input<Msg> | null,
       ...rest: ReadonlyArray<View.Input<Msg>>
     ) =>
       Centered(h).children(
         CenteredMark(h),
         CenteredTitle(h).children(title),
-        CenteredText(h).children(text),
+        text !== null && CenteredText(h).children(text),
         ...rest,
       );
 
@@ -281,8 +281,8 @@ export const InvitationPageNoDeps = Html.component({
             .class(cn("font-medium break-all text-foreground"))
             .children(email),
           text === "forbidden"
-            ? ". Its address must be confirmed before it can answer an invitation: sign out, and sign in again to be sent a code."
-            : ". If the invitation was sent to another address, sign out, and open the link again to sign in with that one.",
+            ? ". Sign out and sign in again to be sent a code."
+            : ". Sign out, then open the link again with the invited address.",
         ],
         problem,
         Button(h, {
@@ -300,7 +300,7 @@ export const InvitationPageNoDeps = Html.component({
           h.strong
             .class(cn("font-medium text-foreground"))
             .children(inviterOf(invitation.invitedBy)),
-          ` invited you to join the workspace ${invitation.workspace.name} on Durablehooks, as ${asRole[invitation.role]}.`,
+          ` invited you to join ${invitation.workspace.name} as ${asRole[invitation.role]}.`,
         ],
         problem,
         CenteredActions(h).children(
@@ -319,7 +319,7 @@ export const InvitationPageNoDeps = Html.component({
           }).children(declining ? "Declining…" : "Decline"),
         ),
         CenteredNote(h).children(
-          `Sent to ${invitation.email}. It works until ${Format.day(invitation.expiresAt)}.`,
+          `Sent to ${invitation.email} · Expires ${Format.day(invitation.expiresAt)}`,
         ),
       );
 
@@ -332,11 +332,7 @@ export const InvitationPageNoDeps = Html.component({
 
     const methods = h.queries.methods;
     if (AsyncResult.isSuccess(methods) && !methods.value.mail) {
-      return box(
-        "Page not found",
-        "There is nothing at this address.",
-        dashboard,
-      );
+      return box("Page not found", null, dashboard);
     }
     if (AsyncResult.isFailure(methods)) {
       return box(

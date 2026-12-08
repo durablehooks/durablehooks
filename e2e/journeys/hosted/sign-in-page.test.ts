@@ -113,7 +113,7 @@ inChrome(
 
       expect(yield* login.finished).toBe(0);
       expect(yield* login.outputOf("stdout")).toContain(
-        `Signed in to ${hosted.apiUrl} as ${email}.`,
+        `Logged in to ${hosted.apiUrl} as ${email}`,
       );
 
       // Everything the page fetched came from the address `dh` printed, the
@@ -218,7 +218,7 @@ inChrome(
 
       expect(yield* login.finished).toBe(1);
       expect(yield* login.outputOf("stderr")).toContain(
-        "Sign-in was denied in the browser. Nothing was stored.",
+        "Login denied in the browser. Nothing stored.",
       );
       expect(existsSync(join(dh.configDir, "credentials.json"))).toBe(false);
     }),
@@ -287,7 +287,7 @@ inChrome(
       yield* submit(page, { email });
 
       // The page says the same whether or not there is an account.
-      yield* page.says(`If there is an account for ${email}`);
+      yield* page.says(`If ${email} has an account`);
       // Within a minute of the mail that confirmed the address none is
       // sent, and nothing says so: the person asks again, as the page says
       // to, until the mail comes.

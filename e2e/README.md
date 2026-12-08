@@ -328,7 +328,7 @@ be seen from outside are written this way too.
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `local/receive`             | a developer reads back what a provider sent: JSON, binary, empty and 5 MiB bodies, the 413 above it, Stripe and GitHub presets, methods, paging                                                        |
 | `local/deliver`             | routes a source to their app: once, byte for byte; fan-out; a source with no connection; which headers a destination gets                                                                              |
-| `local/failing-destination` | their app answers 500, is slower than its destination's timeout, drops the connection, or is not there; one that hangs holds up another                                                                |
+| `local/failing-destination` | their app answers 500, is slower than its destination's timeout, drops the connection, or is not there                                                                                                 |
 | `local/routing-changes`     | applies the config file again without a connection; an invalid file; a timeout out of range; the API's refusal                                                                                         |
 | `local/burst`               | a provider sends 50 webhooks, 10 at a time                                                                                                                                                             |
 | `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                                                                                  |
@@ -369,10 +369,12 @@ The expected failures, and two properties of the local stacks:
   (`acme: resent after 503 ...`) when it had to, so a rise is seen.
 - While one delivery waits on a destination that does not answer, the open
   stack's dispatcher takes no other batch, so deliveries to other
-  destinations wait too. `local/failing-destination` states the right
-  behaviour as an expected failure. The journeys that make a destination
-  slow give it a timeout of a few seconds, so the others are held up that
-  long at most.
+  destinations wait too. `test/integration/deliver.test.ts` states the
+  right behaviour as an expected failure, not a journey: here other files'
+  journeys share the stack's queue, and can fill it until it starts a
+  second batch beside the first, so the late delivery goes out on time and
+  the journey passed. The journeys that make a destination slow give it a
+  timeout of a few seconds, so the others are held up that long at most.
 
 ## What this suite does not cover, and what does
 

@@ -174,6 +174,7 @@ export const CanaryEventPageNoDeps = Html.component({
           );
     };
 
+    // Its name is the breadcrumb's, or the panel's bar's: not said again.
     const facts = (event: CanaryEvent) =>
       Details(h, { class: cn("mb-7") }).children(
         Detail(h, {
@@ -192,7 +193,8 @@ export const CanaryEventPageNoDeps = Html.component({
         }),
         Detail(h, {
           label: "Sent",
-          value: `${Format.moment(event.sentAt)} (${Format.ago(now, event.sentAt)})`,
+          value: Format.moment(event.sentAt),
+          title: Format.ago(now, event.sentAt),
         }),
         Detail(h, {
           label: "Source",
@@ -221,12 +223,11 @@ export const CanaryEventPageNoDeps = Html.component({
           value:
             event.checkedAt === null
               ? h.span.class(cn("text-muted-foreground")).children("Not yet")
-              : `${Format.moment(event.checkedAt)} (${Format.ago(now, event.checkedAt)})`,
-        }),
-        Detail(h, {
-          label: "Event",
-          value: Code(h).children(event.id),
-          title: event.id,
+              : Format.moment(event.checkedAt),
+          title:
+            event.checkedAt === null
+              ? undefined
+              : Format.ago(now, event.checkedAt),
         }),
       );
 
@@ -340,17 +341,10 @@ export const CanaryEventPageNoDeps = Html.component({
 
     const steps = (event: CanaryEvent) =>
       Section(h).children(
-        SectionHeader(h, {
-          title: "Steps",
-          description:
-            "What was expected was written when the event was sent. What the canary saw comes from its receivers; what Durablehooks says, from reading the API.",
-        }),
+        SectionHeader(h, { title: "Steps" }),
         TableFrame(h).children(
           event.steps.length === 0
-            ? State(h, {
-                title: "No steps",
-                text: "The canary has not said what to check of this event.",
-              })
+            ? State(h, { title: "No steps" })
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
@@ -386,30 +380,22 @@ export const CanaryEventPageNoDeps = Html.component({
           ),
         )
         .children(headline(event, now));
-      const description = `An event of ${event.scenario}, sent ${Format.ago(now, event.sentAt)}.`;
+      // Its scenario and when it was sent are the facts' below, once.
       return [
         crumbs(),
         // In a panel the list's screen has the page's heading.
         inPanel
           ? h.div
-              .class(cn("mb-4.5"))
+              .class(cn("mb-4.5 flex items-center gap-2.5"))
               .children(
-                h.div
-                  .class(cn("flex items-center gap-2.5"))
-                  .children(
-                    h.h2
-                      .class(cn("text-lg font-semibold tracking-tight"))
-                      .children(title),
-                    VerdictMark(h, event.verdict),
-                  ),
-                h.p
-                  .class(cn("mt-0.5 text-muted-foreground"))
-                  .children(description),
+                h.h2
+                  .class(cn("text-lg font-semibold tracking-tight"))
+                  .children(title),
+                VerdictMark(h, event.verdict),
               )
           : PageHeader(h, {
               title,
               beside: VerdictMark(h, event.verdict),
-              description,
             }),
         facts(event),
         steps(event),
@@ -436,7 +422,7 @@ export const CanaryEventPageNoDeps = Html.component({
                     ? State(h, {
                         alert: true,
                         title: "No such event",
-                        text: "The canary does not have it. It keeps events that came out right for a week, so an older one is gone.",
+                        text: "Events that came out right are kept for a week.",
                         action: back(),
                       })
                     : Problem(

@@ -43,7 +43,7 @@ import { Accounts } from "../../support/World.ts";
 const owner = Owner.once();
 
 /** What the way in says at an invitation's link, and nothing more. */
-const invitedLine = "You were invited to join a workspace on Durablehooks.";
+const invitedLine = "You were invited to join a workspace.";
 
 /** The owner, signed in to the dashboard on a page of their own, at Members. */
 const ownersMembers = (chromePath: string) =>
@@ -72,7 +72,7 @@ const invite = (
       `document.querySelector("[data-slot=invite-form] select[name=role]").value = ${JSON.stringify(role)}`,
     );
     yield* submit(page, { email }, "[data-slot=invite-form]");
-    yield* page.says(`An invitation was sent to ${email}.`);
+    yield* page.says(`Invited ${email}`);
   });
 
 /** The text of the list of pending invitations, under its heading. */
@@ -224,9 +224,10 @@ inChrome(
       yield* owners.click(
         `button[aria-label=${JSON.stringify(`Revoke the invitation to ${invited}`)}]`,
       );
-      yield* owners.says(`Revoke the invitation to ${invited}?`);
+      yield* owners.says("Revoke invitation?");
+      yield* owners.says(`The link sent to ${invited} stops working`);
       yield* press(owners, "Revoke invitation");
-      yield* owners.says(`The invitation to ${invited} was revoked`);
+      yield* owners.says(`Invitation to ${invited} revoked`);
       yield* eventually(
         Effect.flatMap(pendingList(owners), (text) =>
           holds(

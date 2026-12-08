@@ -634,7 +634,7 @@ export const EnvironmentPageNoDeps = Html.component({
                 h.p
                   .class(cn("mt-0.5 text-muted-foreground"))
                   .children(
-                    "It is not receiving webhooks or sending deliveries. What it already holds can still be read. Contact support to have it resumed.",
+                    "Not receiving webhooks or sending deliveries. Contact support to resume it.",
                   ),
               ),
           ),

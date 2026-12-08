@@ -29,6 +29,7 @@ import {
   environmentId,
   figure,
   globexId,
+  trend,
   hourlySeries,
   now,
   usageOverview,
@@ -61,25 +62,37 @@ describe("OverviewPage", () => {
       s.loaded("overview", usageOverview());
 
       s.expect(HtmlLocator.role("heading", { name: "Overview" })).toExist();
-      // Said once: the numbers are reported, and behind.
-      s.expect(Locator.text("a few minutes behind")).toHaveCount(1);
 
-      s.expect(figure("Received")).toHaveText(
-        /1,551.*\+29\.3% on the day before/,
+      // The change alone; what it is against, for a pointer that rests on it.
+      s.expect(figure("Received")).toHaveText(/^Received1,551↑\+29\.3%$/);
+      s.expect(trend("Received")).toHaveAttribute(
+        "title",
+        "+29.3% on the day before",
       );
       s.expect(figure("Delivered")).toHaveText(/1,437/);
       // No arrow for no change.
-      s.expect(figure("Failed")).toHaveText(/112.*The same as the day before/);
+      s.expect(figure("Failed")).toHaveText(/112.*No change/);
+      s.expect(trend("Failed")).toHaveAttribute(
+        "title",
+        "The same as the day before",
+      );
       s.expect(
         Locator.inside(
           figure("Failed"),
           Locator.attr("data-direction", "flat"),
         ),
       ).toExist();
-      s.expect(figure("Share failed")).toHaveText(/7\.2%.*of 1,549 settled/);
-      // A machine's attempts count, and are named.
-      s.expect(figure("Attempts")).toHaveText(
-        /1,730.*30 by machines listening/,
+      // A share is a value alone; what it is of, on the figure.
+      s.expect(figure("Share failed")).toHaveText(/^Share failed7\.2%$/);
+      s.expect(figure("Share failed")).toHaveAttribute(
+        "title",
+        "Of 1,549 settled",
+      );
+      // A machine's attempts count, and are named on the figure.
+      s.expect(figure("Attempts")).toHaveText(/1,730/);
+      s.expect(figure("Attempts")).toHaveAttribute(
+        "title",
+        "30 by machines listening",
       );
 
       s.expect(
@@ -107,7 +120,7 @@ describe("OverviewPage", () => {
         );
 
         // Held webhooks are not among those received: they are said apart.
-        s.expect(figure("Received")).toHaveText(/1,551.*340 more held/);
+        s.expect(figure("Received")).toHaveText(/1,551.*340 held/);
         s.expect(Locator.attr("data-slot", "usage-held")).toExist();
 
         const none = yield* open();
@@ -123,8 +136,26 @@ describe("OverviewPage", () => {
 
       const tenants = Locator.attr("data-slot", "tenants");
       s.expect(tenants).toHaveText(/Workspaces12.*2 active · 1 new/);
-      s.expect(tenants).toHaveText(/People30.*2 new in the last 24 hours/);
-      s.expect(tenants).toHaveText(/Environments21.*4 active · 1 suspended/);
+      s.expect(tenants).toHaveText(/People30.*2 new/);
+      // Suspended environments are what needs attention, said once there.
+      s.expect(tenants).toHaveText(/Environments21.*4 active$/);
+      s.expect(
+        HtmlLocator.role("region", { name: "1 environment is suspended" }),
+      ).toExist();
+
+      // Nothing new is said by saying nothing.
+      const quiet = yield* open();
+      quiet.loaded(
+        "overview",
+        usageOverview({
+          directory: new OperatorDirectorySizes({
+            ...usageOverview().directory,
+            workspacesCreated: 0,
+            peopleCreated: 0,
+          }),
+        }),
+      );
+      quiet.expect(tenants).toHaveText(/^Workspaces122 activePeople30Env/);
     }),
   );
 
@@ -150,12 +181,19 @@ describe("OverviewPage", () => {
           ),
         ).toHaveCount(2);
         // A workspace the directory no longer has, and usage with none,
-        // are said plainly and lead nowhere.
+        // are said plainly and lead nowhere; what each is, on the name.
         s.expect(Locator.attr("data-slot", "deleted-workspace")).toHaveText(
-          new RegExp(`Deleted workspace.*${deletedWorkspaceId}`),
+          "Deleted workspace",
         );
+        s.expect(
+          Locator.attr("data-slot", "deleted-workspace"),
+        ).toHaveAttribute("title", deletedWorkspaceId);
         s.expect(Locator.attr("data-slot", "no-workspace")).toHaveText(
-          /No workspace.*Environments no workspace is known for/,
+          "No workspace",
+        );
+        s.expect(Locator.attr("data-slot", "no-workspace")).toHaveAttribute(
+          "title",
+          "Environments no workspace is known for",
         );
         s.expect(
           HtmlLocator.role("link", { name: "Deleted workspace" }),
@@ -173,11 +211,13 @@ describe("OverviewPage", () => {
         const s = yield* open();
         s.loaded("overview", usageOverview());
 
-        s.expect(
-          Locator.text("The largest, against the 10 GB one may hold."),
-        ).toExist();
-        s.expect(Locator.text("8.6 GB of 10 GB")).toExist();
-        s.expect(Locator.text("86.0%")).toExist();
+        // The limit is in each row's figures, not said again above them;
+        // the share is the gauge's, and the figures' for a pointer.
+        s.expect(Locator.text("Limit 10 GB each")).toBeAbsent();
+        s.expect(Locator.text("8.6 GB of 10 GB")).toHaveAttribute(
+          "title",
+          "86.0%",
+        );
         s.expect(
           HtmlLocator.role("meter", { name: "Storage of production" }),
         ).toHaveAttribute("aria-valuenow", "86.0");
@@ -211,11 +251,7 @@ describe("OverviewPage", () => {
           }),
         );
         const letters = Locator.attr("data-slot", "dead-letters");
-        some
-          .expect(letters)
-          .toHaveText(
-            /3 reports failed, not usage lost: environments send their hours again/,
-          );
+        some.expect(letters).toHaveText(/Reports not recorded3 reports/);
         // What leads says so too, and links here.
         some
           .expect(HtmlLocator.role("link", { name: "See them" }))
@@ -250,8 +286,10 @@ describe("OverviewPage", () => {
       Effect.gen(function* () {
         const s = yield* open();
         s.loaded("overview", usageOverview({ previousTotals: {} }));
-        s.expect(figure("Received")).toHaveText(
-          /1,551.*None in the day before/,
+        s.expect(figure("Received")).toHaveText(/1,551.*New/);
+        s.expect(trend("Received")).toHaveAttribute(
+          "title",
+          "None in the day before",
         );
         for (const nonsense of ["∞", "Infinity", "NaN"]) {
           s.expect(Locator.text(nonsense)).toBeAbsent();
@@ -271,15 +309,20 @@ describe("OverviewPage", () => {
           failing: [],
         }),
       );
-      s.expect(figure("Received")).toHaveText(/0.*-100\.0% on the day before/);
-      s.expect(figure("Share failed")).toHaveText(/—.*No deliveries settled/);
+      s.expect(figure("Received")).toHaveText(/0.*-100\.0%/);
+      s.expect(figure("Share failed")).toHaveText("Share failed—");
       s.expect(Locator.text("Nothing settled in the last 24 hours")).toExist();
-      s.expect(
-        Locator.text("Nothing was received in the last 24 hours"),
-      ).toExist();
-      s.expect(
-        Locator.text("No delivery failed in the last 24 hours"),
-      ).toExist();
+      // Nothing to rank is what the figures say: no empty tables under them.
+      s.expect(Locator.attr("data-slot", "busiest")).toBeAbsent();
+      s.expect(Locator.attr("data-slot", "failing")).toBeAbsent();
+
+      // Nothing either time is no comparison at all.
+      const still = yield* open();
+      still.loaded(
+        "overview",
+        usageOverview({ totals: {}, previousTotals: {}, busiest: [] }),
+      );
+      still.expect(figure("Delivered")).toHaveText("Delivered0");
     }),
   );
 
@@ -372,7 +415,7 @@ describe("OverviewPage", () => {
         s.expect(list).toHaveText(
           /The canary may have stopped.*1 of 2 scenarios wrong.*Globex: 33\.3% of deliveries failed.*2 usage reports could not be recorded.*1 environment is suspended/,
         );
-        s.expect(list).toHaveText(/last checked 20m ago/);
+        s.expect(list).toHaveText(/Last checked 20m ago/);
         s.expect(
           HtmlLocator.role("link", { name: "See what is wrong" }),
         ).toHaveAttribute("href", "/canary?verdict=wrong");
