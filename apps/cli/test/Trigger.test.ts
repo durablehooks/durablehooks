@@ -158,7 +158,7 @@ describe("Trigger.choose", () => {
     ]) {
       const chosen = Trigger.choose(input);
       expect(Result.isFailure(chosen) && chosen.failure.message).toContain(
-        "zapier has no test events (it does not verify as a provider)",
+        "zapier has no test events of its own. Pick a provider with --as",
       );
     }
   });

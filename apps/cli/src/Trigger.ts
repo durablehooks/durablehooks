@@ -77,7 +77,7 @@ export const choose = (input: {
     if (input.list || Option.isSome(input.event)) {
       return Result.fail(
         new TriggerUsage({
-          message: `${source} has no test events (it does not verify as a provider). Pick a provider with --as (${providerList}), or send a sample: dh trigger ${source}`,
+          message: `${source} has no test events of its own. Pick a provider with --as (${providerList}), or send a sample: dh trigger ${source}`,
         }),
       );
     }

@@ -68,7 +68,7 @@ export const dh = Command.make("dh").pipe(
     environment: Flag.String("environment").pipe(
       Flag.withAlias("e"),
       Flag.withDescription(
-        "Environment to act on (default: from dh use) [$DURABLEHOOKS_ENVIRONMENT]",
+        "Environment to act on (default: the API key's, else from dh use, else local) [$DURABLEHOOKS_ENVIRONMENT]",
       ),
       Flag.withFallbackConfig(Config.String("DURABLEHOOKS_ENVIRONMENT")),
       Flag.withSchema(EnvironmentId),

@@ -55,7 +55,7 @@ export const trigger = Command.make(
     ),
     event: Argument.String("event").pipe(
       Argument.withDescription(
-        "Event name, such as invoice.paid (omit to list them)",
+        "Event name, such as invoice.paid (omit to list them, or send a sample)",
       ),
       Argument.optional,
     ),
@@ -163,6 +163,6 @@ export const trigger = Command.make(
 ).pipe(
   Command.withShortDescription("Send a signed test event"),
   Command.withDescription(
-    "Send a provider's test event from a source, signed with the source's secret. With no event, list the events",
+    "Send a provider's test event from a source, signed with the source's secret. With no event, list the events, or send a sample if the source has none",
   ),
 );
