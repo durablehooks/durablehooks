@@ -942,7 +942,7 @@ the directory's environments whose object answers (`SecretsKeyRotation`
 in `contexts/tenancy`). A tooltip on the Fingerprint column says what it
 is for: compare it with the one `bun run bootstrap:key` prints for the
 offline copy; the same fingerprint is the same key. A key the Worker could not read is "Could not
-be read", with a banner; a directory with no environment is "No
+be read" in its row, with what to do in a tooltip; a directory with no environment is "No
 environment to ask yet"; none answering is "No environment answered", with
 why the last did not. Nothing public reaches it.
 
