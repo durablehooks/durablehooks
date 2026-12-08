@@ -649,8 +649,10 @@ An environment's screens are drawn in one frame (`EnvironmentPage.ts`, on
 `#ui/sidebar`): a bar across the whole top of the window, starting with
 the mark and the workspace and environment switchers in a row, slashes
 between them (then how a local environment's machine stands), with the
-search and the screen's "Live" at its end, and under it a sidebar down
-the left with the screens (Overview, Requests, Deliveries with what is
+search and the screen's "Live" at its end (on a stack with sign-in off,
+`local` alone in the switchers' place, "Sign-in off" on hover,
+`data-slot=stack-environment`, and its machine said only once one has
+connected), and under it a sidebar down the left with the screens (Overview, Requests, Deliveries with what is
 failed now, Issues, Connections), and at its foot Settings, Docs and the
 account menu. From `md` up the bar stays at the top as the page scrolls,
 and the sidebar and a list's panel (`#ui/split`) stay under it. The
@@ -679,17 +681,21 @@ its last attempt not a success), then **Failed** (deliveries failed in
 the window); more than two are one banner. Each says what it last
 answered, how many wait and when the next attempt is, and links to the
 Deliveries list narrowed to it and `pending` or `failed`. A source with no
-secret, or failing every check, has its banner between the two. Delivered
-is a share of everything settled in the window and everything pending now,
-never 100% while something waits; Failed says how many are retrying. The
-chart's series are the counts' (delivered, failed by slot): they cannot
-say what is retrying per slot, so it draws none. Destinations and Sources
-are health tables: a destination's state, last answer, next try and
-delivered of its total; a source's count, its verification (Not
-verified · Set up, Verified, Held N, No secret, Not in routing) and its
-share delivered. What a destination waits on comes from the activity's
-`retrying`, `nextAttemptAt` and `lastAttempt` (docs/definition.md,
-"Counts"); routing is read for each destination's host.
+secret, or failing every check, has its banner between the two. Each
+figure is a label, a value and at most one line under it, a comparison or
+the one number that qualifies it, and nothing when there is nothing to
+say. Delivered is a share of everything settled in the window and
+everything pending now, never 100% while something waits; Failed says how
+many are retrying. The chart's series are the counts' (delivered, failed
+by slot): they cannot say what is retrying per slot, so it draws none.
+Destinations and Sources are health tables: a destination's name (where
+it goes is Connections'), its state, its last response with the next try
+under it, and delivered of its total; a source's count, its verification
+(Not verified · Set up, Verified, Held N, No secret, Not in routing) and
+its share delivered. What a destination waits on comes from the
+activity's `retrying`, `nextAttemptAt` and `lastAttempt`
+(docs/definition.md, "Counts"); routing is read only on the person's own
+local environment, for whether it sends anything through a machine.
 
 Requests and Deliveries open a row's request in a panel beside the list
 (`#ui/split`), so a person reads one and stays where they were. The panel
@@ -698,8 +704,9 @@ the same queries, Commands, keys, `data-slot`s and rules as the request's
 own page (`layout: "page"`, at `Request`, which stays for links, sharing
 and "Open on its own page"), laid out narrower: a bar with the
 identifier, its own page and a close (which it emits as `Closed`), then
-a compact head, and the same timeline, what is chosen on it (the Verify
-stage's detail whole, Test a secret included) and the body and headers.
+a compact head with the page's facts, and the same timeline (drawn as on
+a phone, with no axis), what is chosen on it (the Verify stage's detail
+whole, Test a secret included) and the body and headers.
 Which request is open is the list's address (`request` in the search of
 both routes), so a link opens both, Back closes it, and paging and
 filters keep it; the list's own read leaves it out (`listArgs`), and
@@ -730,7 +737,10 @@ closed.
 A Requests row is named by its request's event type when it has one
 (`data-slot=event-type`, its method and path faint beside it), and by its
 method and path otherwise; a request's panel and page are titled with it
-too. **Columns** (`components/Columns.ts`, on `#ui/popover`), in the
+too. Beside it a row is marked only for a verdict that needs a look (held,
+or failed and delivered anyway; never verified, which is the usual) and
+for a test event; its identifier and size are the request's own page's.
+**Columns** (`components/Columns.ts`, on `#ui/popover`), in the
 filter bar's actions, shows up to three paths into each JSON body as
 columns of the list: a small form read on submit adds one, a × removes
 one, and it tells the screen only the columns chosen now (`Chose`). They
@@ -781,8 +791,9 @@ address (`state`, `live` when it says nothing: open and acknowledged;
 `all` for none), and opens one in a panel beside the list (`?issue=`,
 `#ui/split`, J/K/Esc as on Requests), read with `GetIssue`: how it stands,
 Acknowledge and Resolve (`AcknowledgeIssue`, `ResolveIssue`, each with
-`pushed`/`unlessPushed`), the last response, and links to the
-destination's deliveries and the last failing request in Requests' panel.
+`pushed`/`unlessPushed`), the last response, which is the link to the
+request that failed, in Requests' panel, with when, and a link to the
+destination's deliveries.
 What an issue is said as is `domain/Issues.ts` (a kind in the timeline's
 and the Overview's words: "503 Service Unavailable", "Timed out", "Could
 not connect"). The list, the sidebar's count and the Overview's banners
@@ -795,24 +806,31 @@ Of signatures (docs/signatures.md, "The dashboard"): a source has a screen
 of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
 under Connections in the sidebar), with a section per thing a person does there,
 each a component that keeps what was done to itself
-(`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`). A
+(`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`), and
+no command under any of them: the commands that do from `dh` what its
+buttons do are one folded `CLI` disclosure at its foot
+(`components/CliCommands.ts`, at most one a screen). A
 request's Verify stage (on its page, and in the panel beside a list) has
 what was the Verification card, Test a secret included (`TrySecret.ts`).
 Connections (`pages/connections/ConnectionsPage.ts`) leads with routing:
 **Where webhooks go**, a map drawn with `#ui/route-map` (each source,
 each destination, a line per connection; its sides and words in
-`domain/RoutingMap.ts`), each source with its day's count and its
-standing (`SourceSetup.standing`, which the Overview's table says too),
-each destination with its health, read off the day's activity
-(`GetActivity`, `domain/DestinationHealth.ts`, the Overview's rule and
-words, drawn by `components/Health.ts` in both), a route to one that
-needs a person red and dashed; then the Sources and Destinations tables,
-each row's state with what puts it right beside it. A source that sent
-webhooks and that routing does not name is on the map, faint, and both
-offer **Add to config** (`connections/AddToConfig.ts`: the line to add
-and `dh apply`, from `domain/RoutingCommands.ts`). A destination's row
-holds its signing secret (`connections/DestinationSecret.ts`: reveal,
-roll), and under the table, folded, "Verify in your code"
+`domain/RoutingMap.ts`), each source with its day's count, each
+destination with its health, how much was delivered and its last answer,
+read off the day's activity (`GetActivity`, `domain/DestinationHealth.ts`,
+the Overview's rule and words), a route to one that needs a person red
+and dashed. The map is the day's numbers and the routes, and offers
+nothing to do: the tables under it say only what it does not, beside what
+acts on it. The Sources table has each source's address, its standing
+(`SourceSetup.standing`, which the Overview's table says too) and its
+secret, with what puts it right beside them. A source that sent webhooks
+and that routing does not name is on the map, faint, and its row offers
+**Add to config** (`connections/AddToConfig.ts`: the line to add and
+`dh apply`, from `domain/RoutingCommands.ts`). The Destinations table
+has no health: a row is its name, its address under it (and `via dh
+listen` or a timeout of its own), and its signing secret
+(`connections/DestinationSecret.ts`: reveal, roll), and under the table,
+folded, "Verify in your code"
 (`VerifyInCode.ts`, with what a delivery carries and a link to the docs
 page that shows the same snippets). What a
 verdict is said as is `domain/Verdict.ts` (the mark, the headline, each
@@ -844,10 +862,17 @@ Deliveries lists turn into `?request=`. A body it cannot edit offers
 Replay (`ReplayInstead`), never for a held request.
 
 A request's page is led by its timeline (docs/timeline.md):
-`pages/requests/RequestPage.ts` draws the pipeline and the timeline's card
-(`components/Timeline.ts`), then what is chosen on it: a stage's detail
-(Verify: the verdict, every check step by step, Check again and Set
-secret; Route: where routing sent it) or an attempt's
+`pages/requests/RequestPage.ts` draws its head, which says each fact once
+(the title, its source and Test as badges, and one line of facts: the
+method and path, its size, when it arrived), then the timeline's card
+(`components/Timeline.ts`): a row per stage, its name and its state in a
+word (`Verified`, `Held`, `Routed`, `Skipped`), and a lane per delivery.
+There is no strip of stages above it: a stage is chosen by its row, an
+attempt by its bar, and a request with no delivery has a Deliver row that
+says `Skipped` in the place of its lanes. Then what is chosen on it, which
+says why: a stage's detail (Verify: the verdict, every check step by
+step, Check again and Set secret; Route: where routing sent it) or an
+attempt's
 (`components/AttemptDetail.ts`, with Replay for its delivery), then the
 body and headers. What is chosen is in the address (`?step=`,
 `?attempt=`, set with `Router.patchSearch`, history replaced), or in the
@@ -860,9 +885,10 @@ checked again. Where each moment goes is `domain/TimelineAxis.ts` (pure:
 the place of a moment as breaks and a share of what stretches, written as
 CSS the browser fits to the card, so nothing is measured; runs of
 attempts that failed alike folded into one bar when the lanes do not fit
-`TimelineAxis.room`), and every sentence `domain/Timeline.ts`. The
-drawing's pieces are `#ui/track`. The countdown to a next attempt is
-`RequestPage`'s `Ticked`, a second at a time only while a lane has a
+`TimelineAxis.room`), and every sentence and each stage's and lane's
+word `domain/Timeline.ts`. The drawing's pieces are `#ui/track`; its
+legend, **Folded time**, is drawn only where a wait was folded. The
+countdown to a next attempt is `RequestPage`'s `Ticked`, a second at a time only while a lane has a
 `Next` step, and the devtools leave it out.
 
 The way in (`pages/signin/`) is what `App.ts` shows anyone signed out, at
@@ -959,8 +985,9 @@ reads have answered and nothing does. It reads the canary's report
 (`GetCanary`) for that alone, apart from usage. Then every tenant's usage
 over a
 window in the address (figures against the window before, a chart, the
-directory's sizes, the busiest and most failing workspaces, storage,
-reports not recorded), from the ledger, a few minutes behind. Usage is
+directory's sizes, the busiest and most failing workspaces, each left out
+when the window has nothing to rank, storage, reports not recorded), from
+the ledger, a few minutes behind. Usage is
 always a read of its own beside the directory's
 (`queries/GetUsageOverview.ts`, `ListWorkspacesUsage`, `RankWorkspaces`,
 `GetWorkspaceUsage`, `GetEnvironmentUsage`, tagged `UsageTag`, read again
@@ -1006,16 +1033,21 @@ at a time and narrowed to a state in the address; the Log's filters
 keeps them. An environment's screen has a **Verification** section, each
 source's verification as an operator may see it, read apart
 (`GetEnvironmentSources`, said by `domain/Verification.ts`), so the screen
-draws without it. What the control plane shares with the dashboard is in the
-component library: `#ui/chart` (with `chartCeiling`), `#ui/trend` (a
+draws without it. Its Usage is the ledger's storage and last report, since
+its Activity says what it did; a deleted environment, which has no
+Activity, shows its figures and chart over 30 days there too. What the
+control plane shares with the dashboard is in the component library: `#ui/chart` (with `chartCeiling`), `#ui/trend` (a
 figure's move, an arrow only when it moved), `#ui/gauge` (a share of a
 limit), and `Format.storage`.
 `pages/secrets-key/SecretsKeyPage.ts` is the secrets key's screen
 (**Secrets key** in the sidebar, `/secrets-key`): under **Keys in use**, each version the
 environment Worker binds, whether it seals or reads (`Seals`, `Reads`), and its
 fingerprint, read through one environment (`GetSecretsKeys`, tagged
-`SecretsKeyTag`), with a tooltip on the Fingerprint column saying to
-compare it with what `bun run bootstrap:key` prints; and **Re-encrypt every environment**, which asks
+`SecretsKeyTag`), with a tooltip on the Fingerprint column naming that
+environment and saying to compare it with what `bun run bootstrap:key`
+prints, and a version that could not be read said in its row, with what
+to do in a tooltip; and **Re-encryption**, empty until a pass is run,
+whose **Re-encrypt every environment** asks
 with `ReasonDialog` and then walks the directory a page at a time, each
 page the `ResealSecrets` Command whose answer starts the next. The pass
 (its reason, where the next page starts, the totals) is the Model
@@ -2002,7 +2034,23 @@ The dashboard and the control plane read like Vercel's and Stripe's: the
 items and the actions explain the screen, not sentences beside them. The
 owner asked for this after finding the screens full of descriptive prose,
 which made the product look generated. The house prose voice is for code,
-docs, `AGENTS.md` and `dh`; the screens speak in labels.
+docs and `AGENTS.md`; the screens speak in labels, and so does everything
+else the service says to a person:
+
+- `dh` speaks in short phrases, as `gh` does: a command's and a flag's
+  help is a phrase (`Filter by source`, `Request ID (req_...)`), a result
+  is rows of a key and a value (`VerdictFormat.row`), a hint is one line,
+  and where a change was made is one line on stderr (`→ <place> at <api>`,
+  `Dh.whereLine`). An error is what happened, then what to do.
+- Account mail is a subject that says what it is, one line of context
+  naming the address, the code or the link, when it expires, and one line
+  for whoever did not ask (`RenderedMail.ts`). An alert is a title, a
+  line of facts and a link to the issue (`Wording.ts` in
+  `contexts/alerts`).
+- The API's and ingest's refusals are what happened and what to do, a
+  line each (`Invalid API key. Use another, or sign in.`).
+
+On a screen:
 
 - A screen's or a section's head is a title, a badge or two and its
   actions. `PageHeader`'s and `SectionHeader`'s `meta` holds facts about
@@ -2023,7 +2071,8 @@ docs, `AGENTS.md` and `dh`; the screens speak in labels.
   An error is what happened and what to do, one line each at most.
 - A command to copy needs no sentence before it; a field needs a label and
   a placeholder that shows its shape, and a hint only for a limit that
-  would surprise.
+  would surprise. A screen's commands from `dh` are one folded `CLI`
+  disclosure (`components/CliCommands.ts`), never one under each action.
 
 ### Files and names
 
