@@ -173,9 +173,7 @@ journey(
 
     const plain = yield* dh.run("send", "unrouted", "-d", "{}");
     expect(plain.code).toBe(0);
-    expect(plain.stdout).toContain(
-      "No connection sends unrouted anywhere: it is stored and sent nowhere.",
-    );
+    expect(plain.stdout).toContain("Deliveries  none (unrouted is not routed)");
   }),
 );
 

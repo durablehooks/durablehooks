@@ -225,7 +225,7 @@ journey(
     const nowhere = yield* dh.run("requests", "replay", sent.id);
     expect(nowhere.code).toBe(0);
     expect(nowhere.stdout).toContain(
-      "routing sends this request's source nowhere",
+      "Nothing replayed: the request's source is not routed.",
     );
 
     yield* dh.write(

@@ -165,7 +165,7 @@ journey(
     );
     const applied = yield* dh.run("apply");
     expect(applied.code).toBe(0);
-    expect(applied.stderr).toContain(`at ${open.apiUrl}.`);
+    expect(applied.stderr).toContain(`at ${open.apiUrl}\n`);
     // `dh apply` prints the address to send to.
     const address = /(http:\/\/\S+\/in\/\S+\/stripe)/.exec(applied.stdout)?.[1];
     expect(address).toBe(`${open.ingestUrl}/in/${environment}/stripe`);

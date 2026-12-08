@@ -397,7 +397,7 @@ journey(
           "15 seconds",
         );
         yield* process.line(
-          /^ +stripe is verified: deliveries carry a fresh Stripe-Signature for your Stripe secret\.$/,
+          /^ +stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret$/,
           "15 seconds",
         );
         // The secret printed is the destination's, as reveal prints it.
