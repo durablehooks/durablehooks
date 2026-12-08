@@ -276,14 +276,18 @@ state as CI:
 bun alchemy deploy --stage prod --profile durablehooks
 ```
 
-`prod`'s Workers are named `www`, `api`, `in` and `admin`, so until there
-is a domain it is served at `https://www.durablehooks.workers.dev` (the
-site and dashboard), `https://api.durablehooks.workers.dev` (the API, and
-what `dh login --api-url` takes), `https://in.durablehooks.workers.dev`
-(ingest) and `https://admin.durablehooks.workers.dev` (the control plane).
-With `DURABLEHOOKS_DOMAIN` the control plane is `admin.<domain>`. Each
+`prod` is deployed with `DURABLEHOOKS_DOMAIN=durablehooks.com`, written in
+`deploy.yml`, so it is served at `https://durablehooks.com` (the site and
+dashboard), `https://api.durablehooks.com` (the API, and what
+`dh login --api-url` takes), `https://in.durablehooks.com` (ingest) and
+`https://admin.durablehooks.com` (the control plane). The domain is fixed
+for good: every passkey is bound to it. Its Workers are named `www`, `api`,
+`in` and `admin`, so their `workers.dev` addresses
+(`https://www.durablehooks.workers.dev` and the rest) still answer. Each
 Worker takes its short name from the stage, so no other stage can take
-`prod`'s, and `prod` can never lose them.
+`prod`'s, and `prod` can never lose them. It sends account mail from
+`noreply@mail.durablehooks.com`, also written in `deploy.yml`, on the
+sending subdomain the bootstrap stack makes.
 
 Who may sign in to the control plane is a secret, `DURABLEHOOKS_OPERATORS`,
 in the account's Secrets Store: addresses separated by commas, compared
@@ -405,13 +409,19 @@ from, and nowhere else.
 
 What `prod` is deployed into, and cannot make for itself, is a stack of
 its own, `bootstrap/bootstrap.run.ts`, run by hand from a laptop, never by
-CI. It owns five things: the operators' list; the key environments'
+CI. It owns six things: the operators' list; the key environments'
 secrets are encrypted with, `DURABLEHOOKS_SECRETS_KEY`; CI's Cloudflare
 token, an account API token named `durablehooks-ci-deploy`; the
 repository's `production` environment, from which only `main` may deploy,
 with the secrets `CLOUDFLARE_API_TOKEN` (that token) and
-`CLOUDFLARE_ACCOUNT_ID`; and the Slack app's token on that environment,
-when it is given it. Its state
+`CLOUDFLARE_ACCOUNT_ID`; the Slack app's token on that environment,
+when it is given it; and `mail.durablehooks.com`, the subdomain account
+mail is sent from, set up for Cloudflare Email Sending, which makes its
+DNS records, with message previews off, since account mail carries
+sign-in codes. The `durablehooks.com` zone itself is not the bootstrap's:
+it must be in the account first, and the run stops, before anything is
+planned, if it is not. The run's output says whether the subdomain is
+enabled: mail sends once its records have validated. Its state
 is in Cloudflare's state store, beside `prod`'s, so any laptop signed in
 to the account can run it.
 
@@ -429,11 +439,14 @@ whether Slack is set. Alchemy prefers `CLOUDFLARE_API_TOKEN` and
 `GITHUB_TOKEN` in the shell to the profile, so leave them unset unless
 they are meant.
 
-CI's token can do exactly what a deploy of `prod` does, on the one
-account: Workers Scripts, D1, Queues and Secrets Store, each Write. The
-list, and why each is there, is in `bootstrap/src/CiDeployToken.ts`. A
-change to the stack that needs a new kind of Cloudflare resource or
-binding (an R2 bucket, a KV namespace, a custom domain) adds its
+CI's token can do exactly what a deploy of `prod` does: on the one
+account, Workers Scripts, D1, Queues and Secrets Store, each Write; and on
+the one zone, `durablehooks.com`, Zone Read and Workers Routes Write, for
+the Workers' custom domains. The `send_email` binding needs nothing more:
+it is a setting of the Worker's script. The lists, and why each group is
+there, are in `bootstrap/src/CiDeployToken.ts`. A change to the stack
+that needs a new kind of Cloudflare resource or binding (an R2 bucket, a
+KV namespace, a DNS record) adds its
 permission there, in the same pull request, and the bootstrap is run
 before the pull request merges: the token is changed in place, its value
 stays the same, and the deploy after the merge has what it needs. CI
