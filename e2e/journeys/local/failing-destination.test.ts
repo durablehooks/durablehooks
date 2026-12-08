@@ -29,8 +29,10 @@
  *
  * While one delivery waits on a destination that does not answer, the
  * dispatcher takes no other batch, so deliveries to other destinations are
- * late (e2e/README.md, "What this suite found"). That is an expected
- * failure here too.
+ * late (e2e/README.md, "What this suite found"). That expected failure is
+ * in `test/integration/deliver.test.ts`, on a stack no other file sends
+ * to: here other files' journeys can fill the queue until it starts a
+ * second batch, which sends the other delivery on time and passes it.
  */
 import { expect } from "bun:test";
 import { type Duration, Effect, Schema } from "effect";
@@ -239,61 +241,6 @@ journey(
     });
   }),
   { concurrent: true },
-);
-
-journey(
-  "a destination that does not answer does not hold up a delivery to another destination",
-  Effect.gen(function* () {
-    const open = yield* OpenStack;
-    const acme = yield* Acme;
-    // Does not answer for longer than its destination waits: four seconds.
-    const hanging = yield* scripted("hanging", { delayMs: 30_000 });
-    const prompt = yield* Names.receiver("prompt");
-    const environment = yield* Names.environment;
-    const dh = yield* Dh.make({ local: open, environment });
-    yield* dh.write(
-      "durablehooks.config.ts",
-      `export default ${JSON.stringify({
-        destinations: {
-          hanging: { url: hanging.url, timeoutSeconds: 4 },
-          prompt: { url: acme.hook(prompt) },
-        },
-        connections: [
-          { source: "slow", destination: "hanging" },
-          { source: "orders", destination: "prompt" },
-        ],
-      })};\n`,
-    );
-    expect((yield* dh.run("apply")).code).toBe(0);
-
-    yield* acme.emit({
-      to: `${open.ingestUrl}/in/${environment}/slow`,
-      json: {},
-    });
-    // The hanging destination has its request: that delivery is being sent.
-    expect(
-      (yield* acme.received(hanging.receiver, { wait: 1, timeout: 20_000 }))
-        .count,
-    ).toBe(1);
-    yield* acme.emit({
-      to: `${open.ingestUrl}/in/${environment}/orders`,
-      json: { order: 1003 },
-    });
-
-    // A delivery to an app that answers at once takes well under a second;
-    // two is generous. It must not wait for the other destination's four.
-    const page = yield* acme.received(prompt, { wait: 1, timeout: 2_000 });
-    yield* gap(() => expect(page.count).toBe(1));
-  }),
-  {
-    // Not concurrent: the local queue sends one batch at a time, but starts
-    // a second beside it once ten messages wait. The file's concurrent
-    // journeys retry once a second, and can fill that backlog while this
-    // one's batch waits on the hanging destination, so the prompt delivery
-    // would go out in a second batch and say nothing of the dispatcher.
-    failing:
-      "while a delivery waits on a destination that does not answer, the dispatcher takes no other batch: the other destination is sent its webhook only when the first gives up, four seconds later",
-  },
 );
 
 journey(
