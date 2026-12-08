@@ -5,7 +5,7 @@
  * which names the `durablehooks` profile itself: the default profile is
  * someone's own account.
  *
- * It owns five things:
+ * It owns six things:
  *
  * - The operators' list: the `DURABLEHOOKS_OPERATORS` secret in the
  *   account's Secrets Store, which the admin and API Workers look up and
@@ -30,9 +30,16 @@
  *   the only way a key is ever given to this stack. `bun run
  *   bootstrap:key` prints the offline copy (`key.ts`).
  * - CI's Cloudflare token, an account token with exactly what a deploy of
- *   `prod` needs (`CiDeployToken`). Cloudflare shows its value once, when
- *   it is made; Alchemy keeps it in this stack's state and gives it to
- *   GitHub, and nobody sees it.
+ *   `prod` needs (`CiDeployToken`): the account's groups on the account,
+ *   and on the service's zone (`Domain`) what the Workers' custom domains
+ *   need. Cloudflare shows its value once, when it is made; Alchemy keeps
+ *   it in this stack's state and gives it to GitHub, and nobody sees it.
+ * - The subdomain account mail is sent from, `mail.durablehooks.com`, set
+ *   up for Cloudflare Email Sending on the service's zone, which makes its
+ *   DNS records itself (DKIM, SPF, the return path). The deploy sends from
+ *   an address on it (`DURABLEHOOKS_MAIL_FROM` in `deploy.yml`). Previews
+ *   are off: account mail carries sign-in codes, and with them on
+ *   Cloudflare keeps a copy of each message for seven days.
  * - The GitHub environment `production`, which only `main` may deploy
  *   from, and its secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
  * - The Slack app's bot token CI deploys with, the secret
@@ -43,6 +50,10 @@
  *   next deploy. It is not protected (below), since removing it is what
  *   leaving it out asks. Which channels notices go to is not here:
  *   operators choose them in the control plane.
+ *
+ * The zone itself is not made here: the domain was moved into the account
+ * by hand, and the run stops, before anything is planned, if its zone is
+ * not in the account.
  *
  * Its state is in Cloudflare's state store, as `prod`'s is, so it is not
  * tied to one laptop: `bun alchemy state bootstrap --backend cloudflare` is
@@ -81,6 +92,7 @@ import { keyring } from "@durablehooks/secrets-store/SecretsKeyring";
 import { OperatorListValue } from "@durablehooks/tenancy/domain/OperatorListValue";
 import { fileURLToPath } from "node:url";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import {
   Config,
   ConfigProvider,
@@ -92,6 +104,7 @@ import {
   Schema,
 } from "effect";
 import { ciDeployPolicies } from "./src/CiDeployToken.ts";
+import { domain, sendingSubdomain } from "./src/Domain.ts";
 import { filesSetting } from "./src/EnvFiles.ts";
 import { KeptKeyProvider } from "./src/KeptKey.ts";
 import { anyRestoreVariable, restoresFrom } from "./src/Restore.ts";
@@ -199,6 +212,29 @@ const slack = Effect.gen(function* () {
 });
 
 /**
+ * The service's zone, which must already be in the account: the domain is
+ * moved into it by hand, and nothing here makes or adopts the zone.
+ */
+const zoneOf = (accountId: string) =>
+  Effect.gen(function* () {
+    const zone = yield* Cloudflare.Zone.findZoneByName({
+      accountId,
+      name: domain,
+    }).pipe(Effect.orDie);
+    if (zone === undefined) {
+      return yield* Effect.die(
+        new Error(
+          [
+            `The zone ${domain} is not in this Cloudflare account. The service is served at it and sends its mail from it, so it must be in the account before the bootstrap runs.`,
+            "Add the domain to the account (or move it in), and run the bootstrap again. Nothing was changed.",
+          ].join("\n"),
+        ),
+      );
+    }
+    return zone.id;
+  });
+
+/**
  * The secrets keys to restore, from the environment of the process running
  * the bootstrap, never from a file: a `.env` that sets any variable of a
  * restore stops the run, as one that sets the list does. Each is checked
@@ -244,6 +280,7 @@ export default Alchemy.Stack(
     const app = yield* slack;
     const restoring = yield* restores;
     const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
+    const zoneId = yield* zoneOf(accountId);
 
     yield* Cloudflare.SecretsStore.Secret("OperatorList", {
       store: Cloudflare.SecretsStore.Store.lookup({ name: storeName }),
@@ -259,8 +296,15 @@ export default Alchemy.Stack(
     const token = yield* Cloudflare.ApiToken.AccountApiToken("CiDeployToken", {
       name: "durablehooks-ci-deploy",
       accountId,
-      policies: ciDeployPolicies(accountId),
+      policies: ciDeployPolicies(accountId, zoneId),
     });
+
+    // Adopted if it was set up by hand: a sending subdomain holds nothing a
+    // run could lose, and its name on the zone is its identity.
+    const mail = yield* Cloudflare.Email.SendingSubdomain(
+      "MailSendingSubdomain",
+      { zoneId, name: sendingSubdomain, previewEnabled: false },
+    ).pipe(Alchemy.AdoptPolicy.adopt(true));
 
     const production = yield* GitHub.Environment("Production", {
       ...repository,
@@ -296,6 +340,13 @@ export default Alchemy.Stack(
 
     return {
       ciToken: token.name,
+      mail: mail.enabled.pipe(
+        Output.map((enabled) =>
+          enabled
+            ? `sending from ${sendingSubdomain}`
+            : `${sendingSubdomain} is not enabled yet: its DNS records have not validated, and mail will not send until they do`,
+        ),
+      ),
       environment: production.htmlUrl,
       slack: Option.isSome(app.token)
         ? "set: choose its channels in the control plane, under Settings"
