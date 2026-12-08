@@ -147,6 +147,18 @@ push again. The work is done when CI passes, not when the checks you chose
 pass. Run `bun run verify` locally only when asked, or when there is no
 pull request to push to.
 
+**CodeRabbit is not a check to wait for.** It reviews a pull request once,
+when it is opened, in about ten minutes, and posts no check
+(`.coderabbit.yaml`). A pull request merges when CI passes, whether or not
+it has reviewed. Review your own diff while CI runs (Claude Code's
+`/code-review`), so what a reviewer would find is found before the merge.
+When CodeRabbit's review comes, before the merge or after it, read each
+finding against the code as it is now, and put what is real right in the
+same pull request if it is still open, or in a follow-up from `main` if it
+merged. Never hold a merge for it, and never push only to have it review
+again: ask with `@coderabbitai review` when a change is large enough to
+want a second look.
+
 **When you brief a subagent,** name the files its slice should be checked
 with, tell it to run `bun run verify:fast` and those files and not
 `verify`, and ask it to report which it ran. The session that pushes reads
