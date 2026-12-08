@@ -192,13 +192,14 @@ export const OverviewPageNoDeps = Html.component({
           ? undefined
           : { environmentId: props.route.params.environmentId },
     },
-    // On the person's own local environment, whether routing sends
+    // Only for the person's own local environment: whether routing sends
     // anything through a machine.
     routing: {
       query: GetRouting,
-      args: ({ props }) => ({
-        environmentId: props.route.params.environmentId,
-      }),
+      args: ({ props }) =>
+        props.local === null
+          ? undefined
+          : { environmentId: props.route.params.environmentId },
     },
     // The live issues, so a failing destination's banner can open its own:
     // the entry the sidebar's count reads.

@@ -343,11 +343,14 @@ export const ConnectionsPageNoDeps = Html.component({
             h.div
               .class(cn("mt-1 text-xs text-muted-foreground"))
               .children("Sent nowhere"),
-          // Where it goes, in words, where the lines are not drawn.
+          // Where it goes, in words, where the lines are not drawn: wrapped,
+          // since it is the only place a phone says it.
           row.destinations.length > 0 &&
             h.div
               .class(
-                cn("mt-1 truncate text-xs text-muted-foreground sm:hidden"),
+                cn(
+                  "mt-1 text-xs wrap-break-word text-muted-foreground sm:hidden",
+                ),
               )
               .children(
                 `To ${row.destinations.map((each) => each.name).join(", ")}`,

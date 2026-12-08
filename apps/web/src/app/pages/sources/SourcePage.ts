@@ -235,12 +235,10 @@ export const SourcePageNoDeps = Html.component({
     };
 
     /**
-     * A row of the last failures: its mark only where it is not the
-     * card's own word (a held one among held ones says nothing more),
+     * A row of the last failures: its mark (held, or delivered anyway),
      * whether it is a test, why, and when.
      */
-    const failureRow = (heldCard: boolean) => (item: RequestListEntry) => {
-      const mark = Verdict.markOf(item.verification);
+    const failureRow = (item: RequestListEntry) => {
       const reason =
         item.verification === null
           ? undefined
@@ -257,13 +255,7 @@ export const SourcePageNoDeps = Html.component({
               ),
               class: cn("inline-flex items-center gap-1.5"),
             }).children(
-              mark !== (heldCard ? "held" : "delivered")
-                ? VerdictMark(h, item.verification)
-                : // The link still needs a name: the card's word, unseen.
-                  mark !== null &&
-                    h.span
-                      .class(cn("sr-only"))
-                      .children(Verdict.markLabels[mark]),
+              VerdictMark(h, item.verification),
               item.test && TestMark(h),
             ),
           ),
@@ -288,16 +280,15 @@ export const SourcePageNoDeps = Html.component({
         );
     };
 
-    // What it holds, when anything is held; otherwise its last failures,
-    // as report mode delivers them. How many are held is the head's
-    // standing and the button's, so the title carries no count.
-    const held = (source: SourceOverview) => {
-      const heldCard = source.heldNow.count > 0;
-      return Card(h, { class: cn("overflow-hidden") })
+    // Its last failures, held or delivered anyway, each row marked which.
+    // How many are held is the head's standing and the button's, so the
+    // title carries no count.
+    const held = (source: SourceOverview) =>
+      Card(h, { class: cn("overflow-hidden") })
         .attrs({ id: "failures", "data-slot": "source-failures" })
         .children(
           CardHeader(h).children(
-            CardTitle(h).children(heldCard ? "Held" : "Failed verification"),
+            CardTitle(h).children("Failed verification"),
             h.span.class(cn("flex-1")),
             h.a
               .class(buttonVariants({ variant: "outline", size: "sm" }))
@@ -330,11 +321,10 @@ export const SourcePageNoDeps = Html.component({
               page.items.length === 0
                 ? State(h, { title: "Nothing has failed" })
                 : Table(h).children(
-                    TableBody(h).children(page.items.map(failureRow(heldCard))),
+                    TableBody(h).children(page.items.map(failureRow)),
                   ),
           }),
         );
-    };
 
     // What the head does not say: the tolerance, where it goes, and the
     // day's count, with what failed beside it when anything did. How it

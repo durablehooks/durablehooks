@@ -790,20 +790,21 @@ describe("a source's screen", () => {
         s.expect(
           Locator.text("https://in.acme.test/in/k3x9/stripe"),
         ).toHaveCount(1);
-        // What it holds, titled: the count is the head's and the
-        // button's, and a held row among held ones is not marked so.
+        // Its failures, titled for all of them: the count held is the
+        // head's and the button's, and each row is marked held or
+        // delivered.
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "source-failures"),
-            HtmlLocator.role("heading", { name: "Held" }),
+            HtmlLocator.role("heading", { name: "Failed verification" }),
           ),
         ).toExist();
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "source-failures"),
-            Locator.attr("data-verdict"),
+            Locator.attr("data-verdict", "held"),
           ),
-        ).toBeAbsent();
+        ).toExist();
         // Its facts are what the head does not say.
         s.expect(Locator.text("Held now")).toBeAbsent();
         s.expect(Locator.text("Verifies")).toBeAbsent();
@@ -2201,10 +2202,7 @@ describe("the Overview, where sources verify", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s
-            .loaded("routing", routing())
-            .loaded("issues", noIssues)
-            .loaded("alerts", noAlerts),
+          s.loaded("issues", noIssues).loaded("alerts", noAlerts),
         ),
       ),
     );

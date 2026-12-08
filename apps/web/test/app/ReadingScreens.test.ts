@@ -56,7 +56,6 @@ describe("OverviewPage", () => {
         Effect.sync(() =>
           s
             .loaded("sources", sources())
-            .loaded("routing", routing())
             .loaded("issues", noIssues)
             .loaded("alerts", noAlerts),
         ),
@@ -100,6 +99,16 @@ describe("OverviewPage", () => {
       },
     ],
   });
+
+  it.effect("reads routing only on the person's own local environment", () =>
+    Effect.gen(function* () {
+      const s = yield* open();
+      expect(
+        s.current.queryInfo().find((query) => query.name === "routing")?.args,
+      ).toBeUndefined();
+      s.keepPending("activity");
+    }),
+  );
 
   it.effect("sums up the window: received, delivered, failed, response", () =>
     Effect.gen(function* () {
@@ -389,16 +398,14 @@ describe("OverviewPage", () => {
           local: null,
         });
         s.loaded("issues", noIssues).loaded("alerts", noAlerts);
-        s.loaded("routing", routing())
-          .loaded(
-            "sources",
-            sources(
-              source("stripe"),
-              source("github", { verify: "github", secret: sourceSecret() }),
-              source("linear", { inRouting: false, destinations: [] }),
-            ),
-          )
-          .loaded("activity", activity());
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe"),
+            source("github", { verify: "github", secret: sourceSecret() }),
+            source("linear", { inRouting: false, destinations: [] }),
+          ),
+        ).loaded("activity", activity());
 
         const table = Locator.attr("data-slot", "sources");
         const row = (name: string) => Locator.attr("data-source", name);
@@ -554,7 +561,7 @@ describe("OverviewPage", () => {
             },
           ],
         });
-        s.loaded("routing", routing()).loaded("activity", quiet);
+        s.loaded("activity", quiet);
         const stripe = Locator.attr("data-source", "stripe");
         s.expect(
           Locator.inside(stripe, Locator.text("Not routed")),

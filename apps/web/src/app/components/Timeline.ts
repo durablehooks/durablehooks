@@ -837,31 +837,33 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
               ),
           ];
         case "Ended": {
-          // The lane's word says it failed; why only where no attempt says it.
+          // The lane's word says it failed; this line says where, and why:
+          // a machine's reason, or its retries used up, which a lane
+          // replayed since would otherwise not show.
           const why = Words.endedWhy(step);
           const replays = replayedFromLane(
             each,
             index === each.steps.length - 1,
           );
-          return why === null && !replays
-            ? []
-            : [
-                TrackListItem(h, { gap: "" })
-                  .key(`ended-${index}`)
-                  .children(
-                    h.span.children(
-                      why !== null &&
-                        h.span
-                          .class(cn("block text-destructive"))
-                          .attr("title", Words.endedText(step))
-                          .children(why),
-                      replays &&
-                        h.span
-                          .class(cn("mt-1.5 block"))
-                          .children(ReplayLane(h, options, each)),
-                    ),
-                  ),
-              ];
+          return [
+            TrackListItem(h, { gap: "" })
+              .key(`ended-${index}`)
+              .children(
+                h.span.children(
+                  h.span
+                    .class(cn("block text-destructive"))
+                    .attr(
+                      "title",
+                      why === null ? undefined : Words.endedText(step),
+                    )
+                    .children(why ?? Words.endedText(step)),
+                  replays &&
+                    h.span
+                      .class(cn("mt-1.5 block"))
+                      .children(ReplayLane(h, options, each)),
+                ),
+              ),
+          ];
         }
         case "Waited":
           return step.reason === "retry"

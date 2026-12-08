@@ -284,9 +284,10 @@ Then it counts what the environment received and delivered over the last
 hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 
 - **Requests received**, against the window before.
-- **Delivered**: the share delivered of every delivery in the window and
-  every one still pending, such as `18 of 30`, so it never says
-  everything was delivered while some wait.
+- **Delivered**: the share delivered of the deliveries settled in the
+  window (a replayed one each time it settles) and those pending now, such
+  as `18 of 30`, so it never says everything was delivered while some
+  wait.
 - **Failed**, and how many are retrying (`12 retrying`).
 - **Median response**: how quickly your app answered, with the 95th
   percentile.

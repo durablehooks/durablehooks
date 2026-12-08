@@ -653,7 +653,6 @@ describe("OverviewPage", () => {
         Effect.sync(() =>
           s
             .loaded("sources", sources())
-            .loaded("routing", routing())
             .loaded("issues", noIssues)
             .loaded("alerts", noAlerts),
         ),

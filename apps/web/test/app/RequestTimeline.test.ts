@@ -799,6 +799,20 @@ describe("on a phone", () => {
   );
 });
 
+describe("on a phone, a delivery that used up its retries", () => {
+  it.effect("says where they ran out, before a replay", () =>
+    Effect.gen(function* () {
+      const s = yield* open(failedThenReplayed(), {
+        search: { attempt: attemptId(5, 7) },
+      });
+      s.loaded("attempt", billingAnswered());
+      s.expect(onPhone(Locator.attr("data-lane", "deploys"))).toHaveText(
+        /Attempt 6 · .*Retries used up.*Replayed.*Attempt 7/,
+      );
+    }),
+  );
+});
+
 describe("choosing on the timeline", () => {
   it.effect("an attempt: the address says it, and it is read whole", () =>
     Effect.gen(function* () {
