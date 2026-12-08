@@ -384,6 +384,12 @@ describe("Tail.run", () => {
           "12",
         ]);
         expect(asked).toEqual([requestId(1), requestId(2)]);
+        // Said once, across the connection given up and the next: it is
+        // said again only once tail has caught up to half its room. Counted
+        // before the reads are let go, since as they finish it does catch
+        // up, and the fourth row may then find it behind again, or not,
+        // depending on which comes first.
+        expect(tags(events).filter((tag) => tag === "Behind")).toHaveLength(1);
         open = true;
         yield* until("four lines", () => printed.length === 4);
         expect(printed).toEqual([
@@ -392,7 +398,6 @@ describe("Tail.run", () => {
           requestId(3),
           requestId(4),
         ]);
-        expect(tags(events).filter((tag) => tag === "Behind")).toHaveLength(1);
         yield* Fiber.interrupt(fiber);
       }),
   );
