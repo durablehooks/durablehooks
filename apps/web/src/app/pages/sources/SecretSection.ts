@@ -478,7 +478,7 @@ export const SecretSectionNoDeps = Html.component({
                           ? "It and any previous one are deleted."
                           : verify.mode === "enforce"
                             ? "Every webhook from it is held until a secret is set."
-                            : "Every webhook from it fails verification until a secret is set.",
+                            : "Every webhook from it fails verification, and is still delivered, until a secret is set.",
                       ),
                     ),
                     AlertDialogFooter(h).children(

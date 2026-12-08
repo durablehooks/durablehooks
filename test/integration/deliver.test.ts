@@ -336,25 +336,23 @@ test(
       );
       yield* gap(() => expect(Option.isSome(promptly)).toBe(true));
     }).pipe(
-      // The hanging attempt answers, and is not retried, so it holds up
-      // none of the file's later tests.
-      Effect.ensuring(
-        Effect.sync(letGo).pipe(
-          Effect.andThen(settled(hangingId)),
-          Effect.ignore,
-        ),
+      // The stack is this file's own and its tests run one after another,
+      // so the queue holds only this test's two messages, and sends them a
+      // batch at a time. The end-to-end layer shares one stack between
+      // files, whose messages could make the local queue start a second
+      // batch beside the first and send the prompt delivery in it, passing
+      // this test.
+      failing(
+        "while a delivery waits on a destination that does not answer, the dispatcher takes no other batch: the other destination is sent its webhook only when the first gives up, four seconds later",
       ),
+      // Let go however it ends, so a failure does not leave `/hangs` held.
+      Effect.ensuring(Effect.sync(letGo)),
     );
-  }).pipe(
-    // The stack is this file's own and its tests run one after another, so
-    // the queue holds only this test's two messages, and sends them a batch
-    // at a time. The end-to-end layer shares one stack between files, whose
-    // messages could make the local queue start a second batch beside the
-    // first and send the prompt delivery in it, passing this test.
-    failing(
-      "while a delivery waits on a destination that does not answer, the dispatcher takes no other batch: the other destination is sent its webhook only when the first gives up, four seconds later",
-    ),
-  ),
+    // The hanging attempt answered, and is not retried, so it holds up none
+    // of the file's later tests. A test that could not see it settle fails,
+    // expected gap or not.
+    yield* settled(hangingId);
+  }),
   timeout,
 );
 
