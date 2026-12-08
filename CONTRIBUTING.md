@@ -442,7 +442,8 @@ they are meant.
 CI's token can do exactly what a deploy of `prod` does: on the one
 account, Workers Scripts, D1, Queues and Secrets Store, each Write; and on
 the one zone, `durablehooks.com`, Zone Read and Workers Routes Write, for
-the Workers' custom domains. The `send_email` binding needs nothing more:
+the Workers' custom domains, and Dynamic URL Redirects Write, for the
+redirect from `www.` to the domain. The `send_email` binding needs nothing more:
 it is a setting of the Worker's script. The lists, and why each group is
 there, are in `bootstrap/src/CiDeployToken.ts`. A change to the stack
 that needs a new kind of Cloudflare resource or binding (an R2 bucket, a

@@ -63,6 +63,10 @@ export const ciDeployZonePermissions = [
   // custom domain in. A custom domain's DNS record and certificate are
   // Cloudflare's to make with it, so no DNS or SSL group is needed.
   "Workers Routes Write",
+  // The redirect from `www.` to the domain: Alchemy writes it as a rule in
+  // the zone's `http_request_dynamic_redirect` ruleset (a Worker's
+  // `domain.redirects`), which only this group may read and change.
+  "Dynamic URL Redirects Write",
 ] as const satisfies ReadonlyArray<PermissionGroupName>;
 
 /**
