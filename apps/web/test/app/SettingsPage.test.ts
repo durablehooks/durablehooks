@@ -113,6 +113,10 @@ describe("SettingsPage", () => {
       s.expect(Locator.text("Local environment")).toExist();
       s.expect(HtmlLocator.role("link", { name: "API keys" })).toBeAbsent();
       s.expect(Locator.text(`${ingest}/<source>`)).toExist();
+      // Get started, once the sidebar has let it go, is found here.
+      s.expect(
+        HtmlLocator.role("link", { name: "Get started" }),
+      ).toHaveAttribute("href", `/env/${params.environmentId}/setup`);
     }),
   );
 

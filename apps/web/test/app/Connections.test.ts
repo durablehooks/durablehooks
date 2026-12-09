@@ -1,0 +1,339 @@
+/**
+ * Connections as a place to add a destination: **Add destination** and a
+ * source's **Connect**, each opening the connect form, how a destination is
+ * added on a member's own local environment, the dialog closing once the
+ * form connected; and **Not in config**, marked only where a config file is
+ * behind routing, with **Add to config** and the lines it gives.
+ */
+import { describe, expect } from "bun:test";
+import { it } from "@durablehooks/testing/it";
+import type { Component } from "@effect/ui";
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
+import { Locator, Scene, Story } from "@effect/ui/testing";
+import { Effect } from "effect";
+import { BadgeTip } from "#ui/tooltip";
+import {
+  ConnectForm,
+  ConnectFormEvents,
+  type ConnectFormNoDeps,
+} from "../../src/app/components/ConnectForm.ts";
+import {
+  AddToConfig,
+  AddToConfigMessage,
+} from "../../src/app/pages/connections/AddToConfig.ts";
+import {
+  ConnectionsPageMessage,
+  ConnectionsPageNoDeps,
+} from "../../src/app/pages/connections/ConnectionsPage.ts";
+import { AppRoute } from "../../src/app/routes.ts";
+import {
+  activity,
+  environmentId,
+  now,
+  routing,
+  source,
+  sources,
+} from "./fixtures.ts";
+
+const ingest = "https://in.acme.test/in/k3x9";
+
+type Props = Parameters<typeof HtmlScene.make<typeof ConnectionsPageNoDeps>>[1];
+
+const props = (overrides: Partial<Props> = {}): Props => ({
+  route: AppRoute.Connections({ params: { environmentId } }),
+  now,
+  ingest,
+  local: false,
+  freshness: "live",
+  via: null,
+  ...overrides,
+});
+
+/** Applied from a file: billing, with stripe sent there. */
+const fromFile = {
+  destinations: { billing: { url: "https://api.acme.test/hooks" } },
+  connections: [{ source: "stripe", destination: "billing" }],
+};
+
+/** The file's routing, then app added here with hello sent to it. */
+const fileThenApp = routing(
+  {
+    destinations: {
+      ...fromFile.destinations,
+      app: { url: "http://localhost:3000/webhooks", via: "listen" },
+    },
+    connections: [
+      ...fromFile.connections,
+      { source: "hello", destination: "app" },
+    ],
+  },
+  {
+    destinations: ["app"],
+    connections: [{ source: "hello", destination: "app" }],
+  },
+);
+
+const open = (
+  applied = routing(fromFile),
+  overrides: Partial<Props> = {},
+  overview = sources(source("stripe", { destinations: ["billing"] })),
+) =>
+  HtmlScene.make(ConnectionsPageNoDeps, props(overrides)).pipe(
+    Effect.tap((s) =>
+      Effect.sync(() =>
+        s
+          .loaded("routing", applied)
+          .loaded("sources", overview)
+          .loaded("secrets", [])
+          .loaded("activity", activity({ destinations: [] })),
+      ),
+    ),
+  );
+
+/** The props the screen gave its connect form, if it drew one. */
+const formProps = (view: Parameters<typeof Scene.children>[0]) =>
+  Scene.children(view, ConnectForm)[0]?.props as
+    Component.Props<typeof ConnectFormNoDeps> | undefined;
+
+const addDestination = HtmlLocator.role("button", { name: "Add destination" });
+
+describe("adding a destination from Connections", () => {
+  it.effect(
+    "Add destination opens the connect form with a source to type",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.expect(addDestination).toHaveCount(1);
+        s.expect(Locator.attr("data-slot", "connect-dialog")).toBeAbsent();
+        expect(formProps(s.view)).toBeUndefined();
+
+        s.click(addDestination);
+        s.expect(Locator.attr("data-slot", "connect-dialog")).toExist();
+        s.expect(
+          HtmlLocator.role("heading", { name: "Add destination" }),
+        ).toExist();
+        expect(formProps(s.view)).toEqual({
+          environmentId,
+          source: null,
+          via: null,
+          destinations: [
+            { name: "billing", url: "https://api.acme.test/hooks" },
+          ],
+          pushed: true,
+        });
+      }),
+  );
+
+  it.effect(
+    "a source routing does not name offers Connect, the form fixed to it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(
+          routing(fromFile),
+          {},
+          sources(
+            source("stripe", { destinations: ["billing"] }),
+            source("shopify", { inRouting: false, destinations: [] }),
+          ),
+        );
+        s.click(HtmlLocator.role("button", { name: "Connect shopify" }));
+        s.expect(
+          HtmlLocator.role("heading", { name: "Connect shopify" }),
+        ).toExist();
+        expect(formProps(s.view)?.source).toBe("shopify");
+      }),
+  );
+
+  it.effect("the dialog closes once the form connected, or on Cancel", () =>
+    Effect.gen(function* () {
+      const s = yield* open(
+        routing(fromFile),
+        {},
+        sources(
+          source("stripe", { destinations: ["billing"] }),
+          source("shopify", { inRouting: false, destinations: [] }),
+        ),
+      );
+      s.click(addDestination);
+      s.childEmit(
+        ConnectForm,
+        "connect:",
+        ConnectFormEvents.Connected({
+          source: "hello",
+          destination: "app",
+          url: "https://app.acme.test/webhooks",
+        }),
+      );
+      s.expect(Locator.attr("data-slot", "connect-dialog")).toBeAbsent();
+      expect(formProps(s.view)).toBeUndefined();
+
+      s.click(HtmlLocator.role("button", { name: "Connect shopify" }));
+      s.expect(Locator.attr("data-slot", "connect-dialog")).toExist();
+      s.click(HtmlLocator.role("button", { name: "Cancel" }));
+      s.expect(Locator.attr("data-slot", "connect-dialog")).toBeAbsent();
+    }),
+  );
+
+  it.effect(
+    "on a member's own local environment the destination is added for a machine",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(routing(fromFile), { via: "listen" });
+        s.click(addDestination);
+        expect(formProps(s.view)?.via).toBe("listen");
+      }),
+  );
+
+  it.effect("the version counts every change, from the file or from here", () =>
+    Effect.gen(function* () {
+      const s = yield* open();
+      s.expect(Locator.text("Version 4 · applied 12m ago")).toHaveAttribute(
+        "title",
+        "Counts every change: applied with dh apply, or connected here",
+      );
+      s.expect(Locator.text("Read-only", { exact: false })).toBeAbsent();
+    }),
+  );
+});
+
+describe("Not in config", () => {
+  const marked = Locator.attr("data-slot", "not-in-config");
+
+  it.effect(
+    "a destination added beside a file's routing is marked, with Add to config",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(fileThenApp);
+        s.expect(
+          Locator.inside(Locator.attr("data-destination", "app"), marked),
+        ).toExist();
+        s.expect(
+          Locator.inside(Locator.attr("data-destination", "billing"), marked),
+        ).toBeAbsent();
+        const [badge] = Scene.children(s.view, BadgeTip);
+        expect(badge?.props).toMatchObject({
+          text: "Not in config",
+          tip: expect.stringMatching(/dh apply refuses the config file/),
+        });
+        const [add] = Scene.children(s.view, AddToConfig);
+        expect(add?.props).toEqual({
+          environmentId,
+          name: "app",
+          destinations: [
+            {
+              name: "app",
+              url: "http://localhost:3000/webhooks",
+              via: "listen",
+            },
+          ],
+          connections: [{ source: "hello", destination: "app" }],
+          local: false,
+        });
+        expect(Scene.children(s.view, AddToConfig)).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "routing built only here has no file to be behind: nothing marked",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(
+          routing(
+            {
+              destinations: { app: { url: "https://app.acme.test/webhooks" } },
+              connections: [{ source: "hello", destination: "app" }],
+            },
+            {
+              destinations: ["app"],
+              connections: [{ source: "hello", destination: "app" }],
+            },
+          ),
+          {},
+          sources(),
+        );
+        s.expect(Locator.attr("data-destination", "app")).toExist();
+        s.expect(marked).toBeAbsent();
+        expect(Scene.children(s.view, AddToConfig)).toEqual([]);
+      }),
+  );
+
+  it.effect("nothing added: nothing marked", () =>
+    Effect.gen(function* () {
+      const s = yield* open();
+      s.expect(marked).toBeAbsent();
+      expect(Scene.children(s.view, AddToConfig)).toEqual([]);
+    }),
+  );
+});
+
+describe("Add to config", () => {
+  const added = {
+    environmentId,
+    name: "app",
+    destinations: [
+      {
+        name: "app",
+        url: "http://localhost:3000/webhooks",
+        via: "listen" as const,
+      },
+    ],
+    connections: [{ source: "hello", destination: "app" }],
+    local: true,
+  };
+
+  it.effect(
+    "gives the lines to add and the command that applies them, to copy",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(AddToConfig, added);
+        s.expect(
+          Locator.attr("data-slot", "add-to-config-dialog"),
+        ).toBeAbsent();
+        s.click(
+          HtmlLocator.role("button", { name: "Add app to the config file" }),
+        );
+        s.expect(Locator.attr("data-slot", "file")).toHaveCount(2);
+        s.expect(Locator.attr("data-slot", "add-to-config-dialog")).toHaveText(
+          /destinations\s*app: \{ url: "http:\/\/localhost:3000\/webhooks", via: "listen" \},\s*connections\s*\{ source: "hello", destination: "app" \},/,
+        );
+        s.expect(Locator.attr("data-slot", "command")).toHaveText(
+          `dh apply --local -e ${environmentId}`,
+        );
+
+        const story = yield* Story.make(AddToConfig, added);
+        story.send(AddToConfigMessage.ClickedAdd());
+        expect(story.model.open).toBe(true);
+        story.send(AddToConfigMessage.ClosedAdd());
+        expect(story.model.open).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "a connection to a destination the file has: only its line, and signed in an API key applies it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(AddToConfig, {
+          ...added,
+          name: "billing",
+          destinations: [],
+          connections: [{ source: "shopify", destination: "billing" }],
+          local: false,
+        });
+        s.click(
+          HtmlLocator.role("button", {
+            name: "Add billing to the config file",
+          }),
+        );
+        s.expect(Locator.attr("data-slot", "file")).toHaveCount(1);
+        s.expect(Locator.attr("data-slot", "file")).toHaveText(
+          /connections\s*\{ source: "shopify", destination: "billing" \},/,
+        );
+        s.expect(
+          Locator.text("then apply with an API key", { exact: false }),
+        ).toExist();
+        s.expect(Locator.attr("data-slot", "command")).toHaveText(
+          `dh apply -e ${environmentId}`,
+        );
+      }),
+  );
+});

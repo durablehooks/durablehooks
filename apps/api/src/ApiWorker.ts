@@ -34,8 +34,8 @@
  * keep: this Worker passes a secret on as it arrived, `Redacted`, says who
  * set it (`SetBy.ts`), and sends every answer under a secret's path
  * `no-store` (`NoStore.ts`). Routing whose destination the cloud would
- * send to an address that is not public is refused when it is applied
- * (`DestinationAddress.ts`), unless `DURABLEHOOKS_DESTINATIONS=any`, which
+ * send to an address that is not public is refused when it is applied or
+ * connected (`DestinationAddress.ts`), unless `DURABLEHOOKS_DESTINATIONS=any`, which
  * only a local stack may say. This file is the wiring. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
  * request is `Anyone` and may reach any environment, which is right for a
@@ -63,6 +63,8 @@ import {
 import type { AlertSettings } from "@durablehooks/alerts/domain/AlertSettings";
 import * as WebhookUrl from "@durablehooks/alerts/domain/WebhookUrl";
 import { checkOf, checksOf } from "@durablehooks/api/CheckAgain";
+import * as Connections from "@durablehooks/api/Connections";
+import type { ConnectPayload } from "@durablehooks/api/Connections";
 import * as RequestFields from "@durablehooks/api/RequestFields";
 import * as RequestSearch from "@durablehooks/api/RequestSearch";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
@@ -85,6 +87,7 @@ import {
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
@@ -817,15 +820,55 @@ export default ApiWorker.make(
               onNone: () => Effect.void,
             },
           );
-        return handlers
-          .handle("get", ({ params }) =>
-            onEnvironment(params, (object) => object.getRouting()),
-          )
-          .handle("apply", ({ params, payload }) =>
-            onEnvironment(params, (object) =>
-              Effect.andThen(checked(payload), object.applyRouting(payload)),
-            ),
+        // A connection's names and URL are read once the caller may reach
+        // the environment (`Connections.read`), and its URL held to the
+        // same rule as at apply, unless a machine sends to it.
+        const connection = (payload: ConnectPayload) =>
+          Effect.flatMap(
+            Effect.fromResult(Connections.read(payload)),
+            (read) =>
+              destinations === "public" &&
+              read.via !== "listen" &&
+              read.url !== undefined
+                ? Option.match(DestinationAddress.refusal(read.url), {
+                    onSome: (found) =>
+                      Effect.fail(
+                        new InvalidDestination({
+                          destination: read.destination,
+                          field: "url",
+                          message: found.message,
+                        }),
+                      ),
+                    onNone: () => Effect.succeed(read),
+                  })
+                : Effect.succeed(read),
           );
+        return (
+          handlers
+            .handle("get", ({ params }) =>
+              onEnvironment(params, (object) => object.getRouting()),
+            )
+            .handle("apply", ({ params, query, payload }) =>
+              onEnvironment(params, (object) =>
+                Effect.andThen(
+                  checked(payload),
+                  object.applyRouting(payload, query.force === "true"),
+                ),
+              ),
+            )
+            // Whoever may apply routing may connect, an API key included.
+            // Who asked is kept on the change, labelled as a secret's setter
+            // is.
+            .handle("connect", ({ params, payload }) =>
+              Effect.flatMap(caller, (who) =>
+                onEnvironment(params, (object) =>
+                  Effect.flatMap(connection(payload), (read) =>
+                    object.connectDestination({ ...read, by: setBy(who) }),
+                  ),
+                ),
+              ),
+            )
+        );
       }),
     );
 

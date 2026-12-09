@@ -352,7 +352,15 @@ contexts/      bounded contexts: pure domain and use cases
                  may send to (`DestinationAddress.ts`: public addresses
                  only, read as `fetch` reads a URL, and the
                  `DURABLEHOOKS_DESTINATIONS` setting), refused as
-                 `InvalidDestination`
+                 `InvalidDestination`. Routing is applied whole
+                 (`Routing.apply`) or one source connected to one
+                 destination at a time (`Routing.connect`, its rule in
+                 `domain/Connect.ts`: it only adds, and never changes a
+                 destination, `DestinationExists`), each written only over
+                 the version read (the port's `save`). What was connected
+                 since routing was last applied whole is kept as `added`
+                 (`domain/Added.ts`), and applying a definition that leaves
+                 any of it out is `RoutingAhead` unless forced
   signatures/    proving who sent a webhook, and proving it was us
                  (docs/signatures.md). Its domain is three layers: patterns,
                  code and few (`domain/patterns/`: `Hmac`, `Token`,
@@ -651,11 +659,14 @@ changed, and `WebAuthn`, the browser's passkey sheet), and `Analytics`,
 product analytics (below); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
-and every command the Overview prints to connect one;
+and every command Get started prints to connect one;
+`Setup.ts` Get started's steps and when each is done; `AgentPrompt.ts`
+the prompt it copies;
 `DestinationHealth.ts` how a destination stands on the Overview, below);
 `components/` what
 screens share that knows about webhooks (a delivery's status,
-`ConnectMachine.ts`'s steps, and `EnvironmentShell.ts`, the
+`ConnectMachine.ts`'s panel for a machine gone offline, `ConnectForm.ts`,
+which connects a source to a destination, and `EnvironmentShell.ts`, the
 frame around an environment's screens);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
@@ -681,7 +692,8 @@ between them (then how a local environment's machine stands), with the
 search and the screen's "Live" at its end (on a stack with sign-in off,
 `local` alone in the switchers' place, "Sign-in off" on hover,
 `data-slot=stack-environment`, and its machine said only once one has
-connected), and under it a sidebar down the left with the screens (Overview, Requests, Deliveries with what is
+connected), and under it a sidebar down the left with the screens (Get started until a
+delivery is first delivered, Overview, Requests, Deliveries with what is
 failed now, Issues, Connections), and at its foot Settings, Docs and the
 account menu. From `md` up the bar stays at the top as the page scrolls,
 and the sidebar and a list's panel (`#ui/split`) stay under it. The
@@ -701,6 +713,32 @@ the content's width (`Page`'s `width: "full"`); Settings keeps a readable
 width (`"readable"`). `Page` with no width is the centred column, for a
 screen with the window to itself; no screen uses it today (the way in is
 drawn with `#ui/centered`).
+
+Get started (`pages/setup/SetupPage.ts`, `/env/:id/setup`) takes a new
+environment to its first delivery, as steps on `#ui/steps`
+(`domain/Setup.ts`): **Send a webhook** (a `curl` to `<ingest>/hello`, a
+test event to `hello`, or a provider's address and where it goes there,
+the preset's `addressAt`; which is the address's `way` and `provider`),
+**Send it to your app** (`components/ConnectForm.ts`: a URL, connected
+with `api.routing.connect` to a destination it names, `app` or the one
+already at that URL; then the newest request, if it is that source's
+and has no delivery yet, is replayed, never a held one), on a member's own local
+environment **Start listening** (the `dh` commands of `Local.steps`, done
+when the machine is online; with sign-in off only once routing sends
+through one), **See it delivered**, and **Next** (the source's screen,
+alerts, and the team where mail is on). A step is done from the newest
+request, routing (whether it connects that request's source) and the
+newest delivery delivered (each a list of one),
+says what it came to with one quiet action that opens it again (the
+Model's `reopened`), and nothing is drawn of a step not yet reached. The
+head's **Copy agent prompt** copies `AgentPrompt.build`: the address, the
+docs and the verify snippets, never a secret, a key or a token.
+`EnvironmentPage` reads one delivered delivery to know whether the
+sidebar still shows Get started, and once one is it keeps that for good;
+after that the screen is the Get started link at the end of Settings' side
+list, and Settings is marked current on it. `HomePage` opens Get started
+for an environment with no request, and the Overview otherwise; the
+Overview of an environment with no request is a card linking to it.
 
 The Overview (`pages/overview/OverviewPage.ts`) says what is wrong
 first: a banner (`#ui/attention`, `AttentionBanner`, which an issue will
@@ -842,6 +880,14 @@ buttons do are one folded `CLI` disclosure at its foot
 request's Verify stage (on its page, and in the panel beside a list) has
 what was the Verification card, Test a secret included (`TrySecret.ts`).
 Connections (`pages/connections/ConnectionsPage.ts`) leads with routing:
+its head has the version (which counts every change, applied or
+connected), `dh apply` to copy, and **Add destination**, a dialog
+holding Get started's `components/ConnectForm.ts` with a source to type;
+which dialog is open, and its fixed source, are the screen's Model, and
+the routing it changed comes back by push or by what the form's Command
+invalidates. On a member's own local environment on a hosted stack the
+destination is added `via: "listen"`, by Get started's rule
+(`Setup.viaOf`, which `EnvironmentPage` hands the screen as `via`). Then
 **Where webhooks go**, a map drawn with `#ui/route-map` (each source,
 each destination, a line per connection; its sides and words in
 `domain/RoutingMap.ts`), each source with its day's count, each
@@ -854,11 +900,19 @@ acts on it. The Sources table has each source's address, its standing
 (`SourceSetup.standing`, which the Overview's table says too) and its
 secret, with what puts it right beside them. A source that sent webhooks
 and that routing does not name is on the map, faint, and its row offers
-**Add to config** (`connections/AddToConfig.ts`: the line to add and
-`dh apply`, from `domain/RoutingCommands.ts`). The Destinations table
+**Connect**: the same dialog, its source fixed. The Destinations table
 has no health: a row is its name, its address under it (and `via dh
 listen` or a timeout of its own), and its signing secret
-(`connections/DestinationSecret.ts`: reveal, roll), and under the table,
+(`connections/DestinationSecret.ts`: reveal, roll); a destination added
+here, or with a connection to it added here, that a config file does not
+have yet is marked **Not in config** (`domain/NotInConfig.ts`: routing's
+`added`, and only where routing also holds something not added, so an
+environment built only in the dashboard has no file to be behind and
+shows nothing; each connection on its destination's row), with **Add to
+config** (`connections/AddToConfig.ts`: the lines to add to
+`destinations` and `connections` and `dh apply`, from
+`domain/RoutingCommands.ts`). Changing and removing a destination or a
+connection are the config file's. Under the table,
 folded, "Verify in your code"
 (`VerifyInCode.ts`, with what a delivery carries and a link to the docs
 page that shows the same snippets). What a
@@ -2482,8 +2536,8 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   finds the control database behind. Any other store failure is a 500.
 - **The cloud sends only to public addresses, except on a local stack.**
   `DURABLEHOOKS_DESTINATIONS` is `public` unless it says `any`, read in the
-  outer Effect of the API Worker (which refuses such routing at apply,
-  `InvalidDestination`) and the dispatcher (which refuses it again at
+  outer Effect of the API Worker (which refuses such routing at apply and
+  at connect, `InvalidDestination`) and the dispatcher (which refuses it again at
   send, for routing stored before). `bun run dev`, `test/integration/Stack.ts`
   and `e2e/support/LocalStack.ts` set `any`, since their receivers are on
   `localhost`, and `alchemy.run.ts` refuses `any` on a deployed stage. A
@@ -2788,7 +2842,8 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   name, which `dh use` takes for the stack, and which many members share.
   And `EnvironmentId.local` is the stack's default environment. The
   dashboard tells a local environment by `localTo`, never by its name.
-- **Every command the dashboard prints is in `domain/Local.ts`,** and each
+- **Every command the dashboard prints to connect a machine is in
+  `domain/Local.ts`,** and each
   must be one `dh` runs today, flags where it takes them. Change a flag in
   `apps/cli` and change it there, in its table of tests, and in the
   journey, which runs exactly what the page shows.
@@ -3077,7 +3132,9 @@ bun alchemy dev --stage dev_<name>`.
   check whose message matters is made in the handler, after access: the
   apply endpoint takes the routing context's plain Schema, and the API
   Worker checks each source's `verify` with `SourcesVerify.refusedVerify`
-  (`InvalidVerify`, naming the source); the object checks again.
+  (`InvalidVerify`, naming the source); the object checks again. The
+  connect endpoint takes plain strings, read by `Connections.read` in
+  `packages/api` (`InvalidConnection`, `InvalidDestination`).
 - **A Schema drops a key it does not know, silently.** A misspelt key in
   routing would be a setting not applied (`verfiy`: a source that does not
   verify). So a source keeps its unknown keys (`Source` in
@@ -3109,8 +3166,9 @@ bun alchemy dev --stage dev_<name>`.
   source screen's banner, address and columns carry keys for that reason
   (`SourcePage.ts`); keep them, and key anything new that comes and goes.
 - **Every command the dashboard prints about signatures is in
-  `domain/SignatureCommands.ts`,** and about routing (`dh apply`, the line
-  **Add to config** gives) in `domain/RoutingCommands.ts`, as those of
+  `domain/SignatureCommands.ts`,** and about routing (`dh apply`, the
+  lines **Add to config** gives, as `dh apply` prints them when the file
+  is behind) in `domain/RoutingCommands.ts`, as those of
   connecting a machine are in `domain/Local.ts`, each one `dh` runs today,
   in a table of tests.
   Change a flag in `apps/cli` and change it there.

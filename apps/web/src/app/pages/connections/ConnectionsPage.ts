@@ -2,9 +2,13 @@
  * The Connections screen (docs/signatures.md, "The dashboard"): routing
  * first, and how each end of it stands beside it.
  *
- * - The head says which version of routing is applied (where it comes
- *   from, the config file, on hover), and copies the command that applies
- *   it. No sentence says either.
+ * - The head says which version of routing is in force (it counts every
+ *   change, applied with `dh apply` or connected here), copies the command
+ *   that applies the config file, and offers **Add destination**: a dialog
+ *   with `ConnectForm` and a source to type, which adds the destination and
+ *   connects the source to it, merged into the routing in force. On a
+ *   member's own local environment on a hosted stack it is added for a
+ *   machine (`Setup.viaOf`, as Get started adds it).
  * - **Where webhooks go**: each source routing names, each destination,
  *   and a line for each connection (`#ui/route-map`, `domain/RoutingMap.ts`),
  *   said in words for a screen reader alone. A destination no source is
@@ -19,36 +23,55 @@
  * - **Sources**: a table, one source a row: its provider's mark, the
  *   address to give the provider, its standing and its secret (the
  *   provider's, which its webhooks are checked with), and what puts it
- *   right (`SourceSetup.standing`). Each leads to its own screen.
+ *   right (`SourceSetup.standing`): for one routing does not name,
+ *   **Connect**, the same dialog with its source fixed. Each leads to its
+ *   own screen.
  * - **Destinations**: a table, one destination a row: its address under
  *   its name, with how it is reached when not as usual (through a
  *   machine, a timeout of its own), and its signing secret (ours, which your app checks a
  *   delivery with: `DestinationSecret`, reveal it, roll it); and below
  *   them, folded, how to verify a delivery in code, with what a delivery
- *   carries (`VerifyInCode`).
+ *   carries (`VerifyInCode`). A destination added here, or with a
+ *   connection added here, that the config file does not have yet is
+ *   marked **Not in config** (`domain/NotInConfig.ts`), with **Add to
+ *   config**, the lines to add (`AddToConfig`).
  *
  * Each fact once: the day's counts and each destination's health are the
  * map's, which sources go where are its lines, and the tables say only
  * what the map does not, beside what acts on it.
  *
  * The two kinds of secret are said apart on purpose: a source's is the
- * provider's, a destination's is Durablehooks'. Routing itself is
- * read-only here: it is applied from a config file with `dh apply`, and so
- * is how a source verifies. **Add to config** says what to write
- * (`AddToConfig`); secrets are set here, or from the terminal.
+ * provider's, a destination's is Durablehooks'. Changing or removing a
+ * destination or a connection, and how a source verifies, are the config
+ * file's, applied with `dh apply`; secrets are set here, or from the
+ * terminal.
+ *
+ * Which dialog is open is the Model; nothing typed is (`ConnectForm` reads
+ * its form when it is sent). The routing a connect changed is pushed while
+ * the page is Live, or read again by what the form's Command invalidates.
  */
 import type { DestinationActivity } from "@durablehooks/delivery/application/Activity";
 import { SourceOverview, SourcesOverview } from "@durablehooks/api/Sources";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import type { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
-import { Component, Head } from "@effect/ui";
+import { Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
+import { AlertDialog } from "@effect/ui-kit";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
+import {
+  AlertDialogBackdrop,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+  AlertDialogViewport,
+} from "#ui/alert-dialog";
 import { Badge, type BadgeVariant } from "#ui/badge";
 import { glyphSize, MarkTile } from "#ui/brand";
+import { Button } from "#ui/button";
 import { Card } from "#ui/card";
 import { Code } from "#ui/code";
 import * as Icons from "#ui/icons";
@@ -73,12 +96,16 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
+import { BadgeTip } from "#ui/tooltip";
+import { ConnectForm } from "../../components/ConnectForm.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import { SourceMark } from "../../components/Provider.ts";
 import * as DestinationHealth from "../../domain/DestinationHealth.ts";
+import * as NotInConfig from "../../domain/NotInConfig.ts";
 import * as RoutingCommands from "../../domain/RoutingCommands.ts";
 import * as RoutingMap from "../../domain/RoutingMap.ts";
+import * as Setup from "../../domain/Setup.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import { GetActivity } from "../../queries/GetActivity.ts";
@@ -163,6 +190,16 @@ export const routedBy = (
   });
 };
 
+export const ConnectionsPageMessage = UiSchema.TaggedEnum({
+  /** **Add destination**: the dialog, with a source to type. */
+  ClickedAddDestination: {},
+  /** **Connect** on a source routing does not name: the dialog, fixed to it. */
+  ClickedConnect: { source: Schema.String },
+  ClosedConnect: {},
+  /** The form connected: the dialog closes. */
+  Connected: {},
+});
+
 /** A destination's health as a badge on the map. */
 const healthBadge: Readonly<Record<DestinationHealth.State, BadgeVariant>> = {
   Failing: "destructive",
@@ -184,9 +221,24 @@ export const ConnectionsPageNoDeps = Html.component({
     local: Schema.Boolean,
     /** How fresh the page is kept: while Live, a command's change is pushed. */
     freshness: WatchRules.Freshness,
+    /**
+     * How a destination added here is sent: `listen` on a member's own
+     * local environment on a hosted stack (`Setup.viaOf`).
+     */
+    via: Schema.NullOr(Schema.Literal("listen")),
   }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
+  model: Schema.Struct({
+    /**
+     * The connect dialog, when open: its source fixed, or `null` for a
+     * field to type it in.
+     */
+    connecting: Schema.NullOr(
+      Schema.Struct({ source: Schema.NullOr(Schema.String) }),
+    ),
+  }),
+  message: ConnectionsPageMessage,
+  // An open dialog is not worth keeping on Back.
+  restore: false,
   queries: {
     routing: {
       query: GetRouting,
@@ -216,13 +268,19 @@ export const ConnectionsPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({}),
-  update: {},
+  init: () => ({ connecting: null }),
+  update: {
+    ClickedAddDestination: ($) => $.evolve({ connecting: { source: null } }),
+    ClickedConnect: ($, { source }) => $.evolve({ connecting: { source } }),
+    ClosedConnect: ($) => $.evolve({ connecting: null }),
+    Connected: ($) => $.evolve({ connecting: null }),
+  },
   head: () => [Head.title("Connections")],
-  view: (h) => {
-    const { ingest, local, now, route } = h.props;
+  view: (h, model) => {
+    const { ingest, local, now, route, via } = h.props;
     const { environmentId } = route.params;
     const target = { signIn: !local, environmentId };
+    const pushed = WatchRules.pushes(h.props.freshness);
 
     const sourceHref = (source: string, hash = "") =>
       `${href(AppRoute.Source({ params: { environmentId, source } }))}${hash}`;
@@ -250,37 +308,37 @@ export const ConnectionsPageNoDeps = Html.component({
     ): DestinationHealth.State | null =>
       health === null ? null : DestinationHealth.of(health, retryingMore);
 
-    /** What puts a source right, as a link, or the dialog that says it. */
-    const fixOf = (
-      source: SourceOverview,
-      fix: SourceSetup.Fix,
-      room: "short" | "whole",
-      destinations: ReadonlyArray<string>,
-    ) =>
+    /** What puts a source right: a link, or **Connect**, which opens the dialog. */
+    const fixOf = (source: SourceOverview, fix: SourceSetup.Fix) =>
       fix === "route"
-        ? AddToConfig(h, {
-            key: `add:${room}:${source.name}`,
-            props: {
-              environmentId,
-              source: source.name,
-              destinations,
-              local,
-            },
-          })
+        ? // Drawn as the links beside it are, above the row's link.
+          h.button
+            .attrs({
+              type: "button",
+              "aria-label": `Connect ${source.name}`,
+            })
+            .class(
+              cn(
+                "relative z-10 font-medium whitespace-nowrap text-foreground underline decoration-input underline-offset-3 transition-colors duration-150 hover:decoration-current",
+              ),
+            )
+            .on("click", () =>
+              ConnectionsPageMessage.ClickedConnect({ source: source.name }),
+            )
+            .children("Connect")
         : TextLink(h, {
             href: sourceHref(source.name, fix === "secret" ? "#secret" : ""),
             class: cn("relative z-10 font-medium whitespace-nowrap"),
-          }).children(SourceSetup.fixWords(fix, room));
+          }).children(SourceSetup.fixWords(fix, "whole"));
 
     // The head.
 
-    // Where routing comes from is said on hover: the badge and the
-    // command beside it are how it changes.
+    // What the version counts is said on hover.
     const versionBadge = (applied: AppliedRouting) =>
       Badge(h)
         .attr(
           "title",
-          "Read-only here: applied from durablehooks.config.ts with dh apply",
+          "Counts every change: applied with dh apply, or connected here",
         )
         .children(
           Icons.File(h, 12),
@@ -302,6 +360,11 @@ export const ConnectionsPageNoDeps = Html.component({
               caption: "dh apply",
             },
           }),
+          applied !== undefined &&
+            Button(h, {
+              size: "sm",
+              onPress: ConnectionsPageMessage.ClickedAddDestination(),
+            }).children(Icons.Plus(h, 14), "Add destination"),
         ),
       });
 
@@ -575,10 +638,7 @@ export const ConnectionsPageNoDeps = Html.component({
       }
     };
 
-    const sourceRow = (
-      source: SourceOverview,
-      destinations: ReadonlyArray<string>,
-    ) => {
+    const sourceRow = (source: SourceOverview) => {
       const address = `${ingest}/${source.name}`;
       const standing = SourceSetup.standing(source);
       return TableRow(h, { link: true })
@@ -637,8 +697,7 @@ export const ConnectionsPageNoDeps = Html.component({
             ),
           ),
           TableCell(h, { align: "end" }).children(
-            standing.fix !== null &&
-              fixOf(source, standing.fix, "whole", destinations),
+            standing.fix !== null && fixOf(source, standing.fix),
           ),
         );
     };
@@ -649,10 +708,7 @@ export const ConnectionsPageNoDeps = Html.component({
 
     const sourcesHeader = () => SectionHeader(h, { title: "Sources" });
 
-    const sourcesSection = (
-      overview: SourcesOverview,
-      destinations: ReadonlyArray<string>,
-    ) =>
+    const sourcesSection = (overview: SourcesOverview) =>
       Section(h)
         .attr("data-slot", "sources")
         .children(
@@ -671,11 +727,7 @@ export const ConnectionsPageNoDeps = Html.component({
                       ),
                     ),
                   ),
-                  TableBody(h).children(
-                    overview.sources.map((source) =>
-                      sourceRow(source, destinations),
-                    ),
-                  ),
+                  TableBody(h).children(overview.sources.map(sourceRow)),
                 ),
               ),
           overview.unlisted > 0 &&
@@ -692,6 +744,7 @@ export const ConnectionsPageNoDeps = Html.component({
       name: string,
       secrets: ReadonlyArray<SecretSummary> | undefined,
       lookup: "reading" | "failed" | "read",
+      notInConfig: NotInConfig.OfDestination | null,
     ) => {
       const destination = applied.definition.destinations[name];
       const listen = destination?.via === "listen";
@@ -720,17 +773,30 @@ export const ConnectionsPageNoDeps = Html.component({
             h.div.class(cn("flex min-w-0 items-center gap-2")).children(
               destinationMark(listen),
               h.div.class(cn("min-w-0 leading-snug")).children(
-                TextLink(h, {
-                  href: href(
-                    AppRoute.Deliveries({
-                      params: { environmentId },
-                      search: { destination: name },
-                    }),
-                  ),
-                  class: cn(
-                    "block truncate font-medium no-underline hover:underline",
-                  ),
-                }).children(name),
+                h.div.class(cn("flex min-w-0 items-center gap-2")).children(
+                  TextLink(h, {
+                    href: href(
+                      AppRoute.Deliveries({
+                        params: { environmentId },
+                        search: { destination: name },
+                      }),
+                    ),
+                    class: cn(
+                      "block truncate font-medium no-underline hover:underline",
+                    ),
+                  }).children(name),
+                  notInConfig !== null &&
+                    h.span.attr("data-slot", "not-in-config").children(
+                      BadgeTip(h, {
+                        key: `not-in-config:${name}`,
+                        props: {
+                          text: "Not in config",
+                          tip: "Added here: dh apply refuses the config file until it has this too",
+                          variant: "warning",
+                        },
+                      }),
+                    ),
+                ),
                 h.div
                   .class(cn("truncate text-xs text-muted-foreground"))
                   .attr("title", url)
@@ -753,10 +819,37 @@ export const ConnectionsPageNoDeps = Html.component({
                   summary,
                   now,
                   lookup,
-                  pushed: WatchRules.pushes(h.props.freshness),
+                  pushed,
                 },
               }),
             ),
+          ),
+          TableCell(h, { align: "end", class: cn("py-2") }).children(
+            notInConfig !== null &&
+              destination !== undefined &&
+              AddToConfig(h, {
+                key: `add:${name}`,
+                props: {
+                  environmentId,
+                  name,
+                  destinations: notInConfig.destination
+                    ? [
+                        {
+                          name,
+                          url: destination.url,
+                          ...(destination.timeoutSeconds === undefined
+                            ? {}
+                            : { timeoutSeconds: destination.timeoutSeconds }),
+                          ...(destination.via === undefined
+                            ? {}
+                            : { via: destination.via }),
+                        },
+                      ]
+                    : [],
+                  connections: notInConfig.connections,
+                  local,
+                },
+              }),
           ),
         );
     };
@@ -782,6 +875,7 @@ export const ConnectionsPageNoDeps = Html.component({
       const connected = new Set<string>(
         applied.definition.connections.map((each) => each.source),
       );
+      const notInConfig = NotInConfig.of(applied);
       return Section(h)
         .attr("data-slot", "destinations")
         .children(
@@ -800,11 +894,20 @@ export const ConnectionsPageNoDeps = Html.component({
                     h.tr.children(
                       TableHead(h).children("Destination"),
                       TableHead(h).children("Signing secret"),
+                      TableHead(h).children(
+                        h.span.class(cn("sr-only")).children("Actions"),
+                      ),
                     ),
                   ),
                   TableBody(h).children(
                     names.map((name) =>
-                      destinationRow(applied, name, secrets, lookup),
+                      destinationRow(
+                        applied,
+                        name,
+                        secrets,
+                        lookup,
+                        NotInConfig.ofDestination(notInConfig, name),
+                      ),
                     ),
                   ),
                 ),
@@ -818,6 +921,66 @@ export const ConnectionsPageNoDeps = Html.component({
         );
     };
 
+    /**
+     * The connect dialog: **Add destination**, with a source to type, or
+     * **Connect** for one source. Drawn once routing is read, which the
+     * form names its destination by (`Setup.destinationName`).
+     */
+    const connectDialog = (applied: AppliedRouting) => {
+      const source = model.connecting?.source ?? null;
+      return AlertDialog(h, {
+        props: { open: model.connecting !== null },
+        onEmit: {
+          RequestedOpen: () => undefined,
+          RequestedClose: () => ConnectionsPageMessage.ClosedConnect(),
+          Settled: () => undefined,
+        },
+        view: (alertDialog) =>
+          h.div.children(
+            alertDialog.portal(h.dialog)?.children(
+              AlertDialogBackdrop(h, alertDialog, {
+                class: cn("data-[ending-style]:transition-none"),
+              }),
+              AlertDialogViewport(h, alertDialog).children(
+                AlertDialogPopup(h, alertDialog, {
+                  // Wide enough for the form to stay one row.
+                  class: cn("max-w-2xl data-[ending-style]:transition-none"),
+                })
+                  .attr("data-slot", "connect-dialog")
+                  .children(
+                    AlertDialogHeader(h).children(
+                      AlertDialogTitle(h, alertDialog).children(
+                        source === null
+                          ? "Add destination"
+                          : `Connect ${source}`,
+                      ),
+                    ),
+                    ConnectForm(h, {
+                      key: `connect:${source ?? ""}`,
+                      props: {
+                        environmentId,
+                        source,
+                        via,
+                        destinations: Setup.destinationsOf(applied),
+                        pushed,
+                      },
+                      onEmit: {
+                        Connected: () => ConnectionsPageMessage.Connected(),
+                      },
+                    }),
+                    AlertDialogFooter(h).children(
+                      Button(h, {
+                        variant: "outline",
+                        onPress: ConnectionsPageMessage.ClosedConnect(),
+                      }).children("Cancel"),
+                    ),
+                  ),
+              ),
+            ),
+          ),
+      });
+    };
+
     return Page(h, { width: "full" }).children(
       AsyncResult.match(h.queries.routing, {
         onInitial: () => [head(undefined), Loading(h)],
@@ -826,7 +989,6 @@ export const ConnectionsPageNoDeps = Html.component({
           const sources = AsyncResult.isSuccess(h.queries.sources)
             ? routedBy(applied, h.queries.sources.value)
             : undefined;
-          const names = Object.keys(applied.definition.destinations);
           return [
             head(applied),
             mapSection(applied, sources),
@@ -842,9 +1004,10 @@ export const ConnectionsPageNoDeps = Html.component({
                   Card(h).children(Problem(h, failureOf(failed))),
                 ),
               onSuccess: ({ value }) =>
-                sourcesSection(routedBy(applied, value), names),
+                sourcesSection(routedBy(applied, value)),
             }),
             destinationsSection(applied, h.queries.sources),
+            connectDialog(applied),
           ];
         },
       }),

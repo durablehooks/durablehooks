@@ -21,6 +21,8 @@ export const github: Preset = {
     foundAt:
       "the repository's or organization's Settings, Webhooks, your webhook, Secret",
   },
+  addressAt:
+    "the repository's or organization's Settings, Webhooks, Add webhook, Payload URL",
   hints: {
     MissingHeader:
       "GitHub signs a webhook only when it has a secret: set one in its settings.",

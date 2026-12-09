@@ -49,6 +49,7 @@ import {
   AlertWebhookWire,
   ActivityWire,
   AppliedRoutingWire,
+  ConnectWire,
   AttemptDetailWire,
   CheckAgainQueryWire,
   CheckedAgainBatchWire,
@@ -121,6 +122,7 @@ const decodeJob = decode(DispatchJobWire);
 const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
 const encodeDefinition = encode(RoutingDefinitionWire);
+const encodeConnect = encode(ConnectWire);
 const decodePresence = decode(PresenceWire);
 const decodeSince = decode(SinceWire);
 const decodePausedSince = decode(PausedSinceWire);
@@ -345,10 +347,23 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap(decodeDeliveries),
       ),
 
-    applyRouting: (definition: RoutingDefinition) =>
+    /**
+     * With `force`, even if it leaves out what was added one at a time,
+     * which it then removes.
+     */
+    applyRouting: (definition: RoutingDefinition, force = false) =>
       encodeDefinition(definition).pipe(
         Effect.flatMap((wire) =>
-          reachable(stub.applyRouting(environmentId, wire)),
+          reachable(stub.applyRouting(environmentId, wire, force)),
+        ),
+        Effect.flatMap(decodeRouting),
+      ),
+
+    /** Connects a source to a destination; `by` labels who asked. */
+    connectDestination: (input: (typeof ConnectWire)["Type"]) =>
+      encodeConnect(input).pipe(
+        Effect.flatMap((wire) =>
+          reachable(stub.connectDestination(environmentId, wire)),
         ),
         Effect.flatMap(decodeRouting),
       ),

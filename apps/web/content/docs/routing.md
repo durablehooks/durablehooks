@@ -1,6 +1,6 @@
 ---
 title: Routing
-description: Connections, destinations and fan-out, what the Connections screen shows, and how routing is set today.
+description: Connections, destinations and fan-out, what the Connections screen shows, adding a destination from the dashboard, and setting routing from a config file.
 ---
 
 An environment's routing is its connections: each one sends one source's
@@ -8,10 +8,12 @@ webhooks to one destination, a URL of your app.
 
 ## The Connections screen
 
-**Connections** says which version of routing is applied and when (where
-it comes from on hover), and **dh apply** copies the command that applies
-it. Before any routing is applied it says **Nothing applied yet**, and
-webhooks are stored and sent nowhere.
+**Connections** says which version of routing is in force and when it
+came into force: each change is a new version, whether applied from the
+config file or added here. **dh apply** copies the command that applies
+the config file, and **Add destination** adds a destination (see
+[Adding a destination](#adding-a-destination)). Before there is any routing
+it says **Nothing applied yet**, and webhooks are stored and sent nowhere.
 
 It opens on **Where webhooks go**, a map of the last day: each source the
 routing names on one side, each destination on the other, and a line for
@@ -26,9 +28,8 @@ source is connected to is marked **Not connected**.
 
 A source that sent webhooks in the last day but that the routing does not
 name is drawn after the others, dashed, **Not in routing**. Its row below
-has **Add to config**: it shows the line to add to `connections` in the
-config file and the `dh apply` command, each to copy. The map offers
-nothing to do; the tables below do.
+has **Connect**, which sends it to a destination. The map offers nothing
+to do; the tables below do.
 
 Below the map are the two ends, each a table:
 
@@ -40,19 +41,38 @@ Below the map are the two ends, each a table:
   one) and its secret, which is the provider's (**Stripe signing secret
   ending a2ed**, or what becomes of its webhooks with none), and what puts
   it right: **Set up verification**, **Set its secret**, **Open**, or
-  **Add to config** for a source **Not in routing**. Open one for its own
+  **Connect** for a source **Not in routing**. Open one for its own
   screen. What each received in the last day is on the map.
 - **Destinations**: where webhooks are delivered, the one that most needs
   you first. Each with its URL (and **via dh listen** for a machine's) and
   its **Signing secret**, which is ours, and which your app checks each
   delivery with ([Signed deliveries](/docs/signed-deliveries)): **Reveal**
   and **Roll**. How each stands is on the map. **Verify in your code**,
-  under them, opens on the code that does it.
+  under them, opens on the code that does it. A destination marked
+  **Not in config** was added here, and the config file does not have it
+  yet (see [When the config file is behind](#when-the-config-file-is-behind)).
 
-:::Callout{tone="note" title="Routing is read-only in the dashboard"}
-The dashboard shows routing but cannot change it yet. Today routing is set
-from a config file with `dh apply`, as below.
-:::
+## Adding a destination
+
+The dashboard adds a destination and connects a source to it, one at a
+time, beside the routing in force: nothing else changes.
+
+- **Add destination**, at the top of **Connections**, asks for a source and
+  your app's URL. **Connect** adds the destination and connects the source
+  to it.
+- **Connect**, on a source **Not in routing**, does the same for that
+  source.
+- **Get started**, on a new environment, connects the source of its first
+  webhook (see [Quickstart](/docs/quickstart)).
+
+The destination is named for you: `app`, then `app-2`, `app-3`. A URL
+routing already has is the destination it already is, so connecting
+another source to it adds no destination. On your own
+[local environment](/docs/local-development) the destination is sent
+through your machine (`via: "listen"`), so its URL can be on `localhost`.
+
+Changing or removing a destination or a connection, and how a source is
+verified, are done in the config file, below.
 
 ## Fan-out
 
@@ -126,6 +146,32 @@ dh apply
 replaces the environment's routing as a whole. Each apply is a new version,
 which **Connections** shows. To apply from CI, use an
 [API key](/docs/api-keys).
+
+### When the config file is behind
+
+A destination or connection added in the dashboard is not in your config
+file until you add it there. Applying a file that leaves one out would
+remove it, so `dh apply` refuses the file, changes nothing, and prints the
+lines to add:
+
+```text
+Routing refused (unchanged): durablehooks.config.ts leaves out what was added since it was last applied.
+Add to destinations:
+    app: { url: "https://example.com/webhooks" },
+Add to connections:
+    { source: "hello", destination: "app" },
+Or replace routing, removing them: dh apply --force
+```
+
+Add them and apply again, or apply with `--force` to replace routing with
+the file as it is, which removes them. Once a file is applied, nothing is
+behind it.
+
+On **Connections**, each destination with something the file is behind on
+is marked **Not in config**, with **Add to config**: the lines to add to
+`destinations` and `connections`, and the `dh apply` command, each to
+copy. An environment whose routing was only ever added in the dashboard
+has no file to be behind, and nothing is marked.
 
 The same file says which sources check their webhooks' signatures, under
 `sources`: see [Verifying signatures](/docs/verifying-signatures). The

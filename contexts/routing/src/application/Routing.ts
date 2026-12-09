@@ -1,20 +1,46 @@
 /**
- * The use cases for routing: apply a definition to an environment, and read
- * the one in force.
+ * The use cases for routing: apply a definition to an environment whole,
+ * connect one source to one destination, and read the routing in force.
+ *
+ * Both writes are made only over the version they read (the port's
+ * `save`), so neither overwrites a change that landed in between: one that
+ * lost reads again, decides again on what is there now, and tries again,
+ * a few times, and then fails rather than write over it.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import * as Added from "../domain/Added.ts";
 import { AppliedRouting } from "../domain/AppliedRouting.ts";
-import { RoutingDefinition } from "../domain/RoutingDefinition.ts";
+import { connect as connectTo, ConnectRequest } from "../domain/Connect.ts";
+import { Connection, RoutingDefinition } from "../domain/RoutingDefinition.ts";
 import { RoutingApplied } from "../domain/RoutingEvent.ts";
+import type { DestinationExists } from "./DestinationExists.ts";
+import type { DestinationNotFound } from "./DestinationNotFound.ts";
+import { RoutingAhead } from "./RoutingAhead.ts";
 import { RoutingRepository } from "./RoutingRepository.ts";
 
 export const ApplyRoutingInput = Schema.Struct({
   environmentId: EnvironmentId,
   definition: RoutingDefinition,
+  /**
+   * Apply it even if it leaves out what was added one at a time since a
+   * definition was last applied whole, which it then removes.
+   */
+  force: Schema.optionalKey(Schema.Boolean),
 });
 export type ApplyRoutingInput = typeof ApplyRoutingInput.Type;
+
+export const ConnectInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  ...ConnectRequest.fields,
+  /** Who asked, as the API labels its caller. */
+  by: Schema.String,
+});
+export type ConnectInput = typeof ConnectInput.Type;
+
+/** How many times a write that lost to another is decided again. */
+const tries = 5;
 
 export class Routing extends Context.Service<
   Routing,
@@ -26,10 +52,28 @@ export class Routing extends Context.Service<
      * changes only new webhooks, until a request is replayed. But a
      * destination given a new URL or timeout keeps its name, and its
      * deliveries still to be sent go to the new URL, with the new timeout.
+     *
+     * Refused (`RoutingAhead`), changing nothing, if the definition leaves
+     * out a destination or a connection added one at a time since a
+     * definition was last applied whole, unless `force`. Once applied,
+     * nothing is added outside it.
      */
     readonly apply: (
       input: ApplyRoutingInput,
-    ) => Effect.Effect<AppliedRouting, PersistenceError>;
+    ) => Effect.Effect<AppliedRouting, RoutingAhead | PersistenceError>;
+
+    /**
+     * Sends a source's webhooks to a destination, adding the destination
+     * if it is new (`Connect.ts`), as a new version of routing, and records
+     * in `added` what it added. A connection already there changes nothing,
+     * and answers the routing in force.
+     */
+    readonly connect: (
+      input: ConnectInput,
+    ) => Effect.Effect<
+      AppliedRouting,
+      DestinationNotFound | DestinationExists | PersistenceError
+    >;
 
     /** The routing in force. */
     readonly current: Effect.Effect<AppliedRouting, PersistenceError>;
@@ -45,33 +89,155 @@ export class Routing extends Context.Service<
         Effect.withSpan("Routing.current"),
       );
 
+      /**
+       * Runs `step` until it has written, or found nothing to write: it
+       * answers `undefined` when its write lost to another.
+       */
+      const untilWritten = <E>(
+        operation: string,
+        step: Effect.Effect<AppliedRouting | undefined, E>,
+      ) =>
+        Effect.gen(function* () {
+          for (let attempt = 1; attempt <= tries; attempt++) {
+            const done = yield* step;
+            if (done !== undefined) {
+              return done;
+            }
+          }
+          return yield* new PersistenceError({
+            operation,
+            cause: new Error(
+              `Routing changed under each of ${tries} tries to write it`,
+            ),
+          });
+        });
+
+      /** What a definition leaves out of `added`, said as it is refused. */
+      const ahead = (previous: AppliedRouting, out: Added.LeftOut) =>
+        new RoutingAhead({
+          version: previous.version,
+          destinations: out.destinations.flatMap((name) => {
+            const target = previous.definition.target(name);
+            return target === undefined
+              ? []
+              : [{ name, url: target.url, via: target.via }];
+          }),
+          connections: out.connections.map((connection) => ({
+            source: connection.source,
+            destination: connection.destination,
+          })),
+          message: `The definition leaves out what was added since routing was last applied whole: ${[
+            ...out.destinations.map((name) => `destination ${name}`),
+            ...out.connections.map(
+              (connection) =>
+                `connection ${connection.source} -> ${connection.destination}`,
+            ),
+          ].join(", ")}.`,
+        });
+
       const apply = Effect.fn("Routing.apply")(function* (
         input: ApplyRoutingInput,
       ) {
-        const previous = yield* current;
-        const appliedAt = yield* DateTime.now;
-        const next = new AppliedRouting({
-          version: previous.version + 1,
-          appliedAt,
-          definition: input.definition,
-        });
         yield* Effect.annotateCurrentSpan({
           "durablehooks.environment.id": input.environmentId,
-          "durablehooks.routing.version": next.version,
         });
-
-        yield* repository.save(next, [
-          new RoutingApplied({
-            environmentId: input.environmentId,
-            version: next.version,
-            occurredAt: appliedAt,
-            definition: input.definition,
+        const applied = yield* untilWritten(
+          "Routing.apply",
+          Effect.gen(function* () {
+            const previous = yield* current;
+            if (input.force !== true) {
+              const out = Added.leftOut(previous.added, input.definition);
+              if (!Added.isNothing(out)) {
+                return yield* ahead(previous, out);
+              }
+            }
+            const appliedAt = yield* DateTime.now;
+            const next = new AppliedRouting({
+              version: previous.version + 1,
+              appliedAt,
+              definition: input.definition,
+              added: Added.Added.none,
+            });
+            const wrote = yield* repository.save(
+              next,
+              [
+                new RoutingApplied({
+                  environmentId: input.environmentId,
+                  version: next.version,
+                  occurredAt: appliedAt,
+                  definition: input.definition,
+                }),
+              ],
+              previous.version,
+            );
+            return wrote ? next : undefined;
           }),
-        ]);
-        return next;
+        );
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.routing.version": applied.version,
+        });
+        return applied;
       });
 
-      return Routing.of({ apply, current });
+      const connect = Effect.fn("Routing.connect")(function* (
+        input: ConnectInput,
+      ) {
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.environment.id": input.environmentId,
+        });
+        const request = {
+          source: input.source,
+          destination: input.destination,
+          ...(input.url === undefined ? {} : { url: input.url }),
+          ...(input.via === undefined ? {} : { via: input.via }),
+        };
+        const connected = yield* untilWritten(
+          "Routing.connect",
+          Effect.gen(function* () {
+            const previous = yield* current;
+            const result = yield* Effect.fromResult(
+              connectTo(previous.definition, request),
+            );
+            if (
+              result.destination === undefined &&
+              result.connection === undefined
+            ) {
+              return previous;
+            }
+            const appliedAt = yield* DateTime.now;
+            const next = new AppliedRouting({
+              version: previous.version + 1,
+              appliedAt,
+              definition: result.definition,
+              added: Added.including(previous.added, result),
+            });
+            const wrote = yield* repository.save(
+              next,
+              [
+                new RoutingApplied({
+                  environmentId: input.environmentId,
+                  version: next.version,
+                  occurredAt: appliedAt,
+                  definition: result.definition,
+                  connected: new Connection({
+                    source: input.source,
+                    destination: input.destination,
+                  }),
+                  by: input.by,
+                }),
+              ],
+              previous.version,
+            );
+            return wrote ? next : undefined;
+          }),
+        );
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.routing.version": connected.version,
+        });
+        return connected;
+      });
+
+      return Routing.of({ apply, connect, current });
     }),
   );
 }

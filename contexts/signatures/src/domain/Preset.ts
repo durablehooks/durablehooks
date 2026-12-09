@@ -41,6 +41,12 @@ interface PresetOf<P extends PatternName> {
   readonly pattern: P;
   readonly settings: SettingsOf[P];
   readonly secret: SecretDescription;
+  /**
+   * Where at the provider the address it sends to is given, beside the
+   * secret's `foundAt`: "Developers, Webhooks, Add destination". Absent
+   * where no one place is, as for a standard many senders follow.
+   */
+  readonly addressAt?: string;
   /** What to do about a reason, where this provider has a known trap. */
   readonly hints: Partial<Record<ReasonTag, string>>;
   readonly example: Example;

@@ -320,7 +320,7 @@ inChrome(
         (yield* browser.signIn({ email, password: Owner.password })).status,
       ).toBe(401);
       yield* submit(page, { email, password: "a new password, quite long" });
-      yield* page.says("Send your first webhook", "30 seconds");
+      yield* page.says("Waiting for a webhook…", "30 seconds");
     }),
   // A minute may pass before a reset code is mailed.
   { timeout: 180_000 },

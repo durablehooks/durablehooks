@@ -22,6 +22,7 @@ import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { Route } from "@effect/ui";
 import { Effect, Schema } from "effect";
 import { IssuesShown } from "./domain/Issues.ts";
+import { Way } from "./domain/Setup.ts";
 import { Since } from "./domain/Since.ts";
 
 /** The path the web Worker serves the dashboard under. */
@@ -92,6 +93,20 @@ export const AppRoute = Route.union({
   /** Where `dh login` sends a person to approve its code. */
   Device: Route.make("/device", {
     search: { user_code: Schema.optional(Schema.String) },
+  }),
+  /**
+   * Get started: from a new environment to its first delivered webhook.
+   * How the first webhook is sent is in the address (`way`, `curl` when it
+   * does not say), and for a provider, which (`provider`, a preset's name).
+   */
+  Setup: Route.make("/env/:environmentId/setup", {
+    params: environment,
+    search: {
+      way: Way.pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("curl" as const)),
+      ),
+      provider: Schema.optional(Schema.String),
+    },
   }),
   Overview: Route.make("/env/:environmentId", {
     params: environment,
@@ -189,6 +204,7 @@ export type AppRoute = typeof AppRoute.Type;
 
 /** The routes that show one environment: everything inside the chrome. */
 export const EnvironmentRoute = AppRoute.subset([
+  "Setup",
   "Overview",
   "Requests",
   "Request",

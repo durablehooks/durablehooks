@@ -187,6 +187,7 @@ const tenantWorkspace = (name: string, count: number) =>
         payload: { name: `production-${n}` },
       });
       yield* api.routing.apply({
+        query: {},
         params: { environmentId: environment.id },
         payload: Schema.decodeUnknownSync(RoutingDefinition)({
           destinations: {

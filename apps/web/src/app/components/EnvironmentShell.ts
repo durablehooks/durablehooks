@@ -33,9 +33,10 @@
  * Under "Linked from a machine" the person's own local environment comes
  * first, always (`domain/Local.ts`): whether or not it has been made, and
  * whether or not a machine has ever connected. Picking it before it exists
- * makes it (`OpenLocal`) and opens it. Other members' local environments
- * follow, named with their owner's name (never an address: the members
- * are read for it), then the shared environments a machine has linked.
+ * makes it (`OpenLocal`) and opens it, on Get started. Other members'
+ * local environments follow, named with their owner's name (never an
+ * address: the members are read for it), then the shared environments a
+ * machine has linked.
  *
  * After the switchers, the bar of a local environment says how its machine
  * stands, on every screen: its name and "online", when it last connected,
@@ -427,11 +428,13 @@ export const EnvironmentShellNoDeps = Html.component({
             ),
           );
     },
+    // Made just now, so it has received nothing: it opens on Get started,
+    // as a new environment does from `HomePage`.
     OpenedLocal: ($, { environmentId }) =>
       $.evolve({ localError: null }).run(
         Router.push(
           AppRoute,
-          AppRoute.Overview({ params: { environmentId } }),
+          AppRoute.Setup({ params: { environmentId } }),
         ).pipe(Command.asNoop),
       ),
     FailedOpenLocal: ($, { message }) => $.evolve({ localError: message }),

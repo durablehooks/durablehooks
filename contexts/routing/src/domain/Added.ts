@@ -1,0 +1,99 @@
+/**
+ * What was added to an environment's routing one at a time, outside a
+ * config file, since a definition was last applied whole: each destination
+ * added, and each connection, by connecting (`Connect.ts`).
+ *
+ * It is how a config file is known to be behind. A file applied whole
+ * replaces routing, so a file that leaves out what the dashboard added
+ * would silently take it away: applying one is refused while it leaves any
+ * of this out, unless forced (`RoutingAhead`), and once a file is applied
+ * there is nothing added outside it.
+ */
+import { Effect, Schema } from "effect";
+import { DestinationName } from "./Names.ts";
+import { Connection, type RoutingDefinition } from "./RoutingDefinition.ts";
+
+export class Added extends Schema.Class<Added>("@durablehooks/routing/Added")({
+  /** Destinations added one at a time, by name, in the order added. */
+  destinations: Schema.Array(DestinationName),
+  /** Connections added one at a time, in the order added. */
+  connections: Schema.Array(Connection),
+}) {
+  /** Nothing added: what routing has after a definition is applied whole. */
+  static readonly none = new Added({ destinations: [], connections: [] });
+}
+
+/**
+ * `added` on routing in force: nothing where it is absent, as on routing
+ * stored or served before it existed.
+ */
+export const AddedField = Added.pipe(
+  Schema.withDecodingDefaultKey(
+    Effect.succeed({ destinations: [], connections: [] }),
+  ),
+  Schema.withConstructorDefault(Effect.succeed(Added.none)),
+);
+
+const sameConnection = (a: Connection, b: Connection) =>
+  a.source === b.source && a.destination === b.destination;
+
+/** `added` with these appended, each only if it is not there already. */
+export const including = (
+  added: Added,
+  more: {
+    readonly destination?: DestinationName | undefined;
+    readonly connection?: Connection | undefined;
+  },
+): Added => {
+  const { destination, connection } = more;
+  return new Added({
+    destinations:
+      destination === undefined || added.destinations.includes(destination)
+        ? added.destinations
+        : [...added.destinations, destination],
+    connections:
+      connection === undefined ||
+      added.connections.some((known) => sameConnection(known, connection))
+        ? added.connections
+        : [...added.connections, connection],
+  });
+};
+
+/** What of `added` a definition about to be applied leaves out. */
+export interface LeftOut {
+  /**
+   * Destinations added that it does not name, and any a connection left
+   * out needs that it does not name either: a connection cannot be kept
+   * without its destination.
+   */
+  readonly destinations: ReadonlyArray<DestinationName>;
+  /** Connections added that it does not have. */
+  readonly connections: ReadonlyArray<Connection>;
+}
+
+/** What of `added` this definition leaves out: nothing when it has it all. */
+export const leftOut = (
+  added: Added,
+  definition: RoutingDefinition,
+): LeftOut => {
+  const has = (name: DestinationName) =>
+    Object.hasOwn(definition.destinations, name);
+  const connections = added.connections.filter(
+    (connection) =>
+      !definition.connections.some((kept) => sameConnection(kept, connection)),
+  );
+  const destinations: Array<DestinationName> = [];
+  for (const name of [
+    ...added.destinations,
+    ...connections.map((connection) => connection.destination),
+  ]) {
+    if (!has(name) && !destinations.includes(name)) {
+      destinations.push(name);
+    }
+  }
+  return { destinations, connections };
+};
+
+/** Whether anything is left out. */
+export const isNothing = (out: LeftOut): boolean =>
+  out.destinations.length === 0 && out.connections.length === 0;

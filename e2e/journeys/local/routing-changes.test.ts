@@ -205,6 +205,79 @@ journey(
 );
 
 journey(
+  "a config file that leaves out a destination added since it was applied is refused with the lines to add, applied with them, or with --force",
+  Effect.gen(function* () {
+    // The docs' routing page, "When the config file is behind": applying
+    // a file that leaves out what was added one at a time would remove it,
+    // so `dh apply` refuses the file, changes nothing, and prints the
+    // lines to add; with them it applies, and `--force` replaces routing
+    // with the file as it is.
+    const { open, acme, environment, receiver, dh } = yield* setUp;
+    const file = {
+      destinations: { app: { url: acme.hook(receiver) } },
+      connections: [{ source: "stripe", destination: "app" }],
+    };
+    yield* dh.write("durablehooks.config.ts", configFile(file));
+    expect((yield* dh.json(Routing, "apply")).version).toBe(1);
+
+    // Added one at a time, as the dashboard does.
+    const billing = acme.hook(yield* Names.receiver("billing"));
+    const connected = yield* Http.send(
+      "POST",
+      `${open.apiUrl}/v1/environments/${environment}/routing/connections`,
+      { json: { source: "github", destination: "billing", url: billing } },
+    );
+    expect(connected.status).toBe(200);
+    const ahead = yield* dh.json(Routing, "routing");
+    expect(ahead.version).toBe(2);
+
+    const refused = yield* dh.run("apply");
+    expect(refused.code).toBe(1);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toContain(
+      [
+        "Routing refused (unchanged): durablehooks.config.ts leaves out what was added since it was last applied.",
+        "Add to destinations:",
+        `    billing: { url: ${JSON.stringify(billing)} },`,
+        "Add to connections:",
+        '    { source: "github", destination: "billing" },',
+        "Or replace routing, removing them: dh apply --force",
+      ].join("\n"),
+    );
+    expect(yield* dh.json(Routing, "routing")).toEqual(ahead);
+
+    // With what it said to add, the file applies and nothing is lost.
+    const whole = {
+      destinations: { ...file.destinations, billing: { url: billing } },
+      connections: [
+        ...file.connections,
+        { source: "github", destination: "billing" },
+      ],
+    };
+    const kept = yield* dh.write("whole.config.ts", configFile(whole));
+    const applied = yield* dh.json(Routing, "apply", "--config", kept);
+    expect(applied.definition).toEqual(whole);
+
+    // Added again, and replaced by the file as it is.
+    const again = yield* Http.send(
+      "POST",
+      `${open.apiUrl}/v1/environments/${environment}/routing/connections`,
+      { json: { source: "shopify", destination: "billing" } },
+    );
+    expect(again.status).toBe(200);
+    expect((yield* dh.run("apply", "--config", kept)).code).toBe(1);
+    const forced = yield* dh.json(
+      Routing,
+      "apply",
+      "--config",
+      kept,
+      "--force",
+    );
+    expect(forced.definition).toEqual(whole);
+  }),
+);
+
+journey(
   "the API refuses routing that is not valid with a message that names the problem",
   Effect.gen(function* () {
     const { open, environment } = yield* setUp;

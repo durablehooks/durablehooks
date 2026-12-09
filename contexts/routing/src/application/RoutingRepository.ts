@@ -17,12 +17,15 @@ export class RoutingRepository extends Context.Service<
     >;
 
     /**
-     * Replaces the routing in force, and records the events, together or not
-     * at all.
+     * Replaces the routing in force, and records the events, together or
+     * not at all, and only over the version `over` (0 when none was ever
+     * stored): if another write got in since that version was read, it
+     * writes nothing. Says whether it wrote.
      */
     readonly save: (
       routing: AppliedRouting,
       events: ReadonlyArray<RoutingEvent>,
-    ) => Effect.Effect<void, PersistenceError>;
+      over: number,
+    ) => Effect.Effect<boolean, PersistenceError>;
   }
 >()("@durablehooks/routing/application/RoutingRepository") {}

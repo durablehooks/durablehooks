@@ -1,10 +1,11 @@
 /**
- * What the dashboard prints about changing routing, which it never changes
- * itself: routing is the config file's, applied with `dh apply`. The
- * command acts on the environment shown, with the flags
- * `SignatureCommands.targetFlags` gives every command; the line is the
- * one to add to the file, whole, so nothing has to be filled in by hand
- * where the routing already says it.
+ * What the dashboard prints about the config file: the command that
+ * applies it to the environment shown, with the flags
+ * `SignatureCommands.targetFlags` gives every command, and the lines to add
+ * to it for what was connected here and is not in it yet (**Add to
+ * config**), written as a config file writes them and as `dh apply` prints
+ * them when the file is behind (`apps/cli/src/RoutingAheadFormat.ts`), so
+ * nothing has to be filled in by hand.
  *
  * Pure, so every line is a row in a table of tests.
  */
@@ -14,22 +15,30 @@ import { type Target, targetFlags } from "./SignatureCommands.ts";
 export const apply = (target: Target): string =>
   `dh apply${targetFlags(target)}`;
 
-/**
- * The entry to add to the config file's `connections` so a source that
- * routing does not name is sent somewhere, indented as the file's entries
- * are: to the one destination routing has; to one of several, named as
- * the choices (`"<app | billing>"`), as `verifySnippet` names presets; or,
- * with none yet, to a destination to be added beside it.
- */
-export const connectSnippet = (
-  source: string,
-  destinations: ReadonlyArray<string>,
-): string => {
-  const destination =
-    destinations.length === 1
-      ? JSON.stringify(destinations[0])
-      : destinations.length === 0
-        ? '"<destination>"'
-        : `"<${[...destinations].sort().join(" | ")}>"`;
-  return `    { source: ${JSON.stringify(source)}, destination: ${destination} },`;
-};
+const identifier = /^[A-Za-z_$][\w$]*$/;
+
+/** A destination's name as a key of `destinations`: quoted only if needed. */
+const key = (name: string) =>
+  identifier.test(name) ? name : JSON.stringify(name);
+
+/** A destination's entry in `destinations`, indented as the file's are. */
+export const destinationLine = (
+  name: string,
+  destination: {
+    readonly url: string;
+    readonly timeoutSeconds?: number | undefined;
+    readonly via?: "listen" | undefined;
+  },
+): string =>
+  `    ${key(name)}: { url: ${JSON.stringify(destination.url)}${
+    destination.timeoutSeconds === undefined
+      ? ""
+      : `, timeoutSeconds: ${destination.timeoutSeconds}`
+  }${destination.via === "listen" ? `, via: "listen"` : ""} },`;
+
+/** A connection's entry in `connections`, indented as the file's are. */
+export const connectionLine = (connection: {
+  readonly source: string;
+  readonly destination: string;
+}): string =>
+  `    { source: ${JSON.stringify(connection.source)}, destination: ${JSON.stringify(connection.destination)} },`;

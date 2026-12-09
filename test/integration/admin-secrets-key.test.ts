@@ -281,6 +281,7 @@ test(
       payload: { name: "staging" },
     });
     yield* api.routing.apply({
+      query: {},
       params: { environmentId: environment.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         sources: { stripe: { verify: "stripe" } },

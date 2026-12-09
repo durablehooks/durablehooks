@@ -8,9 +8,10 @@ stored, whether or not it is sent anywhere.
 
 ## Your ingest address
 
-The dashboard shows it in two places: under **Settings**, as **Send webhooks
-to**, with a button to copy it; and, until the environment has received
-anything, in the **Overview**'s **Send your first webhook** card.
+The dashboard shows it under **Settings**, as **Send webhooks to**, with a
+button to copy it; and on **Get started**, under **Send a webhook**, in the
+`curl` command and, with a source on the end, as the address to give a
+provider.
 
 Each environment has its own address. It ends in a random name that cannot
 be guessed, and is not a secret: anyone who has it can send the environment
@@ -26,8 +27,8 @@ after it is kept as the request's path.
 A source needs no setting up. A source name is lower-case letters, digits,
 `-` and `_`, up to 63 characters. **Connections** lists each source under
 **Sources**, with the address it is sent to; open one for its own screen.
-One that routing does not name is marked **Not in routing**, with **Add
-to config**, which shows the line that sends it somewhere.
+One that routing does not name is marked **Not in routing**, with
+**Connect**, which sends it to a destination.
 
 A source can also check that each of its webhooks was signed by its
 provider, and hold back any that was not: see

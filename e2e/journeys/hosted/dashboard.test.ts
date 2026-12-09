@@ -58,21 +58,25 @@ inChrome(
       // The code mailed to the address confirms it and signs them in.
       yield* confirmOnPage(page, email);
 
-      // They land in an environment made for them, and are shown where to
-      // send a webhook.
-      yield* page.says("Send your first webhook", "30 seconds");
+      // They land in an environment made for them, on Get started, and are
+      // shown where to send a webhook.
+      yield* page.says("Waiting for a webhook…", "30 seconds");
       yield* page.says("Personal");
       yield* page.says("production");
       const address = yield* page.address;
-      const environment = /\/app\/env\/(env_[0-9A-Z]{26})/.exec(address)?.[1];
+      const environment = /\/app\/env\/(env_[0-9A-Z]{26})\/setup/.exec(
+        address,
+      )?.[1];
       expect(environment).toBeDefined();
-      const command = yield* page.shows("pre");
-      const ingest = /curl -X POST (\S+)\/hello/.exec(command)?.[1] ?? "";
+      const command = yield* page.shows(
+        "[data-step=send] [data-slot=command] pre",
+      );
+      const ingest = /curl -X POST '(\S+)\/hello'/.exec(command)?.[1] ?? "";
       expect(ingest).toStartWith(`${hosted.ingestUrl}/in/`);
 
       // The page holds the environment's socket, opened with the session
       // cookie from the dashboard's own origin: it says "Live", and from
-      // then on is not polled. A webhook sent there is counted, with no
+      // then on is not polled. A webhook sent there is shown, with no
       // reload, well inside the minute a screen waits before reading again
       // on its own: it was pushed.
       yield* page.says("Live");
@@ -80,7 +84,13 @@ inChrome(
         json: { hello: "world" },
       });
       expect(sent.status).toBe(200);
-      yield* page.says("Deliveries per hour", "10 seconds");
+      yield* page.shows("[data-step=send][data-done=true]", "10 seconds");
+      expect(
+        yield* page.shows("[data-step=send] [data-slot=newest-request]"),
+      ).toContain("POST /hello");
+      // The Overview counts it.
+      yield* page.navigate(`${hosted.webUrl}/app/env/${environment}`);
+      yield* page.says("Requests received", "30 seconds");
       expect(yield* page.shows("[data-slot=stat-value]")).toBe("1");
 
       // They save the list of what they sent, narrowed to its source, as a

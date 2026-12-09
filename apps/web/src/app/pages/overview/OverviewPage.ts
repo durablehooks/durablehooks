@@ -30,19 +30,17 @@
  * last answer, next attempt and share delivered; each source's count, how
  * it stands with verification and the action that puts it right.
  *
- * On the person's own local environment it also says how to connect a
- * machine, while none is listening and routing calls for one: a
- * destination `via: "listen"`, or no connections yet. Routing that sends
- * everything straight to its destinations needs no machine, and then
- * nothing is said of one (`components/ConnectMachine.ts`, its rules in
- * `domain/Local.ts`). Where one is called for: the steps, as the screen's
- * only content while nothing has been received either, or above the rest
- * once something has; and for a machine that was connected before, when
- * it last was and the command that brings it back. It reads presence for
- * that, and only for that environment: presence is read again the moment
- * the environment's watcher says the listener changed, so the steps give
- * way to the ordinary screen as soon as a machine connects. Routing it
- * reads for that too.
+ * On the person's own local environment, when the machine that was
+ * connected before is not now and routing calls for one (a destination
+ * `via: "listen"`), it says when it last was and the command that brings
+ * it back (`components/ConnectMachine.ts`, its rules in
+ * `domain/Local.ts`). It reads presence for that, and only for that
+ * environment: presence is read again the moment the environment's
+ * watcher says the listener changed, so the panel gives way as soon as a
+ * machine connects. Routing it reads for that too. A machine never
+ * connected is Get started's (`pages/setup/`), as is a new environment's
+ * first webhook: an environment that has received nothing has a card that
+ * links there, and nothing here competes with it.
  *
  * Each figure is a label, a value and at most one line under it: a
  * comparison with the window before, or the one number that qualifies it
@@ -82,11 +80,10 @@ import * as Issues from "../../domain/Issues.ts";
 import { GetAlerts } from "../../queries/GetAlerts.ts";
 import { AlertsLine } from "../../components/AlertsLine.ts";
 import { ListIssues, liveArgs } from "../../queries/ListIssues.ts";
-import { Code, CodeBlock } from "#ui/code";
+import { Code } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
-import { InfoTip } from "#ui/tooltip";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import {
@@ -98,8 +95,7 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
-import { ReconnectPanel, SetupPanel } from "../../components/ConnectMachine.ts";
-import { CopyButton } from "../../components/CopyButton.ts";
+import { ReconnectPanel } from "../../components/ConnectMachine.ts";
 import { HealthStatus, LastAnswer } from "../../components/Health.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import * as DestinationHealth from "../../domain/DestinationHealth.ts";
@@ -228,7 +224,7 @@ export const OverviewPageNoDeps = Html.component({
   update: {},
   head: () => [Head.title("Overview")],
   view: (h) => {
-    const { route, now, ingest, local } = h.props;
+    const { route, now, local } = h.props;
     const { environmentId } = route.params;
     const { window } = route.search;
     const chosen = windows.find((each) => each.window === window) ??
@@ -850,30 +846,20 @@ export const OverviewPageNoDeps = Html.component({
               ),
         );
 
-    /** What a new environment shows: how to send it its first webhook. */
-    const firstWebhook = () => {
-      const command = `curl -X POST ${ingest}/hello \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`;
-      // What is missing and the one thing that fills it; how a path names
-      // its source is said on asking.
-      return Card(h, { class: cn("mb-4") }).children(
-        CardHeader(h).children(
-          CardTitle(h).children("Send your first webhook"),
-          InfoTip(h, {
-            key: "first-tip",
-            props: {
-              text: "The first part of the path names the source",
-              label: "About the address",
-            },
-          }),
-          h.span.class(cn("flex-1")),
-          CopyButton(h, {
-            key: "first",
-            props: { text: command, label: "Copy the command" },
-          }),
-        ),
-        CodeBlock(h).children(command),
-      );
-    };
+    /** What a new environment shows: the link to Get started. */
+    const firstWebhook = () =>
+      Card(h, { class: cn("mb-4") })
+        .attr("data-slot", "get-started")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children("No webhooks yet"),
+            h.span.class(cn("flex-1")),
+            h.a
+              .class(buttonVariants({ size: "sm" }))
+              .attr("href", href(AppRoute.Setup({ params: { environmentId } })))
+              .children("Get started"),
+          ),
+        );
 
     /** The screen as every environment has it. */
     const ordinary = (activity: Activity, empty: boolean) => [
@@ -919,8 +905,7 @@ export const OverviewPageNoDeps = Html.component({
           }
           // Who is listening, and whether routing calls for a machine,
           // once both have answered: until then nothing is said, rather
-          // than "not connected", or the steps routing does not need, for
-          // a moment.
+          // than a panel routing does not need, for a moment.
           if (
             AsyncResult.isInitial(h.queries.presence) ||
             AsyncResult.isInitial(h.queries.routing)
@@ -933,46 +918,26 @@ export const OverviewPageNoDeps = Html.component({
               ? h.queries.presence.value
               : undefined,
           );
-          const routing = AsyncResult.isSuccess(h.queries.routing)
-            ? h.queries.routing.value
-            : undefined;
           const panel = Local.panelOf({
             whose: "mine",
             connection,
-            received: !empty,
-            routing,
+            routing: AsyncResult.isSuccess(h.queries.routing)
+              ? h.queries.routing.value
+              : undefined,
           });
-          const stack = { signIn: local.signIn, api: local.api };
-          switch (panel._tag) {
-            case "None":
-              return ordinary(activity, empty);
-            case "Reconnect":
-              return [
-                connection._tag === "Offline" &&
-                  ReconnectPanel(h, {
-                    class: cn("mb-4"),
-                    text: Local.reconnectText(now, connection),
-                    command: Local.listenAgainCommand(stack, environmentId),
-                  }),
-                ...ordinary(activity, empty),
-              ];
-            case "Setup": {
-              const setup = SetupPanel(h, {
+          return [
+            panel._tag === "Reconnect" &&
+              connection._tag === "Offline" &&
+              ReconnectPanel(h, {
                 class: cn("mb-4"),
-                signIn: local.signIn,
-                steps: Local.steps({
-                  stack,
-                  environment: { id: environmentId, slug: local.slug },
-                  ingest,
-                  routing,
-                  online: false,
-                }),
-              });
-              return panel.alone
-                ? setup
-                : [setup, ...ordinary(activity, empty)];
-            }
-          }
+                text: Local.reconnectText(now, connection),
+                command: Local.listenAgainCommand(
+                  { signIn: local.signIn, api: local.api },
+                  environmentId,
+                ),
+              }),
+            ...ordinary(activity, empty),
+          ];
         },
       }),
     );

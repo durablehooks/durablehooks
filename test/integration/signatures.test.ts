@@ -83,7 +83,11 @@ const setUp = Effect.gen(function* () {
   yield* Test.getWhenReady(
     `${apiUrl}/v1/environments/${environmentId}/routing`,
   );
-  yield* api.routing.apply({ params: { environmentId }, payload: routing });
+  yield* api.routing.apply({
+    query: {},
+    params: { environmentId },
+    payload: routing,
+  });
   return { api, apiUrl, environmentId };
 });
 
@@ -327,7 +331,11 @@ const setUpVerifying = Effect.gen(function* () {
   yield* Test.getWhenReady(
     `${apiUrl}/v1/environments/${environmentId}/routing`,
   );
-  yield* api.routing.apply({ params: { environmentId }, payload: verifying });
+  yield* api.routing.apply({
+    query: {},
+    params: { environmentId },
+    payload: verifying,
+  });
   const setSecret = (source: string, secret: string, keep = 0) =>
     api.secrets.setSource({
       params: { environmentId, source: SourceName.make(source) },
@@ -833,6 +841,7 @@ const setUpReceiving = Effect.gen(function* () {
   const { api, environmentId } = verifyingSetUp;
   const path = `/received/${environmentId}`;
   yield* api.routing.apply({
+    query: {},
     params: { environmentId },
     payload: decodeRouting({
       sources: { stripe: { verify: "stripe" } },

@@ -443,6 +443,7 @@ test(
       return yield* Effect.die(new Error("environments were not created"));
     }
     yield* owner.routing.apply({
+      query: {},
       params: { environmentId: mine.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: { app: { url: "http://localhost:3000/webhooks" } },
@@ -542,6 +543,109 @@ test(
     ).toEqual([
       ["source", "stripe", "7777"],
       ["destination", "app", revealed.lastFour],
+    ]);
+  }),
+  timeout,
+);
+
+test(
+  "a source is connected by its workspace's people and its environment's own key, and nobody else",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Connections" },
+    });
+    const [mine, other] = yield* Effect.all(
+      ["production", "staging"].map((name) =>
+        owner.environments.create({
+          params: { workspaceId: workspace.id },
+          payload: { name },
+        }),
+      ),
+    );
+    if (mine === undefined || other === undefined) {
+      return yield* Effect.die(new Error("environments were not created"));
+    }
+    const [ownKey, otherKey] = yield* Effect.all(
+      [mine, other].map((environment) =>
+        owner.keys.issue({
+          params: { environmentId: environment.id },
+          payload: { name: "ci" },
+        }),
+      ),
+    );
+    if (ownKey === undefined || otherKey === undefined) {
+      return yield* Effect.die(new Error("keys were not issued"));
+    }
+    yield* newcomerBrowser;
+    const signedIn = yield* auth(apiUrl, "/sign-in/email", {
+      email: "newcomer@example.com",
+      password,
+    });
+    const { token: newcomerToken } = yield* Schema.decodeUnknownEffect(Token)(
+      yield* signedIn.json,
+    );
+    const app = "http://localhost:3000/webhooks";
+
+    // A member of the workspace connects, adding the destination.
+    const byMember = yield* owner.routing.connect({
+      params: { environmentId: mine.id },
+      payload: { source: "stripe", destination: "app", url: app },
+    });
+    expect(byMember.version).toBe(1);
+
+    // The environment's own key connects another source to it.
+    const program = yield* apiAs(apiUrl, ownKey.secret);
+    const byKey = yield* program.routing.connect({
+      params: { environmentId: mine.id },
+      payload: { source: "github", destination: "app" },
+    });
+    expect(byKey.version).toBe(2);
+
+    // Another environment's key, a person of another workspace, and
+    // nobody are refused as on any other call about this environment, and
+    // change nothing.
+    const tag = <A, E extends { readonly _tag: string }>(
+      call: Effect.Effect<A, E>,
+    ) => Effect.map(Effect.flip(call), (error) => error._tag);
+    for (const [who, api, refusal] of [
+      [
+        "another environment's key",
+        yield* apiAs(apiUrl, otherKey.secret),
+        "Forbidden",
+      ],
+      [
+        "a person of another workspace",
+        yield* apiAs(apiUrl, newcomerToken),
+        "Forbidden",
+      ],
+      ["nobody", yield* apiAs(apiUrl), "Unauthorized"],
+    ] as const) {
+      const connecting = yield* tag(
+        api.routing.connect({
+          params: { environmentId: mine.id },
+          payload: { source: "shopify", destination: "theirs", url: app },
+        }),
+      );
+      const reading = yield* tag(
+        api.routing.get({ params: { environmentId: mine.id } }),
+      );
+      expect([who, connecting, reading]).toEqual([who, refusal, refusal]);
+    }
+
+    const routing = yield* owner.routing.get({
+      params: { environmentId: mine.id },
+    });
+    expect(routing.version).toBe(2);
+    expect(
+      routing.definition.connections.map((each) => [
+        String(each.source),
+        String(each.destination),
+      ]),
+    ).toEqual([
+      ["stripe", "app"],
+      ["github", "app"],
     ]);
   }),
   timeout,
@@ -1279,6 +1383,7 @@ test(
 
     // Both watchers are told what is written.
     yield* owner.routing.apply({
+      query: {},
       params: { environmentId: mine.id },
       payload: RoutingDefinition.empty,
     });
@@ -1307,6 +1412,7 @@ test(
       payload: { name: "development" },
     });
     yield* owner.routing.apply({
+      query: {},
       params: { environmentId: environment.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: {

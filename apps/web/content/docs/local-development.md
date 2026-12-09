@@ -22,38 +22,42 @@ yours, each with its owner's name.
 
 ## Connecting your machine
 
-While no machine has connected, the **Overview** of your local environment
-shows **Connect your machine**: the steps, in order, each with the command
-to copy, written for this environment so there is nothing to fill in. It
-shows them while routing connects nothing yet, or sends a destination
-through your machine. Routing that sends every connection straight to its
-destination needs no machine, and then the Overview says nothing of one.
+A new local environment opens on **Get started**, as any environment does
+([Quickstart](/docs/quickstart)), with one more step. Under **Send it to
+your app**, give your app's address on your machine, such as
+`http://localhost:3000/webhooks`, and choose **Connect**: on your local
+environment the destination is sent by your machine (`via: "listen"`), not
+from the cloud, so it can be on `localhost`. A destination added with
+**Add destination** on **Connections** is sent the same way.
+
+Then **Start listening** gives the commands, in order, each to copy,
+written for this environment so there is nothing to fill in:
 
 :::Steps
 
 ### Sign dh in
 
 `dh login --api-url <address>` opens the dashboard in your browser to
-approve the sign-in. The page gives the address of this service's API.
+approve the sign-in.
 
 ### Point dh at this environment
 
 `dh use <slug>` makes it the environment commands act on.
-
-### Send a destination through your machine
-
-Save the config file shown as `durablehooks.config.ts`, with your app's
-address in place of the example's, and run `dh apply`. A destination
-marked `via: "listen"` is sent by your machine, not from the cloud, so it
-can be on `localhost`; one without it is refused there, since the cloud
-sends only to public addresses. Once it is applied and a source is connected to that
-destination, the step shows a check.
 
 ### Start listening
 
 Run `dh listen` and leave it running.
 
 :::
+
+The step says **Waiting for your machine…** until one connects, then ticks
+with the machine's name, and **See it delivered** shows what your app
+answered.
+
+In a config file, a destination marked `via: "listen"` is sent through
+your machine in the same way; one without it is refused for `localhost`,
+since the cloud sends only to public addresses
+([Routing](/docs/routing#destinations)).
 
 When it starts, `dh listen` prints the signing secret of each destination
 it sends to: put it in your app as `DURABLEHOOKS_SIGNING_SECRET` to
@@ -63,9 +67,8 @@ also says that deliveries carry a fresh `Stripe-Signature` for your Stripe
 secret, so your app's own Stripe check passes too. Each delivery's line
 ends with `verified` when its webhook was.
 
-The page says **Waiting for your machine** until one connects. When `dh listen`
-connects, the sidebar says the machine's name and **online** at once, and the
-Overview shows the environment as usual.
+When `dh listen` connects, the sidebar says the machine's name and
+**online** at once.
 
 :::Callout{tone="note" title="Deliveries wait an hour for your machine"}
 A delivery for your machine waits up to an hour for it to connect, then

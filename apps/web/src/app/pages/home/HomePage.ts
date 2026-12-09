@@ -4,6 +4,12 @@
  * has the first environment of their first workspace, and one who has
  * nowhere to work yet is given a workspace, "Personal", with an
  * environment, "production", as `dh login` gives them.
+ *
+ * Which screen of it opens depends on whether it has received anything:
+ * one that has not opens Get started, one that has the Overview. It reads
+ * the environment's newest request to know (`target` is the environment
+ * found, the Model's until the page leaves); a read that fails opens the
+ * Overview, as before there was Get started.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { DisplayName } from "@durablehooks/tenancy/domain/Workspace";
@@ -20,6 +26,7 @@ import {
 } from "#ui/centered";
 import { Viewer } from "../../domain/Viewer.ts";
 import { ListPlaces } from "../../queries/ListPlaces.ts";
+import { ListRequests } from "../../queries/ListRequests.ts";
 import { PlacesTag } from "../../queries/tags.ts";
 import { AppRoute } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
@@ -30,6 +37,8 @@ const production = DisplayName.make("production");
 
 export const HomePageMessage = UiSchema.TaggedEnum({
   ChangedPlaces: {},
+  /** The newest request of the environment found has been read. */
+  ChangedFirst: {},
   SucceededSetUp: { environmentId: EnvironmentId.EnvironmentId },
   FailedSetUp: { message: Schema.String },
 });
@@ -87,10 +96,13 @@ export class SetUpFirstEnvironment extends Command.Service<SetUpFirstEnvironment
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
-const open = (environmentId: EnvironmentId.EnvironmentId) =>
+/** Opens the environment: Get started while it has received nothing. */
+const open = (environmentId: EnvironmentId.EnvironmentId, received: boolean) =>
   Router.replace(
     AppRoute,
-    AppRoute.Overview({ params: { environmentId } }),
+    received
+      ? AppRoute.Overview({ params: { environmentId } })
+      : AppRoute.Setup({ params: { environmentId } }),
   ).pipe(Command.asNoop);
 
 export const HomePageNoDeps = Html.component({
@@ -104,6 +116,8 @@ export const HomePageNoDeps = Html.component({
      * change seen then must not start a second set-up.
      */
     settingUp: Schema.Boolean,
+    /** The environment to open, once found: its newest request is read. */
+    target: Schema.NullOr(EnvironmentId.EnvironmentId),
   }),
   message: HomePageMessage,
   restore: false,
@@ -113,17 +127,28 @@ export const HomePageNoDeps = Html.component({
       args: ({ props }) => (props.viewer._tag === "SignedIn" ? {} : undefined),
       onChange: () => HomePageMessage.ChangedPlaces(),
     },
+    // Whether the environment found has received anything.
+    first: {
+      query: ListRequests,
+      args: ({ model }) =>
+        model.target === null
+          ? undefined
+          : { environmentId: model.target, since: "all" as const, limit: 1 },
+      onChange: () => HomePageMessage.ChangedFirst(),
+    },
   },
 }).make({
-  init: ($) =>
-    $.props.viewer._tag === "Local"
-      ? $.set({ error: null, settingUp: false }).run(open(EnvironmentId.local))
-      : { error: null, settingUp: false },
+  init: ($) => ({
+    error: null,
+    settingUp: false,
+    target: $.props.viewer._tag === "Local" ? EnvironmentId.local : null,
+  }),
   update: {
     ChangedPlaces: ($) => {
       const { places } = $.queries;
       if (
         $.model.settingUp ||
+        $.model.target !== null ||
         !AsyncResult.isSuccess(places) ||
         places.waiting
       ) {
@@ -132,7 +157,7 @@ export const HomePageNoDeps = Html.component({
       for (const place of places.value) {
         const [first] = place.environments;
         if (first !== undefined) {
-          return $.run(open(first.id));
+          return $.evolve({ target: first.id });
         }
       }
       return $.evolve({ settingUp: true }).run(
@@ -141,7 +166,22 @@ export const HomePageNoDeps = Html.component({
         }),
       );
     },
-    SucceededSetUp: ($, { environmentId }) => $.run(open(environmentId)),
+    SucceededSetUp: ($, { environmentId }) =>
+      $.evolve({ settingUp: false, target: environmentId }),
+    ChangedFirst: ($) => {
+      const { first } = $.queries;
+      const target = $.model.target;
+      if (target === null || AsyncResult.isInitial(first) || first.waiting) {
+        return $.model;
+      }
+      // A read that failed opens the Overview, which says why.
+      return $.run(
+        open(
+          target,
+          !AsyncResult.isSuccess(first) || first.value.items.length > 0,
+        ),
+      );
+    },
     FailedSetUp: ($, { message }) =>
       $.evolve({ error: message, settingUp: false }),
   },
@@ -168,5 +208,9 @@ export const HomePageNoDeps = Html.component({
 });
 
 export const HomePage = HomePageNoDeps.pipe(
-  Component.provide([ListPlaces.layer, SetUpFirstEnvironment.layer]),
+  Component.provide([
+    ListPlaces.layer,
+    ListRequests.layer,
+    SetUpFirstEnvironment.layer,
+  ]),
 );

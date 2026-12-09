@@ -4,6 +4,11 @@
  * whole, host and all, for a person to give a provider, and how each
  * source routing says something of verifies.
  *
+ * Routing ahead of the file (a destination or connection added in the
+ * dashboard since the file was last applied, which the file leaves out)
+ * is not replaced: `dh apply` says what to add to the file, or to pass
+ * `--force` (`RoutingAheadFormat.ts`).
+ *
  * After applying routing in which a source verifies, `dh apply` reads the
  * sources' overview and warns on stderr of each that has no secret (with
  * the command that sets one) or is in report mode (`SourcesFormat.ts`).
@@ -27,7 +32,9 @@ import {
   target,
   client,
 } from "../Dh.ts";
+import { exitWith } from "../Failures.ts";
 import * as Ingest from "../Ingest.ts";
+import * as RoutingAheadFormat from "../RoutingAheadFormat.ts";
 import * as SourcesFormat from "../SourcesFormat.ts";
 
 const { endpoints } = RoutingGroup;
@@ -53,16 +60,37 @@ export const apply = Command.make(
       Flag.withDescription("Config file (default: durablehooks.config.ts)"),
       Flag.withDefault(ConfigFile.defaultPath),
     ),
+    force: Flag.Boolean("force").pipe(
+      Flag.withDescription(
+        "Replace routing, removing what was added in the dashboard",
+      ),
+      Flag.withDefault(false),
+    ),
   },
-  Effect.fn(function* ({ config }) {
+  Effect.fn(function* ({ config, force }) {
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
     const definition = yield* ConfigFile.load(config);
     const api = yield* client;
-    const applied = yield* api.routing.apply({
-      params: { environmentId },
-      payload: definition,
-    });
+    const ahead = yield* api.routing
+      .apply({
+        params: { environmentId },
+        query: force ? { force: "true" } : {},
+        payload: definition,
+      })
+      .pipe(
+        Effect.map(Option.some),
+        Effect.catchTag("RoutingAhead", (refused) =>
+          Effect.as(
+            exitWith(RoutingAheadFormat.said(refused, config)),
+            Option.none(),
+          ),
+        ),
+      );
+    if (Option.isNone(ahead)) {
+      return;
+    }
+    const applied = ahead.value;
     yield* actedOnEnvironment(environmentId);
     yield* show(
       answerOf(endpoints.apply),

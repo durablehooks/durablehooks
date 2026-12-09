@@ -206,6 +206,7 @@ const setUpRouted = (
     const api = yield* Stack.client(apiUrl);
     const { environmentId } = base;
     yield* api.routing.apply({
+      query: {},
       params: { environmentId },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: {
@@ -1106,6 +1107,7 @@ test(
     // well inside the 30 seconds before the sweep would add its own.
     const names = ["a", "b", "c", "d", "e"];
     yield* api.routing.apply({
+      query: {},
       params: { environmentId },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: Object.fromEntries(
@@ -1151,6 +1153,7 @@ test(
     // The stream resumes where `Watching` said: the next row is the next
     // one written.
     yield* api.routing.apply({
+      query: {},
       params: { environmentId },
       payload: RoutingDefinition.empty,
     });

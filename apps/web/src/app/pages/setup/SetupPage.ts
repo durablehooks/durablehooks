@@ -1,0 +1,844 @@
+/**
+ * **Get started**: from a new environment to its first delivered webhook,
+ * on one screen. A few ways to send the first webhook, a live line that
+ * waits for it, and steps that tick themselves as the environment's
+ * watcher reads again what changed: a request, routing, a delivery, a
+ * machine listening (`domain/Setup.ts` holds every rule).
+ *
+ * 1. **Send a webhook**: a `curl` command, a test event sent from here, or
+ *    a provider's address and where it goes in that provider's dashboard
+ *    (the preset's `addressAt`). Which way, and which provider, are in the
+ *    address. Under them a status line waits for a webhook, then names the
+ *    newest, a link to it.
+ * 2. **Send it to your app**: the newest request's source connected to an
+ *    app's address (`components/ConnectForm.ts`). Once connected, a
+ *    request of that source not yet delivered is replayed, so its delivery
+ *    to the new destination appears without sending again; that is decided
+ *    here, from what the form says it connected (`Connected`).
+ * 3. **Start listening**, only on the person's own local environment
+ *    (where a destination is added `via: "listen"`), or with sign-in off
+ *    once routing sends through a machine: the commands of `domain/Local.ts`.
+ * 4. **See it delivered**: what the newest delivery last answered, live,
+ *    and its timeline.
+ * 5. **Next**: links to what comes after.
+ *
+ * A done step is its title, a check, what it came to and at most one quiet
+ * action that opens its control again; which is open again is the Model's,
+ * as is the error of the last test event or replay. Everything else is the
+ * queries', each under the tag of what it reads, so nothing here is stored.
+ *
+ * **Copy agent prompt** copies what a coding agent needs to build the
+ * route that takes these webhooks (`domain/AgentPrompt.ts`), with no
+ * secret in it.
+ */
+import type { RequestListEntry } from "@durablehooks/api/Verdicts";
+import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { SourceName } from "@durablehooks/routing/domain/Names";
+import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
+import { Command, Component, Head, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { DateTime, Effect, Layer, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { cn } from "#lib/cn";
+import * as Format from "#lib/format";
+import { Button, buttonVariants } from "#ui/button";
+import { Card, CardContent } from "#ui/card";
+import { Code } from "#ui/code";
+import * as Icons from "#ui/icons";
+import { Hint } from "#ui/label";
+import { Page, PageHeader } from "#ui/page";
+import { Segmented, SegmentedLink } from "#ui/segmented";
+import { Dot, Status } from "#ui/status";
+import { Step, StepBody, StepResult, Steps, StepTitle } from "#ui/steps";
+import { InfoTip } from "#ui/tooltip";
+import { ConnectForm } from "../../components/ConnectForm.ts";
+import { Copyable } from "../../components/Copyable.ts";
+import * as AgentPrompt from "../../domain/AgentPrompt.ts";
+import * as Local from "../../domain/Local.ts";
+import * as Setup from "../../domain/Setup.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
+import { GetPresence } from "../../queries/GetPresence.ts";
+import { GetRouting } from "../../queries/GetRouting.ts";
+import { GetSignInMethods } from "../../queries/GetSignInMethods.ts";
+import { requestOwn } from "../../queries/GetTimeline.ts";
+import { ListDeliveries } from "../../queries/ListDeliveries.ts";
+import { ListRequests } from "../../queries/ListRequests.ts";
+import {
+  DeliveriesTag,
+  unlessPushed,
+  VerificationTag,
+} from "../../queries/tags.ts";
+import { AppRoute, href } from "../../routes.ts";
+import { Clipboard } from "../../services/Clipboard.ts";
+import { DashboardApi } from "../../services/DashboardApi.ts";
+import * as Failure from "../../services/Failure.ts";
+import { sampleBody } from "../sources/TestEventSection.ts";
+
+const SetupRoute = AppRoute.subset(["Setup"]);
+
+/** The newest of something, a list of one: none, or that one. */
+const one = (environmentId: EnvironmentId) => ({
+  environmentId,
+  since: "all" as const,
+  limit: 1,
+});
+
+/** The read of the newest request: whether anything was received. */
+export const newestArgs = one;
+
+/** The read of the newest delivery, whatever became of it. */
+export const latestArgs = one;
+
+/** The read of one delivered delivery: whether setting up is done. */
+export const deliveredArgs = (environmentId: EnvironmentId) => ({
+  ...one(environmentId),
+  status: "delivered" as const,
+});
+
+export const SetupPageMessage = UiSchema.TaggedEnum({
+  ClickedSendTestEvent: {},
+  SucceededSendTestEvent: {},
+  FailedSendTestEvent: { message: Schema.String },
+  /** A done step's action: show its control again. */
+  ClickedReopen: { step: Setup.StepId },
+  /** The form connected a source to a destination. */
+  Connected: {
+    source: Schema.String,
+    destination: Schema.String,
+    url: Schema.String,
+  },
+  SucceededReplay: {},
+  FailedReplay: { message: Schema.String },
+  ClickedCopyPrompt: {},
+  CompletedCopyPrompt: { copied: Schema.Boolean },
+  CompletedPromptReset: {},
+});
+
+const decodeSource = Schema.decodeUnknownEffect(SourceName);
+
+/**
+ * Sends the small sample `dh trigger` sends to the source `hello`, as a
+ * test event: the service receives it as any webhook, marked as a test.
+ * The request it makes is pushed while the page is Live, and otherwise
+ * read again by what this invalidates.
+ */
+export class SendFirstTestEvent extends Command.Service<SendFirstTestEvent>()(
+  "setup/SendFirstTestEvent",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      source: Schema.String,
+      /** The page is Live: what this changes is pushed to it. */
+      pushed: Schema.Boolean,
+    },
+    success: SetupPageMessage,
+    invalidates: ({ pushed }) =>
+      unlessPushed(pushed, [DeliveriesTag, VerificationTag]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* DashboardApi;
+      return ({ environmentId, source }) =>
+        Effect.gen(function* () {
+          const name = yield* decodeSource(source);
+          return yield* api.sources.test({
+            params: { environmentId, source: name },
+            payload: {
+              body: sampleBody(source, yield* DateTime.now),
+              headers: { "content-type": "application/json" },
+            },
+          });
+        }).pipe(
+          Effect.match({
+            onSuccess: () => SetupPageMessage.SucceededSendTestEvent(),
+            onFailure: (error) =>
+              SetupPageMessage.FailedSendTestEvent({
+                message: Failure.from(error).message,
+              }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(DashboardApi.layer));
+}
+
+/**
+ * Replays the newest request once its source is connected, so its
+ * delivery to the new destination is made and sent (`Setup.replayAfterConnect`
+ * decides when).
+ */
+export class ReplayFirstRequest extends Command.Service<ReplayFirstRequest>()(
+  "setup/ReplayFirstRequest",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      requestId: RequestId,
+      pushed: Schema.Boolean,
+    },
+    success: SetupPageMessage,
+    invalidates: ({ environmentId, requestId, pushed }) =>
+      unlessPushed(pushed, [
+        DeliveriesTag,
+        ...requestOwn(environmentId, [requestId]),
+      ]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* DashboardApi;
+      return ({ environmentId, requestId }) =>
+        api.requests
+          .replay({ params: { environmentId, requestId }, payload: {} })
+          .pipe(
+            Effect.match({
+              onSuccess: () => SetupPageMessage.SucceededReplay(),
+              onFailure: (error) =>
+                SetupPageMessage.FailedReplay({
+                  message: Failure.from(error).message,
+                }),
+            }),
+          );
+    }),
+  ).pipe(Layer.provide(DashboardApi.layer));
+}
+
+/**
+ * Copies the agent prompt for `address`. The dashboard's origin, which
+ * serves the docs it links to, is the page's own, read here rather than
+ * in the view.
+ */
+export class CopyAgentPrompt extends Command.Service<CopyAgentPrompt>()(
+  "setup/CopyAgentPrompt",
+  {
+    args: { address: Schema.String, source: Schema.String },
+    success: SetupPageMessage,
+  },
+) {
+  /** The copy, on whatever clipboard and origin it is given. */
+  static readonly layerWith = (origin: () => string) =>
+    this.toLayer(
+      Effect.gen(function* () {
+        const clipboard = yield* Clipboard;
+        return ({ address, source }) =>
+          Effect.map(
+            Effect.flatMap(
+              Effect.sync(() =>
+                AgentPrompt.build({ address, source, origin: origin() }),
+              ),
+              clipboard.write,
+            ),
+            (copied) => SetupPageMessage.CompletedCopyPrompt({ copied }),
+          );
+      }),
+    );
+
+  static readonly layer = this.layerWith(() => globalThis.location.origin).pipe(
+    Layer.provide(Clipboard.layer),
+  );
+}
+
+/** How long the button says "Copied". */
+export const ResetPromptCopied = Command.make(
+  "setup/ResetPromptCopied",
+  { mode: "switch" },
+  () =>
+    Effect.as(
+      Effect.sleep("2 seconds"),
+      SetupPageMessage.CompletedPromptReset(),
+    ),
+);
+
+/** What a successful read says, or `undefined` before or after a failure. */
+const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | undefined =>
+  AsyncResult.isSuccess(result) ? result.value : undefined;
+
+export const SetupPageNoDeps = Html.component({
+  name: "SetupPage",
+  props: Schema.Struct({
+    route: SetupRoute,
+    now: Schema.DateTimeUtc,
+    /** Where this environment's webhooks are sent, without the source. */
+    ingest: Schema.String,
+    /** How fresh the environment's screens are kept (`EnvironmentPage`). */
+    freshness: WatchRules.Freshness,
+    /** False on a stack with sign-in off: no members to invite. */
+    signIn: Schema.Boolean,
+    /**
+     * Set when this is the person's own local environment (every
+     * environment, with sign-in off), as the Overview has it: what
+     * connecting a machine needs. `null` for any other.
+     */
+    local: Schema.NullOr(
+      Schema.Struct({
+        signIn: Schema.Boolean,
+        slug: Schema.String,
+        machine: Schema.NullOr(LinkedMachine),
+        api: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
+  model: Schema.Struct({
+    /** A done step whose control the person opened again. */
+    reopened: Schema.NullOr(Setup.StepId),
+    /** Why the last test event was not sent. */
+    testError: Schema.NullOr(Schema.String),
+    /** Why the replay after connecting failed. */
+    replayError: Schema.NullOr(Schema.String),
+    /** The agent prompt was copied a moment ago. */
+    promptCopied: Schema.Boolean,
+  }),
+  message: SetupPageMessage,
+  restore: (model) => ({ ...model, promptCopied: false }),
+  queries: {
+    newest: {
+      query: ListRequests,
+      args: ({ props }) => newestArgs(props.route.params.environmentId),
+    },
+    latest: {
+      query: ListDeliveries,
+      args: ({ props }) => latestArgs(props.route.params.environmentId),
+    },
+    delivered: {
+      query: ListDeliveries,
+      args: ({ props }) => deliveredArgs(props.route.params.environmentId),
+    },
+    routing: {
+      query: GetRouting,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
+    },
+    // Only on the person's own local environment: who is listening.
+    presence: {
+      query: GetPresence,
+      args: ({ props }) =>
+        props.local === null
+          ? undefined
+          : { environmentId: props.route.params.environmentId },
+    },
+    // Whether members can be invited: only where mail is sent.
+    methods: {
+      query: GetSignInMethods,
+      args: ({ props }) => (props.signIn ? {} : undefined),
+    },
+  },
+}).make({
+  init: () => ({
+    reopened: null,
+    testError: null,
+    replayError: null,
+    promptCopied: false,
+  }),
+  update: {
+    ClickedSendTestEvent: ($) =>
+      $.evolve({ testError: null }).run(
+        SendFirstTestEvent.make({
+          environmentId: $.props.route.params.environmentId,
+          source: Setup.firstSource,
+          pushed: WatchRules.pushes($.props.freshness),
+        }),
+      ),
+    SucceededSendTestEvent: ($) => $.evolve({ testError: null }),
+    FailedSendTestEvent: ($, { message }) => $.evolve({ testError: message }),
+    ClickedReopen: ($, { step }) => $.evolve({ reopened: step }),
+    Connected: ($, { source }) => {
+      const next = $.evolve({ reopened: null, replayError: null });
+      const newest = valueOf($.queries.newest)?.items[0];
+      const latest = valueOf($.queries.latest);
+      // Only once both are known: a replay is not worth guessing at.
+      if (newest === undefined || latest === undefined) {
+        return next;
+      }
+      return Setup.replayAfterConnect({
+        source,
+        newest,
+        latest: latest.items[0],
+      })
+        ? next.run(
+            ReplayFirstRequest.make({
+              environmentId: $.props.route.params.environmentId,
+              requestId: newest.id,
+              pushed: WatchRules.pushes($.props.freshness),
+            }),
+          )
+        : next;
+    },
+    SucceededReplay: ($) => $.evolve({ replayError: null }),
+    FailedReplay: ($, { message }) => $.evolve({ replayError: message }),
+    ClickedCopyPrompt: ($) => {
+      const source = sourceOf(valueOf($.queries.newest)?.items[0]);
+      return $.run(
+        CopyAgentPrompt.make({
+          address: `${$.props.ingest}/${source}`,
+          source,
+        }),
+      );
+    },
+    CompletedCopyPrompt: ($, { copied }) =>
+      copied
+        ? $.evolve({ promptCopied: true }).run(ResetPromptCopied.make())
+        : $.model,
+    CompletedPromptReset: ($) => $.evolve({ promptCopied: false }),
+  },
+  head: () => [Head.title("Get started")],
+  view: (h, model) => {
+    const { route, now, ingest, freshness, local, signIn } = h.props;
+    const { environmentId } = route.params;
+    const { way } = route.search;
+    const pushed = WatchRules.pushes(freshness);
+
+    const newest = valueOf(h.queries.newest)?.items[0];
+    const latest = valueOf(h.queries.latest)?.items[0];
+    const deliveredPage = valueOf(h.queries.delivered);
+    const routing = valueOf(h.queries.routing);
+    const presence = valueOf(h.queries.presence);
+    const connection =
+      local === null ? undefined : Local.connectionOf(local.machine, presence);
+
+    // A machine is called for on the person's own local environment: on a
+    // hosted stack, where its destinations are added through one, and
+    // with sign-in off once routing sends through one.
+    const listening = Setup.listeningOf({
+      whose: local === null ? "other" : "own",
+      signIn: local?.signIn ?? signIn,
+      routing,
+      online: connection?._tag === "Online",
+    });
+    const connected = Setup.connectionOf(routing, newest?.source ?? null);
+    const all = Setup.steps({
+      received: newest !== undefined,
+      connected: connected !== undefined,
+      listening,
+      delivered: (deliveredPage?.items.length ?? 0) > 0,
+    });
+    const now_ = Setup.current(all);
+    const source = sourceOf(newest);
+    const stack: Local.Stack = {
+      signIn: local?.signIn ?? signIn,
+      api: local?.api ?? null,
+    };
+    const via = Setup.viaOf(local);
+
+    /** The quiet action of a done step: show its control again. */
+    const again = (step: Setup.StepId, label: string) =>
+      model.reopened !== step &&
+      Button(h, {
+        variant: "ghost",
+        size: "sm",
+        onPress: SetupPageMessage.ClickedReopen({ step }),
+      }).children(label);
+
+    /** A line that says what the step waits for, read out when it changes. */
+    const statusLine = () =>
+      h.div
+        .attrs({ role: "status", "aria-live": "polite" })
+        .class(cn("mt-3 flex min-w-0 items-center gap-2 text-sm"));
+
+    const waiting = (text: string) =>
+      Status(h, { class: cn("text-muted-foreground") }).children(
+        Dot(h, { tone: "warning", class: cn("animate-pulse") }),
+        text,
+      );
+
+    /** The newest request as a row: what it was, from where, when. */
+    const requestRow = (request: RequestListEntry) =>
+      h.a
+        .attrs({
+          "data-slot": "newest-request",
+          href: href(
+            AppRoute.Request({
+              params: { environmentId, requestId: request.id },
+            }),
+          ),
+        })
+        .class(
+          cn(
+            "flex min-w-0 items-center gap-2 rounded-md text-foreground no-underline hover:underline",
+          ),
+        )
+        .children(
+          Dot(h, { tone: "success" }),
+          h.span
+            .class(cn("truncate font-medium"))
+            .children(Setup.requestTitle(request)),
+          request.source !== null && Code(h).children(request.source),
+          h.span
+            .class(cn("whitespace-nowrap text-muted-foreground"))
+            .children(Format.ago(now, request.receivedAt)),
+        );
+
+    /** What the newest delivery last answered, and its timeline. */
+    const deliveryRow = (delivery: Delivery) =>
+      h.div
+        .attr("data-slot", "latest-delivery")
+        .class(cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"))
+        .children(
+          Status(h, { class: cn("text-foreground") }).children(
+            Dot(h, { tone: Setup.answerTone(delivery) }),
+            Setup.answerLine(delivery, now),
+          ),
+          Code(h).children(delivery.destination),
+          h.a
+            .class(buttonVariants({ variant: "outline", size: "sm" }))
+            .attr(
+              "href",
+              href(
+                AppRoute.Request({
+                  params: { environmentId, requestId: delivery.requestId },
+                }),
+              ),
+            )
+            .children("Open timeline"),
+        );
+
+    const sendControl = () => {
+      const provider = Setup.providerOf(route.search.provider);
+      const address = `${ingest}/${provider.name}`;
+      const sending = h.isRunning(SendFirstTestEvent);
+      return h.div.class(cn("mt-2 flex flex-col gap-3")).children(
+        Segmented(h, {
+          label: "How to send",
+          class: cn("self-start"),
+        }).children(
+          Setup.ways.map((each) =>
+            SegmentedLink(h, {
+              href: href(
+                AppRoute.Setup({
+                  params: route.params,
+                  search: {
+                    way: each.way,
+                    ...(route.search.provider === undefined
+                      ? {}
+                      : { provider: route.search.provider }),
+                  },
+                }),
+              ),
+              current: each.way === way,
+            })
+              .key(each.way)
+              .children(each.label),
+          ),
+        ),
+        way === "curl"
+          ? Copyable(h, {
+              key: "curl",
+              text: Setup.curlCommand(ingest),
+              label: "Copy the command",
+              class: cn("mt-0"),
+            })
+          : way === "test"
+            ? h.div.key("test").children(
+                Button(h, {
+                  loading: sending,
+                  onPress: SetupPageMessage.ClickedSendTestEvent(),
+                }).children(sending ? "Sending…" : "Send test event"),
+                model.testError !== null &&
+                  Hint(h, { tone: "destructive", class: cn("mt-2") })
+                    .attr("role", "alert")
+                    .children(model.testError),
+              )
+            : h.div
+                .key("provider")
+                .class(cn("flex flex-col gap-2"))
+                .children(
+                  Segmented(h, {
+                    label: "Provider",
+                    class: cn("flex-wrap self-start"),
+                  }).children(
+                    Setup.providers.map((each) =>
+                      SegmentedLink(h, {
+                        href: href(
+                          AppRoute.Setup({
+                            params: route.params,
+                            search: { way: "provider", provider: each.name },
+                          }),
+                        ),
+                        current: each.name === provider.name,
+                      })
+                        .key(each.name)
+                        .children(each.title),
+                    ),
+                  ),
+                  Copyable(h, {
+                    key: `address:${provider.name}`,
+                    text: address,
+                    label: `Copy the address for ${provider.title}`,
+                    class: cn("mt-0"),
+                  }),
+                  provider.addressAt !== null &&
+                    Hint(h)
+                      .attr("data-slot", "address-at")
+                      .children(`${provider.title}: ${provider.addressAt}`),
+                ),
+        // Once one came, the step's result names it, above.
+        newest === undefined &&
+          statusLine().children(waiting("Waiting for a webhook…")),
+      );
+    };
+
+    const connectControl = () =>
+      h.div.class(cn("mt-2")).children(
+        ConnectForm(h, {
+          props: {
+            environmentId,
+            source: newest?.source ?? null,
+            via,
+            destinations: Setup.destinationsOf(routing),
+            pushed,
+          },
+          onEmit: {
+            Connected: (connected) => SetupPageMessage.Connected(connected),
+          },
+        }),
+      );
+
+    const listenControl = () =>
+      h.div.class(cn("mt-2 flex flex-col gap-3")).children(
+        Local.steps({
+          stack,
+          environment: {
+            id: environmentId,
+            slug: local?.slug ?? environmentId,
+          },
+        }).map((step) =>
+          h.div
+            .key(step.id)
+            .attr("data-command", step.id)
+            .children(
+              h.div
+                .class(cn("text-xs text-muted-foreground"))
+                .children(step.title),
+              Copyable(h, {
+                key: step.id,
+                text: step.command,
+                label: `Copy the command: ${step.command}`,
+                class: cn("mt-1"),
+              }),
+            ),
+        ),
+        statusLine().children(waiting("Waiting for your machine…")),
+      );
+
+    const deliverControl = () =>
+      h.div
+        .class(cn("mt-1"))
+        .children(
+          statusLine().children(
+            latest === undefined
+              ? waiting("Waiting for a delivery…")
+              : deliveryRow(latest),
+          ),
+        );
+
+    /** What a done step came to, and its one quiet action. */
+    const result = (step: Setup.StepId) => {
+      switch (step) {
+        case "send":
+          // Read out as it changes: where "Waiting for a webhook…" was,
+          // and the next one sent replaces it.
+          return StepResult(h)
+            .attrs({ role: "status", "aria-live": "polite" })
+            .children(
+              newest !== undefined && requestRow(newest),
+              again("send", "Send another"),
+            );
+        case "connect":
+          return StepResult(h).children(
+            connected !== undefined &&
+              h.span
+                .attr("data-slot", "connection")
+                .class(cn("flex min-w-0 items-center gap-1.5"))
+                .children(
+                  Code(h).children(connected.source),
+                  h.span.attr("aria-hidden", "true").children("→"),
+                  Code(h).children(connected.destination),
+                  h.span
+                    .class(cn("truncate"))
+                    .attr("title", connected.url)
+                    .children(connected.url),
+                ),
+            again("connect", "Add destination"),
+          );
+        case "listen":
+          return StepResult(h).children(
+            connection !== undefined &&
+              (connection._tag === "Online" || connection._tag === "Offline") &&
+              Status(h).children(
+                Dot(h, { tone: "success" }),
+                connection.machine,
+              ),
+          );
+        case "deliver":
+          return StepResult(h).children(
+            latest !== undefined && deliveryRow(latest),
+          );
+      }
+    };
+
+    const control = (step: Setup.StepId) => {
+      switch (step) {
+        case "send":
+          return sendControl();
+        case "connect":
+          return connectControl();
+        case "listen":
+          return listenControl();
+        case "deliver":
+          return deliverControl();
+      }
+    };
+
+    const mail =
+      signIn && AsyncResult.isSuccess(h.queries.methods)
+        ? h.queries.methods.value.mail
+        : false;
+    const link = (label: string, to: string) =>
+      h.li
+        .key(label)
+        .children(
+          h.a
+            .class(
+              cn(
+                "inline-flex items-center gap-1.5 text-foreground no-underline hover:underline",
+              ),
+            )
+            .attr("href", to)
+            .children(label),
+        );
+    const nextLinks = h.ul
+      .attr("data-slot", "next")
+      .class(cn("mt-1 flex flex-col gap-1.5 text-sm"))
+      .children(
+        link(
+          "Verify signatures",
+          href(
+            AppRoute.Source({
+              params: { environmentId, source: connected?.source ?? source },
+            }),
+          ),
+        ),
+        link(
+          "Set up alerts",
+          href(
+            AppRoute.Settings({
+              params: { environmentId },
+              search: { section: "alerts" },
+            }),
+          ),
+        ),
+        mail &&
+          link(
+            "Invite your team",
+            href(
+              AppRoute.Settings({
+                params: { environmentId },
+                search: { section: "members" },
+              }),
+            ),
+          ),
+      );
+
+    const loaded =
+      !AsyncResult.isInitial(h.queries.newest) &&
+      !AsyncResult.isInitial(h.queries.routing) &&
+      !AsyncResult.isInitial(h.queries.delivered);
+
+    return Page(h, { width: "readable" }).children(
+      PageHeader(h, {
+        title: "Get started",
+        actions: [
+          Button(h, {
+            variant: "outline",
+            size: "sm",
+            onPress: SetupPageMessage.ClickedCopyPrompt(),
+          })
+            .attr("data-slot", "copy-agent-prompt")
+            .children(
+              model.promptCopied ? Icons.Check(h, 13) : Icons.Copy(h, 13),
+              model.promptCopied ? "Copied" : "Copy agent prompt",
+            ),
+        ],
+      }),
+      Card(h).children(
+        CardContent(h, { class: cn("py-5") }).children(
+          Steps(h, { label: "Get started" }).children(
+            all.map((step, index) => {
+              const open = loaded && Setup.isOpen(step, now_, model.reopened);
+              const upcoming = !step.done && step.id !== now_;
+              return Step(h, {
+                number: index + 1,
+                done: step.done,
+                upcoming,
+              })
+                .key(step.id)
+                .attr("data-step", step.id)
+                .children(
+                  StepBody(h).children(
+                    h.div.class(cn("flex items-center gap-1.5")).children(
+                      StepTitle(h, {
+                        title: step.title,
+                        done: step.done,
+                        upcoming,
+                      }),
+                      step.id === "listen" &&
+                        InfoTip(h, {
+                          key: "listen-tip",
+                          props: {
+                            text: Local.listenTip,
+                            label: "About dh listen",
+                          },
+                        }),
+                    ),
+                    step.done && result(step.id),
+                    open && control(step.id),
+                  ),
+                );
+            }),
+            Step(h, {
+              number: all.length + 1,
+              upcoming: now_ !== undefined,
+            })
+              .key("next")
+              .attr("data-step", "next")
+              .children(
+                StepBody(h).children(
+                  StepTitle(h, {
+                    title: "Next",
+                    upcoming: now_ !== undefined,
+                  }),
+                  // As any step: nothing of it before it is reached.
+                  loaded && now_ === undefined && nextLinks,
+                ),
+              ),
+          ),
+          // Said under the steps, not in one: routing may not yet say
+          // connected when the replay after connecting fails.
+          model.replayError !== null &&
+            Hint(h, { tone: "destructive", class: cn("mt-4") })
+              .key("replay-error")
+              .attr("role", "alert")
+              .children(model.replayError),
+        ),
+      ),
+    );
+  },
+});
+
+/** The source a step names: the newest request's, or `hello` before any. */
+const sourceOf = (newest: RequestListEntry | undefined): string =>
+  newest?.source ?? Setup.firstSource;
+
+export const SetupPage = SetupPageNoDeps.pipe(
+  Component.provide([
+    ListRequests.layer,
+    ListDeliveries.layer,
+    GetRouting.layer,
+    GetPresence.layer,
+    GetSignInMethods.layer,
+    SendFirstTestEvent.layer,
+    ReplayFirstRequest.layer,
+    CopyAgentPrompt.layer,
+  ]),
+);

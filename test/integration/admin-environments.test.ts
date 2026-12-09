@@ -202,6 +202,7 @@ const tenantEnvironment = (name: string) =>
       ],
     });
     yield* api.routing.apply({
+      query: {},
       params: { environmentId: environment.id },
       payload: routing,
     });
@@ -317,7 +318,11 @@ test(
     const listed = yield* api.environments.list({
       params: { workspaceId: workspace.id },
     });
-    const reapplied = yield* api.routing.apply({ params, payload: routing });
+    const reapplied = yield* api.routing.apply({
+      query: {},
+      params,
+      payload: routing,
+    });
     const socket = yield* listen(environment.id, token);
     yield* socket.send(encodeUp(new Take({})));
     const whileSuspended: Down = yield* socket.nextFrame;
@@ -811,7 +816,7 @@ test(
             : []),
         ],
       });
-    yield* api.routing.apply({ params, payload: routing(true) });
+    yield* api.routing.apply({ query: {}, params, payload: routing(true) });
     expect((yield* post(environment.slug)).status).toBe(200);
     expect((yield* post(environment.slug)).status).toBe(200);
 
@@ -873,7 +878,7 @@ test(
     expect(shown.text).not.toContain("/ok/");
 
     // A destination routing no longer has is counted under no host.
-    yield* api.routing.apply({ params, payload: routing(false) });
+    yield* api.routing.apply({ query: {}, params, payload: routing(false) });
     const afterRemoval = yield* Schema.decodeUnknownEffect(Hosts)(
       json(yield* admin(cookie, path)),
     );

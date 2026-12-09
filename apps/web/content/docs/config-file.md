@@ -116,4 +116,7 @@ dh routing                     # what is applied now
 ```
 
 The file replaces the routing as a whole: what is applied is exactly the
-file.
+file. A destination or connection added in the dashboard since the file
+was last applied must be in it too, or `dh apply` refuses it and prints
+the lines to add; `dh apply --force` applies it anyway and removes them
+(see [Routing](/docs/routing#when-the-config-file-is-behind)).

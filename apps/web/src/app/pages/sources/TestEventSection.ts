@@ -149,7 +149,7 @@ export const TestEventSectionMessage = UiSchema.TaggedEnum({
 const decodeSource = Schema.decodeUnknownEffect(SourceName);
 
 /** The small sample `dh trigger` sends a source with no events of its own. */
-const sampleBody = (source: string, at: DateTime.Utc): string =>
+export const sampleBody = (source: string, at: DateTime.Utc): string =>
   JSON.stringify({
     type: "durablehooks.test",
     source,
