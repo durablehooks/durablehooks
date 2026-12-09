@@ -178,6 +178,23 @@ configuration, and none needs a Cloudflare account:
 - `bun run test:harness`: `e2e/harness/`, the end-to-end harness's own
   clean-up promises. Slow by design; `verify` runs it.
 
+## How to work
+
+Four skills in `.claude/skills/` say how work is done here, and Claude
+Code loads each when its situation arises; another agent reads the file:
+
+- `bug-fix`: anything broken, a CI failure or a flake. Reproduce, root
+  cause, the failing test before the fix.
+- `make-it-impossible`: before adding a rule to this file or a "never"
+  comment, turn it into architecture, a type, a lint or a test, and prove
+  it catches the past mistake.
+- `writing-tests`: test what a caller sees; never drop a security or
+  privacy test.
+- `formal-verification`: TLA+ models of claims, retries, the alarm and the
+  other interleavings, each with a `verify-<area>` skill.
+
+`/harden` makes one repeated mistake impossible, as one PR.
+
 ## Where things go
 
 ```
