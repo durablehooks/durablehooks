@@ -8,7 +8,7 @@
  * that connects, on its own: what it sends, the name it derives, what it
  * tells the screen, and a refusal said by its field.
  */
-import { describe, expect } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
@@ -19,6 +19,7 @@ import { Locator, Scene, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
 import {
   ConnectDestination,
+  payloadOf,
   ConnectForm,
   ConnectFormEvents,
   ConnectFormMessage,
@@ -711,6 +712,7 @@ describe("the form that connects", () => {
           destination: "app",
           url: "https://example.com/webhooks",
           via: null,
+          existing: false,
           pushed: true,
         });
         s.resolve(
@@ -753,6 +755,7 @@ describe("the form that connects", () => {
         expect(story.pending[0]?.command.args).toMatchObject({
           destination: "laptop",
           via: "listen",
+          existing: true,
         });
         story.resolve(
           ConnectDestination,
@@ -760,6 +763,29 @@ describe("the form that connects", () => {
         );
       }),
   );
+
+  test("names a destination routing has, and sends an address only to add one", () => {
+    const connecting = {
+      source: "hello",
+      destination: "laptop",
+      url: "http://localhost:3000/webhooks",
+    };
+    // One routing has may be sent another way than this screen adds them:
+    // named alone, it is connected to as it is.
+    expect(payloadOf({ ...connecting, via: null, existing: true })).toEqual({
+      source: "hello",
+      destination: "laptop",
+    });
+    expect(payloadOf({ ...connecting, via: "listen", existing: true })).toEqual(
+      { source: "hello", destination: "laptop" },
+    );
+    expect(
+      payloadOf({ ...connecting, via: "listen", existing: false }),
+    ).toEqual({ ...connecting, via: "listen" });
+    expect(payloadOf({ ...connecting, via: null, existing: false })).toEqual(
+      connecting,
+    );
+  });
 
   it.effect(
     "a free source is typed in, and its refusal said by its field",

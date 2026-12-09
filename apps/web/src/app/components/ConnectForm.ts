@@ -73,6 +73,29 @@ export const fieldOf = (error: unknown): Field => {
 };
 
 /**
+ * What the connect endpoint is sent. A destination routing already has is
+ * named alone: sent its address and how this screen would send it, one
+ * that is sent another way (a config file's `via: "listen"`, connected
+ * to from a screen that adds none) would be refused as another
+ * destination of that name, and connecting never changes one.
+ */
+export const payloadOf = (input: {
+  readonly source: string;
+  readonly destination: string;
+  readonly url: string;
+  readonly via: "listen" | null;
+  readonly existing: boolean;
+}) =>
+  input.existing
+    ? { source: input.source, destination: input.destination }
+    : {
+        source: input.source,
+        destination: input.destination,
+        url: input.url,
+        ...(input.via === null ? {} : { via: input.via }),
+      };
+
+/**
  * Connects `source` to the destination `destination` at `url`, adding it
  * when routing has none of that name.
  */
@@ -85,6 +108,8 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
       destination: Schema.String,
       url: Schema.String,
       via: Schema.NullOr(Schema.Literal("listen")),
+      /** Routing has the destination already: it is named, not added. */
+      existing: Schema.Boolean,
       /** The page is Live: the routing this changes is pushed to it. */
       pushed: Schema.Boolean,
     },
@@ -95,16 +120,11 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, source, destination, url, via }) =>
+      return ({ environmentId, source, destination, url, via, existing }) =>
         api.routing
           .connect({
             params: { environmentId },
-            payload: {
-              source,
-              destination,
-              url,
-              ...(via === null ? {} : { via }),
-            },
+            payload: payloadOf({ source, destination, url, via, existing }),
           })
           .pipe(
             Effect.match({
@@ -155,13 +175,17 @@ export const ConnectFormNoDeps = Html.component({
     SubmittedConnect: ($, { source, url }) => {
       const typed = ($.props.source ?? source).trim();
       const address = url.trim();
+      const destination = Setup.destinationName($.props.destinations, address);
       return $.evolve({ error: null }).run(
         ConnectDestination.make({
           environmentId: $.props.environmentId,
           source: typed,
-          destination: Setup.destinationName($.props.destinations, address),
+          destination,
           url: address,
           via: $.props.via,
+          existing: $.props.destinations.some(
+            (each) => each.name === destination,
+          ),
           pushed: $.props.pushed,
         }),
       );

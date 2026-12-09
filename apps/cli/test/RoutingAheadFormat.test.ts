@@ -87,4 +87,15 @@ describe("RoutingAheadFormat", () => {
       ].join("\n"),
     );
   });
+
+  test("a path a shell would split is quoted in the command to paste", () => {
+    const last = (path: string) =>
+      said({ destinations: [], connections: [] }, path).split("\n").at(-1);
+    expect(last("my configs/hooks.config.ts")).toBe(
+      "Or replace routing, removing them: dh apply -c 'my configs/hooks.config.ts' --force",
+    );
+    expect(last("it's.config.ts")).toBe(
+      "Or replace routing, removing them: dh apply -c 'it'\\''s.config.ts' --force",
+    );
+  });
 });

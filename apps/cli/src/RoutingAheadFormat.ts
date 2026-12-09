@@ -29,6 +29,10 @@ export const connectionLine = (
 ): string =>
   `    { source: ${JSON.stringify(connection.source)}, destination: ${JSON.stringify(connection.destination)} },`;
 
+/** A path as a shell takes it: quoted unless it is a plain word. */
+const quoted = (path: string) =>
+  /^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+
 /** Said whole, for the config file at `path`. */
 export const said = (
   ahead: Pick<RoutingAhead, "destinations" | "connections">,
@@ -43,6 +47,6 @@ export const said = (
       ? []
       : [`Add to connections:`, ...ahead.connections.map(connectionLine)]),
     `Or replace routing, removing them: dh apply${
-      path === defaultPath ? "" : ` -c ${path}`
+      path === defaultPath ? "" : ` -c ${quoted(path)}`
     } --force`,
   ].join("\n");
