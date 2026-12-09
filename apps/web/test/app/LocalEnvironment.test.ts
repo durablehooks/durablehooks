@@ -505,7 +505,7 @@ describe("the bar's status", () => {
 });
 
 describe("picking it before it exists", () => {
-  it.effect("makes it, for this workspace, and opens it", () =>
+  it.effect("makes it, for this workspace, and opens it on Get started", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(EnvironmentShellNoDeps, {
         environmentId,
@@ -532,7 +532,7 @@ describe("picking it before it exists", () => {
         )
         .expectExact(Router.Push);
       expect(story.pending[0]?.command.args).toMatchObject({
-        route: AppRoute.Overview({
+        route: AppRoute.Setup({
           params: { environmentId: EnvironmentId.EnvironmentId.make(mineId) },
         }),
       });

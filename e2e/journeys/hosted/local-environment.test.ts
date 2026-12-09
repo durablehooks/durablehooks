@@ -1,19 +1,22 @@
 /**
  * A new person connects their own machine to their local environment,
- * reading every command off the dashboard.
+ * reading every command off the dashboard, and sees a webhook delivered
+ * through it to an app on `localhost`.
  *
  * The documented promises (docs/definition.md, "Local environment";
  * docs/relay.md, section 1, "Watchers"; the docs' local development page):
  * - The environment menu always offers the person's own local environment,
  *   under "Linked from a machine", before it exists; picking it makes it
- *   and opens it.
- * - Its Overview shows the steps to connect a machine, each command written
- *   for this environment and this stack: sign `dh` in, point it at the
- *   environment, apply a config with a destination `via: "listen"`, and
- *   `dh listen`. Routing through the machine, once applied, is marked done.
+ *   and opens it, on Get started, as any new environment.
+ * - Under **Send it to your app**, an app's address on the machine
+ *   (`localhost`) is connected, sent by the machine (`via: "listen"`), not
+ *   from the cloud. **Start listening** then gives the commands, each
+ *   written for this environment and this stack: sign `dh` in, point it
+ *   at the environment, and `dh listen`.
  * - When `dh listen` connects, the page says the machine is online without
  *   a reload, at once rather than at presence's half-minute read: who is
- *   listening is pushed to the page.
+ *   listening is pushed to the page. **See it delivered** shows what the
+ *   app answered.
  *
  * The commands are run exactly as the page prints them, with one addition:
  * `--no-browser` on `dh login`, since the person's browser here is the
@@ -24,8 +27,10 @@
  */
 import { expect } from "bun:test";
 import { Effect } from "effect";
+import { Acme } from "../../support/Acme.ts";
 import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
+import { eventually, holds } from "../../support/Eventually.ts";
 import {
   confirmOnPage,
   inChrome,
@@ -33,7 +38,9 @@ import {
   submit,
 } from "../../support/InChrome.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
+import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
+import * as Supervised from "../../support/Supervised.ts";
 import { Accounts } from "../../support/World.ts";
 
 /** A command as the page prints it, as the words `dh` is given. */
@@ -43,18 +50,22 @@ const argsOf = (command: string): ReadonlyArray<string> => {
   return args;
 };
 
-/** The command a step of the page gives to copy. */
-const commandOf = (page: Chrome.Page, step: string) =>
-  page.shows(`[data-step=${step}] [data-slot=command] pre`);
+/** A command **Start listening** gives to copy, by what it does. */
+const commandOf = (page: Chrome.Page, command: "login" | "use" | "listen") =>
+  page.shows(
+    `[data-step=listen] [data-command=${command}] [data-slot=command] pre`,
+  );
 
 inChrome(
-  "a new person picks their local environment, runs the commands it shows, and sees their machine connect without a reload",
+  "a new person picks their local environment, connects their app on localhost, runs the commands it shows, and sees a webhook delivered through their machine",
   (chromePath) =>
     Effect.scoped(
       Effect.gen(function* () {
         const hosted = yield* HostedStack;
+        const acme = yield* Acme;
         const email = yield* (yield* Accounts).next;
         const dh = yield* Dh.make({ local: yield* OpenStack });
+        const receiver = yield* Names.receiver("local-app");
         const page = yield* Chrome.launch(chromePath);
 
         // A new person, in the workspace made for them.
@@ -62,7 +73,8 @@ inChrome(
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
         yield* confirmOnPage(page, email);
-        yield* page.says("Send your first webhook", "30 seconds");
+        yield* page.says("Waiting for a webhook…", "30 seconds");
+        const production = yield* page.address;
 
         // The menu offers their local environment before it exists.
         const trigger = 'button[aria-label^="Environment:"]';
@@ -73,14 +85,54 @@ inChrome(
         );
         yield* page.click("[data-slot=new-local]");
 
-        // Picking it makes it and opens it, on the steps.
-        yield* page.says("Connect your machine", "30 seconds");
-        const address = yield* page.address;
-        const environment = /\/app\/env\/(env_[0-9A-Z]{26})/.exec(address)?.[1];
+        // Picking it makes it and opens it, on Get started.
+        const address = yield* eventually(
+          Effect.flatMap(page.address, (at) =>
+            holds(
+              "the new environment's Get started",
+              at,
+              (here) => here !== production && here.endsWith("/setup"),
+            ),
+          ),
+          { what: "the local environment to open", within: "30 seconds" },
+        );
+        const environment = /^\/app\/env\/(env_[0-9A-Z]{26})\/setup/.exec(
+          address,
+        )?.[1];
         expect(environment).toBeDefined();
+        yield* page.says("Waiting for a webhook…", "30 seconds");
         expect(yield* page.shows("[data-slot=machine-status]")).toBe(
           "not connected",
         );
+
+        // A webhook, sent with the command the page shows, to this
+        // environment's own address.
+        const curl = yield* page.shows(
+          "[data-step=send] [data-slot=command] pre",
+        );
+        expect(curl).toStartWith(`curl -X POST '${hosted.ingestUrl}/in/`);
+        const sent = yield* Supervised.start({
+          name: "curl from Get started",
+          command: "/bin/sh",
+          args: ["-c", curl],
+          env: Supervised.scrubbedEnvironment({}),
+          // The address is the environment's own, in the command line.
+          marker: /'(\S+)'/.exec(curl)?.[1] ?? curl,
+          polite: "SIGTERM",
+          grace: "2 seconds",
+        });
+        expect(yield* sent.finished).toBe(0);
+        yield* page.shows("[data-step=send][data-done=true]", "10 seconds");
+
+        // Their app, on this machine, connected: sent through the machine.
+        const app = acme.hook(receiver);
+        expect(new URL(app).hostname).toBe("localhost");
+        yield* submit(
+          page,
+          { url: app },
+          "[data-step=connect] [data-slot=connect-form]",
+        );
+        yield* page.shows("[data-step=connect][data-done=true]", "10 seconds");
 
         // 1. Sign dh in, to the API this dashboard talks to.
         const login = yield* commandOf(page, "login");
@@ -97,8 +149,8 @@ inChrome(
         expect(yield* signingIn.finished).toBe(0);
 
         // Back on the steps.
-        yield* page.navigate(`${hosted.webUrl}/app/env/${environment}`);
-        yield* page.says("Connect your machine", "30 seconds");
+        yield* page.navigate(`${hosted.webUrl}/app/env/${environment}/setup`);
+        yield* page.says("Waiting for your machine…", "30 seconds");
 
         // 2. Point dh at this environment.
         const use = yield* commandOf(page, "use");
@@ -107,18 +159,7 @@ inChrome(
         expect(used.code).toBe(0);
         expect(used.stdout).toContain(environment ?? "");
 
-        // 3. The config, as shown, and dh apply. The step is then done.
-        const config = yield* page.shows(
-          "[data-step=route] [data-slot=file] pre",
-        );
-        expect(config).toContain('via: "listen"');
-        yield* dh.write("durablehooks.config.ts", `${config}\n`);
-        const apply = yield* commandOf(page, "route");
-        expect(apply).toBe("dh apply");
-        expect((yield* dh.run(...argsOf(apply))).code).toBe(0);
-        yield* page.shows("[data-step=route][data-done=true]", "10 seconds");
-
-        // 4. dh listen. The page is told, and says so well inside the half
+        // 3. dh listen. The page is told, and says so well inside the half
         // minute presence is otherwise read in.
         const listen = yield* commandOf(page, "listen");
         expect(listen).toBe("dh listen");
@@ -131,8 +172,20 @@ inChrome(
         expect(yield* page.shows("[data-slot=machine-status]")).toContain(
           "online",
         );
-        // The steps give way to the ordinary screen.
-        yield* page.says("Send your first webhook", "10 seconds");
+        yield* page.shows("[data-step=listen][data-done=true]", "10 seconds");
+
+        // The webhook sent before connecting reaches the app through the
+        // machine, once, and the page says what the app answered.
+        const received = yield* acme.received(receiver, {
+          wait: 1,
+          timeout: 30_000,
+        });
+        expect(received.count).toBe(1);
+        const answer = yield* page.shows(
+          "[data-step=deliver][data-done=true] [data-slot=latest-delivery]",
+          "20 seconds",
+        );
+        expect(answer).toMatch(/^200 OK/);
       }),
     ),
 );
