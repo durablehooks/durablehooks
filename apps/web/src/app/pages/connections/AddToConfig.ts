@@ -98,7 +98,9 @@ export const AddToConfig = Html.component({
                 // Its text from the start: the button is in a cell aligned
                 // to the end, and the dialog inherits it.
                 AlertDialogPopup(h, alertDialog, {
-                  class: cn("text-start data-[ending-style]:transition-none"),
+                  class: cn(
+                    "max-w-xl text-start data-[ending-style]:transition-none",
+                  ),
                 })
                   .attr("data-slot", "add-to-config-dialog")
                   .children(

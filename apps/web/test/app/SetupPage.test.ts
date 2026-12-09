@@ -305,7 +305,17 @@ describe("Get started", () => {
     "next: where to go after, and the team only where mail is sent",
     () =>
       Effect.gen(function* () {
-        const s = yield* open({ newest: page(hello()) }, {});
+        const done = {
+          newest: page(hello()),
+          latest: page(delivered),
+          delivered: page(delivered),
+          routing: connected,
+        };
+        // Nothing of it before the steps before it are done.
+        const before = yield* open({ newest: page(hello()) });
+        before.expect(Locator.attr("data-slot", "next")).toBeAbsent();
+
+        const s = yield* open(done);
         const next = Locator.attr("data-slot", "next");
         s.expect(
           Locator.inside(
@@ -329,7 +339,7 @@ describe("Get started", () => {
           ),
         ).toBeAbsent();
 
-        const withMail = yield* open({ newest: page(hello()), mail: true });
+        const withMail = yield* open({ ...done, mail: true });
         withMail
           .expect(HtmlLocator.role("link", { name: "Invite your team" }))
           .toHaveAttribute(

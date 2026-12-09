@@ -808,7 +808,8 @@ export const SetupPageNoDeps = Html.component({
                     title: "Next",
                     upcoming: now_ !== undefined,
                   }),
-                  nextLinks,
+                  // As any step: nothing of it before it is reached.
+                  loaded && now_ === undefined && nextLinks,
                 ),
               ),
           ),

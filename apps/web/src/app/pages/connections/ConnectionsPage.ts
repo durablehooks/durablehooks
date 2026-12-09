@@ -943,7 +943,8 @@ export const ConnectionsPageNoDeps = Html.component({
               }),
               AlertDialogViewport(h, alertDialog).children(
                 AlertDialogPopup(h, alertDialog, {
-                  class: cn("max-w-xl data-[ending-style]:transition-none"),
+                  // Wide enough for the form to stay one row.
+                  class: cn("max-w-2xl data-[ending-style]:transition-none"),
                 })
                   .attr("data-slot", "connect-dialog")
                   .children(
