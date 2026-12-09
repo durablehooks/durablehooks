@@ -98,7 +98,10 @@ import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { DestinationExists } from "@durablehooks/routing/application/DestinationExists";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import { RoutingAhead } from "@durablehooks/routing/application/RoutingAhead";
+import { ConnectRequest } from "@durablehooks/routing/domain/Connect";
 import {
   SecretsKeyUnavailable,
   SecretUnreadable,
@@ -136,6 +139,10 @@ export const DispatchJobWire = Schema.toCodecJson(DispatchJob);
 export const RecordAttemptWire = Schema.toCodecJson(RecordAttemptInput);
 export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
 export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
+/** One source to connect to one destination, and who asked. */
+export const ConnectWire = Schema.toCodecJson(
+  Schema.Struct({ ...ConnectRequest.fields, by: Schema.String }),
+);
 export const PresenceWire = Schema.toCodecJson(Presence);
 export const ReplayQueryWire = Schema.toCodecJson(ReplayDeliveriesQuery);
 export const ReplayedBatchWire = Schema.toCodecJson(ReplayedBatch);
@@ -442,12 +449,27 @@ export interface EnvironmentRpc {
 
   /**
    * Replaces the environment's routing. Refused whole, naming the source,
-   * if a source's `verify` is not one the registry accepts.
+   * if a source's `verify` is not one the registry accepts; and, unless
+   * `force`, if it leaves out what was added one at a time since routing
+   * was last applied whole (`RoutingAhead`).
    */
   readonly applyRouting: (
     environmentId: EnvironmentId,
     definition: (typeof RoutingDefinitionWire)["Encoded"],
-  ) => Call<typeof AppliedRoutingWire, InvalidVerify>;
+    force: boolean,
+  ) => Call<typeof AppliedRoutingWire, InvalidVerify | RoutingAhead>;
+
+  /**
+   * Sends a source's webhooks to a destination, adding the destination
+   * when it is new, without replacing routing whole: a new version over
+   * the one in force. A connection already there changes nothing. A
+   * destination there already is never changed (`DestinationExists`);
+   * one not there needs a URL (`DestinationNotFound`).
+   */
+  readonly connectDestination: (
+    environmentId: EnvironmentId,
+    input: (typeof ConnectWire)["Encoded"],
+  ) => Call<typeof AppliedRoutingWire, DestinationNotFound | DestinationExists>;
 
   /** The routing in force. */
   readonly getRouting: () => Call<typeof AppliedRoutingWire>;
@@ -661,6 +683,8 @@ export class Environment extends Cloudflare.DurableObject<
     SecretsKeyUnavailable,
     SecretUnreadable,
     DestinationNotFound,
+    DestinationExists,
+    RoutingAhead,
     InvalidVerify,
     InvalidSecret,
     RequestHeld,

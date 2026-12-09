@@ -442,6 +442,7 @@ test(
       payload: { name: "ci" },
     });
     yield* api.routing.apply({
+      query: {},
       params: { environmentId: environment.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: {
@@ -600,6 +601,7 @@ test(
       payload: { name: "production" },
     });
     yield* api.routing.apply({
+      query: {},
       params: { environmentId: environment.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         sources: {

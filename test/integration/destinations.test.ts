@@ -5,7 +5,8 @@
  * is delivered to; deployed again with `public`, as every deployed stage
  * is, the same routing is refused when it is applied, naming the
  * destination and its `url`, while a destination `via: "listen"` there is
- * still accepted; and routing stored before, which still names
+ * still accepted; a destination connected one at a time is held to the
+ * same rule, `via: "listen"` included; and routing stored before, which still names
  * `localhost`, is refused again at send by the dispatcher, which sends
  * nothing and records why on the attempt. An alert webhook is held to the
  * same rule: refused when it is set, and one set before is posted nothing
@@ -79,6 +80,7 @@ test(
       `${apiUrl}/v1/environments/${environmentId}/routing`,
     );
     yield* api.routing.apply({
+      query: {},
       params: { environmentId },
       payload: routingTo({ url: `${local}/before` }),
     });
@@ -104,6 +106,7 @@ test(
     // routing in force is unchanged.
     const refused = yield* api.routing
       .apply({
+        query: {},
         params: { environmentId },
         payload: routingTo({ url: `${local}/again` }),
       })
@@ -125,7 +128,11 @@ test(
     // (d) So is the metadata address, and a private network's.
     for (const url of ["http://169.254.169.254/", "http://10.0.0.5/hooks"]) {
       const refusal = yield* api.routing
-        .apply({ params: { environmentId }, payload: routingTo({ url }) })
+        .apply({
+          query: {},
+          params: { environmentId },
+          payload: routingTo({ url }),
+        })
         .pipe(Effect.flip);
       expect(refusal).toMatchObject({
         _tag: "InvalidDestination",
@@ -137,10 +144,45 @@ test(
     // the developer's machine on purpose.
     const listening = yield* Stack.newEnvironment;
     const listen = yield* api.routing.apply({
+      query: {},
       params: { environmentId: listening },
       payload: routingTo({ url: `${local}/listen`, via: "listen" }),
     });
     expect(listen.definition.destinations[app]?.via).toBe("listen");
+
+    // (f) Connecting a destination is held to the same rule: on this
+    // machine it is refused, and nothing is stored, unless a machine sends
+    // to it.
+    const connecting = yield* Stack.newEnvironment;
+    const connectRefused = yield* api.routing
+      .connect({
+        params: { environmentId: connecting },
+        payload: {
+          source: "stripe",
+          destination: "app",
+          url: `${local}/connected`,
+        },
+      })
+      .pipe(Effect.flip);
+    expect(connectRefused).toMatchObject({
+      _tag: "InvalidDestination",
+      destination: "app",
+      field: "url",
+    });
+    expect(
+      (yield* api.routing.get({ params: { environmentId: connecting } }))
+        .version,
+    ).toBe(0);
+    const connectedListen = yield* api.routing.connect({
+      params: { environmentId: connecting },
+      payload: {
+        source: "stripe",
+        destination: "app",
+        url: `${local}/connected`,
+        via: "listen",
+      },
+    });
+    expect(connectedListen.definition.destinations[app]?.via).toBe("listen");
 
     // (c) Routing stored before the rule still names localhost: the
     // dispatcher sends nothing there, and each attempt says why.

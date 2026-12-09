@@ -7,10 +7,13 @@ import { Option, Schema } from "effect";
 
 const namePattern = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
+/** What a name may be, in words: every refusal of one says it this way. */
+export const nameRule =
+  "lower-case letters, digits, - or _, starting with a letter or digit, at most 63 characters";
+
 const Name = Schema.String.check(
   Schema.isPattern(namePattern, {
-    message:
-      "Expected a name of lower-case letters, digits, - or _, starting with a letter or digit, at most 63 characters",
+    message: `Expected a name of ${nameRule}`,
   }),
 );
 

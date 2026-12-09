@@ -144,7 +144,10 @@ export const changeLog = sqliteTable(
   (table) => [index("change_log_subject_id").on(table.subjectId)],
 );
 
-/** The environment's routing: one row, replaced whole when it is applied. */
+/**
+ * The environment's routing: one row, replaced with each version, whether
+ * applied whole or connected one destination at a time.
+ */
 export const routing = sqliteTable("routing", {
   /** Always 1: an environment has exactly one routing definition. */
   id: integer("id").primaryKey(),
@@ -154,6 +157,12 @@ export const routing = sqliteTable("routing", {
   appliedAt: integer("applied_at").notNull(),
   /** The definition, JSON-encoded with its Schema. */
   definition: text("definition", { mode: "json" }).$type<unknown>().notNull(),
+  /**
+   * What was added one at a time since a definition was last applied
+   * whole (`Added` in the routing context), JSON-encoded with its Schema.
+   * `NULL` on routing stored before it, read as nothing added.
+   */
+  added: text("added", { mode: "json" }).$type<unknown>(),
 });
 
 /**

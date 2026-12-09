@@ -62,13 +62,19 @@ environment again, keeping your session to go back to. `localhost`,
 ```bash
 dh apply                     # apply durablehooks.config.ts
 dh apply -c other.config.ts  # or another file
+dh apply --force             # replace routing, removing what was added in the dashboard
 dh routing                   # what is applied, each source's address, and how each verifies
 ```
 
 `dh apply` checks the file before it sends it, a source's `verify`
 included, and once it is applied warns on standard error of each source
 that verifies with no secret (every webhook from it will be held, or
-under report mode fail), with the command that sets one. See
+under report mode fail), with the command that sets one.
+
+`dh apply` replaces routing whole, so it refuses a file that leaves out a
+destination or connection added in the dashboard since the file was last
+applied, and prints the lines to add to it. Add them and apply again, or
+pass `--force` to remove them. See
 [Routing](/docs/routing) and [Config file](/docs/config-file).
 
 ## Sending a test webhook

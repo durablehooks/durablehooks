@@ -352,7 +352,15 @@ contexts/      bounded contexts: pure domain and use cases
                  may send to (`DestinationAddress.ts`: public addresses
                  only, read as `fetch` reads a URL, and the
                  `DURABLEHOOKS_DESTINATIONS` setting), refused as
-                 `InvalidDestination`
+                 `InvalidDestination`. Routing is applied whole
+                 (`Routing.apply`) or one source connected to one
+                 destination at a time (`Routing.connect`, its rule in
+                 `domain/Connect.ts`: it only adds, and never changes a
+                 destination, `DestinationExists`), each written only over
+                 the version read (the port's `save`). What was connected
+                 since routing was last applied whole is kept as `added`
+                 (`domain/Added.ts`), and applying a definition that leaves
+                 any of it out is `RoutingAhead` unless forced
   signatures/    proving who sent a webhook, and proving it was us
                  (docs/signatures.md). Its domain is three layers: patterns,
                  code and few (`domain/patterns/`: `Hmac`, `Token`,
@@ -2482,8 +2490,8 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   finds the control database behind. Any other store failure is a 500.
 - **The cloud sends only to public addresses, except on a local stack.**
   `DURABLEHOOKS_DESTINATIONS` is `public` unless it says `any`, read in the
-  outer Effect of the API Worker (which refuses such routing at apply,
-  `InvalidDestination`) and the dispatcher (which refuses it again at
+  outer Effect of the API Worker (which refuses such routing at apply and
+  at connect, `InvalidDestination`) and the dispatcher (which refuses it again at
   send, for routing stored before). `bun run dev`, `test/integration/Stack.ts`
   and `e2e/support/LocalStack.ts` set `any`, since their receivers are on
   `localhost`, and `alchemy.run.ts` refuses `any` on a deployed stage. A
@@ -3077,7 +3085,9 @@ bun alchemy dev --stage dev_<name>`.
   check whose message matters is made in the handler, after access: the
   apply endpoint takes the routing context's plain Schema, and the API
   Worker checks each source's `verify` with `SourcesVerify.refusedVerify`
-  (`InvalidVerify`, naming the source); the object checks again.
+  (`InvalidVerify`, naming the source); the object checks again. The
+  connect endpoint takes plain strings, read by `Connections.read` in
+  `packages/api` (`InvalidConnection`, `InvalidDestination`).
 - **A Schema drops a key it does not know, silently.** A misspelt key in
   routing would be a setting not applied (`verfiy`: a source that does not
   verify). So a source keeps its unknown keys (`Source` in

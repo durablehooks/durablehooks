@@ -704,6 +704,7 @@ test(
     });
     const destinationUrl = `http://127.0.0.1:${destination.port}/hooks/secret-path`;
     yield* hopper.routing.apply({
+      query: {},
       params: { environmentId: environment.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: { billing: { url: destinationUrl } },
@@ -1144,6 +1145,7 @@ test(
       payload: { name: "staging" },
     });
     yield* tenant.routing.apply({
+      query: {},
       params: { environmentId: environment.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: {

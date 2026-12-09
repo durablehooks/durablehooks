@@ -443,6 +443,7 @@ test(
       return yield* Effect.die(new Error("environments were not created"));
     }
     yield* owner.routing.apply({
+      query: {},
       params: { environmentId: mine.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: { app: { url: "http://localhost:3000/webhooks" } },
@@ -1279,6 +1280,7 @@ test(
 
     // Both watchers are told what is written.
     yield* owner.routing.apply({
+      query: {},
       params: { environmentId: mine.id },
       payload: RoutingDefinition.empty,
     });
@@ -1307,6 +1309,7 @@ test(
       payload: { name: "development" },
     });
     yield* owner.routing.apply({
+      query: {},
       params: { environmentId: environment.id },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: {

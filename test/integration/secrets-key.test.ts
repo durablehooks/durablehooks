@@ -135,6 +135,7 @@ test(
       `${apiUrl}/v1/environments/${environmentId}/routing`,
     );
     yield* api.routing.apply({
+      query: {},
       params: { environmentId },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         sources: { stripe: { verify: "stripe" } },

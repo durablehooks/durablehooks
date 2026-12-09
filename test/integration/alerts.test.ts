@@ -179,6 +179,7 @@ test(
     });
 
     yield* ownerApi.routing.apply({
+      query: {},
       params: { environmentId },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: {

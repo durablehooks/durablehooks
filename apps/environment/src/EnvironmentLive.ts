@@ -326,6 +326,7 @@ import {
   RevealedSecretWire,
   RollDestinationSecretWire,
   RoutingDefinitionWire,
+  ConnectWire,
   SecretSummariesWire,
   ResealedWire,
   SecretsKeysWire,
@@ -389,6 +390,9 @@ const decodeBy = (input: unknown) =>
 const decodeEnvironmentId = decode(EnvironmentId);
 const decodeAttempt = decode(RecordAttemptWire);
 const decodeDefinition = decode(RoutingDefinitionWire);
+const decodeConnect = decode(ConnectWire);
+/** Absent from a caller from before it was passed: not forced. */
+const decodeForce = decode(Schema.UndefinedOr(Schema.Boolean));
 const decodeReplayQuery = decode(ReplayQueryWire);
 const decodeDestinationName = decode(Schema.NullOr(Schema.String));
 const decodeSettledHours = decode(SettledHoursWire);
@@ -812,7 +816,12 @@ export default Environment.make(
         resolveIssue: (_id: unknown, _by: unknown) => gone,
         replayRequest: (_id: unknown, _destination: unknown, _by: unknown) =>
           gone,
-        applyRouting: (_environmentId: unknown, _definition: unknown) => gone,
+        applyRouting: (
+          _environmentId: unknown,
+          _definition: unknown,
+          _force: unknown,
+        ) => gone,
+        connectDestination: (_environmentId: unknown, _input: unknown) => gone,
         getRouting: () => gone,
         pause: () => gone,
         resume: () => gone,
@@ -1903,18 +1912,41 @@ export default Environment.make(
               }),
             ),
           ),
-        applyRouting: (environmentId: unknown, definition: unknown) =>
+        applyRouting: (
+          environmentId: unknown,
+          definition: unknown,
+          force: unknown,
+        ) =>
           published(
             refuseIfPurged(
               Effect.all({
                 environmentId: decodeEnvironmentId(environmentId),
                 definition: decodeDefinition(definition),
+                force: decodeForce(force),
               }).pipe(
+                Effect.map(({ force: forced, ...input }) =>
+                  forced === true ? { ...input, force: true } : input,
+                ),
                 // The last line: the API checks the same, and a caller
                 // that skips it is refused here, before anything changes.
                 Effect.tap((input) => checkSources(input.definition)),
                 Effect.tap((input) => rememberId(input.environmentId)),
                 Effect.flatMap(routing.apply),
+                Effect.flatMap(encodeRouting),
+              ),
+            ),
+          ),
+        connectDestination: (environmentId: unknown, input: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.all({
+                environmentId: decodeEnvironmentId(environmentId),
+                input: decodeConnect(input),
+              }).pipe(
+                Effect.tap(({ environmentId: id }) => rememberId(id)),
+                Effect.flatMap(({ environmentId: id, input: asked }) =>
+                  routing.connect({ environmentId: id, ...asked }),
+                ),
                 Effect.flatMap(encodeRouting),
               ),
             ),

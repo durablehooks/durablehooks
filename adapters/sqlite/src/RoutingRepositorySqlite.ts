@@ -1,4 +1,9 @@
-/** `RoutingRepository` on the environment database. */
+/**
+ * `RoutingRepository` on the environment database: one row, written only
+ * over the version the caller read, in the same transaction as its
+ * change-log rows.
+ */
+import { Added } from "@durablehooks/routing/domain/Added";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingRepository } from "@durablehooks/routing/application/RoutingRepository";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
@@ -16,14 +21,19 @@ const rowId = 1;
 
 const DefinitionJson = Schema.toCodecJson(RoutingDefinition);
 
+const AddedJson = Schema.toCodecJson(Added);
+
 const RoutingRow = Schema.Struct({
   version: Schema.Int,
   appliedAt: Schema.DateTimeUtcFromMillis,
   definition: DefinitionJson,
+  // `NULL` on a row stored before `added` was: nothing added.
+  added: Schema.NullOr(AddedJson),
 });
 
 const decodeRow = Schema.decodeUnknownEffect(RoutingRow);
 const encodeDefinition = Schema.encodeEffect(DefinitionJson);
+const encodeAdded = Schema.encodeEffect(AddedJson);
 const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(RoutingEvent));
 
 export const layer = Layer.effect(
@@ -41,7 +51,10 @@ export const layer = Layer.effect(
       if (row === undefined) {
         return Option.none<AppliedRouting>();
       }
-      return Option.some(new AppliedRouting(yield* decodeRow(row)));
+      const decoded = yield* decodeRow(row);
+      return Option.some(
+        new AppliedRouting({ ...decoded, added: decoded.added ?? Added.none }),
+      );
     }).pipe(
       failAs("RoutingRepository.load"),
       Effect.withSpan("RoutingRepository.load"),
@@ -50,6 +63,7 @@ export const layer = Layer.effect(
     const save = Effect.fn("RoutingRepository.save")(function* (
       applied: AppliedRouting,
       events: ReadonlyArray<RoutingEvent>,
+      over: number,
     ) {
       if (applied.appliedAt === null) {
         // Only `AppliedRouting.none` has no time, and it is never saved.
@@ -66,10 +80,19 @@ export const layer = Layer.effect(
         version: applied.version,
         appliedAt: DateTime.toEpochMillis(applied.appliedAt),
         definition,
+        added: yield* encodeAdded(applied.added),
       };
 
-      yield* db.transaction((tx) =>
+      return yield* db.transaction((tx) =>
         Effect.gen(function* () {
+          const stored = yield* tx
+            .select({ version: routing.version })
+            .from(routing)
+            .where(eq(routing.id, rowId))
+            .limit(1);
+          if ((stored[0]?.version ?? 0) !== over) {
+            return false;
+          }
           yield* tx
             .insert(routing)
             .values({ id: rowId, ...values })
@@ -77,6 +100,7 @@ export const layer = Layer.effect(
           yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
             tx.insert(changeLog).values(run),
           );
+          return true;
         }),
       );
     }, failAs("RoutingRepository.save"));

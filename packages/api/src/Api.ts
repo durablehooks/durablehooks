@@ -41,7 +41,9 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { DestinationExists } from "@durablehooks/routing/application/DestinationExists";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import { RoutingAhead } from "@durablehooks/routing/application/RoutingAhead";
 import { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import {
   DestinationName,
@@ -117,6 +119,7 @@ import {
 import { Presence } from "./Presence.ts";
 import { SourcesOverview } from "./Sources.ts";
 import { CheckedAppliedRouting } from "./SourcesVerify.ts";
+import { ConnectPayload, InvalidConnection } from "./Connections.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
 import { AlertsChange, AlertsView, MailNotOffered } from "./Alerts.ts";
@@ -822,6 +825,13 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
     }).annotateMerge(summary("Read the routing in force")),
     HttpApiEndpoint.put("apply", "/environments/:environmentId/routing", {
       params: { environmentId: EnvironmentId },
+      query: {
+        /**
+         * `true`: apply it even if it leaves out what was added one at a
+         * time since routing was last applied whole, removing that.
+         */
+        force: Schema.optional(Schema.Literal("true")),
+      },
       // Plain, so a `verify` the registry refuses is answered as
       // `InvalidVerify`, naming the source, and a destination's URL this
       // deployment does not send to as `InvalidDestination`, naming the
@@ -832,11 +842,34 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
       error: [
         InvalidVerify.pipe(HttpApiSchema.status(400)),
         InvalidDestination.pipe(HttpApiSchema.status(400)),
+        RoutingAhead.pipe(HttpApiSchema.status(409)),
         ...refused,
       ],
     }).annotateMerge(
       summary(
-        "Replace the environment's routing with this definition, and how its sources are verified",
+        "Replace the environment's routing with this definition, and how its sources are verified. Refused if it leaves out a destination or connection added since routing was last applied whole, unless forced",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "connect",
+      "/environments/:environmentId/routing/connections",
+      {
+        params: { environmentId: EnvironmentId },
+        // Plain, so a name or URL refused is answered with what is wrong
+        // (`Connections.ts`), not an empty 400.
+        payload: ConnectPayload,
+        success: CheckedAppliedRouting,
+        error: [
+          InvalidConnection.pipe(HttpApiSchema.status(400)),
+          InvalidDestination.pipe(HttpApiSchema.status(400)),
+          DestinationNotFound.pipe(HttpApiSchema.status(404)),
+          DestinationExists.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Send a source's webhooks to a destination, adding the destination when it is new, without replacing routing. A destination already there is never changed",
       ),
     ),
   )
@@ -844,7 +877,8 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
   .annotateMerge(
     OpenApi.annotations({
       title: "Routing",
-      description: "Which destinations a source's webhooks are sent to.",
+      description:
+        "Which destinations a source's webhooks are sent to: applied whole, or connected one at a time.",
     }),
   ) {}
 

@@ -356,6 +356,42 @@ describe("eventOf", () => {
     expect(Option.getOrThrow(before.summary).test).toBe(false);
   });
 
+  test("reads routing applied whole as it was written before, and a version made by connecting", () => {
+    const applied = {
+      _tag: "RoutingApplied",
+      environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+      version: 1,
+      occurredAt: "2026-11-30T09:00:00.000Z",
+      definition: {
+        destinations: { app: { url: "https://app.example.com/webhooks" } },
+        connections: [{ source: "hello", destination: "app" }],
+      },
+    };
+    const before = Option.getOrThrow(
+      Relay.eventOf(change("RoutingApplied", applied)),
+    );
+    const connected = Option.getOrThrow(
+      Relay.eventOf(
+        change("RoutingApplied", {
+          ...applied,
+          version: 2,
+          connected: { source: "hello", destination: "app" },
+          by: "usr_1",
+        }),
+      ),
+    );
+
+    expect(before).toMatchObject({ _tag: "RoutingApplied", version: 1 });
+    expect(before).not.toHaveProperty("connected");
+    expect(before).not.toHaveProperty("by");
+    expect(connected).toMatchObject({
+      _tag: "RoutingApplied",
+      version: 2,
+      connected: { source: "hello", destination: "app" },
+      by: "usr_1",
+    });
+  });
+
   test("reads a secret's events, which name it by its last four", () => {
     const set = Relay.eventOf(
       change("SecretSet", {

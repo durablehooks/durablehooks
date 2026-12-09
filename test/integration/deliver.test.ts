@@ -180,6 +180,7 @@ const setUpWith = (definition: (base: string) => RoutingDefinition) =>
       `${apiUrl}/v1/environments/${environmentId}/routing`,
     );
     yield* api.routing.apply({
+      query: {},
       params: { environmentId },
       payload: definition(`http://localhost:${destination.port}`),
     });
@@ -721,6 +722,7 @@ test(
     });
 
     yield* api.routing.apply({
+      query: {},
       params: { environmentId },
       payload: Schema.decodeUnknownSync(RoutingDefinition)({
         destinations: {
@@ -765,6 +767,7 @@ test(
     yield* arrived(deliveryId);
     const moved = `http://localhost:${destination.port}/moved`;
     yield* api.routing.apply({
+      query: {},
       params: { environmentId },
       payload: routingTo({ app: moved }),
     });
@@ -777,6 +780,106 @@ test(
       `http://localhost:${destination.port}/held`,
       moved,
     ]);
+  }),
+  timeout,
+);
+
+test(
+  "a destination connected one at a time is delivered to, and a file applied whole may not leave it out unless forced",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+    }));
+    const hooks = `http://localhost:${destination.port}/connected`;
+
+    // Connected: a new destination, and `hello` sent to it.
+    const connected = yield* api.routing.connect({
+      params: { environmentId },
+      payload: { source: "hello", destination: "hooks", url: hooks },
+    });
+    const received = yield* post("/hello", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const delivered = yield* settled(deliveryId);
+
+    expect(connected.version).toBe(2);
+    expect(connected.added.destinations.map(String)).toEqual(["hooks"]);
+    expect(connected.added.connections).toMatchObject([
+      { source: "hello", destination: "hooks" },
+    ]);
+    // What was applied whole is still there beside it.
+    expect(connected.definition.connections).toHaveLength(2);
+    expect(delivered.delivery.destination).toBe("hooks");
+    expect(delivered.delivery.status).toBe("delivered");
+    expect(delivered.attempts[0]?.url).toBe(hooks);
+
+    // The same again changes nothing.
+    const again = yield* api.routing.connect({
+      params: { environmentId },
+      payload: { source: "hello", destination: "hooks", url: hooks },
+    });
+    expect(again.version).toBe(2);
+
+    // A name taken, by another URL: refused, and nothing changes.
+    const taken = yield* api.routing
+      .connect({
+        params: { environmentId },
+        payload: {
+          source: "github",
+          destination: "hooks",
+          url: `http://localhost:${destination.port}/elsewhere`,
+        },
+      })
+      .pipe(Effect.flip);
+    expect(taken).toMatchObject({ _tag: "DestinationExists", name: "hooks" });
+
+    // A file that leaves it out: refused, naming it, and nothing changes.
+    const file = routingTo({ app: `http://localhost:${destination.port}/ok` });
+    const ahead = yield* api.routing
+      .apply({ query: {}, params: { environmentId }, payload: file })
+      .pipe(Effect.flip);
+    const unchanged = yield* api.routing.get({ params: { environmentId } });
+    expect(ahead).toMatchObject({
+      _tag: "RoutingAhead",
+      version: 2,
+      destinations: [{ name: "hooks", url: hooks, via: "dispatch" }],
+      connections: [{ source: "hello", destination: "hooks" }],
+    });
+    expect(unchanged.version).toBe(2);
+
+    // A file that has it: applied, and nothing is added outside it.
+    const caughtUp = yield* api.routing.apply({
+      query: {},
+      params: { environmentId },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          app: { url: `http://localhost:${destination.port}/ok` },
+          hooks: { url: hooks },
+        },
+        connections: [
+          { source: "stripe", destination: "app" },
+          { source: "hello", destination: "hooks" },
+        ],
+      }),
+    });
+    expect(caughtUp.version).toBe(3);
+    expect(caughtUp.added.destinations).toEqual([]);
+    expect(caughtUp.added.connections).toEqual([]);
+
+    // Connected again, then forced: the file replaces routing, and what
+    // was connected is gone.
+    yield* api.routing.connect({
+      params: { environmentId },
+      payload: { source: "github", destination: "hooks" },
+    });
+    const forced = yield* api.routing.apply({
+      query: { force: "true" },
+      params: { environmentId },
+      payload: file,
+    });
+    expect(forced.version).toBe(5);
+    expect(Object.keys(forced.definition.destinations)).toEqual(["app"]);
+    expect(forced.added.connections).toEqual([]);
   }),
   timeout,
 );
