@@ -896,6 +896,7 @@ describe("ConnectionsPage", () => {
       ingest,
       local,
       freshness: "polling",
+      via: null,
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>

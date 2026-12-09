@@ -419,9 +419,7 @@ export const SetupPageNoDeps = Html.component({
       signIn: local?.signIn ?? signIn,
       api: local?.api ?? null,
     };
-    // Through a machine only on a hosted stack: with sign-in off the
-    // dispatcher reaches localhost itself.
-    const via = local !== null && local.signIn ? ("listen" as const) : null;
+    const via = Setup.viaOf(local);
 
     /** The quiet action of a done step: show its control again. */
     const again = (step: Setup.StepId, label: string) =>

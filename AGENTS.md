@@ -880,6 +880,14 @@ buttons do are one folded `CLI` disclosure at its foot
 request's Verify stage (on its page, and in the panel beside a list) has
 what was the Verification card, Test a secret included (`TrySecret.ts`).
 Connections (`pages/connections/ConnectionsPage.ts`) leads with routing:
+its head has the version (which counts every change, applied or
+connected), `dh apply` to copy, and **Add destination**, a dialog
+holding Get started's `components/ConnectForm.ts` with a source to type;
+which dialog is open, and its fixed source, are the screen's Model, and
+the routing it changed comes back by push or by what the form's Command
+invalidates. On a member's own local environment on a hosted stack the
+destination is added `via: "listen"`, by Get started's rule
+(`Setup.viaOf`, which `EnvironmentPage` hands the screen as `via`). Then
 **Where webhooks go**, a map drawn with `#ui/route-map` (each source,
 each destination, a line per connection; its sides and words in
 `domain/RoutingMap.ts`), each source with its day's count, each
@@ -892,11 +900,19 @@ acts on it. The Sources table has each source's address, its standing
 (`SourceSetup.standing`, which the Overview's table says too) and its
 secret, with what puts it right beside them. A source that sent webhooks
 and that routing does not name is on the map, faint, and its row offers
-**Add to config** (`connections/AddToConfig.ts`: the line to add and
-`dh apply`, from `domain/RoutingCommands.ts`). The Destinations table
+**Connect**: the same dialog, its source fixed. The Destinations table
 has no health: a row is its name, its address under it (and `via dh
 listen` or a timeout of its own), and its signing secret
-(`connections/DestinationSecret.ts`: reveal, roll), and under the table,
+(`connections/DestinationSecret.ts`: reveal, roll); a destination added
+here, or with a connection to it added here, that a config file does not
+have yet is marked **Not in config** (`domain/NotInConfig.ts`: routing's
+`added`, and only where routing also holds something not added, so an
+environment built only in the dashboard has no file to be behind and
+shows nothing; each connection on its destination's row), with **Add to
+config** (`connections/AddToConfig.ts`: the lines to add to
+`destinations` and `connections` and `dh apply`, from
+`domain/RoutingCommands.ts`). Changing and removing a destination or a
+connection are the config file's. Under the table,
 folded, "Verify in your code"
 (`VerifyInCode.ts`, with what a delivery carries and a link to the docs
 page that shows the same snippets). What a
@@ -3150,8 +3166,9 @@ bun alchemy dev --stage dev_<name>`.
   source screen's banner, address and columns carry keys for that reason
   (`SourcePage.ts`); keep them, and key anything new that comes and goes.
 - **Every command the dashboard prints about signatures is in
-  `domain/SignatureCommands.ts`,** and about routing (`dh apply`, the line
-  **Add to config** gives) in `domain/RoutingCommands.ts`, as those of
+  `domain/SignatureCommands.ts`,** and about routing (`dh apply`, the
+  lines **Add to config** gives, as `dh apply` prints them when the file
+  is behind) in `domain/RoutingCommands.ts`, as those of
   connecting a machine are in `domain/Local.ts`, each one `dh` runs today,
   in a table of tests.
   Change a flag in `apps/cli` and change it there.

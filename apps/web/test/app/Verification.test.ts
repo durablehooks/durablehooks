@@ -856,36 +856,60 @@ describe("every command and line the dashboard prints about routing", () => {
       "dh apply -e env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
     ],
     [
-      RoutingCommands.connectSnippet("shopify", ["app"]),
+      RoutingCommands.connectionLine({ source: "shopify", destination: "app" }),
       '    { source: "shopify", destination: "app" },',
     ],
     [
-      RoutingCommands.connectSnippet("shopify", ["billing", "app"]),
-      '    { source: "shopify", destination: "<app | billing>" },',
+      RoutingCommands.destinationLine("app", {
+        url: "https://app.acme.test/hooks",
+      }),
+      '    app: { url: "https://app.acme.test/hooks" },',
     ],
     [
-      RoutingCommands.connectSnippet("shop-1", []),
-      '    { source: "shop-1", destination: "<destination>" },',
+      RoutingCommands.destinationLine("app-2", {
+        url: "http://localhost:3000/webhooks",
+        via: "listen",
+      }),
+      '    "app-2": { url: "http://localhost:3000/webhooks", via: "listen" },',
+    ],
+    [
+      RoutingCommands.destinationLine("audit", {
+        url: "https://audit.acme.test/in",
+        timeoutSeconds: 5,
+      }),
+      '    audit: { url: "https://audit.acme.test/in", timeoutSeconds: 5 },',
     ],
   ])("%s", (printed, expected) => {
     expect(printed).toBe(expected);
   });
 
-  test("the line is one the config file takes, as dh apply checks it", () => {
-    const entry = RoutingCommands.connectSnippet("shopify", ["app"]);
-    // The entry as JSON: its keys quoted, its trailing comma dropped.
-    const parsed: unknown = JSON.parse(
-      entry
-        .trim()
-        .replace(/,$/, "")
-        .replace(/(\w+):/g, '"$1":'),
-    );
-    const decoded = Schema.decodeUnknownSync(RoutingDefinition)({
-      destinations: { app: { url: "https://app.acme.test/hooks" } },
-      connections: [parsed],
+  test("the lines are ones the config file takes, as dh apply checks it", () => {
+    // An entry as JSON: its keys quoted, its trailing comma dropped.
+    const json = (line: string): unknown =>
+      JSON.parse(
+        line
+          .trim()
+          .replace(/,$/, "")
+          .replace(/([\w$]+):(?=\s)/g, '"$1":'),
+      );
+    const destination = RoutingCommands.destinationLine("app-2", {
+      url: "http://localhost:3000/webhooks",
+      via: "listen",
     });
+    const connection = RoutingCommands.connectionLine({
+      source: "shopify",
+      destination: "app-2",
+    });
+    const decoded = Schema.decodeUnknownSync(RoutingDefinition)({
+      destinations: json(`{ ${destination.trim().replace(/,$/, "")} }`),
+      connections: [json(connection)],
+    });
+    expect({ ...decoded.destinations["app-2"] }).toEqual({
+      url: "http://localhost:3000/webhooks",
+      via: "listen",
+    } as never);
     expect(decoded.connections.map((each) => ({ ...each }))).toEqual([
-      { source: "shopify", destination: "app" } as never,
+      { source: "shopify", destination: "app-2" } as never,
     ]);
   });
 });

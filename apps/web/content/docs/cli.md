@@ -75,7 +75,8 @@ under report mode fail), with the command that sets one.
 destination or connection added in the dashboard since the file was last
 applied, and prints the lines to add to it. Add them and apply again, or
 pass `--force` to remove them. See
-[Routing](/docs/routing) and [Config file](/docs/config-file).
+[Routing](/docs/routing#when-the-config-file-is-behind) and
+[Config file](/docs/config-file).
 
 ## Sending a test webhook
 

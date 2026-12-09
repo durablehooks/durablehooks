@@ -164,6 +164,17 @@ export const listeningOf = (input: {
 
 // Connecting.
 
+/**
+ * How a destination added from the dashboard is sent: through a machine
+ * (`listen`) on a member's own local environment on a hosted stack, which
+ * the cloud cannot reach; otherwise as usual (`null`), with sign-in off
+ * too, where the dispatcher reaches `localhost` itself. `local` is the
+ * person's own local environment, as the screens are given it, or `null`.
+ */
+export const viaOf = (
+  local: { readonly signIn: boolean } | null,
+): "listen" | null => (local !== null && local.signIn ? "listen" : null);
+
 /** What a destination is first called, and after it `app-2`, `app-3`. */
 export const destinationBase = "app";
 

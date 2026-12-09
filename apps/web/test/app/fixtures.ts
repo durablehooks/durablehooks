@@ -26,6 +26,7 @@ import { Issue } from "@durablehooks/delivery/domain/Issue";
 import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { Added } from "@durablehooks/routing/domain/Added";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
@@ -224,6 +225,8 @@ export const routing = (
       readonly source: string;
       readonly destination: string;
     }>;
+    /** What is said of each source, as a config file writes it. */
+    readonly sources?: Record<string, { readonly verify?: unknown }>;
   } = {
     destinations: {
       billing: { url: "https://api.acme.test/hooks" },
@@ -235,11 +238,20 @@ export const routing = (
       { source: "github", destination: "billing" },
     ],
   },
+  /** What was added one at a time since it was last applied whole. */
+  added: {
+    readonly destinations: ReadonlyArray<string>;
+    readonly connections: ReadonlyArray<{
+      readonly source: string;
+      readonly destination: string;
+    }>;
+  } = { destinations: [], connections: [] },
 ): AppliedRouting =>
   new AppliedRouting({
     version: 4,
     appliedAt: DateTime.makeUnsafe("2026-11-27T11:48:00Z"),
     definition: Schema.decodeUnknownSync(RoutingDefinition)(definition),
+    added: Schema.decodeUnknownSync(Added)(added),
   });
 
 /** A workspace, as the API sends one. */

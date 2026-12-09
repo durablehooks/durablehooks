@@ -74,6 +74,7 @@ import { failureOf, Freshness, Problem } from "../components/Parts.ts";
 import * as Format from "#lib/format";
 import * as Issues from "../domain/Issues.ts";
 import * as Local from "../domain/Local.ts";
+import * as Setup from "../domain/Setup.ts";
 import { Viewer } from "../domain/Viewer.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
@@ -658,7 +659,14 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Connections":
           return ConnectionsPage(h, {
             key,
-            props: { route, now, ingest, local, freshness },
+            props: {
+              route,
+              now,
+              ingest,
+              local,
+              freshness,
+              via: Setup.viaOf(own),
+            },
           });
         case "Settings":
           return SettingsPage(h, {

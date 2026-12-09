@@ -15,7 +15,7 @@ account's password**: whoever confirms the address chooses the password,
 so enter the one you chose again. The code works for 10 minutes; **Send the
 code again** if it has not come, after a minute. **Confirm and sign in**
 signs you in. Your first sign-in gives you a workspace, `Personal`, with
-one environment, `production`, and opens its **Overview**.
+one environment, `production`, and opens it on **Get started**.
 
 Forgotten your password? Choose **Forgot your password?** under the
 password, give your address, and enter the code we mail to it with a new
@@ -32,61 +32,49 @@ within a day of signing in: if it has been longer, Settings says **Sign in
 again to add a passkey**. If there is no **Add a passkey**, your browser
 cannot make one.
 
-### Find your ingest address
-
-A new environment's Overview has a card, **Send your first webhook**, with a
-`curl` command that posts to your ingest address. The address is also under
-**Settings**, as **Send webhooks to**.
-
 ### Send a webhook
 
-Copy the command with **Copy the command** and run it in a terminal. Or give
-the address to a provider, with a source on the end: `<ingest address>/stripe`
-for Stripe.
+A new environment opens on **Get started**, which takes it to its first
+delivered webhook, each step ticking itself once done. Under **Send a
+webhook**, choose how:
 
-### Find it
+- **curl**: **Copy the command** and run it in a terminal. It posts a small
+  JSON body to your ingest address, as the source `hello`.
+- **Test event**: **Send test event** sends one from the dashboard.
+- **Provider**: choose a provider for the address to give it, such as
+  `<ingest address>/stripe` for Stripe, and where in the provider's
+  dashboard it goes.
 
-Open **Requests**. The webhook is there within a few seconds; the list
-stays up to date while it is open (**Live**). Select it to see its headers
-and body. Its timeline says **Not routed** at **Route**, and choosing it
-says **No connection for stripe**: its source is not connected to anything
-yet.
+Within a few seconds the step names the webhook, with a link to it.
 
-### Connect the source to your app
+### Send it to your app
 
-Connecting a source to your app cannot be done in the dashboard yet: you
-write it in a config file and apply it with `dh`, the CLI.
+Under **Send it to your app**, give your app's URL and choose **Connect**.
+The webhook's source is connected to your app: your app becomes a
+destination, `app`, and every webhook from that source is delivered to
+it from then on. The webhook you just sent is sent on too, so you do not
+have to send another.
 
-```ts [durablehooks.config.ts]
-import { defineConfig } from "durablehooks/config";
-
-export default defineConfig({
-  destinations: {
-    app: { url: "https://example.com/webhooks/stripe" },
-  },
-  connections: [{ source: "stripe", destination: "app" }],
-});
-```
-
-```bash
-dh login --api-url <api address>
-dh apply
-```
-
-**Connections** then shows `stripe` and where it goes, under **Where
-webhooks go**, and how each destination stands. [Routing](/docs/routing)
-covers this in full.
+The URL must be a public address on the internet (see
+[Destinations](/docs/routing#destinations)). To deliver to an app on your
+own machine, use your [local environment](/docs/local-development).
 
 ### See it delivered
 
-Send another webhook to `<ingest address>/stripe`. Its page under
-**Requests** now has a lane on its timeline for `app`, with each attempt;
-choose one to see what your app answered.
+**See it delivered** shows what your app answered, such as `200 OK · 84
+ms`, and **Open timeline** opens the webhook's page, with each attempt.
 
 :::
 
+**Copy agent prompt**, at the top of **Get started**, copies a prompt for a
+coding agent to write the route in your app that takes these webhooks.
+Get started stays in the sidebar until a webhook is delivered; after
+that, it is under **Settings**.
+
 ## Next
 
+- [Routing](/docs/routing): more destinations, fan-out, and the config
+  file.
 - [Receiving webhooks](/docs/receiving): what a provider is answered, and
   the limits.
 - [Verifying signatures](/docs/verifying-signatures): check that each
@@ -94,3 +82,13 @@ choose one to see what your app answered.
 - [Deliveries](/docs/deliveries): what each status means.
 - [Inspecting requests](/docs/inspecting): the Requests list, its filters,
   and the Overview's numbers.
+
+## From the terminal
+
+```bash
+dh login --api-url <api address>
+dh send hello -d '{"type":"hello.sent"}'   # send a webhook
+dh requests list                           # see it, and what came of it
+```
+
+[The CLI](/docs/cli) covers every command.

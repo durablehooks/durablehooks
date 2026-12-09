@@ -29,10 +29,6 @@ import {
   RollDestinationSecret,
 } from "../../src/app/pages/connections/DestinationSecret.ts";
 import {
-  AddToConfig,
-  AddToConfigMessage,
-} from "../../src/app/pages/connections/AddToConfig.ts";
-import {
   carries,
   carriesNow,
   ConnectionsPageNoDeps,
@@ -1366,6 +1362,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
       ingest,
       local,
       freshness: "polling",
+      via: null,
     });
 
   const at = (iso: string) => DateTime.makeUnsafe(iso);
@@ -1582,7 +1579,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
   );
 
   it.effect(
-    "a source routing does not name: faint on the map, and in the table with Add to config",
+    "a source routing does not name: faint on the map, and in the table with Connect",
     () =>
       Effect.gen(function* () {
         const s = yield* open(true);
@@ -1615,6 +1612,13 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(Locator.attr("data-source", "shopify")).toHaveText(
           /Not in routing/,
         );
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-source", "shopify"),
+            HtmlLocator.role("button", { name: "Connect shopify" }),
+          ),
+        ).toExist();
+        s.expect(Locator.text("Add to config")).toBeAbsent();
       }),
   );
 
@@ -1892,92 +1896,6 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           ),
         ).toBe(true);
       }),
-  );
-});
-
-describe("Add to config, for a source routing does not name", () => {
-  it.effect(
-    "gives the line to add and the command that applies it, to copy",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(AddToConfig, {
-          environmentId,
-          source: "shopify",
-          destinations: ["app"],
-          local: true,
-        });
-        s.expect(
-          Locator.attr("data-slot", "add-to-config-dialog"),
-        ).toBeAbsent();
-        s.click(
-          HtmlLocator.role("button", {
-            name: "Add shopify to the config file",
-          }),
-        );
-        s.expect(Locator.attr("data-slot", "file")).toHaveText(
-          /durablehooks\.config\.ts\s*\{ source: "shopify", destination: "app" \},/,
-        );
-        s.expect(Locator.attr("data-slot", "command")).toHaveText(
-          `dh apply --local -e ${environmentId}`,
-        );
-        const story = yield* Story.make(AddToConfig, {
-          environmentId,
-          source: "shopify",
-          destinations: ["app"],
-          local: true,
-        });
-        story.send(AddToConfigMessage.ClickedAdd());
-        expect(story.model.open).toBe(true);
-        story.send(AddToConfigMessage.ClosedAdd());
-        expect(story.model.open).toBe(false);
-      }),
-  );
-
-  it.effect(
-    "signed in, says an API key applies it, and names the environment",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(AddToConfig, {
-          environmentId,
-          source: "shopify",
-          destinations: ["billing", "app"],
-          local: false,
-        });
-        s.click(
-          HtmlLocator.role("button", {
-            name: "Add shopify to the config file",
-          }),
-        );
-        s.expect(Locator.text("then apply with an API key")).toExist();
-        s.expect(Locator.attr("data-slot", "file")).toHaveText(
-          /destination: "<app \| billing>"/,
-        );
-        s.expect(Locator.attr("data-slot", "command")).toHaveText(
-          `dh apply -e ${environmentId}`,
-        );
-      }),
-  );
-});
-
-describe("Add to config, with no destination yet", () => {
-  it.effect("says to add a destination before the line names one", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(AddToConfig, {
-        environmentId,
-        source: "shopify",
-        destinations: [],
-        local: true,
-      });
-      s.click(
-        HtmlLocator.role("button", { name: "Add shopify to the config file" }),
-      );
-      s.expect(Locator.attr("data-slot", "add-to-config-dialog")).toHaveText(
-        /Routing has no destination yet: add one to destinations first/,
-      );
-      s.expect(Locator.attr("data-slot", "file")).toHaveText(
-        /destination: "<destination>"/,
-      );
-    }),
   );
 });
 

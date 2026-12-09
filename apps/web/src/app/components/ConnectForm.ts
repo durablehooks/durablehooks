@@ -1,6 +1,6 @@
 /**
  * Connecting one source to one destination from the dashboard, as Get
- * started's second step does it (and Connections will, in a dialog): the
+ * started's second step does it (and Connections, in a dialog): the
  * source (fixed, or a field), `→`, the address of the app, and **Connect**.
  * It calls the API's connect endpoint (`api.routing.connect`), which adds
  * the destination when it is new and connects the source to it, merged
