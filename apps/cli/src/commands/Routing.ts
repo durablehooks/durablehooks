@@ -64,6 +64,7 @@ export const apply = Command.make(
       Flag.withDescription(
         "Replace routing, removing what was added in the dashboard",
       ),
+      Flag.withDefault(false),
     ),
   },
   Effect.fn(function* ({ config, force }) {
