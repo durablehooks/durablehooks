@@ -30,6 +30,7 @@ export const stripe: Preset = {
     looksLike: "whsec_...",
     foundAt: "Developers, Webhooks, your endpoint, Signing secret",
   },
+  addressAt: "Developers, Webhooks, Add destination",
   hints: {
     NoMatch:
       "Each Stripe endpoint has its own secret, test mode and live mode differ, and `stripe listen` signs with a secret of its own.",

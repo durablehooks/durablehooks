@@ -53,6 +53,7 @@ import { ListRequests } from "../../src/app/queries/ListRequests.ts";
 import { AppRoute, type EnvironmentRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
+  delivery,
   deliveryId,
   environment,
   environmentId,
@@ -80,6 +81,9 @@ const places = [
   { workspace: workspace(), environments: [production, staging] },
   { workspace: workspace("ws_2", "Side project"), environments: [] },
 ];
+
+/** One delivery delivered, ever: setting up is done, and Get started gone. */
+const setUp = { items: [delivery(1, { status: "delivered" })], next: null };
 
 /** The page with its screens shown, as once the watcher cleared them. */
 const shown = <M extends { readonly open: boolean }>(model: M): M => ({
@@ -111,12 +115,77 @@ describe("EnvironmentPage", () => {
       s.loaded("addresses", addresses)
         .loaded("places", places)
         .loaded("failed", { count: 0, more: false })
-        .loaded("issues", noIssues);
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
       s.expect(
         HtmlLocator.role("link", { name: "Connections" }),
       ).toHaveAttribute("aria-current", "page");
     }),
   );
+
+  describe("Get started in the sidebar", () => {
+    const atSetup = Effect.map(
+      HtmlScene.make(EnvironmentPageNoDeps, {
+        route: AppRoute.Setup({ params: { environmentId } }),
+        viewer: signedIn,
+        now,
+      }),
+      (s) =>
+        s
+          .given(shown)
+          .loaded("addresses", addresses)
+          .loaded("places", places)
+          .loaded("failed", none)
+          .loaded("issues", noIssues),
+    );
+
+    it.effect("is current on its screen, until a delivery is delivered", () =>
+      Effect.gen(function* () {
+        const s = (yield* atSetup).loaded("delivered", {
+          items: [],
+          next: null,
+        });
+        expect(
+          s.queryInfo.find(({ name }) => name === "delivered")?.args,
+        ).toEqual({
+          environmentId,
+          since: "all",
+          limit: 1,
+          status: "delivered",
+        });
+        s.expect(
+          HtmlLocator.role("link", { name: "Get started" }),
+        ).toHaveAttributes({
+          href: `/env/${environmentId}/setup`,
+          "aria-current": "page",
+        });
+        s.expect(
+          HtmlLocator.role("link", { name: "Settings" }),
+        ).toHaveAttribute("aria-current", false);
+      }),
+    );
+
+    it.effect("is gone once one is, and its screen is under Settings", () =>
+      Effect.gen(function* () {
+        const s = (yield* atSetup).loaded("delivered", setUp);
+        s.expect(
+          HtmlLocator.role("link", { name: "Get started" }),
+        ).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("link", { name: "Settings" }),
+        ).toHaveAttribute("aria-current", "page");
+      }),
+    );
+
+    it.effect("is not drawn before it is known", () =>
+      Effect.gen(function* () {
+        const s = (yield* atSetup).keepPending("delivered");
+        s.expect(
+          HtmlLocator.role("link", { name: "Get started" }),
+        ).toBeAbsent();
+      }),
+    );
+  });
 
   it.effect(
     "draws the screens in the sidebar, Settings at its foot, and marks the one shown",
@@ -130,7 +199,8 @@ describe("EnvironmentPage", () => {
         s.loaded("addresses", addresses)
           .loaded("places", places)
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
 
         for (const [name, path] of [
           ["Overview", ""],
@@ -172,7 +242,8 @@ describe("EnvironmentPage", () => {
                 .loaded("addresses", addresses)
                 .loaded("places", places)
                 .loaded("failed", none)
-                .loaded("issues", noIssues),
+                .loaded("issues", noIssues)
+                .loaded("delivered", setUp),
           );
         const params = { environmentId };
 
@@ -254,7 +325,7 @@ describe("EnvironmentPage", () => {
           HtmlLocator.role("link", { name: "Issues 100+ open" }),
         ).toExist();
 
-        s.loaded("issues", noIssues);
+        s.loaded("issues", noIssues).loaded("delivered", setUp);
         s.expect(HtmlLocator.role("link", { name: "Issues" })).toExist();
         s.expect(Locator.attr("data-slot", "issues-badge")).toBeAbsent();
       }),
@@ -266,7 +337,8 @@ describe("EnvironmentPage", () => {
       s.loaded("addresses", addresses)
         .loaded("places", places)
         .loaded("failed", { count: 40, more: false })
-        .loaded("issues", noIssues);
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
 
       // The count has a space of its own, so a screen reader does not
       // hear "Deliveries40 failed".
@@ -279,13 +351,17 @@ describe("EnvironmentPage", () => {
       );
 
       // Past the count's cap, it does not claim a number it does not know.
-      s.loaded("failed", { count: 100, more: true }).loaded("issues", noIssues);
+      s.loaded("failed", { count: 100, more: true })
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
       s.expect(
         HtmlLocator.role("link", { name: "Deliveries 100+ failed" }),
       ).toExist();
 
       // Replayed and delivered, they are no longer failed.
-      s.loaded("failed", none).loaded("issues", noIssues);
+      s.loaded("failed", none)
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
       s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
       s.expect(Locator.text("failed")).toBeAbsent();
     }),
@@ -297,7 +373,9 @@ describe("EnvironmentPage", () => {
       s.loaded("addresses", addresses).loaded("places", places);
       s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
 
-      s.loaded("failed", none).loaded("issues", noIssues);
+      s.loaded("failed", none)
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
 
       s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
       s.expect(Locator.text("failed")).toBeAbsent();
@@ -310,7 +388,8 @@ describe("EnvironmentPage", () => {
       s.loaded("addresses", addresses)
         .loaded("places", [places[1]!])
         .loaded("failed", none)
-        .loaded("issues", noIssues);
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
 
       s.expect(HtmlLocator.role("alert")).toHaveText(/No such environment/);
       s.expect(
@@ -328,7 +407,8 @@ describe("EnvironmentPage", () => {
           new Failure({ reason: "forbidden", message: "Not yours." }),
         )
         .loaded("failed", none)
-        .loaded("issues", noIssues);
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
 
       s.expect(HtmlLocator.role("alert")).toHaveText(/You do not have access/);
     }),
@@ -349,7 +429,8 @@ describe("EnvironmentPage", () => {
             },
           ])
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
 
         s.expect(Locator.attr("data-slot", "suspended-banner")).toHaveText(
           /This environment is suspended.*Not receiving webhooks or sending deliveries.*Contact support/,
@@ -366,7 +447,8 @@ describe("EnvironmentPage", () => {
       s.loaded("addresses", addresses)
         .loaded("places", places)
         .loaded("failed", none)
-        .loaded("issues", noIssues);
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
 
       s.expect(Locator.attr("data-slot", "suspended-banner")).toBeAbsent();
       s.expect(Locator.text("suspended")).toBeAbsent();
@@ -378,7 +460,8 @@ describe("EnvironmentPage", () => {
       const s = yield* open(Viewer.Local());
       s.loaded("addresses", addresses)
         .loaded("failed", none)
-        .loaded("issues", noIssues);
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
 
       s.expect(Locator.text("No such environment")).toBeAbsent();
       s.expect(Locator.text("Loading…")).toBeAbsent();
@@ -710,13 +793,16 @@ describe("EnvironmentPage, watching the environment", () => {
         // Drawn once the addresses have answered, as they have here: the
         // first reads' window starts with them.
         story.keepPending("failed");
-        story.keepPending("issues");
+        story.keepPending("issues").keepPending("delivered");
         story
           .subscription(drawn, EnvironmentPageMessage.DrewScreens())
           .expectExact(AwaitFirstReads);
         expect(story.model.reading).toBe(true);
         story.keepPending(AwaitFirstReads);
-        story.loaded("failed", none).loaded("issues", noIssues);
+        story
+          .loaded("failed", none)
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         story.resolve(
           AwaitFirstReads,
           EnvironmentPageMessage.FinishedReading(),
@@ -745,11 +831,14 @@ describe("EnvironmentPage, watching the environment", () => {
         story.loaded("addresses", addresses);
         expect(story.subscriptions).toContain(drawn);
         story.keepPending("failed");
-        story.keepPending("issues");
+        story.keepPending("issues").keepPending("delivered");
         story
           .subscription(drawn, EnvironmentPageMessage.DrewScreens())
           .expectExact(AwaitFirstReads);
-        story.loaded("failed", none).loaded("issues", noIssues);
+        story
+          .loaded("failed", none)
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         story.resolve(
           AwaitFirstReads,
           EnvironmentPageMessage.FinishedReading(),
@@ -772,7 +861,7 @@ describe("EnvironmentPage, watching the environment", () => {
         // Drawn once the addresses have answered, as they have here: the
         // first reads' window starts with them.
         story.keepPending("failed");
-        story.keepPending("issues");
+        story.keepPending("issues").keepPending("delivered");
         story
           .subscription(drawn, EnvironmentPageMessage.DrewScreens())
           .expectExact(AwaitFirstReads);
@@ -784,7 +873,10 @@ describe("EnvironmentPage, watching the environment", () => {
         expect(story.pending).toHaveLength(1);
         expect(story.model.owed).toEqual(asked);
 
-        story.loaded("failed", none).loaded("issues", noIssues);
+        story
+          .loaded("failed", none)
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         story.resolve(
           AwaitFirstReads,
           EnvironmentPageMessage.FinishedReading(),
@@ -795,7 +887,10 @@ describe("EnvironmentPage, watching the environment", () => {
           ...asked,
         });
         story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
-        story.loaded("failed", none).loaded("issues", noIssues);
+        story
+          .loaded("failed", none)
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         expect(story.model.reading).toBe(false);
       }),
   );
@@ -821,7 +916,8 @@ describe("EnvironmentPage, watching the environment", () => {
         story
           .loaded("addresses", addresses)
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         story
           .subscription(watch, EnvironmentPageMessage.ClearedToRead())
           .expectExact(ReadAgain);
@@ -830,7 +926,10 @@ describe("EnvironmentPage, watching the environment", () => {
           ...WatchRules.everything,
         });
         story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
-        story.loaded("failed", none).loaded("issues", noIssues);
+        story
+          .loaded("failed", none)
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         expect(story.model.reading).toBe(false);
       }),
   );
@@ -843,7 +942,8 @@ describe("EnvironmentPage, watching the environment", () => {
         story
           .loaded("addresses", addresses)
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         story
           .subscription(
             watch,
@@ -866,7 +966,10 @@ describe("EnvironmentPage, watching the environment", () => {
           }),
         ).toBe(true);
         story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
-        story.loaded("failed", none).loaded("issues", noIssues);
+        story
+          .loaded("failed", none)
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
 
         // One that cannot say whose reads every request's page.
         story
@@ -887,7 +990,10 @@ describe("EnvironmentPage, watching the environment", () => {
           ),
         ).toBe(true);
         story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
-        story.loaded("failed", none).loaded("issues", noIssues);
+        story
+          .loaded("failed", none)
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
       }),
   );
 
@@ -899,7 +1005,8 @@ describe("EnvironmentPage, watching the environment", () => {
         story
           .loaded("addresses", addresses)
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         expect(() =>
           story.subscription(
             watch,
@@ -923,6 +1030,7 @@ describe("EnvironmentPage, watching the environment", () => {
         .loaded("addresses", addresses)
         .loaded("failed", none)
         .loaded("issues", noIssues)
+        .loaded("delivered", setUp)
         .loaded("places", [places[1]!]);
       expect(() =>
         story.subscription(
@@ -941,7 +1049,8 @@ describe("EnvironmentPage, watching the environment", () => {
         story
           .loaded("addresses", addresses)
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         // Asking, until the socket says otherwise.
         expect(story.model.freshness).toBe("polling");
 
@@ -969,7 +1078,8 @@ describe("EnvironmentPage, watching the environment", () => {
       story
         .loaded("addresses", addresses)
         .loaded("failed", none)
-        .loaded("issues", noIssues);
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
 
       story
         .subscription(
@@ -1009,7 +1119,10 @@ describe("EnvironmentPage, watching the environment", () => {
       // count beside the Deliveries tab is this page's own.
       story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
       expect(story.model.reading).toBe(true);
-      story.loaded("failed", none).loaded("issues", noIssues);
+      story
+        .loaded("failed", none)
+        .loaded("issues", noIssues)
+        .loaded("delivered", setUp);
       expect(story.model.reading).toBe(false);
 
       story
@@ -1042,7 +1155,8 @@ describe("EnvironmentPage, watching the environment", () => {
         story
           .loaded("addresses", addresses)
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         story
           .subscription(
             watch,
@@ -1084,7 +1198,8 @@ describe("EnvironmentPage, watching the environment", () => {
         story
           .loaded("addresses", addresses)
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
 
         story
           .subscription(
@@ -1129,7 +1244,8 @@ describe("EnvironmentPage, watching the environment", () => {
         story
           .loaded("addresses", addresses)
           .loaded("failed", none)
-          .loaded("issues", noIssues);
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp);
         const heard = (deliveries: boolean, routing: boolean) =>
           EnvironmentPageMessage.HeardChanges({
             deliveries,
@@ -1172,6 +1288,7 @@ describe("EnvironmentPage, watching the environment", () => {
         story
           .loaded("failed", none)
           .loaded("issues", noIssues)
+          .loaded("delivered", setUp)
           .expectExact(ReadAgain);
         expect(story.pending[0]!.command.args).toEqual({
           environmentId,
@@ -1197,7 +1314,11 @@ describe("EnvironmentPage, watching the environment", () => {
         // That one lands with nothing asked for meanwhile: it is idle, and
         // the next change is read at once.
         story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
-        story.loaded("failed", none).loaded("issues", noIssues).expectNone();
+        story
+          .loaded("failed", none)
+          .loaded("issues", noIssues)
+          .loaded("delivered", setUp)
+          .expectNone();
         expect(story.model.reading).toBe(false);
         story.subscription(watch, heard(false, true)).expectExact(ReadAgain);
         // Routing is no query of this page's own, so nothing here is

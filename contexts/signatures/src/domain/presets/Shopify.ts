@@ -24,6 +24,7 @@ export const shopify: Preset = {
     foundAt:
       "for an app, its Client credentials in the Dev Dashboard; for a webhook made in the store's admin, Settings, Notifications, Webhooks, under the list of webhooks",
   },
+  addressAt: "Settings, Notifications, Webhooks, Create webhook, URL",
   hints: {
     NoMatch:
       "An app's webhooks are signed with its client secret, not an access token; a webhook made in the store's admin is signed with the key shown below its list of webhooks.",

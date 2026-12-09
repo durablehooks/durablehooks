@@ -80,6 +80,7 @@ import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
 import { requestOwn } from "../queries/GetTimeline.ts";
+import { ListDeliveries } from "../queries/ListDeliveries.ts";
 import { ListIssues, liveArgs } from "../queries/ListIssues.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import {
@@ -97,6 +98,7 @@ import { OverviewPage } from "./overview/OverviewPage.ts";
 import { RequestPage } from "./requests/RequestPage.ts";
 import { RequestsPage } from "./requests/RequestsPage.ts";
 import { SettingsPage } from "./settings/SettingsPage.ts";
+import { deliveredArgs, SetupPage } from "./setup/SetupPage.ts";
 import { SourcePage } from "./sources/SourcePage.ts";
 import { type Signal, Watcher } from "../services/Watcher.ts";
 
@@ -116,16 +118,23 @@ const screens = [
 
 /**
  * The screen of the sidebar a route is under: a request's own page is
- * under Requests, a source's under Connections.
+ * under Requests, a source's under Connections. Get started is its own
+ * item while setting up is not done, and under Settings, whose side list
+ * links to it, once it is.
  */
 const screenOf = (
   route: EnvironmentRoute,
-): (typeof screens)[number]["tag"] | "Settings" =>
+  setUp: boolean,
+): (typeof screens)[number]["tag"] | "Setup" | "Settings" =>
   route._tag === "Request"
     ? "Requests"
     : route._tag === "Source"
       ? "Connections"
-      : route._tag;
+      : route._tag === "Setup"
+        ? setUp
+          ? "Settings"
+          : "Setup"
+        : route._tag;
 
 /**
  * Whether the bar says how fresh the screen is kept: over every screen
@@ -136,6 +145,7 @@ const screenOf = (
  */
 const saysFreshness = (route: EnvironmentRoute): boolean => {
   switch (route._tag) {
+    case "Setup":
     case "Overview":
     case "Connections":
     case "Source":
@@ -170,6 +180,11 @@ export const EnvironmentPageMessage = UiSchema.TaggedEnum({
    * is, and their first reads have begun.
    */
   DrewScreens: {},
+  /**
+   * The read of one delivered delivery answered: once one has been,
+   * setting up is done for the page's life.
+   */
+  ChangedDelivered: {},
   /** Something happened in the environment: read what it touched. */
   HeardChanges: reads,
   /**
@@ -320,6 +335,12 @@ export const EnvironmentPageNoDeps = Html.component({
      * stale (`OpenedScreens`).
      */
     open: Schema.Boolean,
+    /**
+     * A delivery was ever delivered: setting up is done, and Get started
+     * leaves the sidebar. Once seen, kept for the page's life, so a read
+     * that failed later does not bring it back.
+     */
+    setUp: Schema.Boolean,
   }),
   message: EnvironmentPageMessage,
   restore: (model) => ({
@@ -357,14 +378,34 @@ export const EnvironmentPageNoDeps = Html.component({
       args: ({ props, model }) =>
         model.open ? liveArgs(props.route.params.environmentId) : undefined,
     },
+    // Whether setting up is done: one delivered delivery, ever. Get
+    // started reads the same entry. Held with the screens. It is read
+    // again with the deliveries even once it has said yes: one row, and
+    // the read a change waits on (`ReadAgain`) stays the same either way.
+    delivered: {
+      query: ListDeliveries,
+      args: ({ props, model }) =>
+        model.open
+          ? deliveredArgs(props.route.params.environmentId)
+          : undefined,
+      onChange: () => EnvironmentPageMessage.ChangedDelivered(),
+    },
   },
 }).make({
   init: () => ({
     ...WatchRules.idle,
     freshness: "polling" as const,
     open: false,
+    setUp: false,
   }),
   update: {
+    ChangedDelivered: ($) => {
+      const { delivered } = $.queries;
+      return AsyncResult.isSuccess(delivered) &&
+        delivered.value.items.length > 0
+        ? $.evolve({ setUp: true })
+        : $.model;
+    },
     ChangedFreshness: ($, { freshness }) => $.evolve({ freshness }),
     ClearedToRead: ($) => {
       if (!$.model.open) {
@@ -494,8 +535,24 @@ export const EnvironmentPageNoDeps = Html.component({
           }
         : null;
 
-    const current = screenOf(route);
+    const current = screenOf(route, model.setUp);
+    // Get started, first, until a delivery was ever delivered: only once
+    // the read has said none was, so it does not flash on an environment
+    // long set up.
+    const settingUp =
+      !model.setUp &&
+      AsyncResult.isSuccess(h.queries.delivered) &&
+      h.queries.delivered.value.items.length === 0;
     const nav = SidebarSection(h).children(
+      settingUp &&
+        SidebarItem(h, {
+          href: href(AppRoute.Setup({ params: { environmentId } })),
+          label: "Get started",
+          current: current === "Setup",
+          icon: Icons.CirclePlay(h),
+        })
+          .key("Setup")
+          .attr("data-slot", "get-started"),
       screens.map(({ tag, icon }) =>
         SidebarItem(h, {
           href: href(AppRoute[tag]({ params: { environmentId } })),
@@ -546,6 +603,18 @@ export const EnvironmentPageNoDeps = Html.component({
       // is a fresh screen and a new filter updates the one that is there.
       const key = AppRoute.printPath(route);
       switch (route._tag) {
+        case "Setup":
+          return SetupPage(h, {
+            key,
+            props: {
+              route,
+              now,
+              ingest,
+              freshness,
+              signIn: !local,
+              local: own,
+            },
+          });
         case "Overview":
           return OverviewPage(h, {
             key,
@@ -698,6 +767,7 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
     ListPlaces.layer,
     CountDeliveries.layer,
     ListIssues.layer,
+    ListDeliveries.layer,
     ReadAgain.layer,
     OpenScreens.layer,
     AwaitFirstReads.layer,

@@ -27,6 +27,8 @@ export const svix: Preset = {
     foundAt:
       "the endpoint's page in the sender's webhooks portal (Clerk: Webhooks, your endpoint; Resend: Webhooks, your webhook), Signing secret",
   },
+  addressAt:
+    "the sender's webhooks portal (Clerk: Webhooks, Add Endpoint; Resend: Webhooks, Add Webhook), Endpoint URL",
   hints: {
     NoMatch:
       "Each endpoint has its own signing secret; it is the whole whsec_... text, prefix included.",

@@ -575,30 +575,36 @@ describe("OverviewPage", () => {
       }),
   );
 
-  it.effect("shows a new environment how to send its first webhook", () =>
-    Effect.gen(function* () {
-      const s = yield* open();
-      s.loaded(
-        "activity",
-        activity({
-          received: 0,
-          receivedBefore: 0,
-          delivered: 0,
-          failed: 0,
-          pending: 0,
-          responseMillis: null,
-          steps: [],
-          sources: [],
-          destinations: [],
-        }),
-      );
+  it.effect(
+    "sends a new environment to Get started, and offers no setup of its own",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "activity",
+          activity({
+            received: 0,
+            receivedBefore: 0,
+            delivered: 0,
+            failed: 0,
+            pending: 0,
+            responseMillis: null,
+            steps: [],
+            sources: [],
+            destinations: [],
+          }),
+        );
 
-      s.expect(Locator.text("Send your first webhook")).toExist();
-      s.expect(Locator.tag("pre")).toHaveText(
-        /curl -X POST https:\/\/in\.acme\.test\/in\/k3v8q2x9\/hello/,
-      );
-      s.expect(Locator.text("Nothing failed")).toBeAbsent();
-    }),
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "get-started"),
+            HtmlLocator.role("link", { name: "Get started" }),
+          ),
+        ).toHaveAttribute("href", `/env/${params.environmentId}/setup`);
+        // Get started has the command: the Overview does not compete with it.
+        s.expect(Locator.tag("pre")).toBeAbsent();
+        s.expect(Locator.text("Nothing failed")).toBeAbsent();
+      }),
   );
 });
 

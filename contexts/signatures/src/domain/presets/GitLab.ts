@@ -15,6 +15,8 @@ export const gitlab: Preset = {
     foundAt:
       "the project's or group's Settings, Webhooks, your webhook, Secret token",
   },
+  addressAt:
+    "the project's or group's Settings, Webhooks, Add new webhook, URL",
   hints: {
     MissingHeader:
       "GitLab sends it only when the webhook has a secret token: set one in its settings.",

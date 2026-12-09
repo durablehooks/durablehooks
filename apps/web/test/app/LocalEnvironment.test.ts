@@ -182,58 +182,37 @@ describe("what the Overview shows", () => {
   });
   test.each([
     [
-      "the steps, alone, when nothing came",
-      "mine",
-      never,
-      false,
-      viaListen,
-      { _tag: "Setup", alone: true },
-    ],
-    [
-      "the steps above the rest once something came",
-      "mine",
-      never,
-      true,
-      viaListen,
-      { _tag: "Setup", alone: false },
-    ],
-    [
-      "the steps while routing connects nothing yet",
-      "mine",
-      never,
-      false,
-      nothingYet,
-      { _tag: "Setup", alone: true },
-    ],
-    [
-      "the steps, as before, when routing could not be read",
-      "mine",
-      never,
-      false,
-      undefined,
-      { _tag: "Setup", alone: true },
-    ],
-    [
       "the way back for a machine connected before",
       "mine",
       offline,
-      true,
       viaListen,
       { _tag: "Reconnect" },
     ],
     [
-      "nothing when routing sends everything straight to its destinations",
+      "the way back while routing connects nothing yet",
+      "mine",
+      offline,
+      nothingYet,
+      { _tag: "Reconnect" },
+    ],
+    [
+      "the way back when routing could not be read",
+      "mine",
+      offline,
+      undefined,
+      { _tag: "Reconnect" },
+    ],
+    [
+      "nothing for a machine never connected: Get started connects it",
       "mine",
       never,
-      false,
-      direct,
+      viaListen,
       { _tag: "None" },
     ],
     [
-      "nor a way back for a machine that has nothing to send",
+      "no way back for a machine that has nothing to send",
       "mine",
       offline,
-      true,
       direct,
       { _tag: "None" },
     ],
@@ -241,7 +220,6 @@ describe("what the Overview shows", () => {
       "nothing while a machine is listening",
       "mine",
       online,
-      false,
       viaListen,
       { _tag: "None" },
     ],
@@ -249,24 +227,21 @@ describe("what the Overview shows", () => {
       "nothing before presence answers",
       "mine",
       { _tag: "Unknown" },
-      false,
       viaListen,
       { _tag: "None" },
     ],
     [
       "nothing on another member's",
       "member",
-      never,
-      false,
+      offline,
       viaListen,
       { _tag: "None" },
     ],
-  ] as const)("%s", (_, whose, connection, received, applied, panel) => {
+  ] as const)("%s", (_, whose, connection, applied, panel) => {
     expect(
       Local.panelOf({
         whose,
         connection: connection as Local.Connection,
-        received,
         routing: applied,
       }),
     ).toEqual(panel);
@@ -278,16 +253,12 @@ describe("the commands", () => {
     Local.steps({
       stack,
       environment: { id, slug: "m1n3k0ca1abc" },
-      ingest,
-      routing: undefined,
-      online: false,
     }).map((step) => [step.id, step.command]);
 
-  test("hosted: sign in to this API, choose this environment, apply, listen", () => {
+  test("hosted: sign in to this API, choose this environment, listen", () => {
     expect(commands(hostedStack, mineId)).toEqual([
       ["login", "dh login --api-url https://api.acme.test"],
       ["use", "dh use m1n3k0ca1abc"],
-      ["route", "dh apply"],
       ["listen", "dh listen"],
     ]);
   });
@@ -301,62 +272,19 @@ describe("the commands", () => {
 
   test("sign-in off: no sign-in, and --local for the stack's own environment", () => {
     expect(commands(openStack, EnvironmentId.local)).toEqual([
-      ["route", "dh apply --local"],
       ["listen", "dh listen --local"],
     ]);
   });
 
   test("sign-in off: another environment by its identifier", () => {
     expect(commands(openStack, environmentId)).toEqual([
-      ["route", `dh apply --local -e ${environmentId}`],
       ["listen", `dh listen --local -e ${environmentId}`],
     ]);
   });
 
-  test("the config sends a source through the machine, and needs nothing installed", () => {
-    expect(Local.exampleConfig).toBe(
-      [
-        "export default {",
-        "  destinations: {",
-        '    app: { url: "http://localhost:3000/webhooks", via: "listen" },',
-        "  },",
-        '  connections: [{ source: "stripe", destination: "app" }],',
-        "};",
-      ].join("\n"),
-    );
-    expect(Local.exampleConfig).not.toContain("import");
-  });
-
-  test("routing through the machine is done, and says from where", () => {
-    const [, , route] = Local.steps({
-      stack: hostedStack,
-      environment: { id: mineId, slug: "m1n3k0ca1abc" },
-      ingest,
-      routing: viaListen,
-      online: false,
-    });
+  test("routing through the machine: the destinations it names", () => {
     expect(Local.listening(viaListen)).toEqual(["app"]);
-    expect(route).toMatchObject({ id: "route", done: true });
-  });
-
-  test("a destination through the machine that no source reaches is not done, and says what is missing", () => {
-    const [, , route] = Local.steps({
-      stack: hostedStack,
-      environment: { id: mineId, slug: "m1n3k0ca1abc" },
-      ingest,
-      routing: routing({
-        destinations: {
-          app: { url: "http://localhost:3000/webhooks", via: "listen" },
-          billing: { url: "https://api.acme.test/hooks" },
-        },
-        // Only the destination the cloud sends to is connected.
-        connections: [{ source: "github", destination: "billing" }],
-      }),
-      online: false,
-    });
-    expect(route).toMatchObject({ id: "route", done: false });
-    expect(route?.text).toContain("No source is connected to app.");
-    expect(route?.file?.text).toBe(Local.exampleConfig);
+    expect(Local.callsForMachine(viaListen)).toBe(true);
   });
 
   test("listening again names the environment where dh could be pointed elsewhere", () => {
@@ -370,18 +298,6 @@ describe("the commands", () => {
     expect(Local.listenAgainCommand(openStack, environmentId)).toBe(
       `dh listen --local -e ${environmentId}`,
     );
-  });
-
-  test("the example's provider address is this environment's", () => {
-    const [, , route] = Local.steps({
-      stack: hostedStack,
-      environment: { id: mineId, slug: "m1n3k0ca1abc" },
-      ingest,
-      routing: routing({ destinations: {}, connections: [] }),
-      online: false,
-    });
-    expect(route?.done).toBe(false);
-    expect(route?.text).toContain(`Providers send to ${ingest}/stripe.`);
   });
 });
 
@@ -696,27 +612,25 @@ describe("the Overview of a local environment", () => {
     machine: null,
     api: "https://api.acme.test",
   };
-  const steps = HtmlLocator.role("list", { name: "Connect your machine" });
+  const getStarted = Locator.attr("data-slot", "get-started");
+  const reconnect = Locator.attr("data-slot", "reconnect-machine");
   const commands = Locator.inside(
     Locator.attr("data-slot", "command"),
     Locator.tag("pre"),
   );
-  /** The command a step gives to copy. */
-  const commandOf = (step: string) =>
-    Locator.inside(Locator.attr("data-step", step), commands);
 
   it.effect("waits for presence before it says anything of the machine", () =>
     Effect.gen(function* () {
       const s = yield* open(hosted);
       s.loaded("activity", empty);
       s.expect(Locator.attr("data-slot", "loading")).toExist();
-      s.expect(steps).toBeAbsent();
+      s.expect(getStarted).toBeAbsent();
       s.keepPending("presence").keepPending("routing");
     }),
   );
 
   it.effect(
-    "never connected, nothing received: the steps alone, with every command written out",
+    "never connected, nothing received: the link to Get started, and no steps of its own",
     () =>
       Effect.gen(function* () {
         const s = yield* open(hosted);
@@ -724,61 +638,27 @@ describe("the Overview of a local environment", () => {
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
 
-        s.expect(Locator.text("Connect your machine")).toExist();
-        s.expect(commands).toHaveCount(4);
-        s.expect(commandOf("login")).toHaveText(
-          "dh login --api-url https://api.acme.test",
-        );
-        s.expect(commandOf("use")).toHaveText("dh use m1n3k0ca1abc");
-        s.expect(commandOf("route")).toHaveText("dh apply");
-        s.expect(commandOf("listen")).toHaveText("dh listen");
         s.expect(
-          Locator.inside(Locator.attr("data-slot", "file"), Locator.tag("pre")),
-        ).toHaveText(Local.exampleConfig.replace(/\s+/g, " "));
-        s.expect(
-          Locator.text(
-            "Providers send to https://in.acme.test/in/m1n3k0ca1abc/stripe.",
-          ),
-        ).toExist();
-        s.expect(Locator.attr("data-slot", "waiting")).toHaveText(
-          /Waiting for your machine/,
-        );
-        // Nothing of the ordinary screen: no figures, no first webhook.
-        s.expect(Locator.text("Requests received")).toBeAbsent();
-        s.expect(Locator.text("Send your first webhook")).toBeAbsent();
+          Locator.inside(getStarted, HtmlLocator.role("link")),
+        ).toHaveAttribute("href", `/env/${mineId}/setup`);
+        // Get started connects the machine: nothing here competes with it.
+        s.expect(Locator.text("Connect your machine")).toBeAbsent();
+        s.expect(reconnect).toBeAbsent();
+        s.expect(commands).toHaveCount(0);
       }),
   );
 
-  it.effect("routing through the machine applied: that step is done", () =>
-    Effect.gen(function* () {
-      const s = yield* open(hosted);
-      s.loaded("activity", empty)
-        .loaded("presence", presence(null))
-        .loaded("routing", viaListen);
-
-      s.expect(Locator.attr("data-step", "route")).toHaveAttribute(
-        "data-done",
-        "true",
-      );
-      s.expect(Locator.attr("data-step", "route")).toHaveText(/Done/);
-      s.expect(commands).toHaveCount(3);
-      s.expect(Locator.attr("data-step", "listen")).toHaveAttribute(
-        "data-done",
-        "false",
-      );
-    }),
-  );
-
   it.effect(
-    "never connected, something received: the steps above the rest",
+    "never connected, something received: the ordinary screen, with no steps",
     () =>
       Effect.gen(function* () {
         const s = yield* open(hosted);
         s.loaded("activity", activity())
           .loaded("presence", presence(null))
           .loaded("routing", viaListen);
-        s.expect(steps).toExist();
         s.expect(Locator.text("Requests received")).toExist();
+        s.expect(getStarted).toBeAbsent();
+        s.expect(reconnect).toBeAbsent();
       }),
   );
 
@@ -800,7 +680,6 @@ describe("the Overview of a local environment", () => {
         s.expect(commands).toHaveCount(1);
         // Named, since dh may have been pointed elsewhere since.
         s.expect(commands).toHaveText(`dh listen -e ${mineId}`);
-        s.expect(steps).toBeAbsent();
       }),
   );
 
@@ -810,13 +689,13 @@ describe("the Overview of a local environment", () => {
       s.loaded("activity", empty)
         .loaded("presence", presence({ machine: "desk", online: true }))
         .loaded("routing", viaListen);
-      s.expect(steps).toBeAbsent();
-      s.expect(Locator.text("Send your first webhook")).toExist();
+      s.expect(reconnect).toBeAbsent();
+      s.expect(getStarted).toExist();
     }),
   );
 
   it.effect(
-    "with sign-in off: when dh listen is needed at all, and the two commands true there",
+    "with sign-in off, nothing received: the link to Get started alone",
     () =>
       Effect.gen(function* () {
         const s = yield* open(
@@ -826,66 +705,47 @@ describe("the Overview of a local environment", () => {
         s.loaded("activity", empty)
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
-        s.expect(Locator.text("Send through dh listen")).toExist();
-        expect(Scene.children(s.view, InfoTip)[0]?.props).toMatchObject({
-          text: expect.stringMatching(/already reaches localhost/),
-        });
-        s.expect(commands).toHaveCount(2);
-        s.expect(commandOf("route")).toHaveText("dh apply --local");
-        s.expect(commandOf("listen")).toHaveText("dh listen --local");
-        s.expect(Locator.text("dh login")).toBeAbsent();
+        s.expect(Locator.text("Send through dh listen")).toBeAbsent();
+        s.expect(commands).toHaveCount(0);
+        s.expect(
+          Locator.inside(getStarted, HtmlLocator.role("link")),
+        ).toHaveAttribute("href", `/env/${EnvironmentId.local}/setup`);
       }),
   );
 
   it.effect(
-    "routing that sends everything straight to its destinations: no machine is called for, and the ordinary screen",
+    "routing that sends everything straight to its destinations: no machine is called for",
     () =>
       Effect.gen(function* () {
         const direct = routing({
           destinations: { app: { url: "http://localhost:3000/webhooks" } },
           connections: [{ source: "stripe", destination: "app" }],
         });
-        // With sign-in off, never connected, nothing received.
-        const open1 = yield* open(
-          { signIn: false, slug: "local", machine: null, api: null },
-          EnvironmentId.local,
-        );
-        open1
-          .loaded("activity", empty)
-          .loaded("presence", presence(null))
-          .loaded("routing", direct);
-        open1.expect(Locator.text("Send through dh listen")).toBeAbsent();
-        open1.expect(steps).toBeAbsent();
-        open1.expect(Locator.text("Send your first webhook")).toExist();
-
         // Hosted, a machine connected before: nothing for it to send, so
-        // no way back is offered either.
-        const open2 = yield* open({
+        // no way back is offered.
+        const s = yield* open({
           ...hosted,
           machine: mine({ machine }).machine,
         });
-        open2
-          .loaded("activity", activity())
+        s.loaded("activity", activity())
           .loaded("presence", presence(null))
           .loaded("routing", direct);
-        open2
-          .expect(Locator.text("Your machine is not connected"))
-          .toBeAbsent();
-        open2.expect(steps).toBeAbsent();
-        open2.expect(Locator.text("Requests received")).toExist();
+        s.expect(reconnect).toBeAbsent();
+        s.expect(Locator.text("Requests received")).toExist();
 
-        // Before routing answers, neither the steps nor the screen: the
-        // steps would flash for routing that does not need them.
-        const open3 = yield* open(
-          { signIn: false, slug: "local", machine: null, api: null },
-          EnvironmentId.local,
-        );
-        open3.loaded("activity", empty).loaded("presence", presence(null));
-        open3.expect(Locator.text("Send through dh listen")).toBeAbsent();
-        open3.expect(steps).toBeAbsent();
-        open3.expect(Locator.text("Send your first webhook")).toBeAbsent();
-        open3.expect(Locator.attr("data-slot", "loading")).toExist();
-        open3.keepPending("routing");
+        // Before routing answers, neither the panel nor the screen: the
+        // panel would flash for routing that does not need it.
+        const before = yield* open({
+          ...hosted,
+          machine: mine({ machine }).machine,
+        });
+        before
+          .loaded("activity", activity())
+          .loaded("presence", presence(null));
+        before.expect(reconnect).toBeAbsent();
+        before.expect(Locator.text("Requests received")).toBeAbsent();
+        before.expect(Locator.attr("data-slot", "loading")).toExist();
+        before.keepPending("routing");
       }),
   );
 });

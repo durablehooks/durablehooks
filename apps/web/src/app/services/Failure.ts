@@ -56,6 +56,13 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
   SecretUnreadable: () => "A secret could not be read. Set it again.",
   DestinationNotFound: (error) =>
     `No destination${Predicate.hasProperty(error, "name") ? ` called ${String(error.name)}` : ""} in routing. Reload the page.`,
+  // Connecting a source to a destination: each says what is wrong itself.
+  InvalidConnection: (error) =>
+    messageOf(error) ?? "That is not a source or destination name.",
+  InvalidDestination: (error) =>
+    messageOf(error) ?? "That address cannot be sent to.",
+  DestinationExists: (error) =>
+    messageOf(error) ?? "A destination of that name goes somewhere else.",
   PayloadTooLarge: () => "The body is larger than a webhook may be.",
   InvalidSearch: (error) => messageOf(error) ?? "That search cannot be read.",
   InvalidField: (error) =>

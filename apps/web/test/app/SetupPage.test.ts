@@ -1,0 +1,811 @@
+/**
+ * Get started, as a person sees it and as it asks: each state of the steps
+ * (nothing yet, a webhook, connected, delivered, a delivery failing), on
+ * an ordinary environment, a member's own local one on a hosted stack and
+ * a stack with sign-in off; the ways to send the first webhook, chosen in
+ * the address; the test event; the replay after connecting, and when not;
+ * a done step opened again; and the agent prompt copied. Then the form
+ * that connects, on its own: what it sends, the name it derives, what it
+ * tells the screen, and a refusal said by its field.
+ */
+import { describe, expect } from "bun:test";
+import { RequestListEntry } from "@durablehooks/api/Verdicts";
+import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
+import { it } from "@durablehooks/testing/it";
+import { Component } from "@effect/ui";
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
+import { Locator, Scene, Story } from "@effect/ui/testing";
+import { DateTime, Effect } from "effect";
+import {
+  ConnectDestination,
+  ConnectForm,
+  ConnectFormEvents,
+  ConnectFormMessage,
+  ConnectFormNoDeps,
+} from "../../src/app/components/ConnectForm.ts";
+import {
+  CopyAgentPrompt,
+  deliveredArgs,
+  ReplayFirstRequest,
+  ResetPromptCopied,
+  SendFirstTestEvent,
+  SetupPageMessage,
+  SetupPageNoDeps,
+} from "../../src/app/pages/setup/SetupPage.ts";
+import { AppRoute } from "../../src/app/routes.ts";
+import {
+  delivery,
+  environmentId,
+  now,
+  presence,
+  request,
+  requestId,
+  routing,
+} from "./fixtures.ts";
+import { failures, verdict } from "./verdicts.ts";
+
+const ingest = "https://in.acme.test/in/k3v8q2x9";
+
+const hello = (overrides: Partial<RequestListEntry> = {}) =>
+  request(1, {
+    source: "hello",
+    path: "/hello",
+    deliveries: { pending: 0, delivered: 0, failed: 0 },
+    ...overrides,
+  });
+const page = <A>(...items: ReadonlyArray<A>) => ({ items, next: null });
+const none = { items: [], next: null };
+
+const nothingRouted = routing({ destinations: {}, connections: [] });
+const connected = routing({
+  destinations: { app: { url: "https://example.com/webhooks" } },
+  connections: [{ source: "hello", destination: "app" }],
+});
+const viaListen = routing({
+  destinations: {
+    app: { url: "http://localhost:3000/webhooks", via: "listen" },
+  },
+  connections: [{ source: "hello", destination: "app" }],
+});
+const delivered = delivery(1, {
+  source: "hello",
+  destination: "app",
+  status: "delivered",
+  responseStatus: 200,
+  lastDurationMillis: 84,
+});
+
+/** The props Get started gave its form, if it drew one. */
+const formProps = (view: Parameters<typeof Scene.children>[0]) =>
+  Scene.children(view, ConnectForm)[0]?.props as
+    Component.Props<typeof ConnectFormNoDeps> | undefined;
+
+type Props = Parameters<typeof HtmlScene.make<typeof SetupPageNoDeps>>[1];
+
+const props = (overrides: Partial<Props> = {}): Props => ({
+  route: AppRoute.Setup({ params: { environmentId } }),
+  now,
+  ingest,
+  freshness: "live",
+  signIn: true,
+  local: null,
+  ...overrides,
+});
+
+/** The screen, with what it reads as given. */
+const open = (
+  given: {
+    readonly newest?: {
+      readonly items: ReadonlyArray<RequestListEntry>;
+      readonly next: null;
+    };
+    readonly latest?: {
+      readonly items: ReadonlyArray<Delivery>;
+      readonly next: null;
+    };
+    readonly delivered?: {
+      readonly items: ReadonlyArray<Delivery>;
+      readonly next: null;
+    };
+    readonly routing?: typeof connected;
+    readonly mail?: boolean;
+  } = {},
+  overrides: Partial<Props> = {},
+) =>
+  Effect.map(HtmlScene.make(SetupPageNoDeps, props(overrides)), (s) => {
+    s.loaded("newest", given.newest ?? none)
+      .loaded("latest", given.latest ?? none)
+      .loaded("delivered", given.delivered ?? none)
+      .loaded("routing", given.routing ?? nothingRouted);
+    if (props(overrides).signIn) {
+      s.loaded("methods", { mail: given.mail ?? false, passkeys: false });
+    }
+    return s;
+  });
+
+const step = (id: string) => Locator.attr("data-step", id);
+const status = (id: string) =>
+  Locator.inside(step(id), HtmlLocator.role("status"));
+const commands = Locator.inside(
+  Locator.attr("data-slot", "command"),
+  Locator.tag("pre"),
+);
+
+describe("Get started", () => {
+  it.effect(
+    "reads the newest request, delivery and delivered one, each a list of one",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        const args = (name: string) =>
+          s.queryInfo.find((query) => query.name === name)?.args;
+        expect(args("newest")).toEqual({
+          environmentId,
+          since: "all",
+          limit: 1,
+        });
+        expect(args("latest")).toEqual({
+          environmentId,
+          since: "all",
+          limit: 1,
+        });
+        expect(args("delivered")).toEqual(deliveredArgs(environmentId));
+        expect(args("delivered")).toMatchObject({ status: "delivered" });
+      }),
+  );
+
+  it.effect(
+    "nothing yet: the command to send, a line waiting for it, and the rest not reached",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.expect(
+          HtmlLocator.role("heading", { name: "Get started" }),
+        ).toExist();
+        s.expect(commands).toHaveText(
+          /curl -X POST 'https:\/\/in\.acme\.test\/in\/k3v8q2x9\/hello'/,
+        );
+        s.expect(status("send")).toHaveText("Waiting for a webhook…");
+        s.expect(step("connect")).toHaveAttribute("data-upcoming", "true");
+        s.expect(step("deliver")).toHaveAttribute("data-upcoming", "true");
+        // No control is drawn before its step is reached.
+        expect(Scene.children(s.view, ConnectForm)).toEqual([]);
+        s.expect(step("listen")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "a webhook came: the step is done and names it, and the form is next",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({
+          newest: page(hello({ eventType: "hello.sent" })),
+        });
+        s.expect(step("send")).toHaveAttribute("data-done", "true");
+        s.expect(
+          Locator.inside(
+            step("send"),
+            Locator.attr("data-slot", "newest-request"),
+          ),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(1)}`,
+        );
+        s.expect(step("send")).toHaveText(/hello\.sent/);
+        s.expect(
+          HtmlLocator.role("button", { name: "Send another" }),
+        ).toExist();
+        // Its control is folded once done.
+        s.expect(commands).toHaveCount(0);
+
+        const [form] = Scene.children(s.view, ConnectForm);
+        expect(form?.props).toEqual({
+          environmentId,
+          source: "hello",
+          via: null,
+          destinations: [],
+          pushed: true,
+        });
+      }),
+  );
+
+  it.effect("a request whose path named no source: the form asks for one", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ newest: page(hello({ source: null })) });
+      expect(formProps(s.view)?.source).toBeNull();
+    }),
+  );
+
+  it.effect(
+    "a webhook from a source routing does not connect: connecting is to do",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({
+          newest: page(hello({ source: "stripe", path: "/stripe" })),
+          latest: page(delivered),
+          delivered: page(delivered),
+          routing: connected,
+        });
+        s.expect(step("connect")).toHaveAttribute("data-done", "false");
+        expect(formProps(s.view)?.source).toBe("stripe");
+        // The address it already sends to is reused by name, not added twice.
+        expect(formProps(s.view)?.destinations).toEqual([
+          { name: "app", url: "https://example.com/webhooks" },
+        ]);
+      }),
+  );
+
+  it.effect("connected: where to, and waiting for a delivery", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ newest: page(hello()), routing: connected });
+      s.expect(step("connect")).toHaveAttribute("data-done", "true");
+      s.expect(Locator.attr("data-slot", "connection")).toHaveText(
+        /hello.*app.*https:\/\/example\.com\/webhooks/,
+      );
+      s.expect(
+        HtmlLocator.role("button", { name: "Add destination" }),
+      ).toExist();
+      s.expect(status("deliver")).toHaveText("Waiting for a delivery…");
+      expect(Scene.children(s.view, ConnectForm)).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "delivered: what the app answered, its timeline, and every step done",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({
+          newest: page(hello()),
+          routing: connected,
+          latest: page(delivered),
+          delivered: page(delivered),
+        });
+        for (const id of ["send", "connect", "deliver"]) {
+          s.expect(step(id)).toHaveAttribute("data-done", "true");
+        }
+        s.expect(Locator.attr("data-slot", "latest-delivery")).toHaveText(
+          /200 OK · 84 ms/,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "Open timeline" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(1)}`,
+        );
+      }),
+  );
+
+  it.effect(
+    "a delivery failing: what the app answered, and that it is retrying",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({
+          newest: page(hello()),
+          routing: connected,
+          latest: page(
+            delivery(1, {
+              destination: "app",
+              status: "pending",
+              attemptCount: 1,
+              lastOutcome: "Responded",
+              responseStatus: 503,
+              readyAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+            }),
+          ),
+        });
+        s.expect(step("deliver")).toHaveAttribute("data-done", "false");
+        s.expect(status("deliver")).toHaveText(
+          /503 Service Unavailable · Retrying, next attempt in 4 min/,
+        );
+      }),
+  );
+
+  it.effect(
+    "next: where to go after, and the team only where mail is sent",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({ newest: page(hello()) }, {});
+        const next = Locator.attr("data-slot", "next");
+        s.expect(
+          Locator.inside(
+            next,
+            HtmlLocator.role("link", { name: "Verify signatures" }),
+          ),
+        ).toHaveAttribute("href", `/env/${environmentId}/sources/hello`);
+        s.expect(
+          Locator.inside(
+            next,
+            HtmlLocator.role("link", { name: "Set up alerts" }),
+          ),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/settings?section=alerts`,
+        );
+        s.expect(
+          Locator.inside(
+            next,
+            HtmlLocator.role("link", { name: "Invite your team" }),
+          ),
+        ).toBeAbsent();
+
+        const withMail = yield* open({ newest: page(hello()), mail: true });
+        withMail
+          .expect(HtmlLocator.role("link", { name: "Invite your team" }))
+          .toHaveAttribute(
+            "href",
+            `/env/${environmentId}/settings?section=members`,
+          );
+      }),
+  );
+});
+
+describe("Get started on a local environment", () => {
+  const mineId = EnvironmentId.EnvironmentId.make(
+    "env_01JDK3V8Q2Z5X7W9B4N6M0R1TF",
+  );
+  const hosted = {
+    signIn: true,
+    slug: "m1n3k0ca1abc",
+    machine: null,
+    api: "https://api.acme.test",
+  };
+
+  it.effect(
+    "a member's own, hosted: the destination through the machine, and the commands that start it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(
+          { newest: page(hello()) },
+          {
+            route: AppRoute.Setup({ params: { environmentId: mineId } }),
+            local: hosted,
+          },
+        );
+        s.loaded("presence", presence(null));
+        expect(formProps(s.view)?.via).toBe("listen");
+        s.expect(step("listen")).toHaveAttribute("data-upcoming", "true");
+
+        const listening = yield* open(
+          { newest: page(hello()), routing: viaListen },
+          {
+            route: AppRoute.Setup({ params: { environmentId: mineId } }),
+            local: hosted,
+          },
+        );
+        listening.loaded("presence", presence(null));
+        listening
+          .expect(Locator.inside(step("listen"), commands))
+          .toHaveCount(3);
+        for (const [id, command] of [
+          ["login", "dh login --api-url https://api.acme.test"],
+          ["use", "dh use m1n3k0ca1abc"],
+          ["listen", "dh listen"],
+        ] as const) {
+          listening
+            .expect(Locator.inside(Locator.attr("data-command", id), commands))
+            .toHaveText(command);
+        }
+        listening
+          .expect(status("listen"))
+          .toHaveText("Waiting for your machine…");
+      }),
+  );
+
+  it.effect(
+    "a machine online: that step is done, and the delivery is next",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(
+          { newest: page(hello()), routing: viaListen },
+          {
+            route: AppRoute.Setup({ params: { environmentId: mineId } }),
+            local: hosted,
+          },
+        );
+        s.loaded("presence", presence({ machine: "desk", online: true }));
+        s.expect(step("listen")).toHaveAttribute("data-done", "true");
+        s.expect(step("listen")).toHaveText(/desk/);
+        s.expect(status("deliver")).toHaveText("Waiting for a delivery…");
+      }),
+  );
+
+  it.effect(
+    "sign-in off: the plain form, and the machine's commands only once routing sends through one",
+    () =>
+      Effect.gen(function* () {
+        const local = {
+          signIn: false,
+          slug: "local",
+          machine: null,
+          api: null,
+        };
+        const route = AppRoute.Setup({
+          params: { environmentId: EnvironmentId.local },
+        });
+        const direct = yield* open(
+          { newest: page(hello()) },
+          { route, signIn: false, local },
+        );
+        direct.loaded("presence", presence(null));
+        expect(formProps(direct.view)?.via).toBe(null);
+        direct.expect(step("listen")).toBeAbsent();
+        // No members, so no team to invite.
+        direct
+          .expect(HtmlLocator.role("link", { name: "Invite your team" }))
+          .toBeAbsent();
+
+        const through = yield* open(
+          { newest: page(hello()), routing: viaListen },
+          { route, signIn: false, local },
+        );
+        through.loaded("presence", presence(null));
+        through
+          .expect(Locator.inside(step("listen"), commands))
+          .toHaveText("dh listen --local");
+      }),
+  );
+});
+
+describe("sending the first webhook", () => {
+  it.effect("the ways are links in the address, the one shown marked", () =>
+    Effect.gen(function* () {
+      const s = yield* open();
+      const ways = HtmlLocator.role("group", { name: "How to send" });
+      s.expect(
+        Locator.inside(ways, HtmlLocator.role("link", { name: "curl" })),
+      ).toHaveAttribute("aria-current", "true");
+      s.expect(
+        Locator.inside(ways, HtmlLocator.role("link", { name: "Test event" })),
+      ).toHaveAttribute("href", `/env/${environmentId}/setup?way=test`);
+      s.expect(
+        Locator.inside(ways, HtmlLocator.role("link", { name: "Provider" })),
+      ).toHaveAttribute("href", `/env/${environmentId}/setup?way=provider`);
+    }),
+  );
+
+  it.effect("a provider: its address to copy, and where it goes there", () =>
+    Effect.gen(function* () {
+      const s = yield* open(
+        {},
+        {
+          route: AppRoute.Setup({
+            params: { environmentId },
+            search: { way: "provider", provider: "github" },
+          }),
+        },
+      );
+      s.expect(HtmlLocator.role("link", { name: "GitHub" })).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+      s.expect(commands).toHaveText(`${ingest}/github`);
+      s.expect(Locator.attr("data-slot", "address-at")).toHaveText(
+        "GitHub: the repository's or organization's Settings, Webhooks, Add webhook, Payload URL",
+      );
+
+      // Standard Webhooks has no one place to say.
+      const standard = yield* open(
+        {},
+        {
+          route: AppRoute.Setup({
+            params: { environmentId },
+            search: { way: "provider", provider: "standard-webhooks" },
+          }),
+        },
+      );
+      standard.expect(commands).toHaveText(`${ingest}/standard-webhooks`);
+      standard.expect(Locator.attr("data-slot", "address-at")).toBeAbsent();
+    }),
+  );
+
+  it.effect(
+    "a test event: sent to hello, and why it was not when it was not",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(
+          {},
+          {
+            route: AppRoute.Setup({
+              params: { environmentId },
+              search: { way: "test" },
+            }),
+          },
+        );
+        s.click(
+          HtmlLocator.role("button", { name: "Send test event" }),
+        ).expectExact(SendFirstTestEvent);
+        expect(s.pending[0]?.command.args).toEqual({
+          environmentId,
+          source: "hello",
+          pushed: true,
+        });
+        s.resolve(
+          SendFirstTestEvent,
+          SetupPageMessage.FailedSendTestEvent({
+            message: "This environment is suspended.",
+          }),
+        );
+        s.expect(HtmlLocator.role("alert")).toHaveText(
+          "This environment is suspended.",
+        );
+      }),
+  );
+
+  it.effect(
+    "a done step opened again shows its control, and the newest once",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({ newest: page(hello()) });
+        s.click(HtmlLocator.role("button", { name: "Send another" }));
+        s.expect(Locator.inside(step("send"), commands)).toHaveCount(1);
+        s.expect(
+          Locator.inside(
+            status("send"),
+            Locator.attr("data-slot", "newest-request"),
+          ),
+        ).toHaveCount(1);
+        s.expect(
+          Locator.inside(
+            step("send"),
+            Locator.attr("data-slot", "newest-request"),
+          ),
+        ).toHaveCount(1);
+        s.expect(
+          HtmlLocator.role("button", { name: "Send another" }),
+        ).toBeAbsent();
+      }),
+  );
+});
+
+describe("replaying once connected", () => {
+  const connect = SetupPageMessage.Connected({
+    source: "hello",
+    destination: "app",
+    url: "https://example.com/webhooks",
+  });
+
+  it.effect("replays the newest request, when nothing was delivered yet", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ newest: page(hello()) });
+      s.childEmit(
+        ConnectForm,
+        ConnectFormEvents.Connected({
+          source: "hello",
+          destination: "app",
+          url: "https://example.com/webhooks",
+        }),
+      ).expectExact(ReplayFirstRequest);
+      expect(s.pending[0]?.command.args).toEqual({
+        environmentId,
+        requestId: requestId(1),
+        pushed: true,
+      });
+      s.resolve(
+        ReplayFirstRequest,
+        SetupPageMessage.FailedReplay({ message: "Nothing answered." }),
+      );
+      s.expect(HtmlLocator.role("alert")).toHaveText("Nothing answered.");
+    }),
+  );
+
+  it.effect(
+    "replays a request that came after the newest delivery, set up or not",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(SetupPageNoDeps, props());
+        story
+          .loaded("newest", page(request(2, { source: "hello" })))
+          .loaded("latest", page(delivered))
+          .loaded("delivered", page(delivered))
+          .loaded("routing", connected)
+          .loaded("methods", { mail: false, passkeys: false })
+          .send(connect)
+          .expectExact(ReplayFirstRequest);
+        expect(story.pending[0]?.command.args).toMatchObject({
+          requestId: requestId(2),
+        });
+        story.resolve(ReplayFirstRequest, SetupPageMessage.SucceededReplay());
+      }),
+  );
+
+  it.effect(
+    "not a request that has a delivery, a held request, or another source's",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(SetupPageNoDeps, props());
+        story
+          .loaded("newest", page(hello()))
+          .loaded("latest", page(delivered))
+          .loaded("delivered", page(delivered))
+          .loaded("routing", connected)
+          .loaded("methods", { mail: false, passkeys: false })
+          .send(connect)
+          .expectNone();
+
+        const held = yield* Story.make(SetupPageNoDeps, props());
+        held
+          .loaded(
+            "newest",
+            page(hello({ verification: verdict(failures.NoMatch) })),
+          )
+          .loaded("latest", none)
+          .loaded("delivered", none)
+          .loaded("routing", connected)
+          .loaded("methods", { mail: false, passkeys: false });
+        held.send(connect).expectNone();
+
+        const other = yield* Story.make(SetupPageNoDeps, props());
+        other
+          .loaded("newest", page(hello({ source: "stripe" })))
+          .loaded("latest", none)
+          .loaded("delivered", none)
+          .loaded("routing", connected)
+          .loaded("methods", { mail: false, passkeys: false })
+          .send(connect)
+          .expectNone();
+      }),
+  );
+});
+
+describe("the agent prompt", () => {
+  it.effect(
+    "copies it for this environment's address, and says so a moment",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({ newest: page(hello()) });
+        s.click(
+          HtmlLocator.role("button", { name: "Copy agent prompt" }),
+        ).expectExact(CopyAgentPrompt);
+        expect(s.pending[0]?.command.args).toEqual({
+          address: `${ingest}/hello`,
+          source: "hello",
+        });
+        s.resolve(
+          CopyAgentPrompt,
+          SetupPageMessage.CompletedCopyPrompt({ copied: true }),
+        ).expectExact(ResetPromptCopied);
+        s.expect(HtmlLocator.role("button", { name: "Copied" })).toExist();
+        s.resolve(ResetPromptCopied, SetupPageMessage.CompletedPromptReset());
+        s.expect(
+          HtmlLocator.role("button", { name: "Copy agent prompt" }),
+        ).toExist();
+      }),
+  );
+});
+
+describe("the form that connects", () => {
+  const formProps = {
+    environmentId,
+    source: "hello",
+    via: null,
+    destinations: [],
+    pushed: true,
+  } as const;
+  const submit = { source: "", url: " https://example.com/webhooks " };
+
+  it.effect(
+    "connects the source to app at the address typed, read on submit",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ConnectFormNoDeps, formProps);
+        s.expect(Locator.attr("data-slot", "connect-source")).toHaveText(
+          "hello",
+        );
+        s.fire(Locator.attr("data-slot", "connect-form"), "submit", {
+          entries: [["url", submit.url]],
+        }).expectExact(ConnectDestination);
+        expect(s.pending[0]?.command.args).toEqual({
+          environmentId,
+          source: "hello",
+          destination: "app",
+          url: "https://example.com/webhooks",
+          via: null,
+          pushed: true,
+        });
+        s.resolve(
+          ConnectDestination,
+          ConnectFormMessage.SucceededConnect({
+            source: "hello",
+            destination: "app",
+            url: "https://example.com/webhooks",
+          }),
+        ).emitted(
+          ConnectFormEvents.Connected({
+            source: "hello",
+            destination: "app",
+            url: "https://example.com/webhooks",
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "reuses a destination at the same address; through a machine, says so",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(ConnectFormNoDeps, {
+          ...formProps,
+          via: "listen",
+          destinations: [
+            { name: "app", url: "https://elsewhere.example.com" },
+            { name: "laptop", url: "http://localhost:3000/webhooks" },
+          ],
+        });
+        story
+          .send(
+            ConnectFormMessage.SubmittedConnect({
+              source: "",
+              url: "http://localhost:3000/webhooks",
+            }),
+          )
+          .expectExact(ConnectDestination);
+        expect(story.pending[0]?.command.args).toMatchObject({
+          destination: "laptop",
+          via: "listen",
+        });
+        story.resolve(
+          ConnectDestination,
+          ConnectFormMessage.FailedConnect({ field: "form", message: "x" }),
+        );
+      }),
+  );
+
+  it.effect(
+    "a free source is typed in, and its refusal said by its field",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ConnectFormNoDeps, {
+          ...formProps,
+          source: null,
+        });
+        s.fire(Locator.attr("data-slot", "connect-form"), "submit", {
+          entries: [
+            ["source", "bad name"],
+            ["url", "https://example.com/webhooks"],
+          ],
+        }).expectExact(ConnectDestination);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          source: "bad name",
+        });
+        s.resolve(
+          ConnectDestination,
+          ConnectFormMessage.FailedConnect({
+            field: "source",
+            message: '"bad name" is not a source name.',
+          }),
+        );
+        s.expect(Locator.attr("data-slot", "connect-error-source")).toHaveText(
+          '"bad name" is not a source name.',
+        );
+        s.expect(
+          HtmlLocator.role("textbox", { name: "Source" }),
+        ).toHaveAttribute("aria-invalid", "true");
+      }),
+  );
+
+  it.effect(
+    "an address refused is said by the address, as the API words it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ConnectFormNoDeps, formProps);
+        s.fire(Locator.attr("data-slot", "connect-form"), "submit", {
+          entries: [["url", "localhost"]],
+        });
+        s.resolve(
+          ConnectDestination,
+          ConnectFormMessage.FailedConnect({
+            field: "url",
+            message: "Not an http or https URL.",
+          }),
+        );
+        s.expect(Locator.attr("data-slot", "connect-error-url")).toHaveText(
+          "Not an http or https URL.",
+        );
+        s.expect(
+          HtmlLocator.role("textbox", { name: "Your app's URL" }),
+        ).toHaveAttribute("aria-invalid", "true");
+        expect(s.current.emitted).toEqual([]);
+      }),
+  );
+});

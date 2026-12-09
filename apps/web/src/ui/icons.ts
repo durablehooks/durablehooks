@@ -380,6 +380,15 @@ export const Webhook = <M>(h: Html.H<M>, size = 17) =>
 
 // The sidebar's screens.
 
+/** Lucide's circle-play: where a new environment starts. */
+export const CirclePlay = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.circle.attrs({ cx: "12", cy: "12", r: "10" }),
+      h.path.attr("d", "M10 8l6 4-6 4z"),
+    );
+
 export const LayoutDashboard = <M>(h: Html.H<M>, size = 16) =>
   h.svg
     .attrs(lucide(size))

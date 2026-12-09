@@ -24,6 +24,9 @@
  * environment's. Only where the deployment offers passkeys, and so never
  * with sign-in off.
  *
+ * The side list ends with Get started, a link to that screen, which is how it is
+ * reached once setting up is done and the sidebar no longer lists it.
+ *
  * Whether mail and passkeys are offered is a read of its own
  * (`GetSignInMethods`). Only an answer that says no hides them; a read
  * that failed says so in one line beside the sections, with Try again,
@@ -338,6 +341,13 @@ export const SettingsPageNoDeps = Html.component({
                     place !== null || localSections.includes(each.section),
                 )
                 .map(link),
+              // Get started, once the sidebar no longer lists it.
+              SideNavLink(h, {
+                href: href(AppRoute.Setup({ params: route.params })),
+                current: false,
+              })
+                .key("setup")
+                .children("Get started"),
             ),
             methodsFailed &&
               State(h, {

@@ -1,10 +1,10 @@
 /**
  * A person's local environment: the one of their own, in each workspace,
  * that they develop against with `dh listen` (docs/definition.md, "Local
- * environment"). What the menu and the bar say of it, and what the
- * Overview shows a person who has not connected a machine yet: the steps,
- * each with the exact command, written for this environment and this
- * stack, so nothing has to be filled in by hand.
+ * environment"). What the menu and the bar say of it, what the Overview
+ * shows when its machine was connected before and is not now, and the
+ * commands Get started prints to connect one, each written for this
+ * environment and this stack, so nothing has to be filled in by hand.
  *
  * Pure, so every case is a row in a table. Three things decide it:
  *
@@ -17,16 +17,13 @@
  * - What its routing sends through a machine: a destination
  *   `via: "listen"`. Until one does, `dh listen` has nothing to send, so
  *   a machine is called for only while routing names one, or has no
- *   connections yet (a first-time reader, who is shown the steps). Routing
- *   that sends everything straight to its destinations needs no machine,
- *   and the Overview says nothing of one.
+ *   connections yet. Routing that sends everything straight to its
+ *   destinations needs no machine, and the Overview says nothing of one.
  *
  * Every command printed here is one `dh` runs today, with flags it takes
  * where they are written (`apps/cli`): `dh login --api-url`, `dh use`,
- * `dh apply`, `dh listen`, and `--local` (with `-e` for an environment
- * other than the stack's own) where sign-in is off. The config shown is a
- * plain default export, which `dh apply` loads as it is, with no import a
- * project would have to install first.
+ * `dh listen`, and `--local` (with `-e` for an environment other than the
+ * stack's own) where sign-in is off.
  */
 import type { Presence } from "@durablehooks/api/Presence";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
@@ -149,50 +146,34 @@ export const connectionText = (
 // What the Overview shows.
 
 /**
- * What the Overview of a local environment shows above, or instead of, its
- * ordinary content:
+ * What the Overview of a local environment shows above its ordinary
+ * content:
  *
- * - `None`: a machine is listening (or presence has not said yet); or
+ * - `None`: a machine is listening (or presence has not said yet), or
+ *   none ever has (Get started connects the first, `pages/setup/`); or
  *   routing sends nothing through one (`callsForMachine`), so there is
- *   nothing for one to do, connected before or not; or the environment is
- *   another member's, whose machine is theirs to connect.
+ *   nothing for one to do; or the environment is another member's, whose
+ *   machine is theirs to connect.
  * - `Reconnect`: a machine was connected before and is not now, and
  *   routing calls for one: when, and the one command that brings it back.
- * - `Setup`: no machine ever has: the steps, in order. Alone on the screen
- *   (`alone`) while nothing has been received either, since an empty
- *   chart and empty lists say nothing a first-time reader needs.
  */
-export type Panel =
-  | { readonly _tag: "None" }
-  | { readonly _tag: "Reconnect" }
-  | { readonly _tag: "Setup"; readonly alone: boolean };
+export type Panel = { readonly _tag: "None" } | { readonly _tag: "Reconnect" };
 
 export const panelOf = (input: {
   readonly whose: Whose;
   readonly connection: Connection;
-  /** Anything received, delivered, failed or waiting, ever. */
-  readonly received: boolean;
   /** The routing in force; `undefined` while it is read, or could not be. */
   readonly routing: AppliedRouting | undefined;
-}): Panel => {
-  if (input.whose !== "mine" || !callsForMachine(input.routing)) {
-    return { _tag: "None" };
-  }
-  switch (input.connection._tag) {
-    case "Unknown":
-    case "Online":
-      return { _tag: "None" };
-    case "Offline":
-      return { _tag: "Reconnect" };
-    case "Never":
-      return { _tag: "Setup", alone: !input.received };
-  }
-};
+}): Panel =>
+  input.whose === "mine" &&
+  callsForMachine(input.routing) &&
+  input.connection._tag === "Offline"
+    ? { _tag: "Reconnect" }
+    : { _tag: "None" };
 
 // The steps.
 
-/** The source the example names, and the app it is sent to. */
-export const exampleSource = "stripe";
+/** Where Get started suggests an app listens, for a destination via a machine. */
 export const exampleApp = "http://localhost:3000/webhooks";
 
 /** The destinations routing sends through a machine, by name. */
@@ -203,37 +184,14 @@ export const listening = (routing: AppliedRouting): ReadonlyArray<string> =>
 
 /**
  * Whether routing calls for a machine: it names a destination
- * `via: "listen"`, or it connects nothing yet, so a first-time reader is
- * shown how. Routing that sends every connection straight to its
- * destination does not. Until routing is read, it is taken to, as before
- * routing was asked.
+ * `via: "listen"`, or it connects nothing yet. Routing that sends every
+ * connection straight to its destination does not. Until routing is read,
+ * it is taken to, as before routing was asked.
  */
 export const callsForMachine = (routing: AppliedRouting | undefined): boolean =>
   routing === undefined ||
   routing.definition.connections.length === 0 ||
   listening(routing).length > 0;
-
-/** The sources whose webhooks go to one of `destinations`. */
-export const sourcesTo = (
-  routing: AppliedRouting,
-  destinations: ReadonlyArray<string>,
-): ReadonlyArray<string> => [
-  ...new Set(
-    routing.definition.connections
-      .filter((connection) => destinations.includes(connection.destination))
-      .map((connection) => connection.source),
-  ),
-];
-
-/** The smallest config file that sends a source through the machine. */
-export const exampleConfig = [
-  "export default {",
-  "  destinations: {",
-  `    app: { url: "${exampleApp}", via: "listen" },`,
-  "  },",
-  `  connections: [{ source: "${exampleSource}", destination: "app" }],`,
-  "};",
-].join("\n");
 
 /** Where `dh` is pointed: the hosted API by address, or the local stack. */
 export interface Stack {
@@ -272,98 +230,50 @@ export const listenAgainCommand = (
     ? `dh listen -e ${environmentId}`
     : listenCommand(stack, environmentId);
 
-/** `dh apply`, as this stack needs it. */
-export const applyCommand = (stack: Stack, environmentId: string): string =>
-  stack.signIn ? "dh apply" : `dh apply${localFlags(environmentId)}`;
-
 /** `dh login`, with the API's address when it is known. */
 export const loginCommand = (stack: Stack): string =>
   stack.api === null ? "dh login" : `dh login --api-url ${stack.api}`;
 
-/** One step of connecting a machine. */
+/** What a machine listening is for, said beside its step's title. */
+export const listenTip =
+  "Leave dh listen running: it sends this environment's deliveries to your app. Deliveries wait up to an hour for it.";
+
+/** One command of connecting a machine. */
 export interface Step {
   /** Stable, for a key and a test. */
-  readonly id: "login" | "use" | "route" | "listen";
+  readonly id: "login" | "use" | "listen";
+  /** What it does, in a few words. */
   readonly title: string;
-  /** What it needs that its command does not say, in a line, if anything. */
-  readonly text: string | null;
-  /** A file to save before the command, with its name. */
-  readonly file: { readonly name: string; readonly text: string } | null;
   /** The command, exactly as it is to be typed. */
   readonly command: string;
-  /**
-   * The dashboard can see it is done: routing that sends through a
-   * machine, a machine listening. Signing in and choosing the environment
-   * happen on the machine, where the dashboard cannot see.
-   */
-  readonly done: boolean;
 }
 
 /**
- * The steps that connect a machine to this environment, in order: as few
- * as the stack needs. With sign-in off there is nobody to sign in and one
- * stack to point at, so two remain.
+ * The commands that connect a machine to this environment, in order: as
+ * few as the stack needs. With sign-in off there is nobody to sign in and
+ * one stack to point at, so one remains. Routing is not among them: Get
+ * started connects a destination through the machine itself.
  */
 export const steps = (input: {
   readonly stack: Stack;
   readonly environment: { readonly id: string; readonly slug: string };
-  /** Where this environment's webhooks are sent, without the source. */
-  readonly ingest: string;
-  /** `undefined` while it is read. */
-  readonly routing: AppliedRouting | undefined;
-  readonly online: boolean;
 }): ReadonlyArray<Step> => {
-  const { stack, environment, ingest, routing, online } = input;
-  const through = routing === undefined ? [] : listening(routing);
-  const sources =
-    routing === undefined || through.length === 0
-      ? []
-      : sourcesTo(routing, through);
-  // Done only when a webhook can reach the machine: a destination through
-  // it, and a source connected to that destination. A destination alone
-  // receives nothing, so the config stays on screen.
-  const routed = sources.length > 0;
-  const unconnected = through.length > 0 && !routed;
-
-  const route: Step = {
-    id: "route",
-    title: "Send a destination through your machine",
-    text: unconnected
-      ? `No source is connected to ${through.join(", ")}. Add a connection, as below, and apply. Providers send to ${ingest}/${exampleSource}.`
-      : `Set your app's address in place of ${exampleApp}, save as durablehooks.config.ts, and apply. Providers send to ${ingest}/${exampleSource}.`,
-    file: { name: "durablehooks.config.ts", text: exampleConfig },
-    command: applyCommand(stack, environment.id),
-    done: routed,
-  };
+  const { stack, environment } = input;
   const listen: Step = {
     id: "listen",
     title: "Start listening",
-    text: "Leave it running. Deliveries wait up to an hour for it.",
-    file: null,
     command: listenCommand(stack, environment.id),
-    done: online,
   };
   if (!stack.signIn) {
-    return [route, listen];
+    return [listen];
   }
   return [
-    {
-      id: "login",
-      title: "Sign dh in",
-      text: null,
-      file: null,
-      command: loginCommand(stack),
-      done: false,
-    },
+    { id: "login", title: "Sign dh in", command: loginCommand(stack) },
     {
       id: "use",
       title: "Point dh at this environment",
-      text: null,
-      file: null,
       command: `dh use ${environment.slug}`,
-      done: false,
     },
-    route,
     listen,
   ];
 };

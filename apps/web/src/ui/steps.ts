@@ -6,7 +6,10 @@
  * screen reader, since the check alone is a picture.
  *
  * Once every step is done the steps have nothing left to say: a screen
- * draws none of them (`allDone`).
+ * draws none of them (`allDone`). A screen that keeps them (a guide whose
+ * steps tick as they happen) gives a done step one line of what it came to
+ * and at most one quiet action (`StepResult`), and marks a step not yet
+ * reached `upcoming`: its number and title faint.
  *
  * The list is an `ol`, so its order is the document's, and each step a
  * `li`. Put an undone step's words and anything to copy inside `StepBody`.
@@ -37,10 +40,13 @@ export const Step = <Msg>(
   options: ClassOption & {
     readonly number: number;
     readonly done?: boolean | undefined;
+    /** Not reached yet: its number and title faint. */
+    readonly upcoming?: boolean | undefined;
   },
 ) =>
   h.li
     .attr("data-done", options.done === true ? "true" : "false")
+    .attr("data-upcoming", options.upcoming === true ? "true" : undefined)
     .class(
       cn(
         "group relative grid grid-cols-[24px_minmax(0,1fr)] gap-x-3 pb-5 last:pb-0",
@@ -57,7 +63,9 @@ export const Step = <Msg>(
             "grid size-6 place-items-center rounded-full border text-xs font-medium",
             options.done === true
               ? "border-success bg-success text-background"
-              : "bg-card text-muted-foreground",
+              : options.upcoming === true
+                ? "bg-card text-faint-foreground"
+                : "bg-card text-muted-foreground",
           ),
         )
         .children(
@@ -71,11 +79,16 @@ export const StepTitle = <Msg>(
   options: ClassOption & {
     readonly title: string;
     readonly done?: boolean | undefined;
+    readonly upcoming?: boolean | undefined;
   },
 ) =>
   h.h3
     .class(
-      cn("flex min-h-6 items-center gap-2 text-sm font-medium", options.class),
+      cn(
+        "flex min-h-6 items-center gap-2 text-sm font-medium",
+        options.upcoming === true && "text-muted-foreground",
+        options.class,
+      ),
     )
     .children(
       options.title,
@@ -90,3 +103,15 @@ export const allDone = (
 /** What a step says and what it gives to copy, under its title. */
 export const StepBody = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.div.class(cn("col-start-2 min-w-0", options.class));
+
+/**
+ * What a done step came to, in one line under its title, and at most one
+ * quiet action at its end: what it made, and the way to do it again.
+ */
+export const StepResult = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+  h.div.class(
+    cn(
+      "mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground",
+      options.class,
+    ),
+  );
