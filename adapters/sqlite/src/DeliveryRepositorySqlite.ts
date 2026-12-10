@@ -416,12 +416,18 @@ const inState = (status: DeliveryStatus) =>
     pending: {
       from: sql`deliveries INDEXED BY deliveries_pending_due_at`,
       where: sql`status = 'pending'`,
+      newestFirst: sql``,
     },
     failed: {
       from: sql`deliveries INDEXED BY deliveries_failed_id`,
       where: sql`status = 'failed'`,
+      newestFirst: sql` ORDER BY id DESC`,
     },
-    delivered: { from: sql`deliveries`, where: sql`status = 'delivered'` },
+    delivered: {
+      from: sql`deliveries`,
+      where: sql`status = 'delivered'`,
+      newestFirst: sql` ORDER BY id DESC`,
+    },
   })[status];
 
 /**
@@ -486,8 +492,12 @@ export const listQuery = (
  * It counts the rows of a subquery that stops at `limit`, so it reads no
  * more than that many matches however many there are: `count(*)` over the
  * state itself would read every one. The subquery reads where `inState`
- * says, in whatever order that is: the count up to the cap is the same in
- * any order, and a pending one's index is not in `id` order.
+ * says, from the newest down where that is the order it is kept in
+ * (`newestFirst`): failed ones off their index, delivered ones off the
+ * primary key, so a destination that recovered after many failures does
+ * not have every failure read to reach what it delivered since. Pending
+ * ones are read in their index's own order, by `due_at`: the count up to
+ * the cap is the same in any order, and ordering them would sort them.
  */
 export const countQuery = (query: {
   readonly limit: number;
@@ -495,7 +505,7 @@ export const countQuery = (query: {
   readonly status: DeliveryStatus;
   readonly destination: string | undefined;
 }) => {
-  const { from, where } = inState(query.status);
+  const { from, where, newestFirst } = inState(query.status);
   const notBefore =
     query.notBefore === undefined ? sql`` : sql` AND id >= ${query.notBefore}`;
   const destination =
@@ -505,7 +515,7 @@ export const countQuery = (query: {
   return sql<{ count: number }>`
     SELECT count(*) AS count FROM (
       SELECT 1 FROM ${from}
-      WHERE ${where}${notBefore}${destination}
+      WHERE ${where}${notBefore}${destination}${newestFirst}
       LIMIT ${query.limit}
     )
   `;
