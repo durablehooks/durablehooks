@@ -212,8 +212,8 @@ const changes = (delivery: Delivery) => {
  * up). `ready_at` is `NULL` on deliveries from before retries, which were
  * ready when they were created. Without statistics,
  * which nothing ever gathers in an environment's database, SQLite's planner
- * prefers `deliveries_status_id` instead, and walks every pending delivery.
- * So the index is named with `INDEXED BY`: SQLite then uses it or refuses
+ * may prefer another index, such as `deliveries_pending_due_at`, and walk
+ * every pending delivery. So the index is named with `INDEXED BY`: SQLite then uses it or refuses
  * the statement, and never quietly reads another. The condition is written
  * into the SQL as well, because SQLite uses a partial index only when it
  * can see that the query implies the index's own.
@@ -271,9 +271,9 @@ export const pendingForMachineQuery = (db: Database["Service"]) =>
  * Only pending deliveries are in `deliveries_pending_due_at`, so the sweep
  * reads a few rows however many an environment has settled. As with
  * `oldestForMachineQuery`, writing the index's condition out is not enough
- * on its own: with no statistics SQLite prefers `deliveries_status_request_id`,
- * which begins with `status` too, and sorts every pending delivery to find
- * the earliest. So the index is named with `INDEXED BY`, and read in
+ * on its own: with no statistics SQLite may prefer another index (an index
+ * that began with `status` once had it sort every pending delivery to find
+ * the earliest). So the index is named with `INDEXED BY`, and read in
  * `due_at` order up to the limit.
  */
 export const dueQuery = (
@@ -368,8 +368,8 @@ export const latestAttemptQuery = (
  * What `lastAttemptTo` reads for a destination `destination_attempts` has
  * no row of, tried only before it was kept: the last attempt of its newest
  * delivery that has had one. Its deliveries newest first on
- * `deliveries_destination_id`, named so the planner never prefers an index
- * that begins with `status`, past those not yet tried, to the first that
+ * `deliveries_destination_id`, named so the planner never prefers another
+ * index, past those not yet tried, to the first that
  * was; then its attempts on `attempts_delivery_id`, the last one.
  * Exported so a test can read its plan.
  */
@@ -395,16 +395,99 @@ export const lastAttemptQuery = (
     .limit(1);
 
 /**
+ * Where the deliveries in one state are read from, for a list and a count.
+ * The state is written into the SQL, not bound, as `pending` is everywhere
+ * else: one of three known words, picked here, never the caller's text,
+ * and SQLite uses a partial index only when it can see its condition.
+ *
+ * - Pending: `deliveries_pending_due_at`, named with `INDEXED BY` so the
+ *   planner, which has no statistics in an environment's database, never
+ *   walks the table instead. It holds only what is pending, in `due_at`
+ *   order, so a list reads every pending delivery and sorts them: few,
+ *   since a delivery is pending only until it settles.
+ * - Failed: `deliveries_failed_id`, in `id` order, named the same way.
+ * - Delivered: nearly every row, so the primary key from the newest down
+ *   (or `deliveries_destination_id` for one destination) finds a page
+ *   after reading little more than it. No index of it is kept, since one
+ *   would be written by every claim and attempt.
+ */
+const inState = (status: DeliveryStatus) =>
+  ({
+    pending: {
+      from: sql`deliveries INDEXED BY deliveries_pending_due_at`,
+      where: sql`status = 'pending'`,
+    },
+    failed: {
+      from: sql`deliveries INDEXED BY deliveries_failed_id`,
+      where: sql`status = 'failed'`,
+    },
+    delivered: { from: sql`deliveries`, where: sql`status = 'delivered'` },
+  })[status];
+
+/**
+ * The query behind `list`, exported so a test can read its plan. Narrowed
+ * to a state, the page's identifiers are read where `inState` says, then
+ * its rows by primary key.
+ */
+export const listQuery = (
+  db: Database["Service"],
+  query: {
+    readonly limit: number;
+    readonly before: DeliveryId | undefined;
+    readonly notBefore: DeliveryId | undefined;
+    readonly status: DeliveryStatus | undefined;
+    readonly destination: string | undefined;
+  },
+) => {
+  const bounds = and(
+    query.before ? lt(deliveries.id, query.before) : undefined,
+    query.notBefore ? gte(deliveries.id, query.notBefore) : undefined,
+    query.destination === undefined
+      ? undefined
+      : eq(deliveries.destination, query.destination),
+  );
+  if (query.status === undefined) {
+    return db
+      .select()
+      .from(deliveries)
+      .where(bounds)
+      .orderBy(desc(deliveries.id))
+      .limit(query.limit);
+  }
+  const { from, where } = inState(query.status);
+  const before =
+    query.before === undefined ? sql`` : sql` AND id < ${query.before}`;
+  const notBefore =
+    query.notBefore === undefined ? sql`` : sql` AND id >= ${query.notBefore}`;
+  const destination =
+    query.destination === undefined
+      ? sql``
+      : sql` AND destination = ${query.destination}`;
+  return db
+    .select()
+    .from(deliveries)
+    .where(
+      inArray(
+        deliveries.id,
+        sql`(
+          SELECT id FROM ${from}
+          WHERE ${where}${before}${notBefore}${destination}
+          ORDER BY id DESC
+          LIMIT ${query.limit}
+        )`,
+      ),
+    )
+    .orderBy(desc(deliveries.id));
+};
+
+/**
  * The query behind `count`, exported so a test can read its plan.
  *
  * It counts the rows of a subquery that stops at `limit`, so it reads no
  * more than that many matches however many there are: `count(*)` over the
- * state itself would read every one. The subquery walks
- * `deliveries_status_id` from the newest down, named with `INDEXED BY` so
- * the planner, which has no statistics in an environment's database, never
- * walks the whole table for a destination instead. The state is written
- * into the SQL, not bound, as `pending` is everywhere else: one of three
- * known words, picked here, never the caller's text.
+ * state itself would read every one. The subquery reads where `inState`
+ * says, in whatever order that is: the count up to the cap is the same in
+ * any order, and a pending one's index is not in `id` order.
  */
 export const countQuery = (query: {
   readonly limit: number;
@@ -412,11 +495,7 @@ export const countQuery = (query: {
   readonly status: DeliveryStatus;
   readonly destination: string | undefined;
 }) => {
-  const status = {
-    pending: sql`status = 'pending'`,
-    delivered: sql`status = 'delivered'`,
-    failed: sql`status = 'failed'`,
-  }[query.status];
+  const { from, where } = inState(query.status);
   const notBefore =
     query.notBefore === undefined ? sql`` : sql` AND id >= ${query.notBefore}`;
   const destination =
@@ -425,9 +504,8 @@ export const countQuery = (query: {
       : sql` AND destination = ${query.destination}`;
   return sql<{ count: number }>`
     SELECT count(*) AS count FROM (
-      SELECT 1 FROM deliveries INDEXED BY deliveries_status_id
-      WHERE ${status}${notBefore}${destination}
-      ORDER BY id DESC
+      SELECT 1 FROM ${from}
+      WHERE ${where}${notBefore}${destination}
       LIMIT ${query.limit}
     )
   `;
@@ -512,23 +590,7 @@ export const layer = Layer.effect(
       readonly status: DeliveryStatus | undefined;
       readonly destination: string | undefined;
     }) {
-      const rows = yield* db
-        .select()
-        .from(deliveries)
-        .where(
-          and(
-            query.before ? lt(deliveries.id, query.before) : undefined,
-            query.notBefore ? gte(deliveries.id, query.notBefore) : undefined,
-            query.status === undefined
-              ? undefined
-              : eq(deliveries.status, query.status),
-            query.destination === undefined
-              ? undefined
-              : eq(deliveries.destination, query.destination),
-          ),
-        )
-        .orderBy(desc(deliveries.id))
-        .limit(query.limit);
+      const rows = yield* listQuery(db, query);
       const decoded = yield* decodeDeliveryRows(rows);
       return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.list"));
@@ -592,10 +654,9 @@ export const layer = Layer.effect(
       const rows = yield* db
         .select({ count: count() })
         .from(deliveries)
-        // Any index that begins with `status` counts these without reading
-        // a row, so which one SQLite picks does not matter here, unlike for
-        // `due` and `nextDue`.
-        .where(eq(deliveries.status, "pending"));
+        // Written out, not bound, so the partial index of pending ones,
+        // which counts them without reading a row, can be seen to match.
+        .where(sql`${deliveries.status} = 'pending'`);
       return yield* decodeCount(rows[0]?.count ?? 0);
     }).pipe(
       failAs("DeliveryRepository.pendingCount"),

@@ -2500,11 +2500,12 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   even then may not.** The sweep's queries and a machine's `take` write
   `status = 'pending'` into the SQL: bound as a parameter, the condition
   cannot match the index. And with no statistics, which nothing gathers in
-  an environment's database, the planner prefers any other index that
-  begins with `status`, so those queries also name their index with
-  `INDEXED BY` (`adapters/sqlite/src/DeliveryRepositorySqlite.ts`), and
-  `Migrations.test.ts` checks each one's plan. A new index that begins with
-  `status` can change the plan of a query that does not name its own.
+  an environment's database, the planner may prefer another index, so
+  those queries, and the lists and counts narrowed to a delivery's state,
+  also name their index with `INDEXED BY`
+  (`adapters/sqlite/src/DeliveryRepositorySqlite.ts`), and
+  `Migrations.test.ts` checks each one's plan. A new index can change the
+  plan of a query that does not name its own.
 - **A statement on a Durable Object's SQLite binds at most 100 values.**
   Past that workerd refuses it (`too many SQL variables`), and Bun's SQLite
   would not: a multi-row insert binds a value per column of every row (a

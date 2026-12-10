@@ -257,11 +257,21 @@ export const deliveries = sqliteTable(
     index("deliveries_pending_listen_id")
       .on(table.id)
       .where(sql`status = 'pending' AND via = 'listen'`),
-    // A list narrowed to one state or one destination, newest first.
-    index("deliveries_status_id").on(table.status, table.id),
+    // A list narrowed to one destination, newest first.
     index("deliveries_destination_id").on(table.destination, table.id),
-    // The requests that have a delivery in one state, newest first.
-    index("deliveries_status_request_id").on(table.status, table.requestId),
+    // Only failed deliveries are in these, newest first: the list and the
+    // count narrowed to them, and the requests that have one. A delivery
+    // delivered first time is never written to either. There is no index
+    // of every delivery's state: an entry is written each time a statement
+    // sets `status`, which every claim and attempt does, and that was a
+    // third of a delivery's rows. Pending ones are read off the partial
+    // indexes above, delivered ones (nearly every row) by primary key.
+    index("deliveries_failed_id")
+      .on(table.id)
+      .where(sql`status = 'failed'`),
+    index("deliveries_failed_request_id")
+      .on(table.requestId)
+      .where(sql`status = 'failed'`),
   ],
 );
 
@@ -496,19 +506,14 @@ export const usageHours = sqliteTable(
     sentAt: integer("sent_at"),
   },
   (table) => [
-    // Only hours the ledger has not confirmed are in these, so reporting
-    // reads a few rows however many hours an environment has lived.
+    // Only hours the ledger has not confirmed are in it, so reporting
+    // reads a few rows however many hours an environment has lived. The
+    // unsent and the waiting hours are among them, and are read off it
+    // too: an index whose condition names `version` is written again by
+    // every count, so each one more is a row more per webhook.
     index("usage_hours_unsettled")
       .on(table.hour)
       .where(sql`version > settled_version`),
-    index("usage_hours_unsent")
-      .on(table.hour)
-      .where(sql`version > sent_version`),
-    // Hours sent and waiting for the ledger, by when they were sent: which
-    // are due to be sent again, and when the next one is.
-    index("usage_hours_waiting")
-      .on(table.sentAt)
-      .where(sql`version > settled_version AND version <= sent_version`),
   ],
 );
 

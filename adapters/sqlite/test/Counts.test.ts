@@ -185,7 +185,7 @@ describe("A count of deliveries in a state now", () => {
   );
 
   it.effect(
-    "reads the index of states, and no more rows than the cap, with no statistics gathered",
+    "reads the partial index of its state, and no more rows than the cap, with no statistics gathered",
     () =>
       Effect.gen(function* () {
         const db = yield* BunDrizzle.makeWithDefaults({ relations });
@@ -224,9 +224,12 @@ describe("A count of deliveries in a state now", () => {
           }),
         );
 
-        for (const plan of plans) {
-          const details = plan.map((row) => row.detail).join("\n");
-          expect(details).toContain("USING INDEX deliveries_status_id");
+        const [pendingPlan, failedPlan] = plans.map((plan) =>
+          plan.map((row) => row.detail).join("\n"),
+        );
+        expect(pendingPlan).toContain("USING INDEX deliveries_pending_due_at");
+        expect(failedPlan).toContain("USING INDEX deliveries_failed_id");
+        for (const details of [pendingPlan, failedPlan]) {
           expect(details).not.toMatch(/SCAN deliveries$/m);
         }
         // 333 failed to billing, counted no further than the cap and one.
