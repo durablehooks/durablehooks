@@ -110,6 +110,7 @@ violation named (2026-12-10, at the commit above):
 | `recordAttempt` without the `claimedUntil === null` guard (`machine`) | `AttemptOnlyFromHolder`                                                                                               |
 | `recordAttempt` without the `via` guard (`race`)                      | `AttemptOnlyFromHolder`: a machine's `Outcome` settles a dispatcher's delivery                                        |
 | A failed signing hands the job out anyway (`race`)                    | `NeverUnsigned`                                                                                                       |
+| `Announce` returns with no wake-up asked when the pause is not read   | `EveryPendingHasWakeup`, in every configuration, two steps in. The code did this until 2026-12-10; found by review    |
 | `settle` asks for no wake-up (`race`, `paused`)                       | `EveryPendingHasWakeup`                                                                                               |
 | `Pauses.resume` without `sweep.schedule` (`paused`, `machine`)        | `EveryPendingHasWakeup`                                                                                               |
 

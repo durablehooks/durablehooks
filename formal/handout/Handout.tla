@@ -228,11 +228,13 @@ RecordAttempt(d, by, s, ok) ==
 (* `Announce`, after a webhook's or a replay's write: paused, it tells    *)
 (* nobody; otherwise the queue (a dispatcher's) or the nudge (a           *)
 (* machine's) is awaited, then the wake-up asked for. Its read of the     *)
-(* pause may fail, paused or not: then it is taken as paused, and tells   *)
-(* nobody.                                                                 *)
+(* pause may fail, paused or not: then it tells no sender, and goes       *)
+(* straight to asking for the wake-up, since only a sweep that comes      *)
+(* reads the pause again.                                                  *)
 (***************************************************************************)
 Announce(d, r) ==
-    \/ UNCHANGED annVars                               \* pause not read
+    \/ /\ ann' = [ann EXCEPT ![d] = "waiting"]         \* pause not read
+       /\ annDue' = [annDue EXCEPT ![d] = r.dueAt]
     \/ IF paused
        THEN UNCHANGED annVars
        ELSE /\ ann' = [ann EXCEPT ![d] = IF Via(d) = "dispatch"
