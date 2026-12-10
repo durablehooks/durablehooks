@@ -102,4 +102,27 @@ describe("FieldPath", () => {
     expect(shown.kind === "Text" && shown.text.startsWith("y")).toBe(true);
     expect(shown.kind === "Text" && shown.text.endsWith("…")).toBe(true);
   });
+
+  test("a string cut short has its escapes read, as a whole one's are", () => {
+    const quoted = FieldPath.capped(
+      JSON.stringify(`He said "hello"\n${"y".repeat(300)}`),
+    );
+    expect(FieldPath.shown(quoted)).toEqual({
+      kind: "Text",
+      text: `He said "hello"\n${"y".repeat(179)}…`,
+    });
+  });
+
+  test.each([
+    ["a backslash", `${"y".repeat(197)}\\`],
+    ["a quote's", `${"y".repeat(197)}"`],
+    ["a control character's", `${"y".repeat(195)}\u0001`],
+  ])("an escape cut in half by the cut is left out: %s", (_, text) => {
+    // Each ends in an escape that straddles the 199th character of its
+    // JSON text, so the cut leaves half of it.
+    const cut = FieldPath.capped(JSON.stringify(`${text}${"z".repeat(50)}`));
+    const shown = FieldPath.shown(cut);
+    expect(shown.kind).toBe("Text");
+    expect(shown.kind === "Text" && shown.text).toMatch(/^y+…$/);
+  });
 });

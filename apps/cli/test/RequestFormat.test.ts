@@ -66,6 +66,19 @@ describe("RequestFormat", () => {
     );
   });
 
+  test("a field's control characters never reach the terminal", () => {
+    // A sender chooses a body's strings, and a terminal obeys an escape
+    // sequence or a newline in one.
+    const line = RequestFormat.listLine(
+      Object.assign(new ReceivedRequest(request(text("{}"))).summary, {
+        fields: { note: JSON.stringify("a\u001b[2Jb\nreq_forged\u009bc") },
+      }),
+    );
+    expect(line.endsWith("  note=a\uFFFD[2Jb\uFFFDreq_forged\uFFFDc")).toBe(
+      true,
+    );
+  });
+
   test("the detail lists headers in name order, then the body", () => {
     expect(
       RequestFormat.detail(request(text('{"ok":true}'))).split("\n"),
