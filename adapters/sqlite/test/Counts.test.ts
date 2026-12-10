@@ -236,4 +236,30 @@ describe("A count of deliveries in a state now", () => {
         expect(counted?.count).toBe(countCap + 1);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect(
+    "a count of delivered ones starts from the newest, so old failures before them are not read",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const plan = yield* db.all<{ detail: string }>(
+          drizzleSql`EXPLAIN QUERY PLAN ${DeliveryRepositorySqlite.countQuery({
+            limit: countCap + 1,
+            notBefore: undefined,
+            status: "delivered",
+            destination: undefined,
+          })}`,
+        );
+        const details = plan.map((row) => row.detail).join("\n");
+
+        // Off the primary key, which is in `id` order, with no sort. A
+        // destination that recovered after many failures has its
+        // delivered ones last, and a read in the table's own order would
+        // walk every failure to reach them.
+        expect(details).toContain("USING INDEX sqlite_autoindex_deliveries_1");
+        expect(details).not.toMatch(/SCAN deliveries$/m);
+        expect(details).not.toContain("TEMP B-TREE");
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
