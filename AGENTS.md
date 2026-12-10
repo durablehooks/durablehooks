@@ -310,7 +310,18 @@ apps/          thin deployables: wiring only, no business rules
                  signing `ListenSigning.ts`. `dh issues` (list, get, ack,
                  resolve) is the API's, said by `IssueFormat.ts`, which
                  also words the lines `dh tail` prints as an issue opens
-                 and is resolved
+                 and is resolved. It runs on Bun and Node, and only
+                 `main.ts` names either. Published as the npm package
+                 `durablehooks` (not yet): `scripts/BuildPackage.ts`
+                 (`bun run build:dh`) bundles it whole, with no
+                 dependencies, into `dist-npm/`, with `durablehooks/config`
+                 as JavaScript and its types written out; `npm/README.md`
+                 is the package's; `test/Package.test.ts` installs it as
+                 npm would; `.github/workflows/release-dh.yml` publishes
+                 it, by hand or on a tag `dh-v*`. A release says once a
+                 day on stderr when a newer one is on npm (`UpdateCheck.ts`,
+                 `UpdateRules.ts`; its version is `Version.ts`, written in
+                 by the build)
   web/           everything a browser opens, on Effect UI: the public site
                  (`/`, `/pricing`), the docs (`/docs`, Markdown in
                  `content/docs/`), the dashboard (`/app`), the control
@@ -1620,7 +1631,10 @@ tests set. The API, ingest and admin Workers all read that switch.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
-  the order there, and in its table of tests, not in a command. Where
+  the order there, and in its table of tests, not in a command. Told
+  nothing, with nothing remembered, `dh` goes to the hosted API
+  (`Dh.hostedApiUrl`, `https://api.durablehooks.com`); `--local` and
+  `dh use local` (kept as `current: "local"`) mean the dev stack. Where
   ingest is, `dh` is never told: it asks the API it talks to
   (`GET /v1/addresses`), as the dashboard does (`GetAddresses`).
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
@@ -2927,6 +2941,13 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   says. The hosted integration test points it at a stand-in server, and
   the end-to-end tests at the run's own stack, so `--local` never reaches a
   stack someone else is running.
+- **A `dh` told nothing goes to the real hosted service.** A test that
+  runs `dh` sets `DURABLEHOOKS_HOSTED_API_URL`, which moves it: to the
+  run's hosted stack for a stranger's `dh` (`hosted` in `e2e/support/Dh.ts`),
+  and otherwise to an address where nothing answers, after writing what
+  `dh use local` leaves, as a developer here has run it once. In this
+  repository, run `bun dh use local` once before `bun dh` against
+  `bun run dev`.
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep
   it that way in a new command.
