@@ -73,7 +73,6 @@ const brandList = {
   datadog: { name: "Datadog" },
   microsoftteams: { name: "Microsoft Teams" },
   pagerduty: { name: "PagerDuty" },
-  opsgenie: { name: "Opsgenie" },
 } as const satisfies Record<string, Brand>;
 
 export type BrandKey = keyof typeof brandList;
@@ -92,10 +91,14 @@ export type Mark =
       readonly outbound?: boolean;
     };
 
-/** The site header's links, in order. `optional` ones hide on narrow screens. */
+/** The site header's links, in order. */
 export interface NavItem {
   readonly label: string;
   readonly link: LinkName;
+  /**
+   * Moved into the header's menu below `md`, where the bar has no room
+   * for it. Every link is in the menu below `sm`, where the bar has none.
+   */
   readonly optional?: boolean;
 }
 
@@ -419,7 +422,6 @@ export const alertChannels: ReadonlyArray<Mark> = [
   { brand: "discord" },
   { brand: "microsoftteams" },
   { brand: "pagerduty" },
-  { brand: "opsgenie" },
   { icon: "Mail", label: "Email" },
 ];
 

@@ -3,7 +3,10 @@
  *
  * - The public site, `/` and `/pricing`. Its pages are components, rendered
  *   to HTML here, once, the first time one is asked for; what each request
- *   then gets is decided in `Site.ts`. They have no script.
+ *   then gets is decided in `Site.ts`. They have no script. Beside them,
+ *   for crawlers, `robots.txt` and `sitemap.xml`, whose addresses are on
+ *   this Worker's own origin, and the icon, `/favicon.ico`, a static
+ *   asset (`Favicon.ts`).
  * - The dashboard, a single-page app under `/app`: every address there
  *   gets the app's one document (`AppShell.ts`).
  * - The files both load, under `/assets/`: the stylesheet they share and
@@ -37,6 +40,7 @@ import * as Analytics from "../Analytics.ts";
 import * as DevTools from "../DevTools.ts";
 import * as AnalyticsProxy from "./AnalyticsProxy.ts";
 import * as AppShell from "./AppShell.ts";
+import * as Favicon from "./Favicon.ts";
 import { isForwarded, isUpgrade } from "./Forwarded.ts";
 import * as Links from "../site/Links.ts";
 import * as Security from "./Security.ts";
@@ -127,8 +131,9 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
     domain,
     // The built stylesheet and script, from the workspace root.
     // `alchemy.run.ts` builds them before the stack is planned. A path
-    // that names no file falls through to `fetch` below.
-    assets: { directory: "apps/web/dist" },
+    // that names no file falls through to `fetch` below. The icon at the
+    // directory's root is cached for long (`Favicon.ts`).
+    assets: { directory: "apps/web/dist", headers: Favicon.headersRule },
     // Alchemy marks every top-level call in `@effect/*` as free of side
     // effects, so that what a Worker does not use of Effect is left out of
     // its bundle. Effect UI says how a document's head is put together
@@ -164,10 +169,20 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
       // Matches the bundle `alchemy.run.ts` built with the same switch.
       devtools: yield* DevTools.enabled,
     });
+    // This Worker's own address, which Alchemy binds into it, as the API
+    // Worker reads its own: the sitemap's addresses are whole. While the
+    // stack is planned there is none.
+    const bound = yield* (yield* Cloudflare.Worker.URL).pipe(
+      Effect.provide(Alchemy.RuntimeContext.phantom),
+    );
+    const origin =
+      typeof bound === "string" && bound !== ""
+        ? Option.some(bound.replace(/\/+$/, ""))
+        : Option.none<string>();
     // Rendered by the first request that needs a page, and kept for as
     // long as this isolate lives. Not rendered here, where the Worker is
     // only being set up: a render is work, and belongs to a request.
-    const site = yield* Effect.cached(Site.render(Links.defaults));
+    const site = yield* Effect.cached(Site.render(Links.defaults, origin));
 
     return {
       fetch: Effect.gen(function* () {
