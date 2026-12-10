@@ -39,7 +39,7 @@ describe("RequestFormat", () => {
     );
   });
 
-  test("a request that says its event type has it after its type, and a list's fields after that", () => {
+  test("a request that says its event type has it after its type, and a list's fields after that, shown as the dashboard shows them", () => {
     const summary = new ReceivedRequest({
       ...request(text("{}")),
       eventType: "invoice.paid",
@@ -53,11 +53,16 @@ describe("RequestFormat", () => {
     expect(
       RequestFormat.listLine(
         Object.assign(summary, {
-          fields: { "data.object.amount": "1200", currency: null },
+          fields: {
+            "data.object.amount": "1200",
+            "data.object.customer": '"cus_Qe81"',
+            "data.object.discount": "null",
+            currency: null,
+          },
         }),
       ),
     ).toBe(
-      "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  POST     /stripe  2B  application/json  invoice.paid  data.object.amount=1200  currency=-",
+      "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  POST     /stripe  2B  application/json  invoice.paid  data.object.amount=1200  data.object.customer=cus_Qe81  data.object.discount=null  currency=-",
     );
   });
 

@@ -146,9 +146,11 @@ A request that says what it is about has its event type after its content
 type (`invoice.paid`, `push`: see
 [Inspecting requests](/docs/inspecting#event-type)), in `dh requests list`
 and `dh tail` alike. `--field` adds the value at a path
-into each JSON body to the end of its line, as `data.object.amount=1200`,
-or `data.object.amount=-` where the body has nothing there; repeat it for
-up to three.
+into each JSON body to the end of its line, as `data.object.amount=1200`
+or `data.object.currency=usd` (text without its quotes, an object or a
+list as JSON, `null` for null), or `data.object.amount=-` where the body
+has nothing there; repeat it for up to three. `--json` gives each value
+as JSON text (`"usd"`).
 
 `--search` lists only the requests whose body and headers match every
 term of a search, in the same words as the dashboard's (see

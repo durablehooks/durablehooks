@@ -13,6 +13,11 @@
  * only, as compact JSON text (`"usd"`, `1200`, `{"a":1}`), cut to
  * `maxValueLength` characters with an ellipsis: a column is a glance, and
  * the request's own page has the rest.
+ *
+ * That JSON text is what the API answers, and `--json` prints. What a
+ * person is shown of it is decided once (`shown`), for the dashboard's
+ * cell and `dh`'s list alike: a string without its quotes, `null` told
+ * apart from a path with nothing at it, and an object or array as JSON.
  */
 import { Schema } from "effect";
 
@@ -82,3 +87,52 @@ export const FieldValues = Schema.Record(
   Schema.NullOr(Schema.String),
 );
 export type FieldValues = typeof FieldValues.Type;
+
+/**
+ * A field's value as a person is shown it: nothing at the path
+ * (`Missing`), JSON's `null` (`Null`), a string, number or boolean as its
+ * text (`Text`, `cus_Qe81` not `"cus_Qe81"`), or an object or array as its
+ * compact JSON (`Json`).
+ */
+export type Shown =
+  | { readonly kind: "Missing" }
+  | { readonly kind: "Null" }
+  | { readonly kind: "Text"; readonly text: string }
+  | { readonly kind: "Json"; readonly text: string };
+
+const parsed = (text: string): { readonly value: unknown } | null => {
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What is shown of a field's value as the list reads it (`null` where the
+ * body has nothing at the path). A value cut at `maxValueLength` is no
+ * longer JSON: a string's is shown without its opening quote and keeps
+ * its ellipsis; anything else cut is shown as the JSON it was.
+ */
+export const shown = (value: string | null): Shown => {
+  if (value === null) {
+    return { kind: "Missing" };
+  }
+  const read = parsed(value);
+  if (read === null) {
+    return value.startsWith('"')
+      ? { kind: "Text", text: value.slice(1) }
+      : { kind: "Json", text: value };
+  }
+  const json = read.value;
+  if (json === null) {
+    return { kind: "Null" };
+  }
+  if (typeof json === "string") {
+    return { kind: "Text", text: json };
+  }
+  if (typeof json === "number" || typeof json === "boolean") {
+    return { kind: "Text", text: value };
+  }
+  return { kind: "Json", text: value };
+};
