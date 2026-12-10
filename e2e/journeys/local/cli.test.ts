@@ -3,8 +3,9 @@
  * running, in a script, and asking for help.
  *
  * The documented promises:
- * - Until you sign in to a hosted API, `dh` talks to the local stack and the
- *   local environment (CONTRIBUTING.md, "Run it locally"; README).
+ * - After `dh use local`, `dh` talks to the local stack and the local
+ *   environment (CONTRIBUTING.md, "Run it locally"; README). Told nothing,
+ *   it goes to the hosted service (`hosted/first-login.test.ts`).
  * - `--json` prints the API's own encoding (CONTRIBUTING.md), and a command
  *   that changes something says where on stderr, so stdout stays exactly
  *   the result (docs/definition.md, "CLI target"; AGENTS.md).
@@ -47,12 +48,15 @@ const subcommandsIn = (help: string): ReadonlyArray<string> => {
 };
 
 journey(
-  "with no flags, dh talks to the local stack and its local environment",
+  "after dh use local, plain commands go to the local stack and its local environment",
   Effect.gen(function* () {
     const open = yield* OpenStack;
     const acme = yield* Acme;
     const dh = yield* Dh.make({ local: open });
 
+    const used = yield* dh.run("use", "local");
+    expect(used.code).toBe(0);
+    expect(used.stdout).toBe(`Using the local stack (${open.apiUrl})\n`);
     const who = yield* dh.run("whoami");
     expect(who.code).toBe(0);
     expect(who.stdout).toContain("Sign-in off: every request is allowed");

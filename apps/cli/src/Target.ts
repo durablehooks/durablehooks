@@ -1,11 +1,13 @@
 /**
  * Where a command goes: which API, with which credential, in which
  * environment. Flags and environment variables are read first, then what
- * `dh` remembers, then the local stack.
+ * `dh` remembers, then the hosted service.
  *
  * - **API**: `--api-url` (or `DURABLEHOOKS_API_URL`), else `--local`, else
- *   the current API, else the local stack. `--local` beside an address is a
- *   usage error, since the two name different APIs.
+ *   the current API (the local stack after `dh use local`), else the hosted
+ *   API, so a person who installed `dh` and has done nothing yet is sent to
+ *   the service they signed up to. `--local` beside an address is a usage
+ *   error, since the two name different APIs.
  * - **Credential**: `--api-key` (or `DURABLEHOOKS_API_KEY`), else the session
  *   stored for that API, else none.
  * - **Environment**: `--environment` (or `DURABLEHOOKS_ENVIRONMENT`), else an
@@ -13,9 +15,12 @@
  *   environment, but only on the local stack. A hosted API with nothing
  *   selected is an error that says to run `dh use`.
  *
- * The local stack is the API at the address `bun run dev` serves, by any
- * name for this machine: `localhost`, `127.0.0.1` and `[::1]` on the same
- * port are the same server. Sessions are still kept by the address given.
+ * The local stack is a dev stack: the API at the address `bun run dev`
+ * serves, by any name for this machine: `localhost`, `127.0.0.1` and
+ * `[::1]` on the same port are the same server. Sessions are still kept by
+ * the address given. `dh` hosts no local environment of its own: a person
+ * without this repository develops against their own local environment on
+ * the hosted service, with `dh listen`.
  *
  * Where ingest is served is not decided here, or by anything a command is
  * told: it is part of the API's answer (`GET /v1/addresses`), so it is
@@ -31,7 +36,7 @@ import {
 } from "@durablehooks/kernel/EnvironmentId";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import { Option, type Redacted, Result, Schema } from "effect";
-import type { Stored } from "./Credentials.ts";
+import { localStack, type Stored } from "./Credentials.ts";
 
 /** What a command was told on its command line and in its environment. */
 export interface Inputs {
@@ -39,6 +44,14 @@ export interface Inputs {
   readonly local: boolean;
   readonly apiKey: Option.Option<Redacted.Redacted>;
   readonly environment: Option.Option<EnvironmentId>;
+}
+
+/** The two APIs `dh` knows without being told: the local stack and the hosted one. */
+export interface Places {
+  /** Where `bun run dev` serves the API, which `--local` means. */
+  readonly localUrl: string;
+  /** The hosted service's API, where a command goes when nothing says. */
+  readonly hostedUrl: string;
 }
 
 export interface Api {
@@ -126,7 +139,7 @@ const conflict = new TargetUnclear({
 /** The API a command names outright, if it names one. */
 const named = (
   inputs: Pick<Inputs, "apiUrl" | "local">,
-  localUrl: string,
+  { localUrl }: Places,
 ): Result.Result<Option.Option<Api>, TargetUnclear> => {
   if (inputs.local && Option.isSome(inputs.apiUrl)) {
     return Result.fail(conflict);
@@ -139,15 +152,19 @@ const named = (
   );
 };
 
+/** The API plain commands go to when nothing is named: the current one. */
+const current = (stored: Stored, places: Places): Api =>
+  stored.current === localStack
+    ? api(places.localUrl, places.localUrl)
+    : api(stored.current ?? places.hostedUrl, places.localUrl);
+
 export const resolve = (
   inputs: Inputs,
   stored: Stored,
-  localUrl: string,
+  places: Places,
 ): Result.Result<Target, TargetUnclear> =>
-  Result.map(named(inputs, localUrl), (given) => {
-    const chosen = Option.getOrElse(given, () =>
-      api(stored.current ?? localUrl, localUrl),
-    );
+  Result.map(named(inputs, places), (given) => {
+    const chosen = Option.getOrElse(given, () => current(stored, places));
     const session = stored.sessions[chosen.url];
 
     const credential: Credential = Option.isSome(inputs.apiKey)
@@ -171,26 +188,29 @@ export const resolve = (
 
 /**
  * The API that `dh login`, `dh logout` and `dh use` mean: the one named,
- * else the current one, else the only one with a session. So after
- * `dh use local`, `dh use <environment>` goes back without the address being
- * given again. `None` when nothing says which.
+ * else the current one, else the only one with a session, else the hosted
+ * API. The local stack is never meant unless named: after `dh use local`,
+ * `dh use <environment>` goes back to the API with the session without the
+ * address being given again, and a first `dh login` signs in to the hosted
+ * service.
  */
 export const remembered = (
   inputs: Pick<Inputs, "apiUrl" | "local">,
   stored: Stored,
-  localUrl: string,
-): Result.Result<Option.Option<Api>, TargetUnclear> =>
-  Result.map(named(inputs, localUrl), (given) => {
+  places: Places,
+): Result.Result<Api, TargetUnclear> =>
+  Result.map(named(inputs, places), (given) => {
     if (Option.isSome(given)) {
-      return given;
+      return given.value;
     }
-    if (stored.current !== undefined) {
-      return Option.some(api(stored.current, localUrl));
+    if (stored.current !== undefined && stored.current !== localStack) {
+      return api(stored.current, places.localUrl);
     }
     const [only, ...others] = Object.keys(stored.sessions);
-    return only !== undefined && others.length === 0
-      ? Option.some(api(only, localUrl))
-      : Option.none();
+    return api(
+      only !== undefined && others.length === 0 ? only : places.hostedUrl,
+      places.localUrl,
+    );
   });
 
 /** What to say when a command has no environment to act on. */

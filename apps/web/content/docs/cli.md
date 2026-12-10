@@ -14,14 +14,16 @@ How to install `dh` is not covered here yet.
 ## Signing in
 
 ```bash
-dh login --api-url <api address>   # the first time; remembered after that
+dh login                           # sign in to Durablehooks
 dh login --no-browser              # only print the address to open
 dh whoami                          # who you are, and where commands go
 dh logout                          # end the session
 ```
 
 `dh login` shows a code and opens the dashboard, where you sign in and
-approve it. Ctrl-C stops it waiting, stores nothing, and exits with 0. A
+approve it. Told nothing, `dh` goes to Durablehooks,
+`https://api.durablehooks.com`; `dh login --api-url <api address>` signs
+in to another deployment instead, and is remembered. Ctrl-C stops it waiting, stores nothing, and exits with 0. A
 session lasts 30 days from the last day it was used. A program uses an
 [API key](/docs/api-keys) instead.
 
@@ -36,7 +38,7 @@ With `--json`, each prints one object:
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `dh whoami` | `principal`, who the API takes you for, as the API answers it; `apiUrl`, where commands go; `environmentId`, or `null` when none is chosen |
 | `dh login`  | `apiUrl`; `signedIn`, `false` when the API has sign-in off; `email`; `environment`, the one selected, or `null`                            |
-| `dh logout` | `apiUrl`, or `null` with no session; `signedOut`; `endedOnApi`, whether the API ended the session too                                      |
+| `dh logout` | `apiUrl`, the API it signed out of; `signedOut`, `false` with no session; `endedOnApi`, whether the API ended the session too              |
 
 ## Choosing where commands go
 
@@ -45,17 +47,20 @@ dh use                  # choose an environment from a list
 dh use staging          # by name, slug or identifier
 ```
 
-| Flag                  | Variable                   | What it says                                                     |
-| --------------------- | -------------------------- | ---------------------------------------------------------------- |
-| `--api-url`           | `DURABLEHOOKS_API_URL`     | The API. Defaults to the one `dh login` signed in to.            |
-| `-e`, `--environment` | `DURABLEHOOKS_ENVIRONMENT` | The environment. Defaults to a key's own, else the one selected. |
-| `--api-key`           | `DURABLEHOOKS_API_KEY`     | An API key to use instead of your session.                       |
-| `--local`             |                            | Go to the stack running on this machine, for one command.        |
-| `--json`              |                            | Print the result as JSON.                                        |
+| Flag                  | Variable                   | What it says                                                             |
+| --------------------- | -------------------------- | ------------------------------------------------------------------------ |
+| `--api-url`           | `DURABLEHOOKS_API_URL`     | The API. Defaults to the one `dh login` signed in to, else Durablehooks. |
+| `-e`, `--environment` | `DURABLEHOOKS_ENVIRONMENT` | The environment. Defaults to a key's own, else the one selected.         |
+| `--api-key`           | `DURABLEHOOKS_API_KEY`     | An API key to use instead of your session.                               |
+| `--local`             |                            | Go to the stack running on this machine, for one command.                |
+| `--json`              |                            | Print the result as JSON.                                                |
 
-`dh use local` goes to the stack on this machine until `dh use` names an
-environment again, keeping your session to go back to. `localhost`,
-`127.0.0.1` and `[::1]` on its port are all that same stack.
+With no flag, commands go to the API `dh login` signed in to, else to
+Durablehooks itself. `dh use local` goes to the stack on this machine until
+`dh use` names an environment again, keeping your session to go back to.
+`localhost`, `127.0.0.1` and `[::1]` on its port are all that same stack.
+To develop against your own app, use your
+[local environment](/docs/local-development) and `dh listen` instead.
 
 ## Routing
 
@@ -337,3 +342,17 @@ dh keys revoke key_01...
 `--workspace` (or `DURABLEHOOKS_WORKSPACE`) names the workspace when you are
 in more than one. See [Environments and workspaces](/docs/environments) and
 [API keys](/docs/api-keys).
+
+## Updates
+
+Once a day at most, `dh` says on standard error when a newer version is
+out, before a command's own output:
+
+```text
+dh 0.0.2 is out (this is 0.0.1). Update: npm install -g durablehooks
+```
+
+It asks npm in the background and never holds a command up: what it
+learns, a later command says. It never does in CI (`CI` set), or when
+standard error is not a terminal, so scripts and `--json` output are
+unchanged. Set `DURABLEHOOKS_NO_UPDATE_CHECK=1` to turn it off.

@@ -9,12 +9,20 @@
  * itself is told (`DURABLEHOOKS_DEV_API_PORT`, `..._INGEST_PORT`): the run's
  * open stack, so `--local` never reaches a stack someone else is running.
  *
+ * Told nothing, `dh` goes to the hosted service (docs/cli.md). A `Dh` given
+ * `hosted` is a stranger's: nothing remembered, and the hosted service is
+ * the run's hosted stack (`DURABLEHOOKS_HOSTED_API_URL`, which `dh` reads
+ * for this). Any other is a developer's in this repository, who has run
+ * `dh use local` once: its plain commands go to the open stack, and the
+ * hosted service is an address where nothing answers, so no journey ever
+ * reaches the real one.
+ *
  * `bun run test:e2e` bundles the CLI from source once per run and names the
  * bundle in `DURABLEHOOKS_E2E_DH`: the same code, started in half the time,
  * which matters when a run starts a few hundred of them. Without it, the
  * source is run, as `bun dh` does.
  */
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Context, Effect, Option, Schema, Scope } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
@@ -56,12 +64,20 @@ export interface Dh {
   readonly write: (name: string, content: string) => Effect.Effect<string>;
 }
 
+/** Where nothing answers: the hosted service of a developer's `dh`. */
+const nowhere = "http://127.0.0.1:9";
+
 type Services =
   Scope.Scope | ChildProcessSpawner.ChildProcessSpawner | Ledger | RunDirectory;
 
 export const make = Effect.fn("Dh.make")(function* (options: {
   /** The stack `--local` means. */
   readonly local: Stack;
+  /**
+   * The stack a `dh` told nothing goes to, for a stranger's `dh` that has
+   * remembered nothing. Without it, the `dh` has run `dh use local`.
+   */
+  readonly hosted?: Stack;
   /** Sets `DURABLEHOOKS_ENVIRONMENT`, as a person might export it. */
   readonly environment?: string;
   /** Other variables a person might export, such as `DURABLEHOOKS_API_KEY`. */
@@ -78,8 +94,21 @@ export const make = Effect.fn("Dh.make")(function* (options: {
     yield* Effect.context<Exclude<Services, Scope.Scope>>(),
   );
 
+  const credentials = join(configDir, "credentials.json");
+  if (options.hosted === undefined && !existsSync(credentials)) {
+    // What `dh use local` leaves, written as `Owner.ts` writes a session.
+    writeFileSync(
+      credentials,
+      JSON.stringify({ current: "local", sessions: {} }),
+      {
+        mode: 0o600,
+      },
+    );
+  }
+
   const env = Supervised.scrubbedEnvironment({
     DURABLEHOOKS_CONFIG_DIR: configDir,
+    DURABLEHOOKS_HOSTED_API_URL: options.hosted?.apiUrl ?? nowhere,
     ...Option.match(options.local.local, {
       onNone: () => ({}),
       // `dh` finds the local API by its port; where ingest is, it asks.

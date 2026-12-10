@@ -52,23 +52,42 @@ export const localStack = Effect.gen(function* () {
   return { apiUrl: `http://localhost:${api}` };
 }).pipe(Effect.orDie);
 
+/** The hosted service's API: where `dh` goes when nothing says otherwise. */
+export const hostedApiUrl = "https://api.durablehooks.com";
+
+/**
+ * The local stack and the hosted API, which `Target.ts` chooses between.
+ * `DURABLEHOOKS_HOSTED_API_URL` moves the hosted API for the tests, as
+ * `DURABLEHOOKS_DEV_API_PORT` moves the local stack, so a `dh` under test
+ * that is told nothing never reaches the real service.
+ */
+export const places = Effect.gen(function* () {
+  const local = yield* localStack;
+  const hosted = yield* Config.String("DURABLEHOOKS_HOSTED_API_URL").pipe(
+    Config.withDefault(hostedApiUrl),
+  );
+  return { localUrl: local.apiUrl, hostedUrl: hosted.replace(/\/+$/, "") };
+}).pipe(Effect.orDie);
+
 export const dh = Command.make("dh").pipe(
   Command.withSharedFlags({
     apiUrl: Flag.String("api-url").pipe(
       Flag.withDescription(
-        "API address (default: from dh login, else local) [$DURABLEHOOKS_API_URL]",
+        `API address (default: from dh login, else ${hostedApiUrl}) [$DURABLEHOOKS_API_URL]`,
       ),
       Flag.withFallbackConfig(Config.String("DURABLEHOOKS_API_URL")),
       Flag.optional,
     ),
     local: Flag.Boolean("local").pipe(
-      Flag.withDescription("Use the local stack for this command"),
+      Flag.withDescription(
+        "Use the dev stack on this machine for this command",
+      ),
       Flag.withDefault(false),
     ),
     environment: Flag.String("environment").pipe(
       Flag.withAlias("e"),
       Flag.withDescription(
-        "Environment to act on (default: the API key's, else from dh use, else local) [$DURABLEHOOKS_ENVIRONMENT]",
+        "Environment to act on (default: the API key's, else from dh use) [$DURABLEHOOKS_ENVIRONMENT]",
       ),
       Flag.withFallbackConfig(Config.String("DURABLEHOOKS_ENVIRONMENT")),
       Flag.withSchema(EnvironmentId),
@@ -92,9 +111,8 @@ export const dh = Command.make("dh").pipe(
 /** The API, credential and environment this command goes to. */
 export const target = Effect.gen(function* () {
   const root = yield* dh;
-  const local = yield* localStack;
   return yield* Effect.fromResult(
-    Target.resolve(root, yield* Credentials.load, local.apiUrl),
+    Target.resolve(root, yield* Credentials.load, yield* places),
   );
 });
 
@@ -104,15 +122,9 @@ export const target = Effect.gen(function* () {
  */
 export const rememberedApi = Effect.gen(function* () {
   const root = yield* dh;
-  const local = yield* localStack;
   return yield* Effect.fromResult(
-    Target.remembered(root, yield* Credentials.load, local.apiUrl),
+    Target.remembered(root, yield* Credentials.load, yield* places),
   );
-});
-
-/** `dh login` and `dh use` were not told which API, and nothing says. */
-export const noApi = new Target.TargetUnclear({
-  message: "Which API? Pass --api-url https://... once; it is remembered.",
 });
 
 export const clientFor = (

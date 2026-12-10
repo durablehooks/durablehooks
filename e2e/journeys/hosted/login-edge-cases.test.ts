@@ -60,7 +60,7 @@ journey(
   "denying the code in the browser makes dh login exit with a clear message, and stores nothing",
   Effect.gen(function* () {
     const hosted = yield* HostedStack;
-    const dh = yield* Dh.make({ local: yield* OpenStack });
+    const dh = yield* Dh.make({ local: yield* OpenStack, hosted });
     const { login, userCode } = yield* startLogin(dh, hosted.apiUrl);
     const browser = yield* ownerAtPage;
     yield* browser.claim(userCode);
@@ -71,13 +71,18 @@ journey(
       "Login denied in the browser. Nothing stored.",
     );
     expect(existsSync(join(dh.configDir, "credentials.json"))).toBe(false);
-    // Plain commands still go to the local stack.
-    const who = yield* dh.run("whoami");
-    expect(who.stdout).toContain("(local stack)");
-    // With no address given and none remembered, it asks for one.
-    const unknown = yield* dh.run("login", "--no-browser");
-    expect(unknown.code).toBe(1);
-    expect(unknown.stderr).toContain("Which API? Pass --api-url");
+    // Plain commands go to the hosted service, signed out.
+    const who = yield* dh.run("requests", "list");
+    expect(who.code).toBe(1);
+    expect(who.stderr).toBe(
+      `Not logged in to ${hosted.apiUrl}.\nLog in: dh login (or pass --api-key)\n`,
+    );
+    // With no address given and none remembered, it signs in there.
+    const again = yield* dh.start("login", "--no-browser");
+    yield* again.line(
+      new RegExp(`${hosted.apiUrl}/device\\?user_code=`),
+      "30 seconds",
+    );
   }),
 );
 
@@ -178,7 +183,7 @@ journey(
   "dh login against a stack with sign-in off says there is nothing to sign in to",
   Effect.gen(function* () {
     const open = yield* OpenStack;
-    const dh = yield* Dh.make({ local: open });
+    const dh = yield* Dh.make({ local: open, hosted: yield* HostedStack });
     const result = yield* dh.run(
       "--api-url",
       open.apiUrl,

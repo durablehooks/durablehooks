@@ -20,7 +20,6 @@ import * as Credentials from "../Credentials.ts";
 import {
   clientFor,
   localStack,
-  noApi,
   rememberedApi,
   sessionEndedFor,
   show,
@@ -39,7 +38,9 @@ const SelectResult = Schema.Struct({
 /** `dh use local`: the local stack, with every session kept. */
 const useLocal = Effect.gen(function* () {
   const local = yield* localStack;
-  const stored = yield* Credentials.modify(Credentials.withCurrent(undefined));
+  const stored = yield* Credentials.modify(
+    Credentials.withCurrent(Credentials.localStack),
+  );
   const kept = Object.keys(stored.sessions).filter(
     (url) => url !== local.apiUrl,
   );
@@ -77,11 +78,7 @@ export const use = Command.make(
       return yield* useLocal;
     }
 
-    const known = yield* rememberedApi;
-    if (Option.isNone(known)) {
-      return yield* noApi;
-    }
-    const where = known.value;
+    const where = yield* rememberedApi;
     const session = (yield* Credentials.load).sessions[where.url];
     if (session === undefined) {
       return yield* new Selection.SelectionUnclear({

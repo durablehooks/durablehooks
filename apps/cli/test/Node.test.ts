@@ -7,9 +7,9 @@
  * opens the relay's socket with the credential as a bearer token, which
  * only a WebSocket that sends headers can do.
  *
- * It needs Node 22.18 or later, the first to strip types without a flag.
- * Without one it skips and says so; with `DURABLEHOOKS_REQUIRE_NODE=1`, as
- * CI sets, it fails instead.
+ * It needs Node 22.18 or later (`support/Node.ts`): without one it skips
+ * and says so, and with `DURABLEHOOKS_REQUIRE_NODE=1`, as CI sets, it
+ * fails instead.
  *
  * Beside it, the rule that keeps `dh` portable: only `main.ts` names a
  * runtime. Everything else uses Effect's platform services or `node:`
@@ -19,51 +19,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-/** Node strips a `.ts` file's types without a flag from 22.18 on. */
-const minimum = [22, 18] as const;
-
-/**
- * The Node on the PATH, or why there is none to use. Bun puts a `node` of
- * its own on the PATH of what it runs when there is no other, which says it
- * is Node: it is asked whether it is Bun, so it is never taken for one.
- */
-const findNode = ():
-  | { readonly _tag: "Found"; readonly path: string }
-  | { readonly _tag: "Missing"; readonly why: string } => {
-  const path = Bun.which("node");
-  if (path === null) {
-    return { _tag: "Missing", why: "there is none" };
-  }
-  const answer = Bun.spawnSync([
-    path,
-    "-p",
-    "JSON.stringify([process.versions.node, process.versions.bun ?? null])",
-  ]);
-  const [node, bun] = JSON.parse(
-    answer.stdout.toString() || "[null, null]",
-  ) as [string | null, string | null];
-  if (bun !== null) {
-    return { _tag: "Missing", why: `${path} is Bun ${bun}` };
-  }
-  const found = /^(\d+)\.(\d+)\./.exec(node ?? "");
-  if (found === null) {
-    return { _tag: "Missing", why: `${path} did not say its version` };
-  }
-  const [major, minor] = [Number(found[1]), Number(found[2])];
-  return major > minimum[0] || (major === minimum[0] && minor >= minimum[1])
-    ? { _tag: "Found", path }
-    : { _tag: "Missing", why: `${path} is Node ${node}` };
-};
+import { findNode, minimum, required, sentence } from "./support/Node.ts";
 
 const node = findNode();
-const required = process.env["DURABLEHOOKS_REQUIRE_NODE"] === "1";
 const skipped = node._tag === "Missing" && !required;
 
-if (skipped) {
-  console.warn(
-    `Skipping dh on Node: it needs Node ${minimum.join(".")} or later on the PATH, and ${node.why}.`,
-  );
+if (skipped && node._tag === "Missing") {
+  console.warn(sentence("dh on Node", node.why));
 }
 
 const source = (path: string) => new URL(path, import.meta.url).pathname;

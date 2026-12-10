@@ -1,0 +1,296 @@
+/**
+ * `dh` as npm would install it: the package built (`scripts/BuildPackage.ts`),
+ * packed with `npm pack`, installed from the tarball into a project of its
+ * own with a real `node_modules`, and run with Node as a person would run
+ * it, by its two names.
+ *
+ * What it proves: the bundle runs with nothing of this repository beside
+ * it; `durablehooks/config` loads from `node_modules` (Node strips no
+ * types there, so it must be JavaScript) and type-checks a config file;
+ * told nothing, `dh` goes to the hosted API; and the install needs no
+ * network, since the package has no dependencies (it is installed
+ * `--offline`, with the registry pointed at nothing).
+ *
+ * It needs Node 22.18 or later and its `npm` (`support/Node.ts`).
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  lstat,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildPackage } from "../scripts/BuildPackage.ts";
+import { findNode, pathWith, required, sentence } from "./support/Node.ts";
+
+const node = findNode();
+const missing =
+  node._tag === "Missing"
+    ? node.why
+    : node.npm === undefined
+      ? `${node.path} has no npm beside it`
+      : undefined;
+const skipped = missing !== undefined && !required;
+
+if (skipped) {
+  console.warn(sentence("the installed package", missing));
+}
+
+let directory = "";
+let project = "";
+
+/** Nothing answers here: a registry no install may reach. */
+const nowhere = "http://127.0.0.1:9";
+
+const run = async (
+  command: ReadonlyArray<string>,
+  options: { readonly cwd: string; readonly env?: Record<string, string> },
+) => {
+  if (node._tag === "Missing") {
+    throw new Error(`No Node: ${node.why}.`);
+  }
+  const child = Bun.spawn([...command], {
+    cwd: options.cwd,
+    env: {
+      PATH: pathWith(node.path),
+      HOME: join(directory, "home"),
+      DURABLEHOOKS_CONFIG_DIR: join(directory, "config"),
+      npm_config_cache: join(directory, "npm-cache"),
+      npm_config_registry: nowhere,
+      npm_config_update_notifier: "false",
+      ...options.env,
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  return { code, stdout, stderr };
+};
+
+/** An installed command, run through its shebang with this Node first. */
+const installed = (
+  name: "dh" | "durablehooks",
+  args: ReadonlyArray<string>,
+  env: Record<string, string> = {},
+) =>
+  run([join(project, "node_modules", ".bin", name), ...args], {
+    cwd: project,
+    env,
+  });
+
+const config = (body: string) =>
+  `import { defineConfig } from "durablehooks/config";\n\nexport default defineConfig(${body});\n`;
+
+describe.skipIf(skipped)("the package npm would install", () => {
+  beforeAll(async () => {
+    expect(missing, "the installed package needs Node and npm").toBeUndefined();
+    directory = await mkdtemp(join(tmpdir(), "dh-package-"));
+    const built = join(directory, "package");
+    await buildPackage(built);
+
+    const packed = await run(
+      [
+        node._tag === "Found" ? (node.npm ?? "npm") : "npm",
+        "pack",
+        "--pack-destination",
+        directory,
+        "--ignore-scripts",
+      ],
+      { cwd: built },
+    );
+    expect(packed.code, packed.stderr).toBe(0);
+    const tarball = (await readdir(directory)).find((name) =>
+      name.endsWith(".tgz"),
+    );
+    expect(tarball).toBeDefined();
+
+    project = join(directory, "project");
+    await Bun.write(
+      join(project, "package.json"),
+      JSON.stringify({ name: "project", private: true, type: "module" }),
+    );
+    const install = await run(
+      [
+        node._tag === "Found" ? (node.npm ?? "npm") : "npm",
+        "install",
+        "--offline",
+        "--no-audit",
+        "--no-fund",
+        "--ignore-scripts",
+        join(directory, tarball ?? ""),
+      ],
+      { cwd: project },
+    );
+    expect(install.code, install.stderr).toBe(0);
+  }, 120_000);
+
+  afterAll(async () => {
+    if (directory !== "") {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("is installed as files, with nothing of the workspace and no dependencies", async () => {
+    const at = join(project, "node_modules", "durablehooks");
+    expect((await lstat(at)).isSymbolicLink()).toBe(false);
+    expect([...(await readdir(at))].sort()).toEqual([
+      "LICENSE",
+      "README.md",
+      "config.d.ts",
+      "config.js",
+      "dh.js",
+      "package.json",
+    ]);
+    const manifest = JSON.parse(
+      await readFile(join(at, "package.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(manifest).toMatchObject({
+      name: "durablehooks",
+      version: expect.stringMatching(/^0\.0\.\d+$/),
+      bin: { dh: "./dh.js", durablehooks: "./dh.js" },
+      engines: { node: ">=22.18" },
+    });
+    expect(manifest["dependencies"]).toBeUndefined();
+    expect(await readdir(join(project, "node_modules"))).not.toContain(
+      "effect",
+    );
+    // Names of its services may say `@durablehooks/`; an import may not.
+    for (const file of ["dh.js", "config.js", "config.d.ts"]) {
+      expect(await readFile(join(at, file), "utf8")).not.toMatch(
+        /(?:from\s*|import\s*\(?\s*|require\s*\(\s*)["']@durablehooks\//,
+      );
+    }
+  });
+
+  test("runs as dh and as durablehooks", async () => {
+    for (const name of ["dh", "durablehooks"] as const) {
+      const { code, stdout } = await installed(name, ["--help"]);
+      expect(code).toBe(0);
+      expect(stdout).toContain("dh <subcommand>");
+    }
+    const version = await installed("dh", ["--version"]);
+    expect(version.stdout).toMatch(/^dh v0\.0\.\d+\n$/);
+  });
+
+  test("told nothing, it goes to the hosted API", async () => {
+    const { code, stderr } = await installed("dh", ["requests", "list"]);
+    expect(code).toBe(1);
+    expect(stderr).toBe(
+      "Not logged in to https://api.durablehooks.com.\nLog in: dh login (or pass --api-key)\n",
+    );
+  });
+
+  test("dh apply loads durablehooks/config from node_modules and sends the routing", async () => {
+    const applied: Array<unknown> = [];
+    using api = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        if (
+          request.method === "PUT" &&
+          new URL(request.url).pathname.endsWith("/routing")
+        ) {
+          applied.push(await request.json());
+        }
+        // Enough to end the command once the routing has been sent.
+        return Response.json({ _tag: "Unexpected" }, { status: 500 });
+      },
+    });
+    await writeFile(
+      join(project, "durablehooks.config.ts"),
+      config(`{
+  sources: { stripe: { verify: { as: "stripe", mode: "report" } } },
+  destinations: { app: { url: "http://localhost:3000/hooks", via: "listen" } },
+  connections: [{ source: "stripe", destination: "app" }],
+}`),
+    );
+
+    await installed("dh", [
+      "apply",
+      "--api-url",
+      `http://127.0.0.1:${api.port}`,
+      "--api-key",
+      "dh_test",
+      "-e",
+      "env_00000000000000000000000001",
+    ]);
+
+    expect(applied).toEqual([
+      expect.objectContaining({
+        sources: { stripe: { verify: { as: "stripe", mode: "report" } } },
+        destinations: { app: expect.objectContaining({ via: "listen" }) },
+      }),
+    ]);
+  });
+
+  test("its config types check a config file, and refuse a wrong one", async () => {
+    await writeFile(
+      join(project, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          module: "nodenext",
+          moduleResolution: "nodenext",
+          target: "es2022",
+          noEmit: true,
+          allowImportingTsExtensions: true,
+        },
+        include: ["*.config.ts"],
+      }),
+    );
+    await writeFile(
+      join(project, "good.config.ts"),
+      config(`{
+  sources: { stripe: { verify: "stripe" }, github: { verify: { as: "hmac", algorithm: "sha256", encoding: "hex", signature: { header: "x-hub-signature-256", prefix: "sha256=" }, signed: ["body"] } } },
+  destinations: { app: { url: "https://example.com/hooks", timeoutSeconds: 10 } },
+  connections: [{ source: "stripe", destination: "app" }],
+}`),
+    );
+    const good = Bun.spawnSync([process.execPath, "check", "good.config.ts"], {
+      cwd: project,
+    });
+    expect(good.exitCode, good.stdout.toString()).toBe(0);
+
+    await writeFile(
+      join(project, "bad.config.ts"),
+      config(`{
+  sources: { stripe: { verify: "strpe" } },
+  destinations: { app: { url: "https://example.com/hooks" } },
+  connections: [{ source: "stripe", destination: "ap" }],
+}`),
+    );
+    const bad = Bun.spawnSync(
+      [process.execPath, "check", "--no-pretty", "bad.config.ts"],
+      { cwd: project },
+    );
+    const said = bad.stdout.toString() + bad.stderr.toString();
+    expect(bad.exitCode).not.toBe(0);
+    expect(said).toContain('"strpe"');
+    expect(said).toContain('"ap"');
+  });
+
+  test("asks npm nothing when its output is not a terminal", async () => {
+    const asked: Array<string> = [];
+    using registry = Bun.serve({
+      port: 0,
+      fetch(request) {
+        asked.push(new URL(request.url).pathname);
+        return Response.json({ version: "9.9.9" });
+      },
+    });
+    const { code, stderr } = await installed("dh", ["--help"], {
+      npm_config_registry: `http://127.0.0.1:${registry.port}`,
+    });
+    expect(code).toBe(0);
+    expect(stderr).toBe("");
+    expect(asked).toEqual([]);
+  });
+});

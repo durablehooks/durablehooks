@@ -166,6 +166,7 @@ export const signUp: Effect.Effect<Owner, never, WorldServices> = Effect.gen(
       Effect.gen(function* () {
         const dh = yield* Dh.make({
           local: yield* OpenStack,
+          hosted,
           ...(options.env === undefined ? {} : { env: options.env }),
         });
         const stored = yield* Schema.encodeEffect(Credentials)({
