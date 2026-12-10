@@ -248,10 +248,9 @@ inChrome(
         "Stripe signature made fresh with the source's secret ending 4e1d",
       );
       // That a signature is never shown is the heading's tooltip.
-      const tipped = yield* page.evaluate(
-        `!!document.querySelector('[data-slot=attempt] button[aria-label="About signatures"]')`,
+      yield* page.shows(
+        '[data-slot=attempt] button[aria-label="About signatures"]',
       );
-      expect(tipped).toBe(true);
       // And none of either signature the app was sent is on the page,
       // nor either secret.
       const shown = String(yield* page.evaluate("document.body.innerText"));
