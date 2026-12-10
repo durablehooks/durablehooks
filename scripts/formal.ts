@@ -10,7 +10,8 @@
  * TLC is the pinned `tla2tools.jar`, fetched once per machine into
  * `~/.cache/durablehooks/tla/` (as `scripts/sync-repos.ts` keeps `repos/`),
  * and refused unless its SHA-256 is the one pinned here: a jar is code
- * this runs. It needs Java 11 or later on the `PATH`. Its working files go
+ * this runs. The kept jar is hashed again on every run, and fetched again
+ * if it is not the pinned one. It needs Java 11 or later on the `PATH`. Its working files go
  * in a temporary folder, so a run leaves nothing in the checkout.
  *
  * `bun run formal formal/handout` checks only the models under that path.
@@ -69,10 +70,24 @@ export const verdictOf = (exitCode: number, output: string): Verdict => {
   };
 };
 
-/** The pinned jar, fetched and checked the first time. */
+/** Whether these bytes are the pinned jar. */
+export const isPinned = (bytes: Uint8Array): boolean =>
+  new Bun.CryptoHasher("sha256").update(bytes).digest("hex") === tlc.sha256;
+
+/**
+ * Whether the file at `path` is the pinned jar: there, and hashing to the
+ * pin. A jar kept from an earlier run is code too, and a damaged or
+ * replaced one is not run.
+ */
+export const isKept = async (path: string): Promise<boolean> => {
+  const file = Bun.file(path);
+  return (await file.exists()) && isPinned(await file.bytes());
+};
+
+/** The pinned jar: the one kept, if it still is that, or fetched and checked. */
 const jar = async (): Promise<string> => {
   const path = `${cache}/tla2tools-${tlc.version}.jar`;
-  if (await Bun.file(path).exists()) return path;
+  if (await isKept(path)) return path;
   await mkdir(cache, { recursive: true });
   const url = `https://github.com/tlaplus/tlaplus/releases/download/${tlc.version}/tla2tools.jar`;
   const response = await fetch(url);
@@ -80,10 +95,9 @@ const jar = async (): Promise<string> => {
     throw new Error(`could not fetch ${url}: ${response.status}`);
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  const hash = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-  if (hash !== tlc.sha256) {
+  if (!isPinned(bytes)) {
     throw new Error(
-      `${url} hashed to ${hash}, not the pinned ${tlc.sha256}: not used`,
+      `${url} did not hash to the pinned ${tlc.sha256}: not used`,
     );
   }
   // Written beside it, then renamed, so a run never finds half a jar.

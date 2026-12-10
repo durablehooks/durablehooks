@@ -1,10 +1,13 @@
 /**
  * How `bun run formal` reads its models and TLC's answers: a configuration
  * checks the module before its first dot, and only a run TLC finished with
- * no error passes.
+ * no error passes; and a kept jar is run only while it is the pinned one.
  */
 import { describe, expect, test } from "bun:test";
-import { moduleOf, verdictOf } from "../formal.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isKept, moduleOf, verdictOf } from "../formal.ts";
 
 const passed = `Progress(16) at 2026-12-10: 2,478,155 states generated, 437,167 distinct states found
 Model checking completed. No error has been found.
@@ -40,5 +43,17 @@ Error: The behavior up to this point is:`;
       kind: "failed",
       reason: "TLC exited 0",
     });
+  });
+
+  test("a kept jar that is missing, damaged or replaced is not the pinned one", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "durablehooks-formal-"));
+    try {
+      const path = join(folder, "tla2tools.jar");
+      expect(await isKept(path)).toBe(false);
+      await Bun.write(path, "not the jar that was pinned");
+      expect(await isKept(path)).toBe(false);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 });
