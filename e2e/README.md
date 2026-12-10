@@ -363,10 +363,14 @@ The expected failures, and two properties of the local stacks:
   is a 503 with `Retry-After`, and `dh` asks again. A lock is waited for
   longer than other failures, about three seconds: on CI, with every core
   busy, one outlasted the first bound of under a second, and an operator's
-  sign-in in a browser, which nothing sends again, was refused for it. The hosted half runs at
-  full concurrency with no retry of its own. Acme still sends a webhook
-  again on 503, as providers do, and a journey says so on stderr
-  (`acme: resent after 503 ...`) when it had to, so a rise is seen.
+  sign-in in a browser, which nothing sends again, was refused for it. On
+  a runner with fewer cores one outlasted the three seconds too, so a
+  journey that signs an operator in does what the page then says, and
+  signs in again (`signInAt` in `hosted/control-plane.test.ts`), saying so
+  on stderr (`control plane: signed in again ...`). Otherwise the hosted
+  half runs at full concurrency with no retry of its own. Acme still
+  sends a webhook again on 503, as providers do, and a journey says so on
+  stderr (`acme: resent after 503 ...`) when it had to, so a rise is seen.
 - While one delivery waits on a destination that does not answer, the open
   stack's dispatcher takes no other batch, so deliveries to other
   destinations wait too. `test/integration/deliver.test.ts` states the
