@@ -41,7 +41,7 @@ to its instances and takes about 20 seconds; without, it starts its own.
 How to run and extend them is in [e2e/README.md](e2e/README.md).
 
 CI (`.github/workflows/ci.yml`) runs the same as `verify`, split across
-Blacksmith runners: **Checks** (format, lint, typecheck and unit tests, together, since
+runners: **Checks** (format, lint, typecheck and unit tests, together, since
 each takes seconds) and **Integration** (its files split across three
 runners, since each deploys a stack of its own) start at once; **E2E local**, **E2E
 hosted** (one runner each, because a run is bound by CPU) and **Harness**
