@@ -60,9 +60,10 @@ the bundle takes about 60 ms instead of 140 ms, and a run starts a few
 hundred), then runs the journeys: `e2e/journeys/local` and
 `e2e/journeys/hosted` at the same time, in four workers each (or one
 `bun test` in six, given paths), the tests of each file concurrently. A
-machine with fewer than eight cores gets a worker for every two, so the
-stacks keep the CPU they need. Hosted output is printed when the hosted
-half ends. A run is bound by CPU: each half alone is a third or more
+machine with fewer than eight cores gets a worker for every two, and a
+worker runs no more journeys of a file at once than the machine has cores
+(never fewer than two), so the stacks keep the CPU they need. Hosted
+output is printed when the hosted half ends. A run is bound by CPU: each half alone is a third or more
 quicker than the two together.
 `bun test --config=e2e/bunfig.toml <file>` also works with nothing up: it
 starts its own stacks in-process, as before, in about 15 s.
@@ -367,8 +368,12 @@ The expected failures, and two properties of the local stacks:
   a runner with fewer cores one outlasted the three seconds too, so a
   journey that signs an operator in does what the page then says, and
   signs in again (`signInAt` in `hosted/control-plane.test.ts`), saying so
-  on stderr (`control plane: signed in again ...`). Otherwise the hosted
-  half runs at full concurrency with no retry of its own. Acme still
+  on stderr (`control plane: signed in again ...`). What made the locks
+  that long was six journeys with a Chrome each, run at once on two cores:
+  each took 30 to 45 seconds where four cores took 4 to 9, and any page's
+  wait could run out. A run now starts no more journeys of a file at once
+  than the machine has cores (`atOnce` in `run.ts`). Otherwise the hosted
+  half has no retry of its own. Acme still
   sends a webhook again on 503, as providers do, and a journey says so on
   stderr (`acme: resent after 503 ...`) when it had to, so a rise is seen.
 - While one delivery waits on a destination that does not answer, the open
