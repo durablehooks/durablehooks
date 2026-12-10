@@ -39,8 +39,13 @@
 (*                                                                         *)
 (* To extend: a delivery status is a value of `dl[d].status` and a case   *)
 (* in `AfterAttempt` and `IsPending`; a per-destination pause is a        *)
-(* variable beside `paused`, read where `paused` is read; a longer wait   *)
-(* (`Retry-After`) is a value in `AfterAttempt`'s `readyAt`.              *)
+(* variable beside `paused`, read where `paused` is read.                 *)
+(*                                                                         *)
+(* A failed attempt's retry is decided in `settle`, with nothing awaited:  *)
+(* how many retries its destination has (`retries`, read from routing     *)
+(* then, which may have changed since the last attempt: any of            *)
+(* `RetryLimits`) and what the answer's `Retry-After` asked (any of       *)
+(* `RetryAfterAsks`, 0 for none), which only lengthens the wait.          *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 
@@ -55,6 +60,8 @@ CONSTANTS
     MaxRequeueDelay,    \* `maxRequeueDelay`
     MaxWaitForMachine,  \* `maxWaitForMachine`
     RetryWaits,         \* `RetryPolicy.waits`, jitter left out
+    RetryLimits,        \* a destination's `retries`, as routing may say
+    RetryAfterAsks,     \* what a `Retry-After` may ask, capped; 0: none
     MaxTime,            \* the last tick explored
     MaxMessages,        \* copies of one message the queue holds at most
     MaxAttempts,        \* attempts a delivery may reach
@@ -164,14 +171,22 @@ Untold(r, t) == [r EXCEPT !.dueAt = t]
 \* `resumed`
 Resumed(r, t) == [r EXCEPT !.readyAt = t, !.dueAt = t + RequeueAfter]
 
-\* `afterAttempt`: a machine's delivery is never retried.
-AfterAttempt(d, r, ok, t) ==
+\* `RetrySchedule.forDestination`: the `n`th wait of a destination with
+\* `limit` retries, the schedule's last repeated past its end.
+WaitOf(n) == IF n <= Len(RetryWaits) THEN RetryWaits[n]
+             ELSE RetryWaits[Len(RetryWaits)]
+
+\* `afterAttempt`: a machine's delivery is never retried. `limit` is its
+\* destination's retries as routing has them now, `asked` what the answer's
+\* `Retry-After` asked (`RetryAfter.lengthened`: never shorter).
+AfterAttempt(d, r, ok, t, limit, asked) ==
     LET tried == [r EXCEPT !.attempts = r.attempts + 1, !.claimedUntil = None]
-    IN  IF ~ok /\ Via(d) = "dispatch" /\ r.retries < Len(RetryWaits)
+        wait == Max(WaitOf(r.retries + 1), asked)
+    IN  IF ~ok /\ Via(d) = "dispatch" /\ r.retries < limit
         THEN [tried EXCEPT !.status = "pending",
                            !.retries = r.retries + 1,
-                           !.readyAt = t + RetryWaits[r.retries + 1],
-                           !.dueAt = t + RetryWaits[r.retries + 1]]
+                           !.readyAt = t + wait,
+                           !.dueAt = t + wait]
         ELSE [tried EXCEPT !.status = IF ok THEN "delivered" ELSE "failed",
                            !.dueAt = None]
 
@@ -205,7 +220,8 @@ Forget(s) ==
 (* `settleWakes` until `SettleWake`. Paused, it asks for none (`asleep`). *)
 (***************************************************************************)
 Settle(d, r, ok) ==
-    LET next == AfterAttempt(d, r, ok, now)
+    \E limit \in RetryLimits, asked \in RetryAfterAsks :
+    LET next == AfterAttempt(d, r, ok, now, limit, asked)
     IN  /\ dl' = [dl EXCEPT ![d] = next]
         /\ holder' = [holder EXCEPT ![d] = Nobody]
         /\ settleWakes' = IF IsPending(next) /\ ~paused
@@ -525,7 +541,7 @@ SweepNudged ==
         next == [d \in Deliveries |->
                    IF d \notin mine THEN dl[d]
                    ELSE IF ends(d) <= swAt
-                   THEN IF givesUp(d) THEN AfterAttempt(d, dl[d], FALSE, now)
+                   THEN IF givesUp(d) THEN AfterAttempt(d, dl[d], FALSE, now, 0, 0)
                         ELSE dl[d]
                    ELSE IF dl[d] = swRead[d]
                    THEN WaitingForMachine(swRead[d], later(d))

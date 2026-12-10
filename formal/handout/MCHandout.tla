@@ -12,5 +12,14 @@ OneForMachine == {"d2"}
 Both == {"d1", "d2"}
 OneRetry == <<1>>
 TwoRetries == <<1, 2>>
+\* A destination's `retries`: none, fewer than the schedule, the schedule's,
+\* and more (its last wait added). Routing may say any of them at any
+\* attempt.
+SomeRetryLimits == {0, 1, 3}
+DefaultRetryLimit == {2}
+\* A `Retry-After` absent (0), and one asking for longer than the first
+\* wait (2 ticks).
+SomeRetryAfterAsks == {0, 2}
+NoRetryAfter == {0}
 DispatcherSymmetry == Permutations(Dispatchers)
 ==============================================================================
