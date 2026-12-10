@@ -108,10 +108,48 @@ const parsed = (text: string): { readonly value: unknown } | null => {
   }
 };
 
+const ellipsis = "…";
+
+/**
+ * Where the last whole escape of a JSON string's inside ends: `inside`
+ * with an escape the cut left half of (`\`, `\u00`) taken off its end.
+ */
+const wholeEscapes = (inside: string): string => {
+  let at = 0;
+  while (at < inside.length) {
+    if (inside[at] !== "\\") {
+      at += 1;
+      continue;
+    }
+    const length = inside[at + 1] === "u" ? 6 : 2;
+    if (at + length > inside.length) {
+      return inside.slice(0, at);
+    }
+    at += length;
+  }
+  return inside;
+};
+
+/**
+ * The text of a JSON string that was cut short, so has no closing quote:
+ * what a whole one's would be as far as it goes, its escapes read, with
+ * the ellipsis the cut left. Text that still cannot be read is shown as
+ * it is, without its opening quote.
+ */
+const cutText = (value: string): string => {
+  const inside = value.endsWith(ellipsis)
+    ? value.slice(1, -ellipsis.length)
+    : value.slice(1);
+  const read = parsed(`"${wholeEscapes(inside)}"`);
+  return read !== null && typeof read.value === "string"
+    ? `${read.value}${ellipsis}`
+    : value.slice(1);
+};
+
 /**
  * What is shown of a field's value as the list reads it (`null` where the
  * body has nothing at the path). A value cut at `maxValueLength` is no
- * longer JSON: a string's is shown without its opening quote and keeps
+ * longer JSON: a string's is shown as its text as far as it goes, with
  * its ellipsis; anything else cut is shown as the JSON it was.
  */
 export const shown = (value: string | null): Shown => {
@@ -121,7 +159,7 @@ export const shown = (value: string | null): Shown => {
   const read = parsed(value);
   if (read === null) {
     return value.startsWith('"')
-      ? { kind: "Text", text: value.slice(1) }
+      ? { kind: "Text", text: cutText(value) }
       : { kind: "Json", text: value };
   }
   const json = read.value;

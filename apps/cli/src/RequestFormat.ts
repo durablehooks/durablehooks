@@ -23,6 +23,7 @@ import type {
 import type { Searched } from "@durablehooks/delivery/domain/SearchQuery";
 import type { Verification } from "@durablehooks/delivery/domain/Verification";
 import { DateTime } from "effect";
+import { printable } from "./Printable.ts";
 import * as VerdictFormat from "./VerdictFormat.ts";
 
 /**
@@ -59,7 +60,13 @@ export const listLine = (
     .map(([path, value]) => `  ${path}=${fieldText(value)}`)
     .join("");
 
-/** A field's value on a line, as `FieldPath.shown` reads it. */
+/**
+ * A field's value on a line, as `FieldPath.shown` reads it. A string's
+ * text is whatever the sender put in the body, read out of its JSON
+ * escapes, so its control characters are replaced before it is printed
+ * (`Printable.ts`): a newline would forge a row, an escape sequence
+ * rewrite the terminal.
+ */
 const fieldText = (value: string | null): string => {
   const shown = FieldPath.shown(value);
   switch (shown.kind) {
@@ -69,7 +76,7 @@ const fieldText = (value: string | null): string => {
       return "null";
     case "Text":
     case "Json":
-      return shown.text;
+      return printable(shown.text);
   }
 };
 

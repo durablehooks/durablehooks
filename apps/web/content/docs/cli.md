@@ -149,8 +149,10 @@ and `dh tail` alike. `--field` adds the value at a path
 into each JSON body to the end of its line, as `data.object.amount=1200`
 or `data.object.currency=usd` (text without its quotes, an object or a
 list as JSON, `null` for null), or `data.object.amount=-` where the body
-has nothing there; repeat it for up to three. `--json` gives each value
-as JSON text (`"usd"`).
+has nothing there; repeat it for up to three. A value is shown up to 200
+characters, then cut with `…`. `--json` gives each value as JSON text
+(`"usd"`), and `null` where the body has nothing there; a value that was
+cut is no longer JSON, so check for the `…` before parsing one.
 
 `--search` lists only the requests whose body and headers match every
 term of a search, in the same words as the dashboard's (see
