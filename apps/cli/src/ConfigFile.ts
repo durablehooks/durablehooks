@@ -17,8 +17,9 @@
 import { CheckedRoutingDefinition } from "@durablehooks/api/SourcesVerify";
 import { unknownKeys } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Effect, Predicate, Schema } from "effect";
-import { pathToFileURL } from "node:url";
+import { access } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 /** The file `dh apply` reads when none is named. */
 export const defaultPath = "durablehooks.config.ts";
@@ -39,7 +40,13 @@ export const load = Effect.fn("ConfigFile.load")(function* (path: string) {
   const fail = (message: string) =>
     new ConfigFileError({ path: absolute, message });
 
-  if (!(yield* Effect.promise(() => Bun.file(absolute).exists()))) {
+  const exists = yield* Effect.promise(() =>
+    access(absolute).then(
+      () => true,
+      () => false,
+    ),
+  );
+  if (!exists) {
     return yield* fail("There is no such file.");
   }
   const module: unknown = yield* Effect.tryPromise({

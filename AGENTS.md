@@ -287,7 +287,11 @@ apps/          thin deployables: wiring only, no business rules
                  app: its built files and its one document
                  (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
-                 types. `dh listen` is a dispatcher for one machine.
+                 types. It runs on Bun and on Node 22.18 or later, and
+                 `main.ts` alone chooses the runtime's services and
+                 WebSocket (`test/Node.test.ts` runs it on Node, and holds
+                 every other module to naming neither). `dh listen` is a
+                 dispatcher for one machine.
                  `dh verify` runs the signatures context's check on the
                  machine (`Verify.ts`); `dh secrets` (`Secrets.ts`,
                  `SecretInput.ts`), `dh trigger` (`Trigger.ts`) and

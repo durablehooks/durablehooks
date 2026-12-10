@@ -48,6 +48,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
         id: setup
+      # The oldest Node `dh` runs on, for the unit test that runs it there
+      # (`apps/cli/test/Node.test.ts`); after the setup, so Bun is installed
+      # as ever.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.18.0
       - name: Format
         run: bun fmt --check
       - name: Lint
@@ -59,6 +65,9 @@ jobs:
       - name: Unit tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run test
+        env:
+          # `dh` on Node fails here rather than skipping.
+          DURABLEHOOKS_REQUIRE_NODE: "1"
 
   # The files run one after another, each deploying a stack of its own
   # (about 10 seconds), so one runner takes minutes. They are packed onto

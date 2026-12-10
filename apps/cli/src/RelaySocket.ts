@@ -5,21 +5,22 @@
  * (`ListenRules.ts`, `TailRules.ts`, `RelayRules.ts`); this module only
  * opens, beats and waits.
  *
- * - The socket is opened with `BunSocket.layerWebSocketConstructor`, the
- *   one that sends headers, so the credential goes as a bearer token.
+ * - The socket is opened with the `Socket.WebSocketConstructor` the entry
+ *   point provides for the runtime it is on (`main.ts`): Bun's and Node's
+ *   both send headers, so the credential goes as a bearer token.
  * - Once the command has read the first frame, it starts the heartbeat at
  *   the pace the frame says: `ping` every `heartbeatSeconds`, and the
  *   socket dropped as dead when no `pong` comes within `pongWithinSeconds`.
  * - Before every connection it makes an ordinary call to the API (`check`),
- *   because a refused upgrade cannot be told apart from a network failure
- *   on Bun: a bad credential or a forbidden environment fails there, with
- *   the typed errors every command handles, and stops the command. The
+ *   because a WebSocket's refused upgrade cannot be told apart from a
+ *   network failure, on Bun or on Node: a bad credential or a forbidden
+ *   environment fails there, with the typed errors every command handles,
+ *   and stops the command. The
  *   first check's every failure is the command's; later, a failure that may
  *   pass (nothing answered, a 503) is waited out like a dropped socket.
  * - Interrupting it (Ctrl-C) closes the socket with 1000.
  */
 import { ping, pong, pongWithinSeconds } from "@durablehooks/api/Relay";
-import * as BunSocket from "@effect/platform-bun/BunSocket";
 import {
   Deferred,
   Duration,
@@ -63,7 +64,7 @@ export const hold = <R>(
   url: string,
   token: Option.Option<Redacted.Redacted>,
   handle: (text: string, session: Session) => Effect.Effect<void, never, R>,
-): Effect.Effect<RelayRules.Ending, never, R> =>
+): Effect.Effect<RelayRules.Ending, never, R | Socket.WebSocketConstructor> =>
   Effect.gen(function* () {
     const socket = yield* Socket.makeWebSocket(url, {
       headers: Option.match(token, {
@@ -136,7 +137,7 @@ export const hold = <R>(
         ),
       ),
     );
-  }).pipe(Effect.scoped, Effect.provide(BunSocket.layerWebSocketConstructor));
+  }).pipe(Effect.scoped);
 
 /** How one connection went, as `keep` needs to know it. */
 export interface Connected<Stop> {

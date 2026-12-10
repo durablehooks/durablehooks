@@ -25,6 +25,7 @@
     "@durablehooks/signatures": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "@effect/platform-bun": "catalog:",
+    "@effect/platform-node": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {
