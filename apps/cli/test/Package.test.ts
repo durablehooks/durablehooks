@@ -144,7 +144,9 @@ describe.skipIf(skipped)("the package npm would install", () => {
     expect((await lstat(at)).isSymbolicLink()).toBe(false);
     expect([...(await readdir(at))].sort()).toEqual([
       "LICENSE",
+      "NOTICE",
       "README.md",
+      "THIRD-PARTY-NOTICES.md",
       "config.d.ts",
       "config.js",
       "dh.js",
@@ -160,6 +162,10 @@ describe.skipIf(skipped)("the package npm would install", () => {
       engines: { node: ">=22.18" },
     });
     expect(manifest["dependencies"]).toBeUndefined();
+    // What it bundles instead, each under its licence.
+    const notices = await readFile(join(at, "THIRD-PARTY-NOTICES.md"), "utf8");
+    expect(notices).toContain("## effect ");
+    expect(notices).toContain("MIT License");
     expect(await readdir(join(project, "node_modules"))).not.toContain(
       "effect",
     );
