@@ -15,14 +15,12 @@
 # It runs on pull requests, and from deploy.yml when a commit on `main` is
 # a tree no passing run has tested. Deploying is deploy.yml's.
 #
-# The jobs run on Blacksmith's runners (the Blacksmith GitHub App is
-# installed on the organisation): the same image as GitHub's Ubuntu 26.04,
-# with more CPU for the money, and `actions/cache` goes to Blacksmith's own
-# cache with no change here. The test jobs take 4 vCPU; the gate, which
-# only reads results, 2. The end-to-end run is bound by CPU
-# (e2e/README.md), so each half gets a runner to itself instead of sharing
-# one. None of the tests needs a Cloudflare account: every stack runs in
-# local simulators.
+# The jobs run on GitHub's own runners. They ran on Blacksmith's, which
+# give more CPU for the money, until the organisation's minutes there ran
+# out and every job stopped at "Set up job". The end-to-end run is bound
+# by CPU (e2e/README.md), so each half gets a runner to itself instead of
+# sharing one. None of the tests needs a Cloudflare account: every stack
+# runs in local simulators.
 name: CI
 
 on:
@@ -42,7 +40,7 @@ permissions:
 jobs:
   checks:
     name: Checks
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,7 +77,7 @@ jobs:
   # --update-timings`.
   integration:
     name: Integration ${{ matrix.shard }}/4
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -126,7 +124,7 @@ jobs:
   e2e:
     name: E2E ${{ matrix.half }}
     needs: checks
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -157,7 +155,7 @@ jobs:
   harness:
     name: Harness
     needs: checks
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,7 +177,7 @@ jobs:
     name: CI
     if: ${{ always() }}
     needs: [checks, integration, e2e, harness]
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Every job passed
