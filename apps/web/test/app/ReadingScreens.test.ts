@@ -922,6 +922,7 @@ describe("ConnectionsPage", () => {
         s.expect(Locator.attr("data-route", "github")).toHaveText(/To billing/);
         s.expect(Locator.text("https://audit.acme.test/in")).toExist();
         s.expect(Locator.text("5 s to answer")).toExist();
+        s.expect(Locator.text("3 retries")).toExist();
         s.expect(Locator.text("Version 4 · applied 12m ago")).toExist();
         s.expect(Locator.text("durablehooks.config.ts")).toBeAbsent();
       }),

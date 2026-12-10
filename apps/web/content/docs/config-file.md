@@ -59,11 +59,12 @@ or with `dh secrets set`.
 
 Each key of `destinations` is a destination's name.
 
-| Field            | What it says                                                                                                    |
-| ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| `url`            | The `http` or `https` URL webhooks are delivered to: a public address, unless `via` is `"listen"`.              |
-| `timeoutSeconds` | How long the destination has to answer, a whole number of seconds from 1 to 30. 30 if left out.                 |
-| `via`            | `"listen"` to have the machine running `dh listen` send it, instead of the cloud. Left out, the cloud sends it. |
+| Field            | What it says                                                                                                                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`            | The `http` or `https` URL webhooks are delivered to: a public address, unless `via` is `"listen"`.                                                                                       |
+| `timeoutSeconds` | How long the destination has to answer, a whole number of seconds from 1 to 30. 30 if left out.                                                                                          |
+| `retries`        | How many times a failed delivery is tried again, a whole number from 0 to 20. 9 if left out, [about a day](/docs/deliveries#retries); past 9, each one 8 hours after the last; 0, never. |
+| `via`            | `"listen"` to have the machine running `dh listen` send it, instead of the cloud. Left out, the cloud sends it.                                                                          |
 
 ## Connections
 
@@ -92,6 +93,7 @@ when:
   routing;
 - a destination's `url` is not `http` or `https`;
 - a `timeoutSeconds` is not a whole number from 1 to 30;
+- a `retries` is not a whole number from 0 to 20;
 - a connection names a destination that is not defined;
 - a connection is listed twice;
 - a source's name is not well formed;

@@ -164,6 +164,14 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
   return lines.join("\n");
 };
 
+/** A destination's own number of retries: `no retries`, `3 retries`. */
+const retriesPhrase = (retries: number): string =>
+  retries === 0
+    ? "no retries"
+    : retries === 1
+      ? "1 retry"
+      : `${retries} retries`;
+
 /**
  * The routing in force: its version, then one line per connection. A
  * destination given its own timeout says so; one without has the default.
@@ -189,11 +197,15 @@ export const routing = (
       destination?.timeoutSeconds === undefined
         ? ""
         : `, timeout ${destination.timeoutSeconds}s`;
+    const retries =
+      destination?.retries === undefined
+        ? ""
+        : `, ${retriesPhrase(destination.retries)}`;
     const via = destination?.via === "listen" ? ", via dh listen" : "";
     lines.push(
       "",
       `${ingestPath}/${connection.source}`,
-      `  -> ${connection.destination} (${destination?.url ?? "?"}${timeout}${via})`,
+      `  -> ${connection.destination} (${destination?.url ?? "?"}${timeout}${retries}${via})`,
     );
   }
   return lines.join("\n");

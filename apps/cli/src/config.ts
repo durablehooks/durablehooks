@@ -69,7 +69,8 @@ export interface SourceConfig {
 export interface DestinationConfig {
   /**
    * The http or https URL webhooks are sent to. A delivery that fails is
-   * retried for about a day, and each attempt goes to the URL this says
+   * retried for about a day (see `retries`), and each attempt goes to the
+   * URL this says
    * when it is sent: correct it and apply, and the deliveries still
    * waiting follow.
    */
@@ -80,6 +81,14 @@ export interface DestinationConfig {
    * and recorded as timed out.
    */
   readonly timeoutSeconds?: number;
+  /**
+   * How many times a failed delivery is tried again, from 0 to 20. Absent:
+   * 9, about a day. Fewer cuts the schedule short; more adds a retry 8
+   * hours after the last; 0 never retries. A retry waits longer when the
+   * destination's answer asks with `Retry-After`, up to 24 hours. Applied
+   * to deliveries still being retried, from their next failed attempt.
+   */
+  readonly retries?: number;
   /**
    * `"listen"`: whichever machine is running `dh listen` for the
    * environment sends to `url` from where it is, so `url` may be an address

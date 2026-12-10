@@ -77,6 +77,8 @@ let destination: ReturnType<typeof Bun.serve>;
 const seen: Array<Seen> = [];
 /** The deliveries `/flaky` has already refused once. */
 const refusedOnce = new Set<string>();
+/** The deliveries `/asks-later` has already asked to wait. */
+const askedOnce = new Set<string>();
 /** The keys of `/until-fixed/<key>` that now answer 200. */
 const fixed = new Set<string>();
 /** Lets `/held` answer: until then it keeps the attempt waiting. */
@@ -138,6 +140,18 @@ beforeAllBun(() => {
         if (!refusedOnce.has(id)) {
           refusedOnce.add(id);
           return new Response("try again", { status: 503 });
+        }
+      }
+      // Asks each delivery's first attempt to come back in 3 seconds,
+      // longer than the schedule's 1, and answers every other.
+      if (url.pathname === "/asks-later") {
+        const id = request.headers.get("x-durablehooks-delivery-id") ?? "";
+        if (!askedOnce.has(id)) {
+          askedOnce.add(id);
+          return new Response("busy", {
+            status: 503,
+            headers: { "retry-after": "3" },
+          });
         }
       }
       return new Response("thanks");
@@ -301,6 +315,50 @@ test(
     ).toEqual(["1", "2", "3"]);
   }),
   { timeout: 120_000 },
+);
+
+test(
+  "a destination's own retries, and its Retry-After, decide when and whether it is tried again",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUpWith((base) =>
+      Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          busy: { url: `${base}/asks-later` },
+          once: { url: `${base}/broken`, retries: 0 },
+        },
+        connections: [
+          { source: "stripe", destination: "busy" },
+          { source: "stripe", destination: "once" },
+        ],
+      }),
+    );
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const details = yield* Effect.forEach(received.deliveries, settled, {
+      concurrency: "unbounded",
+    });
+    const byDestination = Object.fromEntries(
+      details.map((detail) => [detail.delivery.destination, detail]),
+    );
+
+    // No retries: failed at its first failed attempt.
+    expect(byDestination["once"]?.delivery.status).toBe("failed");
+    expect(byDestination["once"]?.attempts).toHaveLength(1);
+
+    // Tried again no sooner than its answer asked, 3 seconds, though the
+    // schedule's wait is 1.
+    const busy = byDestination["busy"];
+    expect(busy?.delivery.status).toBe("delivered");
+    expect(busy?.attempts).toHaveLength(2);
+    const [first, second] = busy?.attempts ?? [];
+    if (first === undefined || second === undefined) throw new Error();
+    const firstEnded =
+      DateTime.toEpochMillis(first.startedAt) + first.durationMillis;
+    expect(
+      DateTime.toEpochMillis(second.startedAt) - firstEnded,
+    ).toBeGreaterThanOrEqual(3000);
+  }),
+  { timeout: 60_000 },
 );
 
 test(

@@ -45,6 +45,7 @@ export const AddToConfig = Html.component({
         name: Schema.String,
         url: Schema.String,
         timeoutSeconds: Schema.optional(Schema.Number),
+        retries: Schema.optional(Schema.Number),
         via: Schema.optional(Schema.Literal("listen")),
       }),
     ),

@@ -12,6 +12,7 @@ import { DateTime, Duration } from "effect";
 import {
   Attempt,
   type AttemptOutcome,
+  keptHeaders,
   Responded,
   TimedOut,
   Unreachable,
@@ -590,6 +591,39 @@ describe("a delivery's lane", () => {
       `waited for retry 30996..${30996 + 5 * M}`,
       `next at ${30996 + 5 * M}`,
     ]);
+  });
+
+  test("a wait Retry-After asked for, longer than the schedule's, says so", () => {
+    const asking = (seconds: number) =>
+      new Responded({
+        status: 503,
+        contentType: null,
+        bodyExcerpt: new Uint8Array(),
+        headers: keptHeaders([["retry-after", String(seconds)]]),
+      });
+    // 10 minutes asked after the first (the schedule's is 30 s), then 5 s
+    // asked after the second, shorter than the schedule's 5 minutes.
+    const billing = history("billing")
+      .attempt(44, 312, asking(600))
+      .attempt(356 + 10 * M, 640, asking(5));
+    const lane = timelineOf(requestWith(), [billing]).lanes[0];
+    expect(said(lane)).toEqual([
+      "attempt 1 at 44: 503",
+      `waited for retry 356..${356 + 10 * M}`,
+      `attempt 2 at ${356 + 10 * M}: 503`,
+      `waited for retry ${996 + 10 * M}..${996 + 15 * M}`,
+      `next at ${996 + 15 * M}`,
+    ]);
+    const asked = lane?.steps.map((step) =>
+      "retryAfter" in step ? step._tag : null,
+    );
+    expect(asked).toEqual([null, "Waited", null, null, null]);
+
+    const stillWaiting = history("billing").attempt(44, 312, asking(600));
+    const next = timelineOf(requestWith(), [stillWaiting]).lanes[0]?.steps.at(
+      -1,
+    );
+    expect(next).toMatchObject({ _tag: "Next", retryAfter: true });
   });
 
   test("a delivery not yet tried is owed its first attempt", () => {

@@ -168,7 +168,9 @@ A stage that did nothing for this webhook is drawn grey. Why it stands as
 it does is its detail, below the card: choose its row. Every row shares
 one line of time, so what happened at the same moment lines up. It stays
 up to date while it is open (**Live**), and a delivery waiting for a
-retry counts down to it: **next attempt in 12 s**.
+retry counts down to it: **next attempt in 12 s**, with **as Retry-After
+asked** when your app's answer asked for a longer wait
+([Retries](/docs/deliveries#retries)).
 
 Each attempt is a bar, green where your app answered with a `2xx` and red
 where it did not, labelled with its status and how long it took
@@ -179,7 +181,9 @@ where it did not, labelled with its status and how long it took
   length written over it (`30 s`, `2 h 4 m`), so a webhook delivered in
   80 ms and one retried over a day both fit. The wait after a failed
   attempt is its retry's, labelled with how the attempt ended and, where
-  there is room, how long it waited: **503 · retry after 30 s**. A
+  there is room, how long it waited: **503 · retry after 30 s**, or
+  **429 · retry after 10 m · as Retry-After asked** when the answer
+  asked for longer. A
   delivery for your machine shows how long it waited for it (**waiting
   for your machine · 4 m**); one in an environment that is paused,
   **paused** and for how long.

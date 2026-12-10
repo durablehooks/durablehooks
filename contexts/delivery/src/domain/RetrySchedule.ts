@@ -1,8 +1,10 @@
 /**
  * When a delivery that failed is tried again: a fixed list of waits, one
- * before each retry, the same for everyone. The list is not in the config
- * file; a deployment may replace it (`RetryPolicy`), which is how tests get
- * waits of seconds instead of hours.
+ * before each retry. The waits are not in the config file; a deployment
+ * may replace them (`RetryPolicy`), which is how tests get waits of
+ * seconds instead of hours. How many retries there are, a destination may
+ * say (`destinations.<name>.retries`): `forDestination` cuts the list
+ * short, or adds the last wait (8 hours by default) until it is as long.
  *
  * Each wait is lengthened by up to a tenth, at random, so deliveries that
  * failed together (a destination that was down for a minute) do not all
@@ -27,6 +29,29 @@ export const defaultWaits: ReadonlyArray<Duration.Duration> = [
   Duration.hours(8),
   Duration.hours(8),
 ];
+
+/**
+ * What a retry the schedule does not have waits, when a destination asks
+ * for more and the schedule has no wait to repeat.
+ */
+export const addedWait = Duration.hours(8);
+
+/**
+ * The waits a destination's deliveries retry on: the schedule's own when
+ * the destination says nothing (`undefined`), else `retries` of them, the
+ * schedule cut short or its last wait added again as often as needed.
+ * 0 never retries.
+ */
+export const forDestination = (
+  waits: ReadonlyArray<Duration.Duration>,
+  retries: number | undefined,
+): ReadonlyArray<Duration.Duration> =>
+  retries === undefined
+    ? waits
+    : Array.from(
+        { length: Math.max(0, retries) },
+        (_, index) => waits[index] ?? waits.at(-1) ?? addedWait,
+      );
 
 /** The most a wait is lengthened by, as a share of it. */
 export const maxJitter = 0.1;

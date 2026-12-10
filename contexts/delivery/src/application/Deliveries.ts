@@ -21,8 +21,10 @@
  * sweep (`Sweep`) calls on its sender again once it falls due.
  *
  * A failed attempt at one the dispatcher sends is retried on the waits of
- * `RetryPolicy`: `recordAttempt` leaves it pending, ready and due at the end
- * of the wait, and asks to be woken then. The sweep queues it like any other
+ * `RetryPolicy`, as many as its destination's `retries` in routing says
+ * then, each lengthened by the answer's `Retry-After`: `recordAttempt`
+ * leaves it pending, ready and due at the end of the wait, and asks to be
+ * woken then. The sweep queues it like any other
  * pending delivery that fell due; nothing else about a retry is special.
  * One a machine sends is never retried.
  *
@@ -149,6 +151,16 @@ export class Deliveries extends Context.Service<
         noLaterThan: () => Effect.void,
         cancel: Effect.void,
       });
+
+      /** How many retries routing gives a destination now, if it says. */
+      const retriesOf = (name: string) =>
+        destinations
+          .find(name)
+          .pipe(
+            Effect.map((found) =>
+              Option.isSome(found) ? found.value.retries : undefined,
+            ),
+          );
 
       /**
        * The delivery as it is to be sent now: bound where its destination
@@ -348,6 +360,7 @@ export class Deliveries extends Context.Service<
             repository: deliveries,
             wakeup: isPaused ? asleep : wakeup,
             waits: policy.waits,
+            retriesOf,
             issues,
             listener,
             paused: isPaused,

@@ -1251,8 +1251,15 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    good.
 4. A failed attempt is retried: the delivery stays pending, with `readyAt`
    and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
-   when the waits are used up. Nobody may claim it before `readyAt`, so a
-   stray message cannot send a retry early.
+   when the waits are used up. How many waits there are is its
+   destination's `retries` in routing when the wait is decided
+   (`RetrySchedule.forDestination`, asked of `Destinations` in `settle`),
+   the schedule's when it says nothing; and a wait is the longer of the
+   schedule's and what the answer's `Retry-After` asked, up to 24 hours,
+   read from the headers the attempt keeps (`RetryAfter.ts`, which marks
+   the attempt's `AttemptRecorded` `retryAfter` when it set the wait).
+   Nobody may claim it before `readyAt`, so a stray message cannot send a
+   retry early.
    Every attempt, the dispatcher's, a machine's and the sweep giving up a
    machine's delivery alike, also counts in its destination's issues, in
    its own transaction (`settle`, `IssueStep.afterAttempt`): a failure
@@ -2962,9 +2969,12 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `DURABLEHOOKS_RETRY_SECONDS=1,1`, and every end-to-end stack is started
   with the same (`e2e/support/LocalStack.ts`, which exports
   `attemptsUntilFailed`). A new integration file that waits for a delivery
-  to fail must set it too. In the unit tests, give the layer its waits
-  (`testLayerWith` in `adapters/sqlite/test/support.ts`) and move the
-  `TestClock`.
+  to fail must set it too, or give its destination `retries: 0` in
+  routing, which fails it at its first failed attempt. A `Retry-After`
+  lengthens a wait past the setting, up to 24 hours: a test's receiver
+  that answers one asks for that wait. In the unit tests, give the layer
+  its waits (`testLayerWith` in `adapters/sqlite/test/support.ts`) and
+  move the `TestClock`.
 - **A failed delivery is `pending` until its retries run out.** "Failed"
   after one attempt is true only of a delivery a machine sends, or with no
   retries configured. A pending delivery may have attempts behind it:

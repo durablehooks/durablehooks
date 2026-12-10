@@ -762,6 +762,11 @@ export const ConnectionsPageNoDeps = Html.component({
         destination?.timeoutSeconds === undefined
           ? null
           : `${destination.timeoutSeconds} s to answer`,
+        destination?.retries === undefined
+          ? null
+          : destination.retries === 0
+            ? "no retries"
+            : `${destination.retries} ${destination.retries === 1 ? "retry" : "retries"}`,
       ].filter((fact) => fact !== null);
       return TableRow(h, {
         marked: state !== null && DestinationHealth.needsPerson(state),
@@ -840,6 +845,9 @@ export const ConnectionsPageNoDeps = Html.component({
                           ...(destination.timeoutSeconds === undefined
                             ? {}
                             : { timeoutSeconds: destination.timeoutSeconds }),
+                          ...(destination.retries === undefined
+                            ? {}
+                            : { retries: destination.retries }),
                           ...(destination.via === undefined
                             ? {}
                             : { via: destination.via }),

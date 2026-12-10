@@ -879,6 +879,13 @@ describe("every command and line the dashboard prints about routing", () => {
       }),
       '    audit: { url: "https://audit.acme.test/in", timeoutSeconds: 5 },',
     ],
+    [
+      RoutingCommands.destinationLine("audit", {
+        url: "https://audit.acme.test/in",
+        retries: 0,
+      }),
+      '    audit: { url: "https://audit.acme.test/in", retries: 0 },',
+    ],
   ])("%s", (printed, expected) => {
     expect(printed).toBe(expected);
   });

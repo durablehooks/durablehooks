@@ -146,6 +146,31 @@ describe("RoutingDefinition", () => {
     }
   });
 
+  test("a destination's retries are a whole number from 0 to 20, absent unless it says", () => {
+    const withRetries = (retries: unknown) =>
+      decode({
+        destinations: { app: { url: "http://localhost:3000", retries } },
+        connections: [],
+      });
+    for (const retries of [0, 3, 9, 20]) {
+      expect(withRetries(retries).destinations["app"]?.retries).toBe(retries);
+      expect(
+        withRetries(retries).target(DestinationName.make("app")),
+      ).toMatchObject({ retries });
+    }
+    for (const retries of [-1, 21, 1.5, "3", null, Number.NaN]) {
+      expect(() => withRetries(retries)).toThrow(
+        /destinations"\]\["app"\]\["retries"\]/,
+      );
+    }
+    expect(() => withRetries(21)).toThrow(/a whole number from 0 to 20/);
+    // Unset, a target says nothing of retries: the schedule's, as it is.
+    expect(
+      definition.target(DestinationName.make("billing")),
+    ).not.toHaveProperty("retries");
+    expect(definition.destinations["billing"]?.retries).toBeUndefined();
+  });
+
   test("routing stored before timeouts existed still reads, with the default", () => {
     const stored = Schema.decodeUnknownSync(
       Schema.fromJsonString(Schema.toCodecJson(RoutingDefinition)),
@@ -350,7 +375,7 @@ describe("unknownKeys", () => {
 
     expect(found.map((each) => each.message)).toEqual([
       '"source" is not a key routing takes. It takes destinations, connections, sources.',
-      'destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, timeoutSeconds, via.',
+      'destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, timeoutSeconds, retries, via.',
       'connections[0]: "via" is not a key a connection takes. It takes source, destination.',
       'sources.github: "mode" is not a key a source takes. It takes verify.',
     ]);
@@ -361,6 +386,7 @@ describe("unknownKeys", () => {
       sources: { stripe: { verify: { as: "stripe", mode: "report" } } },
       destinations: {
         app: { url: "http://localhost:3000", timeoutSeconds: 5, via: "listen" },
+        audit: { url: "https://audit.example.com/in", retries: 0 },
       },
       connections: [{ source: "stripe", destination: "app" }],
     };

@@ -218,6 +218,7 @@ export const routing = (
       {
         readonly url: string;
         readonly timeoutSeconds?: number;
+        readonly retries?: number;
         readonly via?: "listen";
       }
     >;
@@ -230,7 +231,11 @@ export const routing = (
   } = {
     destinations: {
       billing: { url: "https://api.acme.test/hooks" },
-      audit: { url: "https://audit.acme.test/in", timeoutSeconds: 5 },
+      audit: {
+        url: "https://audit.acme.test/in",
+        timeoutSeconds: 5,
+        retries: 3,
+      },
     },
     connections: [
       { source: "stripe", destination: "billing" },

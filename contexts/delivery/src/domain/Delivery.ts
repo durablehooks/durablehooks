@@ -13,7 +13,9 @@
  * deliveries still owed to it. Each attempt records the URL it went to.
  *
  * A delivery the dispatcher sends is tried again when an attempt fails, on
- * the waits of `RetrySchedule`, and fails only once they are used up. While
+ * the waits of `RetrySchedule` (as many as its destination says, when it
+ * says), each lengthened to what the answer's `Retry-After` asked when that
+ * is longer (`RetryAfter`), and fails only once they are used up. While
  * it waits it is pending, with attempts behind it and a `readyAt` ahead of
  * it, and nobody may send it before then. One a machine sends is never
  * retried: its one attempt settles it.
@@ -30,6 +32,7 @@ import {
 } from "./Attempt.ts";
 import { DeliveryId } from "./DeliveryId.ts";
 import { RequestId } from "./RequestId.ts";
+import * as RetryAfter from "./RetryAfter.ts";
 import * as RetrySchedule from "./RetrySchedule.ts";
 
 /**
@@ -77,6 +80,14 @@ export const DeliveryTarget = Schema.Struct({
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
   via: DeliveryVia,
+  /**
+   * How many retries its destination has, when routing says
+   * (`destinations.<name>.retries`). Absent: the schedule's. Read when a
+   * failed attempt's wait is decided, never kept on the delivery.
+   */
+  retries: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  ),
 });
 export type DeliveryTarget = typeof DeliveryTarget.Type;
 
@@ -202,8 +213,9 @@ const nextLookAfter = (
 
 /**
 /**
- * What a failed attempt is retried with: the schedule's waits, and a number
- * in [0, 1) drawn for the jitter of the next one.
+ * What a failed attempt is retried with: the waits of its destination's
+ * schedule (`RetrySchedule.forDestination`), and a number in [0, 1) drawn
+ * for the jitter of the next one.
  */
 export interface Retry {
   readonly waits: ReadonlyArray<Duration.Duration>;
@@ -574,8 +586,9 @@ export class Delivery extends Schema.Class<Delivery>(
   /**
    * The delivery after this attempt. Delivered if it succeeded. If not, and
    * the dispatcher sends it and the schedule has a wait left, it stays
-   * pending until the end of that wait, jittered: then it is due, and
-   * claimable, again. Otherwise it has failed.
+   * pending until the end of that wait, jittered, or of what the answer's
+   * `Retry-After` asked when that is longer: then it is due, and claimable,
+   * again. Otherwise it has failed, whatever `Retry-After` asked.
    */
   afterAttempt(attempt: Attempt, at: DateTime.Utc, retry: Retry): Delivery {
     const tried = {
@@ -594,7 +607,10 @@ export class Delivery extends Schema.Class<Delivery>(
     if (Option.isSome(wait)) {
       const readyAt = DateTime.addDuration(
         at,
-        RetrySchedule.jittered(wait.value, retry.draw),
+        RetryAfter.lengthened(
+          RetrySchedule.jittered(wait.value, retry.draw),
+          RetryAfter.asked(attempt.outcome, at),
+        ).wait,
       );
       return new Delivery({
         ...tried,
