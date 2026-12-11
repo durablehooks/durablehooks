@@ -39,6 +39,11 @@ concurrency:
 permissions:
   contents: read
 
+# A release reads and writes no cache: it installs Bun and the workspace's
+# dependencies afresh, so nothing another workflow put in a cache can reach
+# what is published (zizmor's `cache-poisoning`).
+cache-mode: none
+
 jobs:
   release:
     name: Release dh
@@ -47,13 +52,16 @@ jobs:
     environment: npm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       # The oldest Node `dh` runs on, with its npm; `registry-url` writes
       # the `.npmrc` that `npm publish` reads `NODE_AUTH_TOKEN` through.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.18.0
           registry-url: https://registry.npmjs.org
+          package-manager-cache: false
 
       - name: Check the version
         id: version
@@ -81,7 +89,10 @@ jobs:
           # Without a suitable Node these fail rather than skip.
           DURABLEHOOKS_REQUIRE_NODE: "1"
 
-      - name: Publish
+      # zizmor's `use-trusted-publishing` asks for npm's trusted publishing
+      # in place of a token. It is coming, as a change of its own to how
+      # `dh` is released; until then this step publishes with the token.
+      - name: Publish # zizmor: ignore[use-trusted-publishing]
         if: ${{ github.ref_type == 'tag' || inputs.publish }}
         working-directory: apps/cli/dist-npm
         env:

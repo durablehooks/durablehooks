@@ -42,7 +42,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Format
         run: bun fmt --check acme .github/workflows/acme.yml
       - name: Lint
@@ -86,7 +88,8 @@ jobs:
         with:
           # The history, to tell whether `main` has moved on past this commit.
           fetch-depth: 0
-      - uses: ./.github/actions/setup
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Refuse to deploy over a newer commit
         run: |
           # A re-run of an older run deploys its own commit. Once `main` has

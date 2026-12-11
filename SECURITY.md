@@ -5,9 +5,13 @@ can expose their data. If you find one, tell us privately first.
 
 ## Reporting a vulnerability
 
-Report it through GitHub: on this repository's **Security** tab, choose
-**Report a vulnerability**. Only the maintainers can see the report. If you
-cannot use GitHub, email hello@durablehooks.com.
+Report it through GitHub's private vulnerability reporting: on this
+repository's **Security** tab, choose **Report a vulnerability**, or go
+straight to
+[the form](https://github.com/durablehooks/durablehooks/security/advisories/new).
+Only you and the maintainers can see the report, and the fix is worked on
+in a private advisory with you. If you cannot use GitHub, email
+hello@durablehooks.com.
 
 Please include what you found, how to reproduce it, and what an attacker
 could do with it. Do not open a public issue or pull request until it is

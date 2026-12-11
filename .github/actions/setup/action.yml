@@ -50,13 +50,16 @@ runs:
     # The package's postinstall puts the real binary in place; without it
     # `bun` is a stub that only errors. npm asks for install scripts to be
     # allowed by name. The binary is then copied where the cache keeps it.
+    # It is installed outside a lockfile on purpose: the version is the
+    # exact one `packageManager` pins, which npm never lets change, and a
+    # canary is published nowhere else (zizmor's `adhoc-packages`).
     - name: Install Bun
       if: ${{ steps.bun-cache.outputs.cache-hit != 'true' }}
       shell: bash
       env:
         BUN_VERSION: ${{ steps.bun.outputs.version }}
         BUN_DIR: ${{ steps.bun.outputs.dir }}
-      run: |
+      run: | # zizmor: ignore[adhoc-packages]
         npm install --global --allow-scripts=bun --no-fund --no-audit "bun@$BUN_VERSION"
         mkdir -p "$BUN_DIR"
         cp "$(readlink -f "$(npm prefix --global)/bin/bun")" "$BUN_DIR/bun"
@@ -69,11 +72,14 @@ runs:
         path: ${{ steps.bun.outputs.dir }}
         key: ${{ steps.bun-cache.outputs.cache-primary-key }}
 
+    # The directory is a fixed path under `$HOME`, nothing a pull request
+    # or an input chooses, so writing it to `GITHUB_PATH` cannot put
+    # anyone else's directory first (zizmor's `github-env`).
     - name: Put Bun on the PATH
       shell: bash
       env:
         BUN_DIR: ${{ steps.bun.outputs.dir }}
-      run: echo "$BUN_DIR" >> "$GITHUB_PATH"
+      run: echo "$BUN_DIR" >> "$GITHUB_PATH" # zizmor: ignore[github-env]
 
     # The `bun` on the PATH must be the pinned one, not one the runner image
     # came with.

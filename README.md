@@ -1,5 +1,7 @@
 # Durablehooks
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/durablehooks/durablehooks/badge)](https://scorecard.dev/viewer/?uri=github.com/durablehooks/durablehooks)
+
 Open-source webhook infrastructure on Cloudflare.
 
 Durablehooks receives the webhooks other services send you, stores every

@@ -49,13 +49,17 @@ How to run and extend them is in [e2e/README.md](e2e/README.md).
 
 CI (`.github/workflows/ci.yml`) runs the same as `verify`, split across
 runners, every job at once, so a run takes about two minutes:
-**Checks** (format, lint, typecheck and unit tests, together, since each
+**Checks** (format, lint, typecheck, unit tests and
+[zizmor](https://docs.zizmor.sh) over the workflows, together, since each
 takes seconds), **Integration** (the lanes on one
 runner, two at a time), **E2E local** and **E2E hosted**
 (one runner each, because a run is bound by CPU) and **Harness**. The
 **CI** job passes only when all of them pass: it is the one to require in
 branch protection. A failed integration or end-to-end run uploads its logs
-as an artifact.
+as an artifact. CodeQL and dependency review also run on pull requests,
+and OpenSSF Scorecard on `main`; none of them is required. Renovate opens
+pull requests for dependency and action updates once a week
+(`.github/renovate.json5`); Alchemy and Effect UI are moved by hand.
 
 `bun install` also puts the Effect and Alchemy sources into `repos/`, each
 at the tag of the version pinned in the workspace catalog, as reference for
