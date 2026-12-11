@@ -273,7 +273,7 @@ with a secret of its own, which it prints when it starts and keeps between
 runs:
 
 ```bash
-stripe listen --all-snapshot --forward-to http://localhost:3000/webhooks/stripe
+stripe listen --forward-to http://localhost:3000/webhooks/stripe
 stripe trigger payment_intent.succeeded
 ```
 
