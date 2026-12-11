@@ -273,6 +273,7 @@ export const TrackWait = <Msg>(
 const flagTones = {
   link: "border-link",
   destructive: "border-destructive",
+  faint: "border-faint-foreground",
 } as const;
 
 /** A mark of something done at a moment: a line down the track. */

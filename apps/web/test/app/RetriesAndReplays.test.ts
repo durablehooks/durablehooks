@@ -475,6 +475,7 @@ describe("DeliveriesPage", () => {
           "Failed",
           "Pending",
           "Delivered",
+          "Cancelled",
         ]);
 
         s.loaded("failed", counted(3)).loaded("pending", counted(12));
@@ -483,6 +484,7 @@ describe("DeliveriesPage", () => {
           "Failed 3",
           "Pending 12",
           "Delivered",
+          "Cancelled",
         ]);
         // The button's number is the same count's.
         s.expect(
@@ -498,6 +500,7 @@ describe("DeliveriesPage", () => {
           "Failed 100+",
           "Pending 100+",
           "Delivered",
+          "Cancelled",
         ]);
       }),
   );

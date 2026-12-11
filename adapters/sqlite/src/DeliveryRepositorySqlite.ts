@@ -398,7 +398,7 @@ export const lastAttemptQuery = (
 /**
  * Where the deliveries in one state are read from, for a list and a count.
  * The state is written into the SQL, not bound, as `pending` is everywhere
- * else: one of three known words, picked here, never the caller's text,
+ * else: one of four known words, picked here, never the caller's text,
  * and SQLite uses a partial index only when it can see its condition.
  *
  * - Pending: `deliveries_pending_due_at`, named with `INDEXED BY` so the
@@ -407,6 +407,8 @@ export const lastAttemptQuery = (
  *   order, so a list reads every pending delivery and sorts them: few,
  *   since a delivery is pending only until it settles.
  * - Failed: `deliveries_failed_id`, in `id` order, named the same way.
+ * - Cancelled: `deliveries_cancelled_id`, the same, written only by a
+ *   cancel.
  * - Delivered: nearly every row, so the primary key from the newest down
  *   (or `deliveries_destination_id` for one destination) finds a page
  *   after reading little more than it. No index of it is kept, since one
@@ -422,6 +424,11 @@ const inState = (status: DeliveryStatus) =>
     failed: {
       from: sql`deliveries INDEXED BY deliveries_failed_id`,
       where: sql`status = 'failed'`,
+      newestFirst: sql` ORDER BY id DESC`,
+    },
+    cancelled: {
+      from: sql`deliveries INDEXED BY deliveries_cancelled_id`,
+      where: sql`status = 'cancelled'`,
       newestFirst: sql` ORDER BY id DESC`,
     },
     delivered: {

@@ -406,6 +406,39 @@ export class DeliveryReplayed extends Schema.TaggedClass<DeliveryReplayed>()(
   }
 }
 
+/**
+ * A delivery was cancelled by hand: it was pending and nobody held it, and
+ * nothing more is sent unless it is replayed. Counted as neither delivered
+ * nor failed. `by` is who asked, as on a replay.
+ */
+export class DeliveryCancelled extends Schema.TaggedClass<DeliveryCancelled>()(
+  "DeliveryCancelled",
+  {
+    deliveryId: DeliveryId,
+    requestId: RequestId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    /** How many attempts it had had, none if it was never tried. */
+    attempts: Schema.Int,
+    by: ByField,
+  },
+) {
+  static of(
+    delivery: Delivery,
+    occurredAt: DateTime.Utc,
+    by?: string,
+  ): DeliveryCancelled {
+    return new DeliveryCancelled({
+      deliveryId: delivery.id,
+      requestId: delivery.requestId,
+      environmentId: delivery.environmentId,
+      occurredAt,
+      attempts: delivery.attemptCount,
+      ...(by === undefined ? {} : { by }),
+    });
+  }
+}
+
 /** A delivery was tried, and this is how it left the delivery. */
 export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
   "AttemptRecorded",
@@ -496,6 +529,7 @@ export const DeliveryEvent = Schema.Union([
   DeliveryResumed,
   DeliveryRetargeted,
   DeliveryReplayed,
+  DeliveryCancelled,
   AttemptRecorded,
 ]);
 export type DeliveryEvent = typeof DeliveryEvent.Type;

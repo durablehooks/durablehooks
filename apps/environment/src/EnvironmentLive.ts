@@ -193,6 +193,7 @@ import { Listeners } from "@durablehooks/delivery/application/Listeners";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
 import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Replays } from "@durablehooks/delivery/application/Replays";
+import { Cancels } from "@durablehooks/delivery/application/Cancels";
 import {
   IncomingRequest,
   Requests,
@@ -811,6 +812,7 @@ export default Environment.make(
         claimDelivery: (_id: unknown) => gone,
         recordAttempt: (_input: unknown) => gone,
         replayDelivery: (_id: unknown, _by: unknown) => gone,
+        cancelDelivery: (_id: unknown, _by: unknown) => gone,
         replayDeliveries: (_query: unknown, _by: unknown) => gone,
         listIssues: (_query: unknown) => gone,
         getIssue: (_id: unknown) => gone,
@@ -1157,6 +1159,7 @@ export default Environment.make(
           Deliveries.layer,
           DeliveryReads.layer,
           Replays.layer,
+          Cancels.layer,
           Rechecks.layer,
           Pauses.layer,
           ActivityOverview.layer,
@@ -1218,6 +1221,7 @@ export default Environment.make(
       const deliveries = Context.get(services, Deliveries);
       const deliveryReads = Context.get(services, DeliveryReads);
       const replays = Context.get(services, Replays);
+      const cancels = Context.get(services, Cancels);
       const rechecks = Context.get(services, Rechecks);
       const timelines = Context.get(services, Timelines);
       const testEvents = Context.get(services, TestEvents);
@@ -1840,6 +1844,19 @@ export default Environment.make(
               Effect.all([decodeDeliveryId(id), decodeBy(by)]).pipe(
                 Effect.flatMap(([delivery, asked]) =>
                   replays.replay(delivery, asked),
+                ),
+                Effect.flatMap(encodeDelivery),
+              ),
+            ),
+          ),
+        // Paused or not: a person cleaning up. It counts nothing, so asks
+        // for no usage wake-up.
+        cancelDelivery: (id: unknown, by: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.all([decodeDeliveryId(id), decodeBy(by)]).pipe(
+                Effect.flatMap(([delivery, asked]) =>
+                  cancels.cancel(delivery, asked),
                 ),
                 Effect.flatMap(encodeDelivery),
               ),

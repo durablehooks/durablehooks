@@ -39,6 +39,7 @@ const tones: Readonly<Record<Standing, Tone>> = {
   failed: "destructive",
   pending: "warning",
   retrying: "warning",
+  cancelled: "none",
 };
 
 const labels: Readonly<Record<Standing, string>> = {
@@ -46,6 +47,7 @@ const labels: Readonly<Record<Standing, string>> = {
   failed: "Failed",
   pending: "Pending",
   retrying: "Retrying",
+  cancelled: "Cancelled",
 };
 
 /**

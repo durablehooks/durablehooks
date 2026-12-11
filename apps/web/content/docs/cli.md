@@ -129,7 +129,7 @@ dh requests list --search 'type:invoice.paid acme'  # every term must match
 dh requests get req_01...               # its check step by step, headers and body
 dh requests deliveries req_01...        # its deliveries and their attempts
 
-dh deliveries list --status failed      # or pending, or delivered
+dh deliveries list --status failed      # or pending, delivered, cancelled
 dh deliveries list --destination app
 dh deliveries get dlv_01...
 
@@ -141,7 +141,7 @@ arrived before is what `dh requests list` is for. It prints a line for each
 request as it arrives (ending `verified`, or `held:` and why, for a source
 that verifies), for each held webhook checked again, for each attempt that failed and will be retried,
 with the time of the next one, and when each delivery settles, whoever sent
-it, `dh listen` included, and as each issue opens and is resolved. If its connection drops, it connects again and
+it, `dh listen` included, or is cancelled, and as each issue opens and is resolved. If its connection drops, it connects again and
 carries on where it left off; if it was away too long to catch up, it says
 so. When more happens than it can print as it happens, it says it is
 running behind, and skips ahead if it falls too far. It ends on Ctrl-C with exit code 0. An environment can be followed
@@ -244,13 +244,16 @@ or `failed verification` when its webhook was checked.
 dh deliveries replay dlv_01...          # one delivery, whatever became of it
 dh deliveries replay --failed           # every failed delivery
 dh deliveries replay --failed --destination app --since 24h
+dh deliveries cancel dlv_01...          # a pending delivery, never attempted again
 dh requests replay req_01...            # to every destination its source goes to now
 dh requests replay req_01... --destination app
 ```
 
 A replay is another attempt of the same delivery. See
 [Deliveries](/docs/deliveries#replay). A held webhook is refused: it is
-checked again with `dh requests verify` instead.
+checked again with `dh requests verify` instead. `dh deliveries cancel`
+refuses a delivery being sent at that moment, and one that is no longer
+pending: see [Deliveries](/docs/deliveries#cancel).
 
 ## Verifying signatures
 

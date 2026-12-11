@@ -391,6 +391,83 @@ export const machine = (): Timeline => {
   });
 };
 
+/**
+ * As `retrying`, but billing was cancelled by hand two minutes in, after
+ * two attempts, by Sam: its wait for the third ends at the cancel.
+ */
+export const cancelled = (): Timeline => {
+  const lanes = [
+    lane(1, "api-prod", "delivered", [attempt(1, 1, 41, 84, 200)]),
+    lane(2, "billing", "cancelled", [
+      attempt(2, 1, 44, 312, 503),
+      retry(356, 30_356),
+      attempt(2, 2, 30_356, 640, 500),
+      retry(30_996, 2 * M),
+      { _tag: "Cancelled", at: at(2 * M), by: sam },
+    ]),
+  ];
+  return new Timeline({
+    request: request(),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      {
+        _tag: "Verify",
+        state: "done",
+        checks: [arrivalCheck(verdict(passed()))],
+        why: null,
+      },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "done",
+        delivered: 1,
+        failed: 0,
+        pending: 0,
+        cancelled: 1,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/**
+ * A machine's delivery nobody took, cancelled after three minutes: never
+ * attempted, so its lane offers its own Replay.
+ */
+export const machineCancelled = (): Timeline => {
+  const lanes = [
+    lane(
+      6,
+      "kai-desktop",
+      "cancelled",
+      [
+        { _tag: "Waited", reason: "machine", from: T0, to: at(3 * M) },
+        { _tag: "Cancelled", at: at(3 * M), by: null },
+      ],
+      { via: "listen" },
+    ),
+  ];
+  return new Timeline({
+    request: request({ verification: null }),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      { _tag: "Verify", state: "idle", checks: [], why: "notVerified" },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "idle",
+        delivered: 0,
+        failed: 0,
+        pending: 0,
+        cancelled: 1,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 /** What a verified request's attempt sent: ours, and Stripe's made fresh. */

@@ -20,6 +20,16 @@ describe("DeliveryState.of", () => {
     );
   });
 
+  test("a cancelled one is cancelled, with the attempts it had, and says so in a word", () => {
+    const state = DeliveryState.of(
+      delivery(1, { status: "cancelled", attemptCount: 2 }),
+      now,
+    );
+    expect(state).toEqual({ _tag: "Cancelled", attempts: 2 });
+    expect(DeliveryState.label(state)).toBe("Cancelled");
+    expect(DeliveryState.headline(state)).toBe("Cancelled");
+  });
+
   test("a pending one attempted, with its next attempt ahead, is retrying", () => {
     const next = at("2026-11-27T12:04:00Z");
     expect(

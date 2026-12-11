@@ -13,6 +13,8 @@
  */
 import type { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import type { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import type { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
+import type { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import type { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
 import type { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
@@ -79,6 +81,8 @@ export type Failure =
   | RequestNotFound
   | RequestHeld
   | DeliveryNotFound
+  | DeliverySending
+  | DeliverySettled
   | IssueNotFound
   | ApiKeyNotFound
   | SecretNotFound
@@ -119,6 +123,14 @@ export type Failure =
   | HttpClientError.HttpClientError
   | Schema.SchemaError;
 
+/** A cancel refused because the delivery is out on the wire now. */
+export const stillSending = (id: string): string =>
+  `${id} is being sent. Try again in a moment.`;
+
+/** A cancel refused because the delivery has settled, and what undoes that. */
+export const settledAlready = (id: string, status: string): string =>
+  `${id} is ${status} already. To send it again: dh deliveries replay ${id}`;
+
 export const versionsDiffer =
   "Unexpected answer from the API; dh is likely out of date. Update dh and try again.";
 
@@ -146,6 +158,9 @@ export const handled = <A, R>(
       RequestHeld: (error) => exitWith(heldNotReplayed(error.id)),
       DeliveryNotFound: (error) =>
         exitWith(`No delivery ${error.id} in this environment.`),
+      DeliverySending: (error) => exitWith(stillSending(error.id)),
+      DeliverySettled: (error) =>
+        exitWith(settledAlready(error.id, error.status)),
       IssueNotFound: (error) =>
         exitWith(`No issue ${error.id} in this environment.`),
       ApiKeyNotFound: (error) =>

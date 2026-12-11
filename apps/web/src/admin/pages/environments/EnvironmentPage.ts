@@ -364,6 +364,7 @@ const states: ReadonlyArray<{
   { label: "Failed", status: "failed" },
   { label: "Pending", status: "pending" },
   { label: "Delivered", status: "delivered" },
+  { label: "Cancelled", status: "cancelled" },
 ];
 
 const suspendAction = ActionName.make("environment.suspend");

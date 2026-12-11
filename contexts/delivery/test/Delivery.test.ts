@@ -379,7 +379,7 @@ describe("Delivery", () => {
       "a delivery has had an attempt before each retry",
     );
     expect(refusal(settled, { attemptCount: 0 })).toContain(
-      "a settled delivery has had an attempt",
+      "a delivered or failed delivery has had an attempt",
     );
     expect(refusal(settled, { completedAt: null })).toContain(
       "a settled delivery has a completedAt",
@@ -632,6 +632,91 @@ describe("Delivery", () => {
       _tag: "WaitForMachine",
       until: DateTime.addDuration(now, maxWaitForMachine),
     });
+  });
+
+  test("cancelled, a pending delivery is settled with nothing scheduled, never claimed, taken or due", () => {
+    const now = later("10 seconds");
+    const cancel = delivery.cancel(now);
+    if (cancel._tag !== "Cancelled") throw new Error(cancel._tag);
+    const cancelled = cancel.delivery;
+
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.completedAt).toEqual(now);
+    expect(cancelled.dueAt).toBeNull();
+    expect(cancelled.attemptCount).toBe(0);
+    expect(cancelled.isClaimable(later("1 day"))).toBe(false);
+    expect(cancelled.isDue(later("1 day"))).toBe(false);
+    expect(cancelled.nextAttemptAt).toBeNull();
+    const forMachineCancel = forMachine.cancel(now);
+    if (forMachineCancel._tag !== "Cancelled") {
+      throw new Error(forMachineCancel._tag);
+    }
+    expect(forMachineCancel.delivery.isTakeable(now)).toBe(false);
+    // It is a delivery that can be: stored and read back as it is.
+    expect(
+      Schema.decodeUnknownSync(DeliveryJson)(
+        Schema.encodeSync(DeliveryJson)(cancelled),
+      ),
+    ).toEqual(cancelled);
+  });
+
+  test("a delivery waiting for a retry is cancelled, its attempts kept", () => {
+    const waiting = delivery.afterAttempt(
+      attemptWith(serverError),
+      createdAt,
+      schedule,
+    );
+    const cancel = waiting.cancel(later("5 seconds"));
+    if (cancel._tag !== "Cancelled") throw new Error(cancel._tag);
+
+    expect(cancel.delivery.attemptCount).toBe(1);
+    expect(cancel.delivery.responseStatus).toBe(503);
+    expect(cancel.delivery.readyAt).toEqual(waiting.readyAt);
+  });
+
+  test("a cancel leaves alone a delivery being sent, and one settled", () => {
+    const now = later("10 seconds");
+
+    expect(delivery.claimed(createdAt).cancel(now)).toEqual({
+      _tag: "Sending",
+    });
+    const settled = delivery.afterAttempt(
+      attemptWith(
+        new Responded({
+          status: 200,
+          contentType: null,
+          bodyExcerpt: new Uint8Array(),
+        }),
+      ),
+      createdAt,
+      schedule,
+    );
+    expect(settled.cancel(now)).toEqual({ _tag: "Settled" });
+    const cancelled = delivery.cancelled(now);
+    expect(cancelled.cancel(later("1 minute"))).toEqual({ _tag: "Settled" });
+  });
+
+  // The hand-out model's `LateAttemptIgnored`: a claim that lapsed while
+  // its sender still sent holds nothing, so the delivery is cancelled, and
+  // the claim goes with it, so its sender's late report is not heard.
+  test("a cancel takes a lapsed claim with it", () => {
+    const lapsed = delivery.claimed(createdAt);
+    const cancel = lapsed.cancel(later(claimLease));
+    if (cancel._tag !== "Cancelled") throw new Error(cancel._tag);
+
+    expect(cancel.delivery.claimedUntil).toBeNull();
+  });
+
+  test("a cancelled delivery is replayed as a settled one is", () => {
+    const cancelled = delivery.cancelled(later("10 seconds"));
+    const now = later("1 hour");
+    const replay = cancelled.replay(now);
+    if (replay._tag !== "Reopened") throw new Error(replay._tag);
+
+    expect(replay.delivery.status).toBe("pending");
+    expect(replay.delivery.readyAt).toEqual(now);
+    expect(replay.delivery.completedAt).toBeNull();
+    expect(replay.delivery.isClaimable(now)).toBe(true);
   });
 
   test("retargeted, a delivery goes to the new URL with the new timeout, and is sent by whoever sent it", () => {

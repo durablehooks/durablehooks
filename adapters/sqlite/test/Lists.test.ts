@@ -103,16 +103,19 @@ describe("Lists on SQLite", () => {
         pending: 1,
         delivered: 1,
         failed: 0,
+        cancelled: 0,
       });
       expect(of(after, routed.request.id)).toEqual({
         pending: 0,
         delivered: 1,
         failed: 1,
+        cancelled: 0,
       });
       expect(of(after, unrouted.request.id)).toEqual({
         pending: 0,
         delivered: 0,
         failed: 0,
+        cancelled: 0,
       });
       expect(after.items.map((item) => item.source)).toEqual([
         "linear",

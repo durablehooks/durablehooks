@@ -111,15 +111,23 @@ describe("RequestsPage", () => {
             source: "linear",
             deliveries: { pending: 0, delivered: 0, failed: 0 },
           }),
+          // Its one delivery cancelled by hand: routed, not "Not routed".
+          request(4, {
+            path: "/github",
+            source: "github",
+            deliveries: { pending: 0, delivered: 0, failed: 0, cancelled: 1 },
+          }),
         ],
         next: null,
       });
 
-      s.expect(HtmlLocator.role("row")).toHaveCount(4);
+      s.expect(HtmlLocator.role("row")).toHaveCount(5);
       s.expect(Locator.text("2 of 2 delivered")).toExist();
       s.expect(Locator.text("1 of 1 failed")).toExist();
+      s.expect(Locator.text("1 of 1 cancelled")).toExist();
+      s.expect(Locator.text("Not routed")).toHaveCount(1);
       s.expect(Locator.text("Not routed")).toExist();
-      s.expect(Locator.text("41s ago")).toHaveCount(3);
+      s.expect(Locator.text("41s ago")).toHaveCount(4);
       // Its size and identifier are its own page's, not a column's.
       s.expect(Locator.text("1.2 KB")).toBeAbsent();
       s.expect(

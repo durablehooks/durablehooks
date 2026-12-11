@@ -154,7 +154,12 @@ describe("Verdicts on SQLite", () => {
 
         expect(received.held).toBe(true);
         expect(received.deliveries).toEqual([]);
-        expect(counts).toEqual({ pending: 0, delivered: 0, failed: 0 });
+        expect(counts).toEqual({
+          pending: 0,
+          delivered: 0,
+          failed: 0,
+          cancelled: 0,
+        });
         expect(yield* Ref.get(queue.messages)).toEqual([]);
         expect((yield* requests.get(received.request.id)).held).toBe(true);
       }).pipe(Effect.provide(TestLayer)),

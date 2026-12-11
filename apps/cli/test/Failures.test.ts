@@ -7,9 +7,22 @@ import { InvalidDestination } from "@durablehooks/routing/application/InvalidDes
 import { refusedDestination } from "@durablehooks/routing/domain/DestinationAddress";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Option, Schema } from "effect";
-import { destinationRefused } from "../src/Failures.ts";
+import {
+  destinationRefused,
+  settledAlready,
+  stillSending,
+} from "../src/Failures.ts";
 
 describe("Failures", () => {
+  test("a cancel refused says why and what to do", () => {
+    expect(stillSending("dlv_1")).toBe(
+      "dlv_1 is being sent. Try again in a moment.",
+    );
+    expect(settledAlready("dlv_1", "delivered")).toBe(
+      "dlv_1 is delivered already. To send it again: dh deliveries replay dlv_1",
+    );
+  });
+
   test("a destination's URL refused names where, as the config file spells it", () => {
     expect(
       destinationRefused(

@@ -190,7 +190,9 @@ where it did not, labelled with its status and how long it took
 - **A mark.** A replay, with who asked: **Replayed by Sam** for a member,
   **Replayed with an API key** for a program, or **Replayed** with sign-in
   off. **Now sent to** a new URL, when the destination's URL changed in
-  routing. Attempts after a mark are still the same delivery.
+  routing. **Cancelled by Sam** where a delivery was cancelled, and its
+  lane says **Cancelled**. Attempts after a mark are still the same
+  delivery.
 - **A folded run.** When a lane has too many attempts to fit, three or
   more attempts in a row that failed the same way are drawn as one bar, such as
   **Timed out ×5**, with the last of them apart. Choosing the bar shows
@@ -235,7 +237,9 @@ body for whoever can send one. An attempt made
 before Durablehooks kept these says **Not recorded for this attempt**.
 
 **Replay** on an attempt sends its delivery again: another attempt of the
-same delivery, at the end of its lane.
+same delivery, at the end of its lane. While a delivery is pending,
+**Cancel delivery** beside it stops it: see
+[Deliveries](/docs/deliveries#cancel).
 
 **Verify** shows the verdict's mark, what it was checked as, its
 **Mode**, and the secret that matched; then the check step by step, a

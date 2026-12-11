@@ -674,6 +674,7 @@ export const DeliveriesPageNoDeps = Html.component({
               state("Failed", "failed", failed),
               state("Pending", "pending", pending),
               state("Delivered", "delivered"),
+              state("Cancelled", "cancelled"),
             ],
           },
           onEmit: {
