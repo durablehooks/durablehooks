@@ -322,7 +322,7 @@ test(
     // would be missing (`build.pure` in `WebWorker.ts`).
     expect(site.status).toBe(200);
     expect(home).toContain('<html lang="en"');
-    expect(home).toMatch(/<title[^>]*>Durablehooks: receive and send/);
+    expect(home).toMatch(/<title[^>]*>Durablehooks: receive and deliver/);
     expect(home).toContain('<meta name="description"');
     expect(docsPage.status).toBe(200);
     expect(docs).toMatch(/<title[^>]*>Deliveries · Durablehooks docs<\/title>/);

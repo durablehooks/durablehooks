@@ -158,7 +158,8 @@ Standard Webhooks secret that is not base64 after `whsec_`.
 
 A provider's secret is never shown again, here or anywhere: the screen
 shows only its last four characters and when it was set (**Ending 9f2c ·
-set 2m ago**), and who set it on hover. It is kept encrypted, in the environment's own storage.
+set 2m ago**), and on hover the exact time and whether a member or an API
+key set it. It is kept encrypted, in the environment's own storage.
 **Remove** deletes it, and every webhook from the source is held until
 one is set again.
 

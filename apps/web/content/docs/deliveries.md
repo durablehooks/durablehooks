@@ -38,9 +38,11 @@ Durablehooks added: see [The timeline](/docs/inspecting#the-timeline).
 
 A pending delivery with attempts behind it is shown as **Retrying**.
 
-An attempt is recorded as **Responded** (with the status and the start of
-the body your app answered with), **Unreachable** (no answer could be had),
-or **Timed out** (no answer within the destination's time).
+An attempt is shown as the status your app answered with (with the start
+of the body it sent), **Timed out** (no answer within the destination's
+time), **Could not connect** (no answer could be had), or **Not sent** (the
+URL is one Durablehooks does not send to, such as a private address; it
+says why).
 
 A redirect is not followed. A `3xx` is your app's answer like any other, so
 the attempt fails, and is retried as any failed attempt is: give the
@@ -64,7 +66,11 @@ unless its sender sent `webhook-*` headers of its own that are not a whole
 Standard Webhooks set, which go as sent; and it says whether its webhook was verified (`x-durablehooks-verified`), so
 your app can tell it came from here: see
 [Signed deliveries](/docs/signed-deliveries). A sender's own
-`x-durablehooks-*` headers are not passed on.
+`x-durablehooks-*` headers are not passed on, nor are those that describe
+the connection the webhook arrived on: `host`, `content-length`,
+`accept-encoding`, the hop-by-hop headers (`connection`,
+`transfer-encoding` and the like), `cf-*`, `x-forwarded-*` and
+`x-real-ip`.
 
 ## Retries
 
@@ -114,12 +120,14 @@ it when your app is ready.
 
 :::Callout{tone="warning" title="A provider's signature can be too old for a late retry"}
 Some libraries refuse a provider's signature older than a few minutes:
-Stripe's allow five by default. For a source that
-[verifies](/docs/verifying-signatures) as Stripe, Standard Webhooks or Svix,
-the provider's signature is made again at every attempt, so a retry or a
-replay passes. For any other source each attempt carries the signature as
-the provider sent it: if your app checks its age, allow for the retries
-you want it to accept, or check
+Stripe's allow five by default. For a webhook that was
+[verified](/docs/verifying-signatures) as Stripe, Standard Webhooks, Svix,
+or an HMAC of your own with a `timestamp`, while its source still verifies
+that way, the provider's signature is made again at every attempt, so a
+retry or a replay passes. Any other webhook, one that failed in report
+mode or arrived before its source verified included, carries the
+signature as the provider sent it at every attempt: if your app checks
+its age, allow for the retries you want it to accept, or check
 [ours](/docs/signed-deliveries#checking-it-in-your-app) instead, which is
 made at every attempt.
 :::

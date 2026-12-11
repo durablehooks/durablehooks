@@ -38,7 +38,7 @@ export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
             hero.headline.between,
             h.span
               .class(cn(gradient, "from-outbound-from to-outbound-to"))
-              .children(hero.headline.send),
+              .children(hero.headline.deliver),
             hero.headline.after,
           ),
         h.p

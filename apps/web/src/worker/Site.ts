@@ -2,6 +2,9 @@
  * What the site answers to each request, as a pure function of the method,
  * the path and the `If-None-Match` header. The pages are the public site's
  * and the docs', and `llms.txt` is served beside the docs as plain text,
+ * each docs page's Markdown at its address with `.md` added as Markdown
+ * (naming its HTML page as canonical in a `Link` header, where the origin
+ * is known),
  * `robots.txt` as text and `sitemap.xml` as XML, with the same headers and
  * cached as the pages are. The web Worker turns the answer
  * into a response; the tests call it directly.
@@ -66,6 +69,8 @@ const html = "text/html; charset=utf-8";
 const text = "text/plain; charset=utf-8";
 
 const xml = "application/xml; charset=utf-8";
+
+const markdown = "text/markdown; charset=utf-8";
 
 /**
  * A 53-bit hash of a string (cyrb53, public domain), as 13 hex digits at
@@ -132,6 +137,20 @@ export const make = (rendered: Render.Rendered): Site => {
     ...Array.from(
       rendered.texts,
       ([path, body]) => [path, page(body, text)] as const,
+    ),
+    ...Array.from(
+      rendered.markdown,
+      ([path, { body, canonical }]) =>
+        [
+          path,
+          page(
+            body,
+            markdown,
+            canonical === null
+              ? pageSecurity
+              : { ...pageSecurity, link: `<${canonical}>; rel="canonical"` },
+          ),
+        ] as const,
     ),
     ...Array.from(
       rendered.xml,

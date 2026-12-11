@@ -47,13 +47,17 @@ dh use                  # choose an environment from a list
 dh use staging          # by name, slug or identifier
 ```
 
-| Flag                  | Variable                   | What it says                                                             |
-| --------------------- | -------------------------- | ------------------------------------------------------------------------ |
-| `--api-url`           | `DURABLEHOOKS_API_URL`     | The API. Defaults to the one `dh login` signed in to, else Durablehooks. |
-| `-e`, `--environment` | `DURABLEHOOKS_ENVIRONMENT` | The environment. Defaults to a key's own, else the one selected.         |
-| `--api-key`           | `DURABLEHOOKS_API_KEY`     | An API key to use instead of your session.                               |
-| `--local`             |                            | Go to the stack running on this machine, for one command.                |
-| `--json`              |                            | Print the result as JSON.                                                |
+| Flag                  | Variable                   | What it says                                                                      |
+| --------------------- | -------------------------- | --------------------------------------------------------------------------------- |
+| `--api-url`           | `DURABLEHOOKS_API_URL`     | The API. Defaults to the one `dh login` signed in to, else Durablehooks.          |
+| `-e`, `--environment` | `DURABLEHOOKS_ENVIRONMENT` | The environment's ID (`env_...`). Defaults to a key's own, else the one selected. |
+| `--api-key`           | `DURABLEHOOKS_API_KEY`     | An API key to use instead of your session.                                        |
+| `--local`             |                            | Go to the stack running on this machine, for one command.                         |
+| `--json`              |                            | Print the result as JSON.                                                         |
+
+`-e` takes only an ID; `dh use` takes a name, slug or ID. With `--json`,
+`dh use` prints `apiUrl`, `environmentId` and `environment`, the one
+selected (`null` for the local stack).
 
 With no flag, commands go to the API `dh login` signed in to, else to
 Durablehooks itself. `dh use local` goes to the stack on this machine until
@@ -74,7 +78,10 @@ dh routing                   # what is applied, each source's address, and how e
 `dh apply` checks the file before it sends it, a source's `verify`
 included, and once it is applied warns on standard error of each source
 that verifies with no secret (every webhook from it will be held, or
-under report mode fail), with the command that sets one.
+under report mode fail), with the command that sets one, and of each
+source in report mode that has one (webhooks that fail verification are
+delivered). It reads the sources for these once routing is applied; if
+that read fails, it warns of nothing, so check with `dh secrets list`.
 
 `dh apply` replaces routing whole, so it refuses a file that leaves out a
 destination or connection added in the dashboard since the file was last
@@ -173,6 +180,7 @@ it stops before the oldest, it ends with how many it searched and the
 
 A list shows up to 100 with `--limit`, and the next page with `--before`
 and the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.
+`dh requests ls` and `dh deliveries ls` are the same as `list`.
 
 ## Issues
 
@@ -192,6 +200,7 @@ Acknowledging one already acknowledged or resolved, or resolving one
 already resolved, answers it as it is. `dh tail` prints a line as an issue
 opens (`!!`) and is resolved (`ok`). With `--json`, each command prints the
 API's answer; a list also says how many issues are live (`live`).
+`dh issues ls` is the same as `list`.
 
 ## Alerts
 
@@ -342,8 +351,10 @@ dh keys create "deploy pipeline"
 dh keys revoke key_01...
 ```
 
-`--workspace` (or `DURABLEHOOKS_WORKSPACE`) names the workspace when you are
-in more than one. See [Environments and workspaces](/docs/environments) and
+`-w`, `--workspace` (or `DURABLEHOOKS_WORKSPACE`) takes the workspace's ID
+when you are in more than one; `dh workspaces list` prints each one's.
+`dh envs` is the same as `dh environments`, and `ls` as `list` for
+workspaces, environments and keys. See [Environments and workspaces](/docs/environments) and
 [API keys](/docs/api-keys).
 
 ## Updates

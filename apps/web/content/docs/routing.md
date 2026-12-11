@@ -20,14 +20,15 @@ routing names on one side, each destination on the other, and a line for
 each connection. A source says how many webhooks it received. A
 destination (a machine's drawn with a terminal) says how it stands, in
 the Overview's words (**Healthy**,
-**Retrying**, **Failing**, **Failed** or **No deliveries**), how many were
+**Retrying**, **Failing**, **Failed**, **Unknown** or **No deliveries**), how many were
 delivered and what it last answered, such as `0 of 12 delivered · last
 answer 503`. A route to a destination that is failing, or whose
 deliveries ran out of retries, is drawn red and dashed. A destination no
 source is connected to is marked **Not connected**.
 
 A source that sent webhooks in the last day but that the routing does not
-name is drawn after the others, dashed, **Not in routing**. Its row below
+name is drawn after the others, dashed, **Not in routing**: the first
+three such sources by name, and the rest only in the table below. Its row below
 has **Connect**, which sends it to a destination. The map offers nothing
 to do; the tables below do.
 
@@ -87,7 +88,9 @@ timeline says **Not routed**.
 
 A destination is an `http` or `https` URL. It may say how long it has to
 answer, from 1 to 30 seconds; 30 if it does not say. An app slower than that
-is recorded as timed out.
+is recorded as timed out. It may also say how many times a failed delivery
+is retried (`retries`, from 0 to 20); the default schedule's 9 if it does
+not say ([Retries](/docs/deliveries#retries)).
 
 Webhooks are sent from the cloud, so a destination must be a public
 address on the internet. Routing is refused, and the routing in force left

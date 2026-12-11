@@ -15,6 +15,7 @@ import {
   beatSeconds,
   brands,
   feed,
+  homeHead,
   initialAges,
   nav,
   plans,
@@ -96,7 +97,7 @@ describe("every page", () => {
           const inSite = (label: string) =>
             Locator.inside(site, HtmlLocator.role("link", { name: label }));
           s.expect(inSite("Receive")).toHaveAttribute("href", "/#receive");
-          s.expect(inSite("Send")).toHaveAttribute("href", "/#send");
+          s.expect(inSite("Deliver")).toHaveAttribute("href", "/#deliver");
           s.expect(inSite("Pricing")).toHaveAttribute("href", "/pricing");
           s.expect(inSite("GitHub")).toHaveAttribute("href", Links.repository);
           s.expect(
@@ -251,12 +252,9 @@ describe("the home page", () => {
   test("has the mockup's sections, in order", () => {
     const text = home.replace(/<[^>]+>/g, "");
     const headings = [
-      "Receive and send webhooks, reliably",
+      "Receive and deliver webhooks, reliably",
       "Works with every provider",
       "Receive webhooks from any provider",
-      "Send webhooks to your customers",
-      "Deliver to",
-      "A portal for your customers",
       "Reliability you don't have to build",
       "Inspect every request",
       "Tools for the way you work",
@@ -275,7 +273,6 @@ describe("the home page", () => {
 
       for (const name of [
         "Receive webhooks from any provider",
-        "Send webhooks to your customers",
         "Reliability you don't have to build",
         "Tools for the way you work",
         "Ready for real traffic",
@@ -289,8 +286,10 @@ describe("the home page", () => {
         }),
       ).toHaveAttribute("id", "receive");
       s.expect(
-        HtmlLocator.role("region", { name: "Send webhooks to your customers" }),
-      ).toHaveAttribute("id", "send");
+        HtmlLocator.role("region", {
+          name: "Reliability you don't have to build",
+        }),
+      ).toHaveAttribute("id", "deliver");
     }),
   );
 
@@ -318,8 +317,8 @@ describe("the home page", () => {
       for (const key of providers) {
         s.expect(Locator.text(brands[key].name)).toExist();
       }
-      s.expect(Locator.attr("data-slot", "feature")).toHaveCount(12);
-      s.expect(HtmlLocator.role("heading", { level: 3 })).toHaveCount(18);
+      s.expect(Locator.attr("data-slot", "feature")).toHaveCount(9);
+      s.expect(HtmlLocator.role("heading", { level: 3 })).toHaveCount(14);
     }),
   );
 
@@ -350,10 +349,7 @@ describe("the home page", () => {
         s.expect(
           HtmlLocator.role("img", { name: "Requests arriving" }),
         ).toExist();
-        s.expect(
-          HtmlLocator.role("img", { name: /^A customer's webhook settings/ }),
-        ).toExist();
-        for (const channel of ["Slack", "Discord", "PagerDuty", "Email"]) {
+        for (const channel of ["Slack", "Email"]) {
           s.expect(HtmlLocator.role("img", { name: channel })).toExist();
         }
       }),
@@ -397,12 +393,69 @@ describe("the home page", () => {
       ),
     );
 
-    expect(used.size).toBeGreaterThan(15);
+    expect(used.size).toBeGreaterThan(10);
     for (const brand of used) {
       expect(Object.keys(brands)).toContain(brand);
       expect(tokens).toContain(`--logo-${brand}: #`);
       expect(theme).toContain(`--color-logo-${brand}: var(--logo-${brand});`);
     }
+  });
+
+  // The owner's rule: the site claims only what the product does today,
+  // since search engines and answer engines repeat a page as fact. These
+  // were on the page once, and none of them is built: no sending to a
+  // product's customers, no portal for them, no filters, no rate limits,
+  // no destination but an HTTP(S) address or a machine running
+  // `dh listen`, and no alert but by mail and to a Slack webhook.
+  test("claims nothing the product does not do", () => {
+    const text = home.replace(/<[^>]+>/g, " ").toLowerCase();
+    // Stripe's event names (`customer.updated`) are a webhook's own words,
+    // so it is a product's customers that are looked for.
+    for (const claim of [
+      "your customers",
+      "every customer",
+      "customers add",
+      "send webhooks",
+      "portal",
+      "subscribe",
+      "endpoints",
+      "filter",
+      "throttle",
+      "outbound",
+      "exponential",
+      "one command",
+      "/api/events",
+      "dh listen 3000",
+      "queues",
+      "sqs",
+      "amazon s3",
+      "pub/sub",
+      "kafka",
+      "rabbitmq",
+      "snowflake",
+      "datadog",
+      "microsoft teams",
+      "pagerduty",
+      "deploy guide",
+      // Verification is a source's to turn on, and a key does not do what
+      // only a person may (its workspace, keys, members, saved views).
+      "is verified",
+      "verified · stored",
+      "everything the dashboard",
+      // A search reads the first 256 KiB of a body, of up to 5 MiB.
+      "any value in its body",
+      // A sender's own `webhook-*` headers go as sent, with no signature of
+      // ours, and a delivery to a machine is not retried.
+      "every delivery to your app",
+    ]) {
+      expect({ claim, said: text.includes(claim) }).toEqual({
+        claim,
+        said: false,
+      });
+    }
+    expect(home).not.toContain('id="send"');
+    expect(homeHead.title.toLowerCase()).not.toContain("send");
+    expect(homeHead.description.toLowerCase()).not.toContain("send");
   });
 
   test("has a symbol for every brand it could show", () => {
@@ -484,7 +537,7 @@ describe("the links", () => {
     const fork = Links.make("https://example.com/fork", { pricing: "/plans" });
 
     expect(fork.github).toBe("https://example.com/fork");
-    expect(fork.apiReference).toBe("https://example.com/fork#readme");
+    expect(fork.licence).toBe("https://example.com/fork/blob/main/LICENSE");
     expect(fork.docs).toBe("/docs");
     expect(fork.pricing).toBe("/plans");
     expect(fork.signUp).toBe("/app/sign-up");

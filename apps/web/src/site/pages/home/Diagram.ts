@@ -1,7 +1,8 @@
 /**
  * The hero's diagram: where webhooks come from on the left, Durablehooks
  * in the middle, where they go on the right, and a pulse travelling along
- * each wire. Blue is inbound, orange outbound.
+ * each wire. Blue is a webhook arriving, orange one delivered: to an
+ * address on the internet, or to a machine through `dh listen`.
  *
  * It is one drawing on a grid of 860 by 290, scaled to the width it is
  * given. The pulses are a dash moved along each path by the stylesheet's
@@ -31,14 +32,14 @@ const sources: ReadonlyArray<Chip> = [
   { brand: "stripe", label: "Stripe" },
   { brand: "github", label: "GitHub" },
   { brand: "shopify", label: "Shopify" },
-  { icon: "AppWindow", label: "Your app", tone: "out" },
+  { brand: "gitlab", label: "GitLab" },
 ];
 
 const targets: ReadonlyArray<Chip> = [
-  { icon: "Globe", label: "Your API", tone: "in" },
-  { icon: "Terminal", label: "localhost", tone: "in" },
-  { icon: "Users", label: "Your customers", tone: "out" },
-  { brand: "cloudflare", label: "Cloudflare Queues" },
+  { icon: "Globe", label: "Your API", tone: "out" },
+  { icon: "AppWindow", label: "Staging", tone: "out" },
+  { icon: "Building", label: "Audit service", tone: "out" },
+  { icon: "Terminal", label: "localhost", tone: "out" },
 ];
 
 /** The height of each row of chips. */
@@ -46,13 +47,13 @@ const rows = [34, 108, 182, 256] as const;
 
 /** The wires, into the middle and out of it, each with its direction. */
 const wires: ReadonlyArray<{ readonly d: string; readonly tone: Tone }> = [
-  ...rows.map((y, index) => ({
+  ...rows.map((y) => ({
     d: `M160 ${y}C290 ${y} 270 145 392 145`,
-    tone: index === 3 ? ("out" as const) : ("in" as const),
+    tone: "in" as const,
   })),
-  ...rows.map((y, index) => ({
+  ...rows.map((y) => ({
     d: `M468 145C590 145 570 ${y} 680 ${y}`,
-    tone: index >= 2 ? ("out" as const) : ("in" as const),
+    tone: "out" as const,
   })),
 ];
 
@@ -103,7 +104,7 @@ export const Diagram = <M>(h: Html.H<M>) => {
       viewBox: "0 0 860 290",
       role: "img",
       "aria-label":
-        "Webhooks from Stripe, GitHub, Shopify and your app pass through Durablehooks to your API, localhost, your customers and Cloudflare Queues",
+        "Webhooks from Stripe, GitHub, Shopify and GitLab pass through Durablehooks to your API, staging, an audit service and localhost",
     })
     .class(cn("mt-11 block h-auto w-full max-w-215 max-sm:hidden"))
     .children(

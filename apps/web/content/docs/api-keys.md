@@ -36,20 +36,29 @@ source's secret too, so the same job can run
 
 ## What a key can do
 
-A key acts on its environment's webhooks, routing and secrets as a member
-does: it can read every webhook received, change the routing, replay and
-check webhooks again, send test events, and manage the secrets. It can set, roll and remove a
-source's secret, and reveal and roll a destination's
-[signing secret](/docs/signed-deliveries). A provider's secret it cannot
-read back: nobody can. So a key that leaks can read the signing secrets
-and sign deliveries as Durablehooks would, and set a source's secret to
-one of its own choosing, so that what it forges is verified: revoke it at
-once.
+A key acts on its environment's webhooks, routing, issues, alerts and
+secrets as a member does: it can read every webhook received, change the
+routing, replay and check webhooks again, send test events, acknowledge
+and resolve [issues](/docs/issues), change who is
+[alerted](/docs/issues#alerts) of them (an alert webhook's address
+included), and manage the secrets. It can set, roll and
+remove a source's secret, and reveal and roll a destination's
+[signing secret](/docs/signed-deliveries). It can run `dh tail` and
+`dh listen` against its environment. A provider's secret it cannot read
+back: nobody can. So a key that leaks can read the signing secrets and sign
+deliveries as Durablehooks would, set a source's secret to one of its own
+choosing, so that what it forges is verified, and point alerts at a
+webhook of its own: revoke it at once.
+
+A key cannot list, create or revoke keys, manage workspaces, environments
+or members, or use saved views: those need a person signed in.
 
 Revoking stops the key, not what it read: a signing secret it revealed
 still signs for its destination until that secret is rolled. So after
 revoking a key that leaked, roll each destination's signing secret with
-**Don't keep**, and set each source's secret again.
+**Don't keep**, set each source's secret again, and **Replace** the alert
+webhook under **Alerts** in the environment's **Settings**: it shows only
+the webhook's host and last four, which a key's own address could match.
 
 ## From the terminal
 

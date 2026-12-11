@@ -21,11 +21,15 @@ webhooks, and nothing more.
 
 Add a source to the end of the address and give that to the provider:
 `<ingest address>/stripe` for Stripe, `<ingest address>/github` for GitHub.
-The first part of the path after the address names the source; anything
-after it is kept as the request's path.
+The first part of the path after the address names the source. The whole
+path after the address is kept as the request's path, source included: a
+webhook posted to `<ingest address>/stripe/events` has the source `stripe`
+and the path `/stripe/events`.
 
 A source needs no setting up. A source name is lower-case letters, digits,
-`-` and `_`, up to 63 characters. **Connections** lists each source under
+`-` and `_`, starting with a letter or digit, up to 63 characters. A
+webhook whose path does not start with one is still stored, with no
+source, so routing never sends it anywhere. **Connections** lists each source under
 **Sources**, with the address it is sent to; open one for its own screen.
 One that routing does not name is marked **Not in routing**, with
 **Connect**, which sends it to a destination.
@@ -39,15 +43,15 @@ provider, and hold back any that was not: see
 The provider is answered as soon as the webhook is stored, before it is
 delivered anywhere. Your app's answer is not passed back.
 
-| Status | When                                                                                               |
-| ------ | -------------------------------------------------------------------------------------------------- |
-| `200`  | The webhook is stored.                                                                             |
-| `401`  | The webhook is stored and held: its source verifies, and it failed the check. It is not delivered. |
-| `403`  | The environment is suspended. Nothing is stored; sending it again later is safe.                   |
-| `404`  | The address names no environment.                                                                  |
-| `405`  | The method is not one a webhook is sent with.                                                      |
-| `413`  | The body is larger than 5 MiB.                                                                     |
-| `503`  | The webhook was not stored. Sending it again is safe.                                              |
+| Status | When                                                                                                 |
+| ------ | ---------------------------------------------------------------------------------------------------- |
+| `200`  | The webhook is stored.                                                                               |
+| `401`  | The webhook is stored and held: its source verifies, and it failed the check. It is not delivered.   |
+| `403`  | The environment is suspended. Nothing is stored; sending it again later is safe.                     |
+| `404`  | The address names no environment.                                                                    |
+| `405`  | The method is not one a webhook is sent with.                                                        |
+| `413`  | The body is larger than 5 MiB.                                                                       |
+| `503`  | The webhook was not stored. Sending it again is safe, after the `Retry-After` it carries (1 second). |
 
 A webhook may be sent with `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`
 or `OPTIONS`.

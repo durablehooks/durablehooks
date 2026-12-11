@@ -96,7 +96,7 @@ when:
 - a `retries` is not a whole number from 0 to 20;
 - a connection names a destination that is not defined;
 - a connection is listed twice;
-- a source's name is not well formed;
+- a source's or a destination's name is not well formed;
 - a source's `verify` names no provider or pattern, or its settings do not
   hold together (an HMAC that does not sign the body, say, or a
   `toleranceSeconds` for a provider that signs no time). The refusal names

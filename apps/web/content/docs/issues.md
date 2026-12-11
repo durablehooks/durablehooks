@@ -12,14 +12,14 @@ is one thing to look at, not a thousand failed attempts.
 An issue is a destination's failures of one kind, for as long as they
 last. Its kind is how the attempts failed:
 
-| Kind                                  | Meaning                                                                                             |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| A status, **503 Service Unavailable** | Your app answered with that status (anything but a `2xx`).                                          |
-| **Timed out**                         | Your app did not answer within the destination's time.                                              |
-| **Could not connect**                 | No answer could be had: the connection failed, or nothing took a delivery sent through `dh listen`. |
+| Kind                                  | Meaning                                                                                                                                               |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A status, **503 Service Unavailable** | Your app answered with that status (anything but a `2xx`).                                                                                            |
+| **Timed out**                         | Your app did not answer within the destination's time.                                                                                                |
+| **Could not connect**                 | No answer could be had: the connection failed, the address is one Durablehooks does not send to, or nothing took a delivery sent through `dh listen`. |
 
-A destination has at most one open issue of each kind. The first failed
-attempt opens it, and each failed attempt of its kind after that counts
+A destination has at most one issue of each kind that is not resolved
+(open or acknowledged). The first failed attempt opens it, and each failed attempt of its kind after that counts
 in it: how many attempts failed, and how many deliveries they were of
 (each delivery once, however often it is retried).
 
@@ -55,7 +55,8 @@ it was first seen, and who acknowledged it or what resolved it. **View
 deliveries** opens the destination's deliveries.
 
 On the **Overview**, a destination that is failing leads the page; its
-banner has **Open issue** when the destination has an open issue.
+banner has **Open issue** when the destination has an open or
+acknowledged issue.
 
 ## Acknowledging and resolving
 
@@ -94,7 +95,7 @@ When you are alerted:
 
 - **When an issue opens.** At most one such alert per destination every
   15 minutes: an issue that opens sooner is held, and once the 15 minutes
-  are up, if it is still open, one alert tells every issue of that
+  are up, if it is not yet resolved, one alert tells every issue of that
   destination that was held. One resolved while it was held is never
   alerted.
 - **When an issue you were alerted of is resolved**, on its own or by
