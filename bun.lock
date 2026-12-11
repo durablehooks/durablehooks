@@ -64,6 +64,7 @@
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/drizzle": "catalog:",
         "@durablehooks/alerts": "workspace:*",
+        "@durablehooks/billing": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/notices": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
