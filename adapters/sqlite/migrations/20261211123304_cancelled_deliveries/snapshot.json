@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "1bc4562e-7d18-4191-8681-68295fec143c",
+  "id": "ad776d1b-71ac-423a-b227-b8da4be35378",
   "prevIds": [
-    "83a5fd9f-c816-4d23-a5ec-b9cb56a88110"
+    "655c5968-4d1b-4d62-a752-62cfcf0f9b7f"
   ],
   "ddl": [
     {
@@ -1427,6 +1427,16 @@
     {
       "table": "usage_hours",
       "name": "request_bytes",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "usage_hours",
+      "name": "deliveries",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
