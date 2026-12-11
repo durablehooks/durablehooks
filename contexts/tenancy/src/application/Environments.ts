@@ -57,6 +57,20 @@ export class Environments extends Context.Service<
     >;
 
     /**
+     * The environments of a workspace, oldest first, local ones included,
+     * for whoever may read what it used (`Access.toWorkspaceUsage`): a
+     * member, or a key of one of its environments, which is shown the
+     * names of the others beside their shares and nothing more.
+     */
+    readonly ofWorkspaceUsage: (
+      principal: Principal,
+      workspaceId: WorkspaceId,
+    ) => Effect.Effect<
+      ReadonlyArray<Environment>,
+      Forbidden | PersistenceError
+    >;
+
+    /**
      * The directory's record of an environment the caller may reach: its
      * name, and the slug of its ingest address. A key can read this for its
      * own environment. With sign-in off there is no directory to read.
@@ -172,6 +186,13 @@ export class Environments extends Context.Service<
         return yield* environments.listByWorkspace(workspaceId);
       });
 
+      const ofWorkspaceUsage = Effect.fn("Environments.ofWorkspaceUsage")(
+        function* (principal: Principal, workspaceId: WorkspaceId) {
+          yield* access.toWorkspaceUsage(principal, workspaceId);
+          return yield* environments.listByWorkspace(workspaceId);
+        },
+      );
+
       const get = Effect.fn("Environments.get")(function* (
         principal: Principal,
         environmentId: EnvironmentId.EnvironmentId,
@@ -214,6 +235,7 @@ export class Environments extends Context.Service<
         create,
         local,
         list,
+        ofWorkspaceUsage,
         get,
         bySlug,
         recordMachine,

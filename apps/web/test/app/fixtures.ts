@@ -3,6 +3,7 @@
  * person, a time, some rows.
  */
 import { AlertsView } from "@durablehooks/api/Alerts";
+import { BillingOff, PlanUsage } from "@durablehooks/api/Billing";
 import { Presence } from "@durablehooks/api/Presence";
 import {
   SourceOverview,
@@ -441,3 +442,58 @@ export const alertsView = (
 
 /** Nobody is alerted. */
 export const noAlerts = alertsView();
+
+/** A deployment that holds nobody to a plan. */
+export const billingOff = new BillingOff({ billing: false });
+
+/**
+ * A Free workspace's usage in December 2026, as the API answers it:
+ * 8,512 of 10,000 used across two environments, unless told otherwise.
+ * The state is the caller's to say, as the API works it out.
+ */
+export const planUsage = (
+  overrides: {
+    readonly used?: number;
+    readonly state?: PlanUsage["state"];
+    readonly plan?: "free" | "pro" | "scale";
+    readonly environments?: ReadonlyArray<{
+      readonly name: string;
+      readonly used: number;
+    }>;
+  } = {},
+): PlanUsage => {
+  const state = overrides.state ?? "ok";
+  const free = (overrides.plan ?? "free") === "free";
+  return Schema.decodeUnknownSync(Schema.toCodecJson(PlanUsage))({
+    billing: true,
+    plan: {
+      name: overrides.plan ?? "free",
+      allowance: free ? 10_000 : 250_000,
+      historyDays: free ? 3 : 30,
+      environments: free ? 2 : null,
+      members: free ? 3 : null,
+      maxRetries: free ? 9 : 20,
+      price: free
+        ? { monthlyCents: 0, overageCentsPer100k: null }
+        : { monthlyCents: 2900, overageCentsPer100k: 800 },
+    },
+    period: {
+      start: "2026-12-01T00:00:00.000Z",
+      end: "2027-01-01T00:00:00.000Z",
+    },
+    used: overrides.used ?? 8512,
+    state,
+    refusedUntil: state === "refused" ? "2027-01-01T00:00:00.000Z" : null,
+    environments: (
+      overrides.environments ?? [
+        { name: "production", used: 8000 },
+        { name: "staging", used: 512 },
+      ]
+    ).map((each, index) => ({
+      id: `env_01JDK3V8Q2Z5X7W9B4N6M0R1${String(index).padStart(2, "0")}`,
+      name: each.name,
+      slug: `k3v8q2x9ab${String(index).padStart(2, "0")}`,
+      used: each.used,
+    })),
+  });
+};

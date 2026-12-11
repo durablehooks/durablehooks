@@ -29,6 +29,7 @@ import type { IssueStep } from "@durablehooks/delivery/domain/IssueStep";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { SentHeaders } from "@durablehooks/delivery/domain/SentHeaders";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as Billable from "@durablehooks/usage/domain/Billable";
 import * as Hour from "@durablehooks/usage/domain/Hour";
 import { and, asc, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -867,23 +868,33 @@ export const layer = Layer.effect(
           // A test event's deliveries are on no meter: the update says
           // which requests are, at no statement of its own. A replay
           // creates its deliveries at one moment, so this is one upsert.
-          const hours = new Map<number, { count: number; at: DateTime.Utc }>();
+          const hours = new Map<
+            number,
+            { count: number; billable: number; at: DateTime.Utc }
+          >();
           for (const [requestId, { count, at }] of added) {
             const updated = yield* tx
               .update(requests)
               .set({ deliveryCount: sql`${requests.deliveryCount} + ${count}` })
               .where(eq(requests.id, requestId))
-              .returning({ test: requests.test });
-            if (updated.some((row) => !row.test)) {
+              .returning({ test: requests.test, bodySize: requests.bodySize });
+            for (const row of updated) {
+              if (row.test) {
+                continue;
+              }
               const hour = Hour.millisOf(at);
+              const sofar = hours.get(hour);
               hours.set(hour, {
-                count: (hours.get(hour)?.count ?? 0) + count,
+                count: (sofar?.count ?? 0) + count,
+                billable:
+                  (sofar?.billable ?? 0) +
+                  Billable.ofCreated(row.bodySize, count),
                 at,
               });
             }
           }
-          for (const { count, at } of hours.values()) {
-            const counted = MeterRows.deliveriesCreated(at, count);
+          for (const { count, billable, at } of hours.values()) {
+            const counted = MeterRows.deliveriesCreated(at, count, billable);
             if (counted !== undefined) {
               yield* tx
                 .insert(usageHours)

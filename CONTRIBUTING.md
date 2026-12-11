@@ -49,13 +49,17 @@ How to run and extend them is in [e2e/README.md](e2e/README.md).
 
 CI (`.github/workflows/ci.yml`) runs the same as `verify`, split across
 runners, every job at once, so a run takes about two minutes:
-**Checks** (format, lint, typecheck and unit tests, together, since each
+**Checks** (format, lint, typecheck, unit tests and
+[zizmor](https://docs.zizmor.sh) over the workflows, together, since each
 takes seconds), **Integration** (the lanes on one
 runner, two at a time), **E2E local** and **E2E hosted**
 (one runner each, because a run is bound by CPU) and **Harness**. The
 **CI** job passes only when all of them pass: it is the one to require in
 branch protection. A failed integration or end-to-end run uploads its logs
-as an artifact.
+as an artifact. CodeQL and dependency review also run on pull requests,
+and OpenSSF Scorecard on `main`; none of them is required. Renovate opens
+pull requests for dependency and action updates once a week
+(`.github/renovate.json5`); Alchemy and Effect UI are moved by hand.
 
 `bun install` also puts the Effect and Alchemy sources into `repos/`, each
 at the tag of the version pinned in the workspace catalog, as reference for
@@ -602,23 +606,25 @@ Use Node 22.14 or later with npm 11.15 or later for
 [trust](https://docs.npmjs.com/cli/commands/npm-trust).
 
 1. In the repository's Actions settings, enable **Allow GitHub Actions
-   to create and approve pull requests**. In the `npm` environment keep
+   to create and approve pull requests**. The organisation must allow
+   it first. In the `npm` environment keep
    `main` and remove the `dh-v*` tag rule. The job runs on `main` even
    when it creates a tag. Once the old workflow is retired, delete its
    secret if present (`gh secret delete NPM_TOKEN --env npm`).
 2. npm needs an existing package before it can trust a workflow. Sign
-   in on your machine and stage a placeholder under a separate tag from
-   an empty directory. Approve the ID npm returns with two-factor
-   authentication.
+   in on your machine and stage a small package from an empty directory.
+   npm publishes its own placeholder, `0.0.0-stage`, as soon as you
+   stage a new name. That version is reserved. Leave the empty `0.0.0`
+   unapproved and reject it by ID once you have set up trust.
 
    ```bash
    npm login
    (
      cd "$(mktemp -d)" || exit 1
-     printf '%s\n' '{"name":"durablehooks","version":"0.0.0-stage","description":"Reserved for the Durablehooks CLI"}' > package.json
+     printf '%s\n' '{"name":"durablehooks","version":"0.0.0","description":"Reserved for the Durablehooks CLI"}' > package.json
      npm stage publish . --access public --tag stage
    )
-   npm stage approve <stage-id>
+   npm stage list durablehooks
    ```
 
 3. On npmjs.com, under the package's settings, require two-factor
@@ -626,13 +632,15 @@ Use Node 22.14 or later with npm 11.15 or later for
    [trusted publisher](https://docs.npmjs.com/trusted-publishers) for
    `durablehooks/durablehooks`, workflow `release-dh.yml`, environment
    `npm`. Allow staging only. Leave direct publishing off. The equivalent
-   command for the publisher is
+   commands for both settings are
 
    ```bash
+   npm access set mfa=publish durablehooks
    npm trust github durablehooks --repo durablehooks/durablehooks --file release-dh.yml --env npm --allow-stage-publish
    ```
 
-4. From the checkout run `gh variable set NPM_PUBLISH --body true`.
+4. Reject only the empty version with `npm stage reject <stage-id>`.
+   From the checkout run `gh variable set NPM_PUBLISH --body true`.
    With no pending changesets, run `gh workflow run release-dh.yml --ref main -f stage=true`
    and approve the first real version with `bun stage`. Do this within
    [48 hours](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire/)

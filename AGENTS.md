@@ -95,7 +95,17 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   stack of its own with a probe Worker in the meter's place; what the
   object counts and reports, and when (a replay's delivery, a pause, a
   purge's final reports, a held webhook on `requests_rejected`, a test
-  event on no meter), is `apps/environment/test/Usage.test.ts`.
+  event on no meter), is `apps/environment/test/Usage.test.ts`, and
+  what it does with the terms a settle tells it (a webhook refused, a
+  held one kept nowhere, a test event taken, the terms' days of history)
+  `Terms.test.ts` beside it.
+  `billing.test.ts` is a plan held through the stack, with billing and
+  mail on and Free's allowance made small: webhooks counted, the meter's
+  terms, and ingest's 429 past 110%, a test event still taken and another
+  workspace not refused; a workspace's usage read back by its owner and a
+  key; and Free's limits at the API (a third environment, a local one not
+  counted, a third Free workspace, retries past 9 at apply, a fourth
+  member at inviting and at accepting).
   `notices.test.ts` is notices through the stack (the Slack channels
   chosen in the control plane, nothing posted before, one refused, and
   chosen again; a sign-up and a new
@@ -190,15 +200,21 @@ collide with `bun run dev`, another lane or another checkout.
 **What CI runs** (`.github/workflows/ci.yml`, whose header says why it is
 split so): every job starts at once and none waits on another, Checks
 included, so a run takes as long as its slowest job, about two
-minutes. **Checks** is `verify:fast`, and the one job that writes the
-setup's caches (Bun's binary, `node_modules`). **Integration** runs the
+minutes. **Checks** is `verify:fast` and zizmor over `.github/` (a
+finding fails it; one that is a deliberate choice is ignored on its line,
+`# zizmor: ignore[<audit>]`, with the reason), and the one job that writes
+the setup's caches (Bun's binary, `node_modules`). **Integration** runs the
 lanes on one runner, two at a time (`--concurrency=2`). **E2E local** and
 **E2E hosted** run each half of the journeys on a runner of its own; the
 local half starts only Acme and the stack with sign-in off. **Harness**
 runs the harness's tests. Every job that starts stacks restores the
 Workers' bundles from the newest cache (`test/support/BundleCache.ts`),
 which Integration writes back. **CI** passes only when every other job
-passed: it is the one check branch protection requires.
+passed: it is the one check branch protection requires. Beside CI, and
+required by nothing: CodeQL (`codeql.yml`) and dependency review
+(`dependency-review.yml`) on pull requests, OpenSSF Scorecard
+(`scorecard.yml`) on `main`, and Renovate's weekly pull requests
+(`.github/renovate.json5`, which never moves Alchemy or Effect UI).
 
 **To finish, push and read CI.** Commit, push to the pull request, and wait
 for its checks. When a job fails, read its log
@@ -272,7 +288,14 @@ apps/          thin deployables: wiring only, no business rules
                  under a secret's path (`NoStore.ts`); who set a secret,
                  as a label (`SetBy.ts`); whether passkeys are offered
                  and what they are bound to (`RelyingParty.ts`), and the
-                 passkey plugin's options and rules (`Passkeys.ts`)
+                 passkey plugin's options and rules (`Passkeys.ts`); with
+                 billing on, Free's limits checked before anything is
+                 added, where billing's rule meets tenancy's counts
+                 (`PlanLimits.ts`, and the organization plugin's
+                 `beforeCreateOrganization` in `Auth.ts`), and what a
+                 workspace used in its period, read from the Usage
+                 database, which it binds for that alone
+                 (`WorkspaceUsage.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, the usage queue and its dead letters
                  (`UsageReportQueueResource.ts`), the environment's
@@ -280,7 +303,9 @@ apps/          thin deployables: wiring only, no business rules
                  the alerts queue a tenant's alerts leave on
                  (`AlertQueueResource.ts`), the object's one alarm
                  for its four askers (`Alarm.ts`, its rules in
-                 `AlarmTimes.ts`), and the object's side of the relay's
+                 `AlarmTimes.ts`), the terms the meter tells it with a
+                 settle (`Terms.ts`, mapped to the delivery context's
+                 `Limits`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
                  the change log as it is written, and told when who is
@@ -321,7 +346,12 @@ apps/          thin deployables: wiring only, no business rules
   meter/         Worker: takes usage reports off their queue and its dead
                  letters, writes them to the ledger and settles each
                  environment (`Batches.ts` decides, `MeterWorker.ts`
-                 wires)
+                 wires), telling each its terms with the settle
+                 (`Terms.ts`: its workspace from the ledger, the month's
+                 `billable` and `requests_rejected`, the plan, billing's
+                 `Terms.of`; the terms of no plan with billing off or no
+                 workspace, and none at all when a read fails),
+                 docs/billing.md
   notifier/      Worker: takes notices off their queue, looks up what
                  each needs (`DirectoryFacts.ts`), words it and posts it
                  to Slack, to the channels operators chose (read from
@@ -437,11 +467,21 @@ contexts/      bounded contexts: pure domain and use cases
                  attempt; who asked for a replay or a check made again is
                  `by` on its event, a label as a secret's setter is.
                  Retention (`domain/Retention.ts`: when a request ages
-                 out, a held one at 7 days at most, and when to run
-                 again; `Pruning`, on the `RetentionPolicy` port, which
-                 the deployment's setting fills today and a plan later,
-                 and `RetentionWakeup`): a request with no pending
-                 delivery, deleted whole (`RequestRepository.prune`)
+                 out, a held one at 7 days at most, when to run again,
+                 and the storage ceiling; `Pruning`, on the
+                 `RetentionPolicy` port and `RetentionWakeup`): a
+                 request with no pending delivery, deleted whole
+                 (`RequestRepository.prune`), and past the storage
+                 ceiling the oldest settled whatever the retention
+                 (`DatabaseSize`, asked after every webhook). What
+                 the environment was last told to hold to
+                 (`domain/Limits.ts`: `Intake`, until when a sender's
+                 webhooks, or the held ones, are refused, which
+                 `Requests.receive` acts on with `AllowanceReached` and
+                 `HeldNotKept`; and how many days history is kept,
+                 which win over the deployment's setting in
+                 `RetentionPolicy.told`), kept by `Limiting` on the
+                 `LimitsRepository` port
   routing/       which destinations a source's webhooks go to, and what is
                  said of a source (`sources.<name>.verify`), kept as
                  written and never read; which destination URLs the cloud
@@ -485,14 +525,35 @@ contexts/      bounded contexts: pure domain and use cases
                  views of an environment's lists (`SavedViews`, the value
                  in `domain/SavedView.ts`: a name and a list's search, at
                  most 50 a person in an environment), whose owner
-                 `Access.toOwnViews` says
-  usage/         what an environment counts by the hour (its meters) and
-                 how it reports them to the ledger (`Metering`: report,
+                 `Access.toOwnViews` says; and how large a workspace is,
+                 for whoever holds it to a plan (`WorkspaceSizes`, a port
+                 of counts asked after `Access`), and who may read what a
+                 workspace used (`Access.toWorkspaceUsage`: a member, or a
+                 key of one of its environments)
+  usage/         what an environment counts by the hour (its meters, and
+                 `billable`, the unit plans are priced in, `Billable.ts`)
+                 and how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
                  (record a batch of reports, attribute an environment,
                  keep a dead letter) and `UsageReads` (totals, series,
                  workspaces, environments over a `UsageRange` and a
-                 `UsageScope`), docs/usage.md
+                 `UsageScope`, and which workspace each environment is
+                 attributed to, `ownersOf`), docs/usage.md
+  billing/       what a workspace's plan allows (docs/billing.md): Free,
+                 Pro and Scale as data, the one place any number of a
+                 plan is written (`Plan.ts`, and its `Catalog`, which a
+                 local stack's smaller Free allowance changes), the period
+                 (`BillingPeriod.ts`: the calendar month in UTC), where
+                 usage stands against the allowance (`Allowance.ts`: `ok`,
+                 `near`, `reached`, `refused`), the terms an environment
+                 is held to (`Terms.ts`), whether adding something takes
+                 a workspace past a plan's limit, and the words for it
+                 (`Limits.ts`: environments, members, workspaces a person
+                 owns, retries), and the two settings
+                 (`BillingSettings.ts`: `DURABLEHOOKS_BILLING`, off with
+                 sign-in off; `DURABLEHOOKS_FREE_ALLOWANCE`). Its use case:
+                 `Plans` (no row is Free), on the
+                 `WorkspacePlanRepository` port
   alerts/        what a tenant is told of their own environment's issues
                  (docs/definition.md, "Alerts"): who is told
                  (`AlertSettings`: mail, a webhook shown by its host and
@@ -560,7 +621,13 @@ adapters/      implementations of the contexts' ports
                  Alerts' settings, the webhook encrypted, in
                  `alert_settings` (`AlertSettingsRepositorySqlite.ts`), and
                  what the rate rule keeps, `alert_destinations` and
-                 `alert_issues` (`AlertStateSqlite.ts`)
+                 `alert_issues` (`AlertStateSqlite.ts`). The terms last
+                 told, one row of `limits` (`LimitsRepositorySqlite.ts`).
+                 What retention deletes, a batch in one transaction, read
+                 by a named index (`RequestRepositorySqlite.ts`, `prune`).
+                 The rows each path writes are pinned in
+                 `test/RowsWritten.test.ts`, which docs/billing.md's
+                 prices rest on
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
@@ -573,7 +640,12 @@ adapters/      implementations of the contexts' ports
                  threads it keeps in Slack, `ThreadsD1.ts`; and
                  `notice_channels`, the Slack channels operators chose,
                  `ChannelChoicesD1.ts`, which the notifier reads through
-                 `CachedChannelChoices.ts`), invitations
+                 `CachedChannelChoices.ts`), each workspace's plan
+                 (`workspace_plans`, `WorkspacePlanRepositoryD1.ts`; no
+                 row is Free, and nothing writes one yet), how large a
+                 workspace is for its plan's limits (`WorkspaceSizesD1.ts`:
+                 its environments but local ones, its members and pending
+                 invitations, the workspaces a person owns), invitations
                  read from Better Auth's table and written through its
                  server API (`InvitationRepositoryD1.ts`,
                  `InvitedAddressesD1.ts`), and
@@ -881,7 +953,13 @@ its last attempt not a success), then **Failed** (deliveries failed in
 the window); more than two are one banner. Each says what it last
 answered, how many wait and when the next attempt is, and links to the
 Deliveries list narrowed to it and `pending` or `failed`. A source with no
-secret, or failing every check, has its banner between the two. Each
+secret, or failing every check, has its banner between the two. Where
+billing is on, the workspace's usage has one from `near` its allowance
+on (`domain/Usage.ts`, `bannerOf`; `GetWorkspaceUsage`, read with the
+`workspaceId` prop): billable deliveries used of it this month and **View
+usage**, to Settings' Usage, after every other banner, and first of all,
+destructive, once webhooks are `refused`; nothing with billing off or a
+read that failed. Each
 figure is a label, a value and at most one line under it, a comparison or
 the one number that qualifies it, and nothing when there is nothing to
 say. Delivered is a share of everything settled in the window and
@@ -1183,7 +1261,22 @@ and signs out, which leaves the address, so the way in returns the person
 here. A browser that cannot make one is not offered to, and not told why.
 Only an answer of `GetSignInMethods` that says off hides Passkeys and the
 invitations; a read that failed is one line beside the sections with Try
-again (`ReadMethodsAgain`, which invalidates `SignInMethodsTag`).
+again (`ReadSettingsAgain`, which invalidates `SignInMethodsTag` and
+`UsageTag`).
+
+Usage in Settings: where billing is on (`GetWorkspaceUsage`, the
+workspace's `GET /v1/workspaces/:id/usage`, tagged `UsageTag` and read
+each minute, since nothing pushes it), the workspace's sections have
+Usage (`?section=usage`, `UsageSection.ts`, a view function of the
+answer Settings read): the plan's name as the head's badge and the
+period's days in UTC as its meta; billable deliveries of the allowance on
+`#ui/gauge`, why a delivery is the unit in an `InfoTip`, and a badge from
+`near` on (`Near limit`, `Limit reached`, `Refused until 1 Jan`); history
+kept and the environments, members and retries allowed; and each
+environment's billable deliveries and share. It offers nothing to buy.
+`{ billing: false }` lists no Usage, and its address shows General; a
+read that failed is the same one line as the sign-in methods', with Try
+again. Its words are `domain/Usage.ts`, which the Overview shares.
 
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
@@ -1533,27 +1626,54 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     `request_bytes`, until it is released, when it counts on those and
     its deliveries on `deliveries`, which counts every delivery created
     (received, released, or made by a replay for a destination connected
-    since), never one reopened or retried; a test event's request and
+    since), never one reopened or retried, and on `billable`, the unit
+    plans are priced in (docs/billing.md), in the same upsert: a webhook
+    counts its deliveries, or one with none, times its body's 64 KiB
+    chunks (`Billable.ts` in the usage context); a test event's request and
     deliveries are on no meter, and its attempts are counted as any.
-13. Each member has a local environment of their own in each workspace
+    The meter may tell each environment its terms with the settle
+    (`settleUsage(hours, terms)`, docs/billing.md): the object keeps the
+    last in one row and acts on them. While `refuseUntil` is ahead,
+    `Requests.accepting` refuses a sender's webhook with
+    `AllowanceReached` before anything is checked, stored or counted, and
+    ingest answers 429 with `Retry-After` until then, at most a day; while
+    `refuseHeldUntil` is, a webhook its verdict would hold is refused with
+    `HeldNotKept`, answered 401 as a held one is, and kept nowhere. A test
+    event is refused by neither. A refusal ends by itself when its moment
+    passes.
+13. Retention is the alarm's fourth asker (`RetentionWakeup`). How long
+    an environment keeps its history is `RetentionPolicy`
+    (`RetentionPolicy.told`): the days its terms say (a plan's, with
+    billing on), else the deployment's `DURABLEHOOKS_RETENTION_DAYS`
+    (read in the environment Worker's outer Effect), else for good. A
+    request received that long ago, and none of whose deliveries is
+    pending (a cancelled one is settled), is deleted whole (`Pruning.run`,
+    the delivery context): its deliveries, their attempts, the change
+    log's rows about any of them (the log is kept as long as its request,
+    step 11) and the issues' `issue_deliveries`, in one transaction, a
+    hundred requests a run. A held one goes at the shorter of the
+    retention and 7 days. The check that nothing is pending and the delete
+    are one transaction, so nothing is claimed in between, and a claim is
+    only ever of a pending delivery: an attempt reported for a delivery
+    since deleted (a claim that lapsed) is `DeliveryNotFound`, which the
+    dispatcher acks and the relay answers `Forgotten`. It runs on
+    retention's own time on the alarm, asked for when a request is stored
+    (`Requests.receive`, `Pruning.wakeFor`: when it will age out), as an
+    instance starts, when the terms told change (`Limiting.tell`) and
+    after each run (`Retention.nextRun`: when the oldest ages out, no
+    sooner than an hour after a run, 10 seconds after one that deleted a
+    whole batch). A paused environment is still pruned. Deleting counts on
+    no meter and writes nothing to the change log, and issues, the
+    counts, verdict counts and `usage_hours` are never deleted. Past the
+    storage ceiling (8 GB of the 10 an object may hold), a run also
+    deletes the oldest settled requests, whatever the retention, and
+    every webhook asks for a run while the database is past it
+    (`Pruning.checkSize`). With no retention and under the ceiling,
+    nothing is asked or run.
+14. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary
     environment: none of the steps above changes for it.
-14. Where the deployment sets `DURABLEHOOKS_RETENTION_DAYS` (read in the
-    environment Worker's outer Effect, into `RetentionPolicy`), a
-    request received that long ago, and none of whose deliveries is
-    pending, is deleted whole (`Pruning.run`, the delivery context): its
-    deliveries, their attempts, the change log's rows about any of them
-    and the issues' `issue_deliveries`, in one transaction, a hundred
-    requests a run. A held one goes at the shorter of the retention and
-    7 days. It runs on retention's own time on the alarm, asked for when
-    a request is stored (`Requests.receive`, `Pruning.wakeFor`: when it
-    will age out), as an instance starts and after each run
-    (`Retention.nextRun`: when the oldest ages out, no sooner than an
-    hour after a run, 10 seconds after one that deleted a whole batch).
-    A paused environment is still pruned. Deleting counts on no meter
-    and writes nothing to the change log, and counts, verdict counts and
-    `usage_hours` are never deleted. Unset, nothing is asked or run.
 
 Contexts never import each other. `EnvironmentCore.ts` hosts routing,
 delivery and signatures and joins them: it is the only place that knows
@@ -1767,6 +1887,26 @@ tests set. The API, ingest and admin Workers all read that switch.
   stack's developer's, as `local`; a key is `Forbidden`. A name and a
   search are checked after access (`InvalidSavedView`, 400); the 51st is
   `TooManySavedViews` (409), refused by the insert itself.
+- **A plan's limits, and what a workspace used.** Only with billing on
+  (`DURABLEHOOKS_BILLING`, docs/billing.md); off, none of this refuses
+  anything. The API Worker holds a workspace to its plan before the use
+  case runs, after `Access` has said the caller may do the thing at all
+  (`PlanLimits.ts`, the rule in `contexts/billing`'s `Limits.ts`, the
+  counts tenancy's `WorkspaceSizes`), refusing with `PlanLimitReached`
+  (403: the limit, the plan, its number, and a message `dh` prints as it
+  is): a third environment on Free (a member's local one never counted
+  or refused); an invitation where members and pending invitations make
+  three (not counting one it replaces), and accepting one where the
+  members already do; a third Free workspace a person owns, also in the
+  organization plugin's `beforeCreateOrganization` (`Auth.ts`), so its own
+  route is held too; routing applied with a destination given more
+  retries than the plan's (Free 9; a connection gives none, so connecting
+  asks nothing of the plan). A workspace already past a limit keeps what
+  it has. `GET /v1/workspaces/<id>/usage` (`UsageGroup`) answers the plan,
+  the period, the billable deliveries used in it from the ledger, the
+  state and each environment's share, to a member or a key of one of its
+  environments (`Access.toWorkspaceUsage`); with billing off,
+  `{ billing: false }`.
 - **A local environment.** `POST /v1/workspaces/<id>/environments/local`
   answers the caller's own local environment in that workspace, making it
   the first time (`Environments.local`, behind `Access.toWorkspace`): only
@@ -2070,8 +2210,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   when the stack deploys, among them `verification` (codes, encrypted)
   and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
   `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`,
-  `code_tries`, `invitation_mails`, `client_counts`, `saved_views`) are in
-  `adapters/d1`;
+  `code_tries`, `invitation_mails`, `client_counts`, `saved_views`,
+  `workspace_plans`) are in `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A
@@ -2766,6 +2906,17 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   by the cloud: `dh listen` decides for itself (`SendTo.ts`), and
   `adapters/http`, which it shares, knows nothing of the rule. Never
   follow a redirect in the sender: its target is not checked.
+- **Billing is off unless a stack says so, and Free's allowance moves
+  only locally.** `DURABLEHOOKS_BILLING` is off by default, and off with
+  sign-in off whatever it says; read in the meter's outer Effect through
+  `contexts/billing/src/domain/BillingSettings.ts`, where any other Worker
+  that enforces a plan reads it too, never on its own.
+  The API Worker and the sign-in system's hook in `Auth.ts` read it the
+  same way. Off, the meter tells every environment the terms of no plan,
+  the API refuses nothing for a plan and its usage endpoint answers
+  `{ billing: false }`, so only `billing.test.ts` sees anything refused. `DURABLEHOOKS_FREE_ALLOWANCE`
+  gives Free a smaller allowance so a test passes it with a handful of
+  webhooks; `alchemy.run.ts` refuses it on a deployed stage.
 - **A custom domain needs its zone in the account being deployed to.**
   `DURABLEHOOKS_DOMAIN` gives each Worker its hostname (the site at the
   domain, `api.`, `in.`). Leave it unset for local work and tests, and for
@@ -3417,8 +3568,8 @@ bun alchemy dev --stage dev_<name>`.
   backfill.
 - **A test event's request and deliveries are on no usage meter; its
   attempts are.** They are real sends to a real destination. A released
-  request is counted on `requests`, and its deliveries on `deliveries`,
-  when it is released; its `requests_rejected` stays.
+  request is counted on `requests`, and its deliveries on `deliveries`
+  and `billable`, when it is released; its `requests_rejected` stays.
 - **On a source's screen, what comes and goes is keyed.** An element added
   or removed before a component's position draws the component anew, and
   what a person just did in it (a test event's result) is gone. The

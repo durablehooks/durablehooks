@@ -1,0 +1,60 @@
+# CodeQL: GitHub's static analysis, over the TypeScript and over the
+# workflows themselves, with its findings in the repository's Security tab
+# (code scanning). It runs on pull requests, on every push to `main`, and
+# once a week, so a query added upstream reaches code nobody has changed.
+#
+# It is not a required check: CI is (ci.yml). Its alerts are read and put
+# right like CodeRabbit's findings, and a pull request does not wait on it.
+#
+# Nothing is built for it (`build-mode: none`): TypeScript and workflows are
+# read as source. What is not ours to fix is left out (`paths-ignore`):
+# built output, generated files and the vendored reference source in
+# `repos/`, which is gitignored and so never checked out here anyway.
+name: CodeQL
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "27 4 * * 1"
+
+# A new push to a pull request cancels its run in progress.
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # the source
+      security-events: write # the results, to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config: |
+            paths-ignore:
+              - repos
+              - "**/node_modules"
+              - "**/dist"
+              - "**/dist-*"
+              - "**/generated"
+              - "**/*.building"
+              - .alchemy
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}

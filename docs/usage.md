@@ -15,8 +15,8 @@ backfill, the counts written beside the chart's (`MeterRows.ts`) and
 `UsageDatabaseResource.ts`), and its use cases in `contexts/usage`
 (`Ledger`, `UsageReads`, behind `LedgerRepository` and `Owners`) on
 `LedgerRepositoryD1.ts` and `OwnersD1.ts`. In the object
-(`apps/environment`): `Metering` runs, the alarm has two askers
-(`Alarm.ts`), reports go on the `UsageReportsEu` queue
+(`apps/environment`): `Metering` runs, usage is one of the alarm's four
+askers (`Alarm.ts`), reports go on the `UsageReportsEu` queue
 (`UsageReportQueueResource.ts`), `settleUsage` and `usageHours` are calls,
 and a purge hands the final reports to the queue, then keeps and answers
 them. The meter Worker
@@ -85,16 +85,17 @@ marks:
 
 One row per hour in each object, a column per meter:
 
-| Meter               | Counts                                          | Billable?       |
-| ------------------- | ----------------------------------------------- | --------------- |
-| `requests`          | Webhooks accepted and stored, or released.      | The candidate.  |
-| `request_bytes`     | The bodies of those, in bytes.                  | Recorded.       |
-| `deliveries`        | Deliveries created for those, not retries.      | Recorded.       |
-| `attempts`          | Attempts the dispatcher made, a retry included. | Recorded.       |
-| `relay_attempts`    | Attempts a machine running `dh listen` made.    | Recorded.       |
-| `delivered`         | Deliveries settled as delivered.                | No: for health. |
-| `failed`            | Deliveries settled as failed.                   | No: for health. |
-| `requests_rejected` | Webhooks stored and held by verification.       | Not decided.    |
+| Meter               | Counts                                                   | Billable?          |
+| ------------------- | -------------------------------------------------------- | ------------------ |
+| `requests`          | Webhooks accepted and stored, or released.               | Recorded.          |
+| `request_bytes`     | The bodies of those, in bytes.                           | Recorded.          |
+| `deliveries`        | Deliveries created for those, not retries.               | Recorded.          |
+| `billable`          | Billable deliveries: deliveries (at least one) × chunks. | The unit.          |
+| `attempts`          | Attempts the dispatcher made, a retry included.          | Recorded.          |
+| `relay_attempts`    | Attempts a machine running `dh listen` made.             | Recorded.          |
+| `delivered`         | Deliveries settled as delivered.                         | No: for health.    |
+| `failed`            | Deliveries settled as failed.                            | No: for health.    |
+| `requests_rejected` | Webhooks stored and held by verification.                | For a limit alone. |
 
 A webhook refused (paused, unknown address, too large) is never stored, so
 it is not counted. A delivery the sweep fails as `Unreachable` counts as
@@ -130,17 +131,29 @@ is released. The meter begins with the migration that added it
 from webhooks received to deliveries without a history of its own
 missing for long.
 
+A billable delivery (docs/billing.md, "The unit") is counted on
+`billable`, in the same upsert as `deliveries`, so it writes no row of its
+own: a webhook received, or released, counts its deliveries, or one if
+routing sends it nowhere, times its chunks; a delivery a replay creates
+for a destination connected since counts its webhook's chunks. A chunk is
+64 KiB of body, and every body is at least one
+(`contexts/usage/src/domain/Billable.ts`). A held webhook counts nothing
+until it is released, and a replay that reopens a delivery and a retry
+count nothing. The meter begins with the migration that added it
+(`billable_meter`), with no backfill.
+
 A test event (`dh trigger`, the dashboard's **Send test event**) is sent
 by Durablehooks itself, so its request is counted on none of `requests`,
-`request_bytes`, `deliveries` and `requests_rejected`, whatever its
+`request_bytes`, `deliveries`, `billable` and `requests_rejected`, whatever its
 verdict, held or released, and so are the deliveries a replay of it
 creates. The attempts made delivering it are real sends to the
 customer's destination, and are counted on `attempts`, `relay_attempts`,
 `delivered` and `failed` as any are.
 
-Which meters are billed, and at what price, is not in the schema. Every
-meter is recorded the same way, so the choice can be made, or changed,
-without touching an object.
+Which meters are billed, and at what price, is not in the schema: the
+plans are `billable`'s (docs/billing.md). Every meter is recorded the
+same way, so the choice can be made, or changed, without touching an
+object.
 
 The object also reads the size of its database when it reports
 (`storage_bytes`). It is a reading, not a count: the ledger keeps the
@@ -151,8 +164,8 @@ object may hold **[read]**, and is there if storage is ever billed.
 
 **The meter is not the chart's counts.** `request_stats` and
 `delivery_stats` are five-minute slots by source and destination, for the
-overview's chart, and are not pruned either: retention
-(`DURABLEHOOKS_RETENTION_DAYS`) deletes requests, deliveries and
+overview's chart, and are not pruned either: retention (a plan's days,
+or `DURABLEHOOKS_RETENTION_DAYS`) deletes requests, deliveries and
 attempts, never a count, so a chart over a week counts requests a short
 retention no longer lists. The meter is by hour, has no source or
 destination, and is never pruned: it is small (a row an hour) and it is
@@ -256,6 +269,22 @@ unsettled, which the wait before sending again doubles with. (Its
    it stored. The object sets `settled_version`. A count added since leaves
    the row unsettled, and it is reported again.
 
+   **Terms.** A settle may also carry the environment's terms
+   (docs/billing.md, "Where it is decided"): how many days to keep its
+   history, and until when to refuse a sender's webhooks, or the held
+   ones (`Terms` in `apps/environment`, each field nullable). The object
+   keeps the last terms it was told in one row (`limits`), written only
+   when they changed (`Limiting.tell`), and acts on them: `receive`
+   refuses (`AllowanceReached`, which ingest answers 429 with
+   `Retry-After`; `HeldNotKept`, answered 401 as a held webhook is),
+   storing and counting nothing, and retention prunes by their days,
+   which win over the deployment's `DURABLEHOOKS_RETENTION_DAYS`
+   (`RetentionPolicy.told`). A settle without terms changes nothing kept
+   of them, so a meter from before terms changes nothing. An object never
+   told any refuses nothing and keeps history as the deployment says. The
+   delivery context keeps them in its own words (`Limits`), and
+   `EnvironmentLive.ts` maps one to the other.
+
 A report that cannot be queued fails nothing. The alarm does not throw for
 it: an alarm is retried only six times **[read]**, so the object logs and
 asks to be woken again, as the sweep does for the dispatch queue. Nor for
@@ -272,7 +301,7 @@ from its stored requests (`RecordedEnvironmentId.ts`). An object that
 knows neither has stored nothing, so it has counted nothing: its alarm
 logs that and reports nothing.
 
-### The one alarm, two askers
+### The one alarm, four askers
 
 Today only the sweep asks for the alarm, and a paused environment takes it
 back (`Sweep.run`, `Pauses.pause`). A paused environment may still hold
@@ -290,11 +319,19 @@ the rule already (AGENTS.md, and Cloudflare's "Avoid letting independent
 timer owners overwrite the same object's alarm" **[read]**). When an
 instance starts it asks for both (`Sweep.schedule`, `Metering.schedule`).
 
+Two more askers came after usage, each with its own time and key, and
+each run only once its own time has come: alerts (`AlertsWakeup`, when an
+alert the rate rule held is due) and retention (`RetentionWakeup`, when
+the oldest request kept ages out, soon again while a batch left more, or
+at once when the database is past the storage ceiling;
+docs/definition.md, "Retention"). The rules for all four are
+`AlarmTimes.ts`; a new asker is a time there, never a call of its own.
+
 Metering asks after every webhook, so asking is cheap: the instance keeps
-the two times and the alarm's in memory, and an ask that changes nothing
+the times and the alarm's in memory, and an ask that changes nothing
 touches no storage. An instance that is evicted loses that memory; the
 next reads the times and the alarm again when first asked, and asks for
-both when it starts.
+each when it starts.
 
 The flush interval is five minutes unless `DURABLEHOOKS_USAGE_FLUSH_SECONDS`
 says otherwise (in seconds, a fraction of one on a local stack only);
@@ -581,7 +618,9 @@ the invoice cannot then disagree.
 
 ## 5. What billing will need, and what is ready for it
 
-Not built in this plan. Listed so nothing above has to change for it.
+Partly built: plans, limits and retention are docs/billing.md, and what
+of them stands today is said beside each below. Nothing above changed for
+them.
 
 - **Periods.** A scheduled run closes a workspace's period a few hours
   after it ends: one frozen row per workspace, period and meter, summed
@@ -591,16 +630,25 @@ Not built in this plan. Listed so nothing above has to change for it.
 - **The provider.** Behind a port. Quantities are pushed with a key made
   of the workspace, the meter and the day, so a push sent twice bills
   once.
-- **Limits.** When the meter sees a workspace cross a line it tells that
-  workspace's objects, which enforce it at ingest from their own storage,
-  as a pause is enforced. An object never asks per webhook. The lag is
-  the flush interval.
-- **Plans and subscriptions.** In the control database, mirrored from the
-  provider.
+- **Limits.** Built. After recording a batch, the meter sums each
+  touched workspace's `billable` and `requests_rejected` over its period
+  from the ledger's days (`UsageReads.workspaces`, the environments'
+  workspaces from `UsageReads.ownersOf`), reads the workspaces' plans,
+  and tells each environment its terms with the settle it sends anyway
+  (`apps/meter/src/Terms.ts`, billing's `Terms.of`). The object keeps the
+  last it was told and enforces them at ingest from its own storage, as a
+  pause is enforced: it never asks per webhook. The lag is the flush
+  interval. Billing is off unless `DURABLEHOOKS_BILLING` says otherwise,
+  and then every environment is told the terms of no plan.
+- **Plans and subscriptions.** Plans are data (`contexts/billing`); a
+  workspace's plan is a row of the control database's `workspace_plans`,
+  Free with none. Nothing writes a row yet: mirroring the provider's
+  subscriptions is the next pull request.
 
-Open, for then: which meter is billed (the plan assumes `requests`), what
-a free plan does at its limit, the provider, and whether a period is a
-calendar month in UTC or a subscription's own.
+Decided since (docs/billing.md): the meter billed is `billable`, not
+`requests`; Free is refused at 110% of its allowance until the period
+ends; the provider is Polar; a period is the calendar month in UTC until
+a subscription has a cycle of its own.
 
 ## 6. The build plan
 

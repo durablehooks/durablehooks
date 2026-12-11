@@ -137,3 +137,36 @@ export const DaysFromString = Schema.String.check(
 
 /** A retention of so many days. */
 export const ofDays = (days: number): Duration.Duration => Duration.days(days);
+
+/**
+ * Past this many bytes an environment's database is pruned for size,
+ * whatever its retention: 8 GB of the 10 GB a Durable Object may hold
+ * (docs/billing.md, "The storage ceiling"). Without it a busy environment
+ * on a long history, or on none, fails at ingest when the limit is reached.
+ */
+export const ceilingBytes = 8 * 1024 ** 3;
+
+/** Whether a database of `bytes` (`null`: not known) is past `ceiling`. */
+export const overCeiling = (bytes: number | null, ceiling: number): boolean =>
+  bytes !== null && bytes > ceiling;
+
+/**
+ * Whether a run that pruned for size should run again soon: it pruned a
+ * whole batch, the database is smaller for it, and still past the
+ * ceiling. One that did not make it smaller is not run again on its own,
+ * which would delete everything settled: SQLite reuses the pages a delete
+ * frees before it grows, so a database that does not shrink at least stops
+ * growing, and the next webhook past the ceiling asks again
+ * (`Pruning.checkSize`).
+ */
+export const shrinking = (options: {
+  readonly before: number | null;
+  readonly after: number | null;
+  readonly ceiling: number;
+  readonly full: boolean;
+}): boolean =>
+  options.full &&
+  options.before !== null &&
+  options.after !== null &&
+  options.after < options.before &&
+  overCeiling(options.after, options.ceiling);

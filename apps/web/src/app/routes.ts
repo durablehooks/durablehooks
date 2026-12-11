@@ -40,6 +40,8 @@ export const SettingsSection = Schema.Literals([
   "members",
   "keys",
   "environments",
+  /** The workspace's plan and what it used: only where billing is on. */
+  "usage",
   /** Who is told when one of the environment's destinations fails. */
   "alerts",
   /** The person's own passkeys, not the environment's or the workspace's. */

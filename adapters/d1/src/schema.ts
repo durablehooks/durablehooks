@@ -323,6 +323,22 @@ export const savedViews = sqliteTable(
   ],
 );
 
+/**
+ * Each workspace's plan (`WorkspacePlanRepositoryD1.ts`, docs/billing.md):
+ * a row for a workspace on a plan other than Free, which a workspace with
+ * none is on. Written by billing (a subscription) and by an operator who
+ * grants one, both still to come; read by the meter Worker for every batch
+ * it records, by the workspaces in it, and by the API Worker.
+ */
+export const workspacePlans = sqliteTable("workspace_plans", {
+  /** The sign-in system's organization. */
+  workspaceId: text("workspace_id").primaryKey(),
+  /** `free`, `pro` or `scale`, as `Plan.ts` names them. */
+  plan: text("plan").notNull(),
+  /** When the row last changed, in milliseconds since the Unix epoch. */
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const relations = defineRelations({
   environments,
   apiKeys,
@@ -337,4 +353,5 @@ export const relations = defineRelations({
   noticeThreads,
   noticeChannels,
   savedViews,
+  workspacePlans,
 });

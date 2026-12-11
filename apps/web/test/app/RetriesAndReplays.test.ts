@@ -651,6 +651,7 @@ describe("OverviewPage", () => {
       ingest,
       freshness: "live",
       local: null,
+      workspaceId: null,
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>

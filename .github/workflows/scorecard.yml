@@ -1,0 +1,51 @@
+# OpenSSF Scorecard: scores how the repository is kept (pinned actions,
+# token permissions, branch protection, code review, dangerous workflows
+# and the rest), publishes the result to api.scorecard.dev for the
+# README's badge, and puts each check that falls short in the Security tab
+# (code scanning). As the action's README sets it up: on every push to
+# `main`, once a week (the Maintained check counts recent activity), and
+# when branch protection changes. Scorecard reads only the default branch.
+#
+# It is not a required check: CI is (ci.yml), and nothing here runs on a
+# pull request.
+name: Scorecard
+
+on:
+  branch_protection_rule:
+  schedule:
+    - cron: "41 5 * * 1"
+  push:
+    branches: [main]
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+# Scorecard restores and saves nothing.
+cache-mode: none
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ github.event.repository.default_branch == github.ref_name }}
+    permissions:
+      security-events: write # the results, to code scanning
+      id-token: write # signs what is published to api.scorecard.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: ${{ !cancelled() }}
+        with:
+          sarif_file: results.sarif
+          category: scorecard

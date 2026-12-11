@@ -38,6 +38,9 @@
       "path": "contexts/alerts"
     },
     {
+      "path": "contexts/billing"
+    },
+    {
       "path": "adapters/sqlite"
     },
     {

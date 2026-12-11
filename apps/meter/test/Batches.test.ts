@@ -3,11 +3,14 @@
  * as a dead letter and acknowledged, the rest are recorded together, and
  * each environment is told what the ledger holds; a record that fails
  * fails the batch, a settle that fails does not, and a deleted environment
- * is passed over. And off the dead-letter queue, each message is kept.
+ * is passed over; each is settled with its terms, and without any when
+ * they cannot be worked out. And off the dead-letter queue, each message
+ * is kept.
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
+import { Terms } from "@durablehooks/environment/Terms";
 import { UsageReportMessage } from "@durablehooks/environment/UsageReportQueueResource";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -47,6 +50,8 @@ interface Seen {
   readonly recorded: Array<ReadonlyArray<UsageReport>>;
   readonly letters: Array<Batches.Letter>;
   readonly settled: Array<Settlement>;
+  /** The terms each settle carried, by environment. */
+  readonly terms: Map<EnvironmentId, Terms | undefined>;
   readonly acked: Array<string>;
 }
 
@@ -62,9 +67,18 @@ const meter = (
     readonly settle?: (
       settlement: Settlement,
     ) => Effect.Effect<void, EnvironmentGone | EnvironmentUnreachable>;
+    readonly terms?: (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+    ) => Effect.Effect<ReadonlyMap<EnvironmentId, Terms>, PersistenceError>;
   } = {},
 ) => {
-  const seen: Seen = { recorded: [], letters: [], settled: [], acked: [] };
+  const seen: Seen = {
+    recorded: [],
+    letters: [],
+    settled: [],
+    terms: new Map(),
+    acked: [],
+  };
   const batches = Batches.make({
     record: (reports) =>
       Effect.sync(() => seen.recorded.push(reports)).pipe(
@@ -81,10 +95,22 @@ const meter = (
         ),
       ),
     deadLetter: (letter) => Effect.sync(() => seen.letters.push(letter)),
-    settle: (settlement) =>
-      Effect.sync(() => seen.settled.push(settlement)).pipe(
-        Effect.andThen(options.settle?.(settlement) ?? Effect.void),
-      ),
+    terms:
+      options.terms ??
+      ((environmentIds) =>
+        Effect.succeed(
+          new Map(
+            environmentIds.map((id) => [
+              id,
+              Terms.none(DateTime.makeUnsafe(0)),
+            ]),
+          ),
+        )),
+    settle: (settlement, terms) =>
+      Effect.sync(() => {
+        seen.settled.push(settlement);
+        seen.terms.set(settlement.environmentId, terms);
+      }).pipe(Effect.andThen(options.settle?.(settlement) ?? Effect.void)),
   });
   const message = (id: string, body: unknown): Batches.Message => ({
     id,
@@ -222,6 +248,67 @@ describe("Batches.reports", () => {
     }),
   );
 
+  it.effect("settles each environment with its terms", () =>
+    Effect.gen(function* () {
+      const refused = new Terms({
+        historyDays: 3,
+        refuseUntil: DateTime.makeUnsafe("2026-12-01T00:00:00Z"),
+        refuseHeldUntil: null,
+        decidedAt: DateTime.makeUnsafe("2026-11-20T00:00:00Z"),
+      });
+      const asked: Array<ReadonlyArray<EnvironmentId>> = [];
+      const { batches, seen, message } = meter({
+        terms: (environmentIds) =>
+          Effect.sync(() => {
+            asked.push(environmentIds);
+            // Globex is left out: it is settled without terms.
+            return new Map([[acme, refused]]);
+          }),
+      });
+
+      yield* batches.reports([
+        message("m1", encode(reportOf(acme, 2))),
+        message("m2", encode(reportOf(globex, 3))),
+      ]);
+
+      expect(asked).toEqual([[acme, globex]]);
+      expect([...seen.terms.entries()]).toEqual([
+        [acme, refused],
+        [globex, undefined],
+      ]);
+    }),
+  );
+
+  it.effect(
+    "terms that cannot be worked out leave the batch whole, settled without terms",
+    () =>
+      Effect.gen(function* () {
+        const { batches, seen, message } = meter({
+          terms: () =>
+            Effect.fail(
+              new PersistenceError({
+                operation: "WorkspacePlanRepository.plansOf",
+                cause: "the control database is down",
+              }),
+            ),
+        });
+
+        const exit = yield* Effect.exit(
+          batches.reports([
+            message("m1", encode(reportOf(acme, 2))),
+            message("m2", encode(reportOf(globex, 3))),
+          ]),
+        );
+
+        expect(exit).toEqual(Exit.void);
+        expect(seen.settled).toEqual([
+          settlementOf(acme, 2),
+          settlementOf(globex, 3),
+        ]);
+        expect([...seen.terms.values()]).toEqual([undefined, undefined]);
+      }),
+  );
+
   it.effect("a batch of nothing but bad messages records nothing", () =>
     Effect.gen(function* () {
       const { batches, seen, message } = meter();
@@ -273,6 +360,7 @@ describe("Batches.deadLetters", () => {
     Effect.gen(function* () {
       const batches = Batches.make({
         record: () => Effect.succeed([]),
+        terms: () => Effect.succeed(new Map()),
         deadLetter: () =>
           Effect.fail(
             new PersistenceError({

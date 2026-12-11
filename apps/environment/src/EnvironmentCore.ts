@@ -111,10 +111,19 @@
  * context's `Pruning`: on retention's own wake-up it deletes the oldest
  * requests that have aged out, whole, a batch at a time. How long an
  * environment keeps its history is the `RetentionPolicy` port, filled
- * here from `DURABLEHOOKS_RETENTION_DAYS`, a whole number of days; unset,
- * nothing is pruned, and nothing is read, written or asked for it. A
- * workspace's plan will fill the same port later. A paused environment is
- * pruned all the same.
+ * here from the terms the environment was last told and, where they say
+ * no number of days, `DURABLEHOOKS_RETENTION_DAYS`, a whole number of
+ * days (`RetentionPolicy.told`); with neither, nothing is pruned for age.
+ * Past the storage ceiling it prunes the oldest settled requests whatever
+ * either says, and every webhook asks it to check the database's size
+ * (`checkSize`). A paused environment is pruned all the same, and a run
+ * never fails the alarm.
+ *
+ * **Terms** (docs/billing.md) come with the meter's settle (`Terms.ts`),
+ * and are handed to the delivery context in its own words (`limitsOf`):
+ * `Limiting.tell` keeps them, `Requests` refuses by them at `receive` (a
+ * test event never, so its call dies on a refusal rather than say one),
+ * and retention reads their days.
  *
  * **Verifying** (docs/signatures.md) is the other place routing and a
  * context meet: what routing says of a source's `verify`, kept there as
@@ -223,6 +232,8 @@ import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUn
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { Pruning } from "@durablehooks/delivery/application/Pruning";
 import { RetentionPolicy } from "@durablehooks/delivery/application/RetentionPolicy";
+import { DatabaseSize } from "@durablehooks/delivery/application/DatabaseSize";
+import { Limiting } from "@durablehooks/delivery/application/Limiting";
 import { RetentionWakeup } from "@durablehooks/delivery/application/RetentionWakeup";
 import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
@@ -254,6 +265,7 @@ import * as PauseRepositorySqlite from "@durablehooks/sqlite/PauseRepositorySqli
 import * as RequestRepositorySqlite from "@durablehooks/sqlite/RequestRepositorySqlite";
 import * as RoutingRepositorySqlite from "@durablehooks/sqlite/RoutingRepositorySqlite";
 import * as MeterRepositorySqlite from "@durablehooks/sqlite/MeterRepositorySqlite";
+import * as LimitsRepositorySqlite from "@durablehooks/sqlite/LimitsRepositorySqlite";
 import * as RecordedEnvironmentId from "@durablehooks/sqlite/RecordedEnvironmentId";
 import * as SecretRepositorySqlite from "@durablehooks/sqlite/SecretRepositorySqlite";
 import * as StatsRepositorySqlite from "@durablehooks/sqlite/StatsRepositorySqlite";
@@ -301,6 +313,7 @@ import { AlarmStore } from "./AlarmStore.ts";
 import * as Milestones from "./Milestones.ts";
 import { ObjectSockets, type Socket } from "./ObjectSockets.ts";
 import { ObjectStorage } from "./ObjectStorage.ts";
+import { limitsOf, TermsWire } from "./Terms.ts";
 import * as RelaySockets from "./RelaySockets.ts";
 import * as WatcherSockets from "./WatcherSockets.ts";
 import {
@@ -412,6 +425,8 @@ const decodeForce = decode(Schema.UndefinedOr(Schema.Boolean));
 const decodeReplayQuery = decode(ReplayQueryWire);
 const decodeDestinationName = decode(Schema.NullOr(Schema.String));
 const decodeSettledHours = decode(SettledHoursWire);
+/** Absent from a meter from before terms: nothing kept of them changes. */
+const decodeTerms = decode(Schema.UndefinedOr(TermsWire));
 const decodeUsageHoursLimit = decode(UsageHoursLimit);
 const decodeSetSourceSecret = decodeSecretInput(SetSourceSecretWire);
 const decodeRollDestination = decode(RollDestinationSecretWire);
@@ -688,8 +703,10 @@ export const make = (options: Options) =>
       onSome: FlushSchedule.fromInterval,
     });
     // And a retention that is not a whole number of days, at least one.
-    const RetentionPolicyLive = RetentionPolicy.layerWith(
-      Option.map(options.retentionDays, Retention.ofDays),
+    // What the terms the environment is told say wins over it.
+    const deploymentKeep = Option.map(options.retentionDays, Retention.ofDays);
+    const RetentionPolicyLive = RetentionPolicy.told(
+      Effect.succeed(deploymentKeep),
     );
 
     // An object has one alarm, and `Alarm.ts` is the only code that
@@ -860,7 +877,7 @@ export const make = (options: Options) =>
       pause: () => gone,
       resume: () => gone,
       pausedSince: () => gone,
-      settleUsage: (_hours: unknown) => gone,
+      settleUsage: (_hours: unknown, _terms?: unknown) => gone,
       usageHours: (_limit: unknown) => gone,
       // The marker is there, so this answers what it keeps.
       purge: () =>
@@ -899,17 +916,21 @@ export const make = (options: Options) =>
     const UsageReportsLive = Layer.succeed(UsageReports, usageReports);
 
     // The size of this object's SQLite database. A reading, so one that
-    // cannot be taken is null, never a failure.
+    // cannot be taken is null, never a failure. Usage reports it, and
+    // retention prunes past the ceiling by it.
+    const databaseSize = storage.databaseSize.pipe(
+      Effect.map((bytes) =>
+        Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null,
+      ),
+      Effect.orElseSucceed(() => null),
+    );
     const StorageSizeLive = Layer.succeed(
       StorageSize,
-      StorageSize.of({
-        bytes: storage.databaseSize.pipe(
-          Effect.map((bytes) =>
-            Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null,
-          ),
-          Effect.orElseSucceed(() => null),
-        ),
-      }),
+      StorageSize.of({ bytes: databaseSize }),
+    );
+    const DatabaseSizeLive = Layer.succeed(
+      DatabaseSize,
+      DatabaseSize.of({ bytes: databaseSize }),
     );
 
     // Watchers read the change log of this instance's own database.
@@ -1150,7 +1171,8 @@ export const make = (options: Options) =>
         Metering.layer,
         Timelines.layer,
         Issues.layer,
-        Pruning.layer,
+        // Pruning, and the terms it is told, which it reads its days from.
+        Limiting.layer.pipe(Layer.provideMerge(Pruning.layer)),
       ).pipe(
         // A delivery is signed as it is handed out, from routing and the
         // secrets: the third place routing and a context meet.
@@ -1167,6 +1189,9 @@ export const make = (options: Options) =>
         // `Destinations` reads it.
         Layer.provide(DestinationsLive),
         Layer.provideMerge(Routing.layer),
+        // How long history is kept: from the limits told, which it reads
+        // from the same repository `Limiting` writes, and the setting.
+        Layer.provide(RetentionPolicyLive),
         Layer.provide(
           Layer.mergeAll(
             RequestRepositorySqlite.layer,
@@ -1178,6 +1203,7 @@ export const make = (options: Options) =>
             PauseRepositorySqlite.layer,
             MeterRepositorySqlite.layer,
             SecretRepositorySqlite.layer,
+            LimitsRepositorySqlite.layer,
           ),
         ),
         Layer.provide(
@@ -1190,11 +1216,11 @@ export const make = (options: Options) =>
             UsageReportsLive,
             UsageWakeupLive,
             StorageSizeLive,
+            DatabaseSizeLive,
             FlushPolicy.layerWith(flushSchedule),
             // Alerts are told of each issue that opened or was resolved.
             IssueListenerLive,
-            // How long history is kept, and when to prune what aged out.
-            RetentionPolicyLive,
+            // When to prune what aged out.
             RetentionWakeupLive,
           ),
         ),
@@ -1221,6 +1247,7 @@ export const make = (options: Options) =>
     const verification = Context.get(services, Verification);
     const issues = Context.get(services, Issues);
     const pruning = Context.get(services, Pruning);
+    const limiting = Context.get(services, Limiting);
 
     /**
      * Something may have been counted: asks for usage's wake-up. Never
@@ -1494,6 +1521,8 @@ export const make = (options: Options) =>
           receivedAt: options.receivedAt,
         });
         yield* counted;
+        // Past the storage ceiling, retention is asked to run now.
+        yield* pruning.checkSize;
         // A test event, or a webhook held, is not the first webhook.
         yield* milestones.received(received);
         return received;
@@ -1623,9 +1652,20 @@ export const make = (options: Options) =>
             ),
           });
         }),
-      settleUsage: (hours: unknown) =>
+      // The terms kept and acted on, if the meter sent any, then the
+      // hours settled: settled hours are never reported again, so terms
+      // that could not be kept must leave the report to come back with
+      // the next ones.
+      settleUsage: (hours: unknown, terms?: unknown) =>
         refuseIfPurged(
-          decodeSettledHours(hours).pipe(Effect.flatMap(metering.settle)),
+          Effect.gen(function* () {
+            const settled = yield* decodeSettledHours(hours);
+            const told = yield* decodeTerms(terms);
+            if (told !== undefined) {
+              yield* limiting.tell(limitsOf(told), told.decidedAt);
+            }
+            yield* metering.settle(settled);
+          }),
         ),
       usageHours: (limit: unknown) =>
         refuseIfPurged(
@@ -1642,8 +1682,9 @@ export const make = (options: Options) =>
               // A paused environment refuses before a signature is
               // checked: no secret is decrypted for a webhook that will
               // not be taken, and a key that cannot be read does not
-              // turn the 403 into a 503. `Requests.receive` checks too.
-              yield* requests.accepting;
+              // turn the 403 into a 503. Nor while the terms refuse a
+              // sender's webhooks. `Requests.receive` checks too.
+              yield* requests.accepting({ test: false });
               const received = yield* receiveIncoming(incoming, {
                 test: false,
                 receivedAt: yield* DateTime.now,
@@ -1708,8 +1749,15 @@ export const make = (options: Options) =>
               const event = yield* decodeTestEvent(input);
               const source = yield* decodeSourceName(event.source);
               // Refused while paused before anything is decrypted, as a
-              // webhook is.
-              yield* requests.accepting;
+              // webhook is; never for the terms, which the call does not
+              // say.
+              yield* requests
+                .accepting({ test: true })
+                .pipe(
+                  Effect.catchTag("AllowanceReached", (refused) =>
+                    Effect.die(refused),
+                  ),
+                );
               const receivedAt = yield* DateTime.now;
               const { definition } = yield* routing.current;
               const signed = yield* testEvents.sign({
@@ -1739,6 +1787,13 @@ export const make = (options: Options) =>
                   body: signed.body,
                 },
                 { test: true, receivedAt },
+              ).pipe(
+                // Never for a test event, which the terms do not refuse:
+                // the call does not say them.
+                Effect.catchTags({
+                  AllowanceReached: (refused) => Effect.die(refused),
+                  HeldNotKept: (dropped) => Effect.die(dropped),
+                }),
               );
               return yield* encodeReceived(received);
             }),

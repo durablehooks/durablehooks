@@ -26,14 +26,20 @@ import {
 } from "../../src/app/pages/settings/KeysSection.ts";
 import {
   methodsUnread,
-  ReadMethodsAgain,
+  ReadSettingsAgain,
   SettingsPageMessage,
   SettingsPageNoDeps,
 } from "../../src/app/pages/settings/SettingsPage.ts";
-import { SignInMethodsTag } from "../../src/app/queries/tags.ts";
+import { SignInMethodsTag, UsageTag } from "../../src/app/queries/tags.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import { AppRoute, type SettingsSection } from "../../src/app/routes.ts";
-import { environment, environmentId, now, workspace } from "./fixtures.ts";
+import {
+  billingOff,
+  environment,
+  environmentId,
+  now,
+  workspace,
+} from "./fixtures.ts";
 
 const params = { environmentId };
 const ingest = "https://in.acme.test/in/k3v8q2x9";
@@ -56,7 +62,10 @@ describe("SettingsPage", () => {
         environments: [production, staging],
       },
       viewerId: "user_1",
-    });
+      // Billing off: Usage is its own file's (Usage.test.ts).
+    }).pipe(
+      Effect.tap((s) => Effect.sync(() => s.loaded("usage", billingOff))),
+    );
 
   it.effect("lists the workspace's members with their roles", () =>
     Effect.gen(function* () {
@@ -175,12 +184,16 @@ describe("SettingsPage", () => {
         viewerId: "user_1",
       });
       story.loadFailed("methods", unreachable);
+      story.loaded("usage", billingOff);
       story.loaded("members", [owner]);
       story
-        .send(SettingsPageMessage.ClickedReadMethods())
-        .expectExact(ReadMethodsAgain);
-      expect(story.pending[0]?.command.invalidates).toEqual([SignInMethodsTag]);
-      story.resolve(ReadMethodsAgain, Component.noop);
+        .send(SettingsPageMessage.ClickedReadAgain())
+        .expectExact(ReadSettingsAgain);
+      expect(story.pending[0]?.command.invalidates).toEqual([
+        SignInMethodsTag,
+        UsageTag,
+      ]);
+      story.resolve(ReadSettingsAgain, Component.noop);
     }),
   );
 });

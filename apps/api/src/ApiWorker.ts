@@ -36,7 +36,11 @@
  * `no-store` (`NoStore.ts`). Routing whose destination the cloud would
  * send to an address that is not public is refused when it is applied or
  * connected (`DestinationAddress.ts`), unless `DURABLEHOOKS_DESTINATIONS=any`, which
- * only a local stack may say. This file is the wiring. Sign-in is on unless
+ * only a local stack may say. With billing on (`DURABLEHOOKS_BILLING`), a
+ * workspace is held to its plan's limits before anything is added
+ * (`PlanLimits.ts`), and what it used in the period is read from the
+ * ledger, the Usage database, which this Worker binds for that alone
+ * (`WorkspaceUsage.ts`). This file is the wiring. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
@@ -68,6 +72,8 @@ import type { ConnectPayload } from "@durablehooks/api/Connections";
 import * as RequestFields from "@durablehooks/api/RequestFields";
 import * as RequestSearch from "@durablehooks/api/RequestSearch";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
+import { Plans } from "@durablehooks/billing/application/Plans";
+import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import { receivedOf } from "@durablehooks/api/TestEvents";
 import { timelineOf } from "@durablehooks/api/Timeline";
 import { detailOf, pageOf } from "@durablehooks/api/Verdicts";
@@ -78,8 +84,13 @@ import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResour
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as InvitationMailRepositoryD1 from "@durablehooks/d1/InvitationMailRepositoryD1";
 import * as InvitationRepositoryD1 from "@durablehooks/d1/InvitationRepositoryD1";
+import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
 import * as SavedViewRepositoryD1 from "@durablehooks/d1/SavedViewRepositoryD1";
+import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
+import * as UsageDatabaseResource from "@durablehooks/d1/UsageDatabaseResource";
+import * as WorkspacePlanRepositoryD1 from "@durablehooks/d1/WorkspacePlanRepositoryD1";
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
+import * as WorkspaceSizesD1 from "@durablehooks/d1/WorkspaceSizesD1";
 import { Environment } from "@durablehooks/environment/Environment";
 import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
@@ -103,6 +114,8 @@ import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { SavedViews } from "@durablehooks/tenancy/application/SavedViews";
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import { WorkspaceSizes } from "@durablehooks/tenancy/application/WorkspaceSizes";
+import { UsageReads } from "@durablehooks/usage/application/UsageReads";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import type { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { RuntimeContext, Stage } from "alchemy";
@@ -128,6 +141,7 @@ import {
 import { HttpApiBuilder } from "effect/http-api";
 import { Auth, basePath } from "./Auth.ts";
 import { clientAddress } from "./ClientAddress.ts";
+import * as PlanLimits from "./PlanLimits.ts";
 import * as IngestOrigin from "./IngestOrigin.ts";
 import * as NoStore from "./NoStore.ts";
 import * as Principals from "./Principals.ts";
@@ -136,6 +150,7 @@ import * as RetryAfter from "./RetryAfter.ts";
 import { setBy } from "./SetBy.ts";
 import { unavailable } from "./Unavailable.ts";
 import * as WebOrigin from "./WebOrigin.ts";
+import * as WorkspaceUsage from "./WorkspaceUsage.ts";
 
 /**
  * The port this Worker is served on locally: 4401, unless
@@ -229,6 +244,12 @@ export default ApiWorker.make(
         : null;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
+    // Read here, so Alchemy binds both to the deployed Worker. Off with
+    // sign-in off, whatever `DURABLEHOOKS_BILLING` says.
+    const billing = yield* BillingSettings.enabled;
+    const catalog = yield* BillingSettings.catalog;
+    // The ledger, for what a workspace used; read nowhere else here.
+    const usage = yield* UsageDatabaseResource.bind;
     // The notices queue, bound once: Better Auth's hooks and the relay's
     // upgrade both send on it.
     const notices = yield* Notices;
@@ -342,6 +363,27 @@ export default ApiWorker.make(
       Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
     );
 
+    // A workspace's plan and size, and the ledger, built once per isolate.
+    const { plans, sizes, reads } = yield* Effect.all({
+      plans: Plans,
+      sizes: WorkspaceSizes,
+      reads: UsageReads,
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Plans.layer(catalog).pipe(
+            Layer.provide(WorkspacePlanRepositoryD1.layer),
+          ),
+          WorkspaceSizesD1.layer,
+          UsageReads.layer.pipe(
+            Layer.provide(LedgerRepositoryD1.layer),
+            Layer.provide(Layer.succeed(UsageDatabase, usage)),
+          ),
+        ).pipe(Layer.provide(Layer.succeed(ControlDatabase, db))),
+      ),
+    );
+    const limits = PlanLimits.make({ enabled: billing, plans, sizes });
+
     const principals = { signIn, auth };
 
     const AuthenticationLive = Layer.effect(
@@ -414,27 +456,38 @@ export default ApiWorker.make(
     const workspaces = HttpApiBuilder.group(Api, "workspaces", (handlers) =>
       Effect.gen(function* () {
         const use = yield* Workspaces;
-        return handlers
-          .handle("list", () =>
-            Effect.flatMap(caller, use.list).pipe(unavailable),
-          )
-          .handle("create", ({ payload }) =>
-            Effect.flatMap(caller, (principal) =>
-              use.create(principal, payload),
-            ).pipe(unavailable),
-          )
-          .handle("members", ({ params }) =>
-            Effect.flatMap(caller, (principal) =>
-              use.members(principal, params.workspaceId),
-            ).pipe(unavailable),
-          );
+        const access = yield* Access;
+        return (
+          handlers
+            .handle("list", () =>
+              Effect.flatMap(caller, use.list).pipe(unavailable),
+            )
+            // Asked here for a typed refusal; the sign-in system asks again
+            // as it makes the organization, for its own route (`Auth.ts`).
+            .handle("create", ({ payload }) =>
+              Effect.gen(function* () {
+                const principal = yield* caller;
+                if (limits.enabled) {
+                  const person = yield* access.asPerson(principal);
+                  yield* limits.workspace(person.userId);
+                }
+                return yield* use.create(principal, payload);
+              }).pipe(unavailable),
+            )
+            .handle("members", ({ params }) =>
+              Effect.flatMap(caller, (principal) =>
+                use.members(principal, params.workspaceId),
+              ).pipe(unavailable),
+            )
+        );
       }),
     );
 
     const invitations = HttpApiBuilder.group(Api, "invitations", (handlers) =>
       Effect.gen(function* () {
         const on = yield* Effect.serviceOption(Invitations);
-        const limits = yield* ClientLimits;
+        const clientLimits = yield* ClientLimits;
+        const access = yield* Access;
         /** Runs `f` on the use cases, or answers that there are none. */
         const use = <A, E>(
           f: (
@@ -462,7 +515,7 @@ export default ApiWorker.make(
           if (Option.isNone(address) || Option.isNone(on)) {
             return;
           }
-          const taken = yield* limits.take(
+          const taken = yield* clientLimits.take(
             `invite:${address.value}`,
             yield* DateTime.now,
             { window: Duration.minutes(1), max: invitesPerMinute },
@@ -473,86 +526,133 @@ export default ApiWorker.make(
             });
           }
         }).pipe(unavailable);
-        return handlers
-          .handle("invite", ({ params, payload }) =>
-            Effect.andThen(
-              perClient,
-              use((invitations, principal) =>
-                invitations.invite(principal, params.workspaceId, payload),
+        return (
+          handlers
+            // With billing, a workspace whose members and pending
+            // invitations make what its plan includes is refused, once the
+            // caller is one who may invite, and before anything is reserved.
+            .handle("invite", ({ params, payload }) =>
+              Effect.andThen(
+                perClient,
+                use((invitations, principal) =>
+                  Effect.gen(function* () {
+                    if (limits.enabled) {
+                      yield* access.toManageInvitations(
+                        principal,
+                        params.workspaceId,
+                      );
+                      yield* limits.invitation(
+                        params.workspaceId,
+                        payload.email,
+                      );
+                    }
+                    return yield* invitations.invite(
+                      principal,
+                      params.workspaceId,
+                      payload,
+                    );
+                  }),
+                ),
               ),
-            ),
-          )
-          .handle("pending", ({ params }) =>
-            use((invitations, principal) =>
-              invitations.pending(principal, params.workspaceId),
-            ),
-          )
-          .handle("sendAgain", ({ params }) =>
-            Effect.andThen(
-              perClient,
+            )
+            .handle("pending", ({ params }) =>
               use((invitations, principal) =>
-                invitations.sendAgain(
+                invitations.pending(principal, params.workspaceId),
+              ),
+            )
+            .handle("sendAgain", ({ params }) =>
+              Effect.andThen(
+                perClient,
+                use((invitations, principal) =>
+                  invitations.sendAgain(
+                    principal,
+                    params.workspaceId,
+                    params.invitationId,
+                  ),
+                ),
+              ),
+            )
+            .handle("revoke", ({ params }) =>
+              use((invitations, principal) =>
+                invitations.revoke(
                   principal,
                   params.workspaceId,
                   params.invitationId,
                 ),
               ),
-            ),
-          )
-          .handle("revoke", ({ params }) =>
-            use((invitations, principal) =>
-              invitations.revoke(
-                principal,
-                params.workspaceId,
-                params.invitationId,
+            )
+            .handle("read", ({ params }) =>
+              use((invitations, principal) =>
+                invitations.read(principal, params.invitationId),
               ),
-            ),
-          )
-          .handle("read", ({ params }) =>
-            use((invitations, principal) =>
-              invitations.read(principal, params.invitationId),
-            ),
-          )
-          .handle("accept", ({ params }) =>
-            use((invitations, principal) =>
-              invitations.accept(principal, params.invitationId),
-            ),
-          )
-          .handle("decline", ({ params }) =>
-            use((invitations, principal) =>
-              invitations.decline(principal, params.invitationId),
-            ),
-          );
+            )
+            // With billing, a workspace that filled since the invitation was
+            // made is not taken past its plan: read as the person invited is
+            // shown it, so anyone else learns nothing.
+            .handle("accept", ({ params }) =>
+              use((invitations, principal) =>
+                Effect.gen(function* () {
+                  if (limits.enabled) {
+                    const invitation = yield* invitations.read(
+                      principal,
+                      params.invitationId,
+                    );
+                    if (invitation.state === "pending") {
+                      yield* limits.acceptance(invitation.workspace.id);
+                    }
+                  }
+                  return yield* invitations.accept(
+                    principal,
+                    params.invitationId,
+                  );
+                }),
+              ),
+            )
+            .handle("decline", ({ params }) =>
+              use((invitations, principal) =>
+                invitations.decline(principal, params.invitationId),
+              ),
+            )
+        );
       }),
     );
 
     const environments = HttpApiBuilder.group(Api, "environments", (handlers) =>
       Effect.gen(function* () {
         const use = yield* Environments;
-        return handlers
-          .handle("list", ({ params }) =>
-            Effect.flatMap(caller, (principal) =>
-              use.list(principal, params.workspaceId),
-            ).pipe(unavailable),
-          )
-          .handle("create", ({ params, payload }) =>
-            Effect.flatMap(caller, (principal) =>
-              use.create(principal, {
-                workspaceId: params.workspaceId,
-                name: payload.name,
-              }),
-            ).pipe(unavailable),
-          )
-          .handle("local", ({ params }) =>
-            Effect.flatMap(caller, (principal) =>
-              use.local(principal, params.workspaceId),
-            ).pipe(unavailable),
-          )
-          .handle("get", ({ params }) =>
-            Effect.flatMap(caller, (principal) =>
-              use.get(principal, params.environmentId),
-            ).pipe(unavailable),
-          );
+        const access = yield* Access;
+        return (
+          handlers
+            .handle("list", ({ params }) =>
+              Effect.flatMap(caller, (principal) =>
+                use.list(principal, params.workspaceId),
+              ).pipe(unavailable),
+            )
+            // A member's local environment (`local`) is never counted.
+            .handle("create", ({ params, payload }) =>
+              Effect.gen(function* () {
+                const principal = yield* caller;
+                if (limits.enabled) {
+                  yield* access.toWorkspace(principal, params.workspaceId);
+                  yield* limits.environment(params.workspaceId);
+                }
+                return yield* use.create(principal, {
+                  workspaceId: params.workspaceId,
+                  name: payload.name,
+                });
+              }).pipe(unavailable),
+            )
+            .handle("local", ({ params }) =>
+              Effect.flatMap(caller, (principal) =>
+                use.local(principal, params.workspaceId),
+              ).pipe(unavailable),
+            )
+            .handle("get", ({ params }) =>
+              Effect.flatMap(caller, (principal) =>
+                use.get(principal, params.environmentId),
+              ).pipe(unavailable),
+            )
+        );
       }),
     );
 
@@ -806,6 +906,7 @@ export default ApiWorker.make(
     const routing = HttpApiBuilder.group(Api, "routing", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
+        const directory = yield* Environments;
         // A source's `verify` the registry refuses is refused once the
         // caller may reach the environment, naming the source, before the
         // object is asked; the object checks too. So is a destination's
@@ -853,12 +954,26 @@ export default ApiWorker.make(
             .handle("get", ({ params }) =>
               onEnvironment(params, (object) => object.getRouting()),
             )
+            // Routing is plan-blind: a destination given more retries than
+            // the workspace's plan allows is refused here, after access, as
+            // a `verify` the registry refuses is. A connection gives no
+            // retries, so connecting asks nothing of the plan.
             .handle("apply", ({ params, query, payload }) =>
               onEnvironment(params, (object) =>
-                Effect.andThen(
-                  checked(payload),
-                  object.applyRouting(payload, query.force === "true"),
-                ),
+                Effect.gen(function* () {
+                  yield* checked(payload);
+                  if (limits.enabled) {
+                    const environment = yield* directory.get(
+                      yield* caller,
+                      params.environmentId,
+                    );
+                    yield* limits.routing(environment.workspaceId, payload);
+                  }
+                  return yield* object.applyRouting(
+                    payload,
+                    query.force === "true",
+                  );
+                }),
               ),
             )
             // Whoever may apply routing may connect, an API key included.
@@ -1035,6 +1150,23 @@ export default ApiWorker.make(
       }),
     );
 
+    // What a workspace used in its period, for its members and its keys.
+    const usageGroup = HttpApiBuilder.group(Api, "usage", (handlers) =>
+      Effect.gen(function* () {
+        const read = WorkspaceUsage.make({
+          enabled: billing,
+          plans,
+          reads,
+          environments: yield* Environments,
+        });
+        return handlers.handle("workspace", ({ params }) =>
+          Effect.flatMap(caller, (principal) =>
+            read(principal, params.workspaceId),
+          ).pipe(unavailable),
+        );
+      }),
+    );
+
     const sources = HttpApiBuilder.group(Api, "sources", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
@@ -1120,6 +1252,7 @@ export default ApiWorker.make(
           timeline,
           activity,
           routing,
+          usageGroup,
         ]),
         Layer.provide(AuthenticationLive),
         Layer.provide(Tenancy),

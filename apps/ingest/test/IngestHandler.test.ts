@@ -5,10 +5,14 @@
  * secret could not be read. A suspended environment is a 403, and a
  * deleted one an address nobody has. A held webhook is a 401 naming the
  * request and not the reason; one verified, or failed in report mode, a
- * 200.
+ * 200. A webhook the terms refuse is a 429 with `Retry-After` until the
+ * refusal ends, at most a day; one that would be held while held ones are
+ * not kept, a 401 that names no request.
  */
 import { describe, expect } from "bun:test";
+import { AllowanceReached } from "@durablehooks/delivery/application/AllowanceReached";
 import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
+import { HeldNotKept } from "@durablehooks/delivery/application/HeldNotKept";
 import {
   type IncomingRequest,
   PayloadTooLarge,
@@ -30,6 +34,7 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect, Option } from "effect";
+import { TestClock } from "effect/testing";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as IngestHandler from "../src/IngestHandler.ts";
 
@@ -290,5 +295,58 @@ describe("IngestHandler", () => {
         body: { error: "No environment has this address" },
       });
     }),
+  );
+
+  it.effect(
+    "a webhook the terms refuse is a 429 that says until when, in whole seconds",
+    () =>
+      Effect.gen(function* () {
+        const now = Date.UTC(2026, 11, 31, 23, 0, 0);
+        const endOfMonth = Date.UTC(2027, 0, 1, 0, 0, 0);
+        yield* TestClock.setTime(now);
+        const answer = yield* post(() =>
+          Effect.fail(new AllowanceReached({ until: endOfMonth })),
+        );
+        expect(answer).toEqual({
+          status: 429,
+          retryAfter: "3600",
+          body: {
+            error:
+              "Allowance reached: webhooks are refused until 2027-01-01T00:00:00.000Z. Send it again then, or upgrade the plan.",
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    "a refusal's Retry-After is at least a second and at most a day",
+    () =>
+      Effect.gen(function* () {
+        const now = Date.UTC(2026, 11, 1, 0, 0, 0);
+        yield* TestClock.setTime(now);
+        const waited = (until: number) =>
+          Effect.map(
+            post(() => Effect.fail(new AllowanceReached({ until }))),
+            (answer) => answer.retryAfter,
+          );
+        expect(yield* waited(now + 30 * 24 * 60 * 60 * 1000)).toBe("86400");
+        expect(yield* waited(now + 1_500)).toBe("2");
+        expect(yield* waited(now + 1)).toBe("1");
+        // Ended by the time it was answered: try again at once.
+        expect(yield* waited(now - 5_000)).toBe("1");
+      }),
+  );
+
+  it.effect(
+    "a webhook held while held ones are not kept is a 401 naming no request",
+    () =>
+      Effect.gen(function* () {
+        const answer = yield* post(() => Effect.fail(new HeldNotKept({})));
+        expect(answer).toEqual({
+          status: 401,
+          retryAfter: null,
+          body: { error: IngestHandler.heldNotKeptMessage },
+        });
+      }),
   );
 });

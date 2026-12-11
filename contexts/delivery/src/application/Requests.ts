@@ -30,9 +30,12 @@ import * as RequestId from "../domain/RequestId.ts";
 import * as SearchQuery from "../domain/SearchQuery.ts";
 import type { SearchTerms } from "../domain/SearchQuery.ts";
 import { isHeld, Verification } from "../domain/Verification.ts";
+import { AllowanceReached } from "./AllowanceReached.ts";
 import * as Announce from "./Announce.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { EnvironmentPaused } from "./EnvironmentPaused.ts";
+import { HeldNotKept } from "./HeldNotKept.ts";
+import { LimitsRepository } from "./LimitsRepository.ts";
 import { PauseRepository } from "./PauseRepository.ts";
 import { wakeFor } from "./Pruning.ts";
 import { RequestNotFound } from "./RequestNotFound.ts";
@@ -132,7 +135,12 @@ export class Requests extends Context.Service<
      * delivered round a failed check.
      *
      * A paused environment (`PauseRepository`) refuses it with
-     * `EnvironmentPaused`, and stores nothing.
+     * `EnvironmentPaused`, and stores nothing. So do the limits the
+     * environment was last told (`LimitsRepository`, docs/billing.md):
+     * while its intake is refused, a sender's webhook is refused with
+     * `AllowanceReached`; while held webhooks are not kept, one whose
+     * verdict would hold it is refused with `HeldNotKept`. Neither stores
+     * or counts anything, and neither refuses a test event.
      *
      * It succeeds once the webhook is stored. If the queue then refuses the
      * deliveries, they stay `pending`: the webhook is safe, it has not been
@@ -143,19 +151,27 @@ export class Requests extends Context.Service<
       input: ReceiveRequestInput,
     ) => Effect.Effect<
       Received,
-      PayloadTooLarge | EnvironmentPaused | PersistenceError
+      | PayloadTooLarge
+      | EnvironmentPaused
+      | AllowanceReached
+      | HeldNotKept
+      | PersistenceError
     >;
 
     /**
      * Whether a webhook would be taken now: `EnvironmentPaused` while the
-     * environment is paused, as `receive` would refuse it. For a caller
-     * with work to do before `receive` (checking a signature, which
-     * decrypts the source's secrets), so a paused environment refuses
-     * first and does none of it. `receive` still checks for itself.
+     * environment is paused, and for a sender's (not a test event,
+     * `test`) `AllowanceReached` while its intake is refused, as `receive`
+     * would refuse it. For a caller with work to do before `receive`
+     * (checking a signature, which decrypts the source's secrets), so a
+     * refused webhook is refused first and does none of it. `receive`
+     * still checks for itself.
      */
-    readonly accepting: Effect.Effect<
+    readonly accepting: (input: {
+      readonly test: boolean;
+    }) => Effect.Effect<
       void,
-      EnvironmentPaused | PersistenceError
+      EnvironmentPaused | AllowanceReached | PersistenceError
     >;
 
     /**
@@ -180,6 +196,7 @@ export class Requests extends Context.Service<
       const repository = yield* RequestRepository;
       const deliveryRepository = yield* DeliveryRepository;
       const pauses = yield* PauseRepository;
+      const limits = yield* LimitsRepository;
       const announce = yield* Announce.make;
       const retention = yield* RetentionPolicy;
       const retentionWakeup = yield* RetentionWakeup;
@@ -189,16 +206,29 @@ export class Requests extends Context.Service<
         random,
       );
 
-      const accepting = Effect.gen(function* () {
+      const accepting = Effect.fn("Requests.accepting")(function* (input: {
+        readonly test: boolean;
+      }) {
         if (Option.isSome(yield* pauses.pausedSince)) {
           return yield* new EnvironmentPaused({});
+        }
+        // A test event is ours, and counted on nothing: never refused.
+        if (input.test) {
+          return;
+        }
+        const { intake } = yield* limits.current;
+        const until = intake.refusedUntil(yield* DateTime.now);
+        if (until !== null) {
+          return yield* new AllowanceReached({
+            until: DateTime.toEpochMillis(until),
+          });
         }
       });
 
       const receive = Effect.fn("Requests.receive")(function* (
         input: ReceiveRequestInput,
       ) {
-        yield* accepting;
+        yield* accepting({ test: input.test });
         const size = input.body.byteLength;
         if (size > maxBodyBytes) {
           return yield* new PayloadTooLarge({ size, limit: maxBodyBytes });
@@ -214,8 +244,18 @@ export class Requests extends Context.Service<
           // test event's, and so a held one released later too.
           eventType: EventType.read(received.headers, received.body),
         });
+        const held = isHeld(request.verification);
+        // Held while held webhooks are not kept: answered as held, and
+        // nothing stored or counted. Never a test event.
+        if (
+          held &&
+          !request.test &&
+          (yield* limits.current).intake.dropsHeld(receivedAt)
+        ) {
+          return yield* new HeldNotKept({});
+        }
         // Held: stored, and sent nowhere, whatever the caller routed it to.
-        const owed = isHeld(request.verification) ? [] : targets;
+        const owed = held ? [] : targets;
         const deliveries = yield* Effect.forEach(owed, (target) =>
           Effect.map(withRandom(DeliveryId.generate), (id) =>
             Delivery.create({
@@ -418,7 +458,7 @@ export class Requests extends Context.Service<
 
       return Requests.of({
         receive,
-        accepting: accepting.pipe(Effect.withSpan("Requests.accepting")),
+        accepting,
         list,
         get,
       });

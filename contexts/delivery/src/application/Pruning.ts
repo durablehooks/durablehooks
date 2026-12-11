@@ -18,14 +18,31 @@
  * that has aged out and waits on a pending delivery is looked at again by
  * the next run, which asks for no later than `Retention.atMostEvery`.
  *
+ * **The storage ceiling.** Whatever the retention, and with none, a run
+ * also prunes the oldest requests none of whose deliveries is pending, a
+ * batch at a time, while the database is past `Retention.ceilingBytes`
+ * (`DatabaseSize`), and runs again soon only while that makes it smaller
+ * (`Retention.shrinking`). `checkSize`, after every webhook, asks for a run
+ * at once whenever the database is past it, so pruning keeps pace with
+ * what arrives (docs/billing.md, "The storage ceiling").
+ *
  * Nothing is written to the change log for what is pruned (it would be a
  * row written to delete rows), so watchers are not told: what goes is the
- * oldest, at least a day old, at the end of any list, and a screen that
- * shows it reads again within its safety interval.
+ * oldest, at the end of any list, and a screen that shows it reads again
+ * within its safety interval.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import {
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import * as Retention from "../domain/Retention.ts";
+import { DatabaseSize } from "./DatabaseSize.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { RetentionPolicy } from "./RetentionPolicy.ts";
 import { RetentionWakeup } from "./RetentionWakeup.ts";
@@ -45,74 +62,144 @@ export class Pruning extends Context.Service<
   Pruning,
   {
     /**
-     * Prunes up to `Retention.batchSize` requests that have aged out, then
-     * asks to be woken for what is left: soon after a whole batch, else
-     * when the next request ages out (no sooner than
+     * Prunes up to `Retention.batchSize` requests that have aged out, and
+     * as many again of the oldest settled while the database is past the
+     * ceiling, then asks to be woken for what is left: soon after a whole
+     * batch, else when the next request ages out (no sooner than
      * `Retention.atMostEvery`), and never when nothing is left.
      */
     readonly run: Effect.Effect<Pruned, PersistenceError>;
 
     /**
      * Asks to be woken for what is stored: at once if something has aged
-     * out already, else as `run` would. The host calls this when it starts.
+     * out already, else as `run` would. The host calls this when it starts,
+     * and again when it is told other limits (`Limiting.tell`).
      */
     readonly schedule: Effect.Effect<void, PersistenceError>;
+
+    /**
+     * Asks for a run at once if the database is past the ceiling. After
+     * every webhook, so cheap (the size is to hand), and never failing.
+     */
+    readonly checkSize: Effect.Effect<void>;
   }
 >()("@durablehooks/delivery/application/Pruning") {
-  static readonly layer = Layer.effect(
-    Pruning,
-    Effect.gen(function* () {
-      const repository = yield* RequestRepository;
-      const policy = yield* RetentionPolicy;
-      const wakeup = yield* RetentionWakeup;
+  /** Pruning, with the storage ceiling at `options.ceilingBytes`. */
+  static readonly layerWith = (options: { readonly ceilingBytes: number }) =>
+    Layer.effect(
+      Pruning,
+      Effect.gen(function* () {
+        const repository = yield* RequestRepository;
+        const policy = yield* RetentionPolicy;
+        const wakeup = yield* RetentionWakeup;
+        const size = yield* DatabaseSize;
+        const over = (bytes: number | null) =>
+          Retention.overCeiling(bytes, options.ceilingBytes);
 
-      /** Asks for a wake-up at `at`, if there is anything to wake for. */
-      const ask = (at: DateTime.Utc | null) =>
-        at === null ? Effect.void : wakeup.noLaterThan(at);
+        /** Asks for a wake-up at `at`, if there is anything to wake for. */
+        const ask = (at: DateTime.Utc | null) =>
+          at === null ? Effect.void : wakeup.noLaterThan(at);
 
-      const run = Effect.gen(function* () {
-        const keep = yield* policy.keep;
-        if (Option.isNone(keep)) {
-          return nothing;
-        }
-        const now = yield* DateTime.now;
-        const cutoffs = Retention.cutoffs(keep.value, now);
-        const pruned = yield* repository.prune(cutoffs, Retention.batchSize);
-        const full = pruned.requests >= Retention.batchSize;
-        const left = full
-          ? { waiting: false, oldest: null, oldestHeld: null }
-          : yield* repository.remaining(cutoffs);
-        const nextRunAt = Retention.nextRun(now, keep.value, { ...left, full });
-        yield* ask(nextRunAt);
-        yield* Effect.annotateCurrentSpan({
-          "durablehooks.retention.requests": pruned.requests,
-          "durablehooks.retention.deliveries": pruned.deliveries,
-        });
-        return new Pruned({ ...pruned, nextRunAt });
-      }).pipe(Effect.withSpan("Pruning.run"));
+        const none = { requests: 0, deliveries: 0 };
 
-      const schedule = Effect.gen(function* () {
-        const keep = yield* policy.keep;
-        if (Option.isNone(keep)) {
-          return;
-        }
-        const now = yield* DateTime.now;
-        const left = yield* repository.remaining(
-          Retention.cutoffs(keep.value, now),
+        const run = Effect.gen(function* () {
+          const keep = yield* policy.keep;
+          const before = yield* size.bytes;
+          const overBefore = over(before);
+          if (Option.isNone(keep) && !overBefore) {
+            return nothing;
+          }
+          const now = yield* DateTime.now;
+          const byAge = Option.isSome(keep)
+            ? yield* repository.prune(
+                Retention.cutoffs(keep.value, now),
+                Retention.batchSize,
+              )
+            : none;
+          // What age deleted may have brought it under the ceiling: read
+          // again, so nothing fresh is deleted for a size no longer there.
+          const sizeNow =
+            overBefore && byAge.requests > 0 ? yield* size.bytes : before;
+          // Past the ceiling, the oldest settled requests, whatever their
+          // age: everything received by now has "aged out" of a retention
+          // of nothing, and the same query finds the oldest first.
+          const bySize = over(sizeNow)
+            ? yield* repository.prune(
+                Retention.cutoffs(Duration.zero, now),
+                Retention.batchSize,
+              )
+            : none;
+          const after = bySize.requests > 0 ? yield* size.bytes : sizeNow;
+          const full =
+            byAge.requests >= Retention.batchSize ||
+            Retention.shrinking({
+              before,
+              after,
+              ceiling: options.ceilingBytes,
+              full: bySize.requests >= Retention.batchSize,
+            });
+          let nextRunAt: DateTime.Utc | null;
+          if (Option.isSome(keep)) {
+            const left = full
+              ? { waiting: false, oldest: null, oldestHeld: null }
+              : yield* repository.remaining(Retention.cutoffs(keep.value, now));
+            nextRunAt = Retention.nextRun(now, keep.value, { ...left, full });
+          } else {
+            nextRunAt = full
+              ? DateTime.addDuration(now, Retention.again)
+              : null;
+          }
+          yield* ask(nextRunAt);
+          const pruned = {
+            requests: byAge.requests + bySize.requests,
+            deliveries: byAge.deliveries + bySize.deliveries,
+          };
+          yield* Effect.annotateCurrentSpan({
+            "durablehooks.retention.requests": pruned.requests,
+            "durablehooks.retention.deliveries": pruned.deliveries,
+            "durablehooks.retention.over_ceiling": overBefore,
+          });
+          return new Pruned({ ...pruned, nextRunAt });
+        }).pipe(Effect.withSpan("Pruning.run"));
+
+        const schedule = Effect.gen(function* () {
+          const keep = yield* policy.keep;
+          if (Option.isNone(keep)) {
+            return;
+          }
+          const now = yield* DateTime.now;
+          const left = yield* repository.remaining(
+            Retention.cutoffs(keep.value, now),
+          );
+          // Something aged out while no instance was there to prune it: at
+          // once. A start prunes one batch at most, and what is left after it
+          // is paced as after any run.
+          yield* ask(
+            left.prunable
+              ? now
+              : Retention.nextRun(now, keep.value, { ...left, full: false }),
+          );
+        }).pipe(Effect.withSpan("Pruning.schedule"));
+
+        const checkSize = Effect.gen(function* () {
+          if (over(yield* size.bytes)) {
+            yield* wakeup.noLaterThan(yield* DateTime.now);
+          }
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("pruning for size not asked for", cause),
+          ),
+          Effect.withSpan("Pruning.checkSize"),
         );
-        // Something aged out while no instance was there to prune it: at
-        // once. A start prunes one batch at most, and what is left after it
-        // is paced as after any run.
-        yield* ask(
-          left.prunable
-            ? now
-            : Retention.nextRun(now, keep.value, { ...left, full: false }),
-        );
-      }).pipe(Effect.withSpan("Pruning.schedule"));
 
-      return Pruning.of({ run, schedule });
-    }),
-  );
+        return Pruning.of({ run, schedule, checkSize });
+      }),
+    );
+
+  /** Pruning, with the storage ceiling at 8 GB. */
+  static readonly layer = Pruning.layerWith({
+    ceilingBytes: Retention.ceilingBytes,
+  });
 }
 
 /**
@@ -125,7 +212,7 @@ export const wakeFor = (
   policy: RetentionPolicy["Service"],
   wakeup: RetentionWakeup["Service"],
   request: { readonly receivedAt: DateTime.Utc; readonly held: boolean },
-): Effect.Effect<void> =>
+): Effect.Effect<void, PersistenceError> =>
   Effect.flatMap(policy.keep, (keep) =>
     Option.isNone(keep)
       ? Effect.void
