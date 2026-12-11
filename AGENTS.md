@@ -96,10 +96,13 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   object counts and reports, and when (a replay's delivery, a pause, a
   purge's final reports, a held webhook on `requests_rejected`, a test
   event on no meter), is `apps/environment/test/Usage.test.ts`.
-  `billing.test.ts` is a plan held through the stack, with billing on and
-  Free's allowance made small: webhooks counted, the meter's terms, and
-  ingest's 429 past 110%, a test event still taken and another workspace
-  not refused.
+  `billing.test.ts` is a plan held through the stack, with billing and
+  mail on and Free's allowance made small: webhooks counted, the meter's
+  terms, and ingest's 429 past 110%, a test event still taken and another
+  workspace not refused; a workspace's usage read back by its owner and a
+  key; and Free's limits at the API (a third environment, a local one not
+  counted, a third Free workspace, retries past 9 at apply, a fourth
+  member at inviting and at accepting).
   `notices.test.ts` is notices through the stack (the Slack channels
   chosen in the control plane, nothing posted before, one refused, and
   chosen again; a sign-up and a new
@@ -276,7 +279,14 @@ apps/          thin deployables: wiring only, no business rules
                  under a secret's path (`NoStore.ts`); who set a secret,
                  as a label (`SetBy.ts`); whether passkeys are offered
                  and what they are bound to (`RelyingParty.ts`), and the
-                 passkey plugin's options and rules (`Passkeys.ts`)
+                 passkey plugin's options and rules (`Passkeys.ts`); with
+                 billing on, Free's limits checked before anything is
+                 added, where billing's rule meets tenancy's counts
+                 (`PlanLimits.ts`, and the organization plugin's
+                 `beforeCreateOrganization` in `Auth.ts`), and what a
+                 workspace used in its period, read from the Usage
+                 database, which it binds for that alone
+                 (`WorkspaceUsage.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, the usage queue and its dead letters
                  (`UsageReportQueueResource.ts`), the environment's
@@ -505,7 +515,11 @@ contexts/      bounded contexts: pure domain and use cases
                  views of an environment's lists (`SavedViews`, the value
                  in `domain/SavedView.ts`: a name and a list's search, at
                  most 50 a person in an environment), whose owner
-                 `Access.toOwnViews` says
+                 `Access.toOwnViews` says; and how large a workspace is,
+                 for whoever holds it to a plan (`WorkspaceSizes`, a port
+                 of counts asked after `Access`), and who may read what a
+                 workspace used (`Access.toWorkspaceUsage`: a member, or a
+                 key of one of its environments)
   usage/         what an environment counts by the hour (its meters, and
                  `billable`, the unit plans are priced in, `Billable.ts`)
                  and how it reports them to the ledger (`Metering`: report,
@@ -522,7 +536,10 @@ contexts/      bounded contexts: pure domain and use cases
                  (`BillingPeriod.ts`: the calendar month in UTC), where
                  usage stands against the allowance (`Allowance.ts`: `ok`,
                  `near`, `reached`, `refused`), the terms an environment
-                 is held to (`Terms.ts`), and the two settings
+                 is held to (`Terms.ts`), whether adding something takes
+                 a workspace past a plan's limit, and the words for it
+                 (`Limits.ts`: environments, members, workspaces a person
+                 owns, retries), and the two settings
                  (`BillingSettings.ts`: `DURABLEHOOKS_BILLING`, off with
                  sign-in off; `DURABLEHOOKS_FREE_ALLOWANCE`). Its use case:
                  `Plans` (no row is Free), on the
@@ -615,7 +632,10 @@ adapters/      implementations of the contexts' ports
                  `ChannelChoicesD1.ts`, which the notifier reads through
                  `CachedChannelChoices.ts`), each workspace's plan
                  (`workspace_plans`, `WorkspacePlanRepositoryD1.ts`; no
-                 row is Free, and nothing writes one yet), invitations
+                 row is Free, and nothing writes one yet), how large a
+                 workspace is for its plan's limits (`WorkspaceSizesD1.ts`:
+                 its environments but local ones, its members and pending
+                 invitations, the workspaces a person owns), invitations
                  read from Better Auth's table and written through its
                  server API (`InvitationRepositoryD1.ts`,
                  `InvitedAddressesD1.ts`), and
@@ -1834,6 +1854,26 @@ tests set. The API, ingest and admin Workers all read that switch.
   stack's developer's, as `local`; a key is `Forbidden`. A name and a
   search are checked after access (`InvalidSavedView`, 400); the 51st is
   `TooManySavedViews` (409), refused by the insert itself.
+- **A plan's limits, and what a workspace used.** Only with billing on
+  (`DURABLEHOOKS_BILLING`, docs/billing.md); off, none of this refuses
+  anything. The API Worker holds a workspace to its plan before the use
+  case runs, after `Access` has said the caller may do the thing at all
+  (`PlanLimits.ts`, the rule in `contexts/billing`'s `Limits.ts`, the
+  counts tenancy's `WorkspaceSizes`), refusing with `PlanLimitReached`
+  (403: the limit, the plan, its number, and a message `dh` prints as it
+  is): a third environment on Free (a member's local one never counted
+  or refused); an invitation where members and pending invitations make
+  three (not counting one it replaces), and accepting one where the
+  members already do; a third Free workspace a person owns, also in the
+  organization plugin's `beforeCreateOrganization` (`Auth.ts`), so its own
+  route is held too; routing applied with a destination given more
+  retries than the plan's (Free 9; a connection gives none, so connecting
+  asks nothing of the plan). A workspace already past a limit keeps what
+  it has. `GET /v1/workspaces/<id>/usage` (`UsageGroup`) answers the plan,
+  the period, the billable deliveries used in it from the ledger, the
+  state and each environment's share, to a member or a key of one of its
+  environments (`Access.toWorkspaceUsage`); with billing off,
+  `{ billing: false }`.
 - **A local environment.** `POST /v1/workspaces/<id>/environments/local`
   answers the caller's own local environment in that workspace, making it
   the first time (`Environments.local`, behind `Access.toWorkspace`): only
@@ -2838,8 +2878,10 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   sign-in off whatever it says; read in the meter's outer Effect through
   `contexts/billing/src/domain/BillingSettings.ts`, where any other Worker
   that enforces a plan reads it too, never on its own.
-  Off, the meter tells every environment the terms of no plan, so only
-  `billing.test.ts` sees anything refused. `DURABLEHOOKS_FREE_ALLOWANCE`
+  The API Worker and the sign-in system's hook in `Auth.ts` read it the
+  same way. Off, the meter tells every environment the terms of no plan,
+  the API refuses nothing for a plan and its usage endpoint answers
+  `{ billing: false }`, so only `billing.test.ts` sees anything refused. `DURABLEHOOKS_FREE_ALLOWANCE`
   gives Free a smaller allowance so a test passes it with a handful of
   webhooks; `alchemy.run.ts` refuses it on a deployed stage.
 - **A custom domain needs its zone in the account being deployed to.**

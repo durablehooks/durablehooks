@@ -105,17 +105,28 @@ refuses it on a deployed stage.
 ## The limits at the API
 
 Checked by the API Worker before the use case runs (it joins billing and
-tenancy, as the object joins routing and delivery), and refused with
-`PlanLimitReached` (403, saying which limit and the plan's number):
+tenancy, as the object joins routing and delivery: `PlanLimits.ts`), once
+`Access` has said the caller may do the thing at all, so a stranger is
+refused as one. The rule is the billing context's (`Limits.ts`), the
+counts tenancy's (`WorkspaceSizes`, one statement each). Refused with
+`PlanLimitReached` (403: `limit`, `plan`, `allowed`, and a message that
+names the plan's number, which `dh` prints as it is):
 
 - a third environment on Free (`POST /v1/workspaces/:id/environments`; a
   member's local environment is never counted or refused);
 - a fourth member on Free: an invitation when members and pending
-  invitations already make three;
-- a third Free workspace a person owns: Better Auth's
-  `beforeCreateOrganization`, as a 403;
-- a destination given more retries than the plan allows, at `apply` and
-  `connect`; routing itself stays plan-blind.
+  invitations already make three, not counting one to the same address,
+  which the new one replaces; and accepting an invitation when the
+  members alone already make three, so a workspace that filled meanwhile
+  (invitations sent while it was on a paid plan) is not taken past it;
+- a third Free workspace a person owns (an owner by the sign-in system's
+  `member` table; a paid one not counted): Better Auth's
+  `beforeCreateOrganization`, as a 403 with the code `PLAN_LIMIT_REACHED`,
+  and asked first by `POST /v1/workspaces` for the typed refusal;
+- a destination given more retries than the plan allows, at `apply`;
+  routing itself stays plan-blind. `connect` takes no retries (a
+  destination it adds has the schedule's nine, which no plan is below),
+  so it asks nothing of the plan.
 
 A workspace already past a limit keeps what it has; only adding is
 refused.
@@ -154,11 +165,16 @@ million billable deliveries.
 ## What a workspace sees
 
 `GET /v1/workspaces/:id/usage` (any member; a key of an environment in
-it too), read from the ledger by the API Worker, which binds the Usage
-database: the plan and its limits, the period, billable deliveries used
-against the allowance, the state (`ok`, `near` from 80%, `reached` from
-100%, `refused` from 110% on Free), and each environment's share. With
-billing off it answers `{ billing: false }`.
+it too: `Access.toWorkspaceUsage`), read from the ledger by the API
+Worker, which binds the Usage database (`WorkspaceUsage.ts`): the plan
+and its limits (`name`, `allowance`, `historyDays`, `environments`,
+`members`, `maxRetries`, and `price`: `monthlyCents` and
+`overageCentsPer100k`), the period, billable deliveries used against the
+allowance, the state (`ok`, `near` from 80%, `reached` from 100%,
+`refused` from 110% on Free) and `refusedUntil`, and each environment's
+share, by its name and slug in the directory. An environment the ledger
+has and the directory no longer does is left out of the list and still
+counted in the total. With billing off it answers `{ billing: false }`.
 
 The dashboard's Settings has **Usage** in the workspace's section: the
 plan, the period's gauge, the environments' table, history kept. The
