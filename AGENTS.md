@@ -150,7 +150,10 @@ for its checks. When a job fails, read its log
 every process's log as an artifact), run that one file locally, fix it, and
 push again. The work is done when CI passes, not when the checks you chose
 pass. Run `bun run verify` locally only when asked, or when there is no
-pull request to push to.
+pull request to push to. When CI cannot run (the Actions minutes are
+spent), `bun run ci` runs its jobs on this machine instead, on the
+committed HEAD in the flake's shell (`scripts/ci.ts`), and its result is
+the one that counts.
 
 **CodeRabbit is not a check to wait for.** It reviews a pull request once,
 when it is opened, in about ten minutes, and posts no check
@@ -644,7 +647,8 @@ scripts/       sync-repos.ts; `formal.ts`, which `bun run formal` runs: TLC,
                a pinned `tla2tools.jar` kept in `~/.cache/durablehooks/tla/`,
                over every `.cfg` under `formal/` (or the jar
                `DURABLEHOOKS_TLA2TOOLS` names, as Nix's does); `nix-pins.ts`,
-               which writes `nix/pins.json` (`bun run nix:pins`)
+               which writes `nix/pins.json` (`bun run nix:pins`); `ci.ts`,
+               `bun run ci`, `ci.yml`'s jobs on this machine
 flake.nix      the toolchain as a Nix flake: `nix develop` gives the Bun,
                Node floor, Java and TLC CI's Checks job runs with (it runs
                every step in that shell), fetched by hash from

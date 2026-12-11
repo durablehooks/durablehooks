@@ -39,8 +39,13 @@ describe("bun run ci", () => {
     const all = states(
       Object.fromEntries(jobs.map((job) => [job.id, "waiting"])),
     );
-    expect(ids(next(jobs, all, 3).start)).toEqual(["checks", "integration"]);
-    expect(ids(next(jobs, all, 1).start)).toEqual(["checks"]);
+    expect(ids(next(jobs, all, { jobs: 3, stacks: 1 }).start)).toEqual([
+      "checks",
+      "integration",
+    ]);
+    expect(ids(next(jobs, all, { jobs: 1, stacks: 1 }).start)).toEqual([
+      "checks",
+    ]);
   });
 
   test("starts the end-to-end jobs once Checks has passed, in the slots left", () => {
@@ -51,7 +56,28 @@ describe("bun run ci", () => {
       "e2e-hosted": "waiting",
       harness: "waiting",
     });
-    expect(ids(next(jobs, now, 3).start)).toEqual(["e2e-local", "e2e-hosted"]);
+    expect(ids(next(jobs, now, { jobs: 3, stacks: 3 }).start)).toEqual([
+      "e2e-local",
+      "e2e-hosted",
+    ]);
+  });
+
+  test("starts no more jobs that start stacks than their slots", () => {
+    const now = states({
+      checks: "passed",
+      integration: "running",
+      "e2e-local": "waiting",
+      "e2e-hosted": "waiting",
+      harness: "waiting",
+    });
+    expect(ids(next(jobs, now, { jobs: 3, stacks: 1 }).start)).toEqual([]);
+    expect(ids(next(jobs, now, { jobs: 3, stacks: 2 }).start)).toEqual([
+      "e2e-local",
+    ]);
+    const after = new Map(now).set("integration", "passed");
+    expect(ids(next(jobs, after, { jobs: 3, stacks: 1 }).start)).toEqual([
+      "e2e-local",
+    ]);
   });
 
   test("skips what needs a job that failed, and starts none of it", () => {
@@ -62,7 +88,7 @@ describe("bun run ci", () => {
       "e2e-hosted": "waiting",
       harness: "waiting",
     });
-    const { start, skip } = next(jobs, now, 3);
+    const { start, skip } = next(jobs, now, { jobs: 3, stacks: 1 });
     expect(ids(start)).toEqual([]);
     expect(ids(skip)).toEqual(["e2e-local", "e2e-hosted", "harness"]);
   });

@@ -19,6 +19,16 @@ knows about, so `git add` a new file the flake reads before building it.
 `nix build .#checks.<system>.formal` is `bun run formal`, kept by Nix:
 run again with the same models and tools, it answers at once.
 
+`bun run ci` runs CI's jobs on this machine, in that shell: HEAD, checked
+out clean under `/tmp` once per job, as CI gives each job a runner
+(uncommitted changes are not in it); the end-to-end journeys and the
+harness once Checks has passed; Checks beside the jobs that start stacks,
+which run one at a time (`--stacks N`; three at once slowed a stack's
+start from seconds to minutes on a laptop); or only the jobs named
+(`bun run ci checks e2e-local`). A log per job is kept under
+`~/.cache/durablehooks/ci/`. It is what CI would say, for when there are no
+Actions minutes left, or before pushing.
+
 ```bash
 bun install
 bun run verify    # format check, lint, typecheck, all three test layers

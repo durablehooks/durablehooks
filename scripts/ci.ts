@@ -5,17 +5,25 @@
  *   bun run ci                    # every job, three at a time
  *   bun run ci checks e2e-local   # some
  *   bun run ci --jobs 2           # at most two at once
- *   bun run ci --keep             # leave the checkout it made, to look in
+ *   bun run ci --stacks 2         # two jobs that start stacks at once
+ *   bun run ci --keep             # leave the checkouts it made, to look in
  *
  * It tests a commit, as CI does: HEAD, checked out clean into a worktree
- * of its own under `/tmp`. Uncommitted changes are not in it, and it says
- * so. The checkout is shallow on purpose: under a T3 worktree's path,
- * Alchemy's file watchers pass the 10,240 descriptors after which Bun on
- * macOS cannot spawn workerd, and every stack fails to start. Apart from
- * the checkout it changes nothing of yours, so a `bun run dev` beside it
- * keeps running: every stack it starts picks free ports.
+ * per job under `/tmp`, as CI gives each job a runner of its own: the
+ * stacks' state in `.alchemy/` is a checkout's, and the harness fails on
+ * what another job left there. Uncommitted changes are not in them, and
+ * it says so. A checkout's path is short on purpose: under a T3
+ * worktree's, Alchemy's file watchers pass the 10,240 descriptors after
+ * which Bun on macOS cannot spawn workerd, and every stack fails to
+ * start. Apart from the checkouts it changes nothing of yours, so a
+ * `bun run dev` beside it keeps running: every stack it starts picks free
+ * ports.
  *
- * Every step runs in the flake's shell of that checkout
+ * The jobs that start stacks run one at a time unless told otherwise
+ * (`--stacks`), beside Checks: on a laptop, three at once took a stack
+ * from five seconds to start to three minutes, and its tests timed out.
+ *
+ * Every step runs in the flake's shell of its checkout
  * (`nix develop <checkout> --command`), as CI's Checks job does, so the
  * tools are the ones `flake.nix` pins. The jobs are `ci.yml`'s
  * (`scripts/test/ci.test.ts` fails when a job there has no counterpart
@@ -43,6 +51,8 @@ export type Job = {
   readonly mirrors: string;
   /** Jobs that must have passed before this one starts. */
   readonly needs: ReadonlyArray<string>;
+  /** Whether it starts stacks of the service, and so takes a stack slot. */
+  readonly stacks: boolean;
   readonly steps: ReadonlyArray<Step>;
 };
 
@@ -55,6 +65,7 @@ export const jobs: ReadonlyArray<Job> = [
     id: "checks",
     mirrors: "checks",
     needs: [],
+    stacks: false,
     steps: [
       { name: "Format", run: "bun fmt --check" },
       { name: "Lint", run: "bun lint" },
@@ -67,6 +78,7 @@ export const jobs: ReadonlyArray<Job> = [
     id: "integration",
     mirrors: "integration",
     needs: [],
+    stacks: true,
     // One process, every file: on one machine the files run one after
     // another (they share a stage), which CI splits across four runners.
     steps: [{ name: "Integration tests", run: "bun run test:integration" }],
@@ -75,6 +87,7 @@ export const jobs: ReadonlyArray<Job> = [
     id: `e2e-${half}`,
     mirrors: "e2e",
     needs: ["checks"],
+    stacks: true,
     steps: [
       {
         name: "End-to-end journeys",
@@ -87,21 +100,29 @@ export const jobs: ReadonlyArray<Job> = [
     id: "harness",
     mirrors: "harness",
     needs: ["checks"],
+    stacks: true,
     steps: [{ name: "Harness tests", run: "bun run test:harness" }],
   },
 ];
 
 export type State = "waiting" | "running" | "passed" | "failed" | "skipped";
 
+export type Slots = {
+  /** Jobs at once. */
+  readonly jobs: number;
+  /** Of those, jobs that start stacks. */
+  readonly stacks: number;
+};
+
 /**
  * What to do next, given each job's state: the jobs to skip, since a job
  * they need did not pass, and the jobs to start, in the order given, while
- * fewer than `slots` run.
+ * fewer than `slots.jobs` run and fewer than `slots.stacks` start stacks.
  */
 export const next = (
   all: ReadonlyArray<Job>,
   states: ReadonlyMap<string, State>,
-  slots: number,
+  slots: Slots,
 ): {
   readonly start: ReadonlyArray<Job>;
   readonly skip: ReadonlyArray<Job>;
@@ -113,11 +134,19 @@ export const next = (
       return state === "failed" || state === "skipped";
     }),
   );
-  const running = [...states.values()].filter((s) => s === "running").length;
-  const start = waiting
-    .filter((job) => !skip.includes(job))
-    .filter((job) => job.needs.every((need) => states.get(need) === "passed"))
-    .slice(0, Math.max(0, slots - running));
+  const running = all.filter((job) => states.get(job.id) === "running");
+  let jobs = slots.jobs - running.length;
+  let stacks = slots.stacks - running.filter((job) => job.stacks).length;
+  const start: Array<Job> = [];
+  for (const job of waiting) {
+    if (jobs <= 0) break;
+    if (skip.includes(job)) continue;
+    if (!job.needs.every((need) => states.get(need) === "passed")) continue;
+    if (job.stacks && stacks <= 0) continue;
+    start.push(job);
+    jobs -= 1;
+    if (job.stacks) stacks -= 1;
+  }
   return { start, skip };
 };
 
@@ -160,16 +189,32 @@ const environment = (): Record<string, string | undefined> =>
     ),
   );
 
+/** A flag's whole-number value, or its default. */
+const count = (
+  args: ReadonlyArray<string>,
+  flag: string,
+  otherwise: number,
+): number => {
+  const at = args.indexOf(flag);
+  if (at === -1) return otherwise;
+  const value = Number(args[at + 1]);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${flag} takes a whole number, 1 or more`);
+  }
+  return value;
+};
+
 const main = async () => {
   const args = process.argv.slice(2);
   const keep = args.includes("--keep");
-  const at = args.indexOf("--jobs");
-  const slots = at === -1 ? 3 : Number(args[at + 1]);
-  if (!Number.isInteger(slots) || slots < 1) {
-    throw new Error("--jobs takes a whole number, 1 or more");
-  }
+  const slots: Slots = {
+    jobs: count(args, "--jobs", 3),
+    stacks: count(args, "--stacks", 1),
+  };
   const ids = args.filter(
-    (arg, i) => !arg.startsWith("--") && !(at !== -1 && i === at + 1),
+    (arg, i) =>
+      !arg.startsWith("--") &&
+      !["--jobs", "--stacks"].includes(args[i - 1] ?? ""),
   );
   const run = chosen(ids);
 
@@ -184,7 +229,8 @@ const main = async () => {
   const short = sha.slice(0, 7);
   const dirty = (await $`git -C ${root} status --porcelain`.text()).trim();
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const checkout = `/tmp/dhci-${short}-${stamp.slice(11, 19)}`;
+  const checkoutOf = (job: Job) =>
+    `/tmp/dhci-${short}-${stamp.slice(11, 19)}-${job.id}`;
   const logs = join(
     process.env["XDG_CACHE_HOME"] ?? join(homedir(), ".cache"),
     "durablehooks",
@@ -193,7 +239,9 @@ const main = async () => {
   );
   mkdirSync(logs, { recursive: true });
 
-  console.log(`ci: ${short} (HEAD), ${run.length} jobs, ${slots} at a time`);
+  console.log(
+    `ci: ${short} (HEAD), ${run.length} jobs, ${slots.jobs} at a time, ${slots.stacks} starting stacks`,
+  );
   if (dirty !== "") {
     console.log(
       `ci: ${dirty.split("\n").length} uncommitted changes are not in it; commit them to test them`,
@@ -201,24 +249,26 @@ const main = async () => {
   }
   console.log(`ci: logs in ${logs}`);
 
-  await $`git -C ${root} worktree add --detach --quiet ${checkout} ${sha}`.quiet();
+  const checkouts = new Set<string>();
   const children = new Set<ReturnType<typeof Bun.spawn>>();
   let stopping = false;
   const cleanUp = async () => {
-    if (keep) {
-      console.log(
-        `ci: kept ${checkout}; remove it with git worktree remove --force ${checkout}`,
-      );
-      return;
+    for (const checkout of checkouts) {
+      if (keep) {
+        console.log(
+          `ci: kept ${checkout}; remove it with git worktree remove --force ${checkout}`,
+        );
+        continue;
+      }
+      await $`git -C ${root} worktree remove --force ${checkout}`
+        .nothrow()
+        .quiet();
+      rmSync(checkout, { recursive: true, force: true });
     }
-    await $`git -C ${root} worktree remove --force ${checkout}`
-      .nothrow()
-      .quiet();
-    rmSync(checkout, { recursive: true, force: true });
   };
   // Ctrl-C reaches every child (they share the terminal's process group),
   // and each stops its stacks; this waits for them, then removes the
-  // checkout. Anything else that ends this run is passed on to them.
+  // checkouts. Anything else that ends this run is passed on to them.
   const stop = (signal: NodeJS.Signals) => {
     if (stopping) return;
     stopping = true;
@@ -228,8 +278,9 @@ const main = async () => {
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
 
-  /** One command in the flake's shell of the checkout, its output appended to `log`. */
+  /** One command in the flake's shell of a checkout, its output appended to `log`. */
   const inShell = async (
+    checkout: string,
     command: string,
     log: string,
     env: Readonly<Record<string, string>>,
@@ -266,15 +317,6 @@ const main = async () => {
   };
 
   const started = performance.now();
-  const setupLog = join(logs, "setup.log");
-  console.log("▶ setup: the flake's shell and bun install");
-  const setup = await inShell("bun install --frozen-lockfile", setupLog, {});
-  if (setup !== 0) {
-    console.error(`✗ setup\n${tail(setupLog, 30)}`);
-    await cleanUp();
-    process.exit(1);
-  }
-
   const states = new Map<string, State>(run.map((job) => [job.id, "waiting"]));
   const times = new Map<string, number>();
 
@@ -282,20 +324,39 @@ const main = async () => {
     const log = join(logs, `${job.id}.log`);
     const tmp = join(logs, job.id);
     mkdirSync(tmp, { recursive: true });
+    const checkout = checkoutOf(job);
     const begun = performance.now();
     console.log(`▶ ${job.id}`);
     const failed: Array<string> = [];
-    for (const step of job.steps) {
+    const added =
+      await $`git -C ${root} worktree add --detach --quiet ${checkout} ${sha}`
+        .nothrow()
+        .quiet();
+    if (added.exitCode === 0) checkouts.add(checkout);
+    else failed.push(`Checkout: ${added.stderr.toString().trim()}`);
+    // CI's setup: the flake's shell, then the workspace's packages, which
+    // Bun links from its cache, so a checkout of its own costs seconds.
+    const steps: ReadonlyArray<Step> =
+      failed.length > 0
+        ? []
+        : [
+            { name: "Install", run: "bun install --frozen-lockfile" },
+            ...job.steps,
+          ];
+    for (const step of steps) {
       if (stopping) {
         failed.push(step.name);
         break;
       }
       const code = await inShell(
+        checkout,
         `echo "::: ${step.name}: ${step.run}"\n${step.run}`,
         log,
         { TMPDIR: tmp, ...step.env },
       );
       if (code !== 0) failed.push(step.name);
+      // Without its packages no other step means anything.
+      if (code !== 0 && step.name === "Install") break;
     }
     times.set(job.id, performance.now() - begun);
     states.set(job.id, failed.length === 0 ? "passed" : "failed");
