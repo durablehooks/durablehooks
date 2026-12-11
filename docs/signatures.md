@@ -1230,7 +1230,9 @@ contexts/signatures apps/cli`. An HMAC is made once per key and
   written.
 - A switch to turn our signature off.
 - A source that answers a failed check with anything but 401.
-- Retention for held requests, which are stored whole like any other.
+- Retention for held requests by plan. A deployment that sets
+  `DURABLEHOOKS_RETENTION_DAYS` keeps them the shorter of it and 7 days;
+  one that does not keeps them whole for good, like any other.
 - Removing repeats: a provider answered 401 may send again what is later
   released, and both arrive.
 - A check of a destination ("does your endpoint refuse a forged

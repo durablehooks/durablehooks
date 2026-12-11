@@ -227,7 +227,7 @@ apps/          thin deployables: wiring only, no business rules
                  milestones told as notices once each (`Milestones.ts`),
                  the alerts queue a tenant's alerts leave on
                  (`AlertQueueResource.ts`), the object's one alarm
-                 for its three askers (`Alarm.ts`, its rules in
+                 for its four askers (`Alarm.ts`, its rules in
                  `AlarmTimes.ts`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
@@ -374,7 +374,13 @@ contexts/      bounded contexts: pure domain and use cases
                  described and never its value, is `domain/SentHeaders.ts`,
                  kept on the delivery with the claim and taken by its
                  attempt; who asked for a replay or a check made again is
-                 `by` on its event, a label as a secret's setter is
+                 `by` on its event, a label as a secret's setter is.
+                 Retention (`domain/Retention.ts`: when a request ages
+                 out, a held one at 7 days at most, and when to run
+                 again; `Pruning`, on the `RetentionPolicy` port, which
+                 the deployment's setting fills today and a plan later,
+                 and `RetentionWakeup`): a request with no pending
+                 delivery, deleted whole (`RequestRepository.prune`)
   routing/       which destinations a source's webhooks go to, and what is
                  said of a source (`sources.<name>.verify`), kept as
                  written and never read; which destination URLs the cloud
@@ -1437,6 +1443,21 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary
     environment: none of the steps above changes for it.
+14. Where the deployment sets `DURABLEHOOKS_RETENTION_DAYS` (read in the
+    environment Worker's outer Effect, into `RetentionPolicy`), a
+    request received that long ago, and none of whose deliveries is
+    pending, is deleted whole (`Pruning.run`, the delivery context): its
+    deliveries, their attempts, the change log's rows about any of them
+    and the issues' `issue_deliveries`, in one transaction, a hundred
+    requests a run. A held one goes at the shorter of the retention and
+    7 days. It runs on retention's own time on the alarm, asked for when
+    a request is stored (`Requests.receive`, `Pruning.wakeFor`: when it
+    will age out), as an instance starts and after each run
+    (`Retention.nextRun`: when the oldest ages out, no sooner than an
+    hour after a run, 10 seconds after one that deleted a whole batch).
+    A paused environment is still pruned. Deleting counts on no meter
+    and writes nothing to the change log, and counts, verdict counts and
+    `usage_hours` are never deleted. Unset, nothing is asked or run.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts routing,
 delivery and signatures and joins them: it is the only place that knows
@@ -3047,14 +3068,15 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   class instance (a `DateTime`) fails the call with a `DataCloneError`,
   which arrives as `RpcCallError`. Give an error in `errors` only strings,
   numbers and plain values.
-- **An object has one alarm, and three askers.** Never call `setAlarm`,
+- **An object has one alarm, and four askers.** Never call `setAlarm`,
   `getAlarm` or `deleteAlarm` outside `apps/environment/src/Alarm.ts`: a
   second caller would move another's wake-up. The sweep asks through
-  `Wakeup`, usage through `UsageWakeup` and alerts through
-  `AlertsWakeup`; each has its own time, kept in storage, and the alarm
-  is the earliest. A pause takes back only the sweep's, a purge all.
-  When it fires the sweep runs every time, and the usage report and held
-  alerts only once their own time has come. Another asker gets a time of
+  `Wakeup`, usage through `UsageWakeup`, alerts through `AlertsWakeup`
+  and retention through `RetentionWakeup`; each has its own time, kept
+  in storage, and the alarm is the earliest. A pause takes back only the
+  sweep's, a purge all. When it fires the sweep runs every time, and the
+  usage report, held alerts and retention's pruning only once their own
+  time has come. Another asker gets a time of
   its own there (`AlarmTimes.ts`), never a call of its own. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which
   the sweep already wakes for, and a watcher's old socket is closed when

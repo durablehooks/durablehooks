@@ -16,6 +16,7 @@
     "test/integration/passkeys.test.ts": 15000,
     "test/integration/receive.test.ts": 12000,
     "test/integration/relay.test.ts": 93000,
+    "test/integration/retention.test.ts": 17000,
     "test/integration/secrets-key.test.ts": 23000,
     "test/integration/signatures.test.ts": 17000,
     "test/integration/usage-object.test.ts": 33000,

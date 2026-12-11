@@ -114,6 +114,22 @@ as the new one's, and `LateAttemptIgnored` does not see it, since the
 model's one machine is then the holder (docs/definition.md, Known gaps,
 "A report is not bound to its hand-out").
 
+Retention's pruning is left out, on purpose (decided 2026-12-11). It
+deletes only a request none of whose deliveries is pending
+(`Pruning.run`, `RequestRepository.prune`), and a claim, a retry's wait,
+a machine's hour and a pause all keep a delivery pending, so nothing it
+deletes is held, queued for a hand-out or owed a wake-up: every invariant
+above reads pending deliveries alone. Its wake-up is a fourth asker of
+its own in `AlarmTimes` (`retention`), which never moves the sweep's
+time, and the sweep runs on every firing, so it adds nothing to the
+alarm here. What a deleted delivery does to a call that arrives late is
+`DeliveryNotFound` or nothing: `claimDelivery` finds nothing and the
+dispatcher acks; `recordAttempt` is `DeliveryNotFound`, the dispatcher's
+message is retried and its claim then finds nothing; a machine's
+`Outcome` is answered `Forgotten`; `take` reads pending deliveries only.
+Model it if pruning ever deletes a delivery that may be pending (a
+cancelled one counts as settled, so `cancelled` does not).
+
 ## Seen failing
 
 Each break below was put into a copy of the model and TLC reported the

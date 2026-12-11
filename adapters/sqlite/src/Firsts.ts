@@ -14,8 +14,11 @@
  *
  * - A request is the first when it counts and no stored request that
  *   counts has a lower identifier. Identifiers sort by the time they were
- *   made, those made in the same millisecond included, and requests are
- *   never deleted. A request counts when a sender sent it and it was taken:
+ *   made, those made in the same millisecond included. Requests are
+ *   deleted only once a retention ages them out, a day after they arrived
+ *   at the soonest, long after the call after the first has written the
+ *   milestone's key, which decides it for good whatever the rows say
+ *   later. A request counts when a sender sent it and it was taken:
  *   a test event (sent by Durablehooks) never counts, nor does a request
  *   held by verification (failed under `enforce`, given no delivery) while
  *   it is held. One released by a check again counts from then on.

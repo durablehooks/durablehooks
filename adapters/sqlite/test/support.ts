@@ -23,6 +23,7 @@ import { Issues } from "@durablehooks/delivery/application/Issues";
 import type { IssueEvent } from "@durablehooks/delivery/domain/IssueEvent";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
 import { Cancels } from "@durablehooks/delivery/application/Cancels";
+import { Pruning } from "@durablehooks/delivery/application/Pruning";
 import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Replays } from "@durablehooks/delivery/application/Replays";
 import { DeliverySigning } from "@durablehooks/delivery/application/DeliverySigning";
@@ -33,6 +34,8 @@ import {
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
 import { Listeners } from "@durablehooks/delivery/application/Listeners";
+import { RetentionPolicy } from "@durablehooks/delivery/application/RetentionPolicy";
+import { RetentionWakeup } from "@durablehooks/delivery/application/RetentionWakeup";
 import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import {
   type ReceiveRequestInput,
@@ -354,6 +357,75 @@ const UsageWakeupTest = Layer.effect(
   }),
 );
 
+/**
+ * Retention in a test: how long history is kept, `None` (kept for good)
+ * at first, as with the setting unset; set by the test.
+ */
+export class TestRetention extends Context.Service<
+  TestRetention,
+  { readonly keep: Ref.Ref<Option.Option<Duration.Duration>> }
+>()("@durablehooks/sqlite/test/TestRetention") {
+  static readonly layer = Layer.effect(
+    TestRetention,
+    Effect.map(Ref.make(Option.none<Duration.Duration>()), (keep) => ({
+      keep,
+    })),
+  );
+}
+
+const RetentionPolicyTest = Layer.effect(
+  RetentionPolicy,
+  Effect.map(Effect.service(TestRetention), (retention) =>
+    RetentionPolicy.of({ keep: Ref.get(retention.keep) }),
+  ),
+);
+
+/**
+ * Pruning's wake-up in a test: the earliest time asked for, kept as the
+ * object would, and every time asked for, in order.
+ */
+export class TestRetentionWakeup extends Context.Service<
+  TestRetentionWakeup,
+  {
+    readonly at: Ref.Ref<Option.Option<DateTime.Utc>>;
+    readonly asked: Ref.Ref<ReadonlyArray<DateTime.Utc>>;
+    /** Set, asking dies, as a storage write that was refused does. */
+    readonly broken: Ref.Ref<boolean>;
+  }
+>()("@durablehooks/sqlite/test/TestRetentionWakeup") {
+  static readonly layer = Layer.effect(
+    TestRetentionWakeup,
+    Effect.all({
+      at: Ref.make(Option.none<DateTime.Utc>()),
+      asked: Ref.make<ReadonlyArray<DateTime.Utc>>([]),
+      broken: Ref.make(false),
+    }),
+  );
+}
+
+const RetentionWakeupTest = Layer.effect(
+  RetentionWakeup,
+  Effect.gen(function* () {
+    const wakeup = yield* TestRetentionWakeup;
+    return RetentionWakeup.of({
+      noLaterThan: (time) =>
+        Effect.flatMap(Ref.get(wakeup.broken), (broken) =>
+          broken
+            ? Effect.die("the wake-up could not be written")
+            : Effect.andThen(
+                Ref.update(wakeup.asked, (all) => [...all, time]),
+                Ref.update(wakeup.at, (set) =>
+                  Option.isSome(set) &&
+                  DateTime.isLessThanOrEqualTo(set.value, time)
+                    ? set
+                    : Option.some(time),
+                ),
+              ),
+        ),
+    });
+  }),
+);
+
 /** What the issues' listener of a test was told, in order. */
 export class TestIssueListener extends Context.Service<
   TestIssueListener,
@@ -430,6 +502,7 @@ export const testLayerWith = (
     ActivityOverview.layer,
     Metering.layer,
     Issues.layer,
+    Pruning.layer,
   ).pipe(
     // Resuming asks the sweep for its wake-up, so it is one sweep for both.
     Layer.provideMerge(Sweep.layer),
@@ -448,6 +521,8 @@ export const testLayerWith = (
         StorageSizeTest,
         IssueListenerTest,
         FlushPolicy.layerWith(flush),
+        RetentionPolicyTest,
+        RetentionWakeupTest,
       ),
     ),
     Layer.provideMerge(
@@ -461,6 +536,8 @@ export const testLayerWith = (
         TestUsageWakeup.layer,
         TestStorageSize.layer,
         TestIssueListener.layer,
+        TestRetention.layer,
+        TestRetentionWakeup.layer,
       ),
     ),
     Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
@@ -650,6 +727,8 @@ export const SignedTestLayer = Layer.mergeAll(
       IssueListener.none,
       FlushPolicy.layerWith({}),
       CipherTest,
+      RetentionPolicy.layer,
+      RetentionWakeupTest,
     ),
   ),
   Layer.provideMerge(
@@ -662,6 +741,7 @@ export const SignedTestLayer = Layer.mergeAll(
       TestUsageWakeup.layer,
       TestStorageSize.layer,
       TestSecretsKey.layer,
+      TestRetentionWakeup.layer,
     ),
   ),
   Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),

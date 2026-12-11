@@ -1,6 +1,6 @@
 ---
 name: formal-verification
-description: Model-check the parts of Durablehooks where steps interleave, with TLA+ and TLC. Covers deliveries being claimed, signed, swept, retried, replayed, taken by a machine and paused; the object's one alarm and its three askers; a held request checked twice at once; issues and the alert rate rule; usage reports and settling; Acme's verdicts. Use when changing or reviewing that code, after a bug in it, or when asked to model-check, prove an invariant or find a race.
+description: Model-check the parts of Durablehooks where steps interleave, with TLA+ and TLC. Covers deliveries being claimed, signed, swept, retried, replayed, taken by a machine and paused; the object's one alarm and its four askers; a held request checked twice at once; issues and the alert rate rule; usage reports and settling; Acme's verdicts. Use when changing or reviewing that code, after a bug in it, or when asked to model-check, prove an invariant or find a race.
 ---
 
 # Formal verification
