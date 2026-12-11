@@ -1,10 +1,10 @@
 /**
  * Cancelling a delivery by hand (docs/definition.md, "Cancelling a
  * delivery"), as the object decides it: one being sent is refused, and
- * says so. A retrying one cancelled, refused once settled and replayed
- * after, is the integration layer's, through the API
- * (`test/integration/deliver.test.ts`). On the harness
- * (`support/ObjectHarness.ts`).
+ * says so. On the harness (`support/ObjectHarness.ts`). Through the API,
+ * that refusal as a 409 and a retrying one cancelled, refused once
+ * settled and replayed after, are the integration layer's
+ * (`test/integration/deliver.test.ts`).
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";

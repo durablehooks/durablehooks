@@ -25,6 +25,16 @@
  * asked for. A send that waits on a destination (one that hangs, or that
  * the test holds) is left waiting while everything else goes on.
  *
+ * Calls run one at a time: each call, alarm and socket handler holds the
+ * object (`gate`) until it ends, and the crypto answers at once, so two
+ * calls never interleave here as workerd lets them while WebCrypto or a
+ * queue is awaited. A rule about such a race is not proven on the
+ * harness: it is tested where the interleaving is made on purpose, in
+ * `adapters/sqlite/test` ("The sweep, while the queue is waited on" in
+ * `Deliveries.test.ts`, "A hand-out while signing is waited on, on
+ * SQLite" in `Signing.test.ts`, and `Reseal.test.ts`), and a new one goes
+ * there too.
+ *
  * The relay's sockets (`relay`) are opened as the API Worker opens them:
  * an upgrade passed to the object's `fetch` with the principal it let in
  * (`PrincipalHeader.ts`), `Anyone` unless said, as with sign-in off. Each
@@ -182,7 +192,10 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
     openDatabase: Effect.map(
       Layer.build(BunDatabase.layer({ filename: ":memory:" })),
       (built) => Context.get(built, Database),
-    ).pipe(Effect.orDie),
+    ).pipe(
+      Effect.tap((db) => Effect.sync(() => ports.holdDatabase(db))),
+      Effect.orDie,
+    ),
   }).pipe(Effect.provideContext(ports.context));
 
   const handlers = core as unknown as Wire.Handlers & {

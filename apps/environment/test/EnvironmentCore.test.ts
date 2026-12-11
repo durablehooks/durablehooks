@@ -8,6 +8,12 @@
  *
  * A type-only import is erased, and allowed: the modules are read as Bun
  * transpiles them (`scanImports`), which leaves those out.
+ *
+ * And no module under `src/` imports the dispatcher. This app declares it
+ * only so its tests can drive the object with the real dispatch loop
+ * (`support/ObjectHarness.ts`); apps do not otherwise import each other
+ * (AGENTS.md, "Dependency rules"), and the dispatcher imports this app,
+ * so one import of it here would tie the two Workers into a cycle.
  */
 import { describe, expect, test } from "bun:test";
 import { dirname, join, relative } from "node:path";
@@ -15,6 +21,11 @@ import * as EnvironmentCore from "../src/EnvironmentCore.ts";
 
 const src = join(import.meta.dir, "..", "src");
 const transpiler = new Bun.Transpiler({ loader: "ts" });
+
+/** Whether an import names the dispatcher, which only this app's tests may. */
+const isDispatcher = (path: string) =>
+  path === "@durablehooks/dispatcher" ||
+  path.startsWith("@durablehooks/dispatcher/");
 
 /** Whether an import names Alchemy, which only the Cloudflare side may. */
 const isAlchemy = (path: string) =>
@@ -68,6 +79,25 @@ describe("EnvironmentCore", () => {
         .filter(isAlchemy)
         .map((path) => `${relative(src, file)} imports ${path}`),
     );
+    expect(offending).toEqual([]);
+  });
+
+  test("no module of this app's src imports the dispatcher, which only its tests may", async () => {
+    const files = await Array.fromAsync(
+      new Bun.Glob("**/*.ts").scan({ cwd: src, absolute: true }),
+    );
+    // Every module, not only those the core reaches: the Worker's too.
+    expect(files.map((file) => relative(src, file))).toEqual(
+      expect.arrayContaining(["EnvironmentCore.ts", "EnvironmentLive.ts"]),
+    );
+    const offending: Array<string> = [];
+    for (const file of files) {
+      for (const found of transpiler.scanImports(await Bun.file(file).text())) {
+        if (isDispatcher(found.path)) {
+          offending.push(`${relative(src, file)} imports ${found.path}`);
+        }
+      }
+    }
     expect(offending).toEqual([]);
   });
 });

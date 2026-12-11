@@ -303,7 +303,7 @@ client draws a stage it does not know by its title and state alone.
   beside the headers, naming the keys a pattern signs with
   (`Pattern.signsWith`). `adapters/http`: the response's headers.
 - `apps/environment`: `requestTimeline` and `attempt` on `EnvironmentRpc`,
-  `EnvironmentLive.ts`, `EnvironmentClient.ts`; the claim and `Take` keep
+  `EnvironmentCore.ts`, `EnvironmentClient.ts`; the claim and `Take` keep
   the summary; `Outcome` takes response headers.
 - `packages/api`: `Timeline.ts`, the two endpoints above the
   `Authentication` middleware; `apps/api/src/ApiWorker.ts` handles them.

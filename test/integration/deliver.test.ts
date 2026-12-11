@@ -4,7 +4,8 @@
  * through ingest, crosses the queue, is sent by the dispatcher to a real
  * HTTP server in this process, byte for byte, and the attempt is read back
  * through the API. A pending delivery cancelled through the API is never
- * attempted again, refused once it has settled (a 409), and replayed after
+ * attempted again, refused once it has settled (a 409), and replayed after,
+ * and one being sent is refused with a 409 that says so
  * (docs/definition.md, "Cancelling a delivery"); a timeline the
  * environment does not have is a 404.
  *
@@ -58,6 +59,8 @@ let destination: ReturnType<typeof Bun.serve>;
 const seen: Array<Seen> = [];
 /** The keys of `/later/<key>` that now answer 200. */
 const fixed = new Set<string>();
+/** The keys of `/stalls/<key>` let answer; until then each attempt waits. */
+const stalled = new Map<string, () => void>();
 /** Lets `/hangs` answer: until then it does not, past any timeout. */
 let letGo: () => void = () => {};
 const hanging = new Promise<void>((resolve) => {
@@ -85,6 +88,11 @@ beforeAllBun(() => {
               status: 503,
               headers: { "retry-after": "3600" },
             });
+      }
+      // Holds each attempt until the test lets that key go, then 200.
+      if (url.pathname.startsWith("/stalls/")) {
+        const key = url.pathname.slice("/stalls/".length);
+        await new Promise<void>((resolve) => stalled.set(key, resolve));
       }
       // Does not answer until the test lets it, and then answers 200.
       if (url.pathname === "/hangs") {
@@ -579,6 +587,36 @@ test(
     const delivered = yield* settled(deliveryId);
     expect(delivered.delivery.status).toBe("delivered");
     expect(delivered.attempts.map((attempt) => attempt.number)).toEqual([1, 2]);
+  }),
+  timeout,
+);
+
+test(
+  "a delivery being sent is not cancelled: refused with a 409 that says so",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled, arrived } = yield* setUp(
+      (base) => ({ app: `${base}/stalls/cancel-sending` }),
+    );
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    // The dispatcher holds it while its destination has not answered.
+    yield* arrived(deliveryId);
+
+    // The client decodes `DeliverySending` only from the 409 the API
+    // declares for it.
+    const sending = yield* api.deliveries
+      .cancel({ params: { environmentId, deliveryId } })
+      .pipe(Effect.flip);
+    expect(sending).toMatchObject({
+      _tag: "DeliverySending",
+      id: deliveryId,
+      message: "This delivery is being sent. Try again in a moment.",
+    });
+
+    stalled.get("cancel-sending")?.();
+    const delivered = yield* settled(deliveryId);
+    expect(delivered.delivery.status).toBe("delivered");
   }),
   timeout,
 );

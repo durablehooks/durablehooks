@@ -614,8 +614,9 @@ from Cloudflare. `"listen"`: whichever machine is running `dh listen` sends
 to `url` from where it is.
 
 What routing learns: `Destination` gains `via` as an optional key
-(`RoutingDefinition.ts`), `Target` carries it, and `EnvironmentLive.receive`
-passes it to the delivery context with the rest of the target. The types
+(`RoutingDefinition.ts`), `Target` carries it, and the object's `receive`
+(`EnvironmentCore.ts`) passes it to the delivery context with the rest of
+the target. The types
 people write against gain it too (`apps/cli/src/config.ts`). It is the
 "add something to the config file" recipe, and nothing else changes: a
 stored definition without the key reads as it did.
@@ -855,7 +856,7 @@ only `prod` is deployed, the relay's first real run is there.
 ## 8. The build plan
 
 Each slice ends in something that runs, and each follows the "add a use
-case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
+case" recipe: domain, use case, SQLite, `EnvironmentRpc`, `EnvironmentCore`,
 `EnvironmentClient`, then the API and `dh`.
 
 1. **Routing and deliveries learn `via`.** Built. `Destination.via`, the

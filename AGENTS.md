@@ -39,7 +39,10 @@ are quicker still.
   error, a timing): `bun test apps/environment`, on the object built in
   Bun (`apps/environment/test/support/ObjectHarness.ts`), with the clock
   moved. A new test of one goes there; the integration layer is for what
-  only workerd or another Worker shows.
+  only workerd or another Worker shows. The harness runs one call at a
+  time, so a race between calls (one landing while WebCrypto or a queue
+  is awaited) is tested in `adapters/sqlite/test` (`Deliveries.test.ts`,
+  `Signing.test.ts`, `Reseal.test.ts`), never on it.
 - `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/meter`,
   `apps/notifier`, `apps/api`, `apps/admin`, `packages/api`,
   `alchemy.run.ts`: the integration file for that path.
@@ -2156,7 +2159,12 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
   the service changing them. Its own test checks its imports.
 - Another app may import `@durablehooks/environment` (the object's contract,
   host class and client) to bind to it. Apps do not otherwise import each
-  other.
+  other, with one exception, for tests only: `apps/environment` declares
+  `@durablehooks/dispatcher` as a dev dependency, so the object's tests
+  run the real dispatch loop (`Dispatch.make`) and drive the object as
+  the dispatcher does (`test/support/ObjectHarness.ts`). Nothing under its
+  `src/` may import the dispatcher (`test/EnvironmentCore.test.ts`
+  checks).
 
 Two guards enforce this, and both are tested: `linker = "isolated"` in
 `bunfig.toml` means a package can only import what its `package.json`

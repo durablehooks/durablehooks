@@ -6,7 +6,7 @@
  * place that looks the object up in the EU jurisdiction (`Jurisdiction.ts`).
  *
  * A secret goes to the object as text and comes back as text (see
- * `Environment.ts`); here it is `Redacted` on both sides of that, so a
+ * `EnvironmentRpc.ts`); here it is `Redacted` on both sides of that, so a
  * caller never holds one that prints.
  *
  * **Example** (Calling an environment from a Worker)
