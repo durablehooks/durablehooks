@@ -259,9 +259,11 @@ configuration, and none needs a Cloudflare account:
 
 ## How to work
 
-Three skills in `.claude/skills/` say how work is done here, and Claude
+Four skills in `.claude/skills/` say how work is done here, and Claude
 Code loads each when its situation arises; another agent reads the file:
 
+- [`effect-idioms`](.claude/skills/effect-idioms/SKILL.md): writing or
+  reviewing Effect TypeScript. Apply it to the code being changed.
 - `bug-fix`: anything broken, a CI failure or a flake. Reproduce, root
   cause, the failing test before the fix.
 - `make-it-impossible`: before adding a rule to this file or a "never"

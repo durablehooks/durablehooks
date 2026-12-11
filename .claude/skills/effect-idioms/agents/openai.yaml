@@ -1,0 +1,4 @@
+interface:
+  display_name: "Effect idioms"
+  short_description: "Write and review idiomatic Effect 4 in Durablehooks"
+  default_prompt: "Use $effect-idioms to review the changed TypeScript for clearer Effect 4 idioms while preserving behavior."
