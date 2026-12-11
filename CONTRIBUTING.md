@@ -219,6 +219,13 @@ seconds separated by commas: `DURABLEHOOKS_RETRY_SECONDS=2,5 bun run dev`
 tries three times in seven seconds, and an empty value turns retries off.
 The integration and end-to-end tests run on `1,1`.
 
+`DURABLEHOOKS_RETENTION_DAYS` keeps each environment's requests for so
+many whole days, at least 1, and deletes them after, whole (the
+deliveries, attempts and change log rows with them); a held one is kept
+7 days at most. Unset, the default here and on `prod` today, nothing is
+deleted. A value that is not a whole number of days stops the stack from
+starting. Only `test/integration/retention.test.ts` sets it.
+
 `DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT`,
 `DURABLEHOOKS_DEV_WEB_PORT` and `DURABLEHOOKS_DEV_ADMIN_PORT` change the
 ports. The integration and end-to-end tests pick free ports of their own,

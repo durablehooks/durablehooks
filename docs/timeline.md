@@ -222,9 +222,13 @@ database, in one call to its object:
 **The change log is customer data.** What only the log has is part of
 what a customer is shown, so the log's rows about a request are kept
 exactly as long as the request: any retention, export or deletion of
-requests (when one comes) takes the rows whose subject is the request or
-one of its deliveries with it, and never prunes the log on its own
-schedule. It is never pruned today.
+requests takes the rows whose subject is the request or one of its
+deliveries with it, and never prunes the log on its own schedule.
+Retention (`DURABLEHOOKS_RETENTION_DAYS`, docs/definition.md) does
+exactly that: a request it deletes goes with its deliveries, their
+attempts and those rows, in one transaction, and a request still
+pending a delivery is kept until it settles, so a timeline is shown
+whole or not at all. Unset, nothing is ever pruned.
 
 What is newly kept, on rows already written (so the free plan's count of
 rows written does not move):

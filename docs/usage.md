@@ -150,9 +150,12 @@ object may hold **[read]**, and is there if storage is ever billed.
 
 **The meter is not the chart's counts.** `request_stats` and
 `delivery_stats` are five-minute slots by source and destination, for the
-overview's chart, and retention will one day prune them. The meter is by
-hour, has no source or destination, and is never pruned: it is small (a row
-an hour) and it is money. They are written side by side in one transaction.
+overview's chart, and are not pruned either: retention
+(`DURABLEHOOKS_RETENTION_DAYS`) deletes requests, deliveries and
+attempts, never a count, so a chart over a week counts requests a short
+retention no longer lists. The meter is by hour, has no source or
+destination, and is never pruned: it is small (a row an hour) and it is
+money. Deleting is counted on no meter. They are written side by side in one transaction.
 
 **History.** The migration that adds the meter fills it from the slots an
 environment already has: `requests`, `delivered` and `failed` exactly;
@@ -179,7 +182,7 @@ What hours cost, knowingly:
   it was counted.
 - **Nothing is known that was not counted.** The meter has no source and no
   destination, so a price by source could not be worked out for the past
-  once retention has pruned the events. A new meter counts from the day it
+  once retention has pruned the events (where a deployment sets one). A new meter counts from the day it
   is added.
 - **A day in a time zone a half hour off UTC** is drawn from whole UTC
   hours, so its edges are thirty minutes out. Invoices are in UTC.

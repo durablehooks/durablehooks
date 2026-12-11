@@ -346,7 +346,9 @@ always `local`.
   `Outcome` alike. It asks its own rows of the thing just stored
   (`adapters/sqlite/src/Firsts.ts`): a request is the first when it counts
   and no request that counts has a lower identifier (identifiers sort by
-  time, and requests are never deleted); a delivery is the first delivered
+  time, and retention deletes a request only days after the call after
+  the first wrote the milestone's key, which decides it for good); a
+  delivery is the first delivered
   when no other delivered one was completed before it. A request counts
   when a sender sent it and it was taken: a test event (sent by
   Durablehooks, from the dashboard or `dh trigger`) never counts, and a
