@@ -206,7 +206,7 @@ export const deliveries = sqliteTable(
      * dispatcher, which the default fills in.
      */
     via: text("via").notNull().default("dispatch"),
-    /** `pending`, `delivered` or `failed`. */
+    /** `pending`, `delivered`, `failed` or `cancelled`. */
     status: text("status").notNull(),
     /** Milliseconds since the Unix epoch. */
     createdAt: integer("created_at").notNull(),
@@ -272,6 +272,11 @@ export const deliveries = sqliteTable(
     index("deliveries_failed_request_id")
       .on(table.requestId)
       .where(sql`status = 'failed'`),
+    // Only cancelled deliveries, newest first: the list and the count
+    // narrowed to them. Written only when a person cancels one.
+    index("deliveries_cancelled_id")
+      .on(table.id)
+      .where(sql`status = 'cancelled'`),
   ],
 );
 

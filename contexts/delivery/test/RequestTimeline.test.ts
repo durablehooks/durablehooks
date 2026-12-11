@@ -27,6 +27,7 @@ import {
 } from "../src/domain/Delivery.ts";
 import {
   AttemptRecorded,
+  DeliveryCancelled,
   DeliveryCreated,
   type DeliveryEvent,
   DeliveryOfferedToMachine,
@@ -177,6 +178,12 @@ const history = (
       events.push(DeliveryReplayed.of(before, delivery, at(when), by));
       return self;
     },
+    cancel(when: number, by?: string) {
+      const before = delivery;
+      delivery = delivery.cancelled(at(when));
+      events.push(DeliveryCancelled.of(before, at(when), by));
+      return self;
+    },
     retarget(when: number, url: string) {
       const before = delivery;
       delivery = delivery.retargeted({ url, timeoutSeconds: 30 });
@@ -282,6 +289,8 @@ const said = (lane: Lane | undefined): Array<string> =>
         return `waited for ${step.reason} ${ms(step.from)}..${step.to === null ? "now" : ms(step.to)}`;
       case "Replayed":
         return `replayed at ${ms(step.at)} by ${step.by ?? "?"}`;
+      case "Cancelled":
+        return `cancelled at ${ms(step.at)} by ${step.by ?? "?"}`;
       case "Retargeted":
         return `retargeted at ${ms(step.at)} to ${step.url}`;
       case "Next":
@@ -469,7 +478,31 @@ describe("the stages", () => {
       delivered: 3,
       failed: 0,
       pending: 0,
+      cancelled: 0,
       why: null,
+    });
+  });
+
+  test("Deliver is idle when every delivery was cancelled, done when one was delivered", () => {
+    const cancelled = timelineOf(requestWith(), [
+      history("billing").attempt(44, 312, ok(503)).cancel(M),
+    ]);
+    expect(stage(cancelled, "Deliver")).toMatchObject({
+      state: "idle",
+      delivered: 0,
+      failed: 0,
+      pending: 0,
+      cancelled: 1,
+      why: null,
+    });
+    const mixed = timelineOf(requestWith(), [
+      history("api").attempt(41, 84, ok()),
+      history("billing").attempt(44, 312, ok(503)).cancel(M),
+    ]);
+    expect(stage(mixed, "Deliver")).toMatchObject({
+      state: "done",
+      delivered: 1,
+      cancelled: 1,
     });
   });
 
@@ -736,6 +769,57 @@ describe("a delivery's lane", () => {
       `waited for retry 340..${10 * S}`,
       `replayed at ${10 * S} by key_ci`,
       `attempt 2 at ${10 * S + 20}: 200`,
+    ]);
+  });
+
+  test("a cancel ends a retry's wait, and the lane, saying who asked", () => {
+    const billing = history("billing")
+      .attempt(40, 300, ok(503))
+      .cancel(10 * S, "user_sam");
+    const timeline = timelineOf(requestWith(), [billing]);
+    expect(timeline.lanes[0]?.status).toBe("cancelled");
+    expect(said(timeline.lanes[0])).toEqual([
+      "attempt 1 at 40: 503",
+      `waited for retry 340..${10 * S}`,
+      `cancelled at ${10 * S} by user_sam`,
+    ]);
+  });
+
+  test("a machine's delivery cancelled before any took it waited until then", () => {
+    const laptop = history("laptop", { via: "listen" }).cancel(M);
+    const timeline = timelineOf(requestWith(), [laptop]);
+    expect(said(timeline.lanes[0])).toEqual([
+      `waited for machine 0..${M}`,
+      `cancelled at ${M} by ?`,
+    ]);
+  });
+
+  test("a cancelled delivery replayed goes on from its cancel", () => {
+    const billing = history("billing")
+      .cancel(10 * S, "user_sam")
+      .replay(H, "user_sam")
+      .attempt(H + 20, 90, ok());
+    const timeline = timelineOf(requestWith(), [billing]);
+    expect(timeline.lanes[0]?.status).toBe("delivered");
+    expect(said(timeline.lanes[0])).toEqual([
+      `cancelled at ${10 * S} by user_sam`,
+      `replayed at ${H} by user_sam`,
+      `attempt 1 at ${H + 20}: 200`,
+    ]);
+  });
+
+  test("a cancel while paused: the retry's wait ends at the pause, which ends at the cancel", () => {
+    const billing = history("billing")
+      .attempt(40, 300, ok(503))
+      .cancel(10 * S);
+    const timeline = timelineOf(requestWith(), [billing], {
+      pausedSince: 5 * S,
+    });
+    expect(said(timeline.lanes[0])).toEqual([
+      "attempt 1 at 40: 503",
+      `waited for retry 340..${5 * S}`,
+      `waited for paused ${5 * S}..${10 * S}`,
+      `cancelled at ${10 * S} by ?`,
     ]);
   });
 

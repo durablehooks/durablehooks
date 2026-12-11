@@ -22,6 +22,7 @@ import { IssueListener } from "@durablehooks/delivery/application/IssueListener"
 import { Issues } from "@durablehooks/delivery/application/Issues";
 import type { IssueEvent } from "@durablehooks/delivery/domain/IssueEvent";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
+import { Cancels } from "@durablehooks/delivery/application/Cancels";
 import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Replays } from "@durablehooks/delivery/application/Replays";
 import { DeliverySigning } from "@durablehooks/delivery/application/DeliverySigning";
@@ -421,6 +422,7 @@ export const testLayerWith = (
     Deliveries.layer,
     DeliveryReads.layer,
     Replays.layer,
+    Cancels.layer,
     Rechecks.layer,
     Pauses.layer,
     Timelines.layer,
@@ -621,6 +623,7 @@ export const SignedTestLayer = Layer.mergeAll(
   Deliveries.layer,
   DeliveryReads.layer,
   Replays.layer,
+  Cancels.layer,
   Rechecks.layer,
   Pauses.layer,
   Timelines.layer,

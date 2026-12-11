@@ -144,13 +144,19 @@ export const RouteStage = Schema.TaggedStruct("Route", {
 
 /**
  * How its deliveries stand: `waiting` while any is pending, else `failed`
- * if any failed, else `done`; `idle` with none (`held`, or `unrouted`).
+ * if any failed, else `done` if any was delivered; `idle` with none
+ * (`held`, or `unrouted`), or with every one cancelled.
  */
 export const DeliverStage = Schema.TaggedStruct("Deliver", {
   state: StageState,
   delivered: Schema.Int,
   failed: Schema.Int,
   pending: Schema.Int,
+  /**
+   * Cancelled by hand. Absent from a timeline read before deliveries could
+   * be, so optional: a client from before skips it.
+   */
+  cancelled: Schema.optionalKey(Schema.Int),
   why: Schema.NullOr(Schema.Literals(["held", "unrouted"])),
 });
 
@@ -214,6 +220,16 @@ export const ReplayedStep = Schema.TaggedStruct("Replayed", {
   by: Schema.NullOr(Schema.String),
 });
 
+/**
+ * Cancelled by hand: nothing more is sent unless it is replayed, when a
+ * `Replayed` step follows.
+ */
+export const CancelledStep = Schema.TaggedStruct("Cancelled", {
+  at: Schema.DateTimeUtc,
+  /** Who asked, when that was kept: a label, as a secret's setter is. */
+  by: Schema.NullOr(Schema.String),
+});
+
 /** Its destination's URL changed in routing: sent there from here on. */
 export const RetargetedStep = Schema.TaggedStruct("Retargeted", {
   at: Schema.DateTimeUtc,
@@ -262,6 +278,7 @@ export const Step = Schema.Union([
   AttemptStep,
   WaitedStep,
   ReplayedStep,
+  CancelledStep,
   RetargetedStep,
   NextStep,
   EndedStep,
@@ -499,6 +516,7 @@ const deliverStage = (
     delivered: count("delivered"),
     failed: count("failed"),
     pending: count("pending"),
+    cancelled: count("cancelled"),
   };
   if (deliveries.length === 0) {
     return DeliverStage.make({
@@ -509,7 +527,13 @@ const deliverStage = (
   }
   return DeliverStage.make({
     state:
-      counts.pending > 0 ? "waiting" : counts.failed > 0 ? "failed" : "done",
+      counts.pending > 0
+        ? "waiting"
+        : counts.failed > 0
+          ? "failed"
+          : counts.delivered > 0
+            ? "done"
+            : "idle",
     ...counts,
     why: null,
   });
@@ -526,6 +550,11 @@ type Happening =
     }
   | {
       readonly _tag: "Replayed";
+      readonly at: DateTime.Utc;
+      readonly by: string | null;
+    }
+  | {
+      readonly _tag: "Cancelled";
       readonly at: DateTime.Utc;
       readonly by: string | null;
     }
@@ -566,6 +595,13 @@ const happenings = (
       case "DeliveryReplayed":
         walked.push({
           _tag: "Replayed",
+          at: event.occurredAt,
+          by: event.by ?? null,
+        });
+        break;
+      case "DeliveryCancelled":
+        walked.push({
+          _tag: "Cancelled",
           at: event.occurredAt,
           by: event.by ?? null,
         });
@@ -739,6 +775,29 @@ const laneOf = (
         steps.push(ReplayedStep.make({ at: happening.at, by: happening.by }));
         readyFrom = happening.at;
         sinceOpened = 0;
+        last = later(last, happening.at);
+        return;
+      case "Cancelled":
+        // A cancel ends what it was waiting for: a retry's wait, or a
+        // machine to take it. Paused, the pause began before it.
+        if (
+          pausedSince !== null &&
+          DateTime.isLessThan(pausedSince, happening.at)
+        ) {
+          const pauseFrom = later(pausedSince, last);
+          if (retryFrom !== null) {
+            wait("retry", retryFrom, pauseFrom);
+          } else if (!delivery.isDispatched) {
+            wait("machine", readyFrom, pauseFrom);
+          }
+          wait("paused", pauseFrom, happening.at);
+        } else if (retryFrom !== null) {
+          wait("retry", retryFrom, happening.at);
+        } else if (!delivery.isDispatched) {
+          wait("machine", readyFrom, happening.at);
+        }
+        retryFrom = null;
+        steps.push(CancelledStep.make({ at: happening.at, by: happening.by }));
         last = later(last, happening.at);
         return;
       case "Retargeted":

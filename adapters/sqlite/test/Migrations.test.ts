@@ -347,8 +347,9 @@ describe("Migrations", () => {
         yield* migrate(db, { migrationsFolder });
         const sql = yield* SqliteClient.SqliteClient;
         // 3000 requests, a delivery each: nearly all delivered, one in a
-        // hundred failed, the newest twenty pending, and one in five
-        // hundred pending long after it was made, retrying.
+        // hundred failed, one in seven hundred cancelled, the newest twenty
+        // pending, and one in five hundred pending long after it was made,
+        // retrying.
         yield* sql`
           WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
           INSERT INTO requests
@@ -368,6 +369,7 @@ describe("Migrations", () => {
                  'dispatch',
                  CASE WHEN i > 2980 OR i % 500 = 1 THEN 'pending'
                       WHEN i % 100 = 0 THEN 'failed'
+                      WHEN i % 700 = 7 THEN 'cancelled'
                       ELSE 'delivered' END,
                  i,
                  CASE WHEN i > 2980 OR i % 500 = 1 THEN 10000 - i ELSE NULL END
@@ -375,7 +377,7 @@ describe("Migrations", () => {
         `;
 
         const deliveriesIn = (
-          status: "pending" | "failed" | "delivered",
+          status: "pending" | "failed" | "delivered" | "cancelled",
           before?: string,
         ) =>
           DeliveryRepositorySqlite.listQuery(db, {
@@ -406,14 +408,20 @@ describe("Migrations", () => {
           failed: yield* planIn(deliveriesIn("failed")),
           pending: yield* planIn(deliveriesIn("pending")),
           delivered: yield* planIn(deliveriesIn("delivered")),
+          cancelled: yield* planIn(deliveriesIn("cancelled")),
           requestsFailed: yield* planIn(requestsWith("failed")),
           requestsPending: yield* planIn(requestsWith("pending")),
         };
 
         expect(plans.failed).toContain("deliveries_failed_id");
+        expect(plans.cancelled).toContain("deliveries_cancelled_id");
         expect(plans.requestsFailed).toContain("deliveries_failed_request_id");
         // In `id` order already: no sort of every failed delivery.
-        for (const plan of [plans.failed, plans.requestsFailed]) {
+        for (const plan of [
+          plans.failed,
+          plans.cancelled,
+          plans.requestsFailed,
+        ]) {
           expect(plan).not.toContain("TEMP B-TREE");
         }
         // Every pending one is read and sorted: the partial index holds
@@ -442,6 +450,11 @@ describe("Migrations", () => {
           "dlv_02501",
           "dlv_02001",
           "dlv_01501",
+        ]);
+        expect(ids(yield* deliveriesIn("cancelled"))).toEqual([
+          "dlv_02807",
+          "dlv_02107",
+          "dlv_01407",
         ]);
         expect(ids(yield* deliveriesIn("delivered"))).toEqual([
           "dlv_02980",
