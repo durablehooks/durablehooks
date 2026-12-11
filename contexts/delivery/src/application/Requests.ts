@@ -34,6 +34,7 @@ import * as Announce from "./Announce.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { EnvironmentPaused } from "./EnvironmentPaused.ts";
 import { PauseRepository } from "./PauseRepository.ts";
+import { wakeFor } from "./Pruning.ts";
 import { RequestNotFound } from "./RequestNotFound.ts";
 import {
   type ListRequestsQuery,
@@ -41,6 +42,8 @@ import {
   type RequestPage,
 } from "./RequestPage.ts";
 import { RequestRepository } from "./RequestRepository.ts";
+import { RetentionPolicy } from "./RetentionPolicy.ts";
+import { RetentionWakeup } from "./RetentionWakeup.ts";
 
 /** One incoming webhook, as an entry point read it off the wire. */
 export const IncomingRequest = Schema.Struct({
@@ -178,6 +181,8 @@ export class Requests extends Context.Service<
       const deliveryRepository = yield* DeliveryRepository;
       const pauses = yield* PauseRepository;
       const announce = yield* Announce.make;
+      const retention = yield* RetentionPolicy;
+      const retentionWakeup = yield* RetentionWakeup;
       const random = yield* SecureRandom.SecureRandom;
       const withRandom = Effect.provideService(
         SecureRandom.SecureRandom,
@@ -242,6 +247,10 @@ export class Requests extends Context.Service<
         // The webhook is stored: from here on the sender must get a
         // success, so nothing that tells the senders may fail it.
         yield* announce(deliveries);
+        // It ages out one day, and pruning is to be woken then. Nearly
+        // always it already is, for an older request, and this touches
+        // nothing.
+        yield* wakeFor(retention, retentionWakeup, request);
 
         return new Received({
           request: request.summary,

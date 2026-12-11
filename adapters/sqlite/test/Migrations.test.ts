@@ -7,6 +7,7 @@ import { afterAll, describe, expect } from "bun:test";
 import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import * as RequestIds from "@durablehooks/delivery/domain/RequestId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as SearchQuery from "@durablehooks/delivery/domain/SearchQuery";
 import { it } from "@durablehooks/testing/it";
@@ -1458,6 +1459,106 @@ describe("Migrations", () => {
         expect(found.every((row) => row.state !== "resolved")).toBe(true);
         const [count] = yield* db.all<{ count: number }>(counted);
         expect(count?.count).toBe(60);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "retention reads what aged out from the oldest, by primary key and the held index, never every request",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 2000 requests, a second apart from 1 January 2026, their
+        // identifiers made the moment each was received; one in fifty
+        // held; a delivery each for the rest, one in ten still pending.
+        const from = Date.UTC(2026, 0, 1);
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body, verification,
+             verification_mode)
+          SELECT 'r' || i, 'env', ${from} + i * 1000, 'POST', '/stripe', '',
+                 'stripe', '{}', 0, CASE WHEN i % 50 = 0 THEN 0 ELSE 1 END,
+                 CAST('{}' AS BLOB),
+                 CASE WHEN i % 50 = 0 THEN 'failed' ELSE NULL END,
+                 CASE WHEN i % 50 = 0 THEN 'enforce' ELSE NULL END
+          FROM n
+        `;
+        const ids = (yield* sql<{ id: string; receivedAt: number }>`
+          SELECT id, received_at AS receivedAt FROM requests
+        `).map((row) => ({
+          old: row.id,
+          made: RequestIds.floor(DateTime.makeUnsafe(row.receivedAt)),
+        }));
+        for (const { old, made } of ids) {
+          const id = made.slice(0, -6) + old.slice(1).padStart(6, "0");
+          yield* sql`UPDATE requests SET id = ${id} WHERE id = ${old}`;
+        }
+        yield* sql`
+          INSERT INTO deliveries
+            (id, environment_id, request_id, destination, url, status, created_at, due_at)
+          SELECT 'dlv' || id, 'env', id, 'app', 'http://x',
+                 CASE WHEN rowid % 10 = 0 THEN 'pending' ELSE 'delivered' END,
+                 received_at,
+                 CASE WHEN rowid % 10 = 0 THEN received_at ELSE NULL END
+          FROM requests WHERE delivery_count = 1
+        `;
+
+        const at = (seconds: number) =>
+          DateTime.makeUnsafe(from + seconds * 1000);
+        const cutoffs = { all: at(1000), held: at(1500) };
+        const plans = {
+          aged: yield* planOf(
+            db,
+            RequestRepositorySqlite.agedQuery(cutoffs, 100),
+          ),
+          agedHeld: yield* planOf(
+            db,
+            RequestRepositorySqlite.agedHeldQuery(cutoffs, 100),
+          ),
+          waiting: yield* planOf(
+            db,
+            RequestRepositorySqlite.waitingQuery(cutoffs.all),
+          ),
+          oldest: yield* planOf(
+            db,
+            RequestRepositorySqlite.oldestFromQuery(cutoffs.all),
+          ),
+          oldestHeld: yield* planOf(
+            db,
+            RequestRepositorySqlite.oldestHeldFromQuery(cutoffs.held),
+          ),
+        };
+        const aged = yield* db.all<{ id: string }>(
+          RequestRepositorySqlite.agedQuery(cutoffs, 2000),
+        );
+        const agedHeld = yield* db.all<{ id: string }>(
+          RequestRepositorySqlite.agedHeldQuery(cutoffs, 2000),
+        );
+        const [oldest] = yield* db.all<{ receivedAt: number }>(
+          RequestRepositorySqlite.oldestFromQuery(cutoffs.all),
+        );
+
+        expect(plans.aged.join("\n")).toMatch(
+          /SEARCH requests USING (INTEGER )?PRIMARY KEY \(rowid<\?\)|SEARCH requests USING INDEX sqlite_autoindex_requests_1 \(id<\?\)/,
+        );
+        expect(plans.aged.join("\n")).toContain("deliveries_request_id");
+        expect(plans.agedHeld.join("\n")).toContain("requests_held (id<?)");
+        expect(plans.waiting.join("\n")).toContain("deliveries_pending_due_at");
+        expect(plans.oldest.join("\n")).toMatch(/\(id>\?\)/);
+        expect(plans.oldestHeld.join("\n")).toContain("requests_held (id>?)");
+        for (const plan of Object.values(plans)) {
+          expect(plan.join("\n")).not.toMatch(/SCAN requests$/m);
+          expect(plan.join("\n")).not.toContain("USE TEMP B-TREE");
+        }
+        // Received by the 1000th second, less the 80 of them with a
+        // delivery pending (every tenth, but the held, which have none).
+        expect(aged).toHaveLength(1000 - 80);
+        // Held by the 1500th: one in fifty.
+        expect(agedHeld).toHaveLength(30);
+        expect(oldest?.receivedAt).toBe(from + 1001 * 1000);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });
