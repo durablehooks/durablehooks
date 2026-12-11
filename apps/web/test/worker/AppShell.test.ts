@@ -48,6 +48,9 @@ describe("the dashboard's document", () => {
     expect(AppShell.contentSecurityPolicy).toContain("connect-src 'self'");
     expect(AppShell.contentSecurityPolicy).not.toContain("script-src-attr");
     expect(AppShell.contentSecurityPolicy).toContain("default-src 'none'");
+    // Never framed by another site, and a form posts nowhere else.
+    expect(AppShell.contentSecurityPolicy).toContain("frame-ancestors 'none'");
+    expect(AppShell.contentSecurityPolicy).toContain("form-action 'self'");
   });
 
   it("with the devtools, adds their frame's stylesheet and their server, and nothing else", () => {

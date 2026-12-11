@@ -423,6 +423,12 @@ test(
 
     expect(answer.status).toBe(spoiled.answer.status);
     expect(answer.body).toEqual(spoiled.answer.body);
+    // Which the control plane's way in says as "That passkey did not work"
+    // (`apps/web/test/admin/Passkeys.test.ts`).
+    expect(answer).toMatchObject({
+      status: 401,
+      body: { code: "AUTHENTICATION_FAILED" },
+    });
     expect(Authenticator.setsSession(answer)).toBe(false);
     expect(after).toBe(before);
   }),

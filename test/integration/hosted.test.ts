@@ -9,7 +9,10 @@
  * command acts with it. What `dh` does with a session after that (`--local`,
  * `dh use`, `dh logout`, a denied code) is what a person sees, so the
  * end-to-end journeys check it (`e2e/journeys/hosted/context.test.ts`,
- * `login-edge-cases.test.ts`).
+ * `login-edge-cases.test.ts`). What the sign-in system does with a code is
+ * here: it is approved once, it is the CLI's alone (another client id can
+ * neither ask for one nor redeem one, RFC 8628 `invalid_client`), and one
+ * it never issued is refused.
  *
  * A person's own local environment is made the first time they ask for it,
  * once however often and however fast they ask, and is theirs alone to
@@ -820,10 +823,15 @@ const browser = (apiUrl: string) => {
         const at = pair.indexOf("=");
         cookies.set(pair.slice(0, at), pair.slice(at + 1));
       }
-      return {
-        status: response.status,
-        body: (await response.json()) as unknown,
-      };
+      // A refusal may have no JSON body: it is then its text.
+      const text = await response.text();
+      let body: unknown = text;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        // Not JSON: keep the text.
+      }
+      return { status: response.status, body };
     });
   return {
     get: (path: string) => send(path),
@@ -987,13 +995,119 @@ test(
     expect(page.status).toBe(200);
     expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(page.headers["x-frame-options"]).toBe("DENY");
-    expect(page.headers["content-security-policy"]).toContain(
-      "frame-ancestors 'none'",
-    );
-    expect(page.headers["content-security-policy"]).toContain(
-      "connect-src 'self'",
-    );
+    const policy = (page.headers["content-security-policy"] ?? "")
+      .split(";")
+      .map((part) => part.trim());
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("connect-src 'self'");
+    expect(policy).toContain("form-action 'self'");
     expect(yield* page.text).toContain('<div id="app"></div>');
+  }),
+  timeout,
+);
+
+test(
+  "a dh login code is approved once: approving it again is refused, and the login it made stands",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const configDir = yield* temporaryConfig;
+    const page = yield* newcomerBrowser;
+
+    const login = yield* startLogin(configDir, apiUrl);
+    yield* page.get(`/api/auth/device?user_code=${login.userCode}`);
+    const approved = yield* page.post("/api/auth/device/approve", {
+      userCode: login.userCode,
+    });
+    const loggedIn = yield* Effect.promise(() => login.finished);
+    expect(approved.status).toBe(200);
+    expect(loggedIn.code).toBe(0);
+
+    const again = yield* page.post("/api/auth/device/approve", {
+      userCode: login.userCode,
+    });
+    expect(again.status).toBeGreaterThanOrEqual(400);
+    expect(again.status).toBeLessThan(500);
+    // Opened again, it is no longer waiting for anyone.
+    const reopened = yield* page.get(
+      `/api/auth/device?user_code=${login.userCode}`,
+    );
+    expect(JSON.stringify(reopened.body)).not.toContain('"status":"pending"');
+
+    const who = yield* dh(configDir, "whoami");
+    expect(who.code).toBe(0);
+    expect(who.stdout).toContain("Logged in as newcomer@example.com");
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a device code is the CLI's alone: another client id can neither ask for one nor redeem one",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const page = yield* newcomerBrowser;
+    const device = (path: string, json: unknown) =>
+      Effect.promise(async () => {
+        const response = await fetch(`${apiUrl}/api/auth/device/${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(json),
+        });
+        return { status: response.status, text: await response.text() };
+      });
+    const Refusal = Schema.fromJsonString(
+      Schema.Struct({ error: Schema.String }),
+    );
+
+    const asked = yield* device("code", { client_id: "someone-else" });
+    expect(asked.status).toBe(400);
+    expect(
+      yield* Schema.decodeUnknownEffect(Refusal)(asked.text),
+    ).toMatchObject({ error: "invalid_client" });
+
+    const issued = yield* device("code", { client_id: "durablehooks-cli" });
+    expect(issued.status).toBe(200);
+    const code = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(
+        Schema.Struct({ device_code: Schema.String, user_code: Schema.String }),
+      ),
+    )(issued.text);
+    // Approved by its owner, so only the client check stands in the way.
+    yield* page.get(`/api/auth/device?user_code=${code.user_code}`);
+    expect(
+      (yield* page.post("/api/auth/device/approve", {
+        userCode: code.user_code,
+      })).status,
+    ).toBe(200);
+
+    const redeemed = yield* device("token", {
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      device_code: code.device_code,
+      client_id: "someone-else",
+    });
+    expect(redeemed.status).toBe(400);
+    expect(
+      yield* Schema.decodeUnknownEffect(Refusal)(redeemed.text),
+    ).toMatchObject({ error: "invalid_client" });
+    expect(redeemed.text).not.toContain("access_token");
+  }),
+  timeout,
+);
+
+test(
+  "a dh login code the sign-in system never issued is refused as one it does not know",
+  Effect.gen(function* () {
+    const page = yield* newcomerBrowser;
+
+    // What the dashboard's device page is answered for it, and says as
+    // "This code is not valid" (`apps/web/test/app/AccountScreens.test.ts`).
+    const unknown = yield* page.get("/api/auth/device?user_code=ZZZZZZZZ");
+
+    expect(unknown).toMatchObject({
+      status: 400,
+      body: { error: "invalid_request" },
+    });
   }),
   timeout,
 );

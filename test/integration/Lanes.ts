@@ -116,6 +116,7 @@ const invitationOwners = [
   "stranger",
   "owner-roles",
   "owner-ends",
+  "owner-revokes",
   "owner-limited",
   "owner-client",
 ];

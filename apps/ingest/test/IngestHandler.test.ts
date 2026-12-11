@@ -15,7 +15,10 @@ import {
   Received,
 } from "@durablehooks/delivery/application/Requests";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
+import {
+  maxBodyBytes,
+  ReceivedRequestSummary,
+} from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentGone } from "@durablehooks/environment/Environment";
@@ -192,11 +195,45 @@ describe("IngestHandler", () => {
       expect((yield* post(never, { path: "/in/nobody/x" })).status).toBe(404);
       expect((yield* post(never, { method: "CONNECT" })).status).toBe(405);
       expect(
-        (yield* post(() =>
+        yield* post(() =>
           Effect.fail(new PayloadTooLarge({ size: 2, limit: 1 })),
-        )).status,
-      ).toBe(413);
+        ),
+      ).toMatchObject({ status: 413, body: { error: "Body exceeds 1 bytes" } });
     }),
+  );
+
+  it.effect(
+    "refuses a body that says it is over the limit before reading it or asking anyone",
+    () =>
+      Effect.gen(function* () {
+        const asked: Array<string> = [];
+        const response = yield* IngestHandler.make({
+          environmentAt: (address) =>
+            Effect.sync(() => {
+              asked.push(address);
+              return Option.some(environmentId);
+            }),
+          receive: () => Effect.die("not reached"),
+        }).pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(
+              new Request("http://ingest.test/in/local/stripe", {
+                method: "POST",
+                headers: { "content-length": String(maxBodyBytes + 1) },
+                body: "{}",
+              }),
+            ),
+          ),
+        );
+        const web = HttpServerResponse.toWeb(response);
+
+        expect(web.status).toBe(413);
+        expect(yield* Effect.promise(() => web.text())).toBe(
+          `{"error":"Body exceeds ${maxBodyBytes} bytes"}`,
+        );
+        expect(asked).toEqual([]);
+      }),
   );
 
   it.effect("a store that failed is a 503 that says when to try again", () =>

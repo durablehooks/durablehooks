@@ -31,6 +31,12 @@
  * again, refused while it is being sent and once it has settled, and
  * replayed after (docs/definition.md, "Cancelling a delivery").
  *
+ * Four more expected failures, each a promise the product does not keep
+ * yet: a destination is sent none of our own trace context, and a sender's
+ * `traceparent` as sent; an attempt cut off, or refused, says so (workerd's
+ * fetch says only "Transport error"); and routing the API refuses says why
+ * (its 400 is empty).
+ *
  * And issues (docs/definition.md, "Issues"): a destination's failures of
  * one kind grouped as they are recorded, counted by attempt and by
  * delivery, resolved by the next delivery to it that succeeds, and
@@ -45,6 +51,7 @@ import * as Test from "@alchemy.run/test/Bun";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { createHmac } from "node:crypto";
+import { createServer, type Server } from "node:net";
 import {
   DestinationName,
   SourceName,
@@ -181,6 +188,26 @@ beforeAllBun(() => {
 });
 
 afterAllBun(() => destination.stop(true));
+
+/**
+ * A destination that takes the connection and hangs up as the request
+ * arrives, before any answer: an app that crashed mid-request.
+ */
+let dropper: { readonly port: number; readonly server: Server };
+
+beforeAllBun(async () => {
+  const server = createServer((socket) => {
+    socket.on("data", () => socket.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("the dropping destination has no port");
+  }
+  dropper = { port: address.port, server };
+});
+
+afterAllBun(() => dropper.server.close());
 
 /** A destination's URL, or its URL and who sends to it. */
 type DestinationSpec =
@@ -966,6 +993,41 @@ test(
   timeout,
 );
 
+test(
+  "the API refuses routing that is not valid with a message that names the problem",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const environmentId = yield* Stack.newEnvironment;
+    yield* Test.getWhenReady(
+      `${apiUrl}/v1/environments/${environmentId}/routing`,
+    );
+
+    // A connection to a destination that is not defined: `ap`, not `app`.
+    const refused = yield* Effect.promise(async () => {
+      const response = await fetch(
+        `${apiUrl}/v1/environments/${environmentId}/routing`,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            destinations: { app: { url: "http://localhost:9/hooks/app" } },
+            connections: [{ source: "stripe", destination: "ap" }],
+          }),
+        },
+      );
+      return { status: response.status, text: await response.text() };
+    });
+
+    expect(refused.status).toBe(400);
+    yield* gap(() => expect(refused.text).toContain("ap"));
+  }).pipe(
+    failing(
+      "the API answers 400 with an empty body: nothing says what is wrong (the same for every request it cannot decode)",
+    ),
+  ),
+  timeout,
+);
+
 /**
  * `count` destinations, `d0` to `d<count - 1>`, each at `url`. A Durable
  * Object's SQLite binds at most 100 values a statement, and a delivery's
@@ -1363,6 +1425,158 @@ test(
     expect(arrived.headers["webhook-id"]).toBeUndefined();
     expect(arrived.headers["webhook-timestamp"]).toBeUndefined();
   }),
+  timeout,
+);
+
+/** Durablehooks's own trace context, which W3C and Zipkin propagation add. */
+const tracing = ["traceparent", "tracestate", "b3"];
+
+/**
+ * A webhook sent to ingest with this test's own trace context left off, so
+ * whatever trace context arrives at the destination is not the sender's.
+ */
+const untraced = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  Effect.provideService(self, HttpClient.TracerPropagationEnabled, false);
+
+test(
+  "a destination is sent none of Durablehooks's own trace context",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+    }));
+
+    const received = yield* untraced(
+      post("/stripe", new TextEncoder().encode('{"traced":false}')),
+    );
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+    // The sender sent none.
+    const stored = yield* api.requests.get({
+      params: { environmentId, requestId: RequestId.make(received.id) },
+    });
+    expect(
+      tracing.filter((name) => stored.headers[name] !== undefined),
+    ).toEqual([]);
+
+    const [arrived] = arrivalsOf(deliveryId);
+    if (arrived === undefined) throw new Error("the delivery did not arrive");
+    yield* gap(() =>
+      expect(
+        tracing.filter((name) => arrived.headers[name] !== undefined),
+      ).toEqual([]),
+    );
+  }).pipe(
+    failing(
+      "the dispatcher's own `b3` and `traceparent` reach the destination (docs/definition.md documents the traceparent)",
+    ),
+  ),
+  timeout,
+);
+
+test(
+  "a sender's own traceparent reaches the destination unchanged",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp((base) => ({ app: `${base}/ok` }));
+    const theirs = {
+      traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+      tracestate: "acme=00f067aa0ba902b7",
+    };
+
+    const received = yield* untraced(
+      post("/stripe", new TextEncoder().encode('{"traced":true}'), {
+        "content-type": "application/json",
+        ...theirs,
+      }),
+    );
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+
+    const [arrived] = arrivalsOf(deliveryId);
+    if (arrived === undefined) throw new Error("the delivery did not arrive");
+    yield* gap(() =>
+      expect({
+        traceparent: arrived.headers["traceparent"],
+        tracestate: arrived.headers["tracestate"],
+      }).toEqual(theirs),
+    );
+  }).pipe(
+    failing(
+      "the sender's traceparent is replaced by the dispatcher's own; it is stored as sent, but not forwarded as sent",
+    ),
+  ),
+  timeout,
+);
+
+/** Why each of a delivery's attempts could not reach its destination. */
+const unreachableReasons = (
+  attempts: ReadonlyArray<{
+    readonly outcome: { readonly _tag: string; readonly reason?: string };
+  }>,
+) =>
+  attempts.map((attempt) =>
+    attempt.outcome._tag === "Unreachable"
+      ? (attempt.outcome.reason ?? "")
+      : "",
+  );
+
+test(
+  "an attempt cut off by the destination says the connection was closed",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp(() => ({
+      app: `http://localhost:${dropper.port}/hooks/app`,
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+    expect(detail.delivery.status).toBe("failed");
+    expect(detail.attempts.map((attempt) => attempt.outcome._tag)).toEqual(
+      Array.from({ length: attemptsUntilFailed }, () => "Unreachable"),
+    );
+    const reasons = unreachableReasons(detail.attempts);
+
+    yield* gap(() => {
+      for (const reason of reasons) {
+        expect(reason).toMatch(/closed|reset|hung up|ended/i);
+      }
+    });
+  }).pipe(
+    failing(
+      "the attempt says only `Transport error (POST <url>)`, the same as for a port nothing listens on: workerd's fetch gives no cause (`dh listen`'s Bun does, `adapters/http/test/HttpSender.test.ts`)",
+    ),
+  ),
+  timeout,
+);
+
+test(
+  "an attempt at a port nothing listens on says the connection was refused",
+  Effect.gen(function* () {
+    // Port 1 is reserved and nothing listens on it.
+    const { post, settled } = yield* setUp(() => ({
+      app: "http://localhost:1/hooks/nobody",
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+    expect(detail.delivery.status).toBe("failed");
+    const reasons = unreachableReasons(detail.attempts);
+    expect(reasons).toHaveLength(attemptsUntilFailed);
+
+    yield* gap(() => {
+      for (const reason of reasons) {
+        expect(reason).toMatch(/refused/i);
+      }
+    });
+  }).pipe(
+    failing(
+      "the attempt says only `Transport error (POST <url>)`, the same as for a dropped connection: workerd's fetch gives no cause (`dh listen`'s Bun does, `adapters/http/test/HttpSender.test.ts`)",
+    ),
+  ),
   timeout,
 );
 

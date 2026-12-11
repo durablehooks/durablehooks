@@ -200,6 +200,37 @@ describe("SignInWithPasskey", () => {
     }),
   );
 
+  it.effect(
+    "a tenant's passkey, as the admin Worker answers it, is said only to have not worked",
+    () =>
+      Effect.gen(function* () {
+        // The admin Worker answers a passkey that is not an operator's as
+        // the sign-in system answers one it could not verify: 401,
+        // `AUTHENTICATION_FAILED` (`test/integration/passkeys.test.ts`).
+        const ended = yield* run(
+          {
+            passkeySignIn: () =>
+              Effect.fail(refused(401, "AUTHENTICATION_FAILED")),
+          },
+          () => Effect.succeed(assertion),
+        );
+        if (ended === Component.noop) throw new Error("it signed in");
+
+        const s = yield* HtmlScene.make(SignInPageNoDeps, {});
+        s.loaded("methods", offered);
+        s.loaded("passkeySupport", true);
+        s.click(
+          HtmlLocator.role("button", { name: "Sign in with a passkey" }),
+        ).expectExact(SignInWithPasskey);
+        s.resolve(SignInWithPasskey, ended);
+
+        s.expect(HtmlLocator.role("alert")).toHaveText(
+          "That passkey did not work. Try again, or sign in with your password.",
+        );
+        s.expect(Locator.text("not an operator")).toBeAbsent();
+      }),
+  );
+
   it.effect("says why a passkey did not sign in", () =>
     Effect.gen(function* () {
       expect(

@@ -2,12 +2,15 @@
  * The whole stack, run locally the way `bun run dev` runs it: the Workers
  * in workerd, the environment object on local SQLite. A webhook goes in
  * through the ingest Worker and is read back through the API, with the
- * client the CLI uses; the web Worker is checked where only its bundle,
+ * client the CLI uses: every method a sender may use, a body at the limit
+ * and one byte over it, and a list read a page at a time. The web Worker
+ * is checked where only its bundle,
  * as deployed, can be: what it renders and what it passes on. No
  * Cloudflare account is touched.
  */
 import { expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import * as Analytics from "@durablehooks/web/Analytics";
 import { Effect } from "effect";
@@ -274,6 +277,159 @@ test(
     expect(notIngest.status).toBe(404);
     expect(badEnvironment.status).toBe(404);
     expect(badMethod.status).toBe(405);
+  }),
+  timeout,
+);
+
+/** Sends `body` to ingest with `fetch` as it is, and answers status and text. */
+const raw = (url: string, init: RequestInit) =>
+  Effect.promise(async () => {
+    const response = await fetch(url, init);
+    return { status: response.status, text: await response.text() };
+  });
+
+test(
+  "a sender may use GET, HEAD, PUT, PATCH, DELETE and OPTIONS as well as POST, and any other method is refused with 405",
+  Effect.gen(function* () {
+    const { ingestUrl, apiUrl } = yield* stack;
+    const environmentId = yield* newEnvironment;
+    const api = yield* Stack.client(apiUrl);
+    yield* Test.getWhenReady(
+      `${apiUrl}/v1/environments/${environmentId}/requests`,
+    );
+    const at = (path: string) => `${ingestUrl}/in/${environmentId}${path}`;
+
+    const methods = ["GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"];
+    for (const method of methods) {
+      // A HEAD answer has no body to say which request it stored.
+      expect(
+        (yield* raw(at(`/${method.toLowerCase()}`), { method })).status,
+      ).toBe(200);
+    }
+    const listed = yield* api.requests.list({
+      params: { environmentId },
+      query: {},
+    });
+    expect(
+      listed.items
+        .map(({ method, path }) => ({ method: String(method), path }))
+        .reverse(),
+    ).toEqual(
+      methods.map((method) => ({ method, path: `/${method.toLowerCase()}` })),
+    );
+
+    const refused = yield* raw(at("/propfind"), { method: "PROPFIND" });
+    expect(refused).toEqual({
+      status: 405,
+      text: '{"error":"Method PROPFIND is not accepted"}',
+    });
+    const after = yield* api.requests.list({
+      params: { environmentId },
+      query: {},
+    });
+    expect(after.items).toHaveLength(methods.length);
+  }),
+  timeout,
+);
+
+test(
+  "a body of exactly 5 MiB is stored whole, and one byte more is refused with 413 and stores nothing",
+  Effect.gen(function* () {
+    const { ingestUrl, apiUrl } = yield* stack;
+    const environmentId = yield* newEnvironment;
+    const api = yield* Stack.client(apiUrl);
+    yield* Test.getWhenReady(
+      `${apiUrl}/v1/environments/${environmentId}/requests`,
+    );
+    const at = (path: string) => `${ingestUrl}/in/${environmentId}${path}`;
+    const limit = 5 * 1024 * 1024;
+    const atLimit = new Uint8Array(limit);
+    for (let i = 0; i < limit; i++) atLimit[i] = i % 251;
+
+    const kept = yield* raw(at("/large"), {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: atLimit,
+    });
+    expect(kept.status).toBe(200);
+    const { id } = JSON.parse(kept.text) as { id: string };
+    const stored = yield* api.requests.get({
+      params: { environmentId, requestId: RequestId.make(id) },
+    });
+    expect(stored.body).toEqual(atLimit);
+
+    // Refused by its declared length, before it is read, and by its real
+    // size when no length is declared.
+    const refusal = {
+      status: 413,
+      text: `{"error":"Body exceeds ${limit} bytes"}`,
+    };
+    const tooLarge = new Uint8Array(limit + 1).fill(0x61);
+    const declared = yield* raw(at("/too-large-declared"), {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: tooLarge,
+    });
+    const chunked = yield* raw(at("/too-large-chunked"), {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          controller.enqueue(tooLarge);
+          controller.close();
+        },
+      }),
+    });
+    expect(declared).toEqual(refusal);
+    expect(chunked).toEqual(refusal);
+
+    const page = yield* api.requests.list({
+      params: { environmentId },
+      query: {},
+    });
+    expect(page.items.map((item) => String(item.id))).toEqual([id]);
+  }),
+  timeout,
+);
+
+test(
+  "a list pages newest first: each page's next is where the following one begins, and the last has none",
+  Effect.gen(function* () {
+    const { ingestUrl, apiUrl } = yield* stack;
+    const environmentId = yield* newEnvironment;
+    const api = yield* Stack.client(apiUrl);
+    const sent: Array<string> = [];
+    for (let i = 0; i < 5; i++) {
+      sent.push(
+        (yield* Stack.post(ingestUrl, environmentId, `/paged/${i}`)).id,
+      );
+    }
+    const newestFirst = [...sent].reverse();
+
+    const first = yield* api.requests.list({
+      params: { environmentId },
+      query: { limit: 2 },
+    });
+    const second = yield* api.requests.list({
+      params: { environmentId },
+      query: { limit: 2, before: first.next ?? undefined },
+    });
+    const last = yield* api.requests.list({
+      params: { environmentId },
+      query: { limit: 2, before: second.next ?? undefined },
+    });
+
+    expect(first.items.map((item) => String(item.id))).toEqual(
+      newestFirst.slice(0, 2),
+    );
+    expect(String(first.next)).toBe(String(newestFirst[1]));
+    expect(second.items.map((item) => String(item.id))).toEqual(
+      newestFirst.slice(2, 4),
+    );
+    expect(last.items.map((item) => String(item.id))).toEqual(
+      newestFirst.slice(4),
+    );
+    expect(last.next).toBeNull();
   }),
   timeout,
 );

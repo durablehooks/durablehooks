@@ -14,7 +14,8 @@ import {
   DevicePageMessage,
   DevicePageNoDeps,
 } from "../../src/app/pages/device/DevicePage.ts";
-import { Review } from "../../src/app/queries/ReviewCode.ts";
+import { Review, troubleWith } from "../../src/app/queries/ReviewCode.ts";
+import { SignInRefused } from "../../src/app/services/SignIn.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 
 describe("DevicePage", () => {
@@ -64,6 +65,33 @@ describe("DevicePage", () => {
         DevicePageMessage.SucceededDecide({ decision: "approve" }),
       );
       s.expect(Locator.text("The CLI is signed in")).toExist();
+    }),
+  );
+
+  it.effect("says a code the sign-in system never issued is not valid", () =>
+    Effect.gen(function* () {
+      const s = yield* open("ZZZZZZZZ");
+      // As the sign-in system answers it (400, `invalid_request`,
+      // `test/integration/hosted.test.ts`), and `SignIn` reads that answer.
+      s.loaded(
+        "review",
+        Review.Refused({
+          trouble: troubleWith(
+            new SignInRefused({
+              status: 400,
+              message: "Invalid user code",
+              code: "invalid_request",
+              retryAfter: null,
+            }),
+          ),
+        }),
+      );
+
+      s.expect(Locator.text("This code is not valid")).toExist();
+      s.expect(
+        Locator.text("Run dh login again in your terminal for a new code."),
+      ).toExist();
+      s.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
     }),
   );
 
