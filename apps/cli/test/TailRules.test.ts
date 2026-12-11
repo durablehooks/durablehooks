@@ -622,30 +622,6 @@ describe("TailRules.attempted", () => {
       delivery("failed", 3),
       Option.some("Settled"),
     ],
-    [
-      "a retry read after the next attempt prints nothing: that one will",
-      retry(1),
-      delivery("pending", 2),
-      Option.none(),
-    ],
-    [
-      "a retry read after the delivery settled prints nothing: that will",
-      retry(2),
-      delivery("delivered", 3),
-      Option.none(),
-    ],
-    [
-      "an outcome read after a replay and another attempt prints nothing",
-      settle(1),
-      delivery("delivered", 2),
-      Option.none(),
-    ],
-    [
-      "an outcome read after a replay, with no attempt yet, prints nothing",
-      settle(1),
-      delivery("pending", 1),
-      Option.none(),
-    ],
   ];
   for (const [name, show, read, expected] of cases) {
     test(name, () => {
@@ -656,6 +632,61 @@ describe("TailRules.attempted", () => {
         (event.value._tag === "Retrying" || event.value._tag === "Settled")
       ) {
         expect(event.value.delivery).toBe(read);
+      }
+    });
+  }
+
+  // Read after its row was written, the delivery may have moved on (with
+  // retries 20 ms apart, under load it always has). The attempt happened
+  // all the same: it is printed as it left the delivery, every time.
+  const movedOn: ReadonlyArray<
+    readonly [
+      string,
+      Extract<TailRules.Show, { _tag: "Attempt" }>,
+      Delivery,
+      "Retrying" | "Settled",
+      Delivery["status"],
+    ]
+  > = [
+    [
+      "a retry read after the next attempt is still printed as a retry",
+      retry(1),
+      delivery("pending", 2),
+      "Retrying",
+      "pending",
+    ],
+    [
+      "a retry read after the delivery settled is still printed as a retry",
+      retry(2),
+      delivery("delivered", 3),
+      "Retrying",
+      "pending",
+    ],
+    [
+      "an outcome read after a replay and another attempt is still printed",
+      settle(1),
+      delivery("delivered", 2),
+      "Settled",
+      "delivered",
+    ],
+    [
+      "an outcome read after a replay, with no attempt yet, is still printed",
+      settle(1),
+      delivery("pending", 1),
+      "Settled",
+      "delivered",
+    ],
+  ];
+  for (const [name, show, read, tag, status] of movedOn) {
+    test(name, () => {
+      const event = TailRules.attempted(show, read);
+      expect(Option.map(event, (each) => each._tag)).toEqual(Option.some(tag));
+      if (
+        Option.isSome(event) &&
+        (event.value._tag === "Retrying" || event.value._tag === "Settled")
+      ) {
+        expect(event.value.delivery.status).toBe(status);
+        expect(event.value.delivery.attemptCount).toBe(show.number);
       }
     });
   }
