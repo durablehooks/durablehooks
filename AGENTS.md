@@ -107,7 +107,7 @@ are quicker still.
   stack (`acme/README.md`); never deploy it to check it.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
-  `e2e/journeys/hosted/`. Signatures have two, both local:
+  `e2e/journeys/hosted/`. Signatures have three, all local:
   `verification.test.ts` (`dh apply`'s warning, `dh secrets set`, a
   verified and a held `dh send`, `dh requests list --verification`, `dh
 tail`, and what the app receives, checked as Stripe's library and a
@@ -115,8 +115,9 @@ tail`, and what the app receives, checked as Stripe's library and a
   `dh requests verify --failed`, and `dh trigger` with and without a
   fault) and `dashboard-signatures.test.ts` (a held webhook put right
   from its page, a test event from the source's screen, a destination's
-  secret revealed); `listen.test.ts` holds what `dh listen` prints of
-  signing. A journey is a promise a person would notice broken, in named
+  secret revealed) and `secret-roll.test.ts` (a source's secret rolled
+  with the old one kept, both verifying, then the overlap ended);
+  `listen.test.ts` holds what `dh listen` prints of signing. A journey is a promise a person would notice broken, in named
   steps; what a lower layer can prove is proven there, and the file's
   comment says where (`e2e/README.md`, "The journeys").
 - A dashboard screen (`apps/web/src/app`, `src/ui`): its tests in

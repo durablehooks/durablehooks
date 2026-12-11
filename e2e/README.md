@@ -135,9 +135,9 @@ printed.
 ### The real browser
 
 The journeys that open a page (`inChrome`: the local dashboard, Get
-started, the timeline, replaying, signatures and the docs; the hosted
-dashboard, sign-in page, local environment, invitations, passkeys and
-control plane) drive
+started, the timeline, replaying, issues, signatures and the docs; the
+hosted dashboard, replaying, connections, alerts, sign-in page, local
+environment, invitations, passkeys and control plane) drive
 headless Chrome over the DevTools protocol (`support/Chrome.ts`), with no
 dependency. `support/InChrome.ts` holds what they share: `inChrome`, which
 runs a journey only where Chrome is, and `submit` and `press`, which fill a
@@ -330,7 +330,13 @@ Each journey is a promise a person would notice broken, followed through
 the product as they would meet it, in named steps. What a lower layer
 proves (a screen's every state, every refusal's words, a flag's every
 mistake) is proven there and not again here: each file's comment says
-where. Thirty-six journeys, one or two a file:
+where. Forty-one journeys, one or two a file. Among them, each critical path
+a person depends on is followed once, end to end: a webhook received,
+routed and delivered; a failing app retried, its issue dealt with and its
+deliveries replayed; signatures verified, held, put right and rolled;
+routing from the file and from the dashboard; alerts set up and arriving;
+signing up, in, out and with a passkey; keys, members and tenants kept
+apart; and the control plane.
 
 | File                         | Who, doing what                                                                                                                                                                            |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -347,6 +353,8 @@ where. Thirty-six journeys, one or two a file:
 | `local/dashboard`            | in Chrome: a webhook pushed to the live list and delivered; the request beside the list; a column, a saved view, a search; the overview and connections; its own origin only               |
 | `local/dashboard-replay`     | in Chrome: what failed counted in the sidebar with its issue; one replayed from its request, the rest from Deliveries; the counts go                                                       |
 | `local/dashboard-signatures` | in Chrome: a held webhook put right from its page, a test event from the source's screen, a destination's secret revealed                                                                  |
+| `local/issues`               | in Chrome: two failing apps, an issue each; one acknowledged and resolved from its panel, the other with `dh issues`, which the open page shows                                            |
+| `local/secret-roll`          | a Stripe source's secret rolled with `--keep`: the old one verifies before and during the overlap, the new during and after, the old held once it ends                                     |
 | `local/timeline`             | reads a signed webhook's timeline in Chrome, at a desktop's width and a phone's: verified, two lanes, a failed attempt and its retry, signatures described, never shown                    |
 | `local/get-started`          | follows Get started in Chrome from a new environment to its first delivery                                                                                                                 |
 | `local/docs`                 | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                                 |
@@ -354,6 +362,9 @@ where. Thirty-six journeys, one or two a file:
 | `hosted/passkeys`            | adds a passkey in Settings, in Chrome; signs in with it alone to approve `dh login`; sees it listed; removes it, after which it signs nobody in and the password does                      |
 | `hosted/invitations`         | an owner invites from Members; the person follows the mailed link, signs up with the address fixed, enters the code, accepts                                                               |
 | `hosted/dashboard`           | in Chrome: signed out, nothing but the way in; a new person signs up, a first webhook pushed, a saved view, a key, members, signing out and back                                           |
+| `hosted/dashboard-replay`    | in Chrome: a signed-in owner replays a failed delivery from its request; delivered, and the timeline says "Replayed by" them                                                               |
+| `hosted/connections`         | in Chrome: Add destination from Connections; a webhook delivered to it; Not in config, and the lines Add to config gives applied with `dh apply`                                           |
+| `hosted/alerts`              | in Chrome: alerts by mail and to a Slack webhook turned on in Settings, a test alert arriving both ways; the webhook shown by host and last four                                           |
 | `hosted/local-environment`   | in Chrome: a new person's local environment, its commands run as printed, `dh listen` online in the bar, the menu and `dh listener`, a webhook sent while stopped                          |
 | `hosted/closed-door`         | no credentials and made-up ones on every route `dh` uses, and every `dh` command refused, nothing made                                                                                     |
 | `hosted/api-keys`            | a key shown once, used by a program, refused elsewhere as a made-up one, unable to manage, revoked; the exports it prints                                                                  |
