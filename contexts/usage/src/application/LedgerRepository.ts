@@ -30,6 +30,14 @@ import type { WorkspaceUsage } from "../domain/WorkspaceUsage.ts";
 export class LedgerRepository extends Context.Service<
   LedgerRepository,
   {
+    /** The workspace the ledger holds for each of these that has one. */
+    readonly owners: (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+    ) => Effect.Effect<
+      ReadonlyMap<EnvironmentId, WorkspaceRef>,
+      PersistenceError
+    >;
+
     /** Of these environments, those with no row, or a row with no workspace. */
     readonly unattributed: (
       environmentIds: ReadonlyArray<EnvironmentId>,

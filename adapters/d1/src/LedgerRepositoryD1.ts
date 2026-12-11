@@ -533,6 +533,11 @@ const decodeDeadLetters = Schema.decodeUnknownEffect(
   Schema.Array(DeadLetterRow),
 );
 const decodeCount = Schema.decodeUnknownEffect(Schema.Array(CountRow));
+const decodeOwners = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({ environmentId: EnvironmentId, workspaceId: WorkspaceRef }),
+  ),
+);
 const decodeIds = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ environmentId: EnvironmentId })),
 );
@@ -563,6 +568,23 @@ export const layer = Layer.effect(
       Effect.forEach(runs, (run) => db.run(statement(run)), {
         discard: true,
       });
+
+    const owners = Effect.fn("LedgerRepository.owners")(function* (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+    ) {
+      const found = new Map<EnvironmentId, WorkspaceRef>();
+      for (const run of runsOf([...new Set(environmentIds)])) {
+        const rows = yield* decodeOwners(
+          yield* db.all(
+            sql`SELECT e.environment_id AS "environmentId", e.workspace_id AS "workspaceId" FROM json_each(${json(run)}) AS l CROSS JOIN usage_environments AS e WHERE e.environment_id = l.value AND e.workspace_id IS NOT NULL`,
+          ),
+        );
+        for (const row of rows) {
+          found.set(row.environmentId, row.workspaceId);
+        }
+      }
+      return found;
+    }, failAs("LedgerRepository.owners"));
 
     const unattributed = Effect.fn("LedgerRepository.unattributed")(function* (
       environmentIds: ReadonlyArray<EnvironmentId>,
@@ -817,6 +839,7 @@ export const layer = Layer.effect(
     }, failAs("LedgerRepository.deadLetters"));
 
     return LedgerRepository.of({
+      owners,
       unattributed,
       attribute,
       writeHours,

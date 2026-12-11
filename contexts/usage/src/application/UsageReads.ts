@@ -31,7 +31,7 @@ import { EnvironmentUsage } from "../domain/EnvironmentUsage.ts";
 import type { MeterTotals } from "../domain/Meter.ts";
 import { UsageBucket } from "../domain/UsageBucket.ts";
 import type { UsageRange } from "../domain/UsageRange.ts";
-import type { UsageScope } from "../domain/UsageScope.ts";
+import type { UsageScope, WorkspaceRef } from "../domain/UsageScope.ts";
 import type { WorkspaceSelection } from "../domain/WorkspaceSelection.ts";
 import { WorkspaceUsage } from "../domain/WorkspaceUsage.ts";
 import { LedgerRepository } from "./LedgerRepository.ts";
@@ -39,6 +39,20 @@ import { LedgerRepository } from "./LedgerRepository.ts";
 export class UsageReads extends Context.Service<
   UsageReads,
   {
+    /**
+     * The workspace the ledger holds for each of some environments, as it
+     * attributed them when they reported; an environment it holds none
+     * for (sign-in off, not attributed yet, or never heard of) is left
+     * out. What the meter Worker groups a batch's environments by to
+     * work out their terms.
+     */
+    readonly ownersOf: (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+    ) => Effect.Effect<
+      ReadonlyMap<EnvironmentId, WorkspaceRef>,
+      PersistenceError
+    >;
+
     /** The total of each meter in a scope over a range. */
     readonly totals: (
       scope: UsageScope,
@@ -202,6 +216,15 @@ export class UsageReads extends Context.Service<
       });
 
       return UsageReads.of({
+        ownersOf: Effect.fn("UsageReads.ownersOf")(function* (environmentIds) {
+          yield* Effect.annotateCurrentSpan(
+            "durablehooks.usage.environments",
+            environmentIds.length,
+          );
+          return environmentIds.length === 0
+            ? new Map<EnvironmentId, WorkspaceRef>()
+            : yield* repository.owners(environmentIds);
+        }),
         totals: Effect.fn("UsageReads.totals")(function* (scope, range) {
           return yield* repository.totals(scope, range);
         }),
