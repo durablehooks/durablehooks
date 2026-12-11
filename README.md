@@ -4,8 +4,8 @@ Open-source webhook infrastructure on Cloudflare.
 
 Durablehooks receives the webhooks other services send you, stores every
 one, checks the provider's signature, and delivers it to your app, retrying
-until it gets through. You can see each webhook as it arrived and what
-happened when it was sent on.
+when it fails. You can see each webhook as it arrived and what happened
+when it was sent on.
 
 **[durablehooks.com](https://durablehooks.com)** · [Docs](https://durablehooks.com/docs) · [Quickstart](https://durablehooks.com/docs/quickstart)
 
@@ -14,10 +14,11 @@ happened when it was sent on.
 - **Receive.** Give a provider an address and every webhook posted to it is
   stored, byte for byte, before it is acknowledged, so nothing is lost
   while your app is down.
-- **Verify.** Check signatures from Stripe, GitHub, Shopify, Standard
-  Webhooks and others, and hold back what fails.
-- **Deliver.** Route each source to one or more destinations, sign every
-  delivery, and retry failures on a schedule.
+- **Verify.** Have a source check signatures from Stripe, GitHub, Shopify,
+  Standard Webhooks and others, and hold back what fails.
+- **Deliver.** Route each source to one or more destinations, sign what is
+  delivered, and retry failures on a schedule (ten attempts over about a
+  day).
 - **Inspect and replay.** Search what arrived, follow each delivery's
   attempts, and send anything again.
 - **Develop locally.** `dh listen` delivers to an app on your own machine,
@@ -28,6 +29,9 @@ happened when it was sent on.
 import { defineConfig } from "durablehooks/config";
 
 export default defineConfig({
+  sources: {
+    stripe: { verify: "stripe" },
+  },
   destinations: {
     api: { url: "https://example.com/webhooks/stripe" },
   },
