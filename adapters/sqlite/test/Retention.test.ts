@@ -765,6 +765,36 @@ describe("Retention told by the terms", () => {
         expect(yield* wakeupAt).toEqual(Option.some(yield* DateTime.now));
       }).pipe(Effect.provide(NoRetries)),
   );
+
+  it.effect(
+    "a save whose pruning could not be asked for asks again when told older limits, and keeps the newer",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* tellDays(30);
+        yield* receive({ targets: [] });
+        yield* TestClock.adjust(Duration.days(5));
+        const limiting = yield* Limiting;
+        const wakeup = yield* TestRetentionWakeup;
+        yield* Ref.set(wakeup.at, Option.none());
+        const now = yield* DateTime.now;
+        const three = new Limits({ intake: Intake.open, historyDays: 3 });
+
+        yield* Ref.set(wakeup.broken, true);
+        const told = yield* Effect.exit(limiting.tell(three, now));
+        expect(Exit.isFailure(told)).toBe(true);
+        expect(yield* wakeupAt).toEqual(Option.none());
+
+        // An older read arrives next: passed over, but pruning is asked.
+        yield* Ref.set(wakeup.broken, false);
+        yield* limiting.tell(
+          new Limits({ intake: Intake.open, historyDays: 30 }),
+          DateTime.subtractDuration(now, Duration.minutes(1)),
+        );
+        expect(yield* wakeupAt).toEqual(Option.some(now));
+        expect(yield* limiting.current).toEqual(three);
+      }).pipe(Effect.provide(NoRetries)),
+  );
 });
 
 describe("The storage ceiling", () => {

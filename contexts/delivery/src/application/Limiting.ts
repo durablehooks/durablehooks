@@ -10,7 +10,7 @@
  * pruning to look again at once, so a shorter history is pruned without
  * waiting for a wake-up asked for under the longer one. A save whose
  * pruning could not be asked for is asked again by the next telling, the
- * same or not, rather than taken as done.
+ * same, another or a stale one, rather than taken as done.
  *
  * Limits come with when they were decided (the moment the meter read
  * what the workspace used), and two settles may arrive out of that order:
@@ -59,14 +59,16 @@ export class Limiting extends Context.Service<
         const seen = yield* Ref.get(newest);
         if (seen !== null && DateTime.isLessThan(decidedAt, seen)) {
           yield* Effect.annotateCurrentSpan("durablehooks.limits.stale", true);
-          return;
+        } else {
+          yield* Ref.set(newest, decidedAt);
+          const current = yield* repository.current;
+          if (!current.sameAs(limits)) {
+            yield* repository.save(limits);
+            yield* Ref.set(unscheduled, true);
+          }
         }
-        yield* Ref.set(newest, decidedAt);
-        const current = yield* repository.current;
-        if (!current.sameAs(limits)) {
-          yield* repository.save(limits);
-          yield* Ref.set(unscheduled, true);
-        }
+        // Asked even of a stale telling: its settle confirms the hours all
+        // the same, and the newer save's pruning would otherwise wait.
         if (yield* Ref.get(unscheduled)) {
           yield* pruning.schedule;
           yield* Ref.set(unscheduled, false);
