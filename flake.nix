@@ -29,17 +29,19 @@
       packages = forEachSystem (
         pkgs:
         let
-          inherit (pkgs) lib stdenv;
+          inherit (pkgs) lib stdenv stdenvNoCC;
           system = stdenv.hostPlatform.system;
           # The official builds link against a usual Linux's libraries;
           # on Linux they are pointed at Nix's, so they run on NixOS too.
+          # Nothing is compiled, so no compiler: `stdenvNoCC`, which keeps
+          # a compiler out of what CI fetches.
           linuxFixups = {
             nativeBuildInputs = lib.optionals stdenv.hostPlatform.isLinux [ pkgs.autoPatchelfHook ];
             buildInputs = lib.optionals stdenv.hostPlatform.isLinux [ stdenv.cc.cc.lib ];
           };
         in
         {
-          bun = stdenv.mkDerivation (
+          bun = stdenvNoCC.mkDerivation (
             linuxFixups
             // {
               pname = "bun";
@@ -58,7 +60,7 @@
             }
           );
 
-          node = stdenv.mkDerivation (
+          node = stdenvNoCC.mkDerivation (
             linuxFixups
             // {
               pname = "nodejs";
@@ -67,6 +69,10 @@
               dontConfigure = true;
               dontBuild = true;
               dontStrip = true;
+              # Only `node` itself is a binary; the hook would read every
+              # file under `lib/node_modules` for nothing.
+              dontAutoPatchelf = true;
+              postFixup = lib.optionalString stdenv.hostPlatform.isLinux "autoPatchelf $out/bin";
               installPhase = ''
                 mkdir -p $out
                 cp -R bin include lib share $out/
@@ -74,7 +80,9 @@
             }
           );
 
-          jdk = pkgs.temurin-bin-21;
+          # Headless: TLC draws nothing, and a full JDK brings X11, ALSA
+          # and fonts along.
+          jdk = pkgs.jdk21_headless;
 
           tla2tools = pkgs.fetchurl {
             inherit (pins.tlc) url hash;
