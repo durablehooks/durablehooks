@@ -19,6 +19,10 @@
     // Early on Monday, so a week's updates come together.
     "schedule:weekly",
   ],
+  // Renovate downloads Bun from GitHub Releases, where the npm canary
+  // we use for `bun lint` has no matching release. Use stable Bun for
+  // bun.lock until packageManager returns to a stable release.
+  constraints: { bun: "1.4.5" },
   // A release is not taken until it has been on npm for three days: most
   // compromised packages are found and pulled within that. Renovate waits
   // before opening the pull request rather than opening it and failing a

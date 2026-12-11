@@ -101,7 +101,9 @@ test("two Workers in two processes write and read one D1 database at once, and n
           [`value-${i}`],
         ),
       ),
-      { concurrency: "unbounded" },
+      // Keep both processes contending for the lock without opening 600
+      // HTTP requests at once, which exhausted the test budget on CI.
+      { concurrency: 16 },
     );
   }).pipe(
     Effect.scoped,
