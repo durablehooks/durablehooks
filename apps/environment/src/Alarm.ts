@@ -1,7 +1,7 @@
 /**
- * The object's one alarm, kept for its three askers: the sweep, through
- * the delivery context's `Wakeup`, usage, through `UsageWakeup`, and
- * alerts, through `AlertsWakeup`. This is
+ * The object's one alarm, kept for its four askers: the sweep, through
+ * the delivery context's `Wakeup`, usage, through `UsageWakeup`, alerts,
+ * through `AlertsWakeup`, and retention, through `RetentionWakeup`. This is
  * the only code that calls `setAlarm`, `getAlarm` or `deleteAlarm`
  * (AGENTS.md, "An object has one alarm"): a second caller would move the
  * other's wake-up. The rules, which time the alarm is set to and who runs
@@ -16,7 +16,8 @@
  *
  * When the instance is evicted the memory goes, and the next one reads the
  * keys and the alarm again the first time anything asks. An instance that
- * starts asks for both (`Sweep.schedule`, `Metering.schedule`), so a time
+ * starts asks for each (`Sweep.schedule`, `Metering.schedule`,
+ * `Alerts.schedule`, `Pruning.schedule`), so a time
  * that was never written, because an instance stopped between storing
  * something and asking, is asked for again then.
  *
@@ -34,6 +35,7 @@ const keys = {
   sweep: "durablehooks.wakeup.sweep",
   usage: "durablehooks.wakeup.usage",
   alerts: "durablehooks.wakeup.alerts",
+  retention: "durablehooks.wakeup.retention",
 } as const satisfies Record<AlarmTimes.Asker, string>;
 
 /** What this instance knows; `undefined` until it is first read. */
@@ -58,6 +60,7 @@ export const make = (
       keys.sweep,
       keys.usage,
       keys.alerts,
+      keys.retention,
     ]);
     const alarm = yield* storage.getAlarm();
     known = {
@@ -65,6 +68,7 @@ export const make = (
         sweep: stored.get(keys.sweep) ?? null,
         usage: stored.get(keys.usage) ?? null,
         alerts: stored.get(keys.alerts) ?? null,
+        retention: stored.get(keys.retention) ?? null,
       },
       alarm,
     };
@@ -146,10 +150,15 @@ export const make = (
     alerts: {
       noLaterThan: noLaterThan("alerts"),
     },
+    /** Retention's wake-up: the delivery context's `RetentionWakeup`. */
+    retention: {
+      noLaterThan: noLaterThan("retention"),
+    },
 
     /**
      * Runs the alarm's handlers: `sweep` every time, `report` only if
-     * usage's own time has come, `alerts` only if theirs has. Each one's time is cleared before it
+     * usage's own time has come, `alerts` and `retention` only if theirs
+     * has. Each one's time is cleared before it
      * runs, and each asks again for what it still needs; then the alarm is
      * set to what they asked for. A sweep that fails fails the alarm, so
      * Cloudflare runs it again; the alarm is then left as Cloudflare has
@@ -159,11 +168,15 @@ export const make = (
       readonly sweep: Effect.Effect<A, E, R>;
       readonly report: Effect.Effect<void, never, R>;
       readonly alerts: Effect.Effect<void, never, R>;
+      readonly retention: Effect.Effect<void, never, R>;
     }): Effect.Effect<A, E, R> =>
       Effect.gen(function* () {
         const state = yield* load.pipe(Effect.provideContext(runtime));
         const now = DateTime.toEpochMillis(yield* DateTime.now);
-        const { usage, alerts, next } = AlarmTimes.fire(state.times, now);
+        const { usage, alerts, retention, next } = AlarmTimes.fire(
+          state.times,
+          now,
+        );
         yield* store(state, next).pipe(Effect.provideContext(runtime));
         const swept = yield* Effect.exit(handlers.sweep);
         if (usage) {
@@ -171,6 +184,9 @@ export const make = (
         }
         if (alerts) {
           yield* handlers.alerts;
+        }
+        if (retention) {
+          yield* handlers.retention;
         }
         if (swept._tag === "Failure") {
           known = undefined;
@@ -189,7 +205,12 @@ export const make = (
      */
     clear: Effect.gen(function* () {
       yield* storage.deleteAlarm();
-      yield* storage.delete([keys.sweep, keys.usage, keys.alerts]);
+      yield* storage.delete([
+        keys.sweep,
+        keys.usage,
+        keys.alerts,
+        keys.retention,
+      ]);
       known = { times: AlarmTimes.none, alarm: null };
     }).pipe(Effect.provideContext(runtime)),
   };

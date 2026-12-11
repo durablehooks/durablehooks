@@ -89,10 +89,19 @@
  * keys as secrets (`AlertsCipher`), decrypted only for the alerter
  * (`alertWebhook`), and re-encrypted by `resealSecrets` with them.
  *
- * **The alarm** has two askers, the sweep and usage, and `Alarm.ts` keeps
- * it for both: the only code that touches it. A purge takes it back,
- * hands the environment's last usage to the usage queue, and keeps it in
- * the marker (`purgeStorage`).
+ * **The alarm** has four askers, the sweep, usage, alerts and retention,
+ * and `Alarm.ts` keeps it for all of them: the only code that touches it.
+ * A purge takes it back, hands the environment's last usage to the usage
+ * queue, and keeps it in the marker (`purgeStorage`).
+ *
+ * **Retention** (docs/definition.md, "Retention") is the delivery
+ * context's `Pruning`: on retention's own wake-up it deletes the oldest
+ * requests that have aged out, whole, a batch at a time. How long an
+ * environment keeps its history is the `RetentionPolicy` port, filled
+ * here from `DURABLEHOOKS_RETENTION_DAYS`, a whole number of days; unset,
+ * nothing is pruned, and nothing is read, written or asked for it. A
+ * workspace's plan will fill the same port later. A paused environment is
+ * pruned all the same.
  *
  * **Verifying** (docs/signatures.md) is the other place routing and a
  * context meet: what routing says of a source's `verify`, kept there as
@@ -152,7 +161,9 @@
  * by commas (`30,120,600`). Empty means no retries. The tests set it to
  * waits of a second or two. Likewise the flush schedule, with
  * `DURABLEHOOKS_USAGE_FLUSH_SECONDS`: the flush interval in whole seconds,
- * with the waits to send again in proportion (`FlushSchedule`).
+ * with the waits to send again in proportion (`FlushSchedule`). And the
+ * retention, with `DURABLEHOOKS_RETENTION_DAYS`: a value that is not a
+ * whole number of days, at least 1, stops the stack being built.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
@@ -202,11 +213,15 @@ import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequ
 import { Verification as Verdict } from "@durablehooks/delivery/domain/Verification";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
+import { Pruning } from "@durablehooks/delivery/application/Pruning";
+import { RetentionPolicy } from "@durablehooks/delivery/application/RetentionPolicy";
+import { RetentionWakeup } from "@durablehooks/delivery/application/RetentionWakeup";
 import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import * as Retention from "@durablehooks/delivery/domain/Retention";
 import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -627,6 +642,15 @@ const flushSeconds = Config.schema(
   "DURABLEHOOKS_USAGE_FLUSH_SECONDS",
 ).pipe(Config.option);
 
+/**
+ * How many days the deployment keeps an environment's history, if it says.
+ * Read as the above.
+ */
+const retentionDays = Config.schema(
+  Retention.DaysFromString,
+  "DURABLEHOOKS_RETENTION_DAYS",
+).pipe(Config.option);
+
 export default Environment.make(
   Effect.gen(function* () {
     // Read while the Worker is deployed, and embedded in its bundle.
@@ -654,14 +678,19 @@ export default Environment.make(
       onNone: () => FlushSchedule.defaults,
       onSome: FlushSchedule.fromIntervalSeconds,
     });
+    // And a retention that is not a whole number of days, at least one.
+    const RetentionPolicyLive = RetentionPolicy.layerWith(
+      Option.map(yield* Effect.orDie(retentionDays), Retention.ofDays),
+    );
 
     return Effect.gen(function* () {
       // Captured here so the adapters need nothing from their caller.
       const runtime = yield* Effect.context<RuntimeContext>();
 
       // An object has one alarm, and `Alarm.ts` is the only code that
-      // touches it, for both of its askers: the sweep's wake-up here, and
-      // usage's below. Pausing takes back only the sweep's.
+      // touches it, for all of its askers: the sweep's wake-up here, and
+      // usage's, alerts' and retention's below. Pausing takes back only
+      // the sweep's.
       const alarm = Alarm.make(state.storage, runtime);
       const wakeup = Wakeup.of(alarm.sweep);
 
@@ -865,11 +894,16 @@ export default Environment.make(
         }),
       );
 
-      // The sweep's wake-up, and usage's: two askers of the one alarm.
+      // The sweep's wake-up, usage's and retention's: askers of the one
+      // alarm, as alerts' is.
       const WakeupLive = Layer.succeed(Wakeup, wakeup);
       const UsageWakeupLive = Layer.succeed(
         UsageWakeup,
         UsageWakeup.of(alarm.usage),
+      );
+      const RetentionWakeupLive = Layer.succeed(
+        RetentionWakeup,
+        RetentionWakeup.of(alarm.retention),
       );
 
       // One message per report, in batches of the most one call may send.
@@ -1166,6 +1200,7 @@ export default Environment.make(
           Metering.layer,
           Timelines.layer,
           Issues.layer,
+          Pruning.layer,
         ).pipe(
           // A delivery is signed as it is handed out, from routing and the
           // secrets: the third place routing and a context meet.
@@ -1208,6 +1243,9 @@ export default Environment.make(
               FlushPolicy.layerWith(flushSchedule),
               // Alerts are told of each issue that opened or was resolved.
               IssueListenerLive,
+              // How long history is kept, and when to prune what aged out.
+              RetentionPolicyLive,
+              RetentionWakeupLive,
             ),
           ),
           Layer.provide(Layer.succeed(Database, db)),
@@ -1233,6 +1271,7 @@ export default Environment.make(
       const secrets = Context.get(services, Secrets);
       const verification = Context.get(services, Verification);
       const issues = Context.get(services, Issues);
+      const pruning = Context.get(services, Pruning);
 
       /**
        * Something may have been counted: asks for usage's wake-up. Never
@@ -1383,6 +1422,30 @@ export default Environment.make(
         Effect.withSpan("Environment.alertsDue"),
       );
 
+      // Retention's part of the alarm: what has aged out is pruned, a batch
+      // at a time. Never fails the alarm: a run that could not be made is
+      // logged, and asks to be woken again within the hour.
+      const pruneOnAlarm = Effect.gen(function* () {
+        const pruned = yield* pruning.run;
+        if (pruned.requests > 0) {
+          yield* Effect.logInfo("retention pruned requests that aged out", {
+            requests: pruned.requests,
+            deliveries: pruned.deliveries,
+          });
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.gen(function* () {
+            yield* Effect.logError("could not prune what aged out", cause);
+            const now = yield* DateTime.now;
+            yield* alarm.retention.noLaterThan(
+              DateTime.addDuration(now, Retention.atMostEvery),
+            );
+          }),
+        ),
+        Effect.withSpan("Environment.prune"),
+      );
+
       // One line each time an instance starts: in a log, a line between two
       // calls means the object was evicted in between, which is how the
       // integration tests know that an eviction they waited for happened.
@@ -1404,6 +1467,13 @@ export default Environment.make(
       yield* metering.schedule.pipe(
         Effect.catch((error) =>
           Effect.logError("could not schedule usage on start", error),
+        ),
+      );
+      // And retention's: requests stored by an instance that stopped before
+      // it asked, and what has aged out since. Nothing with no retention.
+      yield* pruning.schedule.pipe(
+        Effect.catch((error) =>
+          Effect.logError("could not schedule retention on start", error),
         ),
       );
 
@@ -1567,7 +1637,8 @@ export default Environment.make(
         webSocketError: relay.webSocketError,
         presence: () =>
           refuseIfPurged(relay.presence.pipe(Effect.flatMap(encodePresence))),
-        // The sweep every time, usage's report when its time has come.
+        // The sweep every time; usage's report, held alerts and pruning
+        // when each one's own time has come.
         alarm: () =>
           Effect.suspend(() =>
             purged
@@ -1577,6 +1648,7 @@ export default Environment.make(
                     sweep: sweepOnAlarm(),
                     report: reportUsage,
                     alerts: alertsDue,
+                    retention: pruneOnAlarm,
                   }),
                 ),
           ),
@@ -1610,6 +1682,7 @@ export default Environment.make(
                 purged = false;
                 yield* sweep.schedule;
                 yield* metering.schedule;
+                yield* pruning.schedule;
               }).pipe(
                 Effect.catch((error) =>
                   Effect.logError(
