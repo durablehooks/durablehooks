@@ -110,6 +110,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   AdminApi,
+  OperatorWorkspaceUsageDetail,
   CurrentOperator,
   defaultDeliveryPageSize,
   defaultDirectoryPageSize,
@@ -207,6 +208,13 @@ import { durableObjectStorageLimitBytes } from "@durablehooks/usage/domain/Envir
 import type { Meter } from "@durablehooks/usage/domain/Meter";
 import * as UsageScope from "@durablehooks/usage/domain/UsageScope";
 import * as UsageWindow from "@durablehooks/usage/domain/UsageWindow";
+import { BillingConflict } from "@durablehooks/api/Billing";
+import * as Subscription from "@durablehooks/billing/domain/Subscription";
+import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
+import * as BillingLedger from "@durablehooks/d1/BillingLedgerD1";
+import * as Subscriptions from "@durablehooks/d1/Subscriptions";
+import { BillingQueue } from "@durablehooks/environment/BillingQueueResource";
+import { ActionName } from "@durablehooks/tenancy/domain/OperatorAction";
 import { RuntimeContext, Stage } from "alchemy";
 import {
   Config,
@@ -457,6 +465,11 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     );
     const usage = yield* UsageDatabaseResource.bind;
+    const billing = yield* BillingSettings.enabled;
+    const catalog = yield* BillingSettings.catalog;
+    const subscriptions = Subscriptions.make(db);
+    const billingLedger = BillingLedger.make(usage);
+    const billingQueue = yield* Cloudflare.Queues.WriteQueue(BillingQueue);
     // The Slack app's token, read here, where Alchemy binds it: only to ask
     // Slack which channels the app can see. None is no Slack.
     const slackWorkspace = yield* Option.match(yield* SlackSettings.settings, {
@@ -1284,6 +1297,76 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
      */
     const usageGroup = HttpApiBuilder.group(AdminApi, "usage", (handlers) =>
       handlers
+        .handle("grant", ({ params, payload }) =>
+          asOperator((operator) =>
+            Effect.gen(function* () {
+              const id = params.workspaceId;
+              const names = yield* directory.lookUp(operator, {
+                workspaceIds: [id],
+                environmentIds: [],
+              });
+              if (!billing || !names.workspaces.length)
+                return yield* new WorkspaceUsageNotFound({ workspaceId: id });
+              const before = yield* subscriptions.read(id);
+              const now = DateTime.toEpochMillis(yield* DateTime.now);
+              const grant =
+                payload.plan === "free"
+                  ? null
+                  : {
+                      plan: payload.plan,
+                      until: now + payload.days * 86400000,
+                    };
+              const reason = payload.reason.trim();
+              if (!reason)
+                return yield* new BillingConflict({
+                  message: "Give a reason for this change.",
+                });
+              yield* operatorLog.record(
+                {
+                  operator,
+                  action: ActionName.make(
+                    grant ? "workspace.grant" : "workspace.revoke-grant",
+                  ),
+                  target: {
+                    kind: "workspace",
+                    id,
+                    label:
+                      before.plan +
+                      " to " +
+                      payload.plan +
+                      (grant
+                        ? " until " +
+                          DateTime.formatIso(DateTime.makeUnsafe(grant.until))
+                        : ""),
+                  },
+                  reason,
+                },
+                Effect.gen(function* () {
+                  const d = before.details;
+                  if (
+                    d.subscription ||
+                    d.checkoutUntil > now ||
+                    (!grant && !d.grant)
+                  )
+                    return yield* new BillingConflict({
+                      message: "Only a complimentary plan can be changed here.",
+                    });
+                  if (
+                    !(yield* subscriptions.save(before, { ...d, grant }, now))
+                  )
+                    return yield* new BillingConflict({
+                      message: "Billing changed. Refresh the workspace.",
+                    });
+                }),
+              );
+              yield* billingQueue.send(id).pipe(
+                Effect.provide(RuntimeContext.phantom),
+                Effect.catch(() => Effect.logError("Billing wake-up failed")),
+              );
+              return { updated: true };
+            }),
+          ),
+        )
         .handle("overview", ({ query }) =>
           asOperator((operator) =>
             Effect.gen(function* () {
@@ -1396,12 +1479,50 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                   workspaceId: params.workspaceId,
                 });
               }
-              return UsageView.workspaceDetail({
+              const detail = UsageView.workspaceDetail({
                 ...read,
                 workspaceId: params.workspaceId,
                 window,
                 range,
                 names: UsageView.namesOf(names),
+              });
+              if (!billing || !names.workspaces.length) return detail;
+              const account = yield* subscriptions.read(params.workspaceId);
+              const d = account.details;
+              const now = DateTime.toEpochMillis(yield* DateTime.now);
+              const plan = Subscription.effective(d, catalog, now);
+              const totals = yield* billingLedger.usage(
+                params.workspaceId,
+                Subscription.period(d, now),
+              );
+              return new OperatorWorkspaceUsageDetail({
+                ...detail,
+                billing: {
+                  name: plan.name,
+                  source: d.subscription
+                    ? ("subscription" as const)
+                    : d.grant
+                      ? ("grant" as const)
+                      : ("free" as const),
+                  status: d.subscription?.cancel
+                    ? "canceling"
+                    : (d.subscription?.status ??
+                      (d.checkoutUntil > now ? "pending" : "active")),
+                  until: d.subscription
+                    ? DateTime.makeUnsafe(d.subscription.end)
+                    : d.grant
+                      ? DateTime.makeUnsafe(d.grant.until)
+                      : null,
+                  graceUntil: d.grace
+                    ? DateTime.makeUnsafe(d.grace.until)
+                    : null,
+                  checked: account.checked
+                    ? DateTime.makeUnsafe(account.checked)
+                    : null,
+                  pending: !!account.pending,
+                  used: totals.billable,
+                  allowance: plan.allowance,
+                },
               });
             }),
           ),

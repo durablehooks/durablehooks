@@ -77,6 +77,7 @@ import { EnvironmentsSection } from "./EnvironmentsSection.ts";
 import { InvitationsSection } from "./InvitationsSection.ts";
 import { KeysSection } from "./KeysSection.ts";
 import { PasskeysSection } from "./PasskeysSection.ts";
+import { PaymentSection } from "./PaymentSection.ts";
 import { UsageSection } from "./UsageSection.ts";
 
 const SettingsRoute = AppRoute.subset(["Settings"]);
@@ -439,7 +440,17 @@ export const SettingsPageNoDeps = Html.component({
                   : section === "usage"
                     ? place !== null &&
                       (billing !== undefined
-                        ? UsageSection(h, billing)
+                        ? [
+                            UsageSection(h, billing),
+                            billing.payment &&
+                              PaymentSection(h, {
+                                key: place.workspace.id,
+                                props: {
+                                  workspaceId: place.workspace.id,
+                                  usage: billing,
+                                },
+                              }),
+                          ]
                         : AsyncResult.isInitial(usage) && Loading(h))
                     : section === "passkeys"
                       ? place !== null &&

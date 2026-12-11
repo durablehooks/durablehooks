@@ -24,12 +24,17 @@ import {
   PlanUsage,
   type WorkspaceUsage,
 } from "@durablehooks/api/Billing";
-import type { Plans } from "@durablehooks/billing/application/Plans";
 import * as Allowance from "@durablehooks/billing/domain/Allowance";
 import { BillingPeriod } from "@durablehooks/billing/domain/BillingPeriod";
+import type { SubscriptionRepository } from "@durablehooks/billing/application/SubscriptionRepository";
+import * as Subscription from "@durablehooks/billing/domain/Subscription";
+import type { Catalog } from "@durablehooks/billing/domain/Plan";
 import type { Plan } from "@durablehooks/billing/domain/Plan";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import type { Forbidden } from "@durablehooks/tenancy/application/Access";
+import type {
+  Access,
+  Forbidden,
+} from "@durablehooks/tenancy/application/Access";
 import type { Environments } from "@durablehooks/tenancy/application/Environments";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
@@ -81,7 +86,10 @@ export const answer = (input: {
 
 export const make = (options: {
   readonly enabled: boolean;
-  readonly plans: Plans["Service"];
+  readonly subscriptions: SubscriptionRepository["Service"];
+  readonly catalog: Catalog;
+  readonly payments: boolean;
+  readonly access: Access["Service"];
   readonly reads: UsageReads["Service"];
   readonly environments: Environments["Service"];
 }) =>
@@ -103,16 +111,64 @@ export const make = (options: {
     if (!options.enabled) {
       return off;
     }
-    const period = BillingPeriod.containing(yield* DateTime.now);
-    const [plan, ledger] = yield* Effect.all(
-      [
-        options.plans.of(workspaceId),
-        options.reads.environments(rangeOf(period), {
-          _tag: "InWorkspace",
-          workspaceId,
-        }),
-      ],
-      { concurrency: 2 },
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const account = yield* options.subscriptions.read(workspaceId);
+    const details = account.details;
+    const period = Subscription.period(details, now);
+    const plan =
+      account.revision < 0
+        ? options.catalog.free
+        : Subscription.effective(details, options.catalog, now);
+    const ledger = yield* options.reads.environments(
+      details.subscription
+        ? new UsageRange(Subscription.ledgerRange(period))
+        : rangeOf(period),
+      {
+        _tag: "InWorkspace",
+        workspaceId,
+      },
     );
-    return answer({ plan, period, environments, ledger });
+    const usage = answer({ plan, period, environments, ledger });
+    if (principal._tag !== "SignedInUser" || !options.payments) return usage;
+    const owner = (yield* options.subscriptions.owners(workspaceId)).some(
+      (o) => o.userId === principal.userId,
+    );
+    if (!owner) {
+      const allowed = yield* options.access
+        .toManageInvitations(principal, workspaceId)
+        .pipe(
+          Effect.as(true),
+          Effect.catchTag("Forbidden", () => Effect.succeed(false)),
+        );
+      if (!allowed) return usage;
+    }
+    const sub = details.subscription;
+    return new PlanUsage({
+      ...usage,
+      payment: {
+        options: (["pro", "scale"] as const).map((name) => ({
+          name,
+          monthlyCents: options.catalog[name].monthlyCents,
+          allowance: options.catalog[name].allowance,
+          rate: options.catalog[name].overageCentsPer100k ?? 0,
+        })),
+        status: sub
+          ? sub.cancel
+            ? "canceling"
+            : sub.status
+          : details.grant
+            ? "grant"
+            : details.checkoutUntil > now
+              ? "pending"
+              : "free",
+        next: sub?.next ?? null,
+        manage: owner && (!details.payer || details.payer === principal.userId),
+        graceUntil: details.grace
+          ? DateTime.makeUnsafe(details.grace.until)
+          : null,
+        grantUntil: details.grant
+          ? DateTime.makeUnsafe(details.grant.until)
+          : null,
+      },
+    });
   });

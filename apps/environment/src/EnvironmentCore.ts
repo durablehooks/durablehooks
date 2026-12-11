@@ -877,6 +877,7 @@ export const make = (options: Options) =>
       pause: () => gone,
       resume: () => gone,
       pausedSince: () => gone,
+      applyTerms: (_terms: unknown) => gone,
       settleUsage: (_hours: unknown, _terms?: unknown) => gone,
       usageHours: (_limit: unknown) => gone,
       // The marker is there, so this answers what it keeps.
@@ -1656,6 +1657,14 @@ export const make = (options: Options) =>
       // hours settled: settled hours are never reported again, so terms
       // that could not be kept must leave the report to come back with
       // the next ones.
+      applyTerms: (terms: unknown) =>
+        refuseIfPurged(
+          Effect.gen(function* () {
+            const told = yield* decodeTerms(terms);
+            if (told !== undefined)
+              yield* limiting.tell(limitsOf(told), told.decidedAt);
+          }),
+        ),
       settleUsage: (hours: unknown, terms?: unknown) =>
         refuseIfPurged(
           Effect.gen(function* () {

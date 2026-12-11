@@ -25,7 +25,7 @@ export const planTitle = (name: PlanUsage["plan"]["name"]): string =>
 /** The period, first day to last: `1 Dec – 31 Dec`. */
 export const periodText = (period: PlanUsage["period"]): string =>
   `${Format.dayOfMonth(period.start)} – ${Format.dayOfMonth(
-    DateTime.subtract(period.end, { days: 1 }),
+    DateTime.subtract(period.end, { milliseconds: 1 }),
   )}`;
 
 /** Billable deliveries used of the allowance: `8,512 of 10,000`. */

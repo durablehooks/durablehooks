@@ -136,6 +136,7 @@ import * as SecretsKeyring from "@durablehooks/secrets-store/SecretsKeyring";
 import AlerterWorker from "@durablehooks/alerter/AlerterWorker";
 import * as AlerterWebOrigin from "@durablehooks/alerter/WebOrigin";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
+import BillingWorker from "@durablehooks/billing-worker/BillingWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
 import { ErrorTail } from "@durablehooks/notices-queue/ErrorTail";
 import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
@@ -150,7 +151,7 @@ import IngestWorker from "@durablehooks/ingest/IngestWorker";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
 import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
-import { Effect, Layer, Option } from "effect";
+import { Config, Effect, Layer, Option } from "effect";
 
 /** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
 const productionStage = "prod";
@@ -202,8 +203,34 @@ export const workers = Effect.gen(function* () {
       `${DestinationAddress.setting}=any is for a local stack only: a deployed stage sends only to public addresses. Unset it to deploy.`,
     );
   }
-  // A deployed stage sells Free as `Plan.ts` writes it: a smaller
-  // allowance is for a test on this machine.
+  const simulator = yield* Config.option(
+    Config.String("DURABLEHOOKS_POLAR_SIMULATOR"),
+  ).pipe(Effect.orDie);
+  if (
+    Option.isSome(simulator) &&
+    (!local || !/^http:\/\/127\.0\.0\.1:\d+$/.test(simulator.value))
+  )
+    return yield* Effect.die(
+      "Polar simulator requires a loopback address on a local stack",
+    );
+  const paid = yield* BillingSettings.enabled.pipe(Effect.orDie);
+  if (paid && !local) {
+    const sandbox = yield* Config.Boolean("DURABLEHOOKS_POLAR_SANDBOX").pipe(
+      Config.withDefault(true),
+      Effect.orDie,
+    );
+    if ((yield* Alchemy.Stage) === productionStage && sandbox)
+      return yield* Effect.die(
+        "Production billing requires live Polar settings",
+      );
+    yield* Config.Redacted("DURABLEHOOKS_POLAR_ACCESS_TOKEN").pipe(
+      Effect.orDie,
+    );
+    yield* Config.Redacted("DURABLEHOOKS_POLAR_WEBHOOK_SECRET").pipe(
+      Effect.orDie,
+    );
+  }
+  // Only local stacks may shrink the allowance for tests.
   const freeAllowance = yield* BillingSettings.freeAllowance.pipe(Effect.orDie);
   if (Option.isSome(freeAllowance) && !local) {
     return yield* Effect.die(
@@ -238,6 +265,7 @@ export const workers = Effect.gen(function* () {
   const api = yield* ApiWorker;
   const dispatcher = yield* DispatcherWorker;
   const meter = yield* MeterWorker;
+  const billing = yield* BillingWorker;
   const alerter = yield* AlerterWorker;
   // A web module that does not build stops the stack from starting.
   // With a PostHog project's token, the dashboard's script sends its
@@ -267,6 +295,7 @@ export const workers = Effect.gen(function* () {
     admin: admin.workerName,
     dispatcher: dispatcher.workerName,
     meter: meter.workerName,
+    billing: billing.workerName,
     alerter: alerter.workerName,
     environment: environmentHost.workerName,
   });

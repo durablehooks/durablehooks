@@ -18,6 +18,7 @@
     "@durablehooks/alerts": "workspace:*",
     "@durablehooks/api": "workspace:*",
     "@durablehooks/billing": "workspace:*",
+    "@durablehooks/polar": "workspace:*",
     "@durablehooks/d1": "workspace:*",
     "@durablehooks/email": "workspace:*",
     "@durablehooks/environment": "workspace:*",

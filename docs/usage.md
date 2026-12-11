@@ -642,8 +642,9 @@ them.
   and then every environment is told the terms of no plan.
 - **Plans and subscriptions.** Plans are data (`contexts/billing`); a
   workspace's plan is a row of the control database's `workspace_plans`,
-  Free with none. Nothing writes a row yet: mirroring the provider's
-  subscriptions is the next pull request.
+  Free with none. The billing Worker mirrors Polar subscriptions and the
+  control plane writes temporary grants. See docs/billing.md for closing
+  periods and retrying exports.
 
 Decided since (docs/billing.md): the meter billed is `billable`, not
 `requests`; Free is refused at 110% of its allowance until the period

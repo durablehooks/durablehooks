@@ -327,7 +327,7 @@ export const savedViews = sqliteTable(
  * Each workspace's plan (`WorkspacePlanRepositoryD1.ts`, docs/billing.md):
  * a row for a workspace on a plan other than Free, which a workspace with
  * none is on. Written by billing (a subscription) and by an operator who
- * grants one, both still to come; read by the meter Worker for every batch
+ * grants one, through the same conditional write; read by the meter Worker for every batch
  * it records, by the workspaces in it, and by the API Worker.
  */
 export const workspacePlans = sqliteTable("workspace_plans", {
@@ -337,9 +337,26 @@ export const workspacePlans = sqliteTable("workspace_plans", {
   plan: text("plan").notNull(),
   /** When the row last changed, in milliseconds since the Unix epoch. */
   updatedAt: integer("updated_at").notNull(),
+  revision: integer("revision").notNull().default(0),
+  details: text("details"),
+  pending: integer("pending").notNull().default(0),
+  checked: integer("checked").notNull().default(0),
+  lease: integer("lease").notNull().default(0),
 });
 
+export const billingReceipts = sqliteTable(
+  "billing_receipts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    received: integer("received").notNull(),
+    done: integer("done").notNull().default(0),
+  },
+  (t) => [index("billing_receipts_pending").on(t.done, t.received)],
+);
+
 export const relations = defineRelations({
+  billingReceipts,
   environments,
   apiKeys,
   operatorLog,

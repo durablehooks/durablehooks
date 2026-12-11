@@ -512,6 +512,10 @@ export const make = <Stub extends EnvironmentStub>(
      * `terms`, it keeps them and acts on them from then on; without, what
      * it keeps of terms is left as it is.
      */
+    applyTerms: (terms: Terms) =>
+      Effect.flatMap(encodeTerms(terms), (wire) =>
+        reachable(stub.applyTerms(wire)),
+      ),
     settleUsage: (hours: ReadonlyArray<SettledHour>, terms?: Terms) =>
       Effect.gen(function* () {
         const wire = yield* encodeSettledHours(hours);

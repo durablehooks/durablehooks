@@ -8,8 +8,7 @@
  * binds one value, not a hundred. A workspace with no row is left out of
  * the answer, which `Plans` reads as Free.
  *
- * Nothing writes a row yet: billing (a subscription) and an operator's
- * grant will. A plan's name that does not decode is then a broken
+ * Subscriptions and operator grants write these rows. A plan's name that does not decode is then a broken
  * invariant, since only they write these rows, with names `Plan.ts` has.
  */
 import { failAs } from "@durablehooks/kernel/PersistenceError";
@@ -17,7 +16,7 @@ import { WorkspacePlanRepository } from "@durablehooks/billing/application/Works
 import { PlanName } from "@durablehooks/billing/domain/Plan";
 import { WorkspaceRef } from "@durablehooks/billing/domain/WorkspaceRef";
 import { sql } from "drizzle-orm";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Clock, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 
 const Rows = Schema.Array(
@@ -27,8 +26,8 @@ const decodeRows = (rows: ReadonlyArray<unknown>) =>
   Schema.decodeUnknownEffect(Rows)(rows).pipe(Effect.orDie);
 
 /** The plans of some workspaces, every identifier at once. */
-export const plansQuery = (workspaceIds: ReadonlyArray<string>) =>
-  sql`SELECT p.workspace_id AS "workspaceId", p.plan AS "plan" FROM workspace_plans AS p WHERE p.workspace_id IN (SELECT value FROM json_each(${JSON.stringify(workspaceIds)}))`;
+export const plansQuery = (workspaceIds: ReadonlyArray<string>, now: number) =>
+  sql`SELECT p.workspace_id AS "workspaceId", CASE WHEN json_extract(p.details,'$.grant.until')<=${now} THEN 'free' ELSE p.plan END AS "plan" FROM workspace_plans AS p WHERE p.workspace_id IN (SELECT value FROM json_each(${JSON.stringify(workspaceIds)}))`;
 
 export const layer = Layer.effect(
   WorkspacePlanRepository,
@@ -38,7 +37,11 @@ export const layer = Layer.effect(
     const planOf = Effect.fn("WorkspacePlanRepository.planOf")(function* (
       workspaceId: WorkspaceRef,
     ) {
-      const rows = yield* decodeRows(yield* db.all(plansQuery([workspaceId])));
+      const rows = yield* decodeRows(
+        yield* db.all(
+          plansQuery([workspaceId], yield* Clock.currentTimeMillis),
+        ),
+      );
       return Option.map(Option.fromUndefinedOr(rows[0]), (row) => row.plan);
     }, failAs("WorkspacePlanRepository.planOf"));
 
@@ -50,7 +53,12 @@ export const layer = Layer.effect(
         return found;
       }
       const rows = yield* decodeRows(
-        yield* db.all(plansQuery([...new Set(workspaceIds)])),
+        yield* db.all(
+          plansQuery(
+            [...new Set(workspaceIds)],
+            yield* Clock.currentTimeMillis,
+          ),
+        ),
       );
       for (const row of rows) {
         found.set(row.workspaceId, row.plan);

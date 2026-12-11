@@ -23,6 +23,9 @@
  * `EnvironmentCore.ts` is where routing's answer becomes delivery's input.
  */
 import { BillingPeriod } from "@durablehooks/billing/domain/BillingPeriod";
+import type { SubscriptionRepository } from "@durablehooks/billing/application/SubscriptionRepository";
+import * as Sub from "@durablehooks/billing/domain/Subscription";
+import type { Catalog } from "@durablehooks/billing/domain/Plan";
 import type { Plan } from "@durablehooks/billing/domain/Plan";
 import {
   Terms as BillingTerms,
@@ -64,6 +67,8 @@ export const usageOf = (usage: WorkspaceUsage | undefined): PeriodUsage =>
 export const make = <EO, RO, EW, RW, EP, RP>(options: {
   /** Billing on: `DURABLEHOOKS_BILLING`, with sign-in on. */
   readonly enabled: boolean;
+  readonly accounts?: SubscriptionRepository["Service"]["list"];
+  readonly catalog?: Catalog;
   /** The workspace the ledger holds for each environment (`UsageReads.ownersOf`). */
   readonly ownersOf: (
     environmentIds: ReadonlyArray<EnvironmentId>,
@@ -109,19 +114,41 @@ export const make = <EO, RO, EW, RW, EP, RP>(options: {
         workspaceIds,
       })).map((usage) => [usage.workspaceId, usage]),
     );
-    const plans = yield* options.plansOf(workspaceIds);
+    const plans =
+      options.accounts && options.catalog
+        ? undefined
+        : yield* options.plansOf(workspaceIds);
+    const accounts = new Map(
+      (options.accounts ? yield* options.accounts(workspaceIds) : []).map(
+        (a) => [a.workspace, a.details],
+      ),
+    );
+    const now = DateTime.toEpochMillis(decidedAt);
     const byWorkspace = new Map<WorkspaceRef, EnvironmentTerms>();
     for (const workspaceId of workspaceIds) {
-      const plan = plans.get(workspaceId);
+      const details = accounts.get(workspaceId);
+      const plan =
+        details && options.catalog
+          ? Sub.effective(details, options.catalog, now)
+          : plans
+            ? plans.get(workspaceId)
+            : options.catalog?.free;
       if (plan === undefined) {
         // `Plans.ofMany` answers every workspace; one it did not is told
         // nothing new rather than guessed at.
         continue;
       }
+      const actual = details?.subscription ? Sub.period(details, now) : period;
+      const totals = details?.subscription
+        ? (yield* options.workspaces(new UsageRange(Sub.ledgerRange(actual)), {
+            _tag: "Listed",
+            workspaceIds: [workspaceId],
+          }))[0]
+        : used.get(workspaceId);
       byWorkspace.set(
         workspaceId,
         forEnvironment(
-          BillingTerms.of(plan, period, usageOf(used.get(workspaceId))),
+          BillingTerms.of(plan, actual, usageOf(totals)),
           decidedAt,
         ),
       );

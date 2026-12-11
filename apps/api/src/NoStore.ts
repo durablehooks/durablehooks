@@ -33,9 +33,11 @@ const pathOf = (url: string): string =>
 
 /** Whether a path is a secret's: the answers under it may carry one. */
 export const carriesSecret = (path: string): boolean =>
+  /^\/v1\/workspaces\/[^/]+\/billing\//i.test(asRouted(path)) ||
   /^\/v1\/environments\/[^/]+\/(sources|destinations)\/[^/]+\/secret(\/roll)?\/?$/i.test(
     asRouted(path),
-  ) || /^\/v1\/environments\/[^/]+\/alerts(\/test)?\/?$/i.test(asRouted(path));
+  ) ||
+  /^\/v1\/environments\/[^/]+\/alerts(\/test)?\/?$/i.test(asRouted(path));
 
 /** Adds `cache-control: no-store` to every answer under a secret's path. */
 export const layer = HttpRouter.middleware(

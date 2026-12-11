@@ -388,13 +388,14 @@ test(
     const timestamp = String(
       Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
     );
-    const signature = (id:string) => createHmac(
-      "sha256",
-      Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8"),
-    )
-      .update(id + "." + timestamp + "." + body)
-      .digest("base64");
-    const send = (text: string,id="msg") =>
+    const signature = (id: string) =>
+      createHmac(
+        "sha256",
+        Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8"),
+      )
+        .update(id + "." + timestamp + "." + body)
+        .digest("base64");
+    const send = (text: string, id = "msg") =>
       Effect.promise(
         async () =>
           (
@@ -472,11 +473,13 @@ test(
     });
     expect(granted.billing && granted.plan.name).toBe("pro");
     const detail = yield* Effect.promise(async () => {
-      const response = await admin("directory/usage/workspaces/" + quiet.id + "?window=7d");
+      const response = await admin(
+        "directory/usage/workspaces/" + quiet.id + "?window=7d",
+      );
       expect(response.status).toBe(200);
       return response.json();
     });
-    expect(detail).toMatchObject({billing:{name:"pro",source:"grant"}});
+    expect(detail).toMatchObject({ billing: { name: "pro", source: "grant" } });
     expect(yield* grant(quiet.id, "free")).toBe(200);
     const revoked = yield* api.usage.workspace({
       params: { workspaceId: quiet.id },
@@ -489,8 +492,16 @@ test(
     expect(log).not.toContain("test-token");
     product = undefined;
     // An old activation delivered after revocation only triggers a fresh read.
-    expect(yield* send(body,"late")).toBe(202);
-    yield* Stack.eventually(api.usage.workspace({params}),r=>r.billing && r.plan.name==="free" && r.plan.historyDays===90 && !!r.payment?.graceUntil,"a lapsed subscription retains only its former history");
+    expect(yield* send(body, "late")).toBe(202);
+    yield* Stack.eventually(
+      api.usage.workspace({ params }),
+      (r) =>
+        r.billing &&
+        r.plan.name === "free" &&
+        r.plan.historyDays === 90 &&
+        !!r.payment?.graceUntil,
+      "a lapsed subscription retains only its former history",
+    );
   }),
   timeout,
 );

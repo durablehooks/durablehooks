@@ -37,6 +37,7 @@ import {
   BreadcrumbLink,
   BreadcrumbSeparator,
 } from "#ui/breadcrumb";
+import { PlanGrant } from "./PlanGrant.ts";
 import { buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
@@ -397,6 +398,14 @@ export const WorkspacePageNoDeps = Html.component({
               title: workspace.name,
               meta: `Created ${Format.day(workspace.createdAt)}`,
             }),
+            usage?.billing &&
+              PlanGrant(h, {
+                key: route.params.workspaceId,
+                props: {
+                  workspaceId: route.params.workspaceId,
+                  billing: usage.billing,
+                },
+              }),
             usageSection(),
             Section(h).children(
               SectionHeader(h, { title: "Environments" }),
