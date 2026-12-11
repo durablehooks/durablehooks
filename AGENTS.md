@@ -338,6 +338,7 @@ contexts/      bounded contexts: pure domain and use cases
                  request's verdict, kept as its caller gave it
                  (`domain/Verification.ts`), held when it failed under
                  `enforce`; checking a held one again (`Rechecks.ts`);
+                 cancelling a pending delivery by hand (`Cancels.ts`);
                  the `DeliverySigning` port a hand-out asks for its
                  headers. A request's event type, read once when it is
                  received by one fixed rule (`domain/EventType.ts`: a
@@ -991,7 +992,10 @@ says `Skipped` in the place of its lanes. Then what is chosen on it, which
 says why: a stage's detail (Verify: the verdict, every check step by
 step, Check again and Set secret; Route: where routing sent it) or an
 attempt's
-(`components/AttemptDetail.ts`, with Replay for its delivery), then the
+(`components/AttemptDetail.ts`, with Replay for its delivery, and while
+it is pending **Cancel delivery**, asked first, which the Route stage's
+detail also offers beside a delivery not yet attempted; a cancelled lane
+never attempted has Replay at its mark), then the
 body and headers. What is chosen is in the address (`?step=`,
 `?attempt=`, set with `Router.patchSearch`, history replaced), or in the
 panel beside a list its own Model's (`pickedOf`); nothing chosen is
@@ -1333,6 +1337,16 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    fails again stays held. The write applies only over a request still
    held, so two checks at once give one set of deliveries, announced as a
    replay's are.
+   A pending delivery nobody holds is cancelled by hand
+   (`cancelDelivery`, the delivery context's `Cancels`, one at a time
+   today and shaped for many, `cancelAll`): written only over the
+   delivery as read (`saveIfUnchanged`), it is settled as `cancelled`,
+   with no `dueAt` and no claim, a lapsed one taken with it, so a late
+   report of that claim is ignored (`formal/handout`'s `Cancel`). One
+   whose claim is live is refused (`DeliverySending`, 409), one settled
+   already too (`DeliverySettled`, 409). It works while paused, opens and
+   resolves no issue, counts as neither delivered nor failed, and a
+   replay reopens it. Its event is `DeliveryCancelled`, with `by`.
 8. A test event (`dh trigger`, **Send test event**, a request's **Edit
    and send**) is a body the caller built (a fixture of
    `packages/fixtures`, a sample, or a stored request's, edited) that the object
@@ -1372,7 +1386,8 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     `RequestReceived` carries a verdict whole and whether it is a test, so
     `dh tail` prints it with no read; a held request checked again is
     `RequestCheckedAgain`, which `dh tail` prints and which makes the
-    dashboard read deliveries and what verification says again; a
+    dashboard read deliveries and what verification says again;
+    `DeliveryCancelled` is printed by `dh tail` from the row; a
     secret set, rolled or removed (`SecretSet`, `SecretRolled`,
     `SecretRemoved`, with the name and last four only) makes the
     dashboard read verification again, and `dh tail` print nothing. An

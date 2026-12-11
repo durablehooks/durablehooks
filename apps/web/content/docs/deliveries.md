@@ -1,6 +1,6 @@
 ---
 title: Deliveries
-description: What happens to a webhook after it is received, what each delivery status means, and what your app receives.
+description: What happens to a webhook after it is received, what each delivery status means, cancelling one, and what your app receives.
 ---
 
 Each received webhook is a request. Durablehooks makes one delivery of it
@@ -13,7 +13,7 @@ app. Each try is an attempt.
 destination, request, your app's last response, and how many attempts it
 took.
 Narrow it with the filters above the list: **State** (**All**, **Failed**,
-**Pending**, **Delivered**; the choices say how many are failed and pending
+**Pending**, **Delivered**, **Cancelled**; the choices say how many are failed and pending
 now), **Destination** and **Created**. Each is a chip: click it to pick,
 and its **×** sets it back to all. It stays up to date while it is open
 (**Live**).
@@ -34,6 +34,7 @@ Durablehooks added: see [The timeline](/docs/inspecting#the-timeline).
 | **Pending**   | Not sent yet, being sent, or waiting for its next attempt. |
 | **Delivered** | Your app answered an attempt with a `2xx` status.          |
 | **Failed**    | Every attempt failed, and no more will be made.            |
+| **Cancelled** | You cancelled it before it was delivered.                  |
 
 A pending delivery with attempts behind it is shown as **Retrying**.
 
@@ -155,6 +156,8 @@ replayed, since a replay would deliver it round the check: once the
 source's secret is right, it is
 [checked again](/docs/verifying-signatures#checking-again) instead.
 
+A cancelled delivery is replayed the same way, and is pending again.
+
 A request's **Copy as cURL** does something else: its command sends the
 same request to your ingest address, which makes a new request and new
 deliveries.
@@ -179,6 +182,22 @@ them from the same source as a new test event:
 Once sent, the new request opens. A body that is not text, or is larger
 than 256 KB, cannot be edited there: replay it instead.
 
+## Cancel
+
+Cancel a delivery you no longer want sent, such as one retrying against
+an app you know is down for the day. A cancelled delivery is never
+attempted again, counts as neither delivered nor failed, and opens no
+[issue](/docs/issues). Replay it to send it after all.
+
+On a request, choose an attempt of a pending delivery on the timeline, and
+**Cancel delivery** on the attempt; for one not attempted yet, it is on the
+**Route** stage beside its destination. Durablehooks asks first.
+
+Only a pending delivery can be cancelled. One being sent at that moment is
+refused: try again once its attempt ends. One already delivered, failed or
+cancelled is refused too. Its lane on the timeline says **Cancelled**, and
+who cancelled it.
+
 ## From the terminal
 
 ```bash
@@ -187,6 +206,7 @@ dh deliveries get dlv_01...             # one delivery and its attempts
 dh tail                                 # each failed attempt, and each delivery as it settles
 dh deliveries replay dlv_01...          # send one again
 dh deliveries replay --failed           # send every failed one again
+dh deliveries cancel dlv_01...          # stop a pending one
 dh requests replay req_01...            # send a request to where its source goes now
 dh requests verify req_01...            # check a held webhook again, and deliver it if it passes
 ```

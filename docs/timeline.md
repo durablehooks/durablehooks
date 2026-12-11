@@ -78,7 +78,7 @@ says why).
 | Received | No word: its moment, to the millisecond, on the dot. Its method, size and arrival are the title's facts, and a test event is the title's badge. | (never: a request refused at the door is not stored)                   |                                  |                                                                                                             |
 | Verify   | "Verified"; held and then let through, "Verified" or "Released". Its detail: the steps.                                                         | "Held", or "Failed, delivered" under report; the reason in its detail. | (never)                          | "Not verified"; its detail: "Not verified: `stripe` does not verify its webhooks", and Set up verification. |
 | Route    | "Routed"; one a replay added is a mark at its time; the detail names each, "as it arrived", "once it passed a check" or "added by a replay".    |                                                                        | Held: "Skipped".                 | "Not routed"; its detail: "No connection for `stripe`", and See connections.                                |
-| Deliver  | Each lane's word: "Delivered".                                                                                                                  | "Failed".                                                              | "Retrying", "Waiting", "Paused". | With no lane (unrouted or held), a row of its own: "Skipped".                                               |
+| Deliver  | Each lane's word: "Delivered".                                                                                                                  | "Failed".                                                              | "Retrying", "Waiting", "Paused". | With no lane (unrouted or held), a row of its own: "Skipped"; every delivery cancelled, "Cancelled".        |
 
 A webhook held and then checked again is drawn as it happened: Verify
 failed, a break of however long it waited, the check made again (passed,
@@ -96,7 +96,7 @@ own.
 
 What a lane shows, in words a customer uses. Beside its destination's
 name the lane says how it stands in a word ("Delivered", "Retrying",
-"Due", "Waiting", "Paused", "Failed"); a screen reader hears it in full
+"Due", "Waiting", "Paused", "Failed", "Cancelled"); a screen reader hears it in full
 with the name ("billing: Retrying · attempt 3 next"), and where it is sent
 is the name's title.
 
@@ -110,6 +110,7 @@ is the name's title.
 | A machine delivery not taken within the hour         | A mark, the lane says "Failed", and where it ended "No machine was listening" or "No machine took it within an hour", with Replay; what to do is the mark's title.                                                                                                                                                  |
 | A replay (`DeliveryReplayed`)                        | A mark, "Replayed by Sam" ("with an API key", "by a member" for one no longer in the workspace, nothing more with sign-in off), and the attempts after it continue the lane, heard "Delivered after a replay" once one goes in.                                                                                     |
 | The destination's URL changed (`DeliveryRetargeted`) | A mark, "Now sent to `https://…`"; each attempt's detail says where it went.                                                                                                                                                                                                                                        |
+| Cancelled by hand (`DeliveryCancelled`)              | A mark where it was cancelled, "Cancelled by Sam" (worded as a replay's), ending a wait that was under way; the lane says "Cancelled" (heard "Cancelled after 2 attempts"), and nothing is next. One never attempted offers Replay at the mark.                                                                     |
 | The environment suspended, then resumed              | A break: "paused · 2 h", on every pending delivery while it lasts; once it has ended, only on a machine's delivery (see Limits).                                                                                                                                                                                    |
 | Queued again, offered, claimed, swept                | Nothing. These are how we work, not what happened to the webhook.                                                                                                                                                                                                                                                   |
 
@@ -211,8 +212,8 @@ database, in one call to its object:
 - its deliveries and their attempts;
 - the change log's rows whose subject is the request or one of its
   deliveries (`change_log_subject_id`, read a hundred identifiers at a
-  time), for what only the log has: a check made again and a replay, each
-  with who asked, a retarget, the order attempts were recorded in (an
+  time), for what only the log has: a check made again, a replay and a
+  cancel, each with who asked, a retarget, the order attempts were recorded in (an
   attempt's start is its sender's clock, a machine's for `dh listen`), and
   a machine's delivery resumed after a pause;
 - while the environment is paused, since when (the pause's own record,
@@ -244,8 +245,8 @@ rows written does not move):
   client's to choose, so the same rule is applied again where every
   attempt is recorded (`asKept`, in `settle`).
 
-- **Who asked** for a replay or a check made again, on the event the log
-  already writes for it (`by`).
+- **Who asked** for a replay, a cancel or a check made again, on the
+  event the log writes for it (`by`).
 
 Two new columns on `attempts` (`sent_headers`, `response_headers`) and one
 on `deliveries` (`handed_out_headers`), JSON, nullable: a migration that
@@ -264,7 +265,7 @@ like every other:
   sent. Read when an attempt is chosen, so a lane of many attempts stays a
   small answer.
 
-Who asked for a replay or a check made again (`by`) is answered as it is
+Who asked for a replay, a cancel or a check made again (`by`) is answered as it is
 kept: the label `SetBy.ts` gives a caller (a member's account identifier,
 an API key's `key_...`, or `anyone` with sign-in off), as a secret's
 `setBy` is. A client words it as it words `setBy`; to name a member, it
@@ -274,7 +275,7 @@ matches the label with a `userId` of the workspace's members
 Stages are a tagged union (`Received`, `Verify`, `Route`, `Deliver`), each
 with its state and, when idle, why. A lane's steps are a tagged union too
 (`Attempt`, `Waited` with `retry`, `machine` or `paused`, `Replayed`,
-`Retargeted`, `Next`, `Ended`, and `Folded` for the attempts a long lane
+`Cancelled`, `Retargeted`, `Next`, `Ended`, and `Folded` for the attempts a long lane
 leaves out), worked out on the server, in the delivery
 context's domain, so an agent reading the API is told what happened and
 not left to infer it. The union grows: a filter or a transform is a stage
