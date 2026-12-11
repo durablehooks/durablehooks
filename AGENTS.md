@@ -19,11 +19,6 @@ a few seconds, so run all of them:
 bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 ```
 
-CI's Checks job also runs `bun run formal`, TLC over the TLA+ models in
-`formal/`: run it after changing what a model covers (each `verify-<area>`
-skill names its code). It needs Java 11 or later, and takes under a
-minute.
-
 `bun fmt` fixes formatting; `bun lint --fix` fixes what it can. While
 working inside one package, `bun test <dir or file>` and `bun check <dir>`
 are quicker still.
@@ -185,7 +180,7 @@ configuration, and none needs a Cloudflare account:
 
 ## How to work
 
-Four skills in `.claude/skills/` say how work is done here, and Claude
+Three skills in `.claude/skills/` say how work is done here, and Claude
 Code loads each when its situation arises; another agent reads the file:
 
 - `bug-fix`: anything broken, a CI failure or a flake. Reproduce, root
@@ -195,12 +190,6 @@ Code loads each when its situation arises; another agent reads the file:
   it catches the past mistake.
 - `writing-tests`: test what a caller sees; never drop a security or
   privacy test.
-- `formal-verification`: TLA+ models of claims, retries, the alarm and the
-  other interleavings, each with a `verify-<area>` skill. The models are
-  in `formal/<area>/`, and `bun run formal` checks every one with TLC,
-  failing on any violation. `formal/handout` is the first: a delivery's
-  hand-out, its claim, the sweep, replays and the pause
-  (`verify-handout`).
 
 `/harden` makes one repeated mistake impossible, as one PR. `/search`
 audits the public site and docs for search engines and answer engines
@@ -640,12 +629,8 @@ acme/          Acme, the canary: a customer of the hosted service, as a
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
-scripts/       sync-repos.ts; `formal.ts`, which `bun run formal` runs: TLC,
-               a pinned `tla2tools.jar` kept in `~/.cache/durablehooks/tla/`,
-               over every `.cfg` under `formal/`
-formal/        TLA+ models of what interleaves, one folder per area
-               (`handout/`), each with its `verify-<area>` skill; a `.cfg`
-               checks the module named before its first dot
+scripts/       sync-repos.ts; `integration-shard.ts`, which packs the
+               integration files onto CI's runners
 test/integration/  integration tests: the stack in-process, the typed client
 test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
                the integration and end-to-end layers
@@ -1352,7 +1337,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    today and shaped for many, `cancelAll`): written only over the
    delivery as read (`saveIfUnchanged`), it is settled as `cancelled`,
    with no `dueAt` and no claim, a lapsed one taken with it, so a late
-   report of that claim is ignored (`formal/handout`'s `Cancel`). One
+   report of that claim is ignored. One
    whose claim is live is refused (`DeliverySending`, 409), one settled
    already too (`DeliverySettled`, 409). It works while paused, opens and
    resolves no issue, counts as neither delivered nor failed, and a
