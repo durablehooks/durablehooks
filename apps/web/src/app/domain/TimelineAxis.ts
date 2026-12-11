@@ -377,6 +377,7 @@ export const momentsOf = (steps: ReadonlyArray<Drawn>): Array<number> =>
       case "Folded":
         return [ms(step.from), ms(step.to)];
       case "Replayed":
+      case "Cancelled":
       case "Retargeted":
       case "Next":
       case "Ended":

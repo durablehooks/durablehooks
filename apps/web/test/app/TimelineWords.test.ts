@@ -10,9 +10,11 @@ import * as Words from "../../src/app/domain/Timeline.ts";
 import { now } from "./fixtures.ts";
 import {
   attemptId,
+  cancelled,
   failedThenReplayed,
   heldThenReleased,
   machine,
+  machineCancelled,
   retrying,
   sam,
   sentVerified,
@@ -110,6 +112,31 @@ describe("the stages", () => {
     const [arrival] = verify.checks;
     if (arrival === undefined) throw new Error();
     expect(Words.verifyWord({ ...verify, checks: [arrival] })).toBe("Held");
+  });
+});
+
+describe("a cancelled delivery", () => {
+  test("its lane says Cancelled, how far it got, and who cancelled it", () => {
+    const [, billing] = cancelled().lanes;
+    const [desktop] = machineCancelled().lanes;
+    if (billing === undefined || desktop === undefined) throw new Error();
+    expect(Words.laneWord(billing)).toBe("Cancelled");
+    expect(Words.laneState(billing)).toBe("idle");
+    expect(Words.laneLine(billing)).toBe("Cancelled after 2 attempts");
+    expect(Words.laneLine(desktop)).toBe("Cancelled");
+    expect(Words.cancelledLine(sam, names)).toBe("Cancelled by Sam Rivera");
+    expect(Words.cancelledLine(null, names)).toBe("Cancelled");
+    expect(Words.cancelledLine("key_1", names)).toBe(
+      "Cancelled with an API key",
+    );
+    expect(Words.labels(cancelled())).toContain(sam);
+  });
+
+  test("Deliver says Cancelled only when every delivery was", () => {
+    expect(Words.deliverWord(Words.deliverOf(machineCancelled()))).toBe(
+      "Cancelled",
+    );
+    expect(Words.deliverWord(Words.deliverOf(cancelled()))).toBe("Delivered");
   });
 });
 

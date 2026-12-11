@@ -12,11 +12,12 @@ import { RequestDetail } from "@durablehooks/api/Verdicts";
 import type { Lane, Step } from "@durablehooks/delivery/domain/RequestTimeline";
 import { it } from "@durablehooks/testing/it";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { Query, Router } from "@effect/ui";
+import { Component, Query, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
 import {
+  CancelDelivery,
   ReplayDelivery,
   RequestPageMessage,
   RequestPageNoDeps,
@@ -28,10 +29,12 @@ import {
   at,
   attemptId,
   billingAnswered,
+  cancelled,
   checkedTimeline,
   failedThenReplayed,
   heldThenReleased,
   machine,
+  machineCancelled,
   members,
   retrying,
   shopifyRequest,
@@ -436,6 +439,143 @@ describe("an attempt's detail", () => {
         "This does not exist in this environment.",
       );
     }),
+  );
+});
+
+describe("cancelling a delivery", () => {
+  const cancel = HtmlLocator.role("button", {
+    name: "Cancel the delivery to billing",
+  });
+
+  it.effect(
+    "a pending delivery's attempt offers Cancel delivery, asked first, and says why it was refused",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(retrying());
+        s.loaded("attempt", billingAnswered());
+        s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
+
+        s.click(cancel).expectNone();
+        s.expect(Locator.text("Cancel the delivery to billing?")).toExist();
+        s.expect(
+          Locator.text("It is not attempted again unless you replay it."),
+        ).toExist();
+
+        s.click(
+          HtmlLocator.role("button", { name: "Cancel delivery" }),
+        ).expectExact(CancelDelivery);
+        expect(s.pending[0]?.command.args).toEqual({
+          environmentId,
+          requestId: requestId(1),
+          pushed: true,
+          deliveryId: deliveryId(2),
+        });
+        // Live, the cancel's row is pushed and read in turn.
+        expect(
+          Query.invalidatesEntry(s.pending[0]!.command, GetTimeline, {
+            environmentId,
+            requestId: requestId(1),
+          }),
+        ).toBe(false);
+        s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
+        s.expect(cancel).toHaveAttribute("data-loading");
+        s.resolve(
+          CancelDelivery,
+          RequestPageMessage.FailedCancelDelivery({
+            deliveryId: deliveryId(2),
+            message: "This delivery is being sent. Try again in a moment.",
+          }),
+        );
+        s.expect(HtmlLocator.role("alert")).toHaveText(
+          "This delivery is being sent. Try again in a moment.",
+        );
+      }),
+  );
+
+  it.effect("keeping it sends nothing", () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(RequestPageNoDeps, props());
+      story
+        .loaded("request", checkedRequest(verdict(passed())))
+        .loaded("timeline", retrying())
+        .loaded("attempt", billingAnswered());
+      story
+        .send(
+          RequestPageMessage.ClickedCancelDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        )
+        .expectNone();
+      expect(story.model.cancelling).toBe(deliveryId(2));
+      story.send(RequestPageMessage.DismissedCancelDelivery()).expectNone();
+      expect(story.model.cancelling).toBeNull();
+      story.send(RequestPageMessage.ConfirmedCancelDelivery()).expectNone();
+    }),
+  );
+
+  it.effect("a settled delivery's attempt offers Replay alone", () =>
+    Effect.gen(function* () {
+      const s = yield* open(cancelled(), {
+        search: { attempt: attemptId(2, 2) },
+      });
+      s.loaded("attempt", billingAnswered());
+      s.expect(
+        HtmlLocator.role("button", { name: "Replay the delivery to billing" }),
+      ).toExist();
+      s.expect(Locator.attr("data-slot", "cancel-delivery")).toBeAbsent();
+    }),
+  );
+
+  it.effect(
+    "a cancelled lane says Cancelled, and who cancelled it where it ended",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(cancelled(), { workspace: workspaceId });
+        s.loaded("members", members).loaded("attempt", billingAnswered());
+        s.expect(laneWord("billing")).toHaveText("Cancelled");
+        s.expect(laneWord("api-prod")).toHaveText("Delivered");
+        s.expect(onAxis(Locator.attr("data-lane", "billing"))).toHaveAttribute(
+          "data-state",
+          "idle",
+        );
+        s.expect(onAxis(Locator.attr("data-slot", "cancelled"))).toHaveText(
+          "Cancelled by Sam Rivera",
+        );
+        s.expect(onPhone(Locator.attr("data-slot", "cancelled"))).toHaveText(
+          "Cancelled by Sam Rivera",
+        );
+        // Nothing is next: no countdown.
+        s.expect(Locator.attr("data-slot", "countdown")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "a delivery never attempted is cancelled from where it was routed, and replayed from its lane",
+    () =>
+      Effect.gen(function* () {
+        const waiting = yield* open(machine(), { search: { step: "route" } });
+        waiting
+          .click(
+            HtmlLocator.role("button", {
+              name: "Cancel the delivery to kai-desktop",
+            }),
+          )
+          .expectNone();
+        waiting
+          .expect(Locator.text("Cancel the delivery to kai-desktop?"))
+          .toExist();
+
+        const s = yield* open(machineCancelled());
+        s.expect(laneWord("kai-desktop")).toHaveText("Cancelled");
+        s.click(
+          onAxis(
+            HtmlLocator.role("button", {
+              name: "Replay the delivery to kai-desktop",
+            }),
+          ),
+        ).expectExact(ReplayDelivery);
+        s.resolve(ReplayDelivery, Component.noop);
+      }),
   );
 });
 

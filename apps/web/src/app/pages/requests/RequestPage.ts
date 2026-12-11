@@ -46,6 +46,7 @@
  */
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import type { Timeline as TimelineData } from "@durablehooks/api/Timeline";
+import type { Lane } from "@durablehooks/delivery/domain/RequestTimeline";
 import {
   type RequestDetail,
   RequestVerification,
@@ -65,11 +66,20 @@ import {
   type View,
 } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Tabs } from "@effect/ui-kit";
+import { AlertDialog, Tabs } from "@effect/ui-kit";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
+import {
+  AlertDialogBackdrop,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+  AlertDialogViewport,
+} from "#ui/alert-dialog";
 import { Badge } from "#ui/badge";
 import { Banner } from "#ui/banner";
 import {
@@ -154,6 +164,11 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
   FailedReplayRequest: { message: Schema.String },
   ClickedReplayDelivery: { deliveryId: DeliveryId },
   FailedReplayDelivery: { deliveryId: DeliveryId, message: Schema.String },
+  /** Cancel delivery was pressed: asked first. */
+  ClickedCancelDelivery: { deliveryId: DeliveryId },
+  DismissedCancelDelivery: {},
+  ConfirmedCancelDelivery: {},
+  FailedCancelDelivery: { deliveryId: DeliveryId, message: Schema.String },
   ClickedCheckAgain: {},
   /** The secret tried on the card passed, and is now the source's: check again. */
   SavedTrySecret: {},
@@ -254,6 +269,43 @@ export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
             onSuccess: () => Component.noop,
             onFailure: (error) =>
               RequestPageMessage.FailedReplayDelivery({
+                deliveryId,
+                message: Failure.from(error).message,
+              }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(DashboardApi.layer));
+}
+
+/**
+ * Cancels one pending delivery that nobody is sending: it is never
+ * attempted again unless it is replayed. One being sent, or settled
+ * since, is refused, and the refusal is said under it.
+ */
+export class CancelDelivery extends Command.Service<CancelDelivery>()(
+  "deliveries/CancelDelivery",
+  {
+    args: { ...onRequest, deliveryId: DeliveryId },
+    success: Schema.Union([RequestPageMessage, Component.Noop]),
+    group: ["deliveryId"],
+    invalidates: ({ environmentId, requestId, pushed }) =>
+      unlessPushed(pushed, [
+        DeliveriesTag,
+        ...requestOwn(environmentId, [requestId]),
+      ]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* DashboardApi;
+      return ({ environmentId, deliveryId }) =>
+        api.deliveries.cancel({ params: { environmentId, deliveryId } }).pipe(
+          Effect.match({
+            // What it now is, the timeline's read again shows.
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              RequestPageMessage.FailedCancelDelivery({
                 deliveryId,
                 message: Failure.from(error).message,
               }),
@@ -397,7 +449,9 @@ export const RequestPageNoDeps = Html.component({
     replayError: Schema.NullOr(Schema.String),
     /** The last replay of the request reached no destination. */
     replayedNowhere: Schema.Boolean,
-    /** Why replaying one delivery failed, and which. */
+    /** The delivery Cancel delivery asks about, while it asks. */
+    cancelling: Schema.NullOr(DeliveryId),
+    /** Why replaying or cancelling one delivery failed, and which. */
     deliveryError: Schema.NullOr(
       Schema.Struct({ deliveryId: DeliveryId, message: Schema.String }),
     ),
@@ -457,6 +511,7 @@ export const RequestPageNoDeps = Html.component({
     pane: "body" as const,
     replayError: null,
     replayedNowhere: false,
+    cancelling: null,
     deliveryError: null,
     clock: null,
     picked: {},
@@ -476,6 +531,20 @@ export const RequestPageNoDeps = Html.component({
         ReplayDelivery.make({ ...onThis($.props), deliveryId }),
       ),
     FailedReplayDelivery: ($, { deliveryId, message }) =>
+      $.evolve({ deliveryError: { deliveryId, message } }),
+    ClickedCancelDelivery: ($, { deliveryId }) =>
+      $.evolve({ cancelling: deliveryId }),
+    DismissedCancelDelivery: ($) => $.evolve({ cancelling: null }),
+    ConfirmedCancelDelivery: ($) =>
+      $.model.cancelling === null
+        ? $
+        : $.evolve({ cancelling: null, deliveryError: null }).run(
+            CancelDelivery.make({
+              ...onThis($.props),
+              deliveryId: $.model.cancelling,
+            }),
+          ),
+    FailedCancelDelivery: ($, { deliveryId, message }) =>
       $.evolve({ deliveryError: { deliveryId, message } }),
     ClickedCheckAgain: ($) =>
       $.evolve({
@@ -1127,6 +1196,10 @@ export const RequestPageNoDeps = Html.component({
                         .children(destination.destination),
                       lane !== undefined && routedTo(Words.routedTo(lane)),
                       h.span.class(cn("flex-1")),
+                      // One attempted is cancelled from its attempt.
+                      lane !== undefined &&
+                        lane.attempts === 0 &&
+                        cancelButton(lane),
                       h.span
                         .class(cn("text-xs text-muted-foreground"))
                         .children(
@@ -1162,6 +1235,26 @@ export const RequestPageNoDeps = Html.component({
         );
     };
 
+    /**
+     * Cancel delivery, for a delivery still pending; nothing for one that
+     * has settled, which only Replay sends again.
+     */
+    const cancelButton = (lane: Lane) =>
+      lane.status === "pending" &&
+      Button(h, {
+        variant: "destructive-outline",
+        size: "sm",
+        loading: h.isRunning(CancelDelivery, { deliveryId: lane.deliveryId }),
+        onPress: RequestPageMessage.ClickedCancelDelivery({
+          deliveryId: lane.deliveryId,
+        }),
+      })
+        .attrs({
+          "aria-label": `Cancel the delivery to ${lane.destination}`,
+          "data-slot": "cancel-delivery",
+        })
+        .children("Cancel delivery");
+
     /** An attempt's detail, with Replay for its delivery. */
     const attemptDetail = (shown: TimelineData, found: Words.Found) => {
       const { lane, attempt } = found;
@@ -1191,16 +1284,19 @@ export const RequestPageNoDeps = Html.component({
           detail: h.queries.attempt,
           showHeaders: RequestPageMessage.ClickedPane({ pane: "headers" }),
           narrow: inPanel,
-          actions: Button(h, {
-            variant: "outline",
-            size: "sm",
-            loading: replaying,
-            onPress: RequestPageMessage.ClickedReplayDelivery({
-              deliveryId: lane.deliveryId,
-            }),
-          })
-            .attr("aria-label", `Replay the delivery to ${lane.destination}`)
-            .children(Icons.Replay(h), "Replay"),
+          actions: [
+            cancelButton(lane),
+            Button(h, {
+              variant: "outline",
+              size: "sm",
+              loading: replaying,
+              onPress: RequestPageMessage.ClickedReplayDelivery({
+                deliveryId: lane.deliveryId,
+              }),
+            })
+              .attr("aria-label", `Replay the delivery to ${lane.destination}`)
+              .children(Icons.Replay(h), "Replay"),
+          ],
           run:
             run?._tag === "Run"
               ? h.div
@@ -1433,8 +1529,65 @@ export const RequestPageNoDeps = Html.component({
         }),
         h.div.key("detail").children(chosenDetail(request)),
         h.div.key("received").children(received(request)),
+        cancelDialog,
       ];
     };
+
+    // The question is asked of the delivery in the Model. Once it is
+    // answered there is none to name, so the dialog goes at once.
+    const cancellingTo =
+      model.cancelling === null
+        ? undefined
+        : timeline?.lanes.find((lane) => lane.deliveryId === model.cancelling)
+            ?.destination;
+    const cancelDialog = AlertDialog(h, {
+      key: "cancel-delivery",
+      props: { open: model.cancelling !== null },
+      onEmit: {
+        RequestedOpen: () => undefined,
+        RequestedClose: () => RequestPageMessage.DismissedCancelDelivery(),
+        Settled: () => undefined,
+      },
+      view: (alertDialog) =>
+        h.div.children(
+          alertDialog.portal(h.dialog)?.children(
+            AlertDialogBackdrop(h, alertDialog, {
+              class: cn("data-[ending-style]:transition-none"),
+            }),
+            AlertDialogViewport(h, alertDialog).children(
+              AlertDialogPopup(h, alertDialog, {
+                size: "sm",
+                class: cn("data-[ending-style]:transition-none"),
+              }).children(
+                AlertDialogHeader(h).children(
+                  AlertDialogTitle(h, alertDialog).children(
+                    cancellingTo === undefined
+                      ? "Cancel delivery?"
+                      : `Cancel the delivery to ${cancellingTo}?`,
+                  ),
+                  AlertDialogDescription(h, alertDialog).children(
+                    "It is not attempted again unless you replay it.",
+                  ),
+                ),
+                AlertDialogFooter(h).children(
+                  // Focus starts on the answer that changes nothing.
+                  alertDialog
+                    .initialFocus(
+                      alertDialog.close(
+                        h.button.class(buttonVariants({ variant: "outline" })),
+                      ),
+                    )
+                    .children("Keep it"),
+                  Button(h, {
+                    variant: "destructive",
+                    onPress: RequestPageMessage.ConfirmedCancelDelivery(),
+                  }).children("Cancel delivery"),
+                ),
+              ),
+            ),
+          ),
+        ),
+    });
 
     const content = AsyncResult.match(h.queries.request, {
       onInitial: () => Loading(h),
@@ -1499,6 +1652,7 @@ export const RequestPage = RequestPageNoDeps.pipe(
     ListMembers.layer,
     ReplayRequest.layer,
     ReplayDelivery.layer,
+    CancelDelivery.layer,
     CheckRequest.layer,
   ]),
 );

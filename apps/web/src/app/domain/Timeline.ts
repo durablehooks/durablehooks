@@ -178,7 +178,10 @@ export const labels = (timeline: Timeline): ReadonlyArray<string> => [
   ),
   ...timeline.lanes.flatMap((lane) =>
     lane.steps.flatMap((step) =>
-      step._tag === "Replayed" && step.by !== null ? [step.by] : [],
+      (step._tag === "Replayed" || step._tag === "Cancelled") &&
+      step.by !== null
+        ? [step.by]
+        : [],
     ),
   ),
 ];
@@ -340,11 +343,14 @@ const waitingFor = (lane: Lane): "next" | "machine" | "paused" | "none" => {
 
 /**
  * The Deliver stage's state, as its row says it when it has no lane to
- * say it for it: `Skipped` (held, or sent nowhere); else how its
- * deliveries stand together.
+ * say it for it: `Skipped` (held, or sent nowhere), `Cancelled` (every
+ * delivery cancelled by hand); else how its deliveries stand together.
  */
 export const deliverWord = (stage: DeliverStage): string => {
   const { delivered, failed: failures, pending } = stage;
+  if (delivered + failures + pending === 0 && (stage.cancelled ?? 0) > 0) {
+    return "Cancelled";
+  }
   if (stage.state === "idle" || delivered + failures + pending === 0) {
     return "Skipped";
   }
@@ -365,12 +371,14 @@ export const laneState = (lane: Lane): StageState =>
     ? "done"
     : lane.status === "failed"
       ? "failed"
-      : "waiting";
+      : lane.status === "cancelled"
+        ? "idle"
+        : "waiting";
 
 /**
  * How a lane stands, in a word beside its destination's name: `Delivered`,
- * `Failed`, `Retrying` (`Due` before its first attempt), `Waiting` (for a
- * machine), `Paused`, `Pending`. The drawing says the rest: its attempts,
+ * `Failed`, `Cancelled`, `Retrying` (`Due` before its first attempt),
+ * `Waiting` (for a machine), `Paused`, `Pending`. The drawing says the rest: its attempts,
  * a replay, where it ended.
  */
 export const laneWord = (lane: Lane): string => {
@@ -379,6 +387,8 @@ export const laneWord = (lane: Lane): string => {
       return "Delivered";
     case "failed":
       return "Failed";
+    case "cancelled":
+      return "Cancelled";
     case "pending":
       switch (waitingFor(lane)) {
         case "next":
@@ -412,6 +422,10 @@ export const laneLine = (lane: Lane): string => {
         .find((step) => step._tag === "Ended");
       return ended?._tag === "Ended" ? endedLine(ended) : "Failed";
     }
+    case "cancelled":
+      return lane.attempts > 0
+        ? `Cancelled after ${unit(lane.attempts, "attempt")}`
+        : "Cancelled";
     case "pending":
       switch (waitingFor(lane)) {
         case "next":
@@ -495,6 +509,10 @@ export const waitLine = (
 /** A replay's mark: `Replayed by Sam`. */
 export const replayedLine = (by: string | null, names: Names): string =>
   `Replayed${byWhom(by, names)}`;
+
+/** A cancel's mark: `Cancelled by Ada`. */
+export const cancelledLine = (by: string | null, names: Names): string =>
+  `Cancelled${byWhom(by, names)}`;
 
 /** A retarget's mark. */
 export const retargetedLine = (url: string): string => `Now sent to ${url}`;

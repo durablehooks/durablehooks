@@ -225,6 +225,13 @@ describe("EnvironmentPage", () => {
                   responseStatus: 503,
                   readyAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
                 }),
+                // Cancelled by its tenant: never attempted again.
+                operatorDelivery(7, {
+                  status: "cancelled",
+                  attemptCount: 1,
+                  lastOutcome: "Responded",
+                  responseStatus: 503,
+                }),
                 // Its wait is over: it is owed an attempt now.
                 operatorDelivery(6, {
                   status: "pending",
@@ -241,6 +248,7 @@ describe("EnvironmentPage", () => {
         );
 
         s.expect(Locator.text("Retrying")).toHaveCount(1);
+        s.expect(Locator.text("Cancelled")).toExist();
         s.expect(Locator.text(" · next attempt in 4 min")).toExist();
         s.expect(Locator.text("Pending")).toExist();
         s.expect(figure("Pending")).toHaveAttribute(
@@ -674,6 +682,7 @@ describe("EnvironmentPage", () => {
           "Failed",
           "Pending",
           "Delivered",
+          "Cancelled",
         ]);
         s.expect(HtmlLocator.role("link", { name: "Older" })).toHaveAttribute(
           "href",

@@ -652,6 +652,7 @@ describe("DeliveriesPage", () => {
         "Failed 40",
         "Pending 3",
         "Delivered",
+        "Cancelled",
       ]);
       expect(chipLabels(s)).toEqual(["State", "Destination", "Created"]);
       s.expect(HtmlLocator.role("link", { name: "Older" })).toHaveAttribute(

@@ -43,6 +43,7 @@ import {
   RequestPageMessage,
   RequestPageNoDeps,
   ReplayDelivery,
+  CancelDelivery,
   ReplayRequest,
 } from "../../src/app/pages/requests/RequestPage.ts";
 import {
@@ -473,6 +474,7 @@ describe("a request's Verification card", () => {
               ),
               ReplayRequest.toLayer(() => Effect.never),
               ReplayDelivery.toLayer(() => Effect.never),
+              CancelDelivery.toLayer(() => Effect.never),
               GetRouting.toLayer(() => Effect.never),
             ]),
           ),

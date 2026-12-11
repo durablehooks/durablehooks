@@ -88,10 +88,13 @@ const wideOnly = (narrow: boolean | undefined) =>
 
 /**
  * Whether a lane's step is where it ended with nothing to choose, and so
- * offers its own Replay: its last, of a failed lane with no attempt.
+ * offers its own Replay: its last, of a failed or cancelled lane with no
+ * attempt.
  */
 const replayedFromLane = (lane: Lane, last: boolean): boolean =>
-  last && lane.attempts === 0 && lane.status === "failed";
+  last &&
+  lane.attempts === 0 &&
+  (lane.status === "failed" || lane.status === "cancelled");
 
 const isChosen = (chosen: Words.Choice, choice: Words.Choice): boolean =>
   chosen._tag === "Step"
@@ -575,6 +578,22 @@ export const TimelineCard = <M, B extends View.Input<M, unknown> = never>(
               tone: "link",
             }).children(Words.replayedLine(step.by, names)),
           );
+        case "Cancelled": {
+          const replays = replayedFromLane(lane, index === drawn.length - 1);
+          return h.span.key(key).children(
+            TrackFlag(h, { tone: "faint", left: at(step.at) }),
+            TrackLabel(h, {
+              left: after(at(step.at), 10),
+              tone: "faint",
+              class: cn("pointer-events-auto inline-flex items-center gap-2"),
+            })
+              .attr("data-slot", "cancelled")
+              .children(
+                Words.cancelledLine(step.by, names),
+                replays && ReplayLane(h, options, lane),
+              ),
+          );
+        }
         case "Retargeted":
           return h.span.key(key).children(
             TrackFlag(h, { tone: "link", left: at(step.at) }),
@@ -826,6 +845,28 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
               h.span
                 .class(cn("text-link"))
                 .children(Words.replayedLine(step.by, names)),
+            );
+          previous = step.at;
+          return [line];
+        }
+        case "Cancelled": {
+          const replays = replayedFromLane(
+            each,
+            index === each.steps.length - 1,
+          );
+          const line = TrackListItem(h, { gap: gap(previous, step.at) })
+            .key(`cancelled-${index}`)
+            .children(
+              h.span.children(
+                h.span
+                  .class(cn("block text-faint-foreground"))
+                  .attr("data-slot", "cancelled")
+                  .children(Words.cancelledLine(step.by, names)),
+                replays &&
+                  h.span
+                    .class(cn("mt-1.5 block"))
+                    .children(ReplayLane(h, options, each)),
+              ),
             );
           previous = step.at;
           return [line];
