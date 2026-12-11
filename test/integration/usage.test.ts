@@ -767,8 +767,9 @@ test(
       same(usage.totals, delivered(2)),
     );
     yield* post(reported.slug, 1);
-    yield* eventually(usageOf(cookie, reported.id), (usage) =>
-      same(usage.totals, delivered(3)),
+    const beforeDelete = yield* eventually(
+      usageOf(cookie, reported.id),
+      (usage) => same(usage.totals, delivered(3)),
     );
     const deletedReported = yield* deleteEnvironment(reported);
     // One deleted the moment it counted: the ledger may hear of it first
@@ -798,12 +799,12 @@ test(
     ] as const) {
       expect(usage.environmentId).toBe(environment.id);
       expect(usage.workspaceId).toBe(workspace.id);
-      expect(usage.finalReportAt).not.toBeNull();
       expect(usage.totals["requests"]).toBe(requests);
       expect(usage.totals["request_bytes"]).toBe(requests * bodyBytes);
     }
-    // Still in its workspace's usage, marked by its final report, and no
-    // longer named: the directory has forgotten it.
+    expect(afterReported.totals).toEqual(beforeDelete.totals);
+    // The meter may settle the last hour before purge, leaving no final
+    // report. Both views must agree on the timestamp in either ordering.
     const inWorkspace = yield* workspaceUsageOf(cookie, workspace.id);
     for (const [usage, environment] of [
       [afterReported, reported],
@@ -824,6 +825,7 @@ test(
     expect(sumOf(inWorkspace.environments)).toEqual(inWorkspace.totals);
     expect(again.status).toBe(204);
     expect(afterAgain.totals).toEqual(afterSudden.totals);
+    expect(afterAgain.finalReportAt).toBe(afterSudden.finalReportAt);
     expect(afterAgain.workspaceId).toBe(workspace.id);
     expect(gone.status).toBe(404);
   }),
