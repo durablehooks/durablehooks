@@ -249,8 +249,13 @@ export class Requests extends Context.Service<
         yield* announce(deliveries);
         // It ages out one day, and pruning is to be woken then. Nearly
         // always it already is, for an older request, and this touches
-        // nothing.
-        yield* wakeFor(retention, retentionWakeup, request);
+        // nothing. A wake-up that could not be asked for fails nothing:
+        // the webhook is stored, and an instance that starts asks again.
+        yield* wakeFor(retention, retentionWakeup, request).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("retention's wake-up not asked for", cause),
+          ),
+        );
 
         return new Received({
           request: request.summary,

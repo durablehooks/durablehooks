@@ -451,11 +451,15 @@ export const matchingQuery = (
 `;
 
 /**
- * How far a request's identifier may be made after the moment it was
- * received: the identifier is made once the request is stored, after its
- * signature was checked. Retention's rule is on `received_at`; its
- * queries bound the primary key by the cutoff and this, so they read from
- * the oldest request to a little past the cutoff, never the whole table.
+ * How far a request's identifier is expected to be made after the moment
+ * it was received: the identifier is made once the request is stored,
+ * after its signature was checked. Retention's rule is on `received_at`;
+ * its queries bound the primary key by the cutoff and this, so they read
+ * from the oldest request to a little past the cutoff, never the whole
+ * table. It is a bound on what is read, not a promise: a request stored
+ * later than this after it arrived is past the bound when it ages out,
+ * so `beyond` counts it among what is left, and it is woken for and found
+ * by a later run, once the cutoff has moved past its identifier.
  */
 const madeWithin = Duration.minutes(1);
 
@@ -466,6 +470,15 @@ const idsFrom = (time: DateTime.Utc) =>
 /** Past the identifier of any request received at or before `time`. */
 const idsPast = (time: DateTime.Utc) =>
   RequestIds.floor(DateTime.addDuration(time, madeWithin));
+
+/**
+ * The row is not one `agedQuery` finds at `cutoff`: received after it, or
+ * with an identifier past what that query reads. The held query leaves
+ * out what the general one has found already, so the two fill one batch
+ * between them; and what is left to age out starts here.
+ */
+const beyond = (cutoff: DateTime.Utc) =>
+  sql`(received_at > ${DateTime.toEpochMillis(cutoff)} OR id >= ${idsPast(cutoff)})`;
 
 /** No delivery of the request in the row is pending: written out. */
 const noPendingDelivery = sql`NOT EXISTS (
@@ -499,6 +512,7 @@ export const agedHeldQuery = (cutoffs: Cutoffs, limit: number) => sql<{
   WHERE ${heldCondition}
     AND id < ${idsPast(cutoffs.held)}
     AND received_at <= ${DateTime.toEpochMillis(cutoffs.held)}
+    AND ${beyond(cutoffs.all)}
     AND ${noPendingDelivery}
   ORDER BY id
   LIMIT ${limit}
@@ -521,16 +535,19 @@ export const waitingQuery = (cutoff: DateTime.Utc) => sql<{ one: number }>`
 `;
 
 /**
- * When the oldest request received after `cutoff` was received,
- * on the primary key from a little before the cutoff; and the oldest such
- * held one, on the index of held requests.
+ * When the oldest request `agedQuery` does not find at `cutoff` was
+ * received, on the primary key from a little before the cutoff; and the
+ * oldest such held one, on the index of held requests. Nearly always it
+ * was received after the cutoff, and ages out then. One stored long after
+ * it arrived may have aged out already (`madeWithin`): its time is past,
+ * and the next run comes as soon as runs do.
  */
 export const oldestFromQuery = (cutoff: DateTime.Utc) => sql<{
   receivedAt: number;
 }>`
   SELECT received_at AS receivedAt FROM requests
   WHERE id >= ${idsFrom(cutoff)}
-    AND received_at > ${DateTime.toEpochMillis(cutoff)}
+    AND ${beyond(cutoff)}
   ORDER BY id
   LIMIT 1
 `;
@@ -541,7 +558,7 @@ export const oldestHeldFromQuery = (cutoff: DateTime.Utc) => sql<{
   SELECT received_at AS receivedAt FROM requests INDEXED BY requests_held
   WHERE ${heldCondition}
     AND id >= ${idsFrom(cutoff)}
-    AND received_at > ${DateTime.toEpochMillis(cutoff)}
+    AND ${beyond(cutoff)}
   ORDER BY id
   LIMIT 1
 `;

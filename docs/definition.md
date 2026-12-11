@@ -910,6 +910,13 @@ Each line binds whoever builds its part. A part that is built moves to
   aged out answers a watcher that comes back from where it left off as
   one that missed rows (the log's newest sequence is read as the highest
   row left), so it reads everything again once.
+- **An environment from before milestones may be told as new once its
+  history ages out.** An environment's first webhook and first delivery
+  are decided for good by a key in its storage, written by the first call
+  after them. One that has had no call since before milestones were built
+  has rows and no key: its rows are what say it is not new. If they age
+  out before its next webhook, that one is told as its first
+  (docs/notices.md), a false line in the growth channel and nothing else.
 - **Get started comes back when every delivery has aged out.** The
   dashboard shows Get started until it reads a delivered delivery, and
   opens it for an environment with no request. An environment idle for

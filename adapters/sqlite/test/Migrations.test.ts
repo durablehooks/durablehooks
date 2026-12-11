@@ -1556,8 +1556,9 @@ describe("Migrations", () => {
         // Received by the 1000th second, less the 80 of them with a
         // delivery pending (every tenth, but the held, which have none).
         expect(aged).toHaveLength(1000 - 80);
-        // Held by the 1500th: one in fifty.
-        expect(agedHeld).toHaveLength(30);
+        // Held, and received after the 1000th and by the 1500th: one in
+        // fifty of those. The twenty before are the general query's.
+        expect(agedHeld).toHaveLength(10);
         expect(oldest?.receivedAt).toBe(from + 1001 * 1000);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );

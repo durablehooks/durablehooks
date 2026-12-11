@@ -345,18 +345,13 @@ const UsageWakeupTest = Layer.effect(
     const wakeup = yield* TestUsageWakeup;
     return UsageWakeup.of({
       noLaterThan: (time) =>
-        Effect.flatMap(Ref.get(wakeup.broken), (broken) =>
-          broken
-            ? Effect.die("the wake-up could not be written")
-            : Effect.andThen(
-                Ref.update(wakeup.asked, (all) => [...all, time]),
-                Ref.update(wakeup.at, (set) =>
-                  Option.isSome(set) &&
-                  DateTime.isLessThanOrEqualTo(set.value, time)
-                    ? set
-                    : Option.some(time),
-                ),
-              ),
+        Effect.andThen(
+          Ref.update(wakeup.asked, (all) => [...all, time]),
+          Ref.update(wakeup.at, (set) =>
+            Option.isSome(set) && DateTime.isLessThanOrEqualTo(set.value, time)
+              ? set
+              : Option.some(time),
+          ),
         ),
     });
   }),

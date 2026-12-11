@@ -222,7 +222,9 @@ The integration and end-to-end tests run on `1,1`.
 `DURABLEHOOKS_RETENTION_DAYS` keeps each environment's requests for so
 many whole days, at least 1, and deletes them after, whole (the
 deliveries, attempts and change log rows with them); a held one is kept
-7 days at most. Unset, the default here and on `prod` today, nothing is
+7 days at most, and one with a delivery still pending (a retry waiting,
+a paused environment) stays until that delivery settles, so the days are
+not a deadline. Unset, the default here and on `prod` today, nothing is
 deleted. A value that is not a whole number of days stops the stack from
 starting. Only `test/integration/retention.test.ts` sets it.
 
