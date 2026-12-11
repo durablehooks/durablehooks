@@ -53,8 +53,8 @@ export class Pruning extends Context.Service<
     readonly run: Effect.Effect<Pruned, PersistenceError>;
 
     /**
-     * Asks to be woken for what is stored: soon if something has aged out
-     * already, else as `run` would. The host calls this when it starts.
+     * Asks to be woken for what is stored: at once if something has aged
+     * out already, else as `run` would. The host calls this when it starts.
      */
     readonly schedule: Effect.Effect<void, PersistenceError>;
   }
@@ -100,8 +100,13 @@ export class Pruning extends Context.Service<
         const left = yield* repository.remaining(
           Retention.cutoffs(keep.value, now),
         );
+        // Something aged out while no instance was there to prune it: at
+        // once. A start prunes one batch at most, and what is left after it
+        // is paced as after any run.
         yield* ask(
-          Retention.nextRun(now, keep.value, { ...left, full: left.prunable }),
+          left.prunable
+            ? now
+            : Retention.nextRun(now, keep.value, { ...left, full: false }),
         );
       }).pipe(Effect.withSpan("Pruning.schedule"));
 

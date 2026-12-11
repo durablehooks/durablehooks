@@ -9,8 +9,8 @@
  * was received moved three days back, with the rows that name it. The
  * stack is then deployed again with a retention of two days. The object's
  * new instance reads what is left as it starts (`Pruning.schedule`), finds
- * a request it may prune now, and asks retention's time for a few seconds
- * on: the alarm fires and the request goes, its deliveries, attempts and
+ * a request it may prune now, and asks retention's time for at once: the
+ * alarm fires and the request goes, its deliveries, attempts and
  * change log rows with it, while a request received today stays. The
  * rules themselves, the bound, the held rule and the wake-ups are
  * `adapters/sqlite`'s `Retention.test.ts`, on a `TestClock`.
@@ -164,8 +164,8 @@ test(
           Effect.succeed(missing),
         ),
         Effect.retry({
-          schedule: Schedule.spaced(Duration.millis(500)),
-          times: 80,
+          schedule: Schedule.spaced(Duration.millis(100)),
+          times: 150,
         }),
       );
     expect(gone._tag).toBe("RequestNotFound");

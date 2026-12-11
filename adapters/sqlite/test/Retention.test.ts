@@ -462,7 +462,7 @@ describe("Retention on SQLite", () => {
   );
 
   it.effect(
-    "an instance that starts asks for what is stored: soon if something aged out, else when the oldest will",
+    "an instance that starts asks for what is stored: at once if something aged out, else when the oldest will",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(start);
@@ -483,9 +483,7 @@ describe("Retention on SQLite", () => {
         yield* TestClock.adjust(Duration.days(4));
         yield* pruning.schedule;
         expect(yield* Ref.get(wakeup.at)).toEqual(
-          Option.some(
-            DateTime.addDuration(yield* DateTime.now, Retention.again),
-          ),
+          Option.some(yield* DateTime.now),
         );
       }).pipe(Effect.provide(NoRetries)),
   );

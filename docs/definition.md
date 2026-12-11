@@ -910,6 +910,13 @@ Each line binds whoever builds its part. A part that is built moves to
   aged out answers a watcher that comes back from where it left off as
   one that missed rows (the log's newest sequence is read as the highest
   row left), so it reads everything again once.
+- **Get started comes back when every delivery has aged out.** The
+  dashboard shows Get started until it reads a delivered delivery, and
+  opens it for an environment with no request. An environment idle for
+  longer than its retention has neither, so its sidebar and its first
+  screen are a new environment's again, though the object still knows it
+  delivered once (its milestones). To put right before the hosted
+  service sets a retention.
 - **Counts outlive the history they count.** The five-minute counts and
   the verdict counts are never deleted, so an Overview of the week on a
   deployment with a retention of a day counts requests it can no longer
