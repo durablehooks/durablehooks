@@ -941,7 +941,13 @@ its last attempt not a success), then **Failed** (deliveries failed in
 the window); more than two are one banner. Each says what it last
 answered, how many wait and when the next attempt is, and links to the
 Deliveries list narrowed to it and `pending` or `failed`. A source with no
-secret, or failing every check, has its banner between the two. Each
+secret, or failing every check, has its banner between the two. Where
+billing is on, the workspace's usage has one from `near` its allowance
+on (`domain/Usage.ts`, `bannerOf`; `GetWorkspaceUsage`, read with the
+`workspaceId` prop): billable deliveries used of it this month and **View
+usage**, to Settings' Usage, after every other banner, and first of all,
+destructive, once webhooks are `refused`; nothing with billing off or a
+read that failed. Each
 figure is a label, a value and at most one line under it, a comparison or
 the one number that qualifies it, and nothing when there is nothing to
 say. Delivered is a share of everything settled in the window and
@@ -1243,7 +1249,22 @@ and signs out, which leaves the address, so the way in returns the person
 here. A browser that cannot make one is not offered to, and not told why.
 Only an answer of `GetSignInMethods` that says off hides Passkeys and the
 invitations; a read that failed is one line beside the sections with Try
-again (`ReadMethodsAgain`, which invalidates `SignInMethodsTag`).
+again (`ReadSettingsAgain`, which invalidates `SignInMethodsTag` and
+`UsageTag`).
+
+Usage in Settings: where billing is on (`GetWorkspaceUsage`, the
+workspace's `GET /v1/workspaces/:id/usage`, tagged `UsageTag` and read
+each minute, since nothing pushes it), the workspace's sections have
+Usage (`?section=usage`, `UsageSection.ts`, a view function of the
+answer Settings read): the plan's name as the head's badge and the
+period's days in UTC as its meta; billable deliveries of the allowance on
+`#ui/gauge`, why a delivery is the unit in an `InfoTip`, and a badge from
+`near` on (`Near limit`, `Limit reached`, `Refused until 1 Jan`); history
+kept and the environments, members and retries allowed; and each
+environment's billable deliveries and share. It offers nothing to buy.
+`{ billing: false }` lists no Usage, and its address shows General; a
+read that failed is the same one line as the sign-in methods', with Try
+again. Its words are `domain/Usage.ts`, which the Overview shares.
 
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
