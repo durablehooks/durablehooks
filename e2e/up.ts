@@ -30,7 +30,9 @@ const program = Effect.gen(function* () {
     return yield* Effect.sync(() => void (process.exitCode = 1));
   }
   yield* Console.error("Starting Acme and both stacks...");
-  const { instances, open, hosted } = yield* Instances.start;
+  const { instances, open, hosted } = yield* Instances.start({
+    followEdits: true,
+  });
   yield* Console.log(
     [
       `Up in ${(instances.startedInMillis / 1000).toFixed(1)}s. Runs of \`bun run test:e2e\` now attach.`,

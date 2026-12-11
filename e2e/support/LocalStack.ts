@@ -57,6 +57,7 @@ import * as Mailbox from "./Mailbox.ts";
 import * as Names from "./Names.ts";
 import * as Ports from "./Ports.ts";
 import * as Repository from "./Repository.ts";
+import * as BundleCache from "../../test/support/BundleCache.ts";
 import * as StageFiles from "../../test/support/StageFiles.ts";
 import * as Supervised from "./Supervised.ts";
 
@@ -122,6 +123,13 @@ export interface Options {
   readonly allowlist?: (stage: string) => ReadonlyArray<string>;
   /** Extra variables for the stack: only for tests of the harness itself. */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * Rebuild a Worker when its source changes, as `bun run e2e:up` wants.
+   * Otherwise each Worker is bundled once, or taken from the bundles of an
+   * earlier stack built from the same source (`BundleCache.ts`), which is
+   * most of a stack's start.
+   */
+  readonly followEdits?: boolean;
   /** How long `alchemy dev` gets to print `Done`. */
   readonly startTimeout?: Duration.Input;
 }
@@ -301,6 +309,9 @@ const startOnce = (options: Options) =>
         // Delivered to any address: the journeys' receivers, Acme's, are on
         // `localhost`, which a deployed stage never sends to.
         DURABLEHOOKS_DESTINATIONS: "any",
+        ...(options.followEdits
+          ? {}
+          : { [BundleCache.setting]: BundleCache.directory }),
         ...options.env,
       }),
       marker: `--stage ${stage}`,

@@ -158,7 +158,7 @@ const program = Effect.gen(function* () {
     if (reaped.length > 0) yield* Console.error(Reaper.describe(reaped));
     code = yield* Effect.scoped(
       Effect.gen(function* () {
-        const { instances } = yield* Instances.start;
+        const { instances } = yield* Instances.start({ followEdits: false });
         yield* Console.log(
           `e2e: started in ${(instances.startedInMillis / 1000).toFixed(1)}s.`,
         );

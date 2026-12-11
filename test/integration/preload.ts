@@ -45,6 +45,7 @@ import { afterAll, afterEach, beforeEach, expect } from "bun:test";
 import { rmSync } from "node:fs";
 import { defaultStage } from "@alchemy.run/test/Bun";
 import { Effect } from "effect";
+import * as BundleCache from "../support/BundleCache.ts";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Budget from "./Budget.ts";
 import * as Lanes from "./Lanes.ts";
@@ -91,6 +92,10 @@ for (const name of Lanes.owned) {
 for (const [name, value] of Object.entries(Lanes.settingsOf(lane))) {
   process.env[name] = value;
 }
+// Each Worker bundled once, by whichever lane gets there first, and not
+// again until its source changes (`BundleCache.ts`). Set empty to bundle
+// as `alchemy dev` does.
+process.env[BundleCache.setting] ??= BundleCache.directory;
 
 const handedOut = new Set<number>();
 

@@ -192,43 +192,50 @@ const claim = (runner: ProcessTable.Recorded) =>
  * Starts Acme and both stacks, at the same time, and describes them in the
  * file until the scope closes. Closing it stops all three and removes their
  * files, as a run does. Fails with `AlreadyClaimed` when another process
- * has instances up or is starting them.
+ * has instances up or is starting them. `followEdits` is for instances
+ * kept up while someone works (`e2e:up`): their Workers are rebuilt when
+ * the source changes (`LocalStack`'s option).
  */
-export const start = Effect.gen(function* () {
-  const startedAt = Date.now();
-  const scope = yield* Effect.scope;
-  const runner = yield* ProcessTable.self;
-  if (runner === undefined) {
-    return yield* Effect.die(
-      new Error("this process is not in the process table"),
+export const start = (options: { readonly followEdits: boolean }) =>
+  Effect.gen(function* () {
+    const startedAt = Date.now();
+    const scope = yield* Effect.scope;
+    const runner = yield* ProcessTable.self;
+    if (runner === undefined) {
+      return yield* Effect.die(
+        new Error("this process is not in the process table"),
+      );
+    }
+    // Claimed first, so released last: after the stacks have stopped.
+    yield* Effect.acquireRelease(claim(runner), () => Effect.sync(removeOwn));
+    const acme = yield* Layer.buildWithScope(Acme.local, scope);
+    const pool = (stage: string) =>
+      Array.from({ length: poolSize }, (_, n) => address(stage, n));
+    const [open, hosted] = yield* Effect.all(
+      [
+        LocalStack.start({ signIn: false, followEdits: options.followEdits }),
+        LocalStack.start({
+          signIn: true,
+          allowlist: pool,
+          followEdits: options.followEdits,
+        }),
+      ],
+      { concurrency: 2 },
+    ).pipe(Effect.provideContext(acme));
+    const instances: Instances = {
+      runner,
+      acme: { url: Context.get(acme, Acme).url },
+      open: record(open),
+      hosted: record(hosted),
+      poolSize,
+      startedInMillis: Date.now() - startedAt,
+    };
+    // Replaces the claim, in one step.
+    yield* Effect.sync(() =>
+      writeAtomically(file, JSON.stringify(instances, null, 2)),
     );
-  }
-  // Claimed first, so released last: after the stacks have stopped.
-  yield* Effect.acquireRelease(claim(runner), () => Effect.sync(removeOwn));
-  const acme = yield* Layer.buildWithScope(Acme.local, scope);
-  const pool = (stage: string) =>
-    Array.from({ length: poolSize }, (_, n) => address(stage, n));
-  const [open, hosted] = yield* Effect.all(
-    [
-      LocalStack.start({ signIn: false }),
-      LocalStack.start({ signIn: true, allowlist: pool }),
-    ],
-    { concurrency: 2 },
-  ).pipe(Effect.provideContext(acme));
-  const instances: Instances = {
-    runner,
-    acme: { url: Context.get(acme, Acme).url },
-    open: record(open),
-    hosted: record(hosted),
-    poolSize,
-    startedInMillis: Date.now() - startedAt,
-  };
-  // Replaces the claim, in one step.
-  yield* Effect.sync(() =>
-    writeAtomically(file, JSON.stringify(instances, null, 2)),
-  );
-  return { instances, open, hosted };
-});
+    return { instances, open, hosted };
+  });
 
 const readSync = (): Option.Option<Instances | Claim> => {
   try {
