@@ -46,8 +46,9 @@
  * **Usage** (docs/usage.md) is counted by the repositories, in the
  * transaction that stores what is counted. Here, each call that can count
  * (`receive`, `recordAttempt`, a machine's frames, a sweep that gave up on
- * a delivery) tells `Metering` after it, which asks to be woken within the
- * flush interval, and never fails the call. The alarm reports
+ * a delivery, a check again that releases, `replayRequest`, which may
+ * create a delivery) tells `Metering` after it, which asks to be woken
+ * within the flush interval, and never fails the call. The alarm reports
  * (`Metering.report`), and the meter Worker confirms with `settleUsage`.
  * A report names its environment, which an alarm does not carry, so the
  * object keeps its identifier in storage the first time a call carries it
@@ -1910,7 +1911,11 @@ export default Environment.make(
                   yield* decodeBy(by),
                 );
                 return yield* encodeDeliveries(replayed);
-              }),
+              }).pipe(
+                // A delivery it created is counted, and nothing may
+                // follow to ask for the report: paused, it is not sent.
+                Effect.ensuring(counted),
+              ),
             ),
           ),
         applyRouting: (
