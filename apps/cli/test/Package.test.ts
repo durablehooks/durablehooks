@@ -158,7 +158,12 @@ describe.skipIf(skipped)("the package npm would install", () => {
     expect(manifest).toMatchObject({
       name: "durablehooks",
       version: expect.stringMatching(/^0\.0\.\d+$/),
-      bin: { dh: "./dh.js", durablehooks: "./dh.js" },
+      bin: { dh: "dh.js", durablehooks: "dh.js" },
+      repository: {
+        type: "git",
+        url: "git+https://github.com/durablehooks/durablehooks.git",
+        directory: "apps/cli",
+      },
       engines: { node: ">=22.18" },
     });
     expect(manifest["dependencies"]).toBeUndefined();

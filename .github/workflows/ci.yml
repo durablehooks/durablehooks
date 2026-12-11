@@ -34,6 +34,7 @@ on:
   pull_request:
   merge_group:
   workflow_call:
+  workflow_dispatch:
 
 # A new push to a pull request cancels its run in progress; runs for main
 # always finish, so every commit there has a result.
@@ -242,3 +243,23 @@ jobs:
         run: |
           echo "A required job did not pass: $RESULTS"
           exit 1
+
+  # A dispatched run's check does not count on the version pull request.
+  # main requires CI from GitHub Actions (15368), so use this run's token
+  # to report that status on its commit. The queue tests its own merge_group.
+  report:
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changeset-release/main'
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - run: >-
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA"
+          -f context=CI -f state="$STATE"
+          -f description="CI on the version pull request"
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.ci.result == 'success' && 'success' || 'failure' }}

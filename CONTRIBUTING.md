@@ -570,6 +570,87 @@ back, so that state is not to be deleted.
 No Worker's address is set by hand: the stack gives each Worker the ones it
 needs, from what Alchemy reports, its own included.
 
+## Releases
+
+Only `dh` goes to npm. For a change someone installing it should hear
+about, run `bun changeset`, pick `durablehooks` and a patch, and write what
+changed for them. Commit the file in `.changeset/` with the change. The
+workspace package stays private. We ship the bundle in `apps/cli/dist-npm/`
+and stay at `0.0.x` while we promise no compatibility.
+
+1. A push to `main` with changesets opens or updates **chore: version
+   packages**. It bumps `apps/cli/package.json`, updates `bun.lock` and
+   writes `apps/cli/CHANGELOG.md`. A workflow opened the pull request,
+   so Release dh starts CI on its branch and CI reports the result on
+   the commit. Put it through the merge queue as usual.
+2. With no changesets left, Release dh tests the package on Node 22.18.
+   Unless the repository variable `NPM_PUBLISH` is `true`, it builds and
+   shows a dry run. Otherwise it skips a version already on npm or with a
+   GitHub release, stages a new one and marks it with a GitHub release
+   and tag `dh-v<version>`. The workflow can only stage.
+3. From the repository root, signed in to npm, run `bun stage`. Pick the
+   version, check who staged it and press Enter twice. npm asks for
+   two-factor authentication. Only after approval can anyone install it.
+
+To stop staging, run `gh variable delete NPM_PUBLISH`. To reject a version,
+stop staging first, find its ID with `npm stage list durablehooks`, run
+`npm stage reject <stage-id>` and delete the GitHub release and its tag.
+Put the fix on `main` before turning staging back on. If staging succeeded
+but creating the release failed, check the staged version and create the
+missing release at the run's commit before trying again.
+
+### Before the first release
+
+Use Node 22.14 or later with npm 11.15 or later for
+[staging](https://docs.npmjs.com/staged-publishing) and
+[trust](https://docs.npmjs.com/cli/commands/npm-trust).
+
+1. In the repository's Actions settings, enable **Allow GitHub Actions
+   to create and approve pull requests**. The organisation must allow
+   it first. In the `npm` environment keep
+   `main` and remove the `dh-v*` tag rule. The job runs on `main` even
+   when it creates a tag. Once the old workflow is retired, delete its
+   secret if present (`gh secret delete NPM_TOKEN --env npm`).
+2. npm needs an existing package before it can trust a workflow. Sign
+   in on your machine and stage a small package from an empty directory.
+   npm publishes its own placeholder, `0.0.0-stage`, as soon as you
+   stage a new name. That version is reserved. Leave the empty `0.0.0`
+   staged until the real CLI is public. Rejecting the only staged
+   version before the first publish removes the placeholder and
+   unpublishes the package.
+
+   ```bash
+   npm login
+   (
+     cd "$(mktemp -d)" || exit 1
+     printf '%s\n' '{"name":"durablehooks","version":"0.0.0","description":"Reserved for the Durablehooks CLI"}' > package.json
+     npm stage publish . --access public --tag stage
+   )
+   npm stage list durablehooks
+   ```
+
+3. On npmjs.com, under the package's settings, require two-factor
+   authentication and disallow tokens. Add a GitHub Actions
+   [trusted publisher](https://docs.npmjs.com/trusted-publishers) for
+   `durablehooks/durablehooks`, workflow `release-dh.yml`, environment
+   `npm`. Allow staging only. Leave direct publishing off. The equivalent
+   commands for both settings are
+
+   ```bash
+   npm access set mfa=publish durablehooks
+   npm trust github durablehooks --repo durablehooks/durablehooks --file release-dh.yml --env npm --allow-stage-publish
+   ```
+
+4. From the checkout run `gh variable set NPM_PUBLISH --body true`.
+   With no pending changesets, run `gh workflow run release-dh.yml --ref main -f stage=true`
+   and approve only the CLI version with `bun stage`. Do this within
+   [48 hours](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire/)
+   or an unused trust configuration expires. Without `-f stage=true`
+   a manual run always shows a dry run.
+5. Once `npm view durablehooks@latest version` shows the CLI version,
+   find the ID of `0.0.0` with `npm stage list durablehooks` and reject
+   only that empty version with `npm stage reject <stage-id>`.
+
 ## Layout
 
 See [AGENTS.md](AGENTS.md) for where things go and the dependency rules, and

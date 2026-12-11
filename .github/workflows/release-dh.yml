@@ -1,110 +1,88 @@
-# Publishes `dh` to npm as `durablehooks` (docs/definition.md, "`dh`
-# published"). It runs only when asked: by hand from the Actions tab, or on
-# a tag `dh-v<version>` naming the version in `apps/cli/package.json`.
-# Nothing on a push or a pull request runs it.
-#
-# It builds the package (`bun run build:dh`, `apps/cli/scripts/BuildPackage.ts`),
-# runs `dh` on the oldest Node it supports and the package as npm installs
-# it (`apps/cli/test/Node.test.ts`, `apps/cli/test/Package.test.ts`), and
-# publishes the built directory. Run by hand it publishes only when told
-# to (`publish`); otherwise it ends with `npm publish --dry-run`, which
-# shows what would go.
-#
-# Whatever is published stays at 0.0.x for now, which promises no
-# compatibility: a version past it is refused here.
-#
-# Before a first publish it needs an `NPM_TOKEN` secret (an npm automation
-# token that may publish `durablehooks`) on the `npm` environment, which
-# only `main` and the tags `dh-v*` may run in, so no other branch's
-# workflow can read it; without one it stops before publishing. Provenance (`--provenance`) is left off: npm records it only
-# for a public repository, and this one is private.
+# Changesets writes a pull request for dh. With no changeset left, stage
+# the version on main. Only a maintainer can publish it (bun stage).
 name: Release dh
 
 on:
+  push:
+    branches: [main]
+  # Try the package by hand, or stage after setting NPM_PUBLISH without
+  # having to push another commit. Neither path runs from a tag.
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish to npm (otherwise a dry run)
+      stage:
+        description: Stage if enabled and there are no pending changesets
         type: boolean
         default: false
-  push:
-    tags:
-      - "dh-v*"
 
-# One release at a time; a second waits rather than racing the first.
 concurrency:
   group: release-dh
   cancel-in-progress: false
 
-permissions:
-  contents: read
-
-# A release reads and writes no cache: it installs Bun and the workspace's
-# dependencies afresh, so nothing another workflow put in a cache can reach
-# what is published (zizmor's `cache-poisoning`).
+permissions: {}
+# Nothing a different workflow cached should reach the package.
 cache-mode: none
 
 jobs:
-  release:
-    name: Release dh
+  version:
+    if: github.repository == 'durablehooks/durablehooks' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: npm
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # dispatch CI on the version branch
+    outputs:
+      pending: ${{ steps.changesets.outputs.has-changesets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: $/.github/actions/setup
-      # The oldest Node `dh` runs on, with its npm; `registry-url` writes
-      # the `.npmrc` that `npm publish` reads `NODE_AUTH_TOKEN` through.
+      # The action commits through the GitHub API. Leave tags and releases
+      # to scripts/release.ts, which knows whether npm took the package.
+      - id: changesets
+        if: github.event_name == 'push' || inputs.stage
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          version-script: bun run version-packages
+          pr-title: "chore: version packages"
+          commit-message: "chore: version packages"
+          create-github-releases: false
+          push-git-tags: false
+      # A pull request opened with GITHUB_TOKEN gets no automatic CI.
+      - if: steps.changesets.outputs.pr-number
+        run: gh workflow run ci.yml --ref changeset-release/main
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  release:
+    needs: version
+    if: needs.version.outputs.pending != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: write # the release and its tag
+      id-token: write # npm trusts this job to stage only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.18.0
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
-
-      - name: Check the version
-        id: version
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          version="$(jq -r .version apps/cli/package.json)"
-          if [[ ! "$version" =~ ^0\.0\.[0-9]+$ ]]; then
-            echo "::error::apps/cli/package.json says $version; dh stays at 0.0.x for now"
-            exit 1
-          fi
-          if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "dh-v$version" ]; then
-            echo "::error::The tag $REF_NAME does not name the version $version (dh-v$version)"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Build the package
-        run: bun run build:dh
-
-      - name: Test dh on Node, and the package as npm installs it
+      - name: Test dh on its oldest Node, and the package as npm installs it
         run: bun test apps/cli/test/Node.test.ts apps/cli/test/Package.test.ts
         env:
-          # Without a suitable Node these fail rather than skip.
           DURABLEHOOKS_REQUIRE_NODE: "1"
-
-      # zizmor's `use-trusted-publishing` asks for npm's trusted publishing
-      # in place of a token. It is coming, as a change of its own to how
-      # `dh` is released; until then this step publishes with the token.
-      - name: Publish # zizmor: ignore[use-trusted-publishing]
-        if: ${{ github.ref_type == 'tag' || inputs.publish }}
-        working-directory: apps/cli/dist-npm
+      # Node 22.18 ships npm 10. Staging needs npm 11.15 or later.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - run: bun run release
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::There is no NPM_TOKEN secret: nothing was published"
-            exit 1
-          fi
-          npm publish --access public
-
-      - name: Show what would be published
-        if: ${{ github.ref_type != 'tag' && !inputs.publish }}
-        working-directory: apps/cli/dist-npm
-        run: npm publish --dry-run --access public
+          GH_TOKEN: ${{ github.token }}
+          NPM_PUBLISH: ${{ needs.version.outputs.pending == 'false' && vars.NPM_PUBLISH || 'false' }}

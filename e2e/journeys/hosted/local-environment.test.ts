@@ -130,9 +130,11 @@ inChrome(
         )?.[1];
         expect(environment).toBeDefined();
         yield* page.says("Waiting for a webhook…", "30 seconds");
-        expect(yield* page.shows("[data-slot=machine-status]")).toBe(
-          "not connected",
-        );
+        // The live region starts empty. Presence can answer after the
+        // setup page is already waiting for a webhook.
+        expect(
+          yield* page.shows("[data-slot=machine-status]:not(:empty)"),
+        ).toBe("not connected");
 
         // A webhook, sent with the command the page shows, to this
         // environment's own address.
