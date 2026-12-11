@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@durablehooks/alerts": "workspace:*",
+    "@durablehooks/billing": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/routing": "workspace:*",

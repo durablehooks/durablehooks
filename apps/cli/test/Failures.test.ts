@@ -7,8 +7,10 @@ import { InvalidDestination } from "@durablehooks/routing/application/InvalidDes
 import { refusedDestination } from "@durablehooks/routing/domain/DestinationAddress";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Option, Schema } from "effect";
+import { PlanLimitReached } from "@durablehooks/api/Billing";
 import {
   destinationRefused,
+  planLimitReached,
   settledAlready,
   stillSending,
 } from "../src/Failures.ts";
@@ -50,5 +52,26 @@ describe("Failures", () => {
       "Routing refused (unchanged):\ndestinations.app.url: http://localhost:3000 ",
     );
     expect(said).toContain('via: "listen"');
+  });
+
+  test("a plan's limit is said in the API's words, after what was left unchanged for routing", () => {
+    const retries = new PlanLimitReached({
+      limit: "retries",
+      plan: "free",
+      allowed: 9,
+      message:
+        "Free allows 9 retries a destination, and app has 10. Give it 9 or fewer, or upgrade the plan.",
+    });
+    const environments = new PlanLimitReached({
+      limit: "environments",
+      plan: "free",
+      allowed: 2,
+      message: "Free includes 2 environments. Upgrade the plan to add another.",
+    });
+
+    expect(planLimitReached(retries)).toBe(
+      `Routing refused (unchanged):\n${retries.message}`,
+    );
+    expect(planLimitReached(environments)).toBe(environments.message);
   });
 });
