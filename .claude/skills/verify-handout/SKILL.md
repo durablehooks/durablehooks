@@ -11,7 +11,7 @@ it. TLC checks it under four sets of bounds. Read
 `.claude/skills/formal-verification/SKILL.md` first: this skill is that
 one's "has a model" case.
 
-Last confirmed at: `8fa9dd7358f39f007b0db97c4ca45e49f94e8e24`
+Last confirmed at: `f3e496265fc09befa4c089368e9b2e9038fd92b8`
 
 ## What it promises, and the harm when it breaks
 
