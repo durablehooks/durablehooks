@@ -674,8 +674,8 @@ const cliMain = new URL("../../apps/cli/src/main.ts", import.meta.url).pathname;
 
 /**
  * The environment `dh` runs in: its own config directory, the local stack
- * where the stand-in is, and none of the variables that would name an API,
- * a key or an environment.
+ * where the stand-in is, a hosted service where nothing answers, and none
+ * of the variables that would name an API, a key or an environment.
  */
 const cliEnvironment = (configDir: string) => {
   const {
@@ -688,6 +688,8 @@ const cliEnvironment = (configDir: string) => {
     ...inherited,
     DURABLEHOOKS_CONFIG_DIR: configDir,
     DURABLEHOOKS_DEV_API_PORT: String(localStack.port),
+    // Told nothing, dh goes to the hosted service: here, nowhere.
+    DURABLEHOOKS_HOSTED_API_URL: "http://127.0.0.1:9",
   };
 };
 

@@ -54,10 +54,14 @@ import { Accounts } from "../../support/World.ts";
 
 const owner = Owner.once();
 
-/** `dh login --no-browser`, and the address and code it printed. */
+/**
+ * `dh login --no-browser`, and the address and code it printed. The `dh`
+ * is a stranger's, with nothing remembered, so a journey can say a login
+ * that did not happen stored nothing.
+ */
 const startLogin = Effect.gen(function* () {
   const hosted = yield* HostedStack;
-  const dh = yield* Dh.make({ local: yield* OpenStack });
+  const dh = yield* Dh.make({ local: yield* OpenStack, hosted });
   const login = yield* dh.start(
     "--api-url",
     hosted.apiUrl,

@@ -4,16 +4,20 @@
  *
  * - a session for each API that `dh login` signed in to, with the
  *   environment selected for it, and
- * - which of those APIs is current. Absent, commands go to the local stack.
+ * - which of those APIs is current: an address, or `local` for the local
+ *   stack after `dh use local`. Absent, commands go to the hosted API.
  *
  * Keeping the session apart from "current" is what lets `dh use local` and
  * then `dh use <environment>` switch back and forth without signing in
  * again. A file written before either of those existed is still read: both
- * are optional.
+ * are optional. One written before the hosted API was the default, by
+ * `dh use local`, has no `current`, and now goes to the hosted API: only
+ * people working in this repository ran such a `dh`.
  *
  * It lives in `$DURABLEHOOKS_CONFIG_DIR`, else `$XDG_CONFIG_HOME/durablehooks`,
- * else `~/.config/durablehooks`. An API key is never stored here: a key is
- * given per command, by flag or environment variable.
+ * else `~/.config/durablehooks` (`directory`), where `dh` keeps the rest of
+ * its state too (`UpdateCheck.ts`). An API key is never stored here: a key
+ * is given per command, by flag or environment variable.
  *
  * A file that is there and cannot be read (damaged, or written by a newer
  * `dh` in a shape this one does not know) is read as nothing stored, so
@@ -33,8 +37,11 @@ const Session = Schema.Struct({
 });
 export type Session = typeof Session.Type;
 
+/** `current` when plain commands go to the local stack (`dh use local`). */
+export const localStack = "local";
+
 const Stored = Schema.Struct({
-  /** The API plain commands go to. Absent: the local stack. */
+  /** The API plain commands go to, or `local`. Absent: the hosted API. */
   current: Schema.optionalKey(Schema.String),
   /** Keyed by the API's base URL. */
   sessions: Schema.Record(Schema.String, Session),
@@ -47,7 +54,8 @@ const encode = Schema.encodeEffect(StoredJson);
 
 export const empty: Stored = { sessions: {} };
 
-const directory = Effect.gen(function* () {
+/** Where `dh` keeps what it remembers. */
+export const directory = Effect.gen(function* () {
   const path = yield* Path.Path;
   const explicit = yield* Config.String("DURABLEHOOKS_CONFIG_DIR").pipe(
     Config.option,
@@ -128,7 +136,10 @@ export const withSession =
     sessions: { ...stored.sessions, [apiUrl]: session },
   });
 
-/** Makes an API the one plain commands go to; `undefined` is the local stack. */
+/**
+ * Makes an API the one plain commands go to: an address, `localStack`, or
+ * `undefined` for the hosted API.
+ */
 export const withCurrent =
   (apiUrl: string | undefined) =>
   ({ current: _, ...rest }: Stored): Stored =>
@@ -146,7 +157,7 @@ export const withEnvironment =
 
 /**
  * Forgets an API's session. If that API was current, plain commands go back
- * to the local stack.
+ * to the hosted API.
  */
 export const withoutSession =
   (apiUrl: string) =>

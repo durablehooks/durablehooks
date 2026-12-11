@@ -14,7 +14,7 @@
  *   environment commands go to (`dh whoami --help`).
  * - `dh logout` ends the session on the API (docs/definition.md, "A CLI
  *   session can do whatever its person can"), and commands go back to the
- *   local stack.
+ *   hosted service, signed out.
  * - Each command that changes something says which environment it acted
  *   on, on stderr.
  * - Where to send webhooks is printed whole, host and all: the API says
@@ -162,7 +162,6 @@ journey(
   "dh logout ends the session on the server, and later commands say to sign in",
   Effect.gen(function* () {
     const hosted = yield* HostedStack;
-    const open = yield* OpenStack;
     // A session of its own: this one is ended.
     const { newSession, cli } = yield* owner;
     const token = yield* newSession;
@@ -173,18 +172,18 @@ journey(
 
     const out = yield* leaving.dh.run("logout");
     expect(out.code).toBe(0);
-    expect(out.stdout).toContain(`Logged out of ${hosted.apiUrl}`);
-    expect(out.stdout).toContain(`Using the local stack (${open.apiUrl})`);
+    expect(out.stdout).toBe(`Logged out of ${hosted.apiUrl}\n`);
     const stale = yield* Http.send("GET", `${hosted.apiUrl}/v1/whoami`, {
       token,
     });
     expect(stale.status).toBe(401);
 
-    expect((yield* leaving.dh.json(WhoAmI, "whoami")).apiUrl).toBe(open.apiUrl);
+    // Commands go to the hosted service, which this dh was given, signed out.
     const back = yield* leaving.dh.run("use", "production");
     expect(back.code).toBe(1);
-    // The address is forgotten with the session: it has to be given again.
-    expect(back.stderr).toContain("Which API? Pass --api-url");
+    expect(back.stderr).toContain(
+      `Not logged in to ${hosted.apiUrl}. Log in: dh login`,
+    );
     const named = yield* leaving.dh.run("--api-url", hosted.apiUrl, "whoami");
     expect(named.code).toBe(1);
     expect(named.stderr).toContain("Log in (dh login)");

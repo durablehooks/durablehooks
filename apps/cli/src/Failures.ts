@@ -131,7 +131,7 @@ const nothingAnswered = (error: HttpClientError.HttpClientError) =>
     return exitWith(
       Target.isLocal(origin, local.apiUrl)
         ? `Nothing answered at ${origin}.\nStart the local stack (bun run dev), or pass --api-url.`
-        : `Nothing answered at ${origin}.\nCheck the address, or pass --local.`,
+        : `Nothing answered at ${origin}.\nCheck the address and your connection.`,
     );
   });
 

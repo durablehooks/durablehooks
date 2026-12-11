@@ -7,12 +7,13 @@
  * `--json` prints a command's result exactly as the API encodes it, for
  * scripts and agents.
  *
- * Before `dh login` it talks to the local stack, which runs with sign-in off.
- * `dh login` signs in to a hosted API through the browser and makes it
- * current: plain commands then act on the environment login selected, until
- * `dh use local` or `dh logout`. `--local` goes to the local stack for one
- * command. `Target.ts` has the whole order in which flags, environment
- * variables and what is remembered decide.
+ * Told nothing, it goes to the hosted service (`Dh.hostedApiUrl`). `dh
+ * login` signs in to it (or to another API, `--api-url`) through the
+ * browser and makes it current: plain commands then act on the environment
+ * login selected. `--local` goes to a dev stack on this machine (`bun run
+ * dev`, sign-in off) for one command, and `dh use local` until `dh use
+ * <environment>`. `Target.ts` has the whole order in which flags,
+ * environment variables and what is remembered decide.
  *
  * A command that changes something says, on stderr, which environment and
  * API it acted on, so stdout stays exactly the result.
@@ -32,7 +33,11 @@
  * terminal, child processes) and its WebSocket, which on both sends
  * headers. Nothing else in `dh` names either runtime: the rest uses
  * Effect's platform services or `node:` modules, which Bun runs too.
- * `test/Node.test.ts` runs `dh` on Node.
+ * `test/Node.test.ts` runs `dh` on Node, and `test/Package.test.ts` the
+ * package npm would install (`scripts/BuildPackage.ts`).
+ *
+ * Before the command, a release says on stderr when a newer one is on npm,
+ * at most once a day (`UpdateCheck.ts`).
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import * as BunSocket from "@effect/platform-bun/BunSocket";
@@ -64,6 +69,8 @@ import { workspaces } from "./commands/Workspaces.ts";
 import { dh } from "./Dh.ts";
 import * as Failures from "./Failures.ts";
 import * as Stopping from "./Stopping.ts";
+import * as UpdateCheck from "./UpdateCheck.ts";
+import * as Version from "./Version.ts";
 
 /** The runtime `dh` is running on: Bun's services on Bun, Node's on Node. */
 const platform =
@@ -107,8 +114,9 @@ dh.pipe(
     listen,
     listener,
   ]),
-  Command.run({ version: "0.0.0" }),
+  Command.run({ version: Version.version }),
   Failures.handled,
+  UpdateCheck.alongside,
   Effect.provide(FetchHttpClient.layer),
   Effect.provide(platform.layer),
   platform.runMain({ teardown: Stopping.teardown }),

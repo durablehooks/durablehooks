@@ -1,6 +1,6 @@
 {
   "name": "durablehooks",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "The Durablehooks command line: dh.",
   "license": "Apache-2.0",

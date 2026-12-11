@@ -18,6 +18,8 @@ import * as Target from "../src/Target.ts";
 const local = "http://localhost:4401";
 const hosted = "https://api.example.com";
 const other = "https://other.example.com";
+const service = "https://api.durablehooks.example";
+const places: Target.Places = { localUrl: local, hostedUrl: service };
 const production = EnvironmentId.make("env_01M8F0TE5CYABT9AWXMDS4RYV2");
 const staging = EnvironmentId.make("env_01M8F0TT4NB72V0026GQP679MB");
 const key = Redacted.make("dh_secret");
@@ -37,6 +39,11 @@ const signedIn: Stored = {
 };
 const unselected: Stored = { current: hosted, sessions: { [hosted]: owner } };
 const backHome: Stored = {
+  current: "local",
+  sessions: { [hosted]: { ...owner, environment: production } },
+};
+const usingLocal: Stored = { current: "local", sessions: {} };
+const signedOut: Stored = {
   sessions: { [hosted]: { ...owner, environment: production } },
 };
 
@@ -65,10 +72,32 @@ describe("Target.resolve", () => {
     ]
   > = [
     [
-      "nothing given and nothing stored: the local stack",
+      "nothing given and nothing stored: the hosted API, signed out",
       {},
       empty,
+      {
+        api: service,
+        local: false,
+        credential: "None",
+        environment: "Unselected",
+      },
+    ],
+    [
+      "after `dh use local` with no session: the local stack",
+      {},
+      usingLocal,
       { api: local, local: true, credential: "None", environment: "Local" },
+    ],
+    [
+      "a session kept with nothing current: the hosted API, not that session's",
+      {},
+      signedOut,
+      {
+        api: service,
+        local: false,
+        credential: "None",
+        environment: "Unselected",
+      },
     ],
     [
       "after login: the current API, its session and its environment",
@@ -240,7 +269,7 @@ describe("Target.resolve", () => {
   for (const [name, given, stored, expected] of cases) {
     test(name, () => {
       expect(
-        summary(Target.resolve({ ...nothing, ...given }, stored, local)),
+        summary(Target.resolve({ ...nothing, ...given }, stored, places)),
       ).toEqual(expected);
     });
   }
@@ -248,17 +277,23 @@ describe("Target.resolve", () => {
 
 describe("Target.remembered", () => {
   const cases: ReadonlyArray<
-    readonly [string, Partial<Target.Inputs>, Stored, string | undefined]
+    readonly [string, Partial<Target.Inputs>, Stored, string]
   > = [
     ["the current API", {}, signedIn, hosted],
     ["after `dh use local`, the only session's API", {}, backHome, hosted],
     [
-      "with several sessions and none current, nothing",
+      "after `dh use local` with no session, the hosted API",
+      {},
+      usingLocal,
+      service,
+    ],
+    [
+      "with several sessions and none current, the hosted API",
       {},
       { sessions: { [hosted]: owner, [other]: owner } },
-      undefined,
+      service,
     ],
-    ["with nothing stored, nothing", {}, empty, undefined],
+    ["with nothing stored, the hosted API", {}, empty, service],
     ["--api-url first", { apiUrl: Option.some(other) }, signedIn, other],
     ["--local first", { local: true }, signedIn, local],
     [
@@ -271,12 +306,14 @@ describe("Target.remembered", () => {
 
   for (const [name, given, stored, expected] of cases) {
     test(name, () => {
-      const result = Target.remembered({ ...nothing, ...given }, stored, local);
-      expect(
-        Result.map(result, (api) =>
-          Option.getOrUndefined(Option.map(api, (found) => found.url)),
-        ),
-      ).toEqual(Result.succeed(expected));
+      const result = Target.remembered(
+        { ...nothing, ...given },
+        stored,
+        places,
+      );
+      expect(Result.map(result, (api) => api.url)).toEqual(
+        Result.succeed(expected),
+      );
     });
   }
 });
@@ -286,7 +323,7 @@ describe("Target.remembered refuses", () => {
     const result = Target.remembered(
       { local: true, apiUrl: Option.some(hosted) },
       signedIn,
-      local,
+      places,
     );
     expect(Result.isFailure(result)).toBe(true);
   });
@@ -319,7 +356,7 @@ describe("Target.keyEnvironment", () => {
       Target.resolve(
         { ...nothing, apiUrl: Option.some(apiUrl), apiKey: Option.some(key) },
         empty,
-        local,
+        places,
       ),
     );
   const cases: ReadonlyArray<

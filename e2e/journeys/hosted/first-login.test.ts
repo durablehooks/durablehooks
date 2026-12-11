@@ -30,15 +30,11 @@ journey(
     const hosted = yield* HostedStack;
     const acme = yield* Acme;
     const email = yield* (yield* Accounts).next;
-    const dh = yield* Dh.make({ local: yield* OpenStack });
+    const dh = yield* Dh.make({ local: yield* OpenStack, hosted });
 
-    // The terminal gives an address with the code in it.
-    const login = yield* dh.start(
-      "--api-url",
-      hosted.apiUrl,
-      "login",
-      "--no-browser",
-    );
+    // Told nothing, it signs in to the hosted service, and the terminal
+    // gives an address there with the code in it.
+    const login = yield* dh.start("login", "--no-browser");
     const [, printed = "", userCode = ""] = yield* login.line(
       /(\S+\/device\?user_code=([A-Z0-9]+))/,
       "30 seconds",

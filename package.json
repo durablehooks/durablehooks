@@ -65,6 +65,7 @@
     "devtools:dispatch": "bun run --filter @durablehooks/web devtools:dispatch",
     "build": "bun run --filter @durablehooks/web build",
     "formal": "bun scripts/formal.ts",
+    "build:dh": "bun apps/cli/scripts/BuildPackage.ts",
     "repos:sync": "bun scripts/sync-repos.ts",
     "prepare": "bun scripts/sync-repos.ts"
   },

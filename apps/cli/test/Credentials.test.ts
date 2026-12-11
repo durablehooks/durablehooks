@@ -93,7 +93,7 @@ describe("Credentials", () => {
         );
 
         const local = yield* Credentials.modify(
-          Credentials.withCurrent(undefined),
+          Credentials.withCurrent(Credentials.localStack),
         );
         const signedOut = yield* Credentials.modify(
           flow(
@@ -102,7 +102,10 @@ describe("Credentials", () => {
           ),
         );
 
-        expect(local).toEqual({ sessions: { [hosted]: session } });
+        expect(local).toEqual({
+          current: "local",
+          sessions: { [hosted]: session },
+        });
         expect(signedOut).toEqual({ sessions: {} });
         expect(yield* Credentials.load).toEqual({ sessions: {} });
       }),

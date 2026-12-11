@@ -19,7 +19,7 @@ import { Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import * as Http from "../../support/Http.ts";
-import { gap, journey } from "../../support/Journey.ts";
+import { journey } from "../../support/Journey.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
 
@@ -144,16 +144,15 @@ journey(
       ),
     );
     expect(Object.keys(exports)).toContain("DURABLEHOOKS_API_KEY");
-    const program = yield* Dh.make({ local: yield* OpenStack, env: exports });
+    // A program told nothing else goes to the hosted service.
+    const program = yield* Dh.make({
+      local: yield* OpenStack,
+      hosted,
+      env: exports,
+    });
     const who = yield* program.run("whoami", "--json");
-    yield* gap(() =>
-      expect(who.stdout).toContain(`"apiUrl": "${hosted.apiUrl}"`),
-    );
+    expect(who.stdout).toContain(`"apiUrl": "${hosted.apiUrl}"`);
   }),
-  {
-    failing:
-      "it prints DURABLEHOOKS_API_KEY and DURABLEHOOKS_ENVIRONMENT but no API address, so the program talks to the local stack instead",
-  },
 );
 
 journey(

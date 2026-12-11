@@ -132,6 +132,7 @@ In a third, apply the routing in `durablehooks.config.ts` and watch the
 environment; in a fourth, send it webhooks:
 
 ```bash
+bun dh use local             # once: plain commands go to the local stack
 bun dh apply
 bun dh routing               # prints the URL each source is sent to
 bun dh tail                  # until Ctrl-C: --> each request, <-- each outcome
@@ -146,12 +147,13 @@ bun dh requests list
 bun dh requests get <request-id>
 ```
 
-`bun dh` runs the CLI from source, from the workspace root. Until you sign
-in to a hosted API it talks to the local stack and the local environment,
-`env_00000000000000000000000000`, whose ingest address is `/in/local`.
-After `bun dh login`, plain commands go to the hosted environment it
-selected; `--local` goes to the local stack for one command and
-`bun dh use local` until you choose again. `--api-url` and `-e` (or
+`bun dh` runs the CLI from source, from the workspace root. Told nothing,
+`dh` goes to the hosted service (`https://api.durablehooks.com`), as it
+does for anyone who installed it from npm; `bun dh use local` sends plain
+commands to the local stack and the local environment,
+`env_00000000000000000000000000`, whose ingest address is `/in/local`,
+until you choose again, and `--local` does for one command. After
+`bun dh login`, plain commands go to the hosted environment it selected. `--api-url` and `-e` (or
 `DURABLEHOOKS_API_URL` and `DURABLEHOOKS_ENVIRONMENT`) name another API and
 another environment, and `--json` prints the API's own encoding (`dh send
 --json` prints ingest's answer, and `dh tail --json` one event per line).
