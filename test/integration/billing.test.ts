@@ -388,13 +388,13 @@ test(
     const timestamp = String(
       Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
     );
-    const signature = createHmac(
+    const signature = (id:string) => createHmac(
       "sha256",
-      Buffer.from("MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "base64"),
+      Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8"),
     )
-      .update("msg." + timestamp + "." + body)
+      .update(id + "." + timestamp + "." + body)
       .digest("base64");
-    const send = (text: string) =>
+    const send = (text: string,id="msg") =>
       Effect.promise(
         async () =>
           (
@@ -402,9 +402,9 @@ test(
               method: "POST",
               body: text,
               headers: {
-                "webhook-id": "msg",
+                "webhook-id": id,
                 "webhook-timestamp": timestamp,
-                "webhook-signature": "v1," + signature,
+                "webhook-signature": "v1," + signature(id),
               },
             })
           ).status,
@@ -487,6 +487,10 @@ test(
     expect(log).toContain("workspace.revoke-grant");
     expect(log).toContain("Sandbox evaluation");
     expect(log).not.toContain("test-token");
+    product = undefined;
+    // An old activation delivered after revocation only triggers a fresh read.
+    expect(yield* send(body,"late")).toBe(202);
+    yield* Stack.eventually(api.usage.workspace({params}),r=>r.billing && r.plan.name==="free" && r.plan.historyDays===90 && !!r.payment?.graceUntil,"a lapsed subscription retains only its former history");
   }),
   timeout,
 );
