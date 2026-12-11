@@ -7,6 +7,7 @@
  */
 import { describe, expect } from "bun:test";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
+import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Responded, Unreachable } from "@durablehooks/delivery/domain/Attempt";
@@ -67,7 +68,7 @@ const settle = (
   claim: Claim,
   record: Effect.Effect<
     void,
-    EnvironmentUnreachable | EnvironmentGone
+    EnvironmentUnreachable | EnvironmentGone | DeliveryNotFound
   > = Effect.void,
   refuse: (url: string) => Option.Option<string> = refuseNothing,
 ) =>
@@ -142,6 +143,20 @@ describe("Dispatch", () => {
         (yield* settle(message, Effect.succeed(Option.some(job)))).sends,
       ).toBe(1);
     }),
+  );
+
+  it.effect(
+    "acks an attempt for a delivery no longer there: retention deleted it once settled",
+    () =>
+      Effect.gen(function* () {
+        const { settled, recorded } = yield* settle(
+          message,
+          Effect.succeed(Option.some(job)),
+          Effect.fail(new DeliveryNotFound({ id: deliveryId })),
+        );
+        expect(recorded).toEqual([{ deliveryId, ...sent }]);
+        expect(settled).toEqual(["ack"]);
+      }),
   );
 
   it.effect("sends nothing to a URL it refuses, records why, and acks", () =>
