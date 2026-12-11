@@ -11,7 +11,8 @@
  * `~/.cache/durablehooks/tla/` (as `scripts/sync-repos.ts` keeps `repos/`),
  * and refused unless its SHA-256 is the one pinned here: a jar is code
  * this runs. The kept jar is hashed again on every run, and fetched again
- * if it is not the pinned one. It needs Java 11 or later on the `PATH`. Its working files go
+ * if it is not the pinned one. Under Nix the jar is Nix's (`DURABLEHOOKS_TLA2TOOLS`,
+ * `flake.nix`). It needs Java 11 or later on the `PATH`. Its working files go
  * in a temporary folder, so a run leaves nothing in the checkout.
  *
  * `bun run formal formal/handout` checks only the models under that path.
@@ -84,8 +85,20 @@ export const isKept = async (path: string): Promise<boolean> => {
   return (await file.exists()) && isPinned(await file.bytes());
 };
 
-/** The pinned jar: the one kept, if it still is that, or fetched and checked. */
+/**
+ * The pinned jar: the one `DURABLEHOOKS_TLA2TOOLS` names (the Nix shell's
+ * and the flake's check set it to the jar Nix fetched, which has no
+ * network to fetch with), the one kept, or fetched and checked. Each is
+ * hashed before it is run, wherever it came from.
+ */
 const jar = async (): Promise<string> => {
+  const given = process.env["DURABLEHOOKS_TLA2TOOLS"];
+  if (given !== undefined && given !== "") {
+    if (await isKept(given)) return given;
+    throw new Error(
+      `DURABLEHOOKS_TLA2TOOLS is ${given}, which is not the pinned ${tlc.version}: not used`,
+    );
+  }
   const path = `${cache}/tla2tools-${tlc.version}.jar`;
   if (await isKept(path)) return path;
   await mkdir(cache, { recursive: true });

@@ -1,0 +1,57 @@
+# `bun run formal`, run only when its inputs have not passed before.
+#
+# The flake's `checks.<system>.formal` reads `formal/` and
+# `scripts/formal.ts` alone, built with the flake's Bun, Java and TLC, so
+# its store path is a hash of exactly what the result depends on. That
+# hash keys a cache entry holding the passing run's output, saved only
+# when it passed: a run that finds it has nothing to check again. Any
+# change to a model, the script, a tool or nixpkgs gives another hash and
+# a full run. Entries saved on `main` (`.github/workflows/formal.yml`) are
+# read by every pull request; one saved in a pull request, by its later
+# pushes.
+#
+# Needs Nix (`.github/actions/setup-nix`, or Nix alone); the derivation
+# brings its own tools, so no `bun install` is needed.
+name: Formal models
+description: Model-check formal/ with TLC, unless these exact inputs passed before.
+
+runs:
+  using: composite
+  steps:
+    # Evaluating gives the store path without building anything.
+    - name: Key the check by its inputs
+      id: key
+      shell: bash
+      run: |
+        system=$(nix eval --impure --raw --expr builtins.currentSystem)
+        out=$(nix eval --raw ".#checks.$system.formal.outPath")
+        echo "system=$system" >> "$GITHUB_OUTPUT"
+        echo "key=formal-$system-$(basename "$out" | cut -d- -f1)" >> "$GITHUB_OUTPUT"
+
+    - name: Find a passing run with these inputs
+      id: passed
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: formal.log
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Passed before
+      if: steps.passed.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        echo "These inputs passed before (${{ steps.key.outputs.key }}); not checked again:"
+        cat formal.log
+
+    - name: Model-check
+      if: steps.passed.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        nix build ".#checks.${{ steps.key.outputs.system }}.formal" --print-build-logs --out-link formal-result
+        cat formal-result > formal.log
+
+    - name: Keep the passing run
+      if: steps.passed.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: formal.log
+        key: ${{ steps.key.outputs.key }}

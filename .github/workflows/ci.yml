@@ -43,16 +43,17 @@ jobs:
     name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Every step runs in the flake's shell (`flake.nix`): the Bun canary,
+    # the oldest Node `dh` runs on (`apps/cli/test/Node.test.ts`, which the
+    # shell requires rather than skips) and Java, as `nix develop` gives
+    # them on a laptop.
+    defaults:
+      run:
+        shell: nix develop --command bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup-nix
         id: setup
-      # The oldest Node `dh` runs on, for the unit test that runs it there
-      # (`apps/cli/test/Node.test.ts`); after the setup, so Bun is installed
-      # as ever.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22.18.0
       - name: Format
         run: bun fmt --check
       - name: Lint
@@ -64,17 +65,12 @@ jobs:
       - name: Unit tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run test
-        env:
-          # `dh` on Node fails here rather than skipping.
-          DURABLEHOOKS_REQUIRE_NODE: "1"
-      # TLC, for the TLA+ models under formal/ (`bun run formal`).
-      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
-        with:
-          distribution: temurin
-          java-version: "21"
+      # TLC over the TLA+ models under formal/ (`bun run formal`), skipped
+      # when a run with the same inputs passed before: they take minutes,
+      # and change rarely.
       - name: Formal models
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bun run formal
+        uses: ./.github/actions/formal
 
   # The files run one after another, each deploying a stack of its own
   # (about 10 seconds), so one runner takes minutes. They are packed onto

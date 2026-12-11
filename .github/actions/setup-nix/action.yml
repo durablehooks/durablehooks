@@ -1,0 +1,39 @@
+# A job that runs in the flake's shell starts here: Nix, then the
+# workspace's dependencies from the lockfile, installed by the shell's Bun.
+#
+# The tools (the Bun canary, Node's floor, Java, TLC) come from
+# `flake.nix`, pinned by `flake.lock` and `nix/pins.json`, so the job has
+# exactly what `nix develop` gives on a laptop. Give the job
+# `defaults.run.shell: nix develop --command bash -eo pipefail {0}` so its
+# own steps run in that shell too.
+name: Set up with Nix
+description: Install Nix, and the workspace's dependencies with the flake's Bun.
+
+runs:
+  using: composite
+  steps:
+    - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+
+    - name: Read the pinned Bun version
+      id: bun
+      shell: bash
+      run: echo "version=$(jq -r '.packageManager | sub("^bun@"; "")' package.json)" >> "$GITHUB_OUTPUT"
+
+    # The same cache the other jobs keep: the shell's Bun is the same build
+    # (scripts/test/nix-pins.test.ts), so what it installs is the same.
+    - name: Restore Bun's package cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock') }}
+        restore-keys: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-
+
+    # Builds the shell (fetching what it needs, by hash) and installs.
+    # `prepare` would clone `repos/`; it sees `CI` and skips.
+    - name: Install dependencies
+      shell: nix develop --command bash -eo pipefail {0}
+      run: |
+        bun --revision
+        node --version
+        java -version 2>&1 | head -n 1
+        bun install --frozen-lockfile

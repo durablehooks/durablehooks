@@ -642,7 +642,16 @@ t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
 scripts/       sync-repos.ts; `formal.ts`, which `bun run formal` runs: TLC,
                a pinned `tla2tools.jar` kept in `~/.cache/durablehooks/tla/`,
-               over every `.cfg` under `formal/`
+               over every `.cfg` under `formal/` (or the jar
+               `DURABLEHOOKS_TLA2TOOLS` names, as Nix's does); `nix-pins.ts`,
+               which writes `nix/pins.json` (`bun run nix:pins`)
+flake.nix      the toolchain as a Nix flake: `nix develop` gives the Bun,
+               Node floor, Java and TLC CI's Checks job runs with (it runs
+               every step in that shell), fetched by hash from
+               `nix/pins.json`; tools only, never `node_modules`.
+               `checks.<system>.formal` is `bun run formal` keyed by its
+               inputs, which CI skips when they passed before
+               (`.github/actions/formal`, `.github/workflows/formal.yml`)
 formal/        TLA+ models of what interleaves, one folder per area
                (`handout/`), each with its `verify-<area>` skill; a `.cfg`
                checks the module named before its first dot

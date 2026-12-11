@@ -1,0 +1,31 @@
+# Checks the TLA+ models on `main` when what they depend on changes, so a
+# passing run's entry is in `main`'s cache, which every pull request can
+# read: CI's Checks job then skips the models in any pull request that
+# leaves them alone (`.github/actions/formal`). A cache entry saved in a
+# pull request is that pull request's alone.
+name: Formal models on main
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - formal/**
+      - scripts/formal.ts
+      - flake.nix
+      - flake.lock
+      - nix/pins.json
+      - .github/actions/formal/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  formal:
+    name: Formal models
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+      - uses: ./.github/actions/formal

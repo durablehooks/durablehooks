@@ -21,3 +21,8 @@ coverage/
 # Reference source for coding agents, cloned by `bun run repos:sync`.
 /repos/
 node_modules
+
+# Nix: direnv's cache of the flake's shell, and what `nix build` links.
+.direnv/
+result
+result-*

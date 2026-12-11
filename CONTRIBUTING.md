@@ -8,6 +8,17 @@ It needs a canary build: `bun lint` is not in a Bun release yet. The exact
 build is pinned in `package.json` (`packageManager`). Install the same one
 with `npm install --global bun@<that version>`.
 
+Or, with [Nix](https://nixos.org), `nix develop` (or direnv's
+`use flake`, which `.envrc` asks for) gives a shell with that Bun, the
+oldest Node `dh` runs on, Java for TLC and the TLC jar, exactly as CI's
+Checks job has them (`flake.nix`). It pins only tools: dependencies are
+`bun install`'s, as anywhere. After changing `packageManager`, the Node
+floor or TLC's version, run `bun run nix:pins` and commit
+`nix/pins.json`; a unit test fails until you do. Nix sees only files git
+knows about, so `git add` a new file the flake reads before building it.
+`nix build .#checks.<system>.formal` is `bun run formal`, kept by Nix:
+run again with the same models and tools, it answers at once.
+
 ```bash
 bun install
 bun run verify    # format check, lint, typecheck, all three test layers

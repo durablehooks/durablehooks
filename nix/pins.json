@@ -1,0 +1,49 @@
+{
+  "bun": {
+    "version": "1.4.5-canary.20261126.1",
+    "systems": {
+      "aarch64-darwin": {
+        "url": "https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.5-canary.20261126.1.tgz",
+        "hash": "sha512-0jalzGmSrBFnzZAtPy9UGba5GaFA+1GQqpr3Ib2JJNlzLgUCac2k8iPLIkenuiYVnwBgIXrOXpmHFcM3F9Vn7Q=="
+      },
+      "x86_64-darwin": {
+        "url": "https://registry.npmjs.org/@oven/bun-darwin-x64/-/bun-darwin-x64-1.4.5-canary.20261126.1.tgz",
+        "hash": "sha512-igENBymQh0FQboJDBniEMWhWCyg8cYcy8hbKgQ7fjUlIPI1wCLNMwsQn7hh/mWlyKYYgTmU6AnRkMdA2CEvk9Q=="
+      },
+      "x86_64-linux": {
+        "url": "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5-canary.20261126.1.tgz",
+        "hash": "sha512-K4+QPJt6ovk9H6tKIM6f2RJ8gY9svDW4qFu41Wejjb5V7tK1uGNG2bHiKqdtsybnltJr7ZZhxWl7fQ8e3DH8Fw=="
+      },
+      "aarch64-linux": {
+        "url": "https://registry.npmjs.org/@oven/bun-linux-aarch64/-/bun-linux-aarch64-1.4.5-canary.20261126.1.tgz",
+        "hash": "sha512-mpJTrAZj/HBjUsRX7dJxFu2lJPqABDt6gNH5CdTpTlPE5NqYlQP+t7zX0pdGMrBQdj5kDn8iRDnbHZtOId1sdg=="
+      }
+    }
+  },
+  "node": {
+    "version": "22.18.0",
+    "systems": {
+      "aarch64-darwin": {
+        "url": "https://nodejs.org/dist/v22.18.0/node-v22.18.0-darwin-arm64.tar.xz",
+        "hash": "sha256-ZhbziOEnyFiYn8f6koec2yDSpdRGrb/cpu5P6zhb+oo="
+      },
+      "x86_64-darwin": {
+        "url": "https://nodejs.org/dist/v22.18.0/node-v22.18.0-darwin-x64.tar.xz",
+        "hash": "sha256-duShmX2pU9v44h9u0cTdfs6zneuW3v47Pp2PeG7ih6g="
+      },
+      "x86_64-linux": {
+        "url": "https://nodejs.org/dist/v22.18.0/node-v22.18.0-linux-x64.tar.xz",
+        "hash": "sha256-wb/uzx10BPp0co+dty5pfey9gRnMxvWilNeVdW38/Kc="
+      },
+      "aarch64-linux": {
+        "url": "https://nodejs.org/dist/v22.18.0/node-v22.18.0-linux-arm64.tar.xz",
+        "hash": "sha256-BPyhua/s83Xya0HWXVKqFwOmIavqWolIx9HjUehe2t4="
+      }
+    }
+  },
+  "tlc": {
+    "version": "v1.7.4",
+    "url": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+    "hash": "sha256-k2omIGHJFGlN/WaaVDviRXPEXVqg/yCouWsj0B4FDog="
+  }
+}
