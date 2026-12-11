@@ -15,8 +15,14 @@
  *   batch fails, and the queue delivers what was not acknowledged again:
  *   every statement of a record is safe to repeat. Out of retries, it goes
  *   to the dead-letter queue.
- * - Then each environment is told what the ledger holds (`settleUsage`),
- *   a few at a time. A settle that fails is logged and nothing more: the
+ * - Then the terms of each environment in it are worked out (`Terms.ts`:
+ *   its workspace's plan and what that counted in the period, now with
+ *   this batch). If they cannot be, that is logged at warning and the
+ *   environments are settled without terms, which leaves what each keeps
+ *   of them as it is: they are worked out again with its next report.
+ * - Then each environment is told what the ledger holds, with its terms
+ *   (`settleUsage`), a few at a time. A settle that fails is logged and
+ *   nothing more: the
  *   object sends its hours again, and they are settled then. A deleted
  *   environment answers `EnvironmentGone`, which is expected (its final
  *   reports come from its marker, by way of the admin Worker): ignored.
@@ -25,6 +31,7 @@
  * fails, the batch fails and the queue tries again.
  */
 import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
+import type { Terms } from "@durablehooks/environment/Terms";
 import { UsageReportMessage } from "@durablehooks/environment/UsageReportQueueResource";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { Settlement } from "@durablehooks/usage/domain/Settlement";
@@ -86,19 +93,45 @@ const letterOf = (message: Message, reason: string): Letter => ({
 
 const isGone = Schema.is(EnvironmentGone);
 
-export const make = <ER, RR, ED, RD, ES, RS>(options: {
+export const make = <ER, RR, ED, RD, ET, RT, ES, RS>(options: {
   /** Records reports, and says what each environment may be told. */
   readonly record: (
     reports: ReadonlyArray<UsageReport>,
   ) => Effect.Effect<ReadonlyArray<Settlement>, ER, RR>;
   /** Keeps a message that will never be recorded. */
   readonly deadLetter: (letter: Letter) => Effect.Effect<void, ED, RD>;
-  /** Tells one environment which of its hours the ledger holds. */
-  readonly settle: (settlement: Settlement) => Effect.Effect<void, ES, RS>;
+  /**
+   * The terms of each of some environments; one left out is settled
+   * without terms (`Terms.make`).
+   */
+  readonly terms: (
+    environmentIds: ReadonlyArray<EnvironmentId>,
+  ) => Effect.Effect<ReadonlyMap<EnvironmentId, Terms>, ET, RT>;
+  /**
+   * Tells one environment which of its hours the ledger holds, and with
+   * terms, what to hold itself to.
+   */
+  readonly settle: (
+    settlement: Settlement,
+    terms: Terms | undefined,
+  ) => Effect.Effect<void, ES, RS>;
 }) => {
+  /** The terms of a batch's environments; never fails. */
+  const termsOf = (environmentIds: ReadonlyArray<EnvironmentId>) =>
+    options
+      .terms(environmentIds)
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            "the terms of a batch's environments could not be worked out; they are settled without, and keep the terms they had",
+            cause,
+          ).pipe(Effect.as(new Map<EnvironmentId, Terms>())),
+        ),
+      );
+
   /** Tells one environment; never fails. */
-  const settleOne = (settlement: Settlement) =>
-    options.settle(settlement).pipe(
+  const settleOne = (settlement: Settlement, terms: Terms | undefined) =>
+    options.settle(settlement, terms).pipe(
       Effect.catchCause((cause) =>
         Option.exists(Cause.findErrorOption(cause), isGone)
           ? Effect.void
@@ -111,6 +144,7 @@ export const make = <ER, RR, ED, RD, ES, RS>(options: {
         attributes: {
           "durablehooks.environment.id": settlement.environmentId,
           "durablehooks.usage.hours": settlement.hours.length,
+          "durablehooks.billing.terms": terms !== undefined,
         },
       }),
     );
@@ -148,10 +182,15 @@ export const make = <ER, RR, ED, RD, ES, RS>(options: {
       return;
     }
     const settlements = yield* options.record(decoded);
-    yield* Effect.forEach(settlements, settleOne, {
-      concurrency: settleConcurrency,
-      discard: true,
-    });
+    const terms = yield* termsOf(
+      settlements.map((settlement) => settlement.environmentId),
+    );
+    yield* Effect.forEach(
+      settlements,
+      (settlement) =>
+        settleOne(settlement, terms.get(settlement.environmentId)),
+      { concurrency: settleConcurrency, discard: true },
+    );
   });
 
   const deadLetters = Effect.fn("Meter.deadLetters")(function* (

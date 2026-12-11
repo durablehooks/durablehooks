@@ -356,6 +356,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/billing": "workspace:*",
         "@durablehooks/d1": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
