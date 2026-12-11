@@ -16,6 +16,13 @@
 (*                          settles a delivery nobody sent.                *)
 (*   EveryPendingHasWakeup  a pending delivery has no wake-up: if its      *)
 (*                          message is lost it is never sent.              *)
+(*   NeverSentAfterCancel   a delivery is sent after a person cancelled    *)
+(*                          it, and before anyone replayed it: the app    *)
+(*                          receives what they stopped.                    *)
+(*   LateAttemptIgnored     an attempt reported by a sender whose hand-out *)
+(*                          a cancel overtook settles the delivery or     *)
+(*                          schedules a retry: a cancelled delivery is    *)
+(*                          sent again, or said delivered, unasked.        *)
 (*                                                                         *)
 (* Each action is one call, transaction or statement of the code, named   *)
 (* after it; a call that awaits (WebCrypto, the queue, a nudge, the       *)
@@ -38,8 +45,9 @@
 (* only when something next calls it).                                    *)
 (*                                                                         *)
 (* To extend: a delivery status is a value of `dl[d].status` and a case   *)
-(* in `AfterAttempt` and `IsPending`; a per-destination pause is a        *)
-(* variable beside `paused`, read where `paused` is read.                 *)
+(* in `AfterAttempt` and `IsPending`, as `cancelled` is; a                *)
+(* per-destination pause is a variable beside `paused`, read where        *)
+(* `paused` is read.                                                       *)
 (*                                                                         *)
 (* A failed attempt's retry is decided in `settle`, with nothing awaited:  *)
 (* how many retries its destination has (`retries`, read from routing     *)
@@ -66,7 +74,8 @@ CONSTANTS
     MaxMessages,        \* copies of one message the queue holds at most
     MaxAttempts,        \* attempts a delivery may reach
     MaxReplays,         \* replays by hand in one behaviour
-    MaxPauses           \* pauses in one behaviour
+    MaxPauses,          \* pauses in one behaviour
+    MaxCancels          \* cancels by hand in one behaviour
 
 None == -1          \* a time that is not set (`null`)
 Nobody == "nobody"
@@ -105,13 +114,20 @@ VARIABLES
     pauses,       \* bound: pauses so far
     sentEarly,    \* ghost: a sender sent before `readyAt`
     sentUnsigned, \* ghost: a sender sent a job that was not signed
-    strayAttempt  \* ghost: an attempt was recorded from a non-holder
+    strayAttempt, \* ghost: an attempt was recorded from a non-holder
+    overtaken,    \* ghost: per sender, its hand-out may not be sent: a
+                  \* cancel overtook its claim, or came before it
+    stopped,      \* ghost: per delivery, cancelled and not replayed since
+    sentCancelled,\* ghost: a sender sent a delivery a cancel had stopped
+    lateSettled,  \* ghost: an overtaken sender's attempt changed a delivery
+    cancels       \* bound: cancels asked for so far
 
-senderVars == <<pc, job, read, deadline, jobReady, jobSigned>>
+senderVars == <<pc, job, read, deadline, jobReady, jobSigned, overtaken>>
 annVars == <<ann, annDue>>
 sweepVars == <<sw, swAt, swDue, swRead, swQueued>>
-ghostVars == <<sentEarly, sentUnsigned, strayAttempt>>
-boundVars == <<replays, pauses>>
+ghostVars == <<sentEarly, sentUnsigned, strayAttempt, sentCancelled,
+               lateSettled, stopped>>
+boundVars == <<replays, pauses, cancels>>
 vars == <<now, paused, alarm, dl, queue, listening, senderVars, holder,
           settleWakes, annVars, sweepVars, rs, ghostVars, boundVars>>
 
@@ -168,6 +184,18 @@ Replayed(r, t) ==
 \* `untold`
 Untold(r, t) == [r EXCEPT !.dueAt = t]
 
+\* `cancelled`: settled, with nothing left scheduled or claimed. A lapsed
+\* claim goes with it (`Delivery`'s `lifecycle`: a settled delivery is not
+\* claimed).
+Cancelled(r) == [r EXCEPT !.status = "cancelled", !.dueAt = None,
+                          !.claimedUntil = None]
+
+\* `Delivery.cancel`: a pending delivery nobody holds now (its claim, if
+\* any, has lapsed). One held is `Sending`, one settled is `Settled`.
+IsCancellable(r, t) ==
+    /\ IsPending(r)
+    /\ (r.claimedUntil = None \/ r.claimedUntil <= t)
+
 \* `resumed`
 Resumed(r, t) == [r EXCEPT !.readyAt = t, !.dueAt = t + RequeueAfter]
 
@@ -213,6 +241,7 @@ Forget(s) ==
     /\ deadline' = [deadline EXCEPT ![s] = 0]
     /\ jobReady' = [jobReady EXCEPT ![s] = 0]
     /\ jobSigned' = [jobSigned EXCEPT ![s] = FALSE]
+    /\ overtaken' = [overtaken EXCEPT ![s] = FALSE]
 
 (***************************************************************************)
 (* `settle`: the attempt's transaction. Its wake-up is asked for after    *)
@@ -236,9 +265,10 @@ Settle(d, r, ok) ==
 RecordAttempt(d, by, s, ok) ==
     LET r == dl[d]
     IN  IF ~IsPending(r) \/ Via(d) # by \/ r.claimedUntil = None
-        THEN UNCHANGED <<dl, holder, settleWakes, strayAttempt>>
+        THEN UNCHANGED <<dl, holder, settleWakes, strayAttempt, lateSettled>>
         ELSE /\ Settle(d, r, ok)
              /\ strayAttempt' = (strayAttempt \/ holder[d] # s)
+             /\ lateSettled' = (lateSettled \/ (job[s] = d /\ overtaken[s]))
 
 (***************************************************************************)
 (* `Announce`, after a webhook's or a replay's write: paused, it tells    *)
@@ -287,6 +317,11 @@ Init ==
     /\ sentEarly = FALSE
     /\ sentUnsigned = FALSE
     /\ strayAttempt = FALSE
+    /\ overtaken = [s \in Senders |-> FALSE]
+    /\ stopped = [d \in Deliveries |-> FALSE]
+    /\ sentCancelled = FALSE
+    /\ lateSettled = FALSE
+    /\ cancels = 0
 
 Tick ==
     /\ now < MaxTime
@@ -324,8 +359,33 @@ Replay(d) ==
            ELSE /\ dl' = [dl EXCEPT ![d] = reopened]             \* `Reopened`
                 /\ holder' = [holder EXCEPT ![d] = Nobody]
                 /\ Announce(d, reopened)
+        /\ stopped' = [stopped EXCEPT ![d] = FALSE]
         /\ UNCHANGED <<now, paused, alarm, queue, listening, senderVars,
-                       settleWakes, sweepVars, rs, ghostVars, pauses>>
+                       settleWakes, sweepVars, rs, sentEarly, sentUnsigned,
+                       strayAttempt, sentCancelled, lateSettled, pauses,
+                       cancels>>
+
+(* `Deliveries.cancel`, by hand: read and write with nothing awaited      *)
+(* between. A pending delivery nobody holds now is cancelled, a lapsed     *)
+(* claim with it; one held (`DeliverySending`) or settled                  *)
+(* (`DeliverySettled`) is refused, and nothing changes. Paused or not.     *)
+(* It asks for no wake-up: a cancelled delivery is due nothing. A sender   *)
+(* whose hand-out of it is still out (its claim lapsed while it sent) is   *)
+(* overtaken: whatever it reports now must change nothing.                 *)
+Cancel(d) ==
+    /\ IsCancellable(dl[d], now)
+    /\ cancels < MaxCancels
+    /\ cancels' = cancels + 1
+    /\ dl' = [dl EXCEPT ![d] = Cancelled(dl[d])]
+    /\ holder' = [holder EXCEPT ![d] = Nobody]
+    /\ overtaken' = [s \in Senders |->
+                       overtaken[s] \/ (job[s] = d /\ holder[d] = s
+                                        /\ pc[s] \in {"handed", "sent"})]
+    /\ stopped' = [stopped EXCEPT ![d] = TRUE]
+    /\ UNCHANGED <<now, paused, alarm, queue, listening, pc, job, read,
+                   deadline, jobReady, jobSigned, settleWakes, annVars,
+                   sweepVars, rs, sentEarly, sentUnsigned, strayAttempt,
+                   sentCancelled, lateSettled, replays, pauses>>
 
 (* `Announce`: the queue's answer comes back (or refuses). *)
 AnnounceQueued(d) ==
@@ -369,8 +429,8 @@ ClaimRead(p, d) ==
             /\ read' = [read EXCEPT ![p] = dl[d]]
        ELSE UNCHANGED <<pc, job, read>>                   \* `None`: acked
     /\ UNCHANGED <<now, paused, alarm, dl, listening, deadline, jobReady,
-                   jobSigned, holder, settleWakes, annVars, sweepVars, rs,
-                   ghostVars, boundVars>>
+                   jobSigned, overtaken, holder, settleWakes, annVars,
+                   sweepVars, rs, ghostVars, boundVars>>
 
 (* `handOut` after signing: the pause read again, the claim checked at     *)
 (* `claimedAt`, and written only over the delivery as read                 *)
@@ -390,6 +450,7 @@ ClaimSigned(s) ==
               /\ jobReady' = [jobReady EXCEPT ![s] = r.readyAt]
               /\ jobSigned' = [jobSigned EXCEPT ![s] = TRUE]
               /\ read' = [read EXCEPT ![s] = NotCreated]
+              /\ overtaken' = [overtaken EXCEPT ![s] = stopped[d]]
               /\ UNCHANGED <<queue, job>>
            \/ /\ ~(~paused /\ mayHold /\ dl[d] = r)          \* `None`
               /\ Forget(s)
@@ -409,9 +470,11 @@ Send(s) ==
     /\ pc' = [pc EXCEPT ![s] = "sent"]
     /\ sentEarly' = (sentEarly \/ now < jobReady[s])
     /\ sentUnsigned' = (sentUnsigned \/ ~jobSigned[s])
+    /\ sentCancelled' = (sentCancelled \/ overtaken[s])
     /\ UNCHANGED <<now, paused, alarm, dl, queue, listening, job, read,
-                   deadline, jobReady, jobSigned, holder, settleWakes,
-                   annVars, sweepVars, rs, strayAttempt, boundVars>>
+                   deadline, jobReady, jobSigned, overtaken, holder,
+                   settleWakes, annVars, sweepVars, rs, strayAttempt,
+                   lateSettled, stopped, boundVars>>
 
 (* The dispatcher's `recordAttempt`, within its lease. Its answer may be   *)
 (* lost after the write, and then the message is tried again.              *)
@@ -423,7 +486,7 @@ DispatcherReport(p) ==
           queue' = IF lost THEN AddMessage(queue, job[p]) ELSE queue
     /\ Forget(p)
     /\ UNCHANGED <<now, paused, alarm, listening, annVars, sweepVars, rs,
-                   sentEarly, sentUnsigned, boundVars>>
+                   sentEarly, sentUnsigned, sentCancelled, stopped, boundVars>>
 
 (* A sender stops with a job (a crash, a call that failed): its claim      *)
 (* lapses. A dispatcher's message may be tried again.                      *)
@@ -458,8 +521,8 @@ Take(d) ==
     /\ job' = [job EXCEPT ![Machine] = d]
     /\ read' = [read EXCEPT ![Machine] = dl[d]]
     /\ UNCHANGED <<now, paused, alarm, dl, queue, listening, deadline,
-                   jobReady, jobSigned, holder, settleWakes, annVars,
-                   sweepVars, rs, ghostVars, boundVars>>
+                   jobReady, jobSigned, overtaken, holder, settleWakes,
+                   annVars, sweepVars, rs, ghostVars, boundVars>>
 
 (* `Outcome` for its job, honoured from any listener socket, late too. *)
 MachineReport ==
@@ -468,14 +531,15 @@ MachineReport ==
     /\ \E ok \in BOOLEAN : RecordAttempt(job[Machine], "listen", Machine, ok)
     /\ Forget(Machine)
     /\ UNCHANGED <<now, paused, alarm, queue, listening, annVars, sweepVars,
-                   rs, sentEarly, sentUnsigned, boundVars>>
+                   rs, sentEarly, sentUnsigned, sentCancelled, stopped, boundVars>>
 
 (* An `Outcome` for any delivery at any time, over a socket that is or     *)
 (* was the listener: what a machine's client sends is its own choice.      *)
 StrayOutcome(d) ==
     /\ \E ok \in BOOLEAN : RecordAttempt(d, "listen", Machine, ok)
     /\ UNCHANGED <<now, paused, alarm, queue, listening, senderVars,
-                   annVars, sweepVars, rs, sentEarly, sentUnsigned, boundVars>>
+                   annVars, sweepVars, rs, sentEarly, sentUnsigned,
+                   sentCancelled, stopped, boundVars>>
 
 (***************************************************************************)
 (* The alarm and `Sweep.run` (`Alarm.fired`, `Sweep.ts`).                 *)
@@ -604,7 +668,7 @@ Pause ==
     /\ paused' = TRUE
     /\ alarm' = None
     /\ UNCHANGED <<now, dl, queue, listening, senderVars, holder, settleWakes,
-                   annVars, sweepVars, rs, ghostVars, replays>>
+                   annVars, sweepVars, rs, ghostVars, replays, cancels>>
 
 (* A machine's deliveries no one holds are ready again from now, the pause *)
 (* ends, and if a machine is owed one it is nudged (awaited) before the    *)
@@ -639,7 +703,7 @@ ResumeScheduled ==
 
 Next ==
     \/ Tick
-    \/ \E d \in Deliveries : Receive(d) \/ Replay(d)
+    \/ \E d \in Deliveries : Receive(d) \/ Replay(d) \/ Cancel(d)
                              \/ AnnounceQueued(d) \/ AnnounceWake(d)
     \/ SettleWake
     \/ \E p \in Dispatchers, d \in Deliveries : ClaimRead(p, d)
@@ -675,6 +739,17 @@ NeverUnsigned == ~sentUnsigned
 
 AttemptOnlyFromHolder == ~strayAttempt
 
+\* Once a person cancels a delivery, nobody sends it until it is replayed:
+\* not the sender whose claim the cancel overtook, nor one handed it
+\* after. (A machine that reported its job and sends it anyway does so on
+\* its own: the stored claim was no longer its.)
+NeverSentAfterCancel == ~sentCancelled
+
+\* An attempt reported by a sender whose hand-out a cancel overtook (its
+\* claim lapsed while it sent, as a machine's may) neither settles the
+\* delivery nor schedules a retry, before or after a replay.
+LateAttemptIgnored == ~lateSettled
+
 \* What will set the alarm: the alarm itself, and every call in flight that
 \* will still ask for a time.
 Asked ==
@@ -699,7 +774,12 @@ TypeOK ==
     /\ paused \in BOOLEAN
     /\ pc \in [Senders -> {"idle", "signing", "handed", "sent"}]
     /\ \A d \in Deliveries :
-          dl[d].status \in {"none", "pending", "delivered", "failed"}
+          dl[d].status \in {"none", "pending", "delivered", "failed",
+                             "cancelled"}
+    \* A cancelled one has nothing left scheduled or claimed.
+    /\ \A d \in Deliveries :
+          dl[d].status = "cancelled" =>
+             dl[d].dueAt = None /\ dl[d].claimedUntil = None
     \* `Delivery`'s own `lifecycle` check: a pending one is due, not before
     \* it is ready.
     /\ \A d \in Deliveries :
