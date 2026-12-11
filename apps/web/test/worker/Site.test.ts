@@ -251,6 +251,27 @@ describe("for agents", () => {
     expect(bodyOf(get("/docs/cli.md"))).toContain("dh login");
   });
 
+  it("names the HTML page as canonical on each Markdown answer, with an origin", () => {
+    for (const path of ["/docs", "/docs/cli"]) {
+      const reply = hosted.respond({ method: "GET", path: markdownOf(path) });
+      expect(reply.headers.link).toBe(`<${origin}${path}>; rel="canonical"`);
+      expect(reply.headers["x-robots-tag"]).toBeUndefined();
+      expect(
+        hosted.respond({
+          method: "GET",
+          path: markdownOf(path),
+          ifNoneMatch: reply.headers.etag,
+        }).headers.link,
+      ).toBe(`<${origin}${path}>; rel="canonical"`);
+      // With no origin known, no address is guessed.
+      expect(get(markdownOf(path)).headers.link).toBeUndefined();
+    }
+    // Only the Markdown names another address as canonical.
+    expect(
+      hosted.respond({ method: "GET", path: "/docs/cli" }).headers.link,
+    ).toBeUndefined();
+  });
+
   it("answers Markdown it does not have with the 404 page", () => {
     for (const path of [
       "/docs/nope.md",

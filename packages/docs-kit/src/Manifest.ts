@@ -63,11 +63,6 @@ export const Page = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   /** The title of the navigation group it is in. */
   group: Schema.String,
-  /**
-   * Its Markdown as written, without the frontmatter: what a reader that
-   * wants text rather than a page is served (`MarkdownPages.ts`).
-   */
-  markdown: Schema.String,
   document: Markdown.Document,
   /** The id of every heading, in reading order (`Walk.ts`). */
   headingIds: Schema.Array(Schema.String),

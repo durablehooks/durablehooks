@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import * as VerifySnippets from "../../src/app/domain/VerifySnippets.ts";
 import { docsSearchIndex } from "../../src/Build.ts";
 import { site } from "../../src/site/Docs.ts";
@@ -116,17 +116,57 @@ describe("the docs", () => {
     }
   });
 
-  test("each page's Markdown is its title, its description and its source", () => {
+  test("each page's Markdown is its title, its description, then plain Markdown", () => {
     for (const page of manifest.pages) {
-      const markdown = rendered.markdown.get(`${page.path}.md`) ?? "";
+      const markdown = rendered.markdown.get(`${page.path}.md`)?.body ?? "";
       expect(markdown.startsWith(`# ${page.title}\n\n`)).toBe(true);
       if (page.description !== null) {
-        expect(markdown).toContain(`\n\n${page.description}\n\n`);
+        expect(markdown).toContain(`\n\n> ${page.description}\n\n`);
       }
-      expect(markdown).toContain(page.markdown.trim());
-      // Never the frontmatter it was written with.
+      for (const entry of page.outline) {
+        expect(markdown).toContain(
+          `${"#".repeat(entry.level)} ${entry.text}\n`,
+        );
+      }
+      // No directive of the kit's, and never the frontmatter.
+      expect(markdown).not.toMatch(/^\s*:{3,}/m);
       expect(markdown).not.toMatch(/^title: /m);
     }
+  });
+
+  test("with the origin, a page's Markdown links whole, and to the docs' Markdown", async () => {
+    const origin = "https://durablehooks.test";
+    const hosted = await Effect.runPromise(
+      Render.render(links, Option.some(origin)),
+    );
+    let docsLinks = 0;
+    for (const [path, { body, canonical }] of hosted.markdown) {
+      expect(canonical).toBe(`${origin}${path.slice(0, -".md".length)}`);
+      for (const [, url = ""] of body.matchAll(/\]\(([^)\s]+)/g)) {
+        expect({ path, url, relative: url.startsWith("/") }).toEqual({
+          path,
+          url,
+          relative: false,
+        });
+        if (url.startsWith(`${origin}/docs`)) {
+          docsLinks++;
+          const [address = ""] = url.split("#");
+          expect({
+            url,
+            markdown: hosted.markdown.has(address.slice(origin.length)),
+          }).toEqual({
+            url,
+            markdown: true,
+          });
+        }
+      }
+    }
+    expect(docsLinks).toBeGreaterThan(10);
+    // Without it, each is as the page wrote it.
+    expect(rendered.markdown.get("/docs/quickstart.md")?.body).toContain(
+      "](/app)",
+    );
+    expect(rendered.markdown.get("/docs/quickstart.md")?.canonical).toBeNull();
   });
 
   test("each page names its Markdown in its head, and the Markdown exists", () => {

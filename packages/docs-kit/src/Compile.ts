@@ -95,15 +95,6 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const fenceOf = (language: string) =>
   new RegExp(`^\\s*(\`{3,}|~{3,})\\s*${escape(language)}(\\s|$)`);
 
-/**
- * A source's text after its frontmatter: the `---` fences at its top and
- * what is between them, and the blank lines that follow.
- */
-const withoutFrontmatter = (text: string): string =>
-  text
-    .replace(/^---\r?\n[\s\S]*?\r?\n---[^\S\r\n]*(?:\r?\n|$)/, "")
-    .replace(/^(?:[^\S\r\n]*\r?\n)+/, "");
-
 /** A source after parsing, before its links are checked. */
 interface Parsed {
   readonly source: string;
@@ -113,7 +104,6 @@ interface Parsed {
   readonly group: string;
   readonly title: string;
   readonly description: string | null;
-  readonly markdown: string;
   readonly document: Markdown.Document;
   readonly headingIds: ReadonlyArray<string>;
   readonly code: ReadonlyArray<HighlightedCode>;
@@ -250,7 +240,6 @@ const parse = Effect.fnUntraced(function* (
     group,
     title,
     description: frontmatter.description?.trim() || null,
-    markdown: withoutFrontmatter(source.text),
     document,
     headingIds: headings.map((heading) => ids.get(heading) ?? ""),
     code,
@@ -414,7 +403,6 @@ export const compile = Effect.fn("DocsKit.compile")(function* (
     title: page.title,
     description: page.description,
     group: page.group,
-    markdown: page.markdown,
     document: page.document,
     headingIds: page.headingIds,
     code: page.code,

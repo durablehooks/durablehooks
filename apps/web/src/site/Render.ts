@@ -50,7 +50,7 @@ export interface Rendered {
   /** Plain text by path: `/llms.txt`, `/docs/llms.txt`, `/robots.txt`. */
   readonly texts: ReadonlyMap<string, string>;
   /** Markdown by path: each docs page's, `/docs/cli.md`. */
-  readonly markdown: ReadonlyMap<string, string>;
+  readonly markdown: ReadonlyMap<string, MarkdownPage>;
   /** XML by path: `/sitemap.xml`, when the site's origin is known. */
   readonly xml: ReadonlyMap<string, string>;
   /**
@@ -59,6 +59,17 @@ export interface Rendered {
    */
   readonly scripted: ReadonlySet<string>;
   readonly notFound: string;
+}
+
+/**
+ * A docs page's Markdown, and the whole address of the HTML page it is an
+ * alternate of, which its answer names as canonical so a search engine
+ * indexes the page and not the text. `null` where the site's origin is not
+ * known: an address is never guessed.
+ */
+export interface MarkdownPage {
+  readonly body: string;
+  readonly canonical: string | null;
 }
 
 /** What a page says of itself to a search engine and a link preview. */
@@ -274,7 +285,17 @@ export const render = (
       // alternate of it, and the HTML is the address to index.
       markdown: new Map(
         manifest.pages.map(
-          (page) => [markdownPath(page.path), pageMarkdown(page)] as const,
+          (page) =>
+            [
+              markdownPath(page.path),
+              {
+                body: pageMarkdown(manifest, page, { origin: site }),
+                canonical: Option.match(origin, {
+                  onNone: () => null,
+                  onSome: (whole) => `${whole}${page.path}`,
+                }),
+              },
+            ] as const,
         ),
       ),
       xml: Option.match(origin, {

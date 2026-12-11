@@ -1,6 +1,7 @@
 /** The docs as Markdown: each page beside its HTML, and all of them in one file. */
 import { expect, test } from "bun:test";
 import {
+  linkFor,
   llmsFullTxt,
   markdownPath,
   pageMarkdown,
@@ -19,28 +20,59 @@ test("a page's Markdown is at its address with .md added", () => {
   expect(markdownPath("/")).toBe("/index.md");
 });
 
-test("a page is its title, its description, then its Markdown as written", () => {
-  const markdown = pageMarkdown(pageAt("/docs"));
+test("a page is its title, its description as a quote, then its text", () => {
+  const markdown = pageMarkdown(manifest, pageAt("/docs"));
 
   expect(
-    markdown.startsWith("# Welcome\n\nWhere to begin.\n\nRead the [setup]"),
+    markdown.startsWith(
+      "# Welcome\n\n> Where to begin.\n\nRead the [setup](/docs/guides/setup#install)",
+    ),
   ).toBe(true);
-  // As written: the directives and the table are the source's own.
-  expect(markdown).toContain(':::Callout{tone="warning" title="Careful"}');
-  expect(markdown).toContain("|:--|--:|");
+  // Plain Markdown: the callout is a quote, the table is a table.
+  expect(markdown).toContain("> **Warning: Careful**\n>\n> Mind the `step`.");
+  expect(markdown).not.toContain(":::");
+  expect(markdown).toContain("| :-- | --: |");
   // Never the frontmatter.
   expect(markdown).not.toContain("title: Welcome");
   expect(markdown.endsWith("| 1 | 2 |\n")).toBe(true);
 });
 
 test("a page with no description goes straight from its title to its text", () => {
-  expect(pageMarkdown(pageAt("/docs/reference"))).toBe(
+  expect(pageMarkdown(manifest, pageAt("/docs/reference"))).toBe(
     "# Reference\n\n## Main\n\nSee [home](/docs).\n",
   );
 });
 
+test("with an origin, a path is whole and a docs page's leads to its Markdown", () => {
+  const options = { origin: "https://example.com/" };
+  const welcome = pageMarkdown(manifest, pageAt("/docs"), options);
+
+  // A docs page, its fragment kept; a heading of the same page, left alone.
+  expect(welcome).toContain(
+    "[setup](https://example.com/docs/guides/setup.md#install)",
+  );
+  expect(welcome).toContain("[below](#usage)");
+  expect(pageMarkdown(manifest, pageAt("/docs/reference"), options)).toContain(
+    "[home](https://example.com/docs.md)",
+  );
+  const link = linkFor(manifest, "https://example.com");
+  expect(link("/app/sign-in?next=1")).toBe(
+    "https://example.com/app/sign-in?next=1",
+  );
+  expect(link("/docs/reference?x=1#main")).toBe(
+    "https://example.com/docs/reference.md?x=1#main",
+  );
+  expect(link("https://other.example/docs")).toBe("https://other.example/docs");
+  expect(link("//cdn.example/x")).toBe("//cdn.example/x");
+  // With no origin, every link is as written.
+  expect(linkFor(manifest, "")("/docs/reference#main")).toBe(
+    "/docs/reference#main",
+  );
+});
+
 test("llms-full.txt is every page in reading order, each after a rule and its address", () => {
-  const full = llmsFullTxt(manifest, { origin: "https://example.com/" });
+  const options = { origin: "https://example.com/" };
+  const full = llmsFullTxt(manifest, options);
   const starts = manifest.pages.map((page) =>
     full.indexOf(
       `---\n\nSource: https://example.com${page.path}\n\n# ${page.title}\n`,
@@ -51,6 +83,6 @@ test("llms-full.txt is every page in reading order, each after a rule and its ad
   expect(starts.every((start) => start > 0)).toBe(true);
   expect(starts).toEqual([...starts].sort((a, b) => a - b));
   for (const page of manifest.pages) {
-    expect(full).toContain(pageMarkdown(page).trim());
+    expect(full).toContain(pageMarkdown(manifest, page, options).trim());
   }
 });
