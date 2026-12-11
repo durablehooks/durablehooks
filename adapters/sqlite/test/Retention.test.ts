@@ -423,6 +423,69 @@ describe("Retention on SQLite", () => {
       }).pipe(Effect.provide(NoRetries)),
   );
 
+  it.effect(
+    "a batch is filled with held requests past seven days once the rest that aged out are in it",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* keepFor(Duration.days(30));
+        // Held, and past the whole retention by the run: found as aged
+        // out and as held alike.
+        for (let i = 0; i < Retention.batchSize - 40; i++) {
+          yield* receive({ held: true });
+        }
+        yield* TestClock.adjust(Duration.days(23));
+        // Held, eight days old by the run: past a held request's seven.
+        for (let i = 0; i < Retention.batchSize; i++) {
+          yield* receive({ held: true });
+        }
+        yield* TestClock.adjust(Duration.days(8));
+
+        const first = yield* run;
+        expect(first.requests).toBe(Retention.batchSize);
+        expect(first.nextRunAt).toEqual(
+          DateTime.addDuration(yield* DateTime.now, Retention.again),
+        );
+        const second = yield* run;
+        expect(second.requests).toBe(Retention.batchSize - 40);
+        expect((yield* rows).requests).toBe(0);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "a request stored long after it was received is still woken for, and goes",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* keepFor(Duration.days(3));
+        // Received two minutes before it was stored, so before its
+        // identifier was made.
+        const receivedAt = DateTime.subtractDuration(
+          DateTime.makeUnsafe(start),
+          Duration.minutes(2),
+        );
+        yield* (yield* Requests).receive(
+          receiveInput({ targets: [], receivedAt }),
+        );
+        // The moment it ages out.
+        yield* TestClock.adjust(
+          Duration.subtract(Duration.days(3), Duration.minutes(2)),
+        );
+
+        const first = yield* run;
+        // Whether or not this run finds it, it is not left with no run to
+        // come.
+        if (first.requests === 0) {
+          expect(first.nextRunAt).toEqual(
+            DateTime.addDuration(yield* DateTime.now, Retention.atMostEvery),
+          );
+          yield* TestClock.adjust(Retention.atMostEvery);
+          expect((yield* run).requests).toBe(1);
+        }
+        expect((yield* rows).requests).toBe(0);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
   it.effect("a paused environment is pruned all the same", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(start);
