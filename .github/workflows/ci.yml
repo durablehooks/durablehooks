@@ -33,6 +33,7 @@ on:
   pull_request:
   merge_group:
   workflow_call:
+  workflow_dispatch:
 
 # A new push to a pull request cancels its run in progress; runs for main
 # always finish, so every commit there has a result.
@@ -50,7 +51,9 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
         id: setup
         with:
           save: "true"
@@ -96,7 +99,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Restore the Workers' bundles
         id: bundles
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -152,7 +157,9 @@ jobs:
       DURABLEHOOKS_E2E_REQUIRE_CHROME: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Restore the Workers' bundles
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -160,8 +167,9 @@ jobs:
           key: bundles-${{ runner.os }}-${{ github.sha }}
           restore-keys: bundles-${{ runner.os }}-
       - name: End-to-end journeys
-        run: bun run test:e2e e2e/journeys/${{ matrix.half }}
+        run: bun run test:e2e "e2e/journeys/$HALF"
         env:
+          HALF: ${{ matrix.half }}
           # A failing run keeps its directory, with every process's log and
           # Chrome's screenshots; put it where the upload below finds it.
           TMPDIR: ${{ runner.temp }}
@@ -180,7 +188,9 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Restore the Workers' bundles
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -209,6 +219,28 @@ jobs:
     steps:
       - name: Every job passed
         if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        env:
+          RESULTS: ${{ join(needs.*.result, ', ') }}
         run: |
-          echo "A required job did not pass: ${{ join(needs.*.result, ', ') }}"
+          echo "A required job did not pass: $RESULTS"
           exit 1
+
+  # A dispatched run's check does not count on the version pull request.
+  # main requires CI from GitHub Actions (15368), so use this run's token
+  # to report that status on its commit. The queue tests its own merge_group.
+  report:
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/changeset-release/main'
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - run: >-
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA"
+          -f context=CI -f state="$STATE"
+          -f description="CI on the version pull request"
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.ci.result == 'success' && 'success' || 'failure' }}

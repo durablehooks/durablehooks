@@ -1,6 +1,6 @@
 /**
  * Builds `dh` as the package npm would publish, `durablehooks`, into a
- * directory ready for `npm publish` (`apps/cli/dist-npm/`, gitignored):
+ * directory ready for `npm stage publish` (`apps/cli/dist-npm/`, gitignored):
  *
  * - `dh.js`: the whole CLI bundled for Node 22.18 or later, one file with
  *   `#!/usr/bin/env node`, installed as both `dh` and `durablehooks`.
@@ -225,10 +225,15 @@ export const buildPackage = async (
     version: own.version,
     description: own.description,
     license: own.license,
+    repository: {
+      type: "git",
+      url: "git+https://github.com/durablehooks/durablehooks.git",
+      directory: "apps/cli",
+    },
     homepage: "https://durablehooks.com/docs/cli",
     keywords: ["webhooks", "cli", "durablehooks"],
     type: "module",
-    bin: { dh: "./dh.js", durablehooks: "./dh.js" },
+    bin: { dh: "dh.js", durablehooks: "dh.js" },
     exports: {
       "./config": { types: "./config.d.ts", default: "./config.js" },
       "./package.json": "./package.json",

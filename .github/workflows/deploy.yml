@@ -35,9 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
-      contents: read
-      actions: read
-      pull-requests: read
+      contents: read # commits, their trees and comparisons
+      actions: read # CI's runs of a candidate
+      pull-requests: read # the pull request a commit squashed
     outputs:
       commit: ${{ steps.find.outputs.commit }}
     steps:
@@ -83,7 +83,12 @@ jobs:
     name: CI
     needs: verified
     if: ${{ needs.verified.outputs.commit == '' }}
-    uses: ./.github/workflows/ci.yml
+    # GitHub checks the permissions of every called job, even report,
+    # which runs only on the version branch.
+    permissions:
+      contents: read
+      statuses: write
+    uses: $/.github/workflows/ci.yml
 
   deploy:
     name: Deploy
@@ -154,7 +159,9 @@ jobs:
       DURABLEHOOKS_MAIL_FROM: noreply@mail.durablehooks.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Check the credentials are set
         run: bun alchemy provider check-env
       # One message in Slack per deploy, posted as it starts and edited to

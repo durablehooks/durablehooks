@@ -65,6 +65,10 @@
     "devtools": "bun run --filter @durablehooks/web devtools",
     "devtools:dispatch": "bun run --filter @durablehooks/web devtools:dispatch",
     "build": "bun run --filter @durablehooks/web build",
+    "changeset": "changeset",
+    "version-packages": "changeset version && bun install --lockfile-only --ignore-scripts",
+    "release": "bun scripts/release.ts",
+    "stage": "bun scripts/stage/main.ts",
     "build:dh": "bun apps/cli/scripts/BuildPackage.ts",
     "repos:sync": "bun scripts/sync-repos.ts",
     "prepare": "bun scripts/sync-repos.ts"
@@ -73,6 +77,7 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/cloudflare-runtime": "catalog:",
     "@alchemy.run/test": "catalog:",
+    "@changesets/cli": "3.1.0",
     "@durablehooks/admin": "workspace:*",
     "@durablehooks/alerter": "workspace:*",
     "@durablehooks/alerts": "workspace:*",

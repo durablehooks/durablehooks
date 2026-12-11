@@ -381,8 +381,9 @@ apps/          thin deployables: wiring only, no business rules
                  dependencies, into `dist-npm/`, with `durablehooks/config`
                  as JavaScript and its types written out; `npm/README.md`
                  is the package's; `test/Package.test.ts` installs it as
-                 npm would; `.github/workflows/release-dh.yml` publishes
-                 it, by hand or on a tag `dh-v*`. A release says once a
+                 npm would. On main, `.github/workflows/release-dh.yml`
+                 opens the version pull request or stages the package
+                 for approval (CONTRIBUTING.md, "Releases"). A release says once a
                  day on stderr when a newer one is on npm (`UpdateCheck.ts`,
                  `UpdateRules.ts`; its version is `Version.ts`, written in
                  by the build)
@@ -700,7 +701,9 @@ acme/          Acme, the canary: a customer of the hosted service, as a
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
-scripts/       sync-repos.ts
+scripts/       sync-repos.ts, release.ts (stages dh and marks the version
+               with a GitHub release and tag dh-v<version>), stage/ (bun
+               stage, where a maintainer approves it with npm and 2FA)
 patches/       bun patches of Alchemy (`patchedDependencies` in
                `package.json`), each keyed to the exact version the catalog
                pins, so a new Alchemy needs each made again with
