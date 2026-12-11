@@ -5,9 +5,7 @@
  * takes them as its props.
  *
  * Sign-in and sign-up are the dashboard's, which this origin serves under
- * `/app`. The docs are this origin's too, under `/docs` (`Docs.ts`). The
- * API has no reference page yet, and the docs are for people using the
- * product, not running it, so those two links are the repository's README.
+ * `/app`. The docs are this origin's too, under `/docs` (`Docs.ts`).
  */
 import { Schema } from "effect";
 
@@ -18,8 +16,8 @@ export const Links = Schema.Struct({
   home: Schema.String,
   /** The home page's receiving section. */
   receive: Schema.String,
-  /** The home page's sending section. */
-  send: Schema.String,
+  /** The home page's delivering section. */
+  deliver: Schema.String,
   pricing: Schema.String,
   signIn: Schema.String,
   signUp: Schema.String,
@@ -30,10 +28,8 @@ export const Links = Schema.Struct({
   cli: Schema.String,
   /** "See the config": the config file this repository develops against. */
   config: Schema.String,
-  /** "API reference". */
-  apiReference: Schema.String,
-  /** "Read the deploy guide", for self-hosting. */
-  deployGuide: Schema.String,
+  /** The API card's link: the docs page on API keys, how the API is called. */
+  apiKeys: Schema.String,
 });
 
 export type Links = typeof Links.Type;
@@ -47,7 +43,7 @@ export const make = (
 ): Links => ({
   home: "/",
   receive: "/#receive",
-  send: "/#send",
+  deliver: "/#deliver",
   pricing: "/pricing",
   signIn: "/app/sign-in",
   signUp: "/app/sign-up",
@@ -56,8 +52,7 @@ export const make = (
   licence: `${repo}/blob/main/LICENSE`,
   cli: "/docs/cli",
   config: `${repo}/blob/main/durablehooks.config.ts`,
-  apiReference: `${repo}#readme`,
-  deployGuide: `${repo}#readme`,
+  apiKeys: "/docs/api-keys",
   ...overrides,
 });
 

@@ -1,7 +1,7 @@
 /**
  * What the content calls a mark, drawn: a brand's logo or a named icon,
- * and the name that goes with it. The lists of where webhooks can be sent
- * and where an alert goes are made of these.
+ * and the name that goes with it. The list of where an alert goes is made
+ * of these.
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
@@ -32,5 +32,5 @@ export const Emblem = <M>(
           "aria-label": label,
           "aria-hidden": label === undefined ? "true" : undefined,
         })
-        .class(cn("shrink-0", mark.outbound === true && "text-outbound"));
+        .class(cn("shrink-0"));
 };

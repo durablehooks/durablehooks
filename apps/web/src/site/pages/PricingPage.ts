@@ -10,7 +10,7 @@ import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
 import { buttonVariants } from "#ui/button";
 import { Card } from "#ui/card";
-import { type Plan, plans, pricing } from "../Content.ts";
+import { type Plan, plans, pricing, pricingHead } from "../Content.ts";
 import { Lede, PageHead, PageTitle, Wrap } from "../components/Layout.ts";
 import { SiteFrame } from "../components/SiteFrame.ts";
 import { Ticks } from "../components/Ticks.ts";
@@ -25,12 +25,9 @@ export const PricingPage = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   head: () => [
-    Head.title("Pricing · Durablehooks"),
+    Head.title(pricingHead.title),
     HtmlHead.lang("en"),
-    HtmlHead.meta({
-      name: "description",
-      content: `${pricing.heading}. ${pricing.lede}`,
-    }),
+    HtmlHead.meta({ name: "description", content: pricingHead.description }),
   ],
   view: (h) => {
     const { links } = h.props;

@@ -91,14 +91,6 @@
   --color-logo-paypal: var(--logo-paypal);
   --color-logo-twitch: var(--logo-twitch);
   --color-logo-cloudflare: var(--logo-cloudflare);
-  --color-logo-amazonsqs: var(--logo-amazonsqs);
-  --color-logo-amazons3: var(--logo-amazons3);
-  --color-logo-googlepubsub: var(--logo-googlepubsub);
-  --color-logo-rabbitmq: var(--logo-rabbitmq);
-  --color-logo-snowflake: var(--logo-snowflake);
-  --color-logo-datadog: var(--logo-datadog);
-  --color-logo-microsoftteams: var(--logo-microsoftteams);
-  --color-logo-pagerduty: var(--logo-pagerduty);
   --color-transparent: transparent;
   --color-current: currentColor;
 

@@ -202,7 +202,10 @@ Code loads each when its situation arises; another agent reads the file:
   hand-out, its claim, the sweep, replays and the pause
   (`verify-handout`).
 
-`/harden` makes one repeated mistake impossible, as one PR.
+`/harden` makes one repeated mistake impossible, as one PR. `/search`
+audits the public site and docs for search engines and answer engines
+(what to add, edit and remove, kept in `docs/search.md`), and does what
+the person picks, as one PR.
 
 ## Where things go
 

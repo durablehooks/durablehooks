@@ -109,10 +109,36 @@ describe("the docs", () => {
     expect(page).toContain(VerifySnippets.variable);
   });
 
-  test("llms.txt lists every page", () => {
+  test("llms.txt lists every page, by its Markdown", () => {
     const text = rendered.texts.get("/docs/llms.txt") ?? "";
     for (const page of manifest.pages) {
-      expect(text).toContain(`[${page.title}](${page.path})`);
+      expect(text).toContain(`[${page.title}](${page.path}.md)`);
+    }
+  });
+
+  test("each page's Markdown is its title, its description and its source", () => {
+    for (const page of manifest.pages) {
+      const markdown = rendered.markdown.get(`${page.path}.md`) ?? "";
+      expect(markdown.startsWith(`# ${page.title}\n\n`)).toBe(true);
+      if (page.description !== null) {
+        expect(markdown).toContain(`\n\n${page.description}\n\n`);
+      }
+      expect(markdown).toContain(page.markdown.trim());
+      // Never the frontmatter it was written with.
+      expect(markdown).not.toMatch(/^title: /m);
+    }
+  });
+
+  test("each page names its Markdown in its head, and the Markdown exists", () => {
+    for (const page of manifest.pages) {
+      const body = rendered.pages.get(page.path) ?? "";
+      const head = /<head>(.*?)<\/head>/s.exec(body)?.[1] ?? "";
+      const alternate =
+        /<link rel="alternate" type="text\/markdown" href="([^"]+)" \/>/.exec(
+          head,
+        )?.[1];
+      expect(alternate).toBe(`${page.path}.md`);
+      expect(rendered.markdown.has(alternate ?? "")).toBe(true);
     }
   });
 });

@@ -1,7 +1,7 @@
 /**
  * The small square an icon sits in above a feature's title, filled with
  * the colour of the direction the feature belongs to: blue for receiving,
- * orange for sending, both for both, and ink for a tool.
+ * orange for delivering, both for both, and ink for a tool.
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";

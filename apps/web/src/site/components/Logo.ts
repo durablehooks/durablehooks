@@ -1,5 +1,5 @@
 /**
- * A brand's logo. The home page shows some thirty of them, a few more than
+ * A brand's logo. The home page shows some twenty of them, a few more than
  * once, and each is a long path: so every path is written into the page
  * one time, as a symbol (`LogoSprite`), and a `Logo` is a few bytes that
  * point at it. Nothing is fetched for them.
@@ -28,14 +28,6 @@ const colours: Readonly<Partial<Record<BrandKey, string>>> = {
   paypal: "text-logo-paypal",
   twitch: "text-logo-twitch",
   cloudflare: "text-logo-cloudflare",
-  amazonsqs: "text-logo-amazonsqs",
-  amazons3: "text-logo-amazons3",
-  googlepubsub: "text-logo-googlepubsub",
-  rabbitmq: "text-logo-rabbitmq",
-  snowflake: "text-logo-snowflake",
-  datadog: "text-logo-datadog",
-  microsoftteams: "text-logo-microsoftteams",
-  pagerduty: "text-logo-pagerduty",
 };
 
 /** The class for a brand's colour, or nothing for a brand that has none. */
