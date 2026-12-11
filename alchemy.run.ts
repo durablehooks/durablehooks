@@ -204,9 +204,7 @@ export const workers = Effect.gen(function* () {
   }
   // A deployed stage sells Free as `Plan.ts` writes it: a smaller
   // allowance is for a test on this machine.
-  const freeAllowance = yield* BillingSettings.freeAllowance.pipe(
-    Effect.orDie,
-  );
+  const freeAllowance = yield* BillingSettings.freeAllowance.pipe(Effect.orDie);
   if (Option.isSome(freeAllowance) && !local) {
     return yield* Effect.die(
       `${BillingSettings.freeAllowanceSetting} is for a local stack only: a deployed stage gives Free the allowance in contexts/billing/src/domain/Plan.ts. Unset it to deploy.`,

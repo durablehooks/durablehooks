@@ -723,6 +723,7 @@ test(
       requests: expected.requests + 1,
       request_bytes: expected.request_bytes + bodyBytes,
       deliveries: expected.deliveries + 1,
+      billable: expected.billable + 1,
       attempts: expected.attempts + 1,
       delivered: expected.delivered + 1,
     };

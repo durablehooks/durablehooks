@@ -20,7 +20,7 @@
  * without terms, so nothing an environment keeps of them changes.
  *
  * The meter is the one place billing's rule meets the object's shape, as
- * `EnvironmentLive.ts` is where routing's answer becomes delivery's input.
+ * `EnvironmentCore.ts` is where routing's answer becomes delivery's input.
  */
 import { BillingPeriod } from "@durablehooks/billing/domain/BillingPeriod";
 import type { Plan } from "@durablehooks/billing/domain/Plan";

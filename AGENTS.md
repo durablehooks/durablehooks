@@ -95,7 +95,10 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   stack of its own with a probe Worker in the meter's place; what the
   object counts and reports, and when (a replay's delivery, a pause, a
   purge's final reports, a held webhook on `requests_rejected`, a test
-  event on no meter), is `apps/environment/test/Usage.test.ts`.
+  event on no meter), is `apps/environment/test/Usage.test.ts`, and
+  what it does with the terms a settle tells it (a webhook refused, a
+  held one kept nowhere, a test event taken, the terms' days of history)
+  `Terms.test.ts` beside it.
   `billing.test.ts` is a plan held through the stack, with billing and
   mail on and Free's allowance made small: webhooks counted, the meter's
   terms, and ingest's 429 past 110%, a test event still taken and another

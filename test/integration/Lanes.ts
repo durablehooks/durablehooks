@@ -21,6 +21,8 @@
  *   file's receivers are; `secrets-key` deploys its stack again with other
  *   keyrings, and walks every environment there is; `usage-object` is a
  *   stack of its own making, with a probe in the meter's place.
+ * - `billing` holds its workspaces to Free with an allowance of five, which
+ *   would refuse every other file's webhooks and its third environment.
  * - `local-d1` deploys nothing.
  *
  * A setting that differs between the files of a lane (who may sign up, who
@@ -94,6 +96,8 @@ export const owned: ReadonlyArray<string> = [
   "DURABLEHOOKS_SLACK_API_URL",
   "DURABLEHOOKS_DOMAIN",
   "DURABLEHOOKS_RETENTION_DAYS",
+  "DURABLEHOOKS_BILLING",
+  "DURABLEHOOKS_FREE_ALLOWANCE",
 ];
 
 const passkeys = ["owner", "other", "disabled", "removes", "tenant"];
@@ -225,6 +229,20 @@ export const lanes = {
     settings: {
       // The probe calls objects by their identifiers.
       DURABLEHOOKS_AUTH: "false",
+    },
+  },
+  billing: {
+    files: ["billing.test.ts"],
+    settings: {
+      DURABLEHOOKS_AUTH: "true",
+      // Invitations need mail, and every account confirms its address.
+      DURABLEHOOKS_MAIL_FROM: "noreply@mail.example.test",
+      DURABLEHOOKS_BILLING: "true",
+      // So 110% of it is the sixth billable delivery.
+      DURABLEHOOKS_FREE_ALLOWANCE: "5",
+      DURABLEHOOKS_SIGNUP_ALLOWLIST: list(
+        ...["owner", "limited", "filled"].map((who) => person("billing", who)),
+      ),
     },
   },
   "local-d1": {

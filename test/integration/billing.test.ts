@@ -24,10 +24,10 @@
  * confirms its address with the code it is mailed, `Mailbox.ts`), and
  * billing on (`DURABLEHOOKS_BILLING`), with Free's allowance made 5
  * (`DURABLEHOOKS_FREE_ALLOWANCE`, a local stack's only), so 110% of it is
- * the sixth billable delivery. Reports go every second
- * (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`). Every other file has billing off,
- * the default, and nothing is ever refused there: `usage.test.ts` sends
- * webhooks past this allowance and the plan's own.
+ * the sixth billable delivery: the `billing` lane's settings
+ * (`Lanes.ts`). Every other lane has billing off, the default, and nothing
+ * is ever refused there: `usage.test.ts` sends webhooks past this
+ * allowance and the plan's own.
  */
 import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
@@ -42,28 +42,17 @@ import { DateTime, Effect, Redacted, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
+import * as Lanes from "./Lanes.ts";
 import * as Mailbox from "./Mailbox.ts";
 import * as Stack from "./Stack.ts";
 
-/** Addresses no other run used, so no mail but this run's names them. */
-const run = crypto.randomUUID().slice(0, 8);
-const address = (who: string) => `billing-${who}-${run}@example.test`;
+/** Addresses no other file or run used, so no mail but this file's names them. */
+const address = (who: string) => Lanes.person("billing", who);
 const owner = address("owner");
 const limited = address("limited");
 const filled = address("filled");
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-Stack.setting(
-  "DURABLEHOOKS_SIGNUP_ALLOWLIST",
-  [owner, limited, filled].join(","),
-);
-Stack.setting("DURABLEHOOKS_MAIL_FROM", "noreply@mail.example.test");
-Stack.setting("DURABLEHOOKS_BILLING", "true");
-Stack.setting("DURABLEHOOKS_FREE_ALLOWANCE", "5");
-// Reports within a second of a count, so the meter decides within seconds.
-Stack.setting("DURABLEHOOKS_USAGE_FLUSH_SECONDS", "1");
-
-const { test, stack } = Stack.make();
+const { test, stack } = Stack.make({ signUp: [owner, limited, filled] });
 
 const password = "correct horse battery staple";
 const timeout = { timeout: 180_000 };

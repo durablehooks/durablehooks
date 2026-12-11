@@ -4,7 +4,7 @@
  * history (a held webhook the shorter of those and seven), and until when
  * to refuse a sender's webhooks, or the held ones. This is the shape on the object's call; the delivery
  * context keeps the same in its own words (`Limits`), and `limitsOf` is
- * the one place that maps one to the other, as `EnvironmentLive.ts` joins
+ * the one place that maps one to the other, as `EnvironmentCore.ts` joins
  * the contexts.
  *
  * Every field `null` is the terms of no plan: refuse nothing, and keep
