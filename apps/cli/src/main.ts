@@ -25,9 +25,20 @@
  * This module only puts the program together: the root command and what it
  * gives every command are in `Dh.ts`, each command in `commands/`, what a
  * failure says in `Failures.ts`, and how Ctrl-C ends one in `Stopping.ts`.
+ *
+ * It runs on Bun and on Node (22.18 or later, which loads a `.ts` config
+ * file by stripping its types), and this module alone says which: it gives
+ * the program the runtime's own services (files, standard input, the
+ * terminal, child processes) and its WebSocket, which on both sends
+ * headers. Nothing else in `dh` names either runtime: the rest uses
+ * Effect's platform services or `node:` modules, which Bun runs too.
+ * `test/Node.test.ts` runs `dh` on Node.
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Effect } from "effect";
+import * as BunSocket from "@effect/platform-bun/BunSocket";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import { Effect, Layer } from "effect";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { activity } from "./commands/Activity.ts";
@@ -53,6 +64,24 @@ import { workspaces } from "./commands/Workspaces.ts";
 import { dh } from "./Dh.ts";
 import * as Failures from "./Failures.ts";
 import * as Stopping from "./Stopping.ts";
+
+/** The runtime `dh` is running on: Bun's services on Bun, Node's on Node. */
+const platform =
+  typeof process.versions.bun === "string"
+    ? {
+        layer: Layer.merge(
+          BunServices.layer,
+          BunSocket.layerWebSocketConstructor,
+        ),
+        runMain: BunRuntime.runMain,
+      }
+    : {
+        layer: Layer.merge(
+          NodeServices.layer,
+          NodeSocket.layerWebSocketConstructor,
+        ),
+        runMain: NodeRuntime.runMain,
+      };
 
 dh.pipe(
   Command.withSubcommands([
@@ -81,6 +110,6 @@ dh.pipe(
   Command.run({ version: "0.0.0" }),
   Failures.handled,
   Effect.provide(FetchHttpClient.layer),
-  Effect.provide(BunServices.layer),
-  BunRuntime.runMain({ teardown: Stopping.teardown }),
+  Effect.provide(platform.layer),
+  platform.runMain({ teardown: Stopping.teardown }),
 );

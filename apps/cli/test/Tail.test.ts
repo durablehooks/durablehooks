@@ -9,6 +9,7 @@
  * The sockets are real and the clock is the test's, as in `Listen.test.ts`:
  * `until` lets the sockets work, a little at a time, and moves the clock.
  */
+import * as BunSocket from "@effect/platform-bun/BunSocket";
 import { describe, expect } from "bun:test";
 import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import * as Relay from "@durablehooks/api/Relay";
@@ -201,7 +202,10 @@ const tailing = <E>(
           }),
       },
       Effect.void,
-    ).pipe(Effect.forkChild);
+    ).pipe(
+      Effect.provide(BunSocket.layerWebSocketConstructor),
+      Effect.forkChild,
+    );
     return { events, printed, fiber };
   });
 

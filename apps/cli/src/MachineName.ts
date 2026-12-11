@@ -7,6 +7,7 @@
  * It is a label and nothing more: trimmed, cut to the protocol's limit,
  * never compared or trusted. Who is listening is the principal.
  */
+import { execFileSync } from "node:child_process";
 import { hostname } from "node:os";
 import {
   machineNameMaxLength,
@@ -67,13 +68,13 @@ const computerName = Effect.sync((): Option.Option<string> => {
     return Option.none();
   }
   try {
-    const answer = Bun.spawnSync(["scutil", "--get", "ComputerName"], {
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    return answer.exitCode === 0
-      ? Option.some(answer.stdout.toString())
-      : Option.none();
+    // Throws when it cannot run or ends with anything but 0.
+    return Option.some(
+      execFileSync("scutil", ["--get", "ComputerName"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    );
   } catch {
     return Option.none();
   }
