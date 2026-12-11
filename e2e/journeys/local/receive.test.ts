@@ -223,6 +223,15 @@ journey(
     expect(stripeLine).toMatch(
       /  POST +\/stripe  .*  payment_intent\.succeeded  data\.object\.amount=2000$/,
     );
+    // Text is shown without its JSON quotes; `--json` keeps them.
+    const currency = yield* dh.run(
+      "requests",
+      "list",
+      "--field",
+      "data.object.currency",
+    );
+    expect(currency.code).toBe(0);
+    expect(currency.stdout).toMatch(/  data\.object\.currency=usd$/m);
     const page = yield* dh.json(
       Schema.Struct({
         items: Schema.Array(

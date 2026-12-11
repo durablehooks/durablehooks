@@ -4,11 +4,11 @@
  * deliveries, and by time.
  *
  * A row is what it is, how its deliveries stand, and when it arrived.
- * It is marked when its verdict needs a look (held, or failed and
- * delivered anyway; nothing when it was verified, which is the usual, or
- * not checked) and as a test event when it is one. A held request has no
- * deliveries, and says it is held where they would be, never "Not
- * routed". Its identifier and size are the request's own page's, one
+ * It is marked when its verdict failed and it was delivered anyway
+ * (report mode; nothing when it was verified, which is the usual, or not
+ * checked) and as a test event when it is one. A held request has no
+ * deliveries, and says it is held once, where they would be (`Held`),
+ * never "Not routed", and is not marked beside its name. Its identifier and size are the request's own page's, one
  * click away. With none yet, it shows the address to send them to, to
  * copy, and no sentence about it.
  *
@@ -157,6 +157,13 @@ const isSince = Schema.is(Since.Since);
 const flagged = (verification: RequestListEntry["verification"]): boolean =>
   Verdict.markOf(verification) !== null &&
   Verdict.markOf(verification) !== "verified";
+
+/**
+ * Whether a row is marked beside its name: its verdict is flagged and it
+ * is not held, which its Deliveries column says (`Held`) in its place.
+ */
+const marked = (item: RequestListEntry): boolean =>
+  flagged(item.verification) && !item.held;
 
 const deliveriesChoices = [
   { value: "", label: "Any" },
@@ -537,33 +544,40 @@ export const RequestsPageNoDeps = Html.component({
                         .children(`${item.method} ${item.path}`),
                     ],
               ),
-            (flagged(item.verification) || item.test) &&
+            (marked(item) || item.test) &&
               h.span
                 .class(cn("ml-2 inline-flex gap-1 align-middle"))
                 .children(
-                  flagged(item.verification) &&
-                    VerdictMark(h, item.verification),
+                  marked(item) && VerdictMark(h, item.verification),
                   item.test && TestMark(h),
                 ),
           ),
           columns.map((path) => {
-            const value = item.fields[path] ?? null;
-            return TableCell(h, { class: cn("max-w-48 font-mono text-xs") })
+            const value = Columns.cell(path, item.fields[path] ?? null);
+            return TableCell(h, {
+              class: cn("max-w-48", value.json && "font-mono text-xs"),
+            })
               .key(`column:${path}`)
-              .attr("title", value ?? `Nothing at ${path}`)
+              .attr("title", value.title)
               .children(
-                value ??
-                  h.span
-                    .class(cn("text-faint-foreground"))
-                    .attr("aria-label", "None")
-                    .children("–"),
+                value.empty
+                  ? h.span
+                      .class(cn("text-faint-foreground"))
+                      .attr("aria-label", "None")
+                      .children(value.text)
+                  : value.faint
+                    ? h.span
+                        .class(cn("text-faint-foreground"))
+                        .children(value.text)
+                    : value.text,
               );
           }),
           TableCell(h).children(
             item.held
               ? Status(h)
+                  .attr("data-slot", "held")
                   .attr("title", "Failed verification: not delivered")
-                  .children(Dot(h, { tone: "destructive" }), "Not delivered")
+                  .children(Dot(h, { tone: "destructive" }), "Held")
               : DeliverySummary(h, item.deliveries),
           ),
           TableCell(h, { align: "end", class: cn("text-muted-foreground") })

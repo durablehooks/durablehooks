@@ -8,10 +8,16 @@
  * it: a path the API would refuse is passed over, each is kept once, and
  * no more than three. A path typed into the Columns control is checked
  * strictly, and told why it is refused (`refusal`).
+ *
+ * A cell shows its value as the delivery context's `shown` says, the rule
+ * `dh requests list --field` keeps too: a string without its quotes,
+ * `null` faint and apart from the `—` of nothing at the path, an object or
+ * array as JSON (`cell`).
  */
 import {
   FieldPath,
   maxFields,
+  shown,
   split,
 } from "@durablehooks/delivery/domain/FieldPath";
 import { Schema } from "effect";
@@ -52,4 +58,57 @@ export const refusal = (
     return `At most ${max} columns. Remove one to add another.`;
   }
   return null;
+};
+
+/**
+ * What a column's cell shows of a row's value, and what its title says:
+ * the same text, or for nothing at the path, that there is nothing there.
+ * `faint` for JSON's `null` and an empty cell, `empty` for nothing at
+ * the path, `json` for an object or array, which is set in monospace.
+ */
+export const cell = (
+  path: string,
+  value: string | null,
+): {
+  readonly text: string;
+  readonly title: string;
+  readonly faint: boolean;
+  readonly empty: boolean;
+  readonly json: boolean;
+} => {
+  const read = shown(value);
+  switch (read.kind) {
+    case "Missing":
+      return {
+        text: "—",
+        title: `Nothing at ${path}`,
+        faint: true,
+        empty: true,
+        json: false,
+      };
+    case "Null":
+      return {
+        text: "null",
+        title: "null",
+        faint: true,
+        empty: false,
+        json: false,
+      };
+    case "Text":
+      return {
+        text: read.text,
+        title: read.text,
+        faint: false,
+        empty: false,
+        json: false,
+      };
+    case "Json":
+      return {
+        text: read.text,
+        title: read.text,
+        faint: false,
+        empty: false,
+        json: true,
+      };
+  }
 };

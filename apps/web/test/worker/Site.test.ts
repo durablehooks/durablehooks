@@ -4,8 +4,10 @@
  * `test/site/Pages.test.ts`.
  */
 import { describe, expect, it } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { HttpServerResponse } from "effect/http";
+import { site as docsSite } from "../../src/site/Docs.ts";
+import * as Favicon from "../../src/worker/Favicon.ts";
 import * as Links from "../../src/site/Links.ts";
 import * as Render from "../../src/site/Render.ts";
 import * as Site from "../../src/worker/Site.ts";
@@ -66,6 +68,7 @@ describe("pages", () => {
     const other = Site.make({
       pages: new Map([["/about", "<p>About</p>"]]),
       texts: new Map(),
+      xml: new Map(),
       scripted: new Set(),
       notFound: "<p>Nothing</p>",
     });
@@ -128,6 +131,92 @@ describe("the docs", () => {
     expect(
       site.respond({ method: "HEAD", path: "/docs/llms.txt" }).body,
     ).toBeNull();
+  });
+});
+
+const origin = "https://durablehooks.test";
+const hosted = await Effect.runPromise(
+  Site.render(Links.defaults, Option.some(origin)),
+);
+
+describe("for crawlers", () => {
+  const fetch = (path: string, ifNoneMatch?: string) =>
+    hosted.respond({ method: "GET", path, ifNoneMatch });
+
+  it("the sitemap is XML, cached as the pages are", () => {
+    const reply = fetch("/sitemap.xml");
+
+    expect(reply.status).toBe(200);
+    expect(reply.headers["content-type"]).toBe(
+      "application/xml; charset=utf-8",
+    );
+    expect(reply.headers["cache-control"]).toBe(
+      "public, max-age=0, must-revalidate",
+    );
+    expect(reply.headers["x-content-type-options"]).toBe("nosniff");
+    expect(fetch("/sitemap.xml", reply.headers.etag).status).toBe(304);
+    expect(
+      hosted.respond({ method: "HEAD", path: "/sitemap.xml" }).body,
+    ).toBeNull();
+  });
+
+  it("the sitemap lists the site's pages and every docs page, each whole", () => {
+    const body = bodyOf(fetch("/sitemap.xml"));
+    const listed = Array.from(
+      body.matchAll(/<loc>([^<]+)<\/loc>/g),
+      (match) => match[1],
+    );
+    const docs = docsSite.navigation.flatMap((group) =>
+      group.pages.map((name) => (name === "index" ? "/docs" : `/docs/${name}`)),
+    );
+
+    expect(body.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(
+      true,
+    );
+    expect(body).toContain(
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    );
+    expect(listed.sort()).toEqual(
+      ["/", "/pricing", ...docs].map((path) => `${origin}${path}`).sort(),
+    );
+    // Every address it lists is a page the site serves.
+    for (const address of listed) {
+      expect(fetch((address ?? "").slice(origin.length)).status).toBe(200);
+    }
+  });
+
+  it("robots.txt keeps crawlers out of the dashboard and names the sitemap", () => {
+    const reply = fetch("/robots.txt");
+
+    expect(reply.status).toBe(200);
+    expect(reply.headers["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(reply.headers["cache-control"]).toBe(
+      "public, max-age=0, must-revalidate",
+    );
+    expect(bodyOf(reply).split("\n")).toEqual([
+      "User-agent: *",
+      "Disallow: /app/",
+      "",
+      `Sitemap: ${origin}/sitemap.xml`,
+      "",
+    ]);
+  });
+
+  it("with no origin known, there is no sitemap and robots.txt names none", () => {
+    expect(get("/sitemap.xml").status).toBe(404);
+    expect(bodyOf(get("/robots.txt"))).toBe("User-agent: *\nDisallow: /app/\n");
+  });
+
+  it("the icon is cached for a week by the asset layer, where it is served", () => {
+    // `/favicon.ico` is a static file, answered before the site is asked;
+    // these are the rules the asset layer is given for it.
+    const lines = Favicon.headersRule.trimEnd().split("\n");
+
+    expect(lines[0]).toBe("/favicon.ico");
+    expect(lines.slice(1)).toEqual([
+      "  Cache-Control: public, max-age=604800",
+      "  X-Content-Type-Options: nosniff",
+    ]);
   });
 });
 
@@ -265,7 +354,6 @@ describe("other requests", () => {
     "/sign-up",
     "/device",
     "/portal/abc",
-    "/favicon.ico",
   ]) {
     it(`${path} is the 404 page`, () => {
       const reply = get(path);

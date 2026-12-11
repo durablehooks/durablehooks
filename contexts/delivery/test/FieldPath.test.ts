@@ -65,4 +65,64 @@ describe("FieldPath", () => {
     expect(FieldPath.split(" a, b.c ,,")).toEqual(["a", "b.c"]);
     expect(FieldPath.split("")).toEqual([]);
   });
+
+  const cutString = FieldPath.capped(JSON.stringify("y".repeat(300)));
+  const cutObject = FieldPath.capped(JSON.stringify({ a: "z".repeat(300) }));
+
+  test.each([
+    [
+      "a string, without its quotes",
+      '"cus_Qe81"',
+      { kind: "Text", text: "cus_Qe81" },
+    ],
+    ["a string's escapes, read", '"a\\"b"', { kind: "Text", text: 'a"b' }],
+    ["a number, as it is", "1200", { kind: "Text", text: "1200" }],
+    ["a decimal, as it is", "12.5", { kind: "Text", text: "12.5" }],
+    ["a boolean, as it is", "true", { kind: "Text", text: "true" }],
+    ["JSON's null, apart", "null", { kind: "Null" }],
+    ["nothing at the path, apart", null, { kind: "Missing" }],
+    ["an object, as JSON", '{"a":1}', { kind: "Json", text: '{"a":1}' }],
+    ["an array, as JSON", "[1,2]", { kind: "Json", text: "[1,2]" }],
+    [
+      "a string cut short, without its opening quote, with its ellipsis",
+      cutString,
+      { kind: "Text", text: cutString.slice(1) },
+    ],
+    [
+      "an object cut short, as it was",
+      cutObject,
+      { kind: "Json", text: cutObject },
+    ],
+  ] as const)("shows %s", (_, value, expected) => {
+    expect(FieldPath.shown(value)).toEqual(expected);
+  });
+
+  test("a string cut short ends with the ellipsis and no quote", () => {
+    const shown = FieldPath.shown(cutString);
+    expect(shown.kind === "Text" && shown.text.startsWith("y")).toBe(true);
+    expect(shown.kind === "Text" && shown.text.endsWith("…")).toBe(true);
+  });
+
+  test("a string cut short has its escapes read, as a whole one's are", () => {
+    const quoted = FieldPath.capped(
+      JSON.stringify(`He said "hello"\n${"y".repeat(300)}`),
+    );
+    expect(FieldPath.shown(quoted)).toEqual({
+      kind: "Text",
+      text: `He said "hello"\n${"y".repeat(179)}…`,
+    });
+  });
+
+  test.each([
+    ["a backslash", `${"y".repeat(197)}\\`],
+    ["a quote's", `${"y".repeat(197)}"`],
+    ["a control character's", `${"y".repeat(195)}\u0001`],
+  ])("an escape cut in half by the cut is left out: %s", (_, text) => {
+    // Each ends in an escape that straddles the 199th character of its
+    // JSON text, so the cut leaves half of it.
+    const cut = FieldPath.capped(JSON.stringify(`${text}${"z".repeat(50)}`));
+    const shown = FieldPath.shown(cut);
+    expect(shown.kind).toBe("Text");
+    expect(shown.kind === "Text" && shown.text).toMatch(/^y+…$/);
+  });
 });

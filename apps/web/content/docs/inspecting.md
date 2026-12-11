@@ -52,8 +52,9 @@ event type too.
 JSON body as a column of the list: type a path into the body, such as
 `data.object.amount`, and **Add**. A path is keys joined by dots, with
 `[0]` for an item of a list (`items[0].id`), and the list shows up to
-three. Each value is shown as JSON (`1200`, `"usd"`), and a dash where a
-body has nothing there or is not JSON. Remove a column with its **×** in
+three. A value is shown as it reads: text without quotes (`usd`), a
+number or `true` as it is, `null` where the body says null, an object or
+a list as JSON, and a dash where a body has nothing there or is not JSON. Remove a column with its **×** in
 the same place. The columns are part of the address, like the filters, so
 a link shows them too.
 
@@ -100,8 +101,8 @@ The field across the top of every screen searches too: see
 ### Verification
 
 A webhook whose source [verifies](/docs/verifying-signatures) and that
-failed its check is marked **Held** (it was not delivered: its deliveries
-say **Not delivered**), or **Failed, delivered** (it failed under report
+failed its check says **Held** in its Deliveries column (it was not
+delivered), or is marked **Failed, delivered** (it failed under report
 mode). One that passed is not marked: **Verification** narrows the list to
 **Verified**. A test event sent from Durablehooks is marked **Test**.
 

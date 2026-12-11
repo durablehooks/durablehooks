@@ -34,7 +34,6 @@ import {
 } from "bun:test";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { captureResourceLog } from "@alchemy.run/test/Core";
-import * as Test from "@alchemy.run/test/Bun";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import {
   CheckedAgainWire,
@@ -59,7 +58,6 @@ import * as Stack from "./Stack.ts";
 
 // Sign-in off: the probe calls objects by their identifiers.
 process.env["DURABLEHOOKS_AUTH"] = "false";
-process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 // One retry, a second after the first attempt.
 Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1");
 // Reports within a second of a count.
@@ -76,10 +74,9 @@ const UsageStack = Alchemy.Stack(
   }).pipe(Effect.provide(EnvironmentHostLive)),
 );
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-  dev: true,
-});
+// With the settings every local stack under test has: deliveries to
+// `localhost` included, which the retries below are sent to.
+const { test, beforeAll, afterAll, deploy, destroy } = Stack.harness();
 const stack = beforeAll(
   Effect.gen(function* () {
     const objectLog = yield* captureResourceLog("EnvironmentHost");
@@ -178,7 +175,11 @@ const reportsOf = (environmentId: string) =>
       .filter((report) => report.environmentId === environmentId),
   );
 
-/** Asks again every 250 milliseconds until `until` holds, for 15 seconds. */
+/**
+ * Asks again every 250 milliseconds until `until` holds, for 15 seconds.
+ * Failing, it says what it last read: a delivery's attempts say why it
+ * was not sent, which "the retry did not go out" alone did not.
+ */
 const eventually = <A>(
   read: Effect.Effect<A>,
   until: (value: A) => boolean,
@@ -186,7 +187,9 @@ const eventually = <A>(
 ) =>
   read.pipe(
     Effect.flatMap((value) =>
-      until(value) ? Effect.succeed(value) : Effect.fail(what),
+      until(value)
+        ? Effect.succeed(value)
+        : Effect.fail(`${what}; last read: ${JSON.stringify(value)}`),
     ),
     Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 60 }),
     Effect.orDie,
