@@ -234,6 +234,24 @@ it.effect(
     }),
 );
 
+it.effect(
+  "a purge has no final report once the ledger settled every hour",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.receive("/stripe", { body });
+      yield* h.advance(interval);
+      const [sent] = yield* hours(h);
+      expect(sent?.sentVersion).toBe(1);
+      yield* h.client.settleUsage([
+        new SettledHour({ hour: sent!.hour, version: 1 }),
+      ]);
+
+      expect(yield* h.client.purge()).toEqual([]);
+      expect(finalReports(h)).toEqual([]);
+    }),
+);
+
 it.effect("an environment that stored nothing has no last usage", () =>
   Effect.gen(function* () {
     const h = yield* ObjectHarness.make();
