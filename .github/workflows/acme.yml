@@ -101,8 +101,11 @@ jobs:
           fi
       - name: Deploy
         id: deploy
-        # `shell: bash` runs with `pipefail`, so a failed deploy fails here
-        # through `tee`, not only when the address is missing after it.
+        # Acme's address is `acme.<subdomain>.workers.dev`, and the account's
+        # subdomain is a person's handle, which the repository's public logs
+        # must not show. So the deploy's output is held back until the
+        # subdomain is masked, and printed after: masked there and in every
+        # later step. A failed deploy still prints its output, then fails.
         shell: bash
         run: |
           # An empty variable is not an unset one: drop the optional
@@ -110,8 +113,15 @@ jobs:
           for name in ACME_RETRY_SECONDS ACME_FETCH_BUDGET ACME_API_KEY ACME_SLACK_WEBHOOK_URL; do
             if [ -z "${!name}" ]; then unset "$name"; fi
           done
-          bun alchemy deploy acme/acme.run.ts --stage prod --yes | tee deploy.log
-          url=$(grep -oE "https://[a-z0-9.-]+\.workers\.dev" deploy.log | tail -1)
+          status=0
+          bun alchemy deploy acme/acme.run.ts --stage prod --yes > deploy.log 2>&1 || status=$?
+          url=$(grep -oE "https://[a-z0-9.-]+\.workers\.dev" deploy.log | tail -1 || true)
+          if [ -n "$url" ]; then
+            subdomain=$(echo "${url#https://}" | awk -F. '{ print $(NF-2) }')
+            echo "::add-mask::$subdomain"
+          fi
+          cat deploy.log
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
           if [ -z "$url" ]; then echo "::error::The deploy did not say Acme's address"; exit 1; fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Run one round
