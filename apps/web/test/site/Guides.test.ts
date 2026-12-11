@@ -22,10 +22,15 @@ import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { titleOf } from "@durablehooks/docs-kit/Code";
+import { islands } from "@durablehooks/docs-kit/Islands";
+import { Frontmatter } from "@durablehooks/docs-kit/Site";
+import * as Walk from "@durablehooks/docs-kit/Walk";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import type { Headers } from "@durablehooks/signatures/domain/SignedRequest";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { CryptoAtOnce } from "@durablehooks/testing/CryptoAtOnce";
+import { MarkdownParser } from "@effect/ui/html";
 import { DateTime, Effect, Option, Result } from "effect";
 
 /** What a block is given: a request as it arrived, and the secret to check it with. */
@@ -160,16 +165,44 @@ interface Block {
 
 const scripts = new Set(["js", "javascript", "ts", "typescript"]);
 
-/** Every fenced block of a page, in the docs kit's form: ```js [title]. */
+/**
+ * Every code block of a page, read by the docs kit's own parser, so a
+ * block written any way the site draws one (a ``` or a ~~~ fence, inside
+ * a callout or a list) is here.
+ */
 const blocksOf = (markdown: string): ReadonlyArray<Block> =>
-  Array.from(
-    markdown.matchAll(/^(`{3,})(\w+)(?: \[([^\]]+)\])?\n([\s\S]*?)\n\1$/gm),
-    (match) => ({
-      language: match[2] ?? "",
-      title: match[3],
-      code: match[4] ?? "",
-    }),
-  );
+  Walk.codeBlocks(
+    MarkdownParser.parseMarkdownWithFrontmatter(markdown, {
+      islands,
+      frontmatter: Frontmatter,
+    }).document,
+  ).map((block) => ({
+    language: Option.getOrElse(block.language, () => ""),
+    title: titleOf(Option.getOrUndefined(block.meta)) ?? undefined,
+    code: block.value,
+  }));
+
+test("a block is read however the site lets it be fenced", () => {
+  const page = [
+    "---",
+    "title: Fences",
+    "---",
+    "",
+    "~~~js [tilde.js]",
+    "export const a = 1;",
+    "~~~",
+    "",
+    ':::Callout{tone="note"}',
+    "```ts [inside.ts]",
+    "export const b = 2;",
+    "```",
+    ":::",
+  ].join("\n");
+  expect(blocksOf(page)).toEqual([
+    { language: "js", title: "tilde.js", code: "export const a = 1;" },
+    { language: "ts", title: "inside.ts", code: "export const b = 2;" },
+  ]);
+});
 
 const pageOf = (page: string) =>
   Bun.file(new URL(`../../content/docs/${page}.md`, import.meta.url)).text();

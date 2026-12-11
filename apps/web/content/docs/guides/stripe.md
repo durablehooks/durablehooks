@@ -191,6 +191,7 @@ export function verifyStripeSignature(
     .filter(([name]) => name === "v1")
     .map(([, value]) => value);
   if (!Number.isInteger(timestamp) || signatures.length === 0) return false;
+  if (Math.abs(Date.now() / 1000 - timestamp) > toleranceSeconds) return false;
 
   // The secret is the key as text, whsec_ included.
   const expected = createHmac("sha256", secret)
@@ -204,7 +205,7 @@ export function verifyStripeSignature(
     return given.length === expected.length && timingSafeEqual(given, expected);
   });
 
-  return matched && Math.abs(Date.now() / 1000 - timestamp) <= toleranceSeconds;
+  return matched;
 }
 ```
 
@@ -232,6 +233,7 @@ export async function verifyStripeSignature(
     .filter(([name]) => name === "v1")
     .map(([, value]) => value);
   if (!Number.isInteger(timestamp) || signatures.length === 0) return false;
+  if (Math.abs(Date.now() / 1000 - timestamp) > toleranceSeconds) return false;
 
   // The secret is the key as text, whsec_ included.
   const key = await crypto.subtle.importKey(
@@ -239,20 +241,26 @@ export async function verifyStripeSignature(
     encoder.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["verify"],
+    ["sign"],
   );
-  const signed = encoder.encode(`${timestamp}.${rawBody}`);
-  let matched = false;
-  for (const signature of signatures) {
-    if (!/^(?:[0-9a-f]{2})+$/i.test(signature)) continue;
-    const given = Uint8Array.from(signature.match(/../g), (pair) =>
-      parseInt(pair, 16),
-    );
-    // subtle.verify compares the HMAC itself: no === of your own.
-    if (await crypto.subtle.verify("HMAC", key, given, signed)) matched = true;
-  }
-
-  return matched && Math.abs(Date.now() / 1000 - timestamp) <= toleranceSeconds;
+  // One HMAC, however many v1 the header carries.
+  const expected = new Uint8Array(
+    await crypto.subtle.sign(
+      "HMAC",
+      key,
+      encoder.encode(`${timestamp}.${rawBody}`),
+    ),
+  );
+  return signatures.some((signature) => {
+    if (!/^[0-9a-f]{64}$/i.test(signature)) return false;
+    // Compare every byte, whatever the first difference: no === of your own.
+    let difference = 0;
+    for (let i = 0; i < expected.length; i++) {
+      difference |=
+        expected[i] ^ parseInt(signature.slice(i * 2, i * 2 + 2), 16);
+    }
+    return difference === 0;
+  });
 }
 ```
 
@@ -276,6 +284,11 @@ runs:
 
 ```bash
 stripe listen --forward-to http://localhost:3000/webhooks/stripe
+```
+
+It keeps running. In another terminal, send it an event:
+
+```bash
 stripe trigger payment_intent.succeeded
 ```
 
