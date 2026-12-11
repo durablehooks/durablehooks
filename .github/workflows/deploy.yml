@@ -130,8 +130,11 @@ jobs:
       # reads its report for the control plane's Canary screens. Read when
       # the stack is built and bound to the admin Worker as secrets. Both or
       # neither: unset (GitHub passes an unset one as empty) is no canary,
-      # and the screens say so; one alone stops the deploy.
-      DURABLEHOOKS_CANARY_URL: ${{ vars.DURABLEHOOKS_CANARY_URL }}
+      # and the screens say so; one alone stops the deploy. The origin is a
+      # secret too, though it is not one: a variable is printed in every
+      # step's log, which is public, and its `workers.dev` subdomain is a
+      # person's handle (bootstrap/acme.run.ts sets both).
+      DURABLEHOOKS_CANARY_URL: ${{ secrets.DURABLEHOOKS_CANARY_URL }}
       DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
       # The dashboard's product analytics and errors, sent to PostHog
       # through the web Worker (apps/web/src/Analytics.ts): the project's
