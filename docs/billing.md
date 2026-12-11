@@ -1,0 +1,178 @@
+# Plans, limits and retention: design
+
+What a workspace's plan allows, how it is counted and enforced, and how
+long an environment keeps its history. Decided by the owner on
+2026-12-11 (prices, the unit, the provider, the period); this note says
+how it is built. Taking money (Polar: checkout, the portal, subscriptions,
+usage pushed hourly) is the next pull request, and the pricing page and
+its docs come with it. Until then billing stays off on `prod`.
+
+## The plans
+
+| | Free | Pro | Scale |
+| --- | --- | --- | --- |
+| Price | $0 | $29 a month | $249 a month |
+| Billable deliveries included | 10,000 | 250,000 | 3,000,000 |
+| Over the allowance | refused at 110% | $8 per 100,000 | $6 per 100,000 |
+| History | 3 days | 30 days | 90 days |
+| Held webhooks kept | 3 days | 7 days | 7 days |
+| Environments (a member's local one not counted) | 2 | unlimited | unlimited |
+| Members | 3 | unlimited | unlimited |
+| Retries a destination may be given | 9 | 20 | 20 |
+
+A person owns at most 2 Free workspaces. Plans are data, in one module
+(`contexts/billing/src/domain/Plan.ts`); nothing else names a number of
+them. A workspace's plan is a row of the control database
+(`workspace_plans`), and a workspace with no row is on Free. Nothing in
+this pull request changes a row: Polar will, and an operator may grant one
+by hand, both next.
+
+## The unit: a billable delivery
+
+One webhook sent to one destination. The `billable` meter counts, in the
+transaction that creates the deliveries and the same row of
+`usage_hours`:
+
+- a webhook received or released: `max(1, deliveries) × chunks`, so a
+  webhook routing sends nowhere counts once;
+- a delivery a replay creates for a destination connected since: `chunks`;
+- `chunks` is `max(1, ceil(bytes / 65,536))`: each 64 KiB of body past
+  the first counts once more.
+
+Free: retries, a replay that reopens a delivery, held webhooks (until
+released) and test events. The `deliveries` meter (#67) stays as it is,
+for the plain count.
+
+## The period
+
+A calendar month in UTC (`BillingPeriod.ts`). Paid plans will follow
+their Polar subscription's cycle when there is one; the ledger counts by
+the hour, so either is a sum of hours. In this pull request every period
+is the calendar month.
+
+## Where it is decided, and where it is enforced
+
+The object never asks per webhook. The meter Worker decides, and tells
+each environment its **terms** with the settle it already sends after
+every report (`settleUsage(hours, terms)`):
+
+```
+Terms {
+  historyDays: number | null      // null: keep everything
+  heldDays: number | null
+  refuseUntil: DateTime | null    // Free past 110%: the period's end
+  refuseHeldUntil: DateTime | null // held webhooks past 10x: the period's end
+}
+```
+
+After recording a batch, the meter sums `billable` (and
+`requests_rejected`) over each touched workspace's period from the
+ledger's days, reads the workspace's plan, and works out the terms
+(`contexts/billing`, pure: `Terms.of(plan, period, used)`). The object
+stores the last terms it was told (one row) and acts on them:
+
+- **Refused.** `receive` refuses with `AllowanceReached` before anything
+  is stored while `refuseUntil` is in the future; ingest answers 429 with
+  `Retry-After` until then (whole seconds, at most a day: the sender
+  retries). A test event is never refused for it. Refused webhooks are
+  counted on nothing, so they cannot raise the count that refused them.
+  The period ending lifts the refusal by itself, since a refused
+  environment may never report again to be told.
+- **Held webhooks not stored.** Past ten times the allowance in
+  `requests_rejected`, a webhook that would be held is answered 401, as a
+  held one is, and not stored or counted.
+- **Kept.** See Retention.
+
+The lag is the flush interval: a workspace may pass 110% by a few
+minutes' webhooks before it is refused. A terms change reaches an
+environment only when it next reports; a plan bought or cancelled will be
+pushed to the objects by the billing slice, not left to the next report.
+
+With billing off (`DURABLEHOOKS_BILLING`, default off; with sign-in off
+there are no workspaces and billing is always off), the meter tells every
+environment the terms of no plan: keep everything, refuse nothing. The
+API refuses nothing for a plan and has no usage of a workspace to show.
+
+`DURABLEHOOKS_FREE_ALLOWANCE` changes Free's allowance on a local stack
+only, so a test can pass it with a handful of webhooks; `alchemy.run.ts`
+refuses it on a deployed stage.
+
+## The limits at the API
+
+Checked by the API Worker before the use case runs (it joins billing and
+tenancy, as the object joins routing and delivery), and refused with
+`PlanLimitReached` (403, saying which limit and the plan's number):
+
+- a third environment on Free (`POST /v1/workspaces/:id/environments`; a
+  member's local environment is never counted or refused);
+- a fourth member on Free: an invitation when members and pending
+  invitations already make three;
+- a third Free workspace a person owns: Better Auth's
+  `beforeCreateOrganization`, as a 403;
+- a destination given more retries than the plan allows, at `apply` and
+  `connect`; routing itself stays plan-blind.
+
+A workspace already past a limit keeps what it has; only adding is
+refused.
+
+## Retention
+
+The object prunes, on its alarm, as a fourth asker (`retention` in
+`AlarmTimes.ts`):
+
+- a request older than `historyDays`, once none of its deliveries is
+  pending, with its deliveries, their attempts, `issue_deliveries`, and
+  the change log's rows about the request and its deliveries (the log is
+  never pruned on its own: docs/timeline.md);
+- a held request older than `heldDays`;
+- resolved issues last changed before the cutoff, and stats slots older
+  than it;
+- never `usage_hours`, routing, secrets, settings or a pending delivery.
+
+Each pass deletes a bounded batch in one transaction, so a check that no
+delivery is pending and the delete are one step: nothing can be claimed
+between them, and a claim is only ever of a pending delivery. An attempt
+reported for a delivery no longer there is dropped. Retention asks to be
+woken when the oldest request it keeps falls due, soon again while a
+batch left more, and not at all with `historyDays` null.
+
+**The storage ceiling.** Whatever the terms, an environment past 8 GB of
+its 10 GB prunes its oldest settled requests the same way until it is
+back under, and `receive` asks retention to run when it finds the
+database past it (`databaseSize` is cheap to read). Without it a busy
+environment on a long history fails at ingest when Cloudflare's limit is
+reached.
+
+Deletes are rows written; they are part of the planning cost of $40 per
+million billable deliveries.
+
+## What a workspace sees
+
+`GET /v1/workspaces/:id/usage` (any member; a key of an environment in
+it too), read from the ledger by the API Worker, which binds the Usage
+database: the plan and its limits, the period, billable deliveries used
+against the allowance, the state (`ok`, `near` from 80%, `reached` from
+100%, `refused` from 110% on Free), and each environment's share. With
+billing off it answers `{ billing: false }`.
+
+The dashboard's Settings has **Usage** in the workspace's section: the
+plan, the period's gauge, the environments' table, history kept. The
+Overview's attention banners gain one from `near` on, linking there; at
+`refused` it says webhooks are refused until the period's end. With
+billing off neither is drawn.
+
+## What it costs, pinned
+
+`adapters/sqlite/test/RowsWritten.test.ts` counts the rows each path
+writes (one destination, two, a failure then success, held, a test event,
+a replay, a retention pass) and the indexes on the tables they write, and
+fails when either rises. The prices rest on those numbers.
+
+## Not here
+
+- Auto-pause and pausing a destination by hand: the delivery-controls
+  track. Free's retries are bounded by its cap of 9 and its allowance
+  meanwhile.
+- Mail at 80% and 100%: with billing, which has the owners' addresses to
+  hand; the dashboard says it meanwhile.
+- The control plane's view of plans, and granting one: with billing.
