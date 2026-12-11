@@ -431,6 +431,62 @@ test(
       (r) => r.billing && r.plan.name === "scale",
       "Scale upgrade",
     );
+    const { adminUrl } = yield* stack;
+    const admin = yield* Effect.promise(async () => {
+      const login = await fetch(adminUrl + "/api/auth/sign-in/email", {
+        method: "POST",
+        headers: { origin: adminUrl, "content-type": "application/json" },
+        body: JSON.stringify({ email: owner, password }),
+      });
+      expect(login.status).toBe(200);
+      const cookie = login.headers
+        .getSetCookie()
+        .map((c) => c.split(";")[0])
+        .join("; ");
+      return (path: string, payload?: object) =>
+        fetch(adminUrl + "/v1/" + path, {
+          method: payload ? "POST" : "GET",
+          headers: {
+            cookie,
+            origin: adminUrl,
+            "content-type": "application/json",
+          },
+          ...(payload ? { body: JSON.stringify(payload) } : {}),
+        });
+    });
+    const grant = (id: string, plan: string) =>
+      Effect.promise(
+        async () =>
+          (
+            await admin("directory/usage/workspaces/" + id + "/grant", {
+              reason: "Sandbox evaluation",
+              days: 30,
+              plan,
+            })
+          ).status,
+      );
+    expect(yield* grant(workspace.id, "pro")).toBe(409);
+    expect(yield* grant(quiet.id, "pro")).toBe(200);
+    const granted = yield* api.usage.workspace({
+      params: { workspaceId: quiet.id },
+    });
+    expect(granted.billing && granted.plan.name).toBe("pro");
+    const detail = yield* Effect.promise(async () => {
+      const response = await admin("directory/usage/workspaces/" + quiet.id + "?window=7d");
+      expect(response.status).toBe(200);
+      return response.json();
+    });
+    expect(detail).toMatchObject({billing:{name:"pro",source:"grant"}});
+    expect(yield* grant(quiet.id, "free")).toBe(200);
+    const revoked = yield* api.usage.workspace({
+      params: { workspaceId: quiet.id },
+    });
+    expect(revoked.billing && revoked.plan.name).toBe("free");
+    const log = yield* Effect.promise(async () => (await admin("log")).text());
+    expect(log).toContain("workspace.grant");
+    expect(log).toContain("workspace.revoke-grant");
+    expect(log).toContain("Sandbox evaluation");
+    expect(log).not.toContain("test-token");
   }),
   timeout,
 );
