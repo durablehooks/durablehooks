@@ -66,6 +66,7 @@
     "build": "bun run --filter @durablehooks/web build",
     "formal": "bun scripts/formal.ts",
     "nix:pins": "bun scripts/nix-pins.ts",
+    "ci": "bun scripts/ci.ts",
     "build:dh": "bun apps/cli/scripts/BuildPackage.ts",
     "repos:sync": "bun scripts/sync-repos.ts",
     "prepare": "bun scripts/sync-repos.ts"
