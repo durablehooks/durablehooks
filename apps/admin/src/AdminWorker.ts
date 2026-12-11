@@ -166,10 +166,8 @@ import * as SlackSettings from "@durablehooks/slack/SlackSettings";
 import * as SlackWorkspaceApi from "@durablehooks/slack/SlackWorkspaceApi";
 import * as CachedOperatorList from "@durablehooks/secrets-store/CachedOperatorList";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
-import {
-  Environment,
-  type EnvironmentGone,
-} from "@durablehooks/environment/Environment";
+import { Environment } from "@durablehooks/environment/Environment";
+import type { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

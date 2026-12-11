@@ -12,9 +12,10 @@
  * **Send a test alert** sends one to everyone told now, the way an alert
  * is sent.
  *
- * Proven elsewhere: an issue's alert opened and resolved, the rate rule,
- * the webhook never answered and `no-store`, an address that is not one
- * refused (`test/integration/alerts.test.ts`); a webhook on this machine
+ * Proven elsewhere: an issue's alert opened and resolved, the webhook
+ * never answered and `no-store`, an address that is not one refused
+ * (`test/integration/alerts.test.ts`); the rate rule
+ * (`apps/environment/test/Alerts.test.ts`); a webhook on this machine
  * refused at set and at send on a stack that sends only to public
  * addresses (`test/integration/destinations.test.ts`); the section's every
  * state, Replace and Remove (`apps/web/test/app`); `dh alerts`

@@ -20,7 +20,8 @@
  *
  * Reports go every 50 ms here, and a failing destination fails after two
  * retries 20 ms apart (`Stack.nearZero`). `usage-object.test.ts` checks the
- * object's side alone, with a stack of its own.
+ * object's reports on the queue alone, with a stack of its own, and
+ * `apps/environment/test/Usage.test.ts` what the object counts.
  */
 import {
   afterAll as afterAllBun,

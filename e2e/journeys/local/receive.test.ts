@@ -8,11 +8,12 @@
  * body, a body that is not text, and an empty one alike.
  *
  * Proven a layer down, where it is cheaper: the 5 MiB limit and the 413
- * above it, which methods a sender may use and the 405 for the rest, and
- * paging (`test/integration/receive.test.ts`, `apps/ingest/test`); a
+ * above it, which methods a sender may use and the 405 for the rest
+ * (`test/integration/receive.test.ts`, `apps/ingest/test`); paging, a
  * provider's headers kept, the event type, `--field` and `--search`
- * (`test/integration/receive.test.ts`, `apps/cli/test/RequestFormat.test.ts`,
- * and `apps/cli/test/Program.test.ts` for what `dh` refuses before asking).
+ * (`apps/environment/test/Listing.test.ts`, `test/integration/receive.test.ts`,
+ * `apps/cli/test/RequestFormat.test.ts`, and `apps/cli/test/Program.test.ts`
+ * for what `dh` refuses before asking).
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";

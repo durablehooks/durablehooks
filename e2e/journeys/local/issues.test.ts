@@ -19,7 +19,7 @@
  * going once a replay delivers (`dashboard-replay.test.ts`); every state
  * of the screen, the filter and the panel's keys
  * (`apps/web/test/app/Issues.test.ts`); the kinds, the counting, and a
- * resolved issue never opened again (`test/integration/deliver.test.ts`,
+ * resolved issue never opened again (`apps/environment/test/Issues.test.ts`,
  * `adapters/sqlite/test/Issues.test.ts`); how `dh issues` words each
  * line, and its refusals (`apps/cli/test`).
  *

@@ -16,7 +16,7 @@
  * sequence back, socket by socket, so a watcher that a send failed for is
  * sent the same rows next time. The rules it applies are `Watcher.ts`'s.
  *
- * Rows reach watchers "as written" because `EnvironmentLive` runs `publish`
+ * Rows reach watchers "as written" because `EnvironmentCore` runs `publish`
  * after every call and handler that can write to the change log, whether
  * it succeeded or not. With nobody watching it costs one
  * `getWebSockets("watcher")`. It never fails the call it follows. A
@@ -41,11 +41,12 @@
  * The runtime's handlers are not checked by the types: the upgrade (let
  * in, refused for its query, refused as one too many), a watcher's `ping`
  * sent as bytes, any other frame from one (closed with 1007) and its close
- * are each reached by `test/integration/relay.test.ts`. The 503 for a log
+ * are each reached by `apps/environment/test/Watching.test.ts`, on the
+ * object in Bun; a watcher's upgrade through the real runtime by
+ * `test/integration/relay.test.ts`. The 503 for a log
  * that cannot be read is not, nor the 1011 for rows that could not be
  * sent: nothing in a test makes SQLite refuse a read, or a send fail.
  */
-import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   Change,
   CloseCode,
@@ -65,13 +66,10 @@ import * as Listener from "@durablehooks/delivery/domain/Listener";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import type { Logged } from "@durablehooks/sqlite/ChangeLog";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
-import type { RuntimeContext } from "alchemy";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { HttpServerResponse } from "effect/http";
+import type { ObjectSockets, Socket } from "./ObjectSockets.ts";
 import * as Watcher from "./Watcher.ts";
-
-/** The `readyState` of an open WebSocket, in workerd as in the standard. */
-const OPEN = 1;
 
 const encodeFrame = Schema.encodeSync(WatchFrame);
 const decodeWatch = Schema.decodeUnknownOption(Watch);
@@ -99,36 +97,36 @@ const changeOf = (row: Logged): WatchDown =>
   });
 
 /**
- * Builds the watcher's handlers on an instance's state and its change log.
- * Runs when the instance starts; keeps nothing but what it was given.
+ * Builds the watcher's handlers on an instance's sockets and its change
+ * log. Runs when the instance starts; keeps nothing but what it was given.
  */
 export const make = (
-  state: Cloudflare.DurableObjectState["Service"],
+  sockets: ObjectSockets["Service"],
   log: ChangeLogReader,
 ) => {
-  const send = (socket: Cloudflare.WebSocket, frame: WatchDown) =>
+  const send = (socket: Socket, frame: WatchDown) =>
     socket.send(encodeFrame(frame));
 
-  /** Closes a socket; one already closed throws, and that is fine. */
-  const close = (socket: Cloudflare.WebSocket, code: number, reason: string) =>
-    Effect.try(() => socket.ws.close(code, reason)).pipe(Effect.ignore);
+  /** Closes a socket; one already closed is passed over. */
+  const close = (socket: Socket, code: number, reason: string) =>
+    socket.close(code, reason);
 
   /**
    * The watchers, as the runtime reports them now. Sockets that should not
    * be open (aged, unreadable) are closed on the way.
    */
   const watchers = Effect.gen(function* () {
-    const sockets = yield* state.getWebSockets(Watcher.watcherTag);
-    if (sockets.length === 0) {
+    const watching = yield* sockets.list(Watcher.watcherTag);
+    if (watching.length === 0) {
       return [];
     }
     const now = yield* DateTime.now;
-    const candidates = yield* Effect.forEach(sockets, (socket) =>
+    const candidates = yield* Effect.forEach(watching, (socket) =>
       Effect.map(
         Effect.option(socket.getAttachment(Watcher.WatcherAttachmentWire)),
-        (attachment): Watcher.Candidate<Cloudflare.WebSocket> => ({
+        (attachment): Watcher.Candidate<Socket> => ({
           socket,
-          open: socket.ws.readyState === OPEN,
+          open: socket.isOpen(),
           attachment,
         }),
       ),
@@ -141,7 +139,7 @@ export const make = (
   });
 
   /** Closes a watcher that could not be sent what it is owed. */
-  const fail = (socket: Cloudflare.WebSocket) =>
+  const fail = (socket: Socket) =>
     close(
       socket,
       CloseCode.failed,
@@ -154,10 +152,10 @@ export const make = (
    * is closed, and is left out of later pages of this publish.
    */
   const sendDue = (
-    watcher: Watcher.Live<Cloudflare.WebSocket>,
+    watcher: Watcher.Live<Socket>,
     sequence: number,
     rows: ReadonlyArray<Logged>,
-  ): Effect.Effect<Option.Option<number>, never, RuntimeContext> => {
+  ): Effect.Effect<Option.Option<number>> => {
     const due = Watcher.due(rows, sequence);
     const last = due.at(-1);
     if (last === undefined) {
@@ -250,7 +248,7 @@ export const make = (
     if (!Watcher.admits(live.length)) {
       // A refused upgrade cannot be told apart from no server, so the
       // socket is opened to say why it closes.
-      const [response, socket] = yield* Cloudflare.upgrade();
+      const [response, socket] = yield* sockets.upgrade();
       yield* close(
         socket,
         CloseCode.full,
@@ -274,7 +272,7 @@ export const make = (
       "durablehooks.relay.watcher.missed": start.missed,
     });
 
-    const [response, socket] = yield* Cloudflare.upgrade({
+    const [response, socket] = yield* sockets.upgrade({
       tags: [Watcher.watcherTag],
     });
     yield* socket
@@ -308,10 +306,7 @@ export const make = (
    * that reaches here (sent as bytes) is answered too. Anything else is
    * not this protocol: a watcher sends nothing else.
    */
-  const webSocketMessage = (
-    socket: Cloudflare.WebSocket,
-    message: string | ArrayBuffer,
-  ) =>
+  const webSocketMessage = (socket: Socket, message: string | ArrayBuffer) =>
     Effect.gen(function* () {
       const text =
         typeof message === "string"
@@ -350,10 +345,8 @@ export const make = (
   }).pipe(Effect.withSpan("WatcherSockets.announceListener"));
 
   /** Whether `socket` is a watcher's, by its tag. */
-  const isWatcher = (socket: Cloudflare.WebSocket) =>
-    Effect.map(state.getTags(socket.ws), (tags) =>
-      tags.includes(Watcher.watcherTag),
-    );
+  const isWatcher = (socket: Socket) =>
+    Effect.map(socket.tags, (tags) => tags.includes(Watcher.watcherTag));
 
   return { accept, publish, announceListener, webSocketMessage, isWatcher };
 };

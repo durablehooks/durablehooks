@@ -21,7 +21,7 @@ import {
   beforeAll as beforeAllBun,
   expect,
 } from "bun:test";
-import { RoutingDefinitionWire } from "@durablehooks/environment/Environment";
+import { RoutingDefinitionWire } from "@durablehooks/environment/EnvironmentRpc";
 import { DestinationName } from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Effect, Redacted, Schema } from "effect";

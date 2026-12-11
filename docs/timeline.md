@@ -303,7 +303,7 @@ client draws a stage it does not know by its title and state alone.
   beside the headers, naming the keys a pattern signs with
   (`Pattern.signsWith`). `adapters/http`: the response's headers.
 - `apps/environment`: `requestTimeline` and `attempt` on `EnvironmentRpc`,
-  `EnvironmentLive.ts`, `EnvironmentClient.ts`; the claim and `Take` keep
+  `EnvironmentCore.ts`, `EnvironmentClient.ts`; the claim and `Take` keep
   the summary; `Outcome` takes response headers.
 - `packages/api`: `Timeline.ts`, the two endpoints above the
   `Authentication` middleware; `apps/api/src/ApiWorker.ts` handles them.
@@ -360,10 +360,12 @@ named, never `verify`, and says which it ran.
    in `adapters/sqlite/test` and `adapters/http/test`.
 3. **The object and the API.** The two RPC calls and endpoints, the
    claim, `Take` and `Outcome`, `docs/relay.md`. Checked with
-   `test/integration/deliver.test.ts` (retries, replay, the timeline read
-   back), `signatures.test.ts` (Verify: verified, held, checked again;
-   what was sent shows no signature's value) and `relay.test.ts` (a
-   machine's attempt, an `Outcome` without headers).
+   `apps/environment/test/Timeline.test.ts` (retries, replay, the timeline
+   read back), `apps/environment/test/CheckingAgain.test.ts` (Verify:
+   verified, held, checked again; what was sent shows no signature's
+   value) and
+   `apps/environment/test/Taking.test.ts` (a machine's attempt, an
+   `Outcome` without headers).
 4. **The dashboard.** The axis and words with their tests, the
    components, the request page, scenes and stories in `apps/web/test/app`;
    then the page running against a stack, read through the devtools, in

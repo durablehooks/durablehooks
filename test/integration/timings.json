@@ -1,15 +1,14 @@
 {
   "version": 2,
   "lanes": {
-    "open": 32575,
-    "hosted": 23193,
-    "mail": 15164,
-    "secrets-key": 14747,
-    "retention": 13761,
-    "canary": 11645,
-    "notices": 11481,
-    "destinations": 10637,
-    "usage-object": 5320,
-    "local-d1": 530
+    "open": 19973,
+    "hosted": 19288,
+    "mail": 10460,
+    "secrets-key": 8930,
+    "notices": 6608,
+    "canary": 6430,
+    "destinations": 4814,
+    "usage-object": 2547,
+    "local-d1": 603
   }
 }

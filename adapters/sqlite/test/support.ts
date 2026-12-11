@@ -641,7 +641,7 @@ export const SecretsTestLayer = Secrets.layer.pipe(
 
 /**
  * The delivery context's `DeliverySigning`, answered by the real `Signing`
- * from routing in force, as `EnvironmentLive.ts` answers it: the source's
+ * from routing in force, as `EnvironmentCore.ts` answers it: the source's
  * scheme as routing has it now, the verdict stored with the request.
  */
 const DeliverySigningJoin = Layer.effect(

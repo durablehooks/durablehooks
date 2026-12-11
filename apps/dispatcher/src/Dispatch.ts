@@ -40,7 +40,7 @@ import type { RecordAttemptInput } from "@durablehooks/delivery/application/Reco
 import { Unreachable } from "@durablehooks/delivery/domain/Attempt";
 import { notSent } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { EnvironmentGone } from "@durablehooks/environment/Environment";
+import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Effect, Option, Schema } from "effect";
 

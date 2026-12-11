@@ -21,14 +21,18 @@
  * that was never written, because an instance stopped between storing
  * something and asking, is asked for again then.
  *
+ * The alarm itself is the `AlarmStore` port, and the keys are in the
+ * object's storage (`ObjectStorage`): this module takes both, and nothing
+ * else takes `AlarmStore`.
+ *
  * Nothing here takes a lock: an object runs one event at a time while a
  * storage call is waited on (Cloudflare's input gate), and every read and
  * write here is one of those.
  */
-import type * as Cloudflare from "@alchemy.run/cloudflare";
-import type { RuntimeContext } from "alchemy";
-import { type Context, DateTime, Effect } from "effect";
+import { DateTime, Effect } from "effect";
+import type { AlarmStore } from "./AlarmStore.ts";
 import * as AlarmTimes from "./AlarmTimes.ts";
+import type { ObjectStorage } from "./ObjectStorage.ts";
 
 /** The storage key each asker's time is kept under. */
 const keys = {
@@ -46,8 +50,8 @@ interface Known {
 }
 
 export const make = (
-  storage: Cloudflare.DurableObjectState["Service"]["storage"],
-  runtime: Context.Context<RuntimeContext>,
+  storage: ObjectStorage["Service"],
+  alarmStore: AlarmStore["Service"],
 ) => {
   let known: Known | undefined;
 
@@ -56,13 +60,13 @@ export const make = (
     if (known !== undefined) {
       return known;
     }
-    const stored = yield* storage.get<number>([
+    const stored = yield* storage.getMany<number>([
       keys.sweep,
       keys.usage,
       keys.alerts,
       keys.retention,
     ]);
-    const alarm = yield* storage.getAlarm();
+    const alarm = yield* alarmStore.get;
     known = {
       times: {
         sweep: stored.get(keys.sweep) ?? null,
@@ -86,9 +90,9 @@ export const make = (
         return;
       }
       if (at === null) {
-        yield* storage.deleteAlarm();
+        yield* alarmStore.delete;
       } else {
-        yield* storage.setAlarm(at);
+        yield* alarmStore.set(at);
       }
       state.alarm = at;
     });
@@ -124,7 +128,7 @@ export const make = (
       // Even when the time is unchanged: an instance that has just read
       // the times may find the alarm does not agree with them.
       yield* sync(state);
-    }).pipe(Effect.provideContext(runtime));
+    });
 
   const cancel = (asker: AlarmTimes.Asker) =>
     Effect.gen(function* () {
@@ -134,7 +138,7 @@ export const make = (
         yield* store(state, next);
       }
       yield* sync(state);
-    }).pipe(Effect.provideContext(runtime));
+    });
 
   return {
     /** The sweep's wake-up: the delivery context's `Wakeup`. */
@@ -171,13 +175,13 @@ export const make = (
       readonly retention: Effect.Effect<void, never, R>;
     }): Effect.Effect<A, E, R> =>
       Effect.gen(function* () {
-        const state = yield* load.pipe(Effect.provideContext(runtime));
+        const state = yield* load;
         const now = DateTime.toEpochMillis(yield* DateTime.now);
         const { usage, alerts, retention, next } = AlarmTimes.fire(
           state.times,
           now,
         );
-        yield* store(state, next).pipe(Effect.provideContext(runtime));
+        yield* store(state, next);
         const swept = yield* Effect.exit(handlers.sweep);
         if (usage) {
           yield* handlers.report;
@@ -195,7 +199,7 @@ export const make = (
         // Written whatever this instance thought the alarm was: the one
         // that fired is spent, and an instance that started for it may
         // have set it again before the handlers ran.
-        yield* sync(state, true).pipe(Effect.provideContext(runtime));
+        yield* sync(state, true);
         return swept.value;
       }),
 
@@ -204,15 +208,15 @@ export const make = (
      * emptied, whose storage the times go with.
      */
     clear: Effect.gen(function* () {
-      yield* storage.deleteAlarm();
-      yield* storage.delete([
+      yield* alarmStore.delete;
+      yield* storage.deleteMany([
         keys.sweep,
         keys.usage,
         keys.alerts,
         keys.retention,
       ]);
       known = { times: AlarmTimes.none, alarm: null };
-    }).pipe(Effect.provideContext(runtime)),
+    }),
   };
 };
 

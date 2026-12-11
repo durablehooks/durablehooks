@@ -21,9 +21,10 @@
  * the clock (`adapters/sqlite/test/Secrets.test.ts`); the dashboard's
  * **Roll secret** on a source's screen, with its "Keep old secret"
  * choices (`apps/web/test/app/SignatureScreens.test.ts`, the secret
- * section), whose call is the one `dh` makes, through the stack
- * (`test/integration/signatures.test.ts`, a secret rolled with an
- * overlap, and the previous one verifying while it is kept).
+ * section), whose call is the one `dh` makes, on the object
+ * (`apps/environment/test/Secrets.test.ts`, a secret rolled with an
+ * overlap; `Verifying.test.ts`, the previous one verifying while it is
+ * kept).
  *
  * The webhooks are signed here, with this file's own code, as Stripe signs
  * them: `t=<seconds>,v1=<hex HMAC of "<seconds>.<body>">`.

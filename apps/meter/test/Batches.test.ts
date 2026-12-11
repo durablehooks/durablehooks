@@ -6,7 +6,7 @@
  * is passed over. And off the dead-letter queue, each message is kept.
  */
 import { describe, expect } from "bun:test";
-import { EnvironmentGone } from "@durablehooks/environment/Environment";
+import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
 import { UsageReportMessage } from "@durablehooks/environment/UsageReportQueueResource";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

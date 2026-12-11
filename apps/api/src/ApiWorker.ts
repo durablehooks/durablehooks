@@ -80,10 +80,8 @@ import * as InvitationMailRepositoryD1 from "@durablehooks/d1/InvitationMailRepo
 import * as InvitationRepositoryD1 from "@durablehooks/d1/InvitationRepositoryD1";
 import * as SavedViewRepositoryD1 from "@durablehooks/d1/SavedViewRepositoryD1";
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
-import {
-  Environment,
-  EnvironmentGone,
-} from "@durablehooks/environment/Environment";
+import { Environment } from "@durablehooks/environment/Environment";
+import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

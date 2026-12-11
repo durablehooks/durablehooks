@@ -19,9 +19,8 @@
  *   reads a canary (a stand-in the file starts).
  * - `destinations` refuses addresses on this machine, which every other
  *   file's receivers are; `secrets-key` deploys its stack again with other
- *   keyrings, and walks every environment there is; `retention` deploys
- *   its stack again with a shorter retention; `usage-object` is a stack of
- *   its own making, with a probe in the meter's place.
+ *   keyrings, and walks every environment there is; `usage-object` is a
+ *   stack of its own making, with a probe in the meter's place.
  * - `local-d1` deploys nothing.
  *
  * A setting that differs between the files of a lane (who may sign up, who
@@ -130,7 +129,12 @@ export const lanes = {
       "signatures.test.ts",
     ],
     probe: true,
-    settings: { DURABLEHOOKS_AUTH: "false" },
+    settings: {
+      DURABLEHOOKS_AUTH: "false",
+      // Kept a month: nothing a file stores is that old, so nothing is
+      // pruned, and `receive.test.ts` sees the setting reach the object.
+      DURABLEHOOKS_RETENTION_DAYS: "30",
+    },
   },
   hosted: {
     files: [
@@ -216,21 +220,11 @@ export const lanes = {
       DURABLEHOOKS_SECRETS_KEYRING: "1:sealing",
     },
   },
-  retention: {
-    files: ["retention.test.ts"],
-    settings: {
-      DURABLEHOOKS_AUTH: "false",
-      // Shortened to two days inside its test (`Stack.redeploy`).
-      DURABLEHOOKS_RETENTION_DAYS: "30",
-    },
-  },
   "usage-object": {
     files: ["usage-object.test.ts"],
     settings: {
       // The probe calls objects by their identifiers.
       DURABLEHOOKS_AUTH: "false",
-      // One retry, not two.
-      DURABLEHOOKS_RETRY_SECONDS: "0.02",
     },
   },
   "local-d1": {

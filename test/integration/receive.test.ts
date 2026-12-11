@@ -3,10 +3,15 @@
  * in workerd, the environment object on local SQLite. A webhook goes in
  * through the ingest Worker and is read back through the API, with the
  * client the CLI uses: every method a sender may use, a body at the limit
- * and one byte over it, and a list read a page at a time. The web Worker
- * is checked where only its bundle,
- * as deployed, can be: what it renders and what it passes on. No
- * Cloudflare account is touched.
+ * and one byte over it, a column or a search the API refuses, and the
+ * deployment's retention reaching the object. The web Worker is checked
+ * where only its bundle, as deployed, can be: what it renders and what it
+ * passes on. No Cloudflare account is touched.
+ *
+ * What the object decides of a list (a request's event type, the columns
+ * it reads, the search, paging newest first) is
+ * `apps/environment/test/Listing.test.ts`'s, and what retention prunes
+ * `apps/environment/test/Retention.test.ts`'s, on the object itself.
  */
 import { expect } from "bun:test";
 import { connect } from "node:net";
@@ -70,66 +75,16 @@ test(
 );
 
 test(
-  "a request's event type is read at receive, and a list reads the columns it is asked for",
+  "a column or a search the API cannot read is refused, and says why",
   Effect.gen(function* () {
-    const { ingestUrl, apiUrl } = yield* stack;
+    const { apiUrl } = yield* stack;
     const environmentId = yield* newEnvironment;
     const api = yield* Stack.client(apiUrl);
-    const json = (value: unknown) =>
-      new TextEncoder().encode(JSON.stringify(value));
+    yield* Test.getWhenReady(
+      `${apiUrl}/v1/environments/${environmentId}/requests`,
+    );
 
-    const sent = [
-      yield* Stack.post(ingestUrl, environmentId, "/stripe", {
-        headers: {},
-        body: json({
-          type: "invoice.paid",
-          data: { object: { amount: 1200, currency: "usd" } },
-        }),
-      }),
-      yield* Stack.post(ingestUrl, environmentId, "/github", {
-        headers: { "x-github-event": "push" },
-        body: json({ ref: "refs/heads/main" }),
-      }),
-      yield* Stack.post(ingestUrl, environmentId, "/plain", {
-        headers: {},
-        body: new TextEncoder().encode("type=nothing"),
-        contentType: "text/plain",
-      }),
-    ];
-    // Each answered as accepted (`Stack.post` decodes the answer).
-    expect(sent).toHaveLength(3);
-
-    const page = yield* api.requests.list({
-      params: { environmentId },
-      query: { fields: "data.object.amount,data.object.currency" },
-    });
-    expect(
-      page.items.map((item) => [item.path, item.eventType, item.fields]),
-    ).toEqual([
-      [
-        "/plain",
-        null,
-        { "data.object.amount": null, "data.object.currency": null },
-      ],
-      [
-        "/github",
-        "push",
-        { "data.object.amount": null, "data.object.currency": null },
-      ],
-      [
-        "/stripe",
-        "invoice.paid",
-        { "data.object.amount": "1200", "data.object.currency": '"usd"' },
-      ],
-    ]);
-    const [, , stripe] = page.items;
-    if (stripe === undefined) throw new Error("unreachable");
-    const stored = yield* api.requests.get({
-      params: { environmentId, requestId: stripe.id },
-    });
-    expect(stored.eventType).toBe("invoice.paid");
-
-    // A path it cannot read is refused, and says why.
+    // A path it cannot read, and more columns than a list shows.
     const refused = yield* HttpClient.get(
       `${apiUrl}/v1/environments/${environmentId}/requests?fields=${encodeURIComponent("data.*")}`,
     );
@@ -142,72 +97,13 @@ test(
       .list({ params: { environmentId }, query: { fields: "a,b,c,d" } })
       .pipe(Effect.flip);
     expect(tooMany).toMatchObject({ _tag: "InvalidField" });
-  }),
-  timeout,
-);
 
-test(
-  "a list is searched by a field of the body, by text and by a header, every term at once",
-  Effect.gen(function* () {
-    const { ingestUrl, apiUrl } = yield* stack;
-    const environmentId = yield* newEnvironment;
-    const api = yield* Stack.client(apiUrl);
-    const json = (value: unknown) =>
-      new TextEncoder().encode(JSON.stringify(value));
-
-    yield* Stack.post(ingestUrl, environmentId, "/stripe", {
-      headers: {},
-      body: json({
-        type: "invoice.paid",
-        data: { object: { amount: 1200, customer: "Acme Inc" } },
-      }),
-    });
-    yield* Stack.post(ingestUrl, environmentId, "/github", {
-      headers: { "x-github-event": "push" },
-      body: json({ ref: "refs/heads/main" }),
-    });
-    yield* Stack.post(ingestUrl, environmentId, "/plain", {
-      headers: {},
-      body: new TextEncoder().encode("Card DECLINED for acme"),
-      contentType: "text/plain",
-    });
-    const paths = (q: string) =>
-      api.requests
-        .list({ params: { environmentId }, query: { q, fields: "type" } })
-        .pipe(Effect.map((page) => page.items.map((item) => item.path)));
-
-    expect(yield* paths("type:invoice.paid")).toEqual(["/stripe"]);
-    expect(yield* paths("data.object.amount:1200")).toEqual(["/stripe"]);
-    expect(yield* paths('data.object.customer:"Acme Inc"')).toEqual([
-      "/stripe",
-    ]);
-    expect(yield* paths("acme")).toEqual(["/plain", "/stripe"]);
-    expect(yield* paths('"card declined"')).toEqual(["/plain"]);
-    expect(yield* paths("header.X-GitHub-Event:PUSH")).toEqual(["/github"]);
-    expect(yield* paths("acme type:invoice.paid")).toEqual(["/stripe"]);
-    // With the other filters, and the columns, and how far it searched.
-    const page = yield* api.requests.list({
-      params: { environmentId },
-      query: { q: "acme", source: "stripe", fields: "type" },
-    });
-    expect(page.items.map((item) => item.fields)).toEqual([
-      { type: '"invoice.paid"' },
-    ]);
-    expect(page.searched).toEqual({ rows: 1, until: null });
-    expect(page.next).toBeNull();
-    // Without a search, nothing says how far one went.
-    const plain = yield* api.requests.list({
-      params: { environmentId },
-      query: {},
-    });
-    expect(plain.searched).toBeUndefined();
-
-    // A search it cannot read is refused, and names the term.
-    const refused = yield* HttpClient.get(
+    // A search it cannot read names the term.
+    const unread = yield* HttpClient.get(
       `${apiUrl}/v1/environments/${environmentId}/requests?q=${encodeURIComponent("acme a..b:1")}`,
     );
-    expect(refused.status).toBe(400);
-    expect(yield* refused.json).toMatchObject({
+    expect(unread.status).toBe(400);
+    expect(yield* unread.json).toMatchObject({
       _tag: "InvalidSearch",
       term: "a..b:1",
     });
@@ -215,6 +111,25 @@ test(
       .list({ params: { environmentId }, query: { q: '"open' } })
       .pipe(Effect.flip);
     expect(unclosed).toMatchObject({ _tag: "InvalidSearch", term: '"open' });
+  }),
+  timeout,
+);
+
+test(
+  "a deployment's retention reaches the object: a request stored asks for retention's wake-up",
+  Effect.gen(function* () {
+    const { ingestUrl } = yield* stack;
+    const environmentId = yield* newEnvironment;
+    // The open lane keeps a month (`Lanes.ts`): read in the object's outer
+    // Effect, where Alchemy binds it to the deployed Worker. Unset, the
+    // object asks for no wake-up of retention's at all.
+    yield* Stack.post(ingestUrl, environmentId, "/stripe");
+    const keys = yield* Stack.eventually(
+      Effect.sync(() => Stack.storedKeysOf(environmentId)),
+      (stored) => stored.includes("durablehooks.wakeup.retention"),
+      "the object asked for no wake-up of retention's",
+    );
+    expect(keys).toContain("durablehooks.wakeup.retention");
   }),
   timeout,
 );
@@ -459,48 +374,6 @@ test(
       query: {},
     });
     expect(page.items.map((item) => String(item.id))).toEqual([id]);
-  }),
-  timeout,
-);
-
-test(
-  "a list pages newest first: each page's next is where the following one begins, and the last has none",
-  Effect.gen(function* () {
-    const { ingestUrl, apiUrl } = yield* stack;
-    const environmentId = yield* newEnvironment;
-    const api = yield* Stack.client(apiUrl);
-    const sent: Array<string> = [];
-    for (let i = 0; i < 5; i++) {
-      sent.push(
-        (yield* Stack.post(ingestUrl, environmentId, `/paged/${i}`)).id,
-      );
-    }
-    const newestFirst = [...sent].reverse();
-
-    const first = yield* api.requests.list({
-      params: { environmentId },
-      query: { limit: 2 },
-    });
-    const second = yield* api.requests.list({
-      params: { environmentId },
-      query: { limit: 2, before: first.next ?? undefined },
-    });
-    const last = yield* api.requests.list({
-      params: { environmentId },
-      query: { limit: 2, before: second.next ?? undefined },
-    });
-
-    expect(first.items.map((item) => String(item.id))).toEqual(
-      newestFirst.slice(0, 2),
-    );
-    expect(String(first.next)).toBe(String(newestFirst[1]));
-    expect(second.items.map((item) => String(item.id))).toEqual(
-      newestFirst.slice(2, 4),
-    );
-    expect(last.items.map((item) => String(item.id))).toEqual(
-      newestFirst.slice(4),
-    );
-    expect(last.next).toBeNull();
   }),
   timeout,
 );

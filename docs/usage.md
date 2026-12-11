@@ -25,8 +25,9 @@ binds `Usage`: it keeps a deleted environment's usage, and answers the
 reads of section 4 under `/v1/directory/usage` (`UsageView.ts` copies
 them into the admin contract). Checked by
 `test/integration/usage.test.ts` (the pipeline and the reads, on the full
-stack) and `usage-object.test.ts` (the object's side, on a stack of its
-own). The control plane's screens (slice 5): it opens on the Overview
+stack), `usage-object.test.ts` (the object's reports on the real queue, on
+a stack of its own) and `apps/environment/test/Usage.test.ts` (what the
+object counts, reports and settles, on a clock it moves). The control plane's screens (slice 5): it opens on the Overview
 (`apps/web/src/admin/pages/overview/`), the Workspaces list has each
 workspace's received and failed over 7 days and a Busiest order (the
 ranked read), a workspace shows its usage over a window with each
@@ -620,8 +621,10 @@ Each slice is one pull request. The checks named are the ones to run, with
    `apps/meter`, the admin Worker's part of a delete, the stack. Checked
    by `test/integration/usage.test.ts` (webhooks in, exact totals read
    back by an operator; a deleted one's usage stays) and
-   `usage-object.test.ts` (the object's reports, re-sending and settling;
-   a paused environment still reports), and by `deliver.test.ts`,
+   `usage-object.test.ts` (the object's reports on the real queue, sent
+   again and settled back) and `apps/environment/test/Usage.test.ts` (the
+   object's reports, re-sending and settling; a paused environment still
+   reports), and by `deliver.test.ts`,
    `receive.test.ts`, `relay.test.ts` and `admin-environments.test.ts`,
    which cross the paths it changes.
 4. **The control plane's API.** The reads of section 4 in `AdminApi` and

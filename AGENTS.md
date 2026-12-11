@@ -30,20 +30,39 @@ are quicker still.
   `bootstrap/`, docs: nothing more. The unit tests cover them. Never run
   the bootstrap stack to check it: it changes the real account and
   repository.
+- What the environment object decides (a rule, a count, a wire shape, an
+  error, a timing): `bun test apps/environment`, on the object built in
+  Bun (`apps/environment/test/support/ObjectHarness.ts`), with the clock
+  moved. A new test of one goes there; the integration layer is for what
+  only workerd or another Worker shows. The harness runs one call at a
+  time, so a race between calls (one landing while WebCrypto or a queue
+  is awaited) is tested in `adapters/sqlite/test` (`Deliveries.test.ts`,
+  `Signing.test.ts`, `Reseal.test.ts`), never on it.
 - `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/meter`,
   `apps/notifier`, `apps/api`, `apps/admin`, `packages/api`,
   `alchemy.run.ts`: the integration file for that path.
-  `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
-  is routing, the queue, the dispatcher and attempts;
+  `receive.test.ts` is in through ingest and read back (every method, a
+  body at the limit and over it, a column or a search the API refuses,
+  the deployment's retention reaching the object), and what the object
+  decides of a list and of retention is `apps/environment/test/
+Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
+  is routing, the queue, the dispatcher and attempts, end to end, and
+  what the object decides of them (retries on the schedule, replays,
+  signing, issues, the timeline) is `bun test apps/environment`, on the
+  object built in Bun (`test/support/ObjectHarness.ts`);
   `destinations.test.ts` is where the cloud may send, on a stack deployed
   with `DURABLEHOOKS_DESTINATIONS=public` (a destination that is not a
   public address refused at apply and at connect, and routing stored
   before the rule, written past the API by `ObjectProbe.ts`, refused again
-  at send); `relay.test.ts` is the relay's socket (a listener's upgrade,
-  presence, `Take` and `Outcome`, watchers and the change log's rows, an
-  object evicted with sockets open); `retention.test.ts` is a request
-  pruned by the object's alarm, the stack deployed again with a shorter
-  retention; `hosted.test.ts` is
+  at send); `relay.test.ts` is the relay's socket through the real
+  runtime (a listener's upgrade and presence, the heartbeat, the close
+  codes workerd reports, a 5 MiB frame, the web origin, a webhook's rows
+  sent to a watcher through the dispatcher, an object evicted with sockets
+  open), and what the object decides on its sockets (one listener, `Take`
+  and `Outcome`, watchers' replay and limit, `ListenerChanged`) is
+  `apps/environment/test/Listening.test.ts`, `Taking.test.ts` and
+  `Watching.test.ts`, on sockets modelled as workerd's
+  (`test/support/Sockets.ts`); `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments, saved views and
   `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
@@ -71,10 +90,12 @@ are quicker still.
   `usage.test.ts` is usage through the whole pipeline (ingest, the
   meter, the ledger, the admin API's usage reads: the Overview, workspaces
   ranked and listed, one workspace, one environment; a deleted
-  environment's last usage), and `usage-object.test.ts` the object's side alone (its
-  reports, re-sending, settling, a purge's final reports, a held webhook
-  on `requests_rejected`), on a stack of its own with a probe Worker in
-  the meter's place.
+  environment's last usage), and `usage-object.test.ts` the object's
+  reports on the real usage queue, sent again and settled back, on a
+  stack of its own with a probe Worker in the meter's place; what the
+  object counts and reports, and when (a replay's delivery, a pause, a
+  purge's final reports, a held webhook on `requests_rejected`, a test
+  event on no meter), is `apps/environment/test/Usage.test.ts`.
   `notices.test.ts` is notices through the stack (the Slack channels
   chosen in the control plane, nothing posted before, one refused, and
   chosen again; a sign-up and a new
@@ -86,23 +107,30 @@ are quicker still.
   daily digest, and every hourly check reading the stack's databases;
   and an error in another Worker, heard as its Tail Worker, said once,
   counted and rolled up, while a destination's 503 is said as nothing).
-  `signatures.test.ts` is signatures through the stack: a source's and a destination's secrets (set, listed by their
-  last four, rolled, revealed, `no-store`, one environment's not
-  another's), verifying in through ingest (verified, held with a 401,
-  report mode, a `verify` or a secret refused), the sources' overview and
-  held webhooks in the activity, checking held webhooks again (delivered
-  with a provider's signature made fresh), and test events with each
-  fault. `deliver.test.ts` also holds a retry's signatures made fresh,
-  `relay.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
+  `signatures.test.ts` is what only the stack shows of signatures: a
+  secret the API refuses (space around it, kept past seven days, one the
+  scheme cannot use), two first reveals at once one secret, `no-store`,
+  one environment's secrets not another's, a held webhook answered 401
+  by ingest, and a `verify` refused. What the object decides is
+  `apps/environment/test/`: `Secrets.test.ts` (set, listed by their last
+  four, rolled, revealed), `Verifying.test.ts` (verified, held, report
+  mode, the sources' overview and held webhooks in the activity),
+  `CheckingAgain.test.ts` (checking held webhooks again, delivered with
+  a provider's signature made fresh, and their timelines) and
+  `TestEvents.test.ts` (test events with each fault).
+  `apps/environment/test/Signing.test.ts` holds a retry's signatures made fresh,
+  `apps/environment/test/Taking.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
   manage secrets, and `admin-tenants.test.ts` what an operator sees of a
   source.
   `alerts.test.ts` is alerts through the stack, with sign-in and mail on:
   who is told set by a member, the webhook never answered and `no-store`,
   a failing destination's issue posted to a stand-in webhook in Slack's
-  shape and mailed to each member (`Mailbox.ts`), a second issue of it held
-  by the rate rule, the resolving told, a test alert, an address that is
-  not one refused; `destinations.test.ts` also holds an alert webhook on
-  this machine refused at set and at send with `public`.
+  shape and mailed to each member (`Mailbox.ts`), the resolving told, a
+  test alert, an address that is not one refused; the object's side (a
+  second issue held by the rate rule, what is handed to the alerts
+  queue) is `apps/environment/test/Alerts.test.ts`;
+  `destinations.test.ts` also holds an alert webhook on this machine
+  refused at set and at send with `public`.
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service, its `verified` and `forged` scenarios included, and a
   service that is behind (no `sources`, no secret endpoints). To see it against the real thing, run it beside a local
@@ -150,26 +178,26 @@ A new test is run on its own the same way. Naming a file deploys its
 lane's stack, with the lane's settings, and runs that file alone. A new
 integration file goes in a lane of `test/integration/Lanes.ts`: `run.ts`
 stops before deploying anything when a file is in no lane, or the table
-names one that is not there. CI packs the lanes onto three runners by how
-long each took (`test/integration/timings.json`,
-`scripts/integration-shard.ts`): a new lane runs without a timing, weighed
-as the average, but after adding one, or making one much slower, refresh
-them with `bun run test:integration --update-timings`. Each lane picks
+names one that is not there. The runner starts the longest lanes first,
+by how long each took (`test/integration/timings.json`): a new lane runs
+without a timing, weighed as the average, but after adding one, or making
+one much slower, refresh them with `bun run test:integration
+--update-timings`. Each lane picks
 free ports for itself (`run.ts`, `preload.ts`; a lane run alone takes the
 `DURABLEHOOKS_DEV_*_PORT` variables if they are set), so it does not
 collide with `bun run dev`, another lane or another checkout.
 
 **What CI runs** (`.github/workflows/ci.yml`, whose header says why it is
 split so): every job starts at once and none waits on another, Checks
-included, so a run takes as long as its slowest job, about four to five
+included, so a run takes as long as its slowest job, about two
 minutes. **Checks** is `verify:fast`, and the one job that writes the
-setup's caches (Bun's binary, `node_modules`). **Integration
-1/3** to **3/3** run the lanes, packed by their timings. **E2E local** and
+setup's caches (Bun's binary, `node_modules`). **Integration** runs the
+lanes on one runner, two at a time (`--concurrency=2`). **E2E local** and
 **E2E hosted** run each half of the journeys on a runner of its own; the
 local half starts only Acme and the stack with sign-in off. **Harness**
 runs the harness's tests. Every job that starts stacks restores the
 Workers' bundles from the newest cache (`test/support/BundleCache.ts`),
-which Integration 1/3 writes back. **CI** passes only when every other job
+which Integration writes back. **CI** passes only when every other job
 passed: it is the one check branch protection requires.
 
 **To finish, push and read CI.** Commit, push to the pull request, and wait
@@ -257,7 +285,15 @@ apps/          thin deployables: wiring only, no business rules
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
                  the change log as it is written, and told when who is
                  listening changes (`WatcherSockets.ts`, its
-                 rules in `Watcher.ts`). `EnvironmentLive.ts` joins
+                 rules in `Watcher.ts`). The object's code is
+                 `EnvironmentCore.ts`, on ports of its own for its
+                 storage, alarm and sockets (`ObjectStorage.ts`,
+                 `AlarmStore.ts`, `ObjectSockets.ts`), so it runs in Bun
+                 too and imports nothing of Alchemy
+                 (`test/EnvironmentCore.test.ts`); `EnvironmentLive.ts`
+                 is its Cloudflare side, which binds and fills them. The
+                 calls and what crosses with them are
+                 `EnvironmentRpc.ts`. `EnvironmentCore.ts` joins
                  routing, delivery and signatures: verifying at receive,
                  signing at hand-out, checking a held webhook again, a
                  test event, the sources' overview; and delivery and
@@ -664,8 +700,7 @@ acme/          Acme, the canary: a customer of the hosted service, as a
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
-scripts/       sync-repos.ts; `integration-shard.ts`, which deals the
-               integration lanes to CI's runners by their timings
+scripts/       sync-repos.ts
 patches/       bun patches of Alchemy (`patchedDependencies` in
                `package.json`), each keyed to the exact version the catalog
                pins, so a new Alchemy needs each made again with
@@ -1316,7 +1351,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    which the meters count as no attempt, `sentNothing`), and retried on
    its schedule like any other. The job goes where the delivery's destination points
    in routing at that moment (the `Destinations` port, which
-   `EnvironmentLive.ts` fills from routing), and the attempt records the
+   `EnvironmentCore.ts` fills from routing), and the attempt records the
    URL. The object settles the delivery if the attempt succeeded. A
    hand-out is signed before it is claimed (`DeliverySigning`, filled from
    the signatures context's `Signing`): ours with the destination's
@@ -1353,7 +1388,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    destination. A person acknowledges or resolves one by hand (`Issues`).
    A resolved issue is never opened again (docs/definition.md, "Issues").
    Each issue that opens or is resolved is told, once stored, to alerts
-   (`IssueListener`, filled in `EnvironmentLive.ts`): with anyone to tell
+   (`IssueListener`, filled in `EnvironmentCore.ts`): with anyone to tell
    (the members by mail, a webhook), `Alerts.heard` applies the rate rule
    (one opening per destination per 15 minutes; one sooner is held, and
    told on the alarm when the window ends if it is still live; a
@@ -1435,7 +1470,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    again, sets the wake-up again and nudges the listener, and what waited
    goes out.
 10. A deleted environment's object holds only a marker (`goneKey` in
-    `EnvironmentLive.ts`), with its last usage as final reports, which
+    `EnvironmentCore.ts`), with its last usage as final reports, which
     `purge` put on the usage queue before emptying storage and answers
     every time it is run, and answers every other call with
     `EnvironmentGone`:
@@ -1517,7 +1552,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     and writes nothing to the change log, and counts, verdict counts and
     `usage_hours` are never deleted. Unset, nothing is asked or run.
 
-Contexts never import each other. `EnvironmentLive.ts` hosts routing,
+Contexts never import each other. `EnvironmentCore.ts` hosts routing,
 delivery and signatures and joins them: it is the only place that knows
 routing's answer becomes delivery's input, and that a source's `verify`
 becomes a scheme whose check becomes a verdict, when a webhook is received,
@@ -2103,7 +2138,12 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
   the service changing them. Its own test checks its imports.
 - Another app may import `@durablehooks/environment` (the object's contract,
   host class and client) to bind to it. Apps do not otherwise import each
-  other.
+  other, with one exception, for tests only: `apps/environment` declares
+  `@durablehooks/dispatcher` as a dev dependency, so the object's tests
+  run the real dispatch loop (`Dispatch.make`) and drive the object as
+  the dispatcher does (`test/support/ObjectHarness.ts`). Nothing under its
+  `src/` may import the dispatcher (`test/EnvironmentCore.test.ts`
+  checks).
 
 Two guards enforce this, and both are tested: `linker = "isolated"` in
 `bunfig.toml` means a package can only import what its `package.json`
@@ -2393,8 +2433,8 @@ On a screen:
 3. Implement the port method in `adapters/sqlite`, and test the use case
    there.
 4. Expose it: add a method to `EnvironmentRpc` in
-   `apps/environment/src/Environment.ts`, implement it in
-   `EnvironmentLive.ts`, and add it to `EnvironmentClient.ts`.
+   `apps/environment/src/EnvironmentRpc.ts`, implement it in
+   `EnvironmentCore.ts`, and add it to `EnvironmentClient.ts`.
 5. If clients need it, add an endpoint to `packages/api/src/Api.ts`, handle
    it in `apps/api/src/ApiWorker.ts`, and add a command to `apps/cli`.
 
@@ -2644,7 +2684,7 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   enforce this, so nothing local catches it: look for it in review.
 - **Values lose their class across the Worker and object boundary.** Results,
   and any argument that is more than strings and bytes, are sent as the JSON
-  form of their Schema (`Schema.toCodecJson`): `EnvironmentLive` and
+  form of their Schema (`Schema.toCodecJson`): `EnvironmentCore` and
   `EnvironmentClient` do the encoding and decoding. Errors survive only if
   they are listed in `errors` on the `Environment` class.
 - **A failed call to an object fails with Alchemy's `RpcCallError`,** which
@@ -3172,9 +3212,11 @@ millis` (every queue consumer's, `adapters/notices-queue`'s
   class instance (a `DateTime`) fails the call with a `DataCloneError`,
   which arrives as `RpcCallError`. Give an error in `errors` only strings,
   numbers and plain values.
-- **An object has one alarm, and four askers.** Never call `setAlarm`,
-  `getAlarm` or `deleteAlarm` outside `apps/environment/src/Alarm.ts`: a
-  second caller would move another's wake-up. The sweep asks through
+- **An object has one alarm, and four askers.** Never use the alarm
+  outside `apps/environment/src/Alarm.ts`: it alone takes the
+  `AlarmStore` port, and `EnvironmentLive.ts`, which fills that port, is
+  the only other code that calls `setAlarm`, `getAlarm` or `deleteAlarm`.
+  A second caller would move another's wake-up. The sweep asks through
   `Wakeup`, usage through `UsageWakeup`, alerts through `AlertsWakeup`
   and retention through `RetentionWakeup`; each has its own time, kept
   in storage, and the alarm is the earliest. A pause takes back only the
@@ -3190,7 +3232,10 @@ millis` (every queue consumer's, `adapters/notices-queue`'s
   `alarm` and the `webSocket*` handlers are returned beside the calls of
   `EnvironmentRpc`, and only those are checked: a misspelt handler, or a
   frame no case handles, compiles and is never called. Every path you add
-  to one needs a test that reaches it (`test/integration/relay.test.ts`).
+  to one needs a test that reaches it, on the object in Bun
+  (`apps/environment/test/Listening.test.ts` and its neighbours), and each
+  handler is reached once through the real runtime
+  (`test/integration/relay.test.ts`).
 - **`state.getWebSockets` lists sockets that are dead or closing.** A
   replaced socket stays listed for a while, and a closed laptop's stays
   open on the server until the network gives up. Pick the listener's
@@ -3210,13 +3255,13 @@ millis` (every queue consumer's, `adapters/notices-queue`'s
   address (`api.<domain>`).
 - **Every call of the environment object that writes to the change log is
   followed by `publish`,** which sends watchers the rows written since
-  each was last sent any (`published` in `EnvironmentLive.ts`). Nothing in
+  each was last sent any (`published` in `EnvironmentCore.ts`). Nothing in
   the contexts announces a write: a new call, alarm path or socket frame
   that can write must be wrapped too, or watchers see its rows only when
   something else writes. `publish` never fails the call it follows.
 - **A watcher's socket is never a listener's.** It is tagged `watcher`,
   and everything about listeners reads only sockets tagged `listener`.
-  `webSocketMessage` in `EnvironmentLive.ts` sends a watcher's frames to
+  `webSocketMessage` in `EnvironmentCore.ts` sends a watcher's frames to
   `WatcherSockets.ts` by its tag; a watcher may send only `ping`.
 - **CI deploys `prod` with a token that can do only what the stack does
   today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV

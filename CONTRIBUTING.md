@@ -48,10 +48,10 @@ to its instances and takes about 20 seconds; without, it starts its own.
 How to run and extend them is in [e2e/README.md](e2e/README.md).
 
 CI (`.github/workflows/ci.yml`) runs the same as `verify`, split across
-runners, every job at once, so a run takes about four to five minutes:
+runners, every job at once, so a run takes about two minutes:
 **Checks** (format, lint, typecheck and unit tests, together, since each
-takes seconds), **Integration** (the lanes packed onto
-three runners by how long each took), **E2E local** and **E2E hosted**
+takes seconds), **Integration** (the lanes on one
+runner, two at a time), **E2E local** and **E2E hosted**
 (one runner each, because a run is bound by CPU) and **Harness**. The
 **CI** job passes only when all of them pass: it is the one to require in
 branch protection. A failed integration or end-to-end run uploads its logs
@@ -236,7 +236,9 @@ deliveries, attempts and change log rows with them); a held one is kept
 a paused environment) stays until that delivery settles, so the days are
 not a deadline. Unset, the default here and on `prod` today, nothing is
 deleted. A value that is not a whole number of days stops the stack from
-starting. Only `test/integration/retention.test.ts` sets it.
+starting. The integration tests' open lane sets 30
+(`test/integration/Lanes.ts`), and what it prunes is tested on the object
+in Bun (`apps/environment/test/Retention.test.ts`).
 
 `DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT`,
 `DURABLEHOOKS_DEV_WEB_PORT` and `DURABLEHOOKS_DEV_ADMIN_PORT` change the
