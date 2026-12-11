@@ -132,7 +132,7 @@ describe("the Requests list", () => {
     });
 
   it.effect(
-    "marks each row with its verdict and a test event as one, and a held one's deliveries as not delivered",
+    "marks a failed row delivered anyway and a test event, and says a held one is held once, in its deliveries",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
@@ -148,12 +148,16 @@ describe("the Requests list", () => {
         });
         // Verified is the usual, and goes unmarked: only a failure is.
         s.expect(Locator.attr("data-verdict", "verified")).toBeAbsent();
-        s.expect(Locator.attr("data-verdict", "held")).toHaveText(/Held/);
+        // Held is said once, where its deliveries would be, not beside its
+        // name too.
+        s.expect(Locator.attr("data-verdict", "held")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "held")).toHaveText(/Held/);
+        s.expect(Locator.text("Held")).toHaveCount(1);
         s.expect(Locator.attr("data-verdict", "delivered")).toHaveText(
           /Failed, delivered/,
         );
         s.expect(Locator.attr("data-slot", "test-event")).toHaveCount(1);
-        s.expect(Locator.text("Not delivered")).toHaveCount(1);
+        s.expect(Locator.text("Not delivered")).toBeAbsent();
         // Never "Not routed" for a held one: it was routed, and held.
         s.expect(Locator.text("Not routed")).toBeAbsent();
       }),

@@ -804,9 +804,11 @@ closed.
 A Requests row is named by its request's event type when it has one
 (`data-slot=event-type`, its method and path faint beside it), and by its
 method and path otherwise; a request's panel and page are titled with it
-too. Beside it a row is marked only for a verdict that needs a look (held,
-or failed and delivered anyway; never verified, which is the usual) and
-for a test event; its identifier and size are the request's own page's.
+too. Beside it a row is marked only for a verdict delivered anyway (failed
+in report mode; never verified, which is the usual) and for a test event;
+a held one says `Held` once, in its Deliveries column
+(`data-slot=held`), and is not marked beside its name. Its identifier and
+size are the request's own page's.
 **Columns** (`components/Columns.ts`, on `#ui/popover`), in the
 filter bar's actions, shows up to three paths into each JSON body as
 columns of the list: a small form read on submit adds one, a × removes
@@ -814,7 +816,11 @@ one, and it tells the screen only the columns chosen now (`Chose`). They
 are the address's `columns` (`domain/Columns.ts`: comma-separated, read
 leniently, at most three), so a link shows them; `ListRequests` sends
 them as the API's `fields`, and the object reads them for the page's rows
-only (docs/definition.md, "Payload columns").
+only (docs/definition.md, "Payload columns"). The API answers each
+value as JSON text; a cell shows it by the delivery context's
+`FieldPath.shown` (`Columns.cell`), which `dh requests list --field`
+shares: a string without its quotes, JSON's `null` faint and apart from
+the `—` of nothing at the path, an object or array as JSON in monospace.
 
 The filter bar's search field on Requests (`FilterSearch`) is the
 address's `q`, the same search the strip opens: `ListRequests` sends it
@@ -3149,7 +3155,7 @@ bun alchemy dev --stage dev_<name>`.
   reads in the object that also serves ingest (`seenSourcesCap`).
 - **A held request has no delivery,** so it is also listed under
   `deliveries=none`, the Requests screen's **Not routed** filter included,
-  though its row says "Not delivered". Narrowed by both, the list is the
+  though its row says "Held" there. Narrowed by both, the list is the
   held ones.
 - **A secret set for a source is checked against the scheme routing has
   then.** One a later `verify` cannot use is passed over when a webhook is
