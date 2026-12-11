@@ -9,6 +9,7 @@
  * Cloudflare account is touched.
  */
 import { expect } from "bun:test";
+import { connect } from "node:net";
 import * as Test from "@alchemy.run/test/Bun";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
@@ -288,6 +289,80 @@ const raw = (url: string, init: RequestInit) =>
     return { status: response.status, text: await response.text() };
   });
 
+/**
+ * Sends ingest a POST's head alone, declaring `length` bytes of body and
+ * sending none, and answers the status and text of what comes back. With
+ * `fetch` the body would go too, and a server that answers by the declared
+ * length closes the connection under the upload, so the client fails with
+ * ECONNRESET whenever the close outruns its read of the answer (it did on
+ * CI's two cores). Sending none also proves nothing of it was read.
+ */
+const declaredOnly = (url: string, length: number) =>
+  Effect.promise(
+    () =>
+      new Promise<{ status: number; text: string }>((resolve, reject) => {
+        const { hostname, port, pathname } = new URL(url);
+        let received = Buffer.alloc(0);
+        const socket = connect(Number(port), hostname, () => {
+          socket.write(
+            [
+              `POST ${pathname} HTTP/1.1`,
+              `Host: ${hostname}:${port}`,
+              "Content-Type: text/plain",
+              `Content-Length: ${length}`,
+              "",
+              "",
+            ].join("\r\n"),
+          );
+        });
+        /** The answer, once all of it is here: by its length, or chunked. */
+        const answer = () => {
+          const end = received.indexOf("\r\n\r\n");
+          if (end === -1) return undefined;
+          const head = received.subarray(0, end).toString("latin1");
+          const rest = received.subarray(end + 4);
+          const status = Number(head.split(" ")[1]);
+          const declared = /^content-length:\s*(\d+)$/im.exec(head);
+          if (declared !== null) {
+            const size = Number(declared[1]);
+            return rest.length < size
+              ? undefined
+              : { status, text: rest.subarray(0, size).toString("utf8") };
+          }
+          if (!/^transfer-encoding:\s*chunked$/im.test(head)) return undefined;
+          const chunks: Array<Buffer> = [];
+          let at = 0;
+          while (true) {
+            const line = rest.indexOf("\r\n", at);
+            if (line === -1) return undefined;
+            const size = parseInt(rest.subarray(at, line).toString(), 16);
+            if (size === 0) {
+              return { status, text: Buffer.concat(chunks).toString("utf8") };
+            }
+            if (rest.length < line + 2 + size + 2) return undefined;
+            chunks.push(rest.subarray(line + 2, line + 2 + size));
+            at = line + 2 + size + 2;
+          }
+        };
+        socket.on("data", (chunk: Buffer) => {
+          received = Buffer.concat([received, chunk]);
+          const done = answer();
+          if (done !== undefined) {
+            socket.destroy();
+            resolve(done);
+          }
+        });
+        socket.on("error", reject);
+        socket.on("close", () =>
+          reject(
+            new Error(
+              `closed before a whole answer: ${received.toString("latin1")}`,
+            ),
+          ),
+        );
+      }),
+  );
+
 test(
   "a sender may use GET, HEAD, PUT, PATCH, DELETE and OPTIONS as well as POST, and any other method is refused with 405",
   Effect.gen(function* () {
@@ -365,11 +440,7 @@ test(
       text: `{"error":"Body exceeds ${limit} bytes"}`,
     };
     const tooLarge = new Uint8Array(limit + 1).fill(0x61);
-    const declared = yield* raw(at("/too-large-declared"), {
-      method: "POST",
-      headers: { "content-type": "text/plain" },
-      body: tooLarge,
-    });
+    const declared = yield* declaredOnly(at("/too-large-declared"), limit + 1);
     const chunked = yield* raw(at("/too-large-chunked"), {
       method: "POST",
       headers: { "content-type": "text/plain" },

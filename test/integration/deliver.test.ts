@@ -211,7 +211,9 @@ afterAllBun(() => dropper.server.close());
 
 /** A destination's URL, or its URL and who sends to it. */
 type DestinationSpec =
-  string | { readonly url: string; readonly via: "listen" };
+  | string
+  | { readonly url: string; readonly via: "listen" }
+  | { readonly url: string; readonly retries: number };
 
 const routingTo = (destinations: Record<string, DestinationSpec>) =>
   Schema.decodeUnknownSync(RoutingDefinition)({
@@ -1029,13 +1031,13 @@ test(
 );
 
 /**
- * `count` destinations, `d0` to `d<count - 1>`, each at `url`. A Durable
+ * `count` destinations, `d0` to `d<count - 1>`, each as `spec`. A Durable
  * Object's SQLite binds at most 100 values a statement, and a delivery's
  * row alone is 19: these are more than one statement can store.
  */
-const many = (count: number, url: string) =>
+const many = (count: number, spec: DestinationSpec) =>
   Object.fromEntries(
-    Array.from({ length: count }, (_, index) => [`d${index}`, url]),
+    Array.from({ length: count }, (_, index) => [`d${index}`, spec]),
   );
 
 test(
@@ -1062,11 +1064,13 @@ test(
 test(
   "the largest bulk replay, 100 failed deliveries in one call, is stored whole",
   Effect.gen(function* () {
-    // Port 1 is reserved and nothing listens on it, so each fails fast.
-    // Twenty webhooks to five destinations each: each stored in one
-    // statement, so the replay is the first write of a hundred at once.
+    // Port 1 is reserved and nothing listens on it, so each fails fast,
+    // and with no retries a delivery fails at its one attempt: a hundred
+    // attempts to fail them, not three hundred. Twenty webhooks to five
+    // destinations each: each stored in one statement, so the replay is
+    // the first write of a hundred at once.
     const { api, environmentId, post } = yield* setUp(() =>
-      many(5, "http://localhost:1/nothing"),
+      many(5, { url: "http://localhost:1/nothing", retries: 0 }),
     );
     const received = yield* Effect.forEach(
       Array.from({ length: 20 }),

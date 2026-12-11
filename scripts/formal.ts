@@ -14,7 +14,9 @@
  * if it is not the pinned one. It needs Java 11 or later on the `PATH`. Its working files go
  * in a temporary folder, so a run leaves nothing in the checkout.
  *
- * `bun run formal formal/handout` checks only the models under that path.
+ * `bun run formal formal/handout` checks only the models under that path,
+ * and `bun run formal --shard=1/2` only every other configuration, from the
+ * first: CI checks the models on two runners at once (`shardOf`).
  */
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -123,6 +125,34 @@ const configurations = async (
     .sort();
 };
 
+/**
+ * The configurations runner `shard` of `shards` checks: every `shards`th
+ * of them in order, from the `shard`th. Each takes from half a minute to
+ * three on CI's two cores, and dealt in turn they come out about even;
+ * every configuration is some runner's, and only one's.
+ */
+export const shardOf = (
+  cfgs: ReadonlyArray<string>,
+  shard: number,
+  shards: number,
+): ReadonlyArray<string> =>
+  cfgs.filter((_, index) => index % shards === shard - 1);
+
+/** `--shard=<i>/<n>`, or the whole run when it is not given. */
+export const readShard = (
+  args: ReadonlyArray<string>,
+): { readonly shard: number; readonly shards: number } | undefined => {
+  const given = args.find((arg) => arg.startsWith("--shard="));
+  if (given === undefined) return undefined;
+  const match = /^--shard=(\d+)\/(\d+)$/.exec(given);
+  const shard = Number(match?.[1]);
+  const shards = Number(match?.[2]);
+  if (match === null || shards < 1 || shard < 1 || shard > shards) {
+    throw new Error(`${given}: expected --shard=<i>/<n>, 1 <= i <= n`);
+  }
+  return { shard, shards };
+};
+
 const check = async (
   jarPath: string,
   cfg: string,
@@ -147,10 +177,21 @@ if (import.meta.main) {
     console.error("formal: TLC needs Java 11 or later on the PATH.");
     process.exit(1);
   }
-  const cfgs = await configurations(process.argv.slice(2));
-  if (cfgs.length === 0) {
+  const args = process.argv.slice(2);
+  const sharded = readShard(args);
+  const all = await configurations(
+    args.filter((arg) => !arg.startsWith("--shard=")),
+  );
+  const cfgs =
+    sharded === undefined ? all : shardOf(all, sharded.shard, sharded.shards);
+  if (all.length === 0) {
     console.error("formal: no model under formal/ matches.");
     process.exit(1);
+  }
+  if (cfgs.length === 0) {
+    // More runners than models: this one has none, which is no failure.
+    console.log("formal: no model is this shard's.");
+    process.exit(0);
   }
   const jarPath = await jar();
   let failed = 0;

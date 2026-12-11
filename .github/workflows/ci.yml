@@ -1,18 +1,23 @@
 # `bun run verify`, split across runners so the slow layers do not wait on
-# each other. Checks and Integration start at once; the end-to-end jobs
-# start when Checks has passed, so a formatting slip does not spend minutes
-# on stacks:
+# each other. Every job starts at once, and the run takes as long as its
+# slowest job, about four minutes:
 #
-#   Checks       fmt, lint, typecheck, unit tests and the TLA+ models:
-#                seconds each, so one runner, and every step reports even
-#                when an earlier fails
+#   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
+#                runner, and every step reports even when an earlier fails;
+#                the one job that writes the setup's caches
+#   Formal       the TLA+ models (`bun run formal`), on two runners
 #   Integration  the stack in-process (`test/integration/`), its lanes on
 #                three runners
-#   E2E local    `e2e/journeys/local`, own stacks, own runner, with Chrome
+#   E2E local    `e2e/journeys/local`, own stack, own runner, with Chrome
 #   E2E hosted   `e2e/journeys/hosted`, own stacks, own runner, with Chrome
 #   Harness      the end-to-end harness's clean-up tests, slow by design
 #   CI           passes only when all of the above passed: the one check to
 #                require in branch protection
+#
+# The end-to-end jobs once waited for Checks, so a formatting slip did not
+# spend minutes on stacks. Checks takes two minutes and the end-to-end
+# jobs four, so waiting made every run six, to save a few runner-minutes on
+# the runs a slip fails; they start at once instead.
 #
 # It runs on pull requests, and from deploy.yml when a commit on `main` is
 # a tree no passing run has tested. Deploying is deploy.yml's.
@@ -43,11 +48,13 @@ jobs:
   checks:
     name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
         id: setup
+        with:
+          save: "true"
       # The oldest Node `dh` runs on, for the unit test that runs it there
       # (`apps/cli/test/Node.test.ts`); after the setup, so Bun is installed
       # as ever.
@@ -68,14 +75,58 @@ jobs:
         env:
           # `dh` on Node fails here rather than skipping.
           DURABLEHOOKS_REQUIRE_NODE: "1"
-      # TLC, for the TLA+ models under formal/ (`bun run formal`).
+
+  # TLC, for the TLA+ models under formal/, checked on every push. A model
+  # takes from half a minute to three on two cores (TLC runs a worker per
+  # core, `-workers auto`), so the configurations are dealt to two runners
+  # (`--shard`). What TLC says of a model depends only on its files and on
+  # the script that runs it (the pinned TLC, its flags), so a shard whose
+  # files passed before is not checked again: its pass is kept in the cache
+  # under their hash, and found without being downloaded.
+  formal:
+    name: Formal ${{ matrix.shard }}/2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Look for this shard's last pass
+        id: passed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/durablehooks/formal-passed
+          key: formal-${{ matrix.shard }}-of-2-${{ hashFiles('formal/**', 'scripts/formal.ts') }}
+          lookup-only: true
+      - name: Passed before
+        if: ${{ steps.passed.outputs.cache-hit == 'true' }}
+        run: echo "These models, as they are, passed in an earlier run; not checked again."
+      - uses: ./.github/actions/setup
+        if: ${{ steps.passed.outputs.cache-hit != 'true' }}
+        with:
+          dependencies: "false"
+      # Temurin 21 is in the runner image's tool cache: nothing is downloaded.
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        if: ${{ steps.passed.outputs.cache-hit != 'true' }}
         with:
           distribution: temurin
           java-version: "21"
       - name: Formal models
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bun run formal
+        if: ${{ steps.passed.outputs.cache-hit != 'true' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          bun run formal "--shard=$SHARD/2"
+          mkdir -p ~/.cache/durablehooks/formal-passed
+          echo "$GITHUB_SHA" > ~/.cache/durablehooks/formal-passed/commit
+      - name: Keep the pass
+        if: ${{ steps.passed.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/durablehooks/formal-passed
+          key: ${{ steps.passed.outputs.cache-primary-key }}
 
   # The files run in lanes (`test/integration/Lanes.ts`): each lane deploys
   # one stack, which its files share, on a stage and ports of its own. The
@@ -84,10 +135,18 @@ jobs:
   # the three end at about the same time. A lane the timings do not name
   # still runs, in one of the three: refresh them when one is added, or one
   # has grown slower, with `bun run test:integration --update-timings`.
+  #
+  # The Workers' bundles a stack under test builds are kept in
+  # `.alchemy/bundle-cache` (`test/support/BundleCache.ts`), each checked
+  # against the content of every file it was built from before it is used.
+  # So every job that starts stacks restores the newest set the cache has,
+  # from this commit or any before it, and builds only what changed. Every
+  # stack builds the same set, so one job writes it back, after its tests,
+  # whatever they came to: the first shard here.
   integration:
     name: Integration ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -95,6 +154,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      - name: Restore the Workers' bundles
+        id: bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}
+          restore-keys: bundles-${{ runner.os }}-
       # The run leaves nothing in `.alchemy/` (its preload removes what the
       # stages made), so what explains a failure is its output: the tests',
       # Alchemy's and every Worker's console. That is thousands of lines a
@@ -128,12 +194,20 @@ jobs:
           path: ${{ runner.temp }}/integration-logs/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Keep the Workers' bundles
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.bundles.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}
 
+  # Each half starts only the stacks its journeys use (`e2e/run.ts`): the
+  # local half Acme and the stack with sign-in off; the hosted half both,
+  # since its `dh` reaches the other with `--local`.
   e2e:
     name: E2E ${{ matrix.half }}
-    needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -145,6 +219,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      - name: Restore the Workers' bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}
+          restore-keys: bundles-${{ runner.os }}-
       - name: End-to-end journeys
         run: bun run test:e2e e2e/journeys/${{ matrix.half }}
         env:
@@ -162,12 +242,17 @@ jobs:
 
   harness:
     name: Harness
-    needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      - name: Restore the Workers' bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}
+          restore-keys: bundles-${{ runner.os }}-
       - name: Harness tests
         run: bun run test:harness
         env:
@@ -184,7 +269,7 @@ jobs:
   ci:
     name: CI
     if: ${{ always() }}
-    needs: [checks, integration, e2e, harness]
+    needs: [checks, formal, integration, e2e, harness]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

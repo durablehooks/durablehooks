@@ -32,7 +32,9 @@ const program = Effect.gen(function* () {
       "",
       `  Acme                ${acme.url}`,
       `  sign-in off  API    http://localhost:${open.apiPort}    ingest http://localhost:${open.ingestPort}    (${open.stage})`,
-      `  sign-in on   API    http://localhost:${hosted.apiPort}    ingest http://localhost:${hosted.ingestPort}    (${hosted.stage})`,
+      hosted === null
+        ? "  sign-in on   not started: a run of the local journeys alone"
+        : `  sign-in on   API    http://localhost:${hosted.apiPort}    ingest http://localhost:${hosted.ingestPort}    (${hosted.stage})`,
       "",
       `  sign-up pool: ${taken} of ${poolSize} addresses used`,
     ].join("\n"),
