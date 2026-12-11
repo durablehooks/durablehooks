@@ -36,7 +36,6 @@ const colours: Readonly<Partial<Record<BrandKey, string>>> = {
   datadog: "text-logo-datadog",
   microsoftteams: "text-logo-microsoftteams",
   pagerduty: "text-logo-pagerduty",
-  opsgenie: "text-logo-opsgenie",
 };
 
 /** The class for a brand's colour, or nothing for a brand that has none. */

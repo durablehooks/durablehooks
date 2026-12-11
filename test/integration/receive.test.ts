@@ -298,6 +298,14 @@ test(
       `${webUrl}/assets/docs-search.json`,
     );
     const missing = yield* HttpClient.get(`${webUrl}/assets/nope.js`);
+    // For crawlers: the icon a static file, robots.txt and the sitemap,
+    // whose addresses are on the web Worker's own, as the stack binds it.
+    const favicon = yield* HttpClient.get(`${webUrl}/favicon.ico`);
+    const iconBytes = new Uint8Array(yield* favicon.arrayBuffer);
+    const robots = yield* HttpClient.get(`${webUrl}/robots.txt`);
+    const robotsText = yield* robots.text;
+    const sitemap = yield* HttpClient.get(`${webUrl}/sitemap.xml`);
+    const sitemapText = yield* sitemap.text;
     // No stack under test has a PostHog token: analytics' path is any
     // unknown one, and the script carries nothing of PostHog.
     const post = (path: string) =>
@@ -329,6 +337,18 @@ test(
     expect(docsScript.headers["content-type"]).toContain("javascript");
     expect(searchIndex.status).toBe(200);
     expect(missing.status).toBe(404);
+    expect(favicon.status).toBe(200);
+    expect(favicon.headers["content-type"]).toContain("image/");
+    expect(favicon.headers["cache-control"]).toBe("public, max-age=604800");
+    expect(Array.from(iconBytes.subarray(0, 4))).toEqual([0, 0, 1, 0]);
+    expect(robots.status).toBe(200);
+    expect(robotsText).toContain("Disallow: /app/\n");
+    expect(robotsText).toContain(`Sitemap: ${webUrl}/sitemap.xml\n`);
+    expect(sitemap.status).toBe(200);
+    expect(sitemap.headers["content-type"]).toBe(
+      "application/xml; charset=utf-8",
+    );
+    expect(sitemapText).toContain(`<loc>${webUrl}/docs/deliveries</loc>`);
     expect(analytics.status).toBe(unknown.status);
     expect(scriptText.toLowerCase()).not.toContain("posthog");
   }),
