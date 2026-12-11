@@ -17,6 +17,17 @@
  *   a reload, at once rather than at presence's half-minute read: who is
  *   listening is pushed to the page. **See it delivered** shows what the
  *   app answered.
+ * - `dh listen` connects with the session `dh login` stored, and says on
+ *   stderr which environment and API it is listening to, and as which
+ *   machine; `dh listener --json` shows that machine online, listening as
+ *   the person who signed in, and the environment menu names it, online
+ *   (docs/relay.md, sections 4 and 5). Once it stops, nobody is
+ *   listening, and a webhook sent meanwhile arrives when it starts again
+ *   (sections 2, 3).
+ *
+ * Proven a layer down: `dh listen` with another environment's key refused,
+ * never listening (`apps/cli/test/Program.test.ts`, and the relay's
+ * refusal in `test/integration/hosted.test.ts`).
  *
  * The commands are run exactly as the page prints them, with one addition:
  * `--no-browser` on `dh login`, since the person's browser here is the
@@ -26,7 +37,8 @@
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
 import { expect } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
@@ -42,6 +54,23 @@ import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 import * as Supervised from "../../support/Supervised.ts";
 import { Accounts } from "../../support/World.ts";
+
+/** `dh listener --json`: who is listening, if anyone. */
+const Presence = Schema.Struct({
+  listening: Schema.NullOr(
+    Schema.Struct({
+      machine: Schema.String,
+      principal: Schema.Struct({ _tag: Schema.String }),
+      online: Schema.Boolean,
+    }),
+  ),
+});
+
+/** `dh deliveries get --json`: only what is looked at. */
+const DeliveryDetail = Schema.Struct({
+  delivery: Schema.Struct({ status: Schema.String, via: Schema.String }),
+  attempts: Schema.Array(Schema.Unknown),
+});
 
 /** A command as the page prints it, as the words `dh` is given. */
 const argsOf = (command: string): ReadonlyArray<string> => {
@@ -75,9 +104,9 @@ inChrome(
         yield* confirmOnPage(page, email);
         yield* page.says("Waiting for a webhook…", "30 seconds");
         const production = yield* page.address;
+        const trigger = 'button[aria-label^="Environment:"]';
 
         // The menu offers their local environment before it exists.
-        const trigger = 'button[aria-label^="Environment:"]';
         yield* page.click(trigger);
         yield* page.says("Linked from a machine");
         expect(yield* page.shows("[data-slot=new-local]")).toContain(
@@ -163,29 +192,108 @@ inChrome(
         // minute presence is otherwise read in.
         const listen = yield* commandOf(page, "listen");
         expect(listen).toBe("dh listen");
-        const listening = yield* dh.start(...argsOf(listen));
-        yield* listening.line(/^Listening to /, "30 seconds");
-        yield* page.shows(
-          "[data-slot=machine-status] [data-tone=success]",
-          "10 seconds",
-        );
-        expect(yield* page.shows("[data-slot=machine-status]")).toContain(
-          "online",
-        );
-        yield* page.shows("[data-step=listen][data-done=true]", "10 seconds");
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const listening = yield* dh.start(...argsOf(listen));
+            const [, machine = ""] = yield* listening.line(
+              new RegExp(
+                `^Listening to .+ \\(${environment}\\) at ${hosted.apiUrl} as (.+)\\. Ctrl-C to stop\\.$`,
+              ),
+              "30 seconds",
+            );
+            yield* page.shows(
+              "[data-slot=machine-status] [data-tone=success]",
+              "10 seconds",
+            );
+            expect(yield* page.shows("[data-slot=machine-status]")).toContain(
+              "online",
+            );
+            yield* page.shows(
+              "[data-step=listen][data-done=true]",
+              "10 seconds",
+            );
+            // `dh listener` and the environment menu say who listens.
+            expect((yield* dh.json(Presence, "listener")).listening).toEqual({
+              machine,
+              principal: { _tag: "SignedInUser" },
+              online: true,
+            });
+            yield* page.click(trigger);
+            yield* page.says("Linked from a machine");
+            yield* page.says("online");
+            const linked = yield* page.shows(
+              `[data-menu=environments] a[href$="/env/${environment}"]`,
+            );
+            expect(linked).toContain(machine);
+            expect(linked).toContain("online");
+            yield* page.press("Escape");
 
-        // The webhook sent before connecting reaches the app through the
-        // machine, once, and the page says what the app answered.
-        const received = yield* acme.received(receiver, {
-          wait: 1,
-          timeout: 30_000,
-        });
-        expect(received.count).toBe(1);
-        const answer = yield* page.shows(
-          "[data-step=deliver][data-done=true] [data-slot=latest-delivery]",
-          "20 seconds",
+            // The webhook sent before connecting reaches the app through
+            // the machine, once, and the page says what the app answered.
+            const received = yield* acme.received(receiver, {
+              wait: 1,
+              timeout: 30_000,
+            });
+            expect(received.count).toBe(1);
+            const answer = yield* page.shows(
+              "[data-step=deliver][data-done=true] [data-slot=latest-delivery]",
+              "20 seconds",
+            );
+            expect(answer).toMatch(/^200 OK/);
+          }),
         );
-        expect(answer).toMatch(/^200 OK/);
+
+        // 4. Stopped: nobody listens, and a webhook sent meanwhile waits.
+        yield* eventually(
+          Effect.flatMap(dh.json(Presence, "listener"), (shown) =>
+            holds(
+              "nobody listening",
+              shown,
+              (value) => value.listening === null,
+            ),
+          ),
+          { what: "the listener to go away", within: "10 seconds" },
+        );
+        const ingestAt = /'(\S+)'/.exec(curl)?.[1] ?? "";
+        const whileAway = yield* Accepted.of(
+          yield* acme.emit({ to: ingestAt, json: { while: "away" } }),
+        );
+        const [waiting = ""] = whileAway.deliveries;
+        expect(waiting).not.toBe("");
+        // Started again, it is sent: once, by the machine.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const again = yield* dh.start(...argsOf(listen));
+            yield* again.line(/^Listening to /, "30 seconds");
+            const both = yield* acme.received(receiver, {
+              wait: 2,
+              timeout: 30_000,
+            });
+            expect(both.count).toBe(2);
+            expect(
+              both.requests[1]?.headers["x-durablehooks-delivery-id"],
+            ).toBe(waiting);
+            yield* again.line(
+              new RegExp(`^${waiting}  delivered `),
+              "30 seconds",
+            );
+          }),
+        );
+        const settled = yield* eventually(
+          Effect.flatMap(
+            dh.json(DeliveryDetail, "deliveries", "get", waiting),
+            (detail) =>
+              holds(
+                "delivered",
+                detail,
+                (d) => d.delivery.status === "delivered",
+              ),
+          ),
+          { what: "the delivery to be delivered", within: "15 seconds" },
+        );
+        expect(settled.delivery.via).toBe("listen");
+        expect(settled.attempts).toHaveLength(1);
       }),
     ),
+  { timeout: 180_000 },
 );

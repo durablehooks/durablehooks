@@ -107,16 +107,18 @@ are quicker still.
   stack (`acme/README.md`); never deploy it to check it.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
-  `e2e/journeys/hosted/`. Signatures have three, all local:
+  `e2e/journeys/hosted/`. Signatures have two, both local:
   `verification.test.ts` (`dh apply`'s warning, `dh secrets set`, a
   verified and a held `dh send`, `dh requests list --verification`, `dh
 tail`, and what the app receives, checked as Stripe's library and a
-  Standard Webhooks library would), `signatures.test.ts` (a wrong
-  secret, 401, `dh requests verify --failed`, `dh trigger` with and
-  without a fault) and `dashboard-signatures.test.ts` (a held webhook put
-  right from its page, a test event from the source's screen, a
-  destination's secret revealed); `listen.test.ts` holds what `dh listen`
-  prints of signing.
+  Standard Webhooks library would; then the secret put right,
+  `dh requests verify --failed`, and `dh trigger` with and without a
+  fault) and `dashboard-signatures.test.ts` (a held webhook put right
+  from its page, a test event from the source's screen, a destination's
+  secret revealed); `listen.test.ts` holds what `dh listen` prints of
+  signing. A journey is a promise a person would notice broken, in named
+  steps; what a lower layer can prove is proven there, and the file's
+  comment says where (`e2e/README.md`, "The journeys").
 - A dashboard screen (`apps/web/src/app`, `src/ui`): its tests in
   `apps/web/test/app`, then the screen itself, running, read through the
   devtools ("Check a dashboard change running", under Recipes).

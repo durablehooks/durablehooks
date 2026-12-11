@@ -2,7 +2,8 @@
  * `dh` as a person runs it, a process with its exit code, stdout and
  * stderr, against a stand-in for the API on this machine: no stack. What
  * it says when an identifier names nothing, what a page's flags ask for,
- * when a flag is out of range, when a config file is not valid (and that
+ * when a flag is out of range or a `--field` or `--search` does not read,
+ * when a config file is not valid (and that
  * it sends nothing then), when `dh listen` is refused the environment (and
  * that it never opens a socket then),
  * when nothing answers at the local stack's address, and with `--help` on
@@ -200,6 +201,25 @@ describe("dh, run as a person runs it", () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("100");
     expect(result.stderr).not.toMatch(stackFrame);
+  });
+
+  test("a --field or a --search that does not read is refused with what is wrong, before anything is asked", async () => {
+    const before = listed.length;
+    const cases = [
+      [["--field", "data.*"], '"data.*" is not a path a list can read'],
+      [["--search", "a..b:1"], `"a..b" is not a field's path`],
+    ] as const;
+    for (const [flags, says] of cases) {
+      const refused = await run(["--local", "requests", "list", ...flags]);
+      expect({ flags, code: refused.code, stdout: refused.stdout }).toEqual({
+        flags,
+        code: 1,
+        stdout: "",
+      });
+      expect(refused.stderr).toContain(says);
+      expect(refused.stderr).not.toMatch(stackFrame);
+    }
+    expect(listed.length).toBe(before);
   });
 
   test("a config file that is not valid is refused with what is wrong, and nothing is sent", async () => {

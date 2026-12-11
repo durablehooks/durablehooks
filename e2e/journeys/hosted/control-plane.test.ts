@@ -24,41 +24,37 @@
  * address confirmed with the code mailed to it: on a stack that outlives
  * runs it is already there.
  *
- * The second journey is what an operator does about a tenant: they open
- * the Overview, and see the tenant's webhook counted on its workspace's
- * usage within seconds (the stacks report usage every second,
- * `usageFlushSeconds`); the Overview counts every tenant, which journeys
- * share, so only its shape is checked;
- * they find its workspace, open an environment and see its deliveries with
- * only the destination's host; suspend it, which refuses its webhooks with 403 and
- * tells its tenant in the dashboard; resume it; disable the tenant's
- * account, which ends their dashboard session; enable it; find each of
- * these in the log with its reason; and delete the environment, which
- * cannot be confirmed until its slug is typed, after which its address is
- * one nobody has (docs/definition.md, "Control plane").
+ * The second journey is what an operator does about a tenant, from a
+ * support ticket: they open the Overview, where a whole API key pasted into
+ * the find instead of an address is refused and nothing is looked up, and
+ * see the tenant's webhook counted on its workspace's usage within seconds
+ * (the stacks report usage every second, `usageFlushSeconds`); the
+ * Overview counts every tenant, which journeys share, so only its shape is
+ * checked; they find its workspace, open an environment and see its
+ * deliveries with only the destination's host, and narrow them to the one
+ * that failed; suspend it, which refuses its webhooks with 403, tells its
+ * tenant in the dashboard, and says beside it, and in its history, who
+ * suspended it and why; resume it; disable the tenant's account, which
+ * ends their dashboard session; enable it; find each of these in the log
+ * with its reason; paste a sender's ingest URL into the find and land on
+ * the environment; and delete it, which cannot be confirmed until its slug
+ * is typed, after which its address is one nobody has (docs/definition.md,
+ * "Control plane").
  *
- * The third is how an operator gets there from a support ticket: they
- * paste a sender's ingest URL into the find and land on the environment,
- * where a whole API key pasted instead is refused and nothing is looked
- * up; narrow its deliveries to the failed one; suspend it, and read beside
- * the suspension who suspended it and why, and the same in its history.
- *
- * The fourth is rotating the secrets key: the operator opens the Secrets
- * key screen and reads the fingerprint of the one key the stack runs with
- * (16 hexadecimal characters, as `bun run bootstrap:key` prints the
- * offline copy's), re-encrypts every environment, a tenant's secret among
- * them, with a reason, and reads that nothing was left under another
- * version, which the log keeps with the reason (docs/signatures.md, "The
- * secrets key's life").
- *
- * The last two are passkeys (docs/definition.md, "Passkeys"): the operator
+ * The last is a passkey (docs/definition.md, "Passkeys"): the operator
  * adds one in the dashboard's Settings, signs out there, and signs in to
  * the control plane with the passkey alone, which the log records as a
- * passkey's sign-in; a tenant's passkey, made the same way, is answered as
- * any passkey that did not work, and leaves no session on the control
- * plane. Locally a cookie reaches every port of `localhost`, so each signs
- * out of the dashboard before opening the control plane, and each is one
- * Chrome throughout, since its passkey is that browser's.
+ * passkey's sign-in. Locally a cookie reaches every port of `localhost`,
+ * so it signs out of the dashboard before opening the control plane, and
+ * is one Chrome throughout, since its passkey is that browser's.
+ *
+ * Proven a layer down: a tenant's passkey answered on the control plane as
+ * any passkey that did not work, with no cookie and its session ended
+ * (`test/integration/passkeys.test.ts`, `apps/web/test/admin/Passkeys.test.ts`);
+ * the secrets key's fingerprints, the walk that re-encrypts every
+ * environment and the log's row for it (`test/integration/secrets-key.test.ts`,
+ * `test/integration/admin-secrets-key.test.ts`,
+ * `apps/web/test/admin/SecretsKeyPage.test.ts`).
  *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
@@ -388,7 +384,7 @@ inChrome(
 );
 
 inChrome(
-  "an operator finds a tenant's environment, suspends and resumes it, disables and enables its owner, and deletes it once its slug is typed",
+  "an operator, from a support ticket, finds a tenant's environment, narrows its deliveries to failed, suspends and resumes it with who and why beside it, disables and enables its owner, finds it again by its ingest URL, and deletes it once its slug is typed",
   (chromePath) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
@@ -408,20 +404,33 @@ inChrome(
           ),
         ),
       );
+      // One destination that takes what it is sent, one that never does.
       const receiver = yield* Names.receiver("shop");
       const hook = acme.hook(receiver, "/private/path");
+      const broken = yield* Names.receiver("ledger");
+      yield* acme.script(broken, { status: 500, body: "down for good" });
       const dh = yield* tenant.cli({ environment });
       yield* dh.write(
         "durablehooks.config.ts",
         `export default ${JSON.stringify({
-          destinations: { shop: { url: hook } },
-          connections: [{ source: "stripe", destination: "shop" }],
+          destinations: {
+            shop: { url: hook },
+            ledger: { url: acme.hook(broken) },
+          },
+          connections: [
+            { source: "stripe", destination: "shop" },
+            { source: "stripe", destination: "ledger" },
+          ],
         })};\n`,
       );
       expect((yield* dh.run("apply")).code).toBe(0);
       const address = tenant.ingest(environment);
       expect((yield* post(address)).status).toBe(200);
       yield* acme.received(receiver, { wait: 1, timeout: 30_000 });
+      yield* acme.received(broken, {
+        wait: attemptsUntilFailed,
+        timeout: 30_000,
+      });
 
       // The tenant, signed in to their dashboard.
       const dashboard = yield* Chrome.launch(chromePath);
@@ -441,7 +450,17 @@ inChrome(
       const page = yield* operatorPage(chromePath);
       yield* page.navigate(`${hosted.adminUrl}/`);
       yield* page.shows("[data-slot=tenants]", "30 seconds");
-      yield* page.shows("[data-slot=tenants]");
+      expect(yield* page.address).toBe("/");
+
+      // A whole key, pasted into the find by mistake: refused where it was
+      // typed, and nothing is looked up or opened.
+      const find = "[data-slot=find-form]";
+      yield* submit(
+        page,
+        { q: `dh_${yield* Names.word(12)}${yield* Names.word(12)}` },
+        find,
+      );
+      yield* page.says("That looks like an API key. Nothing was looked up.");
       expect(yield* page.address).toBe("/");
 
       // The operator finds the workspace by its name, and opens it.
@@ -483,11 +502,59 @@ inChrome(
       expect(seen).not.toContain("/private/path");
       expect(seen).not.toContain("invoice.paid");
 
-      // Suspended, with a reason: its webhooks are refused.
+      // Its deliveries, narrowed to the one that failed: the State filter's
+      // choices, and Failed among them.
+      yield* page.click("#deliveries [role=combobox][aria-label=State]");
+      yield* page.shows("[role=option]");
+      yield* page.evaluate(
+        `[...document.querySelectorAll("[role=option]")].find((each) => each.textContent.trim() === "Failed").click()`,
+      );
+      const failedRows = yield* eventually(
+        Effect.flatMap(
+          page.evaluate(
+            `[...document.querySelectorAll("#deliveries tbody tr")].map((row) => row.textContent)`,
+          ),
+          (rows) =>
+            holds(
+              "one failed delivery, and only it",
+              rows as ReadonlyArray<string>,
+              (each) =>
+                Array.isArray(each) &&
+                each.length === 1 &&
+                String(each[0]).includes("Failed"),
+            ),
+        ),
+        { what: "the deliveries narrowed to failed", within: "30 seconds" },
+      );
+      expect(failedRows[0]).toContain("500");
+      expect(yield* page.address).toBe(
+        `/environments/${environment.id}?status=failed`,
+      );
+
+      // Suspended, with a reason: its webhooks are refused, and beside it
+      // and in its history is who did it and why.
       yield* press(page, "Suspend");
       yield* page.says(`Suspend shop?`);
       yield* answer(page, "Chargeback dispute");
       yield* page.shows("[data-slot=suspended-banner]");
+      yield* page.says(
+        `By ${operatorOf(hosted.name)}: Chargeback dispute`,
+        "30 seconds",
+      );
+      const history = yield* page.shows("[data-slot=history]", "30 seconds");
+      expect(history).toContain("History");
+      yield* eventually(
+        Effect.flatMap(page.text("[data-slot=history]"), (text) =>
+          holds(
+            "the suspension in its history",
+            text,
+            (each) =>
+              each.includes("Suspend an environment") &&
+              each.includes("Chargeback dispute"),
+          ),
+        ),
+        { what: "the suspension in its history", within: "30 seconds" },
+      );
       expect((yield* post(address)).status).toBe(403);
       yield* dashboard.navigate(tenantScreen);
       yield* dashboard.says("This environment is suspended", "30 seconds");
@@ -539,9 +606,13 @@ inChrome(
         expect(log).toContain(words);
       }
 
-      // Deleted, once its slug is typed exactly.
-      yield* page.navigate(`${hosted.adminUrl}/environments/${environment.id}`);
+      // The sender's ingest URL, from a support ticket, opens its
+      // environment.
+      yield* submit(page, { q: `${address}/stripe` }, find);
       yield* page.says("Deliveries per hour", "30 seconds");
+      expect(yield* page.address).toBe(`/environments/${environment.id}`);
+
+      // Deleted, once its slug is typed exactly.
       yield* press(page, "Delete");
       yield* page.says("Delete shop for good?");
       yield* page.fill(
@@ -590,211 +661,7 @@ inChrome(
       );
       expect(unknown.text).toContain("No environment has this address");
     }),
-);
-
-inChrome(
-  "an operator pastes an ingest URL into the find, lands on the environment, narrows its deliveries to failed, and reads who suspended it and why",
-  (chromePath) =>
-    Effect.gen(function* () {
-      const hosted = yield* HostedStack;
-      const acme = yield* Acme;
-      const tenant = yield* owner;
-      const workspace = Schema.decodeUnknownSync(Created)(
-        Http.json(
-          yield* tenant.api("POST", "/v1/workspaces", {
-            name: `Initech ${yield* Names.word(6)}`,
-          }),
-        ),
-      );
-      const environment = Schema.decodeUnknownSync(Owner.Environment)(
-        Http.json(
-          yield* tenant.api(
-            "POST",
-            `/v1/workspaces/${workspace.id}/environments`,
-            { name: "billing" },
-          ),
-        ),
-      );
-      // One destination that takes what it is sent, one that never does.
-      const good = yield* Names.receiver("books");
-      const broken = yield* Names.receiver("ledger");
-      yield* acme.script(broken, { status: 500, body: "down for good" });
-      const dh = yield* tenant.cli({ environment });
-      yield* dh.write(
-        "durablehooks.config.ts",
-        `export default ${JSON.stringify({
-          destinations: {
-            books: { url: acme.hook(good) },
-            ledger: { url: acme.hook(broken) },
-          },
-          connections: [
-            { source: "stripe", destination: "books" },
-            { source: "stripe", destination: "ledger" },
-          ],
-        })};\n`,
-      );
-      expect((yield* dh.run("apply")).code).toBe(0);
-      const address = tenant.ingest(environment);
-      expect((yield* post(address)).status).toBe(200);
-      yield* acme.received(good, { wait: 1, timeout: 30_000 });
-      yield* acme.received(broken, {
-        wait: attemptsUntilFailed,
-        timeout: 30_000,
-      });
-
-      const page = yield* operatorPage(chromePath);
-      const find = "[data-slot=find-form]";
-
-      // A whole key, pasted by mistake: refused where it was typed, and
-      // nothing is looked up or opened.
-      yield* submit(
-        page,
-        { q: `dh_${yield* Names.word(12)}${yield* Names.word(12)}` },
-        find,
-      );
-      yield* page.says("That looks like an API key. Nothing was looked up.");
-      expect(yield* page.address).toBe("/");
-
-      // The sender's ingest URL, from a support ticket, opens its environment.
-      yield* submit(page, { q: `${address}/stripe` }, find);
-      yield* page.says("Deliveries per hour", "30 seconds");
-      yield* page.says("billing");
-      expect(yield* page.address).toBe(`/environments/${environment.id}`);
-
-      // Its deliveries, narrowed to the one that failed: the State filter's
-      // choices, and Failed among them.
-      yield* page.click("#deliveries [role=combobox][aria-label=State]");
-      yield* page.shows("[role=option]");
-      yield* page.evaluate(
-        `[...document.querySelectorAll("[role=option]")].find((each) => each.textContent.trim() === "Failed").click()`,
-      );
-      const failedRows = yield* eventually(
-        Effect.flatMap(
-          page.evaluate(
-            `[...document.querySelectorAll("#deliveries tbody tr")].map((row) => row.textContent)`,
-          ),
-          (rows) =>
-            holds(
-              "one failed delivery, and only it",
-              rows as ReadonlyArray<string>,
-              (each) =>
-                Array.isArray(each) &&
-                each.length === 1 &&
-                String(each[0]).includes("Failed"),
-            ),
-        ),
-        { what: "the deliveries narrowed to failed", within: "30 seconds" },
-      );
-      expect(failedRows[0]).toContain("500");
-      expect(yield* page.address).toBe(
-        `/environments/${environment.id}?status=failed`,
-      );
-
-      // Suspended: beside since when, who did it and why; and in its history.
-      yield* press(page, "Suspend");
-      yield* page.says("Suspend billing?");
-      yield* answer(page, "Card declined three times");
-      yield* page.shows("[data-slot=suspended-banner]");
-      yield* page.says(
-        `By ${operatorOf(hosted.name)}: Card declined three times`,
-        "30 seconds",
-      );
-      const history = yield* page.shows("[data-slot=history]", "30 seconds");
-      yield* eventually(
-        Effect.flatMap(page.text("[data-slot=history]"), (text) =>
-          holds(
-            "the suspension in its history",
-            text,
-            (each) =>
-              each.includes("Suspend an environment") &&
-              each.includes("Card declined three times"),
-          ),
-        ),
-        { what: "the suspension in its history", within: "30 seconds" },
-      );
-      expect(history).toContain("History");
-      expect((yield* post(address)).status).toBe(403);
-    }),
-);
-
-inChrome(
-  "an operator reads the secrets key's fingerprint, re-encrypts every environment, and reads that nothing is left under another version",
-  (chromePath) =>
-    Effect.gen(function* () {
-      const tenant = yield* owner;
-      const workspace = Schema.decodeUnknownSync(Created)(
-        Http.json(
-          yield* tenant.api("POST", "/v1/workspaces", {
-            name: `Umbrella ${yield* Names.word(6)}`,
-          }),
-        ),
-      );
-      const environment = Schema.decodeUnknownSync(Owner.Environment)(
-        Http.json(
-          yield* tenant.api(
-            "POST",
-            `/v1/workspaces/${workspace.id}/environments`,
-            { name: "payments" },
-          ),
-        ),
-      );
-      // A secret of the tenant's, so the walk has one to look at.
-      const acme = yield* Acme;
-      const receiver = yield* Names.receiver("payments");
-      const dh = yield* tenant.cli({ environment });
-      yield* dh.write(
-        "durablehooks.config.ts",
-        `export default ${JSON.stringify({
-          sources: { stripe: { verify: "stripe" } },
-          destinations: { payments: { url: acme.hook(receiver) } },
-          connections: [{ source: "stripe", destination: "payments" }],
-        })};\n`,
-      );
-      const applied = yield* dh.run("apply");
-      expect(applied.code, applied.stderr).toBe(0);
-      expect(
-        (yield* tenant.api(
-          "PUT",
-          `/v1/environments/${environment.id}/sources/stripe/secret`,
-          { secret: `whsec_${yield* Names.word(24)}` },
-        )).status,
-      ).toBe(200);
-
-      const page = yield* operatorPage(chromePath);
-      yield* openScreen(page, "/secrets-key");
-      yield* page.says("Keys in use", "30 seconds");
-      // Beside the fingerprints, what to compare them with.
-      yield* page.shows('button[aria-label="About fingerprints"]');
-      // The one version the stack runs with seals, shown by fingerprint.
-      const fingerprint = yield* page.shows(
-        "[data-slot=fingerprint]",
-        "30 seconds",
-      );
-      expect(fingerprint).toMatch(/^[0-9a-f]{16}$/);
-      expect(yield* page.text("[data-version]")).toContain("Seals");
-
-      // Re-encrypting asks first, with what will and will not happen.
-      yield* press(page, "Re-encrypt every environment");
-      yield* page.says("Re-encrypt every environment's secrets?");
-      yield* page.says("No secret changes");
-      yield* answer(page, "Checking the rotation");
-
-      // Every page asked, nothing was under another version.
-      const outcome = yield* page.shows("[data-slot=outcome]", "60 seconds");
-      expect(outcome).toContain("An older version can be retired");
-      yield* page.says("Every environment's secrets are under version 1");
-      expect(yield* page.text("[data-slot=progress]")).toMatch(
-        /environments asked/,
-      );
-
-      // The log keeps it, with the reason.
-      yield* openScreen(page, "/log");
-      yield* logRow(
-        page,
-        "Re-encrypt secrets under the sealing key",
-        "Checking the rotation",
-      );
-    }),
+  { timeout: 180_000 },
 );
 
 inChrome(
@@ -829,45 +696,6 @@ inChrome(
       yield* openScreen(page, "/log");
       yield* page.shows('main [aria-label="Outcome"]');
       yield* logRow(page, "Sign in with a passkey", email, "Succeeded");
-    }),
-  { timeout: 120_000 },
-);
-
-inChrome(
-  "a tenant's passkey does not get into the control plane, and is told only that it did not work",
-  (chromePath) =>
-    Effect.gen(function* () {
-      const hosted = yield* HostedStack;
-      // A tenant of its own, whose only passkey is this browser's.
-      const tenant = yield* Owner.signUp;
-      const page = yield* Chrome.launch(chromePath);
-      const authenticator = yield* page.addAuthenticator;
-
-      const environment = yield* signInToDashboard(page, hosted.webUrl, {
-        email: tenant.email,
-        password: Owner.password,
-      });
-      yield* addPasskey(
-        page,
-        hosted.webUrl,
-        environment,
-        `Tenant key ${yield* Names.word(6)}`,
-      );
-      expect(yield* authenticator.passkeys).toBe(1);
-      yield* signOut(page);
-      yield* page.says("Sign in to Durablehooks");
-
-      expect(yield* signInAt(page, withPasskey(page))).toBe(
-        "That passkey did not work. Try again, or sign in with your password.",
-      );
-
-      // No session was left on the control plane: opened again, it asks to
-      // sign in, not to sign out of an account that is not an operator's.
-      yield* page.navigate(`${hosted.adminUrl}/`);
-      yield* page.says("Sign in to the control plane");
-      expect(yield* page.evaluate("document.body.innerText")).not.toContain(
-        "This account is not an operator",
-      );
     }),
   { timeout: 120_000 },
 );

@@ -1,20 +1,25 @@
 /**
  * A developer changes where a source goes, by editing the config file and
- * applying it again.
+ * applying it again, while a teammate connects things one at a time.
  *
  * The documented promise: the config file is the whole of an environment's
  * routing (README, "Against a deployed stack"), and `dh apply` makes it the
  * environment's routing, replacing what was there (`dh apply --help`). So a
  * connection taken out of the file is gone: later webhooks are not sent
  * there, and what was already delivered stays as it was. `dh routing`
- * shows the routing in force. A file that is not valid is checked by Schema
- * when applied (docs/definition.md, "Local config file"), so it is refused,
- * says what is wrong, and changes nothing. That includes a destination's
- * `timeoutSeconds` outside 1 to 30 (README, "Against a deployed stack").
+ * shows the routing in force. What was connected one at a time since the
+ * file was last applied (the dashboard's Add destination, the API's
+ * connect) is not removed by a file that leaves it out: `dh apply` refuses
+ * it, changes nothing and prints the lines to add; with them it applies,
+ * and `--force` replaces routing with the file as it is (/docs/routing,
+ * "When the config file is behind").
  *
- * The API is the product's first interface (docs/definition.md, "Agents":
- * API-first), so the same refusal is checked there, for a program that does
- * not go through `dh`.
+ * Proven a layer down: a file that is not valid (a connection to no
+ * destination, a URL that is not one, a `timeoutSeconds` outside 1 to 30)
+ * refused with what is wrong and nothing sent (`apps/cli/test/Program.test.ts`,
+ * `apps/cli/test/ConfigFile.test.ts`, `contexts/routing/test`); the API's
+ * empty 400 for routing it cannot decode, a known gap
+ * (`test/integration/deliver.test.ts`).
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
@@ -23,7 +28,7 @@ import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
-import { gap, journey } from "../../support/Journey.ts";
+import { journey } from "../../support/Journey.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
@@ -71,11 +76,12 @@ const setUp = Effect.gen(function* () {
 });
 
 journey(
-  "a connection taken out of the config file stops later webhooks going there, and leaves earlier deliveries as they were",
+  "a connection taken out of the config file stops later webhooks going there and leaves earlier deliveries as they were; a file that leaves out what was connected since is refused with the lines to add, applied with them, or with --force",
   Effect.gen(function* () {
-    const { acme, receiver, dh, send } = yield* setUp;
+    const { open, acme, environment, receiver, dh, send } = yield* setUp;
     const destinations = { app: { url: acme.hook(receiver) } };
 
+    // 1. stripe goes to the app, and a webhook is delivered there.
     yield* dh.write(
       "durablehooks.config.ts",
       configFile({
@@ -100,11 +106,9 @@ journey(
       { what: "the first delivery to be delivered", within: "30 seconds" },
     );
 
-    // The same file without the connection.
-    yield* dh.write(
-      "durablehooks.config.ts",
-      configFile({ destinations, connections: [] }),
-    );
+    // 2. The same file without the connection.
+    const file = { destinations, connections: [] };
+    yield* dh.write("durablehooks.config.ts", configFile(file));
     const applied = yield* dh.run("apply");
     expect(applied.code).toBe(0);
     expect(applied.stdout).toContain(
@@ -129,98 +133,8 @@ journey(
     );
     expect(listed.items.map((item) => item.id)).toEqual([delivered]);
     expect((yield* acme.received(receiver)).count).toBe(1);
-  }),
-);
 
-journey(
-  "a config file that is not valid is refused with what is wrong, and the routing in force is unchanged",
-  Effect.gen(function* () {
-    const { acme, receiver, dh } = yield* setUp;
-    const good = {
-      destinations: { app: { url: acme.hook(receiver) } },
-      connections: [{ source: "stripe", destination: "app" }],
-    };
-    yield* dh.write("durablehooks.config.ts", configFile(good));
-    const inForce = yield* dh.json(Routing, "apply");
-
-    const broken = [
-      {
-        definition: {
-          ...good,
-          connections: [{ source: "stripe", destination: "ap" }],
-        },
-        says: 'connection stripe -> ap: there is no destination "ap"',
-      },
-      {
-        definition: { ...good, destinations: { app: { url: "not a url" } } },
-        says: 'Expected an http or https URL\n  at ["destinations"]["app"]["url"]',
-      },
-    ];
-    for (const { definition, says } of broken) {
-      const file = yield* dh.write("broken.config.ts", configFile(definition));
-      const refused = yield* dh.run("apply", "--config", file);
-      expect(refused.code).toBe(1);
-      expect(refused.stdout).toBe("");
-      expect(refused.stderr).toContain(says);
-      expect(refused.stderr).not.toContain("    at ");
-    }
-    expect(yield* dh.json(Routing, "routing")).toEqual(inForce);
-  }),
-);
-
-journey(
-  "a destination's timeout outside 1 to 30 seconds is refused, naming the destination and the range, and the routing in force is unchanged",
-  Effect.gen(function* () {
-    const { acme, receiver, dh } = yield* setUp;
-    const url = acme.hook(receiver);
-    yield* dh.write(
-      "durablehooks.config.ts",
-      configFile({
-        destinations: { app: { url, timeoutSeconds: 10 } },
-        connections: [{ source: "stripe", destination: "app" }],
-      }),
-    );
-    const inForce = yield* dh.json(Routing, "apply");
-
-    for (const timeoutSeconds of [0, 31, 2.5]) {
-      const file = yield* dh.write(
-        "broken.config.ts",
-        configFile({
-          destinations: { app: { url }, slow: { url, timeoutSeconds } },
-          connections: [{ source: "stripe", destination: "slow" }],
-        }),
-      );
-      const refused = yield* dh.run("apply", "--config", file);
-      expect(refused.code).toBe(1);
-      expect(refused.stdout).toBe("");
-      expect(refused.stderr).toContain(
-        "a whole number of seconds from 1 to 30",
-      );
-      expect(refused.stderr).toContain(
-        '["destinations"]["slow"]["timeoutSeconds"]',
-      );
-    }
-    expect(yield* dh.json(Routing, "routing")).toEqual(inForce);
-  }),
-);
-
-journey(
-  "a config file that leaves out a destination added since it was applied is refused with the lines to add, applied with them, or with --force",
-  Effect.gen(function* () {
-    // The docs' routing page, "When the config file is behind": applying
-    // a file that leaves out what was added one at a time would remove it,
-    // so `dh apply` refuses the file, changes nothing, and prints the
-    // lines to add; with them it applies, and `--force` replaces routing
-    // with the file as it is.
-    const { open, acme, environment, receiver, dh } = yield* setUp;
-    const file = {
-      destinations: { app: { url: acme.hook(receiver) } },
-      connections: [{ source: "stripe", destination: "app" }],
-    };
-    yield* dh.write("durablehooks.config.ts", configFile(file));
-    expect((yield* dh.json(Routing, "apply")).version).toBe(1);
-
-    // Added one at a time, as the dashboard does.
+    // 3. A destination connected one at a time, as the dashboard does.
     const billing = acme.hook(yield* Names.receiver("billing"));
     const connected = yield* Http.send(
       "POST",
@@ -229,8 +143,9 @@ journey(
     );
     expect(connected.status).toBe(200);
     const ahead = yield* dh.json(Routing, "routing");
-    expect(ahead.version).toBe(2);
+    expect(ahead.version).toBe(3);
 
+    // The file leaves it out: refused, with the lines to add.
     const refused = yield* dh.run("apply");
     expect(refused.code).toBe(1);
     expect(refused.stdout).toBe("");
@@ -248,15 +163,12 @@ journey(
 
     // With what it said to add, the file applies and nothing is lost.
     const whole = {
-      destinations: { ...file.destinations, billing: { url: billing } },
-      connections: [
-        ...file.connections,
-        { source: "github", destination: "billing" },
-      ],
+      destinations: { ...destinations, billing: { url: billing } },
+      connections: [{ source: "github", destination: "billing" }],
     };
     const kept = yield* dh.write("whole.config.ts", configFile(whole));
-    const applied = yield* dh.json(Routing, "apply", "--config", kept);
-    expect(applied.definition).toEqual(whole);
+    const withLines = yield* dh.json(Routing, "apply", "--config", kept);
+    expect(withLines.definition).toEqual(whole);
 
     // Added again, and replaced by the file as it is.
     const again = yield* Http.send(
@@ -275,27 +187,4 @@ journey(
     );
     expect(forced.definition).toEqual(whole);
   }),
-);
-
-journey(
-  "the API refuses routing that is not valid with a message that names the problem",
-  Effect.gen(function* () {
-    const { open, environment } = yield* setUp;
-    const refused = yield* Http.send(
-      "PUT",
-      `${open.apiUrl}/v1/environments/${environment}/routing`,
-      {
-        json: {
-          destinations: { app: { url: "http://localhost:9/hooks/app" } },
-          connections: [{ source: "stripe", destination: "ap" }],
-        },
-      },
-    );
-    expect(refused.status).toBe(400);
-    yield* gap(() => expect(refused.text).toContain("ap"));
-  }),
-  {
-    failing:
-      "the API answers 400 with an empty body: nothing says what is wrong (the same for every request it cannot decode)",
-  },
 );

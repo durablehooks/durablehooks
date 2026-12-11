@@ -65,9 +65,8 @@ and `usage.test.ts` (the meter), `admin-tenants.test.ts` (what an
 operator sees), `secrets-key.test.ts` (a rotation, as an operator does it and
 without the walk); from
 outside by the journeys
-`e2e/journeys/local/verification.test.ts`, `signatures.test.ts`,
-`listen.test.ts` and `dashboard-signatures.test.ts`; and by `bun test
-acme`.
+`e2e/journeys/local/verification.test.ts`, `listen.test.ts` and
+`dashboard-signatures.test.ts`; and by `bun test acme`.
 
 Every claim about how Cloudflare, Alchemy or Effect behaves that has not
 been run carries **[untested]**.
@@ -1181,7 +1180,7 @@ contexts/signatures apps/cli`. An HMAC is made once per key and
    Acme receivers verify as Stripe's library does.
 5. **Check again, and test events**: `Rechecks`, `packages/fixtures`, the
    test endpoint with its faults, `dh trigger`, `dh requests verify`.
-   Checked by `signatures.test.ts` and the `signatures` journey.
+   Checked by `signatures.test.ts` and the `verification` journey.
 6. **The dashboard.** Checked by `apps/web/test/app` and the
    `dashboard-signatures` journey.
 7. **Operators, the canary, the docs, the site.** Checked by

@@ -886,9 +886,10 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    asked of the environment shown, and of the linked ones while the menu
    is open, every half minute, and the environment shown at once when its
    watcher hears `ListenerChanged`. With sign-in off the bar names the
-   machine presence reports. _Runs:_ end to end, the menu against a real
-   `dh listen`, hosted, and the bar with sign-in off
-   (`e2e/journeys/*/dashboard.test.ts`).
+   machine presence reports. _Runs:_ end to end, the bar and the menu
+   against a real `dh listen`, hosted
+   (`e2e/journeys/hosted/local-environment.test.ts`); the bar with sign-in
+   off in the dashboard's scenes (`apps/web/test/app/EnvironmentPage.test.ts`).
 5. **Events on the same socket** (milestone 6). The server side is built:
    `events=` in the query, `Watching` and `Change` frames from the change
    log (`WatcherSockets.ts`, its rules in `Watcher.ts`, the log read back in
@@ -1012,7 +1013,8 @@ when slice 3 was built; it is in the branch's history as `spikes/relay/`.
 ### What the tests hold now
 
 `test/integration/relay.test.ts` runs the real upgrade against the stack
-booted in-process, and `e2e/journeys/*/listen.test.ts` run `dh listen` as a
+booted in-process, and `e2e/journeys/local/listen.test.ts` and
+`e2e/journeys/hosted/local-environment.test.ts` run `dh listen` as a
 process with an app behind it. Between them, on the local runtime:
 
 - `Welcome` first; presence with the machine, its principal and online; a
@@ -1038,9 +1040,10 @@ process with an app behind it. Between them, on the local runtime:
 - Through `dh`: a webhook arriving at an app, one sent while `dh listen`
   was stopped arriving when it starts, an address off the machine refused
   and then sent with `--allow-host`; and `dh tail` showing a request
-  arrive, each retry of a failing delivery and its outcome, a delivery
-  `dh listen` sends settle, and nothing from before it started
-  (`e2e/journeys/local/send-and-tail.test.ts`).
+  arrive, each retry of a failing delivery and its outcome, and a delivery
+  `dh listen` sends settle (`e2e/journeys/local/send-and-tail.test.ts`,
+  `listen.test.ts`); nothing from before it started is the watcher's
+  (`relay.test.ts`) and `dh tail`'s rules (`apps/cli/test/TailRules.test.ts`).
 - Watchers: `Watching` first; a webhook's rows in order with rising
   sequences, written by ingest and by the dispatcher's attempt; the rows of
   a listener's `Outcome`, with the listener undisturbed beside the watcher;

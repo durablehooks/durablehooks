@@ -3,10 +3,9 @@
  *
  * The documented promise: a deployed stack requires sign-in (README,
  * "Against a deployed stack"), and every API endpoint is behind
- * authentication (docs/definition.md, milestone 3a). Ingest is the public
- * endpoint (docs/definition.md, "Ingest Worker"): it needs no credential,
- * and an address that names no environment is refused and stores nothing
- * (docs/definition.md, "Ingest address").
+ * authentication (docs/definition.md, milestone 3a): `dh` says how to sign
+ * in, and nothing is made or changed. Ingest, the public endpoint, is
+ * `delivery.test.ts`'s.
  *
  * Which endpoints there are is taken from `dh` itself, not from the
  * product's source: each command is pointed at one of Acme's receivers as
@@ -32,10 +31,6 @@ const Unauthorized = Schema.fromJsonString(
   }),
 );
 
-const Page = Schema.Struct({
-  items: Schema.Array(Schema.Struct({ id: Schema.String })),
-});
-
 /** Every management command, with what it needs to reach the API. */
 const commands = (environment: string, workspace: string) => [
   ["whoami"],
@@ -60,63 +55,20 @@ const routingFile = `export default ${JSON.stringify({
 })};\n`;
 
 journey(
-  "without credentials, every dh command is refused and says how to sign in",
-  Effect.gen(function* () {
-    const hosted = yield* HostedStack;
-    const { environment, workspace } = yield* owner;
-    const place = yield* environment("door");
-    const stranger = yield* Dh.make({ local: yield* OpenStack });
-    yield* stranger.write("durablehooks.config.ts", routingFile);
-    const results = yield* Effect.forEach(
-      commands(place.id, workspace.id),
-      (command) =>
-        Effect.map(
-          stranger.run("--api-url", hosted.apiUrl, ...command),
-          (result) => ({ command, result }),
-        ),
-      { concurrency: "unbounded" },
-    );
-    for (const { command, result } of results) {
-      expect({ command, code: result.code, stdout: result.stdout }).toEqual({
-        command,
-        code: 1,
-        stdout: "",
-      });
-      expect(result.stderr).toContain("Log in (dh login), or pass --api-key.");
-    }
-    // Nothing was made or changed for the stranger.
-    const dh = yield* (yield* owner).cli({ environment: place });
-    const workspaces = yield* dh.json(
-      Schema.Array(Owner.Workspace),
-      "workspaces",
-      "list",
-    );
-    expect(workspaces.map((one) => one.name)).toEqual(["Personal"]);
-    const environments = yield* dh.json(
-      Schema.Array(Owner.Environment),
-      "environments",
-      "list",
-    );
-    expect(environments.map((one) => one.name)).not.toContain("stolen");
-    expect((yield* dh.run("routing")).stdout).toContain("No routing applied:");
-    expect((yield* dh.run("keys", "list")).stdout).toContain("No API keys.");
-  }),
-);
-
-journey(
-  "every API route dh uses answers 401 without credentials, with a made-up token, and with a made-up key",
+  "every API route dh uses answers 401 without credentials, with a made-up token, and with a made-up key; every dh command is refused, says how to sign in, and makes nothing",
   Effect.gen(function* () {
     const hosted = yield* HostedStack;
     const acme = yield* Acme;
     const { workspace, environment } = yield* owner;
-    const production = yield* environment("routes");
+    const place = yield* environment("door");
 
-    // The routes, as dh calls them: Acme stands in for the API.
+    // 1. The API, asked directly, at the routes dh calls: Acme stands in
+    // for the API to learn them.
     const receiver = yield* Names.receiver("api");
     const recorder = yield* Dh.make({ local: yield* OpenStack });
     yield* recorder.write("durablehooks.config.ts", routingFile);
     yield* Effect.forEach(
-      commands(production.id, workspace.id),
+      commands(place.id, workspace.id),
       (command) =>
         recorder.run(
           "--api-url",
@@ -168,39 +120,43 @@ journey(
       const body = yield* Schema.decodeUnknownEffect(Unauthorized)(answer.text);
       expect(body.message).not.toBe("");
     }
+
+    // 2. dh, with no credentials.
+    const stranger = yield* Dh.make({ local: yield* OpenStack });
+    yield* stranger.write("durablehooks.config.ts", routingFile);
+    const results = yield* Effect.forEach(
+      commands(place.id, workspace.id),
+      (command) =>
+        Effect.map(
+          stranger.run("--api-url", hosted.apiUrl, ...command),
+          (result) => ({ command, result }),
+        ),
+      { concurrency: "unbounded" },
+    );
+    for (const { command, result } of results) {
+      expect({ command, code: result.code, stdout: result.stdout }).toEqual({
+        command,
+        code: 1,
+        stdout: "",
+      });
+      expect(result.stderr).toContain("Log in (dh login), or pass --api-key.");
+    }
+    // Nothing was made or changed for the stranger.
+    const dh = yield* (yield* owner).cli({ environment: place });
+    const workspaces = yield* dh.json(
+      Schema.Array(Owner.Workspace),
+      "workspaces",
+      "list",
+    );
+    expect(workspaces.map((one) => one.name)).toEqual(["Personal"]);
+    const environments = yield* dh.json(
+      Schema.Array(Owner.Environment),
+      "environments",
+      "list",
+    );
+    expect(environments.map((one) => one.name)).not.toContain("stolen");
+    expect((yield* dh.run("routing")).stdout).toContain("No routing applied:");
+    expect((yield* dh.run("keys", "list")).stdout).toContain("No API keys.");
   }),
-);
-
-journey(
-  "ingest needs no credential, and an address that names no environment is refused with 404 and stores nothing",
-  Effect.gen(function* () {
-    const acme = yield* Acme;
-    const hosted = yield* HostedStack;
-    const { environment, ingest, cli } = yield* owner;
-    const production = yield* environment("ingest");
-    const dh = yield* cli({ environment: production });
-    const before = yield* dh.json(Page, "requests", "list");
-    expect(before.items).toEqual([]);
-
-    const unknown = yield* acme.emit({
-      to: `${hosted.ingestUrl}/in/${"z".repeat(12)}/stripe`,
-      json: { guess: true },
-    });
-    expect(unknown.answers).toMatchObject([
-      { status: 404, body: '{"error":"No environment has this address"}' },
-    ]);
-    // An environment's identifier is not its address.
-    const byId = yield* acme.emit({
-      to: `${hosted.ingestUrl}/in/${production.id}/stripe`,
-      json: { guess: true },
-    });
-    expect(byId.answers).toMatchObject([{ status: 404 }]);
-    expect(yield* dh.json(Page, "requests", "list")).toEqual(before);
-
-    // The real address takes a webhook with no credential at all.
-    const sent = yield* acme.emitStripe({ to: `${ingest(production)}/stripe` });
-    expect(sent.answers).toMatchObject([{ status: 200 }]);
-    const after = yield* dh.json(Page, "requests", "list");
-    expect(after.items).toHaveLength(1);
-  }),
+  { timeout: 120_000 },
 );

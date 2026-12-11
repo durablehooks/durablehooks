@@ -290,6 +290,8 @@ test(
     const refused = yield* signUp(people.refused);
 
     expect(refused.status).toBe(403);
+    // The server's own words, which the way in shows as they are.
+    expect(refused.body).toMatchObject({ message: "Sign-up is closed." });
     expect(Mailbox.to(people.refused)).toEqual([]);
   }),
   timeout,

@@ -16,8 +16,12 @@
  * own origin, which its content security policy (`connect-src 'self'`)
  * allows: "Live" is said only once the first frame has come over it.
  *
- * The bar names the machine `dh listen` runs on while it listens, with
- * sign-in off as with it on (docs/relay.md, section 5).
+ * Proven a layer down: the bar naming the machine `dh listen` runs on,
+ * with sign-in off (`apps/web/test/app/EnvironmentPage.test.ts`, and
+ * presence as anyone in `test/integration/relay.test.ts`; in a browser,
+ * `hosted/local-environment.test.ts`); a search that matches nothing or
+ * does not read, and a column no body has
+ * (`apps/web/test/app/RequestsPage.test.ts`).
  *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
@@ -26,7 +30,6 @@ import { expect } from "bun:test";
 import { Effect } from "effect";
 import { Acme } from "../../support/Acme.ts";
 import * as Chrome from "../../support/Chrome.ts";
-import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
 import { fontOrigins, inChrome } from "../../support/InChrome.ts";
@@ -34,7 +37,7 @@ import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
 inChrome(
-  "a developer watches a webhook arrive and be delivered, in the local dashboard",
+  "a developer watches a webhook arrive, pushed, and be delivered, in the local dashboard; narrows the list with a column, a saved view and a search",
   (chromePath) =>
     Effect.gen(function* () {
       const open = yield* OpenStack;
@@ -54,11 +57,13 @@ inChrome(
       );
       expect(applied.status).toBe(200);
 
-      // Nothing has arrived: the list says so, and that it is live.
+      // 1. Nothing has arrived: the list says so, and that it is live,
+      // once the socket is up: from then on nothing is polled.
       const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(`${dashboard}/requests`);
       yield* page.says("No requests yet");
       yield* page.says("Live");
+      expect(yield* page.shows("[data-live]")).toBe("Live");
       // With sign-in off there is no account, and the bar names the
       // stack's environment instead, sign-in off on hover.
       expect(yield* page.shows("[data-slot=stack-environment]")).toBe("local");
@@ -68,20 +73,23 @@ inChrome(
         ),
       ).toBe("Sign-in off");
 
-      // A webhook arrives, and shows without a reload; then its delivery
-      // settles, and that shows too.
+      // 2. A webhook arrives, and shows without a reload, well inside the
+      // minute a list waits before reading again on its own: only the
+      // push can have shown it. Then its delivery settles, and that shows
+      // too.
       const sent = yield* Http.send(
         "POST",
         `${open.ingestUrl}/in/${environment}/stripe/invoices`,
         { json: { type: "invoice.paid", amount: 4900 } },
       );
       expect(sent.status).toBe(200);
-      yield* page.says("/stripe/invoices", "20 seconds");
+      yield* page.says("/stripe/invoices", "10 seconds");
+      expect(yield* page.shows("[data-live]")).toBe("Live");
       yield* page.says("1 of 1 delivered", "40 seconds");
       // Its row is named by the type its body says (docs/inspecting).
       expect(yield* page.shows("[data-slot=event-type]")).toBe("invoice.paid");
 
-      // The request itself, beside the list: where it went, and what was
+      // 3. The request itself, beside the list: where it went, and what was
       // sent. Its address is the list's, with the request open.
       yield* page.click("[data-slot=row-link]");
       yield* page.shows("[data-slot=panel]");
@@ -106,7 +114,7 @@ inChrome(
       yield* page.shows("[data-slot=panel]");
       expect(yield* page.address).toContain("?request=req_");
 
-      // Columns, at the end of the filter bar, adds a path into each body
+      // 4. Columns, at the end of the filter bar, adds a path into each body
       // as a column of the list, kept in its address.
       yield* page.navigate(`${dashboard}/requests`);
       yield* page.says("invoice.paid");
@@ -123,7 +131,7 @@ inChrome(
       );
       yield* page.says("4900");
 
-      // Save view, at the end of the filter bar, keeps the list as it is
+      // 5. Save view, at the end of the filter bar, keeps the list as it is
       // narrowed under a name in the sidebar (docs/inspecting, "Saved
       // views"); from another list, its link opens it again, marked. The
       // window is wide enough for the sidebar to be open beside the list.
@@ -150,7 +158,7 @@ inChrome(
         yield* page.shows("[data-slot=saved-views] a[aria-current=page]"),
       ).toContain("Invoice amounts");
 
-      // The strip's search, from anywhere with Ctrl+K, opens Requests
+      // 6. The strip's search, from anywhere with Ctrl+K, opens Requests
       // searching bodies and headers: a field of the body finds the row,
       // and the list says the term back (docs/inspecting, "Searching").
       yield* page.press("k", { ctrl: true });
@@ -168,18 +176,8 @@ inChrome(
         "amount is 4900",
       );
       yield* page.says("/stripe/invoices");
-      // The list's own search field is the same search; one that matches
-      // nothing says so, and one that does not read says why.
-      yield* page.fill("input[name=q]", "amount:1");
-      yield* page.press("Enter");
-      yield* page.says("No requests match");
-      yield* page.fill("input[name=q]", "a..b:1");
-      yield* page.press("Enter");
-      expect(yield* page.shows("[data-slot=search-error]")).toContain(
-        "is not a field's path",
-      );
 
-      // The overview counts it, and Connections shows the routing applied.
+      // 7. The overview counts it, and Connections shows the routing applied.
       yield* page.navigate(dashboard);
       yield* page.says("Requests received");
       expect(yield* page.shows("[data-slot=stat-value]")).toBe("1");
@@ -199,57 +197,4 @@ inChrome(
         ),
       ).toEqual([]);
     }),
-);
-
-inChrome(
-  "a webhook shows in the open Requests list as it arrives, pushed, not polled",
-  (chromePath) =>
-    Effect.gen(function* () {
-      const open = yield* OpenStack;
-      const environment = yield* Names.environment;
-      const page = yield* Chrome.launch(chromePath);
-      yield* page.navigate(`${open.webUrl}/app/env/${environment}/requests`);
-      yield* page.says("No requests yet");
-      // Live once the socket is up: from then on nothing is polled.
-      yield* page.says("Live");
-      expect(yield* page.shows("[data-live]")).toBe("Live");
-
-      const path = `/stripe/pushed-${yield* Names.word(6)}`;
-      const sent = yield* Http.send(
-        "POST",
-        `${open.ingestUrl}/in/${environment}${path}`,
-        { json: { type: "invoice.paid" } },
-      );
-      expect(sent.status).toBe(200);
-      // Well inside the minute a list waits before reading again on its
-      // own: only the push can have shown it.
-      yield* page.says(path, "10 seconds");
-      expect(yield* page.shows("[data-live]")).toBe("Live");
-    }),
-);
-
-inChrome(
-  "the bar names the machine dh listen runs on, while it listens",
-  (chromePath) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const open = yield* OpenStack;
-        const environment = yield* Names.environment;
-        const dh = yield* Dh.make({ local: open, environment });
-        const machine = `box-${yield* Names.word(6)}`;
-        const listening = yield* dh.start(
-          "listen",
-          "--local",
-          "--name",
-          machine,
-        );
-        yield* listening.line(/^Listening to /, "30 seconds");
-
-        const page = yield* Chrome.launch(chromePath);
-        yield* page.navigate(`${open.webUrl}/app/env/${environment}`);
-        yield* page.shows("[data-slot=stack-environment]");
-        yield* page.says(machine);
-        yield* page.says("online");
-      }),
-    ),
 );

@@ -13,9 +13,12 @@
  * narrowed is saved as a view of the person's own, in their sidebar
  * (docs/definition.md, "Saved views").
  *
- * An environment a machine has run `dh listen` against is listed in the
- * environment menu under "Linked from a machine", with the machine's name,
- * and "online" while it listens (docs/relay.md, section 5).
+ * Signed out, the dashboard shows nothing of an environment but the way
+ * in, and asks the API nothing about it.
+ *
+ * An environment a machine has run `dh listen` against, listed in the
+ * environment menu under "Linked from a machine", online, is
+ * `local-environment.test.ts`'s.
  *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
@@ -31,7 +34,6 @@ import {
   submit,
 } from "../../support/InChrome.ts";
 import { HostedStack } from "../../support/LocalStack.ts";
-import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 import { Accounts } from "../../support/World.ts";
 
@@ -44,14 +46,26 @@ const KeyHolder = Schema.fromJsonString(
 );
 
 inChrome(
-  "a new person signs up in the dashboard, is given somewhere to work, and makes a key for it",
+  "someone signed out sees nothing of an environment but the way in; a new person signs up, is given somewhere to work, sees a webhook pushed, saves a view and makes a key",
   (chromePath) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const email = yield* (yield* Accounts).next;
       const page = yield* Chrome.launch(chromePath);
 
-      // The site's "Get started" leads here.
+      // 1. Signed out, an environment's address shows the way in, and
+      // nothing of the environment is asked for on the way.
+      yield* page.navigate(
+        `${hosted.webUrl}/app/env/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/requests`,
+      );
+      yield* page.says("Sign in to Durablehooks");
+      expect(
+        (yield* page.requests).filter((request) =>
+          request.url.includes("/v1/environments/"),
+        ),
+      ).toEqual([]);
+
+      // 2. The site's "Get started" leads here.
       yield* page.navigate(`${hosted.webUrl}/app/sign-up`);
       yield* page.says("Create your account");
       yield* submit(page, { name: "Mara", email, password: Owner.password });
@@ -149,59 +163,4 @@ inChrome(
         `/app/env/${environment}/settings?section=members`,
       );
     }),
-);
-
-inChrome(
-  "someone who is not signed in sees nothing of an environment but the way in",
-  (chromePath) =>
-    Effect.gen(function* () {
-      const hosted = yield* HostedStack;
-      const page = yield* Chrome.launch(chromePath);
-
-      yield* page.navigate(
-        `${hosted.webUrl}/app/env/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/requests`,
-      );
-      yield* page.says("Sign in to Durablehooks");
-
-      // Nothing of the environment was asked for on the way.
-      expect(
-        (yield* page.requests).filter((request) =>
-          request.url.includes("/v1/environments/"),
-        ),
-      ).toEqual([]);
-    }),
-);
-
-inChrome(
-  "the environment menu lists an environment dh listen runs against as linked from that machine, online",
-  (chromePath) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const hosted = yield* HostedStack;
-        const owner = yield* Owner.signUp;
-        const place = yield* owner.environment("laptop");
-        const dh = yield* owner.cli({ environment: place });
-        const machine = `laptop-${yield* Names.word(6)}`;
-        const listening = yield* dh.start("listen", "--name", machine);
-        yield* listening.line(/^Listening to /, "30 seconds");
-
-        const page = yield* Chrome.launch(chromePath);
-        yield* page.navigate(`${hosted.webUrl}/app/env/${owner.production.id}`);
-        yield* page.says("Sign in to Durablehooks");
-        yield* submit(page, { email: owner.email, password: Owner.password });
-        const trigger = 'button[aria-label^="Environment:"]';
-        yield* page.shows(trigger);
-        yield* page.click(trigger);
-        yield* page.says("Linked from a machine");
-        // Its presence is asked once the menu is open: until it answers,
-        // the machine is said to have connected, never to be online.
-        yield* page.says("online");
-        const linked = yield* page.shows(
-          `[data-menu=environments] a[href$="/env/${place.id}"]`,
-        );
-        expect(linked).toContain(place.name);
-        expect(linked).toContain(machine);
-        expect(linked).toContain("online");
-      }),
-    ),
 );
