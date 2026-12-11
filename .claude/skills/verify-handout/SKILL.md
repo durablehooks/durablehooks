@@ -11,7 +11,7 @@ it. TLC checks it under four sets of bounds. Read
 `.claude/skills/formal-verification/SKILL.md` first: this skill is that
 one's "has a model" case.
 
-Last confirmed at: `3df759a7d8b85eda6bdf9993b679d2fcf7e28a8a`
+Last confirmed at: `f3e496265fc09befa4c089368e9b2e9038fd92b8`
 
 ## What it promises, and the harm when it breaks
 
@@ -46,6 +46,13 @@ laptop (`MCHandout.tla` holds what they share):
 - `MCHandout.shared.cfg`: one of each kind in one sweep and one alarm, no
   senders; 2 ticks.
 
+In `race`, `paused` and `shared`, each failed attempt's retry is decided
+with its destination's `retries` as any of 0, 1 or 3 (routing may change
+between attempts; 3 is past the two-wait schedule, so its last wait is
+repeated) and a `Retry-After` of none or 2 ticks, longer than the first
+wait (`RetryLimits`, `RetryAfterAsks`). `machine` keeps the schedule's
+count and no `Retry-After`: a machine's delivery is never retried.
+
 A tick is `requeueAfter` (30 s); `claimLease` is 2 ticks and
 `maxWaitForMachine` 3, so the code's order holds (requeueAfter <
 claimLease < maxWaitForMachine) though not its ratios. Each behaviour has
@@ -57,29 +64,30 @@ interchangeable (`SYMMETRY`).
 One action is one transaction or one stretch of a call with nothing
 awaited; a call that awaits is split where it awaits.
 
-| Action                           | Code                                                                                                                                                                                  |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Receive`                        | `Requests.receive`'s write, then `Announce`                                                                                                                                           |
-| `Replay`                         | `Replays.reopen` (`Replays.ts`), `Delivery.replay`, `replayed`, `untold`; `DeliveryRepository.replay`                                                                                 |
-| `AnnounceQueued`, `AnnounceWake` | `Announce.ts`: the queue (or the nudge) awaited, then `wakeup.noLaterThan`                                                                                                            |
-| `ClaimRead`                      | `Dispatch.ts` `dispatch` taking a message; `Deliveries.claim` up to `handOut`'s `signing.headers`                                                                                     |
-| `Take`                           | `RelaySockets.take`; `Deliveries.take` up to `signing.headers` (one try of `takeTries`)                                                                                               |
-| `ClaimSigned`                    | `handOut` after `signing.headers`: `paused`, `isClaimable`/`isTakeable` at `claimedAt`, `saveIfUnchanged` with `claimed`; `SigningUnavailable` (nothing written, the message retried) |
-| `Send`                           | `HttpSender` in the dispatcher or `dh listen`                                                                                                                                         |
-| `DispatcherReport`               | `recordAttempt` through `EnvironmentLive`'s `recordAttempt` (`by: "dispatch"`); its answer lost means `message.retry()`                                                               |
-| `MachineReport`, `StrayOutcome`  | `RelaySockets.outcome` → `Deliveries.recordAttempt` (`by: "listen"`)                                                                                                                  |
-| `RecordAttempt`, `Settle`        | `Deliveries.recordAttempt`'s guards, `settle`'s `repository.recordAttempt` (`afterAttempt`); paused, `asleep`                                                                         |
-| `SettleWake`                     | `settle`'s `wakeup.noLaterThan(settled.readyAt)` after `listener.heard`                                                                                                               |
-| `Abandon`                        | a sender that stops with a job, or a call that fails after its write                                                                                                                  |
-| `SweepFire`                      | `Alarm.fired` clearing the sweep's time (`AlarmTimes.fire`), `Sweep.run` up to the nudge or the queue                                                                                 |
-| `SweepNudged`                    | `Sweep.run` after `listeners.nudge`: `whenDue`, the stores over what was read, `giveUp`                                                                                               |
-| `SweepEnqueued`, `SweepStored`   | `queueDeliveries` answering; the `requeued` stores over what was read, `wakeForNextDue` or the `requeueAfter` retry                                                                   |
-| `Pause`                          | `Pauses.pause`: the pause, `wakeup.cancel`                                                                                                                                            |
-| `Resume`, `ResumeScheduled`      | `Pauses.resume`: `resumed` for a machine's, the pause ended, the nudge awaited, `sweep.schedule`                                                                                      |
-| `Connect`                        | the listener's socket let in or closed                                                                                                                                                |
-| `Tick`                           | time passing                                                                                                                                                                          |
+| Action                           | Code                                                                                                                                                                                                      |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Receive`                        | `Requests.receive`'s write, then `Announce`                                                                                                                                                               |
+| `Replay`                         | `Replays.reopen` (`Replays.ts`), `Delivery.replay`, `replayed`, `untold`; `DeliveryRepository.replay`                                                                                                     |
+| `AnnounceQueued`, `AnnounceWake` | `Announce.ts`: the queue (or the nudge) awaited, then `wakeup.noLaterThan`                                                                                                                                |
+| `ClaimRead`                      | `Dispatch.ts` `dispatch` taking a message; `Deliveries.claim` up to `handOut`'s `signing.headers`                                                                                                         |
+| `Take`                           | `RelaySockets.take`; `Deliveries.take` up to `signing.headers` (one try of `takeTries`)                                                                                                                   |
+| `ClaimSigned`                    | `handOut` after `signing.headers`: `paused`, `isClaimable`/`isTakeable` at `claimedAt`, `saveIfUnchanged` with `claimed`; `SigningUnavailable` (nothing written, the message retried)                     |
+| `Send`                           | `HttpSender` in the dispatcher or `dh listen`                                                                                                                                                             |
+| `DispatcherReport`               | `recordAttempt` through `EnvironmentLive`'s `recordAttempt` (`by: "dispatch"`); its answer lost means `message.retry()`                                                                                   |
+| `MachineReport`, `StrayOutcome`  | `RelaySockets.outcome` → `Deliveries.recordAttempt` (`by: "listen"`)                                                                                                                                      |
+| `RecordAttempt`, `Settle`        | `Deliveries.recordAttempt`'s guards, `settle`'s `repository.recordAttempt` (`afterAttempt`), with the destination's `retries` (`retriesOf`) and the answer's `Retry-After` chosen there; paused, `asleep` |
+| `SettleWake`                     | `settle`'s `wakeup.noLaterThan(settled.readyAt)` after `listener.heard`                                                                                                                                   |
+| `Abandon`                        | a sender that stops with a job, or a call that fails after its write                                                                                                                                      |
+| `SweepFire`                      | `Alarm.fired` clearing the sweep's time (`AlarmTimes.fire`), `Sweep.run` up to the nudge or the queue                                                                                                     |
+| `SweepNudged`                    | `Sweep.run` after `listeners.nudge`: `whenDue`, the stores over what was read, `giveUp`                                                                                                                   |
+| `SweepEnqueued`, `SweepStored`   | `queueDeliveries` answering; the `requeued` stores over what was read, `wakeForNextDue` or the `requeueAfter` retry                                                                                       |
+| `Pause`                          | `Pauses.pause`: the pause, `wakeup.cancel`                                                                                                                                                                |
+| `Resume`, `ResumeScheduled`      | `Pauses.resume`: `resumed` for a machine's, the pause ended, the nudge awaited, `sweep.schedule`                                                                                                          |
+| `Connect`                        | the listener's socket let in or closed                                                                                                                                                                    |
+| `Tick`                           | time passing                                                                                                                                                                                              |
 
-`Ask` is `AlarmTimes.ask` (only ever earlier); `Schedule` is
+`WaitOf` is `RetrySchedule.forDestination`; `Ask` is `AlarmTimes.ask`
+(only ever earlier); `Schedule` is
 `wakeForNextDue`; `IsClaimable`, `IsTakeable`, `IsDue`, `Claimed`,
 `Requeued`, `Replayed`, `Untold`, `Resumed`, `WaitingForMachine` and
 `AfterAttempt` are `Delivery.ts`'s methods of the same names.
@@ -102,23 +110,24 @@ claim is outside the model, which the lease rules out.
 Each break below was put into a copy of the model and TLC reported the
 violation named (2026-12-10, at the commit above):
 
-| Break                                                                 | Violation                                                                                                             |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Claim at read, before signing, and hand out after (`race`)            | `NeverTwoSenders`: a second dispatcher claims once the lease lapses while the first still signs                       |
-| The sweep's requeue stored without comparing to what it read (`race`) | `NeverTwoSenders`: a claim made while the queue was awaited is overwritten, and the requeued message is claimed again |
-| `isClaimable` without `readyAt <= now` (`race`)                       | `NeverBeforeReady`: a duplicate message claims a retry during its wait                                                |
-| `recordAttempt` without the `claimedUntil === null` guard (`machine`) | `AttemptOnlyFromHolder`                                                                                               |
-| `recordAttempt` without the `via` guard (`race`)                      | `AttemptOnlyFromHolder`: a machine's `Outcome` settles a dispatcher's delivery                                        |
-| A failed signing hands the job out anyway (`race`)                    | `NeverUnsigned`                                                                                                       |
-| `Announce` returns with no wake-up asked when the pause is not read   | `EveryPendingHasWakeup`, in every configuration, two steps in. The code did this until 2026-12-10; found by review    |
-| `settle` asks for no wake-up (`race`, `paused`)                       | `EveryPendingHasWakeup`                                                                                               |
-| `Pauses.resume` without `sweep.schedule` (`paused`, `machine`)        | `EveryPendingHasWakeup`                                                                                               |
+| Break                                                                                     | Violation                                                                                                             |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Claim at read, before signing, and hand out after (`race`)                                | `NeverTwoSenders`: a second dispatcher claims once the lease lapses while the first still signs                       |
+| The sweep's requeue stored without comparing to what it read (`race`)                     | `NeverTwoSenders`: a claim made while the queue was awaited is overwritten, and the requeued message is claimed again |
+| `isClaimable` without `readyAt <= now` (`race`)                                           | `NeverBeforeReady`: a duplicate message claims a retry during its wait                                                |
+| `recordAttempt` without the `claimedUntil === null` guard (`machine`)                     | `AttemptOnlyFromHolder`                                                                                               |
+| `recordAttempt` without the `via` guard (`race`)                                          | `AttemptOnlyFromHolder`: a machine's `Outcome` settles a dispatcher's delivery                                        |
+| A failed signing hands the job out anyway (`race`)                                        | `NeverUnsigned`                                                                                                       |
+| `Announce` returns with no wake-up asked when the pause is not read                       | `EveryPendingHasWakeup`, in every configuration, two steps in. The code did this until 2026-12-10; found by review    |
+| `settle` asks for no wake-up (`race`, `paused`)                                           | `EveryPendingHasWakeup`                                                                                               |
+| `Pauses.resume` without `sweep.schedule` (`paused`, `machine`)                            | `EveryPendingHasWakeup`                                                                                               |
+| `afterAttempt`'s `dueAt` from the schedule while `readyAt` follows `Retry-After` (`race`) | `TypeOK`: a pending delivery due before it is ready                                                                   |
 
 ## Keeping it true
 
 Follow "Keeping a model true" in the formal-verification skill. Here:
 
-1. `git log 3df759a7..HEAD -- contexts/delivery adapters/sqlite/src/DeliveryRepositorySqlite.ts apps/environment/src/EnvironmentLive.ts apps/environment/src/Alarm.ts apps/environment/src/AlarmTimes.ts apps/environment/src/RelaySockets.ts apps/dispatcher`
+1. `git log 8fa9dd73..HEAD -- contexts/delivery adapters/sqlite/src/DeliveryRepositorySqlite.ts apps/environment/src/EnvironmentLive.ts apps/environment/src/Alarm.ts apps/environment/src/AlarmTimes.ts apps/environment/src/RelaySockets.ts apps/dispatcher`
    and read each change against the table above.
 2. A new await inside a call is a new action boundary; a new write to a
    delivery is an action or part of one; a new guard is a condition.
@@ -132,5 +141,6 @@ The delivery controls decided on 2026-12-10 (docs/definition.md,
 "Decided, not yet built") extend this model as they are built: a
 `cancelled` status is a value of `dl[d].status` with its own action and a
 case in `IsPending`; a destination's pause is a variable beside `paused`,
-read where `paused` is read; `Retry-After` is a longer `readyAt` in
-`AfterAttempt`.
+read where `paused` is read. `Retry-After` and a destination's own
+`retries` are built: `AfterAttempt`'s `asked` and `limit`, chosen in
+`Settle`.

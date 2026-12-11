@@ -25,6 +25,7 @@ describe("ConfigFile", () => {
           url: "http://localhost:3000/slow",
           timeoutSeconds: 5,
           via: "dispatch",
+          retries: 0,
         },
         {
           destination: "mine",
@@ -49,6 +50,33 @@ describe("ConfigFile", () => {
         );
         expect(error.message).toContain(
           '["destinations"]["slow"]["timeoutSeconds"]',
+        );
+      }),
+  );
+
+  it.live(
+    "refuses retries out of range, naming the destination and the range",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* ConfigFile.load(
+          fixture("retries-out-of-range.config.ts"),
+        ).pipe(Effect.flip);
+
+        expect(error.message).toContain("a whole number from 0 to 20");
+        expect(error.message).toContain('["destinations"]["app"]["retries"]');
+      }),
+  );
+
+  it.live(
+    "refuses retries misspelt, naming the key and the keys there are",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* ConfigFile.load(
+          fixture("misspelt-retries.config.ts"),
+        ).pipe(Effect.flip);
+
+        expect(error.message).toContain(
+          'destinations.app: "retrys" is not a key a destination takes. It takes url, timeoutSeconds, retries, via.',
         );
       }),
   );
@@ -134,7 +162,7 @@ describe("ConfigFile", () => {
           [
             "It sets keys routing does not take:",
             '  "source" is not a key routing takes. It takes destinations, connections, sources.',
-            '  destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, timeoutSeconds, via.',
+            '  destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, timeoutSeconds, retries, via.',
             '  connections[0]: "destinaton" is not a key a connection takes. It takes source, destination.',
             '  sources.github: "verfiy" is not a key a source takes. It takes verify.',
           ].join("\n"),

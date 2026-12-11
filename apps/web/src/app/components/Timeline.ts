@@ -812,7 +812,11 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
               .children(
                 h.span
                   .class(cn("text-muted-foreground"))
-                  .children("Next attempt"),
+                  .children(
+                    step.retryAfter === true
+                      ? `Next attempt · ${Words.askedBy}`
+                      : "Next attempt",
+                  ),
               ),
           ];
         case "Replayed": {

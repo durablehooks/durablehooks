@@ -1,7 +1,9 @@
 /**
- * The retry schedule the use cases run on. The same for every environment
- * and not in the config file: a deployment may replace it, which is how
- * the tests get waits of seconds. `layer` is the default schedule.
+ * The retry schedule the use cases run on. Its waits are the same for every
+ * environment and not in the config file: a deployment may replace them,
+ * which is how the tests get waits of seconds. How many retries a
+ * destination has, routing may say (`RetrySchedule.forDestination`).
+ * `layer` is the default schedule.
  */
 import { Context, type Duration, Layer } from "effect";
 import * as RetrySchedule from "../domain/RetrySchedule.ts";

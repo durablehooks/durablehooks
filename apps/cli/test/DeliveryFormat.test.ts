@@ -254,10 +254,14 @@ describe("DeliveryFormat", () => {
         destinations: {
           app: { url: "http://localhost:3000/hooks", timeoutSeconds: 5 },
           audit: { url: "https://audit.example.com/in" },
+          crm: { url: "https://crm.example.com/in", retries: 0 },
+          ledger: { url: "https://ledger.example.com/in", retries: 12 },
         },
         connections: [
           { source: "stripe", destination: "app" },
           { source: "stripe", destination: "audit" },
+          { source: "stripe", destination: "crm" },
+          { source: "stripe", destination: "ledger" },
         ],
       }),
     });
@@ -270,6 +274,12 @@ describe("DeliveryFormat", () => {
       "",
       "/in/env_X/stripe",
       "  -> audit (https://audit.example.com/in)",
+      "",
+      "/in/env_X/stripe",
+      "  -> crm (https://crm.example.com/in, no retries)",
+      "",
+      "/in/env_X/stripe",
+      "  -> ledger (https://ledger.example.com/in, 12 retries)",
     ]);
   });
 

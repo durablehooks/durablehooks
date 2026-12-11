@@ -12,13 +12,15 @@
  * Not a service of its own: the use cases that settle a delivery each call
  * it with what they were built with.
  */
+import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { DateTime, type Duration, Effect, Random } from "effect";
-import { Attempt, asKept } from "../domain/Attempt.ts";
+import { Attempt, asKept, succeeded } from "../domain/Attempt.ts";
 import * as AttemptId from "../domain/AttemptId.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import { AttemptRecorded } from "../domain/DeliveryEvent.ts";
 import * as IssueId from "../domain/IssueId.ts";
 import * as IssueStep from "../domain/IssueStep.ts";
+import * as RetrySchedule from "../domain/RetrySchedule.ts";
 import type { DeliveryRepository } from "./DeliveryRepository.ts";
 import type { IssueListener } from "./IssueListener.ts";
 import type { IssueRepository } from "./IssueRepository.ts";
@@ -31,6 +33,17 @@ export interface Settling {
   readonly wakeup: Wakeup["Service"];
   /** The retry schedule's waits (`RetryPolicy`). */
   readonly waits: ReadonlyArray<Duration.Duration>;
+  /**
+   * How many retries routing gives the destination of this name now
+   * (`Destinations`), or `undefined` for the schedule's. Asked only when
+   * a failed attempt's retry is decided. Absent: the schedule's, for a
+   * caller that settles only deliveries never retried.
+   */
+  readonly retriesOf?:
+    | ((
+        destination: string,
+      ) => Effect.Effect<number | undefined, PersistenceError>)
+    | undefined;
   readonly issues: IssueRepository["Service"];
   readonly listener: IssueListener["Service"];
   /** Whether the environment is paused: then no issue is opened. */
@@ -45,7 +58,7 @@ export interface Settling {
  * and an issue's.
  */
 export const settle = Effect.fnUntraced(function* (
-  { repository, wakeup, waits, issues, listener, paused }: Settling,
+  { repository, wakeup, waits, retriesOf, issues, listener, paused }: Settling,
   delivery: Delivery,
   input: Omit<RecordAttemptInput, "deliveryId">,
 ) {
@@ -65,7 +78,21 @@ export const settle = Effect.fnUntraced(function* (
   const now = yield* DateTime.now;
   // `Random` is the fiber's, so a test can fix the jitter.
   const draw = yield* Random.next;
-  const settled = delivery.afterAttempt(attempt, now, { waits, draw });
+  // A destination's own number of retries, as routing has it now, as a
+  // delivery's URL and timeout follow routing at each hand-out.
+  const destinationWaits =
+    retriesOf !== undefined &&
+    delivery.isDispatched &&
+    !succeeded(attempt.outcome)
+      ? RetrySchedule.forDestination(
+          waits,
+          yield* retriesOf(delivery.destination),
+        )
+      : waits;
+  const settled = delivery.afterAttempt(attempt, now, {
+    waits: destinationWaits,
+    draw,
+  });
   // Nothing outside the environment is waited on between this read and
   // the write, so no other call changes the destination's issues between.
   const step = IssueStep.afterAttempt({

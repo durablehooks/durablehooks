@@ -151,6 +151,18 @@ describe("a lane", () => {
     ).toBe("retry after 30 s");
     expect(
       Words.waitLine(
+        {
+          _tag: "Waited",
+          reason: "retry",
+          from: T0,
+          to: DateTime.add(T0, { minutes: 10 }),
+          retryAfter: true,
+        },
+        now,
+      ),
+    ).toBe("retry after 10 m · as Retry-After asked");
+    expect(
+      Words.waitLine(
         { _tag: "Waited", reason: "machine", from: T0, to: null },
         now,
       ),
@@ -229,6 +241,16 @@ describe("a lane", () => {
     expect(Words.nextLine({ _tag: "Next", at: T0 }, now)).toBe(
       "next attempt due now",
     );
+    expect(
+      Words.nextLine(
+        {
+          _tag: "Next",
+          at: DateTime.add(now, { minutes: 10 }),
+          retryAfter: true,
+        },
+        now,
+      ),
+    ).toBe("next attempt in 10 m · as Retry-After asked");
   });
 
   test("an attempt as a screen reader hears it", () => {

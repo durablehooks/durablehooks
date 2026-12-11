@@ -526,6 +526,7 @@ const deliveryTarget = (target: Target) => ({
   url: target.url,
   timeoutSeconds: target.timeoutSeconds,
   via: target.via,
+  ...(target.retries === undefined ? {} : { retries: target.retries }),
 });
 
 /**

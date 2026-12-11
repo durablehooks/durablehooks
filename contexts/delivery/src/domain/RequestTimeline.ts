@@ -199,6 +199,12 @@ export const WaitedStep = Schema.TaggedStruct("Waited", {
   reason: Schema.Literals(["retry", "machine", "paused"]),
   from: Schema.DateTimeUtc,
   to: Schema.NullOr(Schema.DateTimeUtc),
+  /**
+   * A retry's wait that the failed attempt's answer asked for with
+   * `Retry-After`, longer than the schedule's (`AttemptRecorded`'s
+   * `retryAfter`). Absent otherwise.
+   */
+  retryAfter: Schema.optionalKey(Schema.Literal(true)),
 });
 
 /** Replayed by hand: what follows is more of the same delivery. */
@@ -220,6 +226,8 @@ export const RetargetedStep = Schema.TaggedStruct("Retargeted", {
  */
 export const NextStep = Schema.TaggedStruct("Next", {
   at: Schema.DateTimeUtc,
+  /** It is when the last answer's `Retry-After` asked, as `Waited` says. */
+  retryAfter: Schema.optionalKey(Schema.Literal(true)),
 });
 
 /**
@@ -615,6 +623,8 @@ const laneOf = (
   let readyFrom = delivery.createdAt;
   /** The end of a failed attempt whose retry is owed. */
   let retryFrom: DateTime.Utc | null = null;
+  /** That retry's wait is what the attempt's `Retry-After` asked. */
+  let retryAsked = false;
   /** Attempts since it was created or last replayed. */
   let sinceOpened = 0;
   let made = 0;
@@ -625,7 +635,16 @@ const laneOf = (
     to: DateTime.Utc | null,
   ) => {
     if (to === null || DateTime.isGreaterThan(to, from)) {
-      steps.push(WaitedStep.make({ reason, from, to }));
+      steps.push(
+        WaitedStep.make({
+          reason,
+          from,
+          to,
+          ...(reason === "retry" && retryAsked
+            ? { retryAfter: true as const }
+            : {}),
+        }),
+      );
     }
   };
 
@@ -688,6 +707,7 @@ const laneOf = (
             : delivery.status);
         if (after === "pending") {
           retryFrom = end;
+          retryAsked = recorded?.retryAfter === true;
         } else if (after === "failed") {
           steps.push(
             EndedStep.make({
@@ -752,7 +772,14 @@ const laneOf = (
       if (retryFrom !== null) {
         wait("retry", retryFrom, delivery.readyAt);
       }
-      steps.push(NextStep.make({ at: delivery.readyAt }));
+      steps.push(
+        NextStep.make({
+          at: delivery.readyAt,
+          ...(retryFrom !== null && retryAsked
+            ? { retryAfter: true as const }
+            : {}),
+        }),
+      );
     } else {
       wait("machine", delivery.readyAt, null);
     }

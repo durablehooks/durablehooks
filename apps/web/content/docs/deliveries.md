@@ -88,6 +88,19 @@ delivery is **Failed**. Each wait is a little longer than the table says,
 by up to a tenth, so deliveries that failed together do not all return at
 once.
 
+A destination can have its own number of retries, from 0 to 20, with
+`retries` in [the config file](/docs/config-file#destinations): fewer
+stops the table early, more adds a retry 8 hours after the last, and 0
+never retries. A delivery follows the number its destination has when an
+attempt fails, so a change reaches the deliveries still being retried.
+
+When your app answers with anything but a `2xx` and a `Retry-After`
+header, in seconds or as a date, the next retry waits that long if it is
+longer than the table's wait, up to 24 hours. It never makes a wait
+shorter, and it is still one of the retries: a delivery with none left is
+**Failed**. On the request's timeline the wait says
+**as Retry-After asked**.
+
 Each attempt is sent to the destination's URL as it is at that moment. If
 the URL was wrong, correct it in your routing: the deliveries still waiting
 go to the new one.

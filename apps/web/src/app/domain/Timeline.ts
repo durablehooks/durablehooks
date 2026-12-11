@@ -482,7 +482,9 @@ export const waitLine = (
   const lasted = millisBetween(wait.from, wait.to ?? now);
   switch (wait.reason) {
     case "retry":
-      return `retry after ${length(lasted)}`;
+      return `retry after ${length(lasted)}${
+        wait.retryAfter === true ? ` · ${askedBy}` : ""
+      }`;
     case "machine":
       return `waiting for your machine · ${length(lasted)}`;
     case "paused":
@@ -501,10 +503,17 @@ export const retargetedLine = (url: string): string => `Now sent to ${url}`;
 export const foldedLine = (attempts: number): string =>
   `${attempts} more ${attempts === 1 ? "attempt" : "attempts"}`;
 
-/** The next attempt's countdown. */
+/**
+ * Why a retry waited longer than the schedule: the destination's answer
+ * asked, with its `Retry-After` header.
+ */
+export const askedBy = "as Retry-After asked";
+
+/** The next attempt's countdown, and why it is late, if the answer asked. */
 export const nextLine = (next: Next, now: DateTime.Utc): string => {
   const when = countdown(next.at, now);
-  return when === "now" ? "next attempt due now" : `next attempt ${when}`;
+  const line = when === "now" ? "next attempt due now" : `next attempt ${when}`;
+  return next.retryAfter === true ? `${line} · ${askedBy}` : line;
 };
 
 // An attempt.

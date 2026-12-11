@@ -2,7 +2,9 @@
 import { describe, expect, test } from "bun:test";
 import { Duration, Option, Schema } from "effect";
 import {
+  addedWait,
   defaultWaits,
+  forDestination,
   fromSeconds,
   jittered,
   maxJitter,
@@ -30,6 +32,32 @@ describe("RetrySchedule", () => {
     expect(waitBefore(defaultWaits, 8)).toEqual(Option.some(Duration.hours(8)));
     expect(waitBefore(defaultWaits, 9)).toEqual(Option.none());
     expect(waitBefore([], 0)).toEqual(Option.none());
+  });
+
+  test("a destination with no retries of its own keeps the schedule", () => {
+    expect(forDestination(defaultWaits, undefined)).toBe(defaultWaits);
+  });
+
+  test("a destination's retries cut the schedule short, or add its last wait", () => {
+    const secondsOf = (waits: ReadonlyArray<Duration.Duration>) =>
+      waits.map(Duration.toSeconds);
+
+    expect(forDestination(defaultWaits, 0)).toEqual([]);
+    expect(secondsOf(forDestination(defaultWaits, 3))).toEqual([30, 120, 600]);
+    expect(secondsOf(forDestination(defaultWaits, 9))).toEqual(
+      secondsOf(defaultWaits),
+    );
+    expect(secondsOf(forDestination(defaultWaits, 11))).toEqual([
+      ...secondsOf(defaultWaits),
+      28_800,
+      28_800,
+    ]);
+    // A deployment's own schedule repeats its own last wait.
+    expect(secondsOf(forDestination(fromSeconds([1, 2]), 4))).toEqual([
+      1, 2, 2, 2,
+    ]);
+    // With no wait to repeat, 8 hours.
+    expect(forDestination([], 2)).toEqual([addedWait, addedWait]);
   });
 
   test("jitter lengthens a wait by up to a tenth, and never shortens it", () => {
