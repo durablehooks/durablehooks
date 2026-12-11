@@ -52,7 +52,10 @@ const limitsOf = (intake: Partial<typeof Intake.Type>) =>
   });
 
 const tell = (limits: Limits) =>
-  Effect.flatMap(Effect.service(Limiting), (limiting) => limiting.tell(limits));
+  Effect.gen(function* () {
+    const limiting = yield* Limiting;
+    yield* limiting.tell(limits, yield* DateTime.now);
+  });
 
 const receive = (input: {
   readonly test?: boolean;

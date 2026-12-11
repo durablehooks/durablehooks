@@ -72,7 +72,7 @@ export const daysText = (days: number): string =>
 
 /** Why a delivery is the unit, said beside the figure. */
 export const unitTip =
-  "A delivery is one webhook sent to one destination. Retries, replays, held webhooks and test events are free";
+  "A delivery is one webhook sent to one destination. Retries, replays of a delivery, held webhooks and test events are free; a replay to a destination connected since is a new delivery";
 
 export interface Banner {
   readonly tone: "warning" | "destructive";

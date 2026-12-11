@@ -304,6 +304,7 @@ describe("Rows written", () => {
         yield* deliveredTo([billing]);
         yield* (yield* Limiting).tell(
           new Limits({ intake: Intake.open, historyDays: 3 }),
+          yield* DateTime.now,
         );
         yield* TestClock.adjust("4 days");
         const pass = yield* changes((yield* Pruning).run);

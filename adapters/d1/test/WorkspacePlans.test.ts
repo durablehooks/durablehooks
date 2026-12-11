@@ -1,7 +1,9 @@
 /**
  * A workspace's plan, read from the control database as the meter reads
  * it: its row's plan, Free with no row, many at once in one statement
- * whatever their number, and a row naming no plan refused as a defect.
+ * whatever their number, and a row naming no plan refused as a defect;
+ * and `Plans` on it, the billing context's use case, here rather than
+ * beside the context so it runs on the real repository.
  */
 import { describe, expect } from "bun:test";
 import { Plans } from "@durablehooks/billing/application/Plans";
@@ -75,6 +77,46 @@ describe("WorkspacePlanRepositoryD1", () => {
         ...(yield* plans.ofMany(["org_new", "org_scale"])).values(),
       ]).toEqual([Plan.free, Plan.scale]);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "through Plans, many at once: each workspace answered once, in the order asked, and none for none",
+    () =>
+      Effect.gen(function* () {
+        yield* row("org_scale", "scale");
+        const plans = yield* Plans;
+
+        const found = yield* plans.ofMany([
+          "org_scale",
+          "org_new",
+          "org_scale",
+        ]);
+
+        expect([...found.entries()]).toEqual([
+          ["org_scale", Plan.scale],
+          ["org_new", Plan.free],
+        ]);
+        expect((yield* plans.ofMany([])).size).toBe(0);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("through Plans on a local stack's catalog, Free is its Free", () =>
+    Effect.gen(function* () {
+      yield* row("org_pro", "pro");
+      yield* row("org_free", "free");
+      const plans = yield* Plans;
+
+      expect((yield* plans.of("org_new")).allowance).toBe(5);
+      expect((yield* plans.of("org_free")).allowance).toBe(5);
+      expect(yield* plans.of("org_pro")).toBe(Plan.pro);
+    }).pipe(
+      Effect.provide(
+        Plans.layer(Plan.Catalog.make({ freeAllowance: 5 })).pipe(
+          Layer.provideMerge(WorkspacePlanRepositoryD1.layer),
+          Layer.provideMerge(TestDatabase),
+        ),
+      ),
+    ),
   );
 
   it.effect("a row naming no plan is a defect, not an answer", () =>

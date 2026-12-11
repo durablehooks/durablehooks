@@ -71,21 +71,19 @@ describe("WorkspaceUsage", () => {
     expect(said.refusedUntil).toBeNull();
     expect(said.period).toEqual({ start: period.start, end: period.end });
     expect(
-      said.environments.map(({ id, name, slug, used }) => ({
+      said.environments.map(({ id, name, used }) => ({
         id: String(id),
         name,
-        slug: String(slug),
         used,
       })),
     ).toEqual([
-      {
-        id: String(production),
-        name: "production",
-        slug: "abcdefghjkmn",
-        used: 6_000,
-      },
-      { id: String(staging), name: "staging", slug: "pqrstvwxyz01", used: 0 },
+      { id: String(production), name: "production", used: 6_000 },
+      { id: String(staging), name: "staging", used: 0 },
     ]);
+    // A slug is an ingest address, and a key of one environment may read
+    // this: it is never told another's.
+    expect(JSON.stringify(said)).not.toContain("abcdefghjkmn");
+    expect(JSON.stringify(said)).not.toContain("pqrstvwxyz01");
     expect(said.plan).toMatchObject({
       name: "free",
       allowance: 10_000,

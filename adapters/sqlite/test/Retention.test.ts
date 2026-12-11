@@ -620,9 +620,13 @@ describe("Retention on SQLite", () => {
 
 /** Tells the environment these days of history, refusing nothing. */
 const tellDays = (historyDays: number | null) =>
-  Effect.flatMap(Effect.service(Limiting), (limiting) =>
-    limiting.tell(new Limits({ intake: Intake.open, historyDays })),
-  );
+  Effect.gen(function* () {
+    const limiting = yield* Limiting;
+    yield* limiting.tell(
+      new Limits({ intake: Intake.open, historyDays }),
+      yield* DateTime.now,
+    );
+  });
 
 /** Which requests are stored, by identifier, oldest first. */
 const kept = Effect.gen(function* () {
@@ -709,6 +713,58 @@ describe("Retention told by the terms", () => {
       expect(yield* changes).toBe(before + 1);
     }).pipe(Effect.provide(NoRetries)),
   );
+
+  it.effect(
+    "limits decided before the newest told are passed over, and later ones kept",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const limiting = yield* Limiting;
+        const at = (minutes: number) =>
+          DateTime.addDuration(
+            DateTime.makeUnsafe(start),
+            Duration.minutes(minutes),
+          );
+        const refusing = new Limits({
+          intake: new Intake({
+            refuseUntil: at(60 * 24),
+            refuseHeldUntil: null,
+          }),
+          historyDays: 3,
+        });
+        const open = new Limits({ intake: Intake.open, historyDays: 3 });
+
+        // A newer read refused; an older one, arriving after it, would not.
+        yield* limiting.tell(refusing, at(2));
+        yield* limiting.tell(open, at(1));
+        expect(yield* limiting.current).toEqual(refusing);
+
+        // A later read (a new period) is kept.
+        yield* limiting.tell(open, at(3));
+        expect(yield* limiting.current).toEqual(open);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "a save whose pruning could not be asked for asks again when told the same",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* tellDays(30);
+        yield* receive({ targets: [] });
+        yield* TestClock.adjust(Duration.days(5));
+        const wakeup = yield* TestRetentionWakeup;
+        yield* Ref.set(wakeup.at, Option.none());
+
+        yield* Ref.set(wakeup.broken, true);
+        expect(Exit.isFailure(yield* Effect.exit(tellDays(3)))).toBe(true);
+        expect(yield* wakeupAt).toEqual(Option.none());
+
+        yield* Ref.set(wakeup.broken, false);
+        yield* tellDays(3);
+        expect(yield* wakeupAt).toEqual(Option.some(yield* DateTime.now));
+      }).pipe(Effect.provide(NoRetries)),
+  );
 });
 
 describe("The storage ceiling", () => {
@@ -777,6 +833,30 @@ describe("The storage ceiling", () => {
         // Under the ceiling now.
         expect(second.nextRunAt).toBeNull();
         expect(yield* kept).toEqual(all.slice(2 * Retention.batchSize).sort());
+      }).pipe(Effect.provide(Small)),
+  );
+
+  it.effect(
+    "what aged out brought it under the ceiling: nothing fresh is pruned for size",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* tellDays(3);
+        for (let i = 0; i < 50; i++) {
+          yield* receive({ targets: [] });
+        }
+        yield* TestClock.adjust(Duration.days(4));
+        const fresh: Array<string> = [];
+        for (let i = 0; i < 60; i++) {
+          fresh.push((yield* receive({ targets: [] })).request.id);
+        }
+        // 11,000 bytes, past the ceiling; 6,000 once the old 50 go.
+        yield* Ref.set((yield* size).perRequest, 100);
+
+        const pruned = yield* run;
+
+        expect(pruned.requests).toBe(50);
+        expect(yield* kept).toEqual(fresh.sort());
       }).pipe(Effect.provide(Small)),
   );
 });

@@ -10,9 +10,13 @@
  * Every field `null` is the terms of no plan: refuse nothing, and keep
  * history as the deployment does (`DURABLEHOOKS_RETENTION_DAYS`), which is
  * what an environment never told anything does.
+ *
+ * `decidedAt` is when the meter read what the workspace used: two
+ * batches' settles may arrive out of that order, and the object keeps the
+ * terms decided last (`Limiting.tell`).
  */
 import { Days, Intake, Limits } from "@durablehooks/delivery/domain/Limits";
-import { Schema } from "effect";
+import { type DateTime, Schema } from "effect";
 
 export class Terms extends Schema.Class<Terms>(
   "@durablehooks/environment/Terms",
@@ -23,13 +27,18 @@ export class Terms extends Schema.Class<Terms>(
   refuseUntil: Schema.NullOr(Schema.DateTimeUtc),
   /** A webhook that would be held is answered 401 and not kept until then. */
   refuseHeldUntil: Schema.NullOr(Schema.DateTimeUtc),
+  /** When what they rest on was read: the newest decided wins. */
+  decidedAt: Schema.DateTimeUtc,
 }) {
-  /** Refuse nothing, keep as the deployment does. */
-  static readonly none = new Terms({
-    historyDays: null,
-    refuseUntil: null,
-    refuseHeldUntil: null,
-  });
+  /** Refuse nothing, keep as the deployment does, decided at `decidedAt`. */
+  static none(decidedAt: DateTime.Utc): Terms {
+    return new Terms({
+      historyDays: null,
+      refuseUntil: null,
+      refuseHeldUntil: null,
+      decidedAt,
+    });
+  }
 }
 
 /** Terms as they cross to the object: JSON, the times as ISO text. */

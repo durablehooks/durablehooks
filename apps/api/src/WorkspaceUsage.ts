@@ -73,7 +73,6 @@ export const answer = (input: {
         new EnvironmentShare({
           id: environment.id,
           name: environment.name,
-          slug: environment.slug,
           used: usedBy.get(environment.id) ?? 0,
         }),
     ),

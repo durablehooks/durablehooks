@@ -270,10 +270,8 @@ test(
     expect(used.used).toBeGreaterThanOrEqual(refusedFrom);
     expect(used.state).toBe("refused");
     expect(used.refusedUntil).toEqual(used.period.end);
-    expect(
-      used.environments.map(({ id, name, slug }) => ({ id, name, slug })),
-    ).toEqual([
-      { id: environment.id, name: "production", slug: environment.slug },
+    expect(used.environments.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: environment.id, name: "production" },
     ]);
     expect(used.environments[0]!.used).toBe(used.used);
 
@@ -287,7 +285,15 @@ test(
     const byKey = yield* asKey.usage.workspace({
       params: { workspaceId: workspace.id },
     });
-    expect(byKey.billing && byKey.used).toBe(used.used);
+    // Read apart from the owner's, so a webhook taken before the refusal
+    // landed may have reached the ledger in between: never fewer.
+    if (!byKey.billing) {
+      throw new Error("billing is on for this stack");
+    }
+    expect(byKey.plan.name).toBe(used.plan.name);
+    expect(byKey.environments.map(({ id }) => id)).toEqual([environment.id]);
+    expect(byKey.used).toBeGreaterThanOrEqual(used.used);
+    expect(JSON.stringify(byKey)).not.toContain(environment.slug);
     expect(
       yield* outcome(
         asKey.usage.workspace({ params: { workspaceId: quiet.id } }),

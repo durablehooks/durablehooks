@@ -63,6 +63,7 @@ Terms {
   historyDays: number | null      // null: as the deployment says
   refuseUntil: DateTime | null    // Free past 110%: the period's end
   refuseHeldUntil: DateTime | null // held webhooks past 10x: the period's end
+  decidedAt: DateTime              // when the meter began reading
 }
 ```
 
@@ -74,8 +75,14 @@ ledger's days, reads the workspace's plan, and works out the terms
 environment the ledger holds no workspace for is told the terms of no
 plan. A read that fails (the ledger, the plans) is logged at warning and
 the batch is settled without terms, so what each environment keeps of
-them stays as it was until its next report. The object stores the last
-terms it was told (one row) and acts on them:
+them stays as it was until its next report. The object keeps the terms
+before it settles the hours, so terms it could not keep leave the report
+unsettled, to be sent again and told again. Two batches may settle one
+environment out of order: each batch's terms carry when it began reading
+(`decidedAt`), and the object passes over terms decided before the newest
+it was told (`Limiting.tell`), so an older read never undoes a newer
+refusal; a new period's are decided later and always kept. The object
+stores the last terms it kept (one row) and acts on them:
 
 - **Refused.** `receive` refuses with `AllowanceReached` before anything
   is stored while `refuseUntil` is in the future; ingest answers 429 with

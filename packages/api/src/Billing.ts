@@ -11,7 +11,6 @@ import { AllowanceState } from "@durablehooks/billing/domain/Allowance";
 import { Limit } from "@durablehooks/billing/domain/Limits";
 import { type Plan, PlanName } from "@durablehooks/billing/domain/Plan";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { DisplayName } from "@durablehooks/tenancy/domain/Workspace";
 import { Schema } from "effect";
 
@@ -77,7 +76,6 @@ export class EnvironmentShare extends Schema.Class<EnvironmentShare>(
 )({
   id: EnvironmentId,
   name: DisplayName,
-  slug: EnvironmentSlug,
   /** Billable deliveries in the period. */
   used: Count,
 }) {}

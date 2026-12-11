@@ -122,10 +122,11 @@ describe("the meter's terms", () => {
 
         const told = yield* terms([freeA, pro, unowned]);
 
+        const none = Terms.none(yield* DateTime.now);
         expect([...told.entries()]).toEqual([
-          [freeA, Terms.none],
-          [pro, Terms.none],
-          [unowned, Terms.none],
+          [freeA, none],
+          [pro, none],
+          [unowned, none],
         ]);
         expect(asked).toEqual({ owners: [], workspaces: [], plans: [] });
       }),
@@ -144,6 +145,8 @@ describe("the meter's terms", () => {
           historyDays: 3,
           refuseUntil: monthEnd,
           refuseHeldUntil: null,
+          // Stamped with when the reads began, so a later batch wins.
+          decidedAt: now,
         });
         expect(Object.fromEntries(told)).toEqual({
           // Free past 110%: refused until the month ends.
@@ -154,13 +157,15 @@ describe("the meter's terms", () => {
             historyDays: 30,
             refuseUntil: null,
             refuseHeldUntil: monthEnd,
+            decidedAt: now,
           }),
           [startup]: new Terms({
             historyDays: 3,
             refuseUntil: null,
             refuseHeldUntil: null,
+            decidedAt: now,
           }),
-          [unowned]: Terms.none,
+          [unowned]: Terms.none(now),
         });
 
         // Each read once: the month's whole days, every workspace together.
@@ -206,7 +211,9 @@ describe("the meter's terms", () => {
 
       const told = yield* terms([unowned]);
 
-      expect([...told.entries()]).toEqual([[unowned, Terms.none]]);
+      expect([...told.entries()]).toEqual([
+        [unowned, Terms.none(yield* DateTime.now)],
+      ]);
       expect(asked.workspaces).toEqual([]);
       expect(asked.plans).toEqual([]);
     }),

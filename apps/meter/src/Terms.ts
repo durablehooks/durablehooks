@@ -10,6 +10,10 @@
  * 4. Each environment gets its workspace's terms (`Terms.of`, billing's
  *    rule), in the shape its object takes (`apps/environment`'s `Terms`).
  *
+ * Each is stamped with when this began (`decidedAt`), before anything is
+ * read: a batch that read later decides later, and an environment keeps
+ * the terms decided last, whatever order two batches' settles arrive in.
+ *
  * An environment the ledger holds no workspace for gets the terms of no
  * plan, and so does every environment with billing off, which asks
  * nothing. A read that fails fails this; `Batches.ts` then settles
@@ -33,11 +37,15 @@ import type { WorkspaceUsage } from "@durablehooks/usage/domain/WorkspaceUsage";
 import { DateTime, Effect } from "effect";
 
 /** The terms an environment's object takes, from billing's. */
-export const forEnvironment = (terms: BillingTerms): EnvironmentTerms =>
+export const forEnvironment = (
+  terms: BillingTerms,
+  decidedAt: DateTime.Utc,
+): EnvironmentTerms =>
   new EnvironmentTerms({
     historyDays: terms.historyDays,
     refuseUntil: terms.refuseUntil,
     refuseHeldUntil: terms.refuseHeldUntil,
+    decidedAt,
   });
 
 /** A period as the ledger is asked over it: its whole UTC days. */
@@ -77,7 +85,8 @@ export const make = <EO, RO, EW, RW, EP, RP>(options: {
       "durablehooks.usage.environments": environmentIds.length,
       "durablehooks.billing.enabled": options.enabled,
     });
-    const none = forEnvironment(BillingTerms.none);
+    const decidedAt = yield* DateTime.now;
+    const none = forEnvironment(BillingTerms.none, decidedAt);
     const told = new Map<EnvironmentId, EnvironmentTerms>(
       environmentIds.map((environmentId) => [environmentId, none]),
     );
@@ -93,7 +102,7 @@ export const make = <EO, RO, EW, RW, EP, RP>(options: {
       "durablehooks.billing.workspaces",
       workspaceIds.length,
     );
-    const period = BillingPeriod.containing(yield* DateTime.now);
+    const period = BillingPeriod.containing(decidedAt);
     const used = new Map(
       (yield* options.workspaces(rangeOf(period), {
         _tag: "Listed",
@@ -113,6 +122,7 @@ export const make = <EO, RO, EW, RW, EP, RP>(options: {
         workspaceId,
         forEnvironment(
           BillingTerms.of(plan, period, usageOf(used.get(workspaceId))),
+          decidedAt,
         ),
       );
     }

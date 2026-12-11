@@ -437,7 +437,7 @@ describe("Usage's words", () => {
 
   test("says why a delivery is the unit, for the tip beside the figure", () => {
     expect(Usage.unitTip).toBe(
-      "A delivery is one webhook sent to one destination. Retries, replays, held webhooks and test events are free",
+      "A delivery is one webhook sent to one destination. Retries, replays of a delivery, held webhooks and test events are free; a replay to a destination connected since is a new delivery",
     );
   });
 

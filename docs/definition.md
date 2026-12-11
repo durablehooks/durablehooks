@@ -971,6 +971,14 @@ Each line binds whoever builds its part. A part that is built moves to
   `DURABLEHOOKS_RETENTION_DAYS` says (Product decisions, "Retention").
   Whatever either says, past 8 GB of the 10 GB an object may hold it
   deletes its oldest settled requests until it is back under.
+- **A plan's limits are counted, then added to, as two steps.** The API
+  Worker counts a workspace (`WorkspaceSizes`) and then adds: an
+  environment, an invitation, a member accepting one, a workspace. D1
+  has no transactions, and the sign-in system writes the member, so two
+  additions at the same moment can both pass a count made before either:
+  a Free workspace with two members and two pending invitations accepted
+  at once has four. It keeps them, as a workspace past a limit keeps what
+  it has; the next addition is refused.
 - **Deliveries are counted, and billed by nothing yet.** The `deliveries`
   meter counts one for each delivery created for a request that is not a
   test event, and `billable` the unit plans are priced in (docs/billing.md,

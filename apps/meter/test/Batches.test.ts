@@ -98,7 +98,14 @@ const meter = (
     terms:
       options.terms ??
       ((environmentIds) =>
-        Effect.succeed(new Map(environmentIds.map((id) => [id, Terms.none])))),
+        Effect.succeed(
+          new Map(
+            environmentIds.map((id) => [
+              id,
+              Terms.none(DateTime.makeUnsafe(0)),
+            ]),
+          ),
+        )),
     settle: (settlement, terms) =>
       Effect.sync(() => {
         seen.settled.push(settlement);
@@ -247,6 +254,7 @@ describe("Batches.reports", () => {
         historyDays: 3,
         refuseUntil: DateTime.makeUnsafe("2026-12-01T00:00:00Z"),
         refuseHeldUntil: null,
+        decidedAt: DateTime.makeUnsafe("2026-11-20T00:00:00Z"),
       });
       const asked: Array<ReadonlyArray<EnvironmentId>> = [];
       const { batches, seen, message } = meter({

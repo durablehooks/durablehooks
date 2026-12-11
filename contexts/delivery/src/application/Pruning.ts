@@ -116,16 +116,20 @@ export class Pruning extends Context.Service<
                 Retention.batchSize,
               )
             : none;
+          // What age deleted may have brought it under the ceiling: read
+          // again, so nothing fresh is deleted for a size no longer there.
+          const sizeNow =
+            overBefore && byAge.requests > 0 ? yield* size.bytes : before;
           // Past the ceiling, the oldest settled requests, whatever their
           // age: everything received by now has "aged out" of a retention
           // of nothing, and the same query finds the oldest first.
-          const bySize = overBefore
+          const bySize = over(sizeNow)
             ? yield* repository.prune(
                 Retention.cutoffs(Duration.zero, now),
                 Retention.batchSize,
               )
             : none;
-          const after = bySize.requests > 0 ? yield* size.bytes : before;
+          const after = bySize.requests > 0 ? yield* size.bytes : sizeNow;
           const full =
             byAge.requests >= Retention.batchSize ||
             Retention.shrinking({
