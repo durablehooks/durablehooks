@@ -68,8 +68,13 @@ Terms {
 After recording a batch, the meter sums `billable` (and
 `requests_rejected`) over each touched workspace's period from the
 ledger's days, reads the workspace's plan, and works out the terms
-(`contexts/billing`, pure: `Terms.of(plan, period, used)`). The object
-stores the last terms it was told (one row) and acts on them:
+(`contexts/billing`, pure: `Terms.of(plan, period, used)`;
+`apps/meter/src/Terms.ts` joins it to the ledger and the object). An
+environment the ledger holds no workspace for is told the terms of no
+plan. A read that fails (the ledger, the plans) is logged at warning and
+the batch is settled without terms, so what each environment keeps of
+them stays as it was until its next report. The object stores the last
+terms it was told (one row) and acts on them:
 
 - **Refused.** `receive` refuses with `AllowanceReached` before anything
   is stored while `refuseUntil` is in the future; ingest answers 429 with

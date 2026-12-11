@@ -618,7 +618,9 @@ the invoice cannot then disagree.
 
 ## 5. What billing will need, and what is ready for it
 
-Not built in this plan. Listed so nothing above has to change for it.
+Partly built: plans, limits and retention are docs/billing.md, and what
+of them stands today is said beside each below. Nothing above changed for
+them.
 
 - **Periods.** A scheduled run closes a workspace's period a few hours
   after it ends: one frozen row per workspace, period and meter, summed
@@ -628,16 +630,25 @@ Not built in this plan. Listed so nothing above has to change for it.
 - **The provider.** Behind a port. Quantities are pushed with a key made
   of the workspace, the meter and the day, so a push sent twice bills
   once.
-- **Limits.** When the meter sees a workspace cross a line it tells that
-  workspace's objects, which enforce it at ingest from their own storage,
-  as a pause is enforced. An object never asks per webhook. The lag is
-  the flush interval.
-- **Plans and subscriptions.** In the control database, mirrored from the
-  provider.
+- **Limits.** Built. After recording a batch, the meter sums each
+  touched workspace's `billable` and `requests_rejected` over its period
+  from the ledger's days (`UsageReads.workspaces`, the environments'
+  workspaces from `UsageReads.ownersOf`), reads the workspaces' plans,
+  and tells each environment its terms with the settle it sends anyway
+  (`apps/meter/src/Terms.ts`, billing's `Terms.of`). The object keeps the
+  last it was told and enforces them at ingest from its own storage, as a
+  pause is enforced: it never asks per webhook. The lag is the flush
+  interval. Billing is off unless `DURABLEHOOKS_BILLING` says otherwise,
+  and then every environment is told the terms of no plan.
+- **Plans and subscriptions.** Plans are data (`contexts/billing`); a
+  workspace's plan is a row of the control database's `workspace_plans`,
+  Free with none. Nothing writes a row yet: mirroring the provider's
+  subscriptions is the next pull request.
 
-Open, for then: which meter is billed (the plan assumes `requests`), what
-a free plan does at its limit, the provider, and whether a period is a
-calendar month in UTC or a subscription's own.
+Decided since (docs/billing.md): the meter billed is `billable`, not
+`requests`; Free is refused at 110% of its allowance until the period
+ends; the provider is Polar; a period is the calendar month in UTC until
+a subscription has a cycle of its own.
 
 ## 6. The build plan
 

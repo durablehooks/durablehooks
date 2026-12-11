@@ -96,6 +96,10 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   object counts and reports, and when (a replay's delivery, a pause, a
   purge's final reports, a held webhook on `requests_rejected`, a test
   event on no meter), is `apps/environment/test/Usage.test.ts`.
+  `billing.test.ts` is a plan held through the stack, with billing on and
+  Free's allowance made small: webhooks counted, the meter's terms, and
+  ingest's 429 past 110%, a test event still taken and another workspace
+  not refused.
   `notices.test.ts` is notices through the stack (the Slack channels
   chosen in the control plane, nothing posted before, one refused, and
   chosen again; a sign-up and a new
@@ -323,7 +327,12 @@ apps/          thin deployables: wiring only, no business rules
   meter/         Worker: takes usage reports off their queue and its dead
                  letters, writes them to the ledger and settles each
                  environment (`Batches.ts` decides, `MeterWorker.ts`
-                 wires)
+                 wires), telling each its terms with the settle
+                 (`Terms.ts`: its workspace from the ledger, the month's
+                 `billable` and `requests_rejected`, the plan, billing's
+                 `Terms.of`; the terms of no plan with billing off or no
+                 workspace, and none at all when a read fails),
+                 docs/billing.md
   notifier/      Worker: takes notices off their queue, looks up what
                  each needs (`DirectoryFacts.ts`), words it and posts it
                  to Slack, to the channels operators chose (read from
@@ -504,7 +513,20 @@ contexts/      bounded contexts: pure domain and use cases
                  (record a batch of reports, attribute an environment,
                  keep a dead letter) and `UsageReads` (totals, series,
                  workspaces, environments over a `UsageRange` and a
-                 `UsageScope`), docs/usage.md
+                 `UsageScope`, and which workspace each environment is
+                 attributed to, `ownersOf`), docs/usage.md
+  billing/       what a workspace's plan allows (docs/billing.md): Free,
+                 Pro and Scale as data, the one place any number of a
+                 plan is written (`Plan.ts`, and its `Catalog`, which a
+                 local stack's smaller Free allowance changes), the period
+                 (`BillingPeriod.ts`: the calendar month in UTC), where
+                 usage stands against the allowance (`Allowance.ts`: `ok`,
+                 `near`, `reached`, `refused`), the terms an environment
+                 is held to (`Terms.ts`), and the two settings
+                 (`BillingSettings.ts`: `DURABLEHOOKS_BILLING`, off with
+                 sign-in off; `DURABLEHOOKS_FREE_ALLOWANCE`). Its use case:
+                 `Plans` (no row is Free), on the
+                 `WorkspacePlanRepository` port
   alerts/        what a tenant is told of their own environment's issues
                  (docs/definition.md, "Alerts"): who is told
                  (`AlertSettings`: mail, a webhook shown by its host and
@@ -591,7 +613,9 @@ adapters/      implementations of the contexts' ports
                  threads it keeps in Slack, `ThreadsD1.ts`; and
                  `notice_channels`, the Slack channels operators chose,
                  `ChannelChoicesD1.ts`, which the notifier reads through
-                 `CachedChannelChoices.ts`), invitations
+                 `CachedChannelChoices.ts`), each workspace's plan
+                 (`workspace_plans`, `WorkspacePlanRepositoryD1.ts`; no
+                 row is Free, and nothing writes one yet), invitations
                  read from Better Auth's table and written through its
                  server API (`InvitationRepositoryD1.ts`,
                  `InvitedAddressesD1.ts`), and
@@ -2113,8 +2137,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   when the stack deploys, among them `verification` (codes, encrypted)
   and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
   `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`,
-  `code_tries`, `invitation_mails`, `client_counts`, `saved_views`) are in
-  `adapters/d1`;
+  `code_tries`, `invitation_mails`, `client_counts`, `saved_views`,
+  `workspace_plans`) are in `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A
@@ -2809,6 +2833,15 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   by the cloud: `dh listen` decides for itself (`SendTo.ts`), and
   `adapters/http`, which it shares, knows nothing of the rule. Never
   follow a redirect in the sender: its target is not checked.
+- **Billing is off unless a stack says so, and Free's allowance moves
+  only locally.** `DURABLEHOOKS_BILLING` is off by default, and off with
+  sign-in off whatever it says; read in the meter's outer Effect through
+  `contexts/billing/src/domain/BillingSettings.ts`, where any other Worker
+  that enforces a plan reads it too, never on its own.
+  Off, the meter tells every environment the terms of no plan, so only
+  `billing.test.ts` sees anything refused. `DURABLEHOOKS_FREE_ALLOWANCE`
+  gives Free a smaller allowance so a test passes it with a handful of
+  webhooks; `alchemy.run.ts` refuses it on a deployed stage.
 - **A custom domain needs its zone in the account being deployed to.**
   `DURABLEHOOKS_DOMAIN` gives each Worker its hostname (the site at the
   domain, `api.`, `in.`). Leave it unset for local work and tests, and for
