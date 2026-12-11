@@ -190,15 +190,21 @@ collide with `bun run dev`, another lane or another checkout.
 **What CI runs** (`.github/workflows/ci.yml`, whose header says why it is
 split so): every job starts at once and none waits on another, Checks
 included, so a run takes as long as its slowest job, about two
-minutes. **Checks** is `verify:fast`, and the one job that writes the
-setup's caches (Bun's binary, `node_modules`). **Integration** runs the
+minutes. **Checks** is `verify:fast` and zizmor over `.github/` (a
+finding fails it; one that is a deliberate choice is ignored on its line,
+`# zizmor: ignore[<audit>]`, with the reason), and the one job that writes
+the setup's caches (Bun's binary, `node_modules`). **Integration** runs the
 lanes on one runner, two at a time (`--concurrency=2`). **E2E local** and
 **E2E hosted** run each half of the journeys on a runner of its own; the
 local half starts only Acme and the stack with sign-in off. **Harness**
 runs the harness's tests. Every job that starts stacks restores the
 Workers' bundles from the newest cache (`test/support/BundleCache.ts`),
 which Integration writes back. **CI** passes only when every other job
-passed: it is the one check branch protection requires.
+passed: it is the one check branch protection requires. Beside CI, and
+required by nothing: CodeQL (`codeql.yml`) and dependency review
+(`dependency-review.yml`) on pull requests, OpenSSF Scorecard
+(`scorecard.yml`) on `main`, and Renovate's weekly pull requests
+(`.github/renovate.json5`, which never moves Alchemy or Effect UI).
 
 **To finish, push and read CI.** Commit, push to the pull request, and wait
 for its checks. When a job fails, read its log

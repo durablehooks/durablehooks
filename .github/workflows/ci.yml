@@ -2,9 +2,10 @@
 # each other. Every job starts at once, and the run takes as long as its
 # slowest job, about two minutes:
 #
-#   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
-#                runner, and every step reports even when an earlier fails;
-#                the one job that writes the setup's caches
+#   Checks       fmt, lint, typecheck, unit tests and zizmor over the
+#                workflows: seconds each, so one runner, and every step
+#                reports even when an earlier fails; the one job that writes
+#                the setup's caches
 #   Integration  the stack in-process (`test/integration/`), its lanes two
 #                at a time on one runner
 #   E2E local    `e2e/journeys/local`, own stack, own runner, with Chrome
@@ -50,7 +51,9 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
         id: setup
         with:
           save: "true"
@@ -74,6 +77,24 @@ jobs:
         env:
           # `dh` on Node fails here rather than skipping.
           DURABLEHOOKS_REQUIRE_NODE: "1"
+      # zizmor audits the workflows and `.github/actions` for what would let
+      # a pull request, an input or a cache act with this repository's
+      # credentials (template injection, credentials left in `.git`, cache
+      # poisoning of a release, actions with known advisories), and fails on
+      # any finding. Its results go to this log, not to code scanning: an
+      # upload needs `security-events: write`, which a fork's pull request
+      # does not get, and the step must fail the job either way, since CI is
+      # the check that is required. A finding that is a deliberate choice is
+      # ignored where it is, with its reason (`# zizmor: ignore[...]`). The
+      # zizmor run is the one the action's own commit pins, by hash, so it
+      # changes only when the action is updated. Run it locally with
+      # `GH_TOKEN=$(gh auth token) zizmor .github`.
+      - name: Audit the workflows
+        if: ${{ !cancelled() }}
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          inputs: .github
+          advanced-security: false
 
   # The files run in lanes (`test/integration/Lanes.ts`): each lane deploys
   # one stack, which its files share, on a stage and ports of its own. Once
@@ -96,7 +117,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Restore the Workers' bundles
         id: bundles
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -152,7 +175,9 @@ jobs:
       DURABLEHOOKS_E2E_REQUIRE_CHROME: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Restore the Workers' bundles
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -160,8 +185,9 @@ jobs:
           key: bundles-${{ runner.os }}-${{ github.sha }}
           restore-keys: bundles-${{ runner.os }}-
       - name: End-to-end journeys
-        run: bun run test:e2e e2e/journeys/${{ matrix.half }}
+        run: bun run test:e2e "e2e/journeys/$HALF"
         env:
+          HALF: ${{ matrix.half }}
           # A failing run keeps its directory, with every process's log and
           # Chrome's screenshots; put it where the upload below finds it.
           TMPDIR: ${{ runner.temp }}
@@ -180,7 +206,9 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - name: Restore the Workers' bundles
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -209,6 +237,8 @@ jobs:
     steps:
       - name: Every job passed
         if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        env:
+          RESULTS: ${{ join(needs.*.result, ', ') }}
         run: |
-          echo "A required job did not pass: ${{ join(needs.*.result, ', ') }}"
+          echo "A required job did not pass: $RESULTS"
           exit 1

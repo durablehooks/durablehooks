@@ -1,0 +1,117 @@
+// Renovate: pull requests that keep dependencies and actions up to date,
+// once a week, run through CI like any other. The Renovate GitHub App reads
+// this file; nothing in the repository runs Renovate.
+//
+// It reads the whole workspace: every `package.json` under the
+// `workspaces` of the root one (`acme/` and `bootstrap/` included), the
+// root's `workspaces.catalog` (where most versions are pinned: a catalog
+// entry is depType `bun.catalog.default`, whichever package uses it), the
+// `packageManager` Bun, `bun.lock`, and the actions the workflows use.
+// `repos/` follows the catalog by itself (`scripts/sync-repos.ts`), so a
+// catalog change needs nothing else.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    // Actions stay pinned to a full commit, with the tag in a `# vX.Y.Z`
+    // comment, which Renovate moves with the commit.
+    "helpers:pinGitHubActionDigests",
+    // Early on Monday, so a week's updates come together.
+    "schedule:weekly",
+  ],
+  // A release is not taken until it has been on npm for three days: most
+  // compromised packages are found and pulled within that. Renovate waits
+  // before opening the pull request rather than opening it and failing a
+  // check.
+  minimumReleaseAge: "3 days",
+  // A fix for a known vulnerability is not held for the week or the three
+  // days. GitHub's alerts see only direct dependencies here (the
+  // dependency graph does not read `bun.lock`, and sees catalog versions as
+  // `catalog:`), so Renovate also checks what it extracted, catalog
+  // included, against OSV.
+  vulnerabilityAlerts: {
+    schedule: ["at any time"],
+    minimumReleaseAge: null,
+  },
+  osvVulnerabilityAlerts: true,
+  // Transitive versions move only when `bun.lock` is refreshed: once a
+  // month, as one pull request.
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: ["before 4am on the first day of the month"],
+  },
+  packageRules: [
+    {
+      // Development dependencies' minor and patch updates, as one pull
+      // request; a major stays on its own. A dependency taken from the
+      // catalog is not a devDependency to Renovate (its depType is the
+      // catalog's), so this reaches only versions written in a package.
+      description: "Group devDependencies' minor and patch updates",
+      matchDepTypes: ["devDependencies"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "devDependencies (non-major)",
+    },
+    {
+      // Effect's packages are released together and must move together:
+      // one version of `effect` with the `@effect/*` built against it.
+      // Effect UI is not among them (below).
+      description: "Move Effect and its packages in one pull request",
+      matchPackageNames: [
+        "effect",
+        "@effect/**",
+        "!@effect/ui",
+        "!@effect/ui-kit",
+        "!@effect/ui-devtools",
+      ],
+      groupName: "Effect",
+    },
+    {
+      // The Bun that runs everything (`packageManager`, which CI installs)
+      // and its types move together.
+      description: "Move Bun and its types in one pull request",
+      matchDepNames: ["bun", "@types/bun"],
+      groupName: "Bun",
+    },
+    {
+      // Drizzle is on release candidates, and publishes builds of single
+      // commits beside them (`1.0.0-rc.5-ab785fc`), which are not
+      // releases. Its two packages move together.
+      description: "Move Drizzle by its release candidates and releases",
+      matchPackageNames: ["drizzle-orm", "drizzle-kit"],
+      allowedVersions: "!/-[0-9a-f]{7,}$/",
+      groupName: "Drizzle",
+    },
+    {
+      // Never Alchemy. `patches/` holds patches of it, keyed in
+      // `patchedDependencies` to the exact version the catalog pins, and
+      // each must be made again by hand with `bun patch` for a new one
+      // (AGENTS.md, `patches/` under "Where things go").
+      description: "Alchemy is upgraded by hand, with its patches",
+      matchPackageNames: ["alchemy", "@alchemy.run/**"],
+      enabled: false,
+    },
+    {
+      // Never Effect UI. It is pinned to snapshots of one commit of
+      // Effect-TS/ui, moved by hand, all three to the same commit
+      // (AGENTS.md, "Vendored repositories").
+      description: "Effect UI is moved to a new commit by hand",
+      matchPackageNames: [
+        "@effect/ui",
+        "@effect/ui-kit",
+        "@effect/ui-devtools",
+      ],
+      enabled: false,
+    },
+    {
+      // Node 22.18.0 in the workflows is the oldest Node `dh` supports
+      // (`engines` in the package it publishes), which CI runs it on. It
+      // is a floor, not a version to keep current. Any other Node version
+      // a workflow names still moves.
+      description: "Keep the oldest Node dh supports",
+      matchManagers: ["github-actions"],
+      matchDepNames: ["node"],
+      matchCurrentValue: "22.18.0",
+      enabled: false,
+    },
+  ],
+}
