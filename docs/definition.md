@@ -296,12 +296,12 @@ Each ends in something that runs.
    received webhook becomes one delivery per connected destination, the
    dispatcher sends each once, and the attempt is recorded.
 3. Hosted shell, in two halves.
-   - **3a, a private hosted deploy.** Built, not yet deployed: sign-in with
+   - **3a, a private hosted deploy.** Done, live on `prod`: sign-in with
      closed sign-up, workspaces, the directory of environments, API keys
      scoped to one environment, every API endpoint behind authentication,
      ingest by slug, the CLI commands for all of it, and `dh login` through
      the browser.
-   - **3b, the dashboard.** Built, not yet deployed: the screens in
+   - **3b, the dashboard.** Done, live on `prod`: the screens in
      `docs/mockups/dashboard.html`, on Effect UI, running against the hosted
      API and against the local stack. Overview, requests, a request with
      its deliveries and attempts, deliveries, connections (read-only then; connecting one at a time came after, see "Hosted routing"),
@@ -323,7 +323,7 @@ Each ends in something that runs.
      path or header. The site and the dashboard were then made one
      module, `apps/web`, on one component library and one stylesheet (see
      "One web module").
-4. **The link.** Built, not yet deployed: a hosted environment relays to a
+4. **The link.** Done, live on `prod`: a hosted environment relays to a
    developer's machine through `dh listen` (see "Local development"), over
    a hibernatable WebSocket to the environment's object, through the API
    Worker. A destination says `via: "listen"`; the machine asks for the
@@ -332,7 +332,7 @@ Each ends in something that runs.
    Moved ahead of retries, because it is how a webhook under development
    reaches localhost at all. The linked machine in the dashboard and in the
    list of environments came with milestone 6.
-5. **Retries and replay.** Built, not yet deployed: a failed delivery is
+5. **Retries and replay.** Done, live on `prod`: a failed delivery is
    tried again on a schedule, through the wake-up the sweep already had (a
    retry is a pending delivery whose `dueAt` is the end of its wait); any
    delivery, every failed one, or a whole request can be replayed, from the
@@ -341,7 +341,7 @@ Each ends in something that runs.
    a delivery that is being retried. Left for later: honouring
    `Retry-After`, retry settings per destination, cancelling a retry, and
    pausing a destination that keeps failing.
-6. **Live deliveries, pushed.** Built, not yet deployed: a watcher is a
+6. **Live deliveries, pushed.** Done, live on `prod`: a watcher is a
    socket on the relay's endpoint that is only told what happens, one frame
    per row of the environment's change log, resuming from the last row it
    saw (docs/relay.md, "Watchers"). The dashboard holds one per environment
@@ -354,7 +354,7 @@ Each ends in something that runs.
    online. Left for later: presence pushed (it is asked every half minute),
    and a watcher's first read replaced by resuming from a sequence the API
    gives.
-7. **Signatures.** Built, not yet deployed: a source verifies its
+7. **Signatures.** Done, live on `prod`: a source verifies its
    provider's signature at ingest, as one of six presets (Stripe, GitHub,
    Shopify, Standard Webhooks, Svix, GitLab) or an HMAC, a token or basic
    authentication written out in the config file; what fails is held
@@ -378,10 +378,10 @@ Each ends in something that runs.
    environment's secrets re-encrypted by its object), copied offline,
    checked by fingerprint and restored; the control plane's Secrets key
    screen shows each version's fingerprint and re-encrypts every
-   environment. Before it is deployed the bootstrap must be run, to
-   make the key, and its offline copy taken.
+   environment. The bootstrap made the key on `prod`'s account before
+   the first deploy that binds it.
 8. The request timeline, then outbound.
-   - **8a, the request timeline.** Built, not yet deployed: a request's
+   - **8a, the request timeline.** Done, live on `prod`: a request's
      page leads with everything that happened to the webhook. The
      timeline's rows (Received, Verify, Route, Deliver), each with its
      state in a word, say where it got to and where it stopped; it draws a
@@ -402,9 +402,117 @@ Each ends in something that runs.
      read whole by its identifier, which the delivery's own read
      (`GET .../deliveries/:deliveryId`) lists. The design is
      `docs/timeline.md`. Left for later: `dh requests timeline`, a pause
-     drawn on every delivery it held (see Known gaps), and filters and
-     transforms, which come as stages of the same pipeline.
-   - Then outbound.
+     drawn on every delivery it held (see Known gaps), filters, which
+     are said in Route, and transforms, which come as a stage of the same
+     pipeline.
+   - Then what "Decided, not yet built" lists, in its order: inbound's
+     delivery controls and billing, `dh` published, outbound.
+
+## Decided, not yet built
+
+Decided by the owner on 2026-12-10, from six outlines of the work ahead.
+Each line binds whoever builds its part. A part that is built moves to
+"Product decisions", as what the product does.
+
+- **Order.** Two tracks, each one slice at a time: inbound's delivery
+  controls, and billing. `dh` is made publishable beside them. Outbound
+  and the portal follow; they hold no release back and wait for none.
+  Whatever is published stays at `0.0.x` for now, which promises no
+  compatibility: the API and `dh` may still change in ways an older one
+  cannot read.
+- **A fourth delivery status, `cancelled`.** A pending delivery nobody
+  holds is cancelled by hand, or when its destination is removed from
+  routing. It counts as neither delivered nor failed, opens no issue, and
+  can be replayed. One being sent at that moment is left alone.
+- **`Retry-After`.** Honoured on any answer but a 2xx, only to lengthen
+  the scheduled wait, never to shorten it, and never past 24 hours. The
+  attempt uses up a retry like any other.
+- **Retries per destination.** `destinations.<name>.retries`, 0 to 20,
+  beside `timeoutSeconds`: it cuts the default schedule short or adds
+  8-hour waits to it, and 0 never retries.
+- **Filters.** A filter is on a connection, as a JSON object in the shape
+  Hookdeck's and Convoy's filters have: a field's value, or an operator
+  on it (one of a set, starts with, a comparison, or, not), over the
+  webhook's event type, body, headers and path. It is an object in the
+  config file, so the file's types check it; routing keeps it as JSON it
+  never reads, as it keeps `verify`. The operators' names are taken from
+  Hookdeck's documentation when it is built, so a filter written for one
+  reads on the other. It is not the search language: search stays small
+  and forgiving (a term matches `1200` and `"1200"` alike, a header by
+  containing), and a rule that decides whether a webhook is delivered
+  needs alternatives, negation, comparisons and exact types. No standard
+  exists for this; these operators are what people already write. A
+  connection a filter leaves out makes no delivery: the request keeps
+  what routing decided for it, Route says so (no fifth stage), and
+  replaying the request applies the filters in force then.
+- **Pausing a destination.** By hand, and on its own once a live issue
+  has gone 12 hours with no successful attempt (on by default,
+  `destinations.<name>.autoPause: false` turns it off). A paused
+  destination's webhooks are held, new ones included, and delivered when
+  a person resumes it; nothing is discarded. A pause is state in the
+  environment's database, never routing, so an apply does not lift it.
+  The hand-out gets its TLA+ model first (`formal/` does not exist yet).
+- **Rate control per destination.** After these, a batch of its own.
+- **Routing in the dashboard.** A destination's URL, timeout and sender
+  are edited there, and a destination or a connection removed. A
+  destination's name is fixed: no rename. Removing one cancels its
+  pending deliveries, resolves its live issues and deletes its signing
+  secret, whichever way it was removed, `dh apply` included. What the
+  dashboard changed is kept as `added` is, so an apply that would undo it
+  is `RoutingAhead` unless forced; there is no mode that hands routing to
+  the file or the dashboard alone. Whoever may reach the environment may
+  do all of it, an API key included. History, restoring a version and a
+  form for a source's `verify` come after.
+- **What is billed.** Webhooks received (the `requests` meter), retries
+  free. A `deliveries` meter is counted from now, so the unit can change.
+  Held webhooks and test events are never billed. Outbound will count
+  events posted.
+- **Over the allowance.** Free is refused at ingest with a 429 and
+  `Retry-After` once its workspace passes 110%; what was already accepted
+  is still delivered. A paid plan is never refused: the overage is
+  billed, with no cap.
+- **Retention.** By plan, Free's being 3 days; a held webhook is kept at
+  most 7 days whatever the plan, and past ten times the plan's allowance
+  in a period held webhooks are answered 401 and not stored. A lapsed or
+  cancelled subscription keeps its history 14 days before it is cut to
+  Free's. Retention is a setting of its own, which a deployment that does
+  not bill may use.
+- **Free.** 10,000 webhooks a month, 3 days of history, 2 environments
+  (a member's local one not counted), 3 members, and at most 2 Free
+  workspaces a person owns.
+- **The billing period** is a calendar month in UTC, for everyone.
+  Owners manage billing and admins see it; there is no `billing` role.
+- **The payment provider** is a merchant of record, since the owner is
+  not registered for VAT; which one is chosen when that slice starts,
+  from what each then offers for usage billed past an allowance. Its
+  webhooks reach us through Durablehooks itself. Hosted pages only, so
+  the dashboard's content security policy does not change.
+- **Prices are not decided.** What one webhook costs us is measured
+  first.
+- **With billing off,** a deployment has no provider, no limits and no
+  Billing section.
+- **`dh` published.** On npm as `durablehooks`, bundled to run on Node
+  22.18 or later, installing `dh` and `durablehooks`. With no flag and
+  nothing remembered it goes to the hosted API; `--local` still means a
+  dev stack. It hosts no local environment: local development is a
+  member's local environment and `dh listen`. It says when a newer one
+  exists (once a day, on stderr, never in CI, with an opt-out), and an
+  older one is warned, never refused, but for a security fix. Nothing is
+  on npm yet, and the repository is private.
+- **Outbound.** One Durable Object per customer of a product, for now. A
+  customer is called a customer, keyed by the product's own id, made the
+  first time an event names it, in the same environment as inbound's
+  sources. Event types are loose unless an environment says strict.
+  Messages are kept 30 days by default. The portal is opened by a link
+  that works once, its token in the fragment, exchanged for one kept in
+  memory and sent as a bearer token, never a cookie; on one origin of
+  ours first, a product's own domain after. Destinations that are not
+  HTTP come after the portal, for both directions.
+- **Alert channels.** One webhook per environment becomes a list of
+  channels, then Discord, PagerDuty and Microsoft Teams. Opsgenie is not
+  built: Atlassian is winding it down.
+- **A payload column** shows a string without its quotes, in the
+  dashboard and in `dh`'s table; `--json` keeps the JSON.
 
 ## Known gaps
 
@@ -786,13 +894,11 @@ Each ends in something that runs.
   the routing. Revoking a leaked key does not take back what it read: roll
   each destination's signing secret, keeping nothing, and set each
   source's secret again.
-- **The secrets key's path on a real account is unproven.** The bootstrap
-  keeping it (`KeptKey`, applied on Alchemy's engine with state in
-  memory), the Secrets Store secrets it makes, a restore, the offline
-  copy's read of the state, and the environment Worker's bindings ran only
-  in tests, the local simulator and against Alchemy's source; the
-  bootstrap has not been run with them on an account, and must be before
-  this is deployed.
+- **A restore of the secrets key is unproven on a real account.** The
+  bootstrap has run on `prod`'s account, where it keeps the key and made
+  its Secrets Store secrets, and the environment Worker binds them there.
+  A restore, and the offline copy's read of the state, ran only in tests,
+  the local simulator and against Alchemy's source.
 - **Held webhooks are kept like any other.** A held request is stored
   whole, body and headers, with no retention, so a sender with the wrong
   secret, or a forger, fills the environment's storage as accepted
@@ -901,4 +1007,5 @@ Each ends in something that runs.
 - How a packaged `dh` hosts a local environment without a checkout of this
   repository: the same Workers through an embedded local runtime, or a plain
   process on a SQLite file. Local development runs on `alchemy dev` until
-  packaging gets a milestone of its own.
+  packaging gets a milestone of its own. The first `dh` published hosts
+  none ("Decided, not yet built").

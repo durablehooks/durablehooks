@@ -9,11 +9,13 @@
  * `test` after its line; a held one in full says how to check it again.
  * A request that says what it is about has its event type after its
  * content type (`invoice.paid`), and a list asked for fields has each
- * after that, as `path=value`. A search's page (`searchLines`) says how
+ * after that, as `path=value`, the value shown as the dashboard's column
+ * shows it (`FieldPath.shown`: a string without its quotes). A search's page (`searchLines`) says how
  * far it searched when it stopped before the oldest request, and the
  * `--before` that goes on, even when it found nothing.
  */
 import type { CheckOutcome } from "@durablehooks/delivery/domain/CheckOutcome";
+import * as FieldPath from "@durablehooks/delivery/domain/FieldPath";
 import type {
   ReceivedRequest,
   ReceivedRequestSummary,
@@ -21,6 +23,7 @@ import type {
 import type { Searched } from "@durablehooks/delivery/domain/SearchQuery";
 import type { Verification } from "@durablehooks/delivery/domain/Verification";
 import { DateTime } from "effect";
+import { printable } from "./Printable.ts";
 import * as VerdictFormat from "./VerdictFormat.ts";
 
 /**
@@ -42,8 +45,10 @@ export const summaryLine = (summary: ReceivedRequestSummary): string =>
 
 /**
  * A request in a list: its line, then each field the list was asked for,
- * as `path=value` (the value as compact JSON, `-` where the body has
- * none), in the order asked.
+ * as `path=value`, in the order asked: a string's text, a number or a
+ * boolean as it is, `null` for JSON's null, `-` where the body has
+ * nothing, and an object or array as compact JSON. `--json` keeps the
+ * API's JSON text.
  */
 export const listLine = (
   item: ReceivedRequestSummary & {
@@ -52,8 +57,28 @@ export const listLine = (
 ): string =>
   summaryLine(item) +
   Object.entries(item.fields)
-    .map(([path, value]) => `  ${path}=${value ?? "-"}`)
+    .map(([path, value]) => `  ${path}=${fieldText(value)}`)
     .join("");
+
+/**
+ * A field's value on a line, as `FieldPath.shown` reads it. A string's
+ * text is whatever the sender put in the body, read out of its JSON
+ * escapes, so its control characters are replaced before it is printed
+ * (`Printable.ts`): a newline would forge a row, an escape sequence
+ * rewrite the terminal.
+ */
+const fieldText = (value: string | null): string => {
+  const shown = FieldPath.shown(value);
+  switch (shown.kind) {
+    case "Missing":
+      return "-";
+    case "Null":
+      return "null";
+    case "Text":
+    case "Json":
+      return printable(shown.text);
+  }
+};
 
 /** What a request that says its event type has after its type. */
 const eventSuffix = (summary: { readonly eventType: string | null }): string =>

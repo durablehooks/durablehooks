@@ -2,20 +2,22 @@
  * What the site answers to each request, as a pure function of the method,
  * the path and the `If-None-Match` header. The pages are the public site's
  * and the docs', and `llms.txt` is served beside the docs as plain text,
- * with the same headers. The web Worker turns the answer
+ * `robots.txt` as text and `sitemap.xml` as XML, with the same headers and
+ * cached as the pages are. The web Worker turns the answer
  * into a response; the tests call it directly.
  *
  * The pages are documents rendered once (`site/Render.ts`), never per
  * request: `make` takes them rendered, and `render` does both steps.
  *
  * The site is not all this origin serves. The stylesheet and the
- * dashboard's script are static files under `/assets/`, served before the
+ * dashboard's script are static files under `/assets/`, and the icon
+ * crawlers ask for is `/favicon.ico` (`Favicon.ts`), served before the
  * Worker runs, and the Worker answers `/app` (the dashboard), `/v1` and
  * `/api/auth` (passed on to the API Worker) before it asks here. Asked for
  * one of those, or for anything else it has no page for, the site answers
  * with its 404 page.
  */
-import { Effect } from "effect";
+import { Effect, type Option } from "effect";
 import type { Links } from "../site/Links.ts";
 import * as Render from "../site/Render.ts";
 import * as Security from "./Security.ts";
@@ -62,6 +64,8 @@ const pageCache = "public, max-age=0, must-revalidate";
 const html = "text/html; charset=utf-8";
 
 const text = "text/plain; charset=utf-8";
+
+const xml = "application/xml; charset=utf-8";
 
 /**
  * A 53-bit hash of a string (cyrb53, public domain), as 13 hex digits at
@@ -128,6 +132,10 @@ export const make = (rendered: Render.Rendered): Site => {
     ...Array.from(
       rendered.texts,
       ([path, body]) => [path, page(body, text)] as const,
+    ),
+    ...Array.from(
+      rendered.xml,
+      ([path, body]) => [path, page(body, xml)] as const,
     ),
   ]);
   const notFound = page(rendered.notFound);
@@ -201,9 +209,14 @@ export const make = (rendered: Render.Rendered): Site => {
   };
 };
 
-/** The site with these links: every page rendered, then served. */
-export const render = (links: Links): Effect.Effect<Site> =>
-  Effect.map(Render.render(links), make);
+/**
+ * The site with these links, on this origin when it is known: every page
+ * rendered, then served.
+ */
+export const render = (
+  links: Links,
+  origin?: Option.Option<string>,
+): Effect.Effect<Site> => Effect.map(Render.render(links, origin), make);
 
 /** Whether an `If-None-Match` header names this entity tag. */
 const matches = (header: string, etag: string): boolean =>

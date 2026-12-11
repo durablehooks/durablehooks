@@ -19,6 +19,11 @@ a few seconds, so run all of them:
 bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 ```
 
+CI's Checks job also runs `bun run formal`, TLC over the TLA+ models in
+`formal/`: run it after changing what a model covers (each `verify-<area>`
+skill names its code). It needs Java 11 or later, and takes under a
+minute.
+
 `bun fmt` fixes formatting; `bun lint --fix` fixes what it can. While
 working inside one package, `bun test <dir or file>` and `bun check <dir>`
 are quicker still.
@@ -191,7 +196,11 @@ Code loads each when its situation arises; another agent reads the file:
 - `writing-tests`: test what a caller sees; never drop a security or
   privacy test.
 - `formal-verification`: TLA+ models of claims, retries, the alarm and the
-  other interleavings, each with a `verify-<area>` skill.
+  other interleavings, each with a `verify-<area>` skill. The models are
+  in `formal/<area>/`, and `bun run formal` checks every one with TLC,
+  failing on any violation. `formal/handout` is the first: a delivery's
+  hand-out, its claim, the sweep, replays and the pause
+  (`verify-handout`).
 
 `/harden` makes one repeated mistake impossible, as one PR.
 
@@ -605,7 +614,12 @@ acme/          Acme, the canary: a customer of the hosted service, as a
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
-scripts/       sync-repos.ts
+scripts/       sync-repos.ts; `formal.ts`, which `bun run formal` runs: TLC,
+               a pinned `tla2tools.jar` kept in `~/.cache/durablehooks/tla/`,
+               over every `.cfg` under `formal/`
+formal/        TLA+ models of what interleaves, one folder per area
+               (`handout/`), each with its `verify-<area>` skill; a `.cfg`
+               checks the module named before its first dot
 test/integration/  integration tests: the stack in-process, the typed client
 test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
                the integration and end-to-end layers
@@ -804,9 +818,11 @@ closed.
 A Requests row is named by its request's event type when it has one
 (`data-slot=event-type`, its method and path faint beside it), and by its
 method and path otherwise; a request's panel and page are titled with it
-too. Beside it a row is marked only for a verdict that needs a look (held,
-or failed and delivered anyway; never verified, which is the usual) and
-for a test event; its identifier and size are the request's own page's.
+too. Beside it a row is marked only for a verdict delivered anyway (failed
+in report mode; never verified, which is the usual) and for a test event;
+a held one says `Held` once, in its Deliveries column
+(`data-slot=held`), and is not marked beside its name. Its identifier and
+size are the request's own page's.
 **Columns** (`components/Columns.ts`, on `#ui/popover`), in the
 filter bar's actions, shows up to three paths into each JSON body as
 columns of the list: a small form read on submit adds one, a × removes
@@ -814,7 +830,11 @@ one, and it tells the screen only the columns chosen now (`Chose`). They
 are the address's `columns` (`domain/Columns.ts`: comma-separated, read
 leniently, at most three), so a link shows them; `ListRequests` sends
 them as the API's `fields`, and the object reads them for the page's rows
-only (docs/definition.md, "Payload columns").
+only (docs/definition.md, "Payload columns"). The API answers each
+value as JSON text; a cell shows it by the delivery context's
+`FieldPath.shown` (`Columns.cell`), which `dh requests list --field`
+shares: a string without its quotes, JSON's `null` faint and apart from
+the `—` of nothing at the path, an object or array as JSON in monospace.
 
 The filter bar's search field on Requests (`FilterSearch`) is the
 address's `q`, the same search the strip opens: `ListRequests` sends it
@@ -3150,7 +3170,7 @@ bun alchemy dev --stage dev_<name>`.
   reads in the object that also serves ingest (`seenSourcesCap`).
 - **A held request has no delivery,** so it is also listed under
   `deliveries=none`, the Requests screen's **Not routed** filter included,
-  though its row says "Not delivered". Narrowed by both, the list is the
+  though its row says "Held" there. Narrowed by both, the list is the
   held ones.
 - **A secret set for a source is checked against the scheme routing has
   then.** One a later `verify` cannot use is passed over when a webhook is

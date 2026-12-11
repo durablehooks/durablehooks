@@ -99,26 +99,37 @@ const bunTest = (
  * smaller machine gets fewer workers: a worker for every two cores, up to
  * those counts. On CI's two cores, six workers starved the stacks, and a
  * sign-up, which hashes a password, took longer than the journey waited.
+ *
+ * A worker runs the journeys of a file at once, and those need the cores
+ * too: no more of them than the machine has cores, and never fewer than
+ * two. No file has more than nine, so a machine with nine cores or more
+ * runs as it did.
+ * On two cores the six control plane journeys, a Chrome each, took 30 to
+ * 45 seconds apiece run together (4 to 9 on four cores), the control
+ * database was locked for seconds at a time, and one in three runs failed
+ * on a page's 15 or 30 second wait.
  */
 const workers = (atMost: number) =>
   `--parallel=${Math.max(1, Math.min(atMost, Math.floor(availableParallelism() / 2)))}`;
 
+const atOnce = `--max-concurrency=${Math.max(2, availableParallelism())}`;
+
 const journeys = (cli: Option.Option<string>) => {
   const named = args.some((arg) => arg.startsWith("e2e/"));
   if (named) {
-    return bunTest(cli, [workers(6), "--concurrent", ...args], false);
+    return bunTest(cli, [workers(6), "--concurrent", atOnce, ...args], false);
   }
   return Effect.map(
     Effect.all(
       [
         bunTest(
           cli,
-          [workers(4), "--concurrent", ...args, "e2e/journeys/local"],
+          [workers(4), "--concurrent", atOnce, ...args, "e2e/journeys/local"],
           false,
         ),
         bunTest(
           cli,
-          [workers(4), "--concurrent", ...args, "e2e/journeys/hosted"],
+          [workers(4), "--concurrent", atOnce, ...args, "e2e/journeys/hosted"],
           true,
         ),
       ],

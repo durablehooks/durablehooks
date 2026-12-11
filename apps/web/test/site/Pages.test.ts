@@ -16,6 +16,7 @@ import {
   brands,
   feed,
   initialAges,
+  nav,
   plans,
   providers,
 } from "../../src/site/Content.ts";
@@ -71,9 +72,16 @@ describe("every page", () => {
             HtmlLocator.role("link", { name: "Durablehooks" }),
           ).toHaveAttribute("href", "/");
           const header = HtmlLocator.role("banner");
+          // In the bar, and in the menu for a phone's width.
           s.expect(
             Locator.inside(
               header,
+              HtmlLocator.role("link", { name: "Sign in" }),
+            ),
+          ).toHaveCount(2);
+          s.expect(
+            Locator.inside(
+              HtmlLocator.role("navigation", { name: "Menu" }),
               HtmlLocator.role("link", { name: "Sign in" }),
             ),
           ).toHaveAttribute("href", "/app/sign-in");
@@ -101,7 +109,47 @@ describe("every page", () => {
     );
   }
 
+  for (const [name, page] of pages) {
+    it.effect(
+      `${name} has a menu in its header that holds every link of the bar`,
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(page, { links });
+          const header = HtmlLocator.role("banner");
+          const menu = Locator.inside(header, Locator.tag("details"));
+
+          s.expect(menu).toHaveCount(1);
+          s.expect(Locator.inside(menu, Locator.tag("summary"))).toHaveText(
+            "Menu",
+          );
+          const inMenu = (label: string) =>
+            Locator.inside(
+              HtmlLocator.role("navigation", { name: "Menu" }),
+              HtmlLocator.role("link", { name: label }),
+            );
+          for (const item of nav) {
+            s.expect(inMenu(item.label)).toHaveAttribute(
+              "href",
+              links[item.link],
+            );
+          }
+          s.expect(inMenu("Sign in")).toHaveAttribute("href", links.signIn);
+        }),
+    );
+  }
+
   for (const [path, body] of documents) {
+    test(`${path} keeps its header's menu closed and works with no script`, () => {
+      const header = /<header[\s\S]*?<\/header>/.exec(body)?.[0] ?? "";
+      const details = header.match(/<details[^>]*>/g) ?? [];
+
+      // A native disclosure: the browser opens it, with nothing to run.
+      expect(details).toHaveLength(1);
+      expect(details[0]).not.toMatch(/\sopen[\s=>]/);
+      expect(header).toContain("<summary");
+      expect(header).toContain('<nav aria-label="Menu"');
+    });
+
     test(`${path} is a whole document, in English, with a title and a description`, () => {
       expect(body.startsWith("<!doctype html>\n<html lang=")).toBe(true);
       expect(body).toContain('<html lang="en"');

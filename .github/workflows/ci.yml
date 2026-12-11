@@ -3,8 +3,9 @@
 # start when Checks has passed, so a formatting slip does not spend minutes
 # on stacks:
 #
-#   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
-#                runner, and every step reports even when an earlier fails
+#   Checks       fmt, lint, typecheck, unit tests and the TLA+ models:
+#                seconds each, so one runner, and every step reports even
+#                when an earlier fails
 #   Integration  the stack in-process (`test/integration/`), on four runners
 #   E2E local    `e2e/journeys/local`, own stacks, own runner, with Chrome
 #   E2E hosted   `e2e/journeys/hosted`, own stacks, own runner, with Chrome
@@ -57,6 +58,14 @@ jobs:
       - name: Unit tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run test
+      # TLC, for the TLA+ models under formal/ (`bun run formal`).
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Formal models
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bun run formal
 
   # The files run one after another, each deploying a stack of its own
   # (about 10 seconds), so one runner takes minutes. They are packed onto

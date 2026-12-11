@@ -3,7 +3,9 @@
  * address, each rendered once with Effect UI's server renderer and set in
  * a document. The docs are pages like the others, one for each page of the
  * compiled manifest, and `llms.txt` beside them is their table of contents
- * as text.
+ * as text. For crawlers, `robots.txt` keeps them out of the dashboard, and
+ * `sitemap.xml` lists every page, each by its whole address on the site's
+ * origin.
  *
  * The pages are static: what they show does not depend on who asks or
  * when. So the render keeps none of what a page that comes alive in the
@@ -18,7 +20,7 @@
 import type * as DocsKit from "@durablehooks/docs-kit/Manifest";
 import { llmsTxt } from "@durablehooks/docs-kit/LlmsTxt";
 import { HtmlServer } from "@effect/ui/html";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import * as Head from "../Head.ts";
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
@@ -32,8 +34,10 @@ import { PricingPage } from "./pages/PricingPage.ts";
 export interface Rendered {
   /** By path: `/`, `/pricing`, `/docs`, `/docs/cli`. */
   readonly pages: ReadonlyMap<string, string>;
-  /** Plain text by path: `/docs/llms.txt`. */
+  /** Plain text by path: `/docs/llms.txt`, `/robots.txt`. */
   readonly texts: ReadonlyMap<string, string>;
+  /** XML by path: `/sitemap.xml`, when the site's origin is known. */
+  readonly xml: ReadonlyMap<string, string>;
   /**
    * The pages that load a script, the docs' (`Head.docsScript`), and are
    * served with the policy that allows it. Every other page runs nothing.
@@ -78,15 +82,58 @@ const finished =
       ? Effect.die(new Error(`The site's ${name} page did not render.`))
       : Effect.succeed(document(rendered, script));
 
+/** Where the sitemap is, on the site's origin. */
+export const sitemapPath = "/sitemap.xml";
+
+/** Where `robots.txt` is. */
+export const robotsPath = "/robots.txt";
+
+const escapeXml = (value: string): string =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+
+/** The sitemap: each of these paths, by its whole address on `origin`. */
+export const sitemap = (origin: string, paths: ReadonlyArray<string>): string =>
+  `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${paths.map((path) => `  <url><loc>${escapeXml(`${origin}${path}`)}</loc></url>\n`).join("")}</urlset>
+`;
+
+/**
+ * `robots.txt`: crawlers are welcome everywhere but the dashboard, whose
+ * every address is the same document for someone signed out. It names
+ * the sitemap where the site's origin is known.
+ */
+export const robots = (origin: Option.Option<string>): string =>
+  [
+    "User-agent: *",
+    "Disallow: /app/",
+    ...Option.match(origin, {
+      onNone: () => [],
+      onSome: (site) => ["", `Sitemap: ${site}${sitemapPath}`],
+    }),
+    "",
+  ].join("\n");
+
 /**
  * Every page, rendered with these links. The docs are the manifest the
  * build compiled, unless a test gives its own.
+ *
+ * `origin` is the site's own address, as the stack binds it into the web
+ * Worker, for the sitemap, whose addresses must be whole. Without it, as
+ * while the stack is planned, there is no sitemap and `robots.txt` names
+ * none.
  *
  * The docs pages are rendered with the rest, so the first request an
  * isolate serves pays for all of them: a few milliseconds a page.
  */
 export const render = (
   links: Links,
+  origin: Option.Option<string> = Option.none(),
   given?: DocsKit.Manifest,
 ): Effect.Effect<Rendered> =>
   Effect.gen(function* () {
@@ -120,9 +167,18 @@ export const render = (
         ),
       ]);
     }
+    const pages = new Map([["/", home], ["/pricing", pricing], ...docsPages]);
     return {
-      pages: new Map([["/", home], ["/pricing", pricing], ...docsPages]),
-      texts: new Map([[llmsTxtPath, llmsTxt(manifest)]]),
+      pages,
+      texts: new Map([
+        [llmsTxtPath, llmsTxt(manifest)],
+        [robotsPath, robots(origin)],
+      ]),
+      xml: Option.match(origin, {
+        onNone: () => new Map(),
+        onSome: (site) =>
+          new Map([[sitemapPath, sitemap(site, Array.from(pages.keys()))]]),
+      }),
       scripted: new Set(docsPages.map(([path]) => path)),
       notFound,
     };

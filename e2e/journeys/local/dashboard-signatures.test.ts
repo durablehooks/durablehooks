@@ -144,11 +144,10 @@ inChrome(
       yield* page.shows("[data-slot=tried][data-passed=true]", "20 seconds");
       yield* page.says("This secret verifies this request.");
       // The one it replaces is kept a day, as a roll keeps one: said in
-      // the tooltip beside the button.
-      const keptSaid = yield* page.evaluate(
-        `!!document.querySelector('button[aria-label="About the secret it replaces"]')`,
-      );
-      expect(keptSaid).toBe(true);
+      // the tooltip beside the button. The offer to set it comes once
+      // routing is read, which a trial made in the browser can be ahead
+      // of, so it is waited for.
+      yield* page.shows('button[aria-label="About the secret it replaces"]');
       yield* page.click("[data-slot=try-secret] button[value=set]");
       yield* page.says("Verified, and delivered", "20 seconds");
       yield* page.says("Passed as Stripe · 1 delivery");
@@ -189,11 +188,7 @@ inChrome(
       );
       expect(String(prefilled)).not.toMatch(/stripe-signature/);
       yield* page.says("Signed with");
-      expect(
-        yield* page.evaluate(
-          `!!document.querySelector('[aria-label="Headers signing makes"]')`,
-        ),
-      ).toBe(true);
+      yield* page.shows('[aria-label="Headers signing makes"]');
       yield* page.fill(
         "[data-slot=edit-and-send-form] textarea[name=body]",
         edited,

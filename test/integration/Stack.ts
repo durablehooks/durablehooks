@@ -65,11 +65,6 @@ export const make = (
     };
   } = {},
 ) => {
-  // Built as a deploy builds it, whatever the shell running the tests says.
-  process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
-  // Delivered to any address, unlike a deploy: every file's receivers are
-  // on `localhost`. `destinations.test.ts` sets it to `public` itself.
-  process.env["DURABLEHOOKS_DESTINATIONS"] = "any";
   // Set, or unset, and put back when the file ends, as every variable a
   // file sets is.
   setting("DURABLEHOOKS_CANARY_URL", options.canary?.url);
@@ -79,10 +74,7 @@ export const make = (
   // Notices are gathered for five seconds when deployed; a test that waits
   // for one would wait that out each time.
   setting("DURABLEHOOKS_NOTICE_BATCH_WAIT", "100 millis");
-  const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-    providers: Cloudflare.providers(),
-    dev: true,
-  });
+  const { test, beforeAll, afterAll, deploy, destroy } = harness();
   const stack = beforeAll(
     Effect.gen(function* () {
       const objectLog = yield* captureResourceLog(objectHost);
@@ -108,6 +100,27 @@ export const make = (
 };
 
 /**
+ * The test API of `@alchemy.run/test`, for a file that deploys a stack in
+ * this process, with what every local stack under test is deployed with:
+ * built as a deploy builds it whatever the shell says (no devtools), and
+ * delivering to any address, unlike a deploy, since every file's receivers
+ * are on `localhost` (`destinations.test.ts` sets `public` itself). `make`
+ * deploys the whole stack with it; a file that deploys a stack of its own
+ * (`usage-object.test.ts`) takes it here, never from `Test.make`.
+ *
+ * Both are set with `setting`, so put back when the file ends. Set any
+ * other way, they would hold for the files after it, and a file that
+ * forgot one would pass or fail by where it fell in the run: that file's
+ * deliveries to `localhost` were refused as not public when it ran alone
+ * or first, and sent when another file had set `any` before it.
+ */
+export const harness = () => {
+  setting("DURABLEHOOKS_DEVTOOLS", "false");
+  setting("DURABLEHOOKS_DESTINATIONS", "any");
+  return Test.make({ providers: Cloudflare.providers(), dev: true });
+};
+
+/**
  * Sets a variable the stack reads when it is deployed, or unsets it when
  * `value` is undefined, for the file that calls this and no other, and
  * puts back what was there when the file's tests end.
@@ -118,22 +131,33 @@ export const make = (
  * file's one-second reports once kept the relay file's object from ever
  * being evicted, on CI only. `DURABLEHOOKS_AUTH` is the exception, since
  * every file sets it.
+ *
+ * What is put back is what was there before the file first set the
+ * variable, however many times it sets it (`harness` and the file itself
+ * may both), so the order the file's restores run in does not matter.
  */
 export const setting = (name: string, value: string | undefined): void => {
-  const before = process.env[name];
+  if (!beforeFile.has(name)) {
+    const before = process.env[name];
+    beforeFile.set(name, before);
+    restoreAfterFile(() => {
+      beforeFile.delete(name);
+      if (before === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = before;
+      }
+    });
+  }
   if (value === undefined) {
     delete process.env[name];
   } else {
     process.env[name] = value;
   }
-  restoreAfterFile(() => {
-    if (before === undefined) {
-      delete process.env[name];
-    } else {
-      process.env[name] = before;
-    }
-  });
 };
+
+/** Each variable the running file has set, and what it was before. */
+const beforeFile = new Map<string, string | undefined>();
 
 /** Every test takes this long at most. */
 export const timeout = { timeout: 120_000 };

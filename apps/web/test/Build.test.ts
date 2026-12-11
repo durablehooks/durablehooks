@@ -16,6 +16,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Build from "../src/Build.ts";
+import * as FaviconIco from "../src/FaviconIco.ts";
 
 const into = mkdtempSync(join(tmpdir(), "durablehooks-build-"));
 const web = join(into, Build.webDirectory, "assets");
@@ -51,6 +52,43 @@ describe("the build", () => {
       "main.js",
       "main.js.map",
     ]);
+  });
+
+  test("writes the mark as an icon file at the web Worker's root", () => {
+    const icon = readFileSync(join(into, Build.webDirectory, "favicon.ico"));
+    const view = new DataView(icon.buffer, icon.byteOffset, icon.byteLength);
+
+    expect(readdirSync(join(into, Build.webDirectory)).sort()).toEqual([
+      "assets",
+      "favicon.ico",
+    ]);
+    // An icon (type 1), with a PNG at each size it carries.
+    expect(view.getUint16(0, true)).toBe(0);
+    expect(view.getUint16(2, true)).toBe(1);
+    expect(view.getUint16(4, true)).toBe(FaviconIco.sizes.length);
+    FaviconIco.sizes.forEach((size, index) => {
+      const entry = 6 + 16 * index;
+      const offset = view.getUint32(entry + 12, true);
+      expect(view.getUint8(entry)).toBe(size);
+      expect(Array.from(icon.subarray(offset, offset + 8))).toEqual([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      ]);
+      // The PNG's own header says the same size.
+      expect(view.getUint32(offset + 16)).toBe(size);
+    });
+  });
+
+  test("draws the mark: a dark rounded square with a light stroke", () => {
+    const size = 32;
+    const rgba = FaviconIco.pixels(size);
+    const at = (x: number, y: number) =>
+      Array.from(rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4));
+
+    // The corners are rounded off, the square is #171717.
+    expect(at(0, 0)).toEqual([0, 0, 0, 0]);
+    expect(at(28, 4)).toEqual([0x17, 0x17, 0x17, 255]);
+    // The stroke's upright, at x = 6 + 6 × 1.25 = 13.5, is white.
+    expect(at(13, 14)).toEqual([255, 255, 255, 255]);
   });
 
   test("writes the control plane's files for the admin Worker, apart", () => {

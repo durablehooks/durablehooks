@@ -256,10 +256,11 @@ signatures until the old one ends.
 
 ## The dashboard
 
-- **Requests.** A badge beside the path for a verdict that failed:
-  **Held**, or **Failed, delivered** under report mode (a verified one,
-  the usual, is not marked), and **Test** for a test event.
-  A held row's deliveries say "Not delivered", never "Not routed". The
+- **Requests.** A badge beside the path for a verdict that failed and
+  was delivered anyway: **Failed, delivered** under report mode (a
+  verified one, the usual, is not marked), and **Test** for a test event.
+  A held row says **Held** once, in its Deliveries column, never "Not
+  routed", and has no badge beside its path. The
   filter is **Verification** (Any, Verified, Failed, Not checked), the
   API's own three, in the address as `verification`.
 - **A request.** A **Verification** card: the verdict as a sentence

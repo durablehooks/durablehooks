@@ -1,0 +1,16 @@
+------------------------------ MODULE MCHandout ------------------------------
+(* The bounds `Handout` is checked under, one `MCHandout.<bounds>.cfg` each: *)
+(* a dispatcher's delivery raced by two dispatchers, a machine's delivery,  *)
+(* and one of each sharing the alarm, the sweep and a pause. Time is in      *)
+(* ticks of `requeueAfter` (30 s), keeping the code's order: requeueAfter   *)
+(* (1) < claimLease (2) < maxWaitForMachine (3; an hour in the code).        *)
+(* Dispatchers are model values, interchangeable (`SYMMETRY`).               *)
+EXTENDS Handout, TLC
+
+OneDispatched == {"d1"}
+OneForMachine == {"d2"}
+Both == {"d1", "d2"}
+OneRetry == <<1>>
+TwoRetries == <<1, 2>>
+DispatcherSymmetry == Permutations(Dispatchers)
+==============================================================================
