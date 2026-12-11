@@ -1388,8 +1388,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     retention, export or deletion of requests takes them with it; the log
     is never pruned on a schedule of its own (docs/timeline.md, "Where it
     comes from").
-12. Usage is counted in the transactions above (a request stored, an
-    attempt recorded, a delivery settled) into the hour's row of
+12. Usage is counted in the transactions above (a request stored, a
+    delivery created, an attempt recorded, a delivery settled) into the
+    hour's row of
     `usage_hours`. After each call that can count, the object asks for
     usage's wake-up within the flush interval (`Metering.counted`, cheap:
     `Alarm.ts` keeps what was asked in memory). When it comes, the alarm
@@ -1408,9 +1409,11 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     purge answers before the delete counts as done (the meter records the
     same reports from the queue; the second changes nothing). A held
     webhook is counted on `requests_rejected` alone, not `requests` or
-    `request_bytes`, until it is released, when it counts on those; a
-    test event's request is on no meter, and its attempts are counted as
-    any.
+    `request_bytes`, until it is released, when it counts on those and
+    its deliveries on `deliveries`, which counts every delivery created
+    (received, released, or made by a replay for a destination connected
+    since), never one reopened or retried; a test event's request and
+    deliveries are on no meter, and its attempts are counted as any.
 13. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary
@@ -3213,9 +3216,10 @@ bun alchemy dev --stage dev_<name>`.
 - **Verdict counts begin with their migration,** as the other counts do:
   the day's verified, failed and held, and `requests_rejected`, have no
   backfill.
-- **A test event's request is on no usage meter; its attempts are.** They
-  are real sends to a real destination. A released request is counted on
-  `requests` when it is released; its `requests_rejected` stays.
+- **A test event's request and deliveries are on no usage meter; its
+  attempts are.** They are real sends to a real destination. A released
+  request is counted on `requests`, and its deliveries on `deliveries`,
+  when it is released; its `requests_rejected` stays.
 - **On a source's screen, what comes and goes is keyed.** An element added
   or removed before a component's position draws the component anew, and
   what a person just did in it (a test event's result) is gone. The

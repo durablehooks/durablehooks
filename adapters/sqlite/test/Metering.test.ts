@@ -127,6 +127,7 @@ describe("Metering", () => {
       expect(reports[0]?.hours[0]?.meters).toEqual({
         requests: 2,
         request_bytes: 2 * receiveInput().body.byteLength,
+        deliveries: 0,
         attempts: 0,
         relay_attempts: 0,
         delivered: 0,

@@ -88,6 +88,7 @@ One row per hour in each object, a column per meter:
 | ------------------- | ----------------------------------------------- | --------------- |
 | `requests`          | Webhooks accepted and stored, or released.      | The candidate.  |
 | `request_bytes`     | The bodies of those, in bytes.                  | Recorded.       |
+| `deliveries`        | Deliveries created for those, not retries.      | Recorded.       |
 | `attempts`          | Attempts the dispatcher made, a retry included. | Recorded.       |
 | `relay_attempts`    | Attempts a machine running `dh listen` made.    | Recorded.       |
 | `delivered`         | Deliveries settled as delivered.                | No: for health. |
@@ -115,10 +116,24 @@ gives it its deliveries. Its `requests_rejected`, counted in the hour it
 arrived, stays: it was held then. A held webhook checked again and still
 held adds nothing.
 
+A delivery is counted on `deliveries` once, in the hour it was created,
+in the transaction that creates it: the deliveries a webhook is given
+when it is received (in the same upsert as its `requests`, so a webhook
+writes one row of usage however many destinations it goes to), those a
+held webhook is given when it is released (likewise), and one a replay
+creates for a destination routing has connected since. A replay that
+reopens a delivery creates none, and a retry is an attempt of the same
+delivery, so neither adds to it. A held webhook has no delivery until it
+is released. The meter begins with the migration that added it
+(`deliveries_meter`), with no backfill, so the unit billed can change
+from webhooks received to deliveries without a history of its own
+missing for long.
+
 A test event (`dh trigger`, the dashboard's **Send test event**) is sent
 by Durablehooks itself, so its request is counted on none of `requests`,
-`request_bytes` and `requests_rejected`, whatever its verdict, held or
-released. The attempts made delivering it are real sends to the
+`request_bytes`, `deliveries` and `requests_rejected`, whatever its
+verdict, held or released, and so are the deliveries a replay of it
+creates. The attempts made delivering it are real sends to the
 customer's destination, and are counted on `attempts`, `relay_attempts`,
 `delivered` and `failed` as any are.
 
