@@ -256,6 +256,47 @@ test(
 );
 
 test(
+  "a delivery a replay creates is reported within the interval, with nothing else to wake the object",
+  Effect.gen(function* () {
+    const environmentId = yield* Stack.newEnvironment;
+    // Routed nowhere yet: one request, no delivery.
+    const { request } = yield* receive(environmentId);
+    const first = yield* eventually(
+      hours(environmentId),
+      ([hour]) => hour?.sentVersion === 1,
+      "the webhook was not reported",
+    );
+    yield* settle(environmentId, [
+      new SettledHour({ hour: first[0]!.hour, version: 1 }),
+    ]);
+    // Past the wake-up left from before it was settled, which would send
+    // again after two seconds and report whatever was counted by then.
+    yield* Effect.sleep(Duration.seconds(4));
+    // Paused, the replay's delivery is stored and told to nobody: no
+    // attempt follows it, so only the replay itself can ask for the report.
+    yield* call(`${environmentPath(environmentId)}/pause`, {});
+    yield* applyRouting(environmentId, {
+      destinations: { app: { url: "http://localhost:3000/webhooks" } },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
+    const replayed = yield* call(
+      `${environmentPath(environmentId)}/replay/${request.id}`,
+      {},
+    );
+
+    const reported = yield* eventually(
+      hours(environmentId),
+      ([hour]) => hour?.sentVersion === 2,
+      "the delivery the replay created was not reported",
+    );
+
+    expect(replayed.status).toBe(200);
+    expect(reported[0]?.meters["deliveries"]).toBe(1);
+  }),
+  timeout,
+);
+
+test(
   "a paused environment still reports what it counted",
   Effect.gen(function* () {
     const environmentId = yield* Stack.newEnvironment;
