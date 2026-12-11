@@ -87,6 +87,26 @@ export const outcomeLine = (delivery: Delivery): string =>
     `for ${delivery.requestId}`,
   ].join("  ");
 
+/**
+ * A delivery cancelled by hand, as `dh tail` shows it: when, `<--`, the
+ * delivery, `cancelled`, the request it carried, and who asked when that
+ * was kept. The event names no destination.
+ */
+export const cancelledLine = (cancelled: {
+  readonly deliveryId: DeliveryId;
+  readonly requestId: string;
+  readonly occurredAt: DateTime.Utc;
+  readonly by?: string | undefined;
+}): string =>
+  [
+    DateTime.formatIso(cancelled.occurredAt),
+    "<--",
+    cancelled.deliveryId,
+    "cancelled",
+    `for ${cancelled.requestId}`,
+    ...(cancelled.by === undefined ? [] : [`by ${cancelled.by}`]),
+  ].join("  ");
+
 const outcomeText = (outcome: AttemptOutcome): string => {
   switch (outcome._tag) {
     case "Responded":

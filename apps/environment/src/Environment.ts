@@ -80,6 +80,8 @@ import {
   RequestPage,
 } from "@durablehooks/delivery/application/RequestPage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
+import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
@@ -401,6 +403,20 @@ export interface EnvironmentRpc {
     by: string | null,
   ) => Call<typeof DeliveryWire, DeliveryNotFound>;
 
+  /**
+   * Cancels a pending delivery nobody holds, by hand: nothing more is sent
+   * unless it is replayed. Answers it as it now is. One being sent is
+   * `DeliverySending`, one settled `DeliverySettled`. `by` is who asked,
+   * as for a replay.
+   */
+  readonly cancelDelivery: (
+    id: DeliveryId,
+    by: string | null,
+  ) => Call<
+    typeof DeliveryWire,
+    DeliveryNotFound | DeliverySending | DeliverySettled
+  >;
+
   /** One page of issues, the newest opened first, and how many are live. */
   readonly listIssues: (
     query: (typeof IssuesQueryWire)["Encoded"],
@@ -688,6 +704,8 @@ export class Environment extends Cloudflare.DurableObject<
     InvalidVerify,
     InvalidSecret,
     RequestHeld,
+    DeliverySending,
+    DeliverySettled,
     SigningUnavailable,
     TestEventRefused,
     AlertsKeyUnavailable,
