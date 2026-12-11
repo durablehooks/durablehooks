@@ -289,14 +289,16 @@ attempt is, and how many ran out of retries, as in `503 Service
 Unavailable · 2m ago · 12 retrying · next attempt in 2 min · 3 failed, not
 retried`, with **View 12 deliveries** and **View 3 failed**. A destination
 that is not failing but has deliveries that ran out of retries has a
-banner of its own, **Deliveries to billing failed**, with what it last
-answered and what failed (`503 Service Unavailable · 1h ago · 3 failed,
-not retried`), and **View 3 failed**. More than two destinations that
-need you are one banner, **3 destinations need attention**, naming them,
-with **View pending deliveries** when one of them is failing and **View
-failed deliveries** when one has deliveries that ran out of retries. The
-first banner also has **Set up alerts**, or
-**Alerts on** once someone is told. A source that verifies with
+banner of its own, **Deliveries to billing failed**, with the same facts:
+what it last answered, how many are still retrying and when the next
+attempt is when some are, and what failed (`200 OK · 2m ago · 2 retrying ·
+next attempt in 2 min · 3 failed, not retried`), with **View 2
+deliveries** when some are retrying and **View 3 failed**. More than two
+destinations that need you are one banner, **3 destinations need
+attention**, naming them, with **View pending deliveries** when any of
+them has deliveries retrying and **View failed deliveries** when any has
+deliveries that ran out of retries. The first banner also has **Set up
+alerts**, or **Alerts on** once someone is told. A source that verifies with
 no secret, or from which everything failed verification in the last day,
 has one too, which leads to its screen.
 

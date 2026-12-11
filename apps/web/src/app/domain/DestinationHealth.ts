@@ -13,7 +13,9 @@
  *   It is down now, and what waits on it grows.
  * - **Failed**: deliveries to it failed in the window: they ran out of
  *   retries (or, sent by a machine, had their one attempt). They are lost
- *   until someone replays them, whether or not it answers again.
+ *   until someone replays them, whether or not it answers again. Others
+ *   may still be retrying, its last attempt having succeeded: its banner
+ *   says those too.
  * - **Retrying**: deliveries to it are retrying, and its last attempt
  *   succeeded: it answers again, and they will go on their next attempt.
  * - **Unknown**: more deliveries are pending than the activity read
@@ -267,10 +269,13 @@ export interface Alert {
  * that does not. Its line is facts, each once: what it last answered and
  * when, what is retrying and when the next attempt is, what failed for
  * good (`503 Service Unavailable · 2m ago · 6 failed, not retried`); the
- * window is the screen's. Its link to what waits opens every pending
- * delivery to it, those not yet tried included, and counts them all,
- * unless not every pending delivery was read (`retryingMore`): then it
- * counts none.
+ * window is the screen's. A Failing banner and a Failed one say the same
+ * facts and offer the same links, and differ only in their title: a
+ * destination that answers again (Failed) may still have deliveries
+ * retrying, which wait on it all the same. Its link to what waits, there
+ * whenever something is retrying, opens every pending delivery to it,
+ * those not yet tried included, and counts them all, unless not every
+ * pending delivery was read (`retryingMore`): then it counts none.
  */
 export const alertOf = (
   destination: DestinationActivity,
@@ -278,36 +283,29 @@ export const alertOf = (
   retryingMore = false,
 ): Alert | undefined => {
   const state = of(destination, retryingMore);
+  if (!needsPerson(state)) return undefined;
   const { destination: name, retrying, failed, lastAttempt } = destination;
+  // Its last answer says whether it answers again (`200 OK`), when
+  // replaying what failed is worth it.
   const last =
     lastAttempt === null
       ? []
       : [answered(lastAttempt), Format.ago(now, lastAttempt.at)];
+  const waits =
+    retrying === 0
+      ? []
+      : [
+          `${Format.count(retrying)} retrying`,
+          ...(destination.nextAttemptAt === null
+            ? []
+            : [`next attempt ${nextAttempt(now, destination.nextAttemptAt)}`]),
+        ];
   const ranOut =
     failed === 0 ? [] : [`${Format.count(failed)} failed, not retried`];
-  const lost =
-    failed === 0
-      ? null
-      : {
-          label: `View ${Format.count(failed)} failed`,
-          status: "failed" as const,
-          destination: name,
-        };
-  switch (state) {
-    case "Failing": {
-      const next =
-        destination.nextAttemptAt === null
-          ? []
-          : [`next attempt ${nextAttempt(now, destination.nextAttemptAt)}`];
-      return {
-        title: `${name} is failing`,
-        text: [
-          ...last,
-          `${Format.count(retrying)} retrying`,
-          ...next,
-          ...ranOut,
-        ].join(" · "),
-        actions: [
+  const pending: ReadonlyArray<Action> =
+    retrying === 0
+      ? []
+      : [
           {
             label: retryingMore
               ? "View pending deliveries"
@@ -315,24 +313,27 @@ export const alertOf = (
             status: "pending",
             destination: name,
           },
-          ...(lost === null ? [] : [lost]),
-        ],
-      };
-    }
-    case "Failed":
-      // Its last answer says whether it answers again (`200 OK`), when
-      // replaying what failed is worth it.
-      return {
-        title:
-          failed === 1
-            ? `A delivery to ${name} failed`
-            : `Deliveries to ${name} failed`,
-        text: [...last, ...ranOut].join(" · "),
-        actions: lost === null ? [] : [lost],
-      };
-    default:
-      return undefined;
-  }
+        ];
+  const lost: ReadonlyArray<Action> =
+    failed === 0
+      ? []
+      : [
+          {
+            label: `View ${Format.count(failed)} failed`,
+            status: "failed",
+            destination: name,
+          },
+        ];
+  return {
+    title:
+      state === "Failing"
+        ? `${name} is failing`
+        : failed === 1
+          ? `A delivery to ${name} failed`
+          : `Deliveries to ${name} failed`,
+    text: [...last, ...waits, ...ranOut].join(" · "),
+    actions: [...pending, ...lost],
+  };
 };
 
 /** More than this many destinations needing a person are said in one banner. */
@@ -340,7 +341,8 @@ export const alertsApart = 2;
 
 /**
  * One banner for several destinations that need a person: their names, and
- * links to every pending delivery and every failed one. The links open
+ * links to every pending delivery (when any of them, Failing or Failed, has
+ * deliveries retrying) and every failed one. The links open
  * those lists whole, every destination's, so they give no count: a count
  * of these destinations' deliveries would not be what the list shows.
  */
@@ -352,9 +354,7 @@ export const alertOfSeveral = (
     names.length <= 3
       ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
       : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
-  const retrying = destinations.some(
-    (each) => each.retrying > 0 && of(each) === "Failing",
-  );
+  const retrying = destinations.some((each) => each.retrying > 0);
   const failed = destinations.some((each) => each.failed > 0);
   return {
     title: `${Format.count(destinations.length)} destinations need attention`,
