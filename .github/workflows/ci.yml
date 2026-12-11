@@ -1,6 +1,6 @@
 # `bun run verify`, split across runners so the slow layers do not wait on
 # each other. Every job starts at once, and the run takes as long as its
-# slowest job, about four minutes:
+# slowest job, about two minutes:
 #
 #   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
 #                runner, and every step reports even when an earlier fails;

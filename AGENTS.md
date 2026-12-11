@@ -178,26 +178,26 @@ A new test is run on its own the same way. Naming a file deploys its
 lane's stack, with the lane's settings, and runs that file alone. A new
 integration file goes in a lane of `test/integration/Lanes.ts`: `run.ts`
 stops before deploying anything when a file is in no lane, or the table
-names one that is not there. CI packs the lanes onto three runners by how
-long each took (`test/integration/timings.json`,
-`scripts/integration-shard.ts`): a new lane runs without a timing, weighed
-as the average, but after adding one, or making one much slower, refresh
-them with `bun run test:integration --update-timings`. Each lane picks
+names one that is not there. The runner starts the longest lanes first,
+by how long each took (`test/integration/timings.json`): a new lane runs
+without a timing, weighed as the average, but after adding one, or making
+one much slower, refresh them with `bun run test:integration
+--update-timings`. Each lane picks
 free ports for itself (`run.ts`, `preload.ts`; a lane run alone takes the
 `DURABLEHOOKS_DEV_*_PORT` variables if they are set), so it does not
 collide with `bun run dev`, another lane or another checkout.
 
 **What CI runs** (`.github/workflows/ci.yml`, whose header says why it is
 split so): every job starts at once and none waits on another, Checks
-included, so a run takes as long as its slowest job, about four to five
+included, so a run takes as long as its slowest job, about two
 minutes. **Checks** is `verify:fast`, and the one job that writes the
-setup's caches (Bun's binary, `node_modules`). **Integration
-1/3** to **3/3** run the lanes, packed by their timings. **E2E local** and
+setup's caches (Bun's binary, `node_modules`). **Integration** runs the
+lanes on one runner, two at a time (`--concurrency=2`). **E2E local** and
 **E2E hosted** run each half of the journeys on a runner of its own; the
 local half starts only Acme and the stack with sign-in off. **Harness**
 runs the harness's tests. Every job that starts stacks restores the
 Workers' bundles from the newest cache (`test/support/BundleCache.ts`),
-which Integration 1/3 writes back. **CI** passes only when every other job
+which Integration writes back. **CI** passes only when every other job
 passed: it is the one check branch protection requires.
 
 **To finish, push and read CI.** Commit, push to the pull request, and wait
@@ -700,8 +700,7 @@ acme/          Acme, the canary: a customer of the hosted service, as a
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
-scripts/       sync-repos.ts; `integration-shard.ts`, which deals the
-               integration lanes to CI's runners by their timings
+scripts/       sync-repos.ts
 patches/       bun patches of Alchemy (`patchedDependencies` in
                `package.json`), each keyed to the exact version the catalog
                pins, so a new Alchemy needs each made again with

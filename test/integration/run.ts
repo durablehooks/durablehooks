@@ -25,9 +25,8 @@
  * default), a file per lane, named in the summary.
  *
  * `--update-timings` writes how long each lane took to `--timings=<file>`
- * (`test/integration/timings.json` unless given), for
- * `scripts/integration-shard.ts` to pack CI's runners by, and this to run
- * the longest first. Any other flag is passed to every lane's `bun test`,
+ * (`test/integration/timings.json` unless given), for this to run the
+ * longest first. Any other flag is passed to every lane's `bun test`,
  * with its value (`-t retries`, `--timeout 60000`): only an argument that
  * names a test file, or a path that exists, is a file to run
  * (`RunArgs.ts`). A run that filters tests by name (`-t`, `--only`) tells
