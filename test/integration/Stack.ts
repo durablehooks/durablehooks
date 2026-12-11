@@ -19,9 +19,13 @@
  * (`objectLog`), so a test can see what the object said: that an instance
  * started, which is how an eviction is told apart from a socket that was
  * merely quiet. The notifier's is too (`notifierLog`), so a test can see
- * which of its scheduled checks ran.
+ * which of its scheduled checks ran, and so is the alerter's
+ * (`alerterLog`), so a test can see an alert it refused.
  */
 import { afterAll as restoreAfterFile } from "bun:test";
+import { Database } from "bun:sqlite";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { captureResourceLog } from "@alchemy.run/test/Core";
@@ -34,14 +38,24 @@ import { ConfigProvider, Effect, Schedule, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import Durablehooks from "../../alchemy.run.ts";
+import * as Alchemy from "alchemy";
+import Durablehooks, {
+  options as stackOptions,
+  provided,
+  workers,
+} from "../../alchemy.run.ts";
 import * as StageFiles from "../support/StageFiles.ts";
+import * as Budget from "./Budget.ts";
+import ObjectProbe from "./ObjectProbe.ts";
 
 /** The logical id of the Worker that hosts the environment objects. */
 const objectHost = "EnvironmentHost";
 
 /** The notifier's logical id: a test reads what its scheduled jobs logged. */
 const notifier = "Notifier";
+
+/** The alerter's: a test reads that it refused an alert, and why. */
+const alerter = "Alerter";
 
 /**
  * The waits every file's stack runs with unless the file sets its own: a
@@ -61,6 +75,23 @@ export const nearZero = {
 } as const;
 
 /**
+ * The stack with `ObjectProbe` beside its Workers, for a file that sets up
+ * what the API would refuse. Named as the stack is, so the preload finds
+ * what it leaves.
+ */
+const Probed = Alchemy.Stack(
+  "Durablehooks",
+  stackOptions,
+  provided(
+    Effect.gen(function* () {
+      const urls = yield* workers;
+      const probe = yield* ObjectProbe;
+      return { ...urls, probeUrl: probe.url.as<string>() };
+    }),
+  ),
+);
+
+/**
  * The variables the file being run has set with `setting`, which `make`
  * leaves as the file set them.
  */
@@ -71,7 +102,8 @@ const chosen = new Set<string>();
  * web Worker and the admin Worker) and what the environment object has
  * logged so far. `redeploy` deploys the stack again, in place, for a file
  * that changes a setting the stack reads when it is planned (the keyring,
- * in `secrets-key.test.ts`) and sees the stack take it.
+ * in `secrets-key.test.ts`) and sees the stack take it. With `probe`, the
+ * stack has `ObjectProbe` too, at `probeUrl`.
  */
 export const make = (
   options: {
@@ -86,13 +118,17 @@ export const make = (
       readonly token: string;
       readonly apiUrl: string;
     };
+    /** `ObjectProbe` beside the Workers (`probeUrl`). */
+    readonly probe?: boolean;
   } = {},
 ) => {
   // Built as a deploy builds it, whatever the shell running the tests says.
   process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
   // Delivered to any address, unlike a deploy: every file's receivers are
   // on `localhost`. `destinations.test.ts` sets it to `public` itself.
-  process.env["DURABLEHOOKS_DESTINATIONS"] = "any";
+  if (!chosen.has("DURABLEHOOKS_DESTINATIONS")) {
+    setting("DURABLEHOOKS_DESTINATIONS", "any");
+  }
   // Set, or unset, and put back when the file ends, as every variable a
   // file sets is.
   setting("DURABLEHOOKS_CANARY_URL", options.canary?.url);
@@ -110,24 +146,31 @@ export const make = (
     providers: Cloudflare.providers(),
     dev: true,
   });
+  const deployed = options.probe
+    ? deploy(Probed)
+    : Effect.map(deploy(Durablehooks), (urls) => ({ ...urls, probeUrl: "" }));
   const stack = beforeAll(
     Effect.gen(function* () {
       const objectLog = yield* captureResourceLog(objectHost);
       const notifierLog = yield* captureResourceLog(notifier);
-      const urls = yield* deploy(Durablehooks);
-      return { ...urls, objectLog, notifierLog };
+      const alerterLog = yield* captureResourceLog(alerter);
+      const urls = yield* deployed;
+      return { ...urls, objectLog, notifierLog, alerterLog };
     }),
   );
-  afterAll(destroy(Durablehooks));
+  afterAll(options.probe ? destroy(Probed) : destroy(Durablehooks));
   // The environment as it is now: a test's configuration is read from the
   // environment once, the first time it is asked, and kept for the test,
   // so a setting changed between two deploys in one test would not reach
   // the second.
-  const redeploy = Effect.suspend(() =>
-    deploy(Durablehooks).pipe(
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.fromEnv(),
+  // A deploy is left out of the test's budget (`Budget.ts`).
+  const redeploy = Budget.outsideBudget(
+    Effect.suspend(() =>
+      deployed.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv(),
+        ),
       ),
     ),
   );
@@ -217,20 +260,60 @@ export const post = (
     Effect.orDie,
   );
 
-/** Waits for a delivery to stop being pending, for up to 20 seconds. */
+/**
+ * How often a test reads again what it waits for, and for how long at
+ * most. A read is a call to the local stack, a few milliseconds, so a
+ * test learns of what it waits for within one of these of its happening;
+ * the bound is only for a test whose event never comes.
+ */
+const pollEvery = "20 millis";
+const pollFor = 1_000;
+
+/**
+ * Reads `read` again until `until` holds of what it answers, and answers
+ * that; dies saying `what` if it never does, within 20 seconds. For an
+ * event the stack offers no way to be told of: where it does (a watcher's
+ * rows, a socket's next frame, a mail written), wait on that instead.
+ */
+export const eventually = <A, E, R>(
+  read: Effect.Effect<A, E, R>,
+  until: (value: A) => boolean,
+  what: string,
+): Effect.Effect<A, never, R> =>
+  read.pipe(
+    Effect.orDie,
+    Effect.flatMap((value) =>
+      until(value) ? Effect.succeed(value) : Effect.fail(what),
+    ),
+    Effect.retry({ schedule: Schedule.spaced(pollEvery), times: pollFor }),
+    Effect.orDie,
+  );
+
+/** Waits for a delivery to stop being pending. */
 export const settled = (
   api: Effect.Success<ReturnType<typeof client>>,
   environmentId: EnvironmentId.EnvironmentId,
   deliveryId: DeliveryId,
 ) =>
-  api.deliveries.get({ params: { environmentId, deliveryId } }).pipe(
-    Effect.flatMap((detail): Effect.Effect<DeliveryDetail, "pending"> =>
-      detail.delivery.status === "pending"
-        ? Effect.fail("pending")
-        : Effect.succeed(detail),
-    ),
-    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+  eventually(
+    api.deliveries.get({ params: { environmentId, deliveryId } }),
+    (detail): detail is DeliveryDetail => detail.delivery.status !== "pending",
+    `delivery ${deliveryId} is still pending`,
   );
+
+/**
+ * Calls `ObjectProbe` (`Stack.make({ probe: true })`): its status and the
+ * text it answered.
+ */
+export const probe = (probeUrl: string, path: string, body: unknown = {}) =>
+  Effect.promise(async () => {
+    const response = await fetch(`${probeUrl}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, text: await response.text() };
+  });
 
 /** What the object logs each time an instance of it starts, before its id. */
 const startedLine = "environment object started: ";
@@ -264,3 +347,41 @@ export const startsOf = (
       .split("\n")
       .filter((line) => lines.some((started) => line.includes(started))).length;
   });
+
+/**
+ * The tables in an environment object's own SQLite file, as the local
+ * runtime keeps it (`test/support/StageFiles.ts`): read from outside, so
+ * what a purge leaves is seen as it is, not as the object reports it.
+ */
+export const tablesOf = (environmentId: string): ReadonlyArray<string> => {
+  const { workers } = StageFiles.remember(
+    Test.defaultStage(),
+    StageFiles.noNames(),
+  );
+  const local = join(StageFiles.alchemy, "local");
+  const namespace = readdirSync(local).find((name) =>
+    [...workers].some((worker) => name === `${worker}-Environment`),
+  );
+  if (namespace === undefined) {
+    throw new Error("the environment objects' storage was not found");
+  }
+  const file = join(
+    local,
+    namespace,
+    `${StageFiles.durableObjectFile(namespace, environmentId)}.sqlite`,
+  );
+  if (!existsSync(file)) {
+    throw new Error(`no storage at ${file}`);
+  }
+  const db = new Database(file, { readonly: true });
+  try {
+    return db
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+      )
+      .all()
+      .map((row) => row.name);
+  } finally {
+    db.close();
+  }
+};

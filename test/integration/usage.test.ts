@@ -30,7 +30,7 @@ import {
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { Duration, Effect, Schedule, Schema } from "effect";
+import { Effect, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as Stack from "./Stack.ts";
@@ -139,13 +139,18 @@ const signIn = (origin: string, email: string) =>
 
 const SignedIn = Schema.Struct({ token: Schema.String });
 
+/** The operator's cookie, once signed in: one session serves the file. */
+let operatorSession: string | undefined;
+
 /** The operator, signed in on the admin origin: its cookie. */
 const operatorCookie = Effect.gen(function* () {
+  if (operatorSession !== undefined) return operatorSession;
   const { adminUrl } = yield* stack;
   yield* signUp(operatorEmail);
   yield* Test.getWhenReady(`${adminUrl}/v1/operator`);
   const signedIn = yield* signIn(adminUrl, operatorEmail);
   expect(signedIn.status).toBe(200);
+  operatorSession = signedIn.cookie;
   return signedIn.cookie;
 });
 
@@ -162,9 +167,11 @@ const tenantWorkspace = (name: string, count: number) =>
     expect(
       (yield* admin(cookie, "/v1/sign-up/addresses", { email })).status,
     ).toBe(200);
-    expect((yield* signUp(email)).status).toBe(200);
+    // Signed up is signed in: the answer carries the session's token.
+    const signedUp = yield* signUp(email);
+    expect(signedUp.status).toBe(200);
     const { token } = yield* Schema.decodeUnknownEffect(SignedIn)(
-      json(yield* signIn(apiUrl, email)),
+      json(signedUp),
     );
     const api = yield* HttpApiClient.make(Api, {
       baseUrl: apiUrl,
@@ -252,7 +259,7 @@ const usageOf = (cookie: string, environmentId: string, window?: string) =>
     return yield* Effect.orDie(Schema.decodeUnknownEffect(Usage)(json(sent)));
   });
 
-/** Asks again every 250 milliseconds until `until` holds, for 40 seconds. */
+/** Asks again every 20 milliseconds until `until` holds, for 40 seconds. */
 const eventually = <A extends { readonly totals: Record<string, number> }>(
   read: Effect.Effect<A, string>,
   until: (usage: A) => boolean,
@@ -263,7 +270,7 @@ const eventually = <A extends { readonly totals: Record<string, number> }>(
         ? Effect.succeed(usage)
         : Effect.fail(`not yet: ${JSON.stringify(usage.totals)}`),
     ),
-    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 160 }),
+    Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 2_000 }),
   );
 
 /** A read of the admin API, decoded; anything but a 200 fails it. */
@@ -414,9 +421,15 @@ test(
     const cookie = yield* operatorCookie;
     const before = yield* overviewOf(cookie);
 
-    const busy = yield* tenantWorkspace("busy", 2);
-    const quiet = yield* tenantWorkspace("quiet", 1);
-    const idle = yield* tenantWorkspace("idle", 0);
+    // Made at once: each is a person signing up, which hashes a password.
+    const [busy, quiet, idle] = yield* Effect.all(
+      [
+        tenantWorkspace("busy", 2),
+        tenantWorkspace("quiet", 1),
+        tenantWorkspace("idle", 0),
+      ],
+      { concurrency: "unbounded" },
+    );
     const created = yield* overviewOf(cookie);
 
     // Three people, three workspaces and three environments more, all
@@ -439,9 +452,14 @@ test(
     ) {
       return yield* Effect.die("the environments were made");
     }
-    yield* post(busyFirst.slug, 3);
-    yield* post(busySecond.slug, 2);
-    yield* post(quietOnly.slug, 1);
+    yield* Effect.all(
+      [
+        post(busyFirst.slug, 3),
+        post(busySecond.slug, 2),
+        post(quietOnly.slug, 1),
+      ],
+      { concurrency: "unbounded" },
+    );
 
     const expected = plus(before.totals, delivered(6));
     const after = yield* eventually(overviewOf(cookie), (overview) =>
@@ -672,20 +690,31 @@ test(
     const secondBurst = yield* eventually(usageOf(cookie, first.id), (usage) =>
       same(usage.totals, expected),
     );
-    // Long enough for several reports more, had anything been counted
-    // twice or the ledger been confused by a report sent again.
-    yield* Effect.sleep(Duration.seconds(5));
-    const later = yield* usageOf(cookie, first.id);
+    // One webhook more, whose report reaches the ledger after every report
+    // sent before it, again or not: the totals then are exactly one more,
+    // so nothing was counted twice, nor the ledger confused by a report
+    // sent again.
+    yield* post(first.slug, 1);
+    const withOneMore = {
+      ...expected,
+      requests: expected.requests + 1,
+      request_bytes: expected.request_bytes + bodyBytes,
+      attempts: expected.attempts + 1,
+      delivered: expected.delivered + 1,
+    };
+    const later = yield* eventually(usageOf(cookie, first.id), (usage) =>
+      same(usage.totals, withOneMore),
+    );
     const otherLater = yield* usageOf(cookie, second.id);
     const byDay = yield* usageOf(cookie, first.id, "7d");
 
     expect(secondBurst.totals).toEqual(expected);
-    expect(later.totals).toEqual(expected);
-    expect(summed(later)).toEqual(expected);
+    expect(later.totals).toEqual(withOneMore);
+    expect(summed(later)).toEqual(withOneMore);
     expect(otherLater.totals).toEqual(delivered(1));
     expect(byDay.grain).toBe("day");
     expect(byDay.series).toHaveLength(7);
-    expect(byDay.totals).toEqual(expected);
+    expect(byDay.totals).toEqual(withOneMore);
   }),
   timeout,
 );

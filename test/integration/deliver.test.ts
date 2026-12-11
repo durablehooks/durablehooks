@@ -327,10 +327,13 @@ test(
       const [promptId] = orders.deliveries;
       if (promptId === undefined) throw new Error("no delivery was created");
 
-      // A delivery to an app that answers at once takes well under a
-      // second; two is generous. It must not wait for the other's four.
+      // A delivery to an app that answers at once arrives in tens of
+      // milliseconds here; half a second is ten times that. Nothing but
+      // time can show it is held back, so this gap is the one window on
+      // the clock in the file: too short only misses the gap closing,
+      // since the test is expected to fail.
       const promptly = yield* arrived(promptId).pipe(
-        Effect.timeoutOption("2 seconds"),
+        Effect.timeoutOption("500 millis"),
       );
       yield* gap(() => expect(Option.isSome(promptly)).toBe(true));
     }).pipe(
@@ -918,7 +921,7 @@ test(
     // Port 1 is reserved and nothing listens on it, so each fails fast.
     // Twenty webhooks to five destinations each: each stored in one
     // statement, so the replay is the first write of a hundred at once.
-    const { api, environmentId, post, settled } = yield* setUp(() =>
+    const { api, environmentId, post } = yield* setUp(() =>
       many(5, "http://localhost:1/nothing"),
     );
     const received = yield* Effect.forEach(
@@ -928,9 +931,14 @@ test(
     );
     const all = received.flatMap((each) => each.deliveries);
     expect(all).toHaveLength(100);
-    const failed = yield* Effect.forEach(all, settled, { concurrency: 10 });
-    expect(failed.every((detail) => detail.delivery.status === "failed")).toBe(
-      true,
+    // Settled once none is pending: one read, not a hundred.
+    yield* Stack.eventually(
+      api.deliveries.list({
+        params: { environmentId },
+        query: { status: "pending" },
+      }),
+      (page) => page.items.length === 0,
+      "deliveries to port 1 are still pending",
     );
 
     const batch = yield* api.deliveries.replayMatching({
@@ -938,6 +946,8 @@ test(
       payload: { status: "failed" },
     });
 
+    // Only failed deliveries are replayed: so all hundred failed, and all
+    // are reopened in the one call.
     expect([...batch.replayed].sort()).toEqual([...all].sort());
     expect(batch.next).toBeNull();
   }),

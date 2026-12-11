@@ -55,7 +55,7 @@ are quicker still.
   covers how the admin Worker serves the control plane's app, and
   `admin-canary.test.ts` how it reads a canary and runs it, against a
   stand-in for one.
-  `admin-secrets-key.test.ts` is a rotation of the secrets key as an
+  `secrets-key.test.ts` is a rotation of the secrets key as an
   operator does it (the keys by fingerprint, the walk that re-encrypts
   every environment, the stack deployed again with each keyring, who is
   refused, the log).
@@ -87,7 +87,8 @@ are quicker still.
   `relay.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
   manage secrets, and `admin-tenants.test.ts` what an operator sees of a
   source. `secrets-key.test.ts` is the secrets key's keyring moved
-  through the stack, deployed three times with another keyring.
+  through the stack, deployed three times with another keyring: what a
+  walk re-encrypted, and what it did not, once the old key retires.
   `alerts.test.ts` is alerts through the stack, with sign-in and mail on:
   who is told set by a member, the webhook never answered and `no-store`,
   a failing destination's issue posted to a stand-in webhook in Slack's

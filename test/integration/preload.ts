@@ -22,17 +22,21 @@
  * was not there when the run began. Nothing that existed before the run is
  * touched: `.alchemy/local` also holds the owner's own dev stage.
  *
+ * Time: every test is held to the budget in `Budget.ts`, a second with its
+ * deploys left out, and fails past it.
+ *
  * Mail is the exception to finding things by name: the local mail
  * simulator writes every message to one folder, whatever the stage, with
  * nothing in a file to say which stage wrote it (`StageFiles.mails`). So
  * every mail file written while the run lasted is removed when it ends,
  * with the folders it made; mail that was there before is kept.
  */
-import { afterAll, beforeEach } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect } from "bun:test";
 import { rmSync } from "node:fs";
 import { defaultStage } from "@alchemy.run/test/Bun";
 import { Effect } from "effect";
 import * as StageFiles from "../support/StageFiles.ts";
+import * as Budget from "./Budget.ts";
 
 const handedOut = new Set<number>();
 
@@ -73,6 +77,29 @@ const seen = StageFiles.noNames();
 
 beforeEach(() => {
   StageFiles.remember(stage, seen);
+  Budget.start();
+});
+
+/**
+ * The test running, as Jest's `expect.getState()` says it: Bun answers it,
+ * and its types leave it out.
+ */
+const running = (
+  expect as unknown as {
+    readonly getState: () => {
+      readonly testPath?: string;
+      readonly currentTestName?: string;
+    };
+  }
+).getState;
+
+// Each test against its budget (`Budget.ts`): one that runs over fails.
+afterEach(() => {
+  const { testPath, currentTestName } = running();
+  const over = Budget.finish(testPath ?? "", currentTestName ?? "");
+  if (over !== undefined) {
+    throw new Error(over);
+  }
 });
 
 afterAll(() => {
@@ -89,5 +116,12 @@ afterAll(() => {
     .sort((a, b) => b.length - a.length);
   for (const path of mailed) {
     rmSync(path, { recursive: true, force: true });
+  }
+  // After the clean-up, which a failure here must not skip.
+  const stale = Budget.stale();
+  if (stale.length > 0) {
+    throw new Error(
+      `test/integration/Budget.ts excepts tests that did not run, in files that did: ${stale.map((each) => `"${each.name}" (${each.file})`).join(", ")}. Remove them.`,
+    );
   }
 });

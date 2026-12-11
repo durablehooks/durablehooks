@@ -470,7 +470,7 @@ test(
           ? Effect.succeed(sent)
           : Effect.fail("not yet delivered");
       }),
-      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+      Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 1_000 }),
     );
     const view = yield* admin(
       cookie,

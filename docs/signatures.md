@@ -62,8 +62,8 @@ Checked through the stack by `test/integration/signatures.test.ts`
 `deliver.test.ts` (a retry's signatures made fresh), `relay.test.ts` (a
 machine's `Take` signed), `hosted.test.ts` (who may), `usage-object.test.ts`
 and `usage.test.ts` (the meter), `admin-tenants.test.ts` (what an
-operator sees), `secrets-key.test.ts` (a rotation through the public API)
-and `admin-secrets-key.test.ts` (a rotation as an operator does it); from
+operator sees), `secrets-key.test.ts` (a rotation, as an operator does it and
+without the walk); from
 outside by the journeys
 `e2e/journeys/local/verification.test.ts`, `signatures.test.ts`,
 `listen.test.ts` and `dashboard-signatures.test.ts`; and by `bun test
