@@ -103,8 +103,10 @@ export const unsettledQuery = (
 
 /**
  * The query behind `unsent`, exported so a test can read its plan: the
- * first entries of `usage_hours_unsent`, named for the reason
- * `unsettledQuery` gives.
+ * hours counted since they were last sent, read off
+ * `usage_hours_unsettled`, named for the reason `unsettledQuery` gives. An
+ * hour counted since it was sent is unsettled too, unless the ledger
+ * already holds that version, and then there is nothing to send.
  */
 export const unsentQuery = (db: Database["Service"], limit: number) =>
   db
@@ -114,8 +116,8 @@ export const unsentQuery = (db: Database["Service"], limit: number) =>
       inArray(
         usageHours.hour,
         sql`(
-          SELECT hour FROM usage_hours INDEXED BY usage_hours_unsent
-          WHERE version > sent_version
+          SELECT hour FROM usage_hours INDEXED BY usage_hours_unsettled
+          WHERE version > settled_version AND version > sent_version
           ORDER BY hour
           LIMIT ${limit}
         )`,
@@ -125,12 +127,12 @@ export const unsentQuery = (db: Database["Service"], limit: number) =>
 
 /**
  * The query behind `due`, exported so a test can read its plan: the hours
- * counted since they were sent, from `usage_hours_unsent`, and the hours
- * waiting for the ledger that were sent no later than the cutoff, from
- * `usage_hours_waiting`, oldest first. Both indexes hold only unsettled
- * hours, so neither walks the hours the ledger already holds; each is
- * named for the reason `unsettledQuery` gives. `FlushSchedule.needsSending`
- * is the same rule, and the tests hold the two to each other.
+ * counted since they were sent, and the hours waiting for the ledger that
+ * were sent no later than the cutoff, oldest first. Both are unsettled, so
+ * it reads `usage_hours_unsettled` alone and never walks the hours the
+ * ledger already holds; the index is named for the reason
+ * `unsettledQuery` gives. `FlushSchedule.needsSending` is the same rule,
+ * and the tests hold the two to each other.
  */
 export const dueQuery = (
   db: Database["Service"],
@@ -143,12 +145,10 @@ export const dueQuery = (
       inArray(
         usageHours.hour,
         sql`(
-          SELECT hour FROM usage_hours INDEXED BY usage_hours_unsent
-          WHERE version > sent_version
-          UNION
-          SELECT hour FROM usage_hours INDEXED BY usage_hours_waiting
-          WHERE version > settled_version AND version <= sent_version
-            AND sent_at <= ${DateTime.toEpochMillis(query.sentNoLaterThan)}
+          SELECT hour FROM usage_hours INDEXED BY usage_hours_unsettled
+          WHERE version > settled_version
+            AND (version > sent_version
+              OR sent_at <= ${DateTime.toEpochMillis(query.sentNoLaterThan)})
           ORDER BY hour
           LIMIT ${query.limit}
         )`,
@@ -158,11 +158,11 @@ export const dueQuery = (
 
 /**
  * The query behind `oldestWaiting`, exported so a test can read its plan:
- * the first entry of `usage_hours_waiting`, which is ordered by when each
- * hour was sent.
+ * of the unsettled hours, which are few, the one sent longest ago and not
+ * counted since.
  */
 export const oldestWaitingQuery = sql`
-  SELECT sent_at AS sentAt FROM usage_hours INDEXED BY usage_hours_waiting
+  SELECT sent_at AS sentAt FROM usage_hours INDEXED BY usage_hours_unsettled
   WHERE version > settled_version AND version <= sent_version
     AND sent_at IS NOT NULL
   ORDER BY sent_at

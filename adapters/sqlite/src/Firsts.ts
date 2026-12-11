@@ -26,8 +26,12 @@
  *
  * Like `ChangeLog` and `RecordedEnvironmentId`, these are reads for the
  * host, behind no port: no use case decides anything from them. Each
- * stops at the first row it finds, by an index, so on an environment with
- * a long history it reads a row or two.
+ * stops at the first row it finds, so on an environment with a long
+ * history it reads a row or two. A delivery's walks the table from its
+ * oldest row, since no index of delivered ones is kept (one would be
+ * written by every attempt): the first delivered delivery reads past every
+ * delivery that failed or waits before it, once, as the milestone is then
+ * decided for good.
  */
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";

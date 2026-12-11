@@ -197,10 +197,15 @@ The object's table, `usage_hours`:
 
 A row is unsettled while `version > settled_version`, unsent while
 `version > sent_version`, and waiting (sent, not confirmed, nothing counted
-since) while it is unsettled and not unsent. A partial index on each
-condition keeps the reads to the few rows in it: `usage_hours_waiting` is
-by `sent_at`, so which waiting hours are due, and when the next one is,
-are read off its first entries. One more table, `usage_flush`, holds a
+since) while it is unsettled and not unsent. One partial index,
+`usage_hours_unsettled`, keeps the reads to the few unsettled rows: the
+unsent and the waiting hours are among them, and are read off it too
+(which waiting hours are due, and when the next one is, by sorting those
+few by `sent_at`). An index whose condition names `version` is written
+again by every count, so it is a row more per count (two per webhook): an index per
+condition would be two more. Without any, each report would read every
+hour the environment has had (8,760 after a year of steady traffic,
+several times a report). One more table, `usage_flush`, holds a
 single row: how many reports have been sent since nothing was last left
 unsettled, which the wait before sending again doubles with. (Its
 `last_sent_at` is no longer used: each hour keeps its own time.)

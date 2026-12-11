@@ -218,38 +218,44 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
   // not outside, so the page is still `limit` long.
   const ofItsRequest = and(verdict, received);
   // A request with a delivery in one state is found from the
-  // deliveries, whose index on state and request is in this order: the
-  // newest such requests are its first rows. Starting from the requests
-  // would read every one of them to find a few. The state is written
-  // into the query so the index can be chosen.
+  // deliveries, off the partial index of that state, named with `INDEXED
+  // BY` as the sweep's queries name theirs: with no statistics the planner
+  // would walk every delivery by request instead. Failed ones are in
+  // request order, so the newest such requests are its first entries;
+  // pending ones are in `due_at` order, so all of them are read and
+  // sorted, and they are few. Starting from the requests would read every
+  // one of them to find a few. The state is written into the query so the
+  // index can be used.
   const withDeliveryIn =
     state === "failed" || state === "pending"
       ? inArray(
           requests.id,
-          db
-            .selectDistinct({ id: deliveries.requestId })
-            .from(deliveries)
-            .where(
-              and(
-                state === "failed"
-                  ? sql`${deliveries.status} = 'failed'`
-                  : sql`${deliveries.status} = 'pending'`,
-                query.before
-                  ? lt(deliveries.requestId, query.before)
-                  : undefined,
-                query.notBefore
-                  ? gte(deliveries.requestId, query.notBefore)
-                  : undefined,
-                query.source === undefined
-                  ? undefined
-                  : eq(deliveries.source, query.source),
-                ofItsRequest === undefined
-                  ? undefined
-                  : sql`EXISTS (SELECT 1 FROM ${requests} WHERE ${requests.id} = ${deliveries.requestId} AND ${ofItsRequest})`,
-              ),
-            )
-            .orderBy(desc(deliveries.requestId))
-            .limit(query.limit),
+          sql`(
+            SELECT DISTINCT request_id FROM deliveries INDEXED BY ${
+              state === "failed"
+                ? sql`deliveries_failed_request_id`
+                : sql`deliveries_pending_due_at`
+            }
+            WHERE ${
+              state === "failed"
+                ? sql`status = 'failed'`
+                : sql`status = 'pending'`
+            }${query.before ? sql` AND request_id < ${query.before}` : sql``}${
+              query.notBefore
+                ? sql` AND request_id >= ${query.notBefore}`
+                : sql``
+            }${
+              query.source === undefined
+                ? sql``
+                : sql` AND source = ${query.source}`
+            }${
+              ofItsRequest === undefined
+                ? sql``
+                : sql` AND EXISTS (SELECT 1 FROM ${requests} WHERE ${requests.id} = ${deliveries.requestId} AND ${ofItsRequest})`
+            }
+            ORDER BY request_id DESC
+            LIMIT ${query.limit}
+          )`,
         )
       : undefined;
 
