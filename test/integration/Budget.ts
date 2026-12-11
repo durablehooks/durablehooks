@@ -36,6 +36,12 @@ export const exceptions: ReadonlyArray<Exception> = [
     reason:
       "A replay takes only failed deliveries, and a hundred is the call's whole batch: a hundred deliveries failing their three attempts each is three hundred attempts through the dispatcher and the one object, near a second however near zero the waits between them are.",
   },
+  {
+    file: "test/integration/secrets-key.test.ts",
+    name: "the secrets key moves to another version: an operator shows both by fingerprint and re-encrypts every environment it walks, which then needs nothing set again once the old one retires; one it did not walk keeps working until then, and is no verdict after until its secrets are set anew",
+    reason:
+      "A rotation is one story across three deploys of the stack, each step relying on the keyring the one before left: two accounts signed up and in, eight webhooks verified and delivered, two walks. It waits on nothing but the receiver's arrivals, and takes about 800 ms alone; split, each part would deploy the stack again to reach its keyring.",
+  },
 ];
 
 let started = 0;

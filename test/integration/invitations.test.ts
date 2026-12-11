@@ -33,14 +33,11 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Mailbox from "./Mailbox.ts";
+import * as Lanes from "./Lanes.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-Stack.setting("DURABLEHOOKS_MAIL_FROM", "noreply@mail.example.test");
-
-/** Addresses no other run used, so no mail but this run's names them. */
-const run = crypto.randomUUID().slice(0, 8);
-const address = (who: string) => `${who}-${run}@example.test`;
+/** Addresses no other file or run used, so no mail but this file's names them. */
+const address = (who: string) => Lanes.person("invitations", who);
 const operatorEmail = address("operator");
 /** The few the deployment's list lets sign up: one owner per test. */
 const owners = {
@@ -52,10 +49,12 @@ const owners = {
   limited: address("owner-limited"),
   client: address("owner-client"),
 };
-Stack.setting("DURABLEHOOKS_SIGNUP_ALLOWLIST", Object.values(owners).join(","));
-Stack.setting("DURABLEHOOKS_OPERATORS", operatorEmail);
 
-const { test, stack } = Stack.make();
+// Sign-in on and mail sent.
+const { test, stack } = Stack.make({
+  operators: [operatorEmail],
+  signUp: Object.values(owners),
+});
 const { timeout } = Stack;
 
 const password = "correct horse battery staple";
@@ -396,7 +395,12 @@ test(
     // names the field, never a 500.
     expect(
       yield* outcome(
-        invite(api, workspaceId, `typo-${run}@example..test`, "member"),
+        invite(
+          api,
+          workspaceId,
+          `typo-${crypto.randomUUID().slice(0, 8)}@example..test`,
+          "member",
+        ),
       ),
     ).toBe("AddressNotInvitable");
     expect(links).toHaveLength(2);

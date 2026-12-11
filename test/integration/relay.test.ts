@@ -84,11 +84,12 @@ import {
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off, as `bun run dev` runs it: anyone may listen anywhere.
-process.env["DURABLEHOOKS_AUTH"] = "false";
+// Sign-in off, as `bun run dev` runs it (the `open` lane, `Lanes.ts`):
+// anyone may listen anywhere.
 
-// With `ObjectProbe`, which purges an object as an operator's delete does.
-const { test, stack } = Stack.make({ probe: true });
+// With `ObjectProbe`, the lane's, which purges an object as an operator's
+// delete does.
+const { test, stack } = Stack.make();
 const { random, timeout } = Stack;
 
 /** An environment of its own, the API, and a way to open relay sockets. */

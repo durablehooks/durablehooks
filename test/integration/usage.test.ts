@@ -33,18 +33,17 @@ import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinitio
 import { Effect, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import { overviewWorkspaces } from "@durablehooks/api/AdminApi";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-// Only the operator is on the deployment's list: the tenant is let in by
-// the operator.
-process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "operator@example.test";
-process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
-
-const { test, stack } = Stack.make();
-
 const password = "correct horse battery staple";
-const operatorEmail = "operator@example.test";
+const operatorEmail = "operator@usage.example.test";
+
+// Sign-in on (the `hosted` lane, `Lanes.ts`). This file's operator is on the
+// lane's list, and the tenant is let in by the operator. The lane's other
+// files share the stack, so what this file reads of the directory, the log
+// and usage is its own.
+const { test, stack } = Stack.make({ operators: [operatorEmail] });
 const timeout = { timeout: 180_000 };
 
 /** Every webhook's body: its length is what `request_bytes` counts. */
@@ -402,6 +401,10 @@ const same = (a: Record<string, number>, b: Record<string, number>) =>
   JSON.stringify(Object.entries(a).sort()) ===
   JSON.stringify(Object.entries(b).sort());
 
+/** Whether `a` counts at least what `b` does, meter for meter. */
+const atLeast = (a: Record<string, number>, b: Record<string, number>) =>
+  Object.entries(b).every(([meter, count]) => (a[meter] ?? 0) >= count);
+
 /** What `n` webhooks to `stripe`, each delivered at once, count. */
 const delivered = (n: number) => ({
   requests: n,
@@ -416,7 +419,7 @@ const summed = (usage: {
 }) => sumOf(usage.series);
 
 test(
-  "the Overview holds every tenant's exact totals and series, ranks the busier workspace first with its name, and the directory's counts move with it",
+  "the Overview holds every tenant's totals and series, ranks the busier workspace first with its name, and the directory's counts move with it",
   Effect.gen(function* () {
     const cookie = yield* operatorCookie;
     const before = yield* overviewOf(cookie);
@@ -461,9 +464,13 @@ test(
       { concurrency: "unbounded" },
     );
 
+    // Every tenant's: the lane's other files' tenants share the stack, and
+    // what they made may still be counted, so the Overview holds at least
+    // these six more. That each is counted once is this workspace's own
+    // totals, read exactly below.
     const expected = plus(before.totals, delivered(6));
     const after = yield* eventually(overviewOf(cookie), (overview) =>
-      same(overview.totals, expected),
+      atLeast(overview.totals, expected),
     );
 
     expect(after.window).toBe("24h");
@@ -471,16 +478,27 @@ test(
     expect(after.series).toHaveLength(24);
     expect(summed(after)).toEqual(after.totals);
     expect(after.previousTotals).toEqual(before.previousTotals);
-    expect(after.active).toEqual({
-      environments: before.active.environments + 3,
-      workspaces: before.active.workspaces + 2,
-    });
-    expect(after.busiest[0]).toEqual({
-      workspaceId: busy.workspace.id,
-      name: "busy Ltd",
-      meters: delivered(5),
-      activeEnvironments: 2,
-    });
+    expect(after.active.environments).toBeGreaterThanOrEqual(
+      before.active.environments + 3,
+    );
+    expect(after.active.workspaces).toBeGreaterThanOrEqual(
+      before.active.workspaces + 2,
+    );
+    // The busiest by requests, the busiest first: the busy workspace among
+    // them, with its name, unless as many as the Overview lists made more.
+    const requestsOf = after.busiest.map((row) => row.meters.requests ?? 0);
+    expect(requestsOf).toEqual([...requestsOf].sort((a, b) => b - a));
+    const busiest = after.busiest.find(
+      (row) => row.workspaceId === busy.workspace.id,
+    );
+    if (busiest !== undefined || after.busiest.length < overviewWorkspaces) {
+      expect(busiest).toEqual({
+        workspaceId: busy.workspace.id,
+        name: "busy Ltd",
+        meters: delivered(5),
+        activeEnvironments: 2,
+      });
+    }
     expect(after.storage.limitBytes).toBe(10_000_000_000);
     expect(after.storage.largest.length).toBeLessThanOrEqual(5);
     expect(after.deadLetters.recent.length).toBeLessThanOrEqual(5);

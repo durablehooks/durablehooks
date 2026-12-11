@@ -1,25 +1,33 @@
 /**
- * Loaded before every integration test file (`test/integration/bunfig.toml`).
- * It gives the run ports of its own, and makes sure a run leaves nothing new
- * in `.alchemy/`.
+ * Loaded before the files of a lane (`test/integration/bunfig.toml`): one
+ * `bun test` process runs one lane (`Lanes.ts`), and this sets it up,
+ * holds each test to its budget, and removes what the lane left.
  *
- * Ports: the stack is served on the four `DURABLEHOOKS_DEV_*_PORT`
- * variables (ingest, the API, the web Worker and the admin Worker), and each is given a free port here unless it is set already.
- * So a run never collides with `bun run dev`, with another checkout running
- * this layer, or with an end-to-end run. They are chosen once per run: the
- * files deploy one after another on the same ports.
+ * Which lane: `DURABLEHOOKS_TEST_LANE`, as `run.ts` sets it, or, for
+ * `bun test` run by hand, the lane of the files it was given, all of one
+ * lane. A file in no lane, or files of two, fail the run before anything
+ * is deployed.
  *
- * Files: each file deploys the stack with `@alchemy.run/test` in dev mode
- * and destroys it at the end. That destroy removes the stage's state and
- * leaves the rest: each Worker's cache, the environment objects' SQLite,
- * the control database and its gateway's cache
- * (`test/support/StageFiles.ts` lists them). Every deploy gets new random
- * names, so every run added a dozen more directories.
+ * The lane's settings are put in this process's environment here, before
+ * any file is loaded, and the stack is deployed with them when its first
+ * file asks for it (`Stack.make`); nothing a file does changes them. The
+ * stage is the lane's own (`test_<user>_<lane>`), and so are the ports: the
+ * stack is served on the four `DURABLEHOOKS_DEV_*_PORT` variables (ingest,
+ * the API, the web Worker and the admin Worker), which `run.ts` gives each
+ * lane apart, and which are given free ports here when they are not set.
+ * So lanes run side by side, and none collides with `bun run dev`, another
+ * checkout running this layer, or an end-to-end run.
  *
- * The names are only in the stage's state, which exists between a file's
- * deploy and its destroy. So before each test the names are read from it and
- * remembered, and when the run ends, what those names own is removed, if it
- * was not there when the run began. Nothing that existed before the run is
+ * Files: the stack is destroyed when the lane's files have run. That
+ * destroy removes the stage's state and leaves the rest: each Worker's
+ * cache, the environment objects' SQLite, the control database and its
+ * gateway's cache (`test/support/StageFiles.ts` lists them). Every deploy
+ * gets new random names, so every run added a dozen more directories.
+ *
+ * The names are only in the stage's state, which exists between the deploy
+ * and the destroy. So before each test the names are read from it and
+ * remembered, and when the lane ends, what those names own is removed, if
+ * it was not there when the lane began. Nothing that existed before is
  * touched: `.alchemy/local` also holds the owner's own dev stage.
  *
  * Time: every test is held to the budget in `Budget.ts`, a second with its
@@ -28,8 +36,10 @@
  * Mail is the exception to finding things by name: the local mail
  * simulator writes every message to one folder, whatever the stage, with
  * nothing in a file to say which stage wrote it (`StageFiles.mails`). So
- * every mail file written while the run lasted is removed when it ends,
- * with the folders it made; mail that was there before is kept.
+ * the mail written while the run lasted is removed when it ends: by
+ * `run.ts` once every lane has ended, since a lane that ended first would
+ * otherwise remove mail another is about to read, or here, for a lane run
+ * by hand.
  */
 import { afterAll, afterEach, beforeEach, expect } from "bun:test";
 import { rmSync } from "node:fs";
@@ -37,6 +47,50 @@ import { defaultStage } from "@alchemy.run/test/Bun";
 import { Effect } from "effect";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Budget from "./Budget.ts";
+import * as Lanes from "./Lanes.ts";
+
+/** The lane of the files this process was given, or why there is none. */
+const lane = ((): Lanes.LaneName => {
+  const given = process.argv
+    .slice(1)
+    .filter((arg) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(arg));
+  const outside = given.filter((file) => Lanes.laneOf(file) === undefined);
+  if (outside.length > 0) {
+    throw new Error(
+      `${outside.join(", ")} is in no lane: add it to a lane in test/integration/Lanes.ts.`,
+    );
+  }
+  const of = new Set(given.map((file) => Lanes.laneOf(file)));
+  const named = process.env["DURABLEHOOKS_TEST_LANE"];
+  if (named !== undefined) {
+    if (!(named in Lanes.lanes)) {
+      throw new Error(
+        `There is no lane ${named} in test/integration/Lanes.ts.`,
+      );
+    }
+    const others = given.filter((file) => Lanes.laneOf(file) !== named);
+    if (others.length > 0) {
+      throw new Error(`${others.join(", ")} is not in the lane ${named}.`);
+    }
+    return named as Lanes.LaneName;
+  }
+  const [only, ...more] = [...of];
+  if (only === undefined || more.length > 0) {
+    throw new Error(
+      "Run the integration layer with `bun run test:integration`, which runs each lane in a process of its own; `bun test` by hand takes the files of one lane.",
+    );
+  }
+  return only;
+})();
+
+process.env["DURABLEHOOKS_TEST_LANE"] = lane;
+process.env["ALCHEMY_TEST_STAGE"] ??= Lanes.stageOf(defaultStage(), lane);
+for (const name of Lanes.owned) {
+  delete process.env[name];
+}
+for (const [name, value] of Object.entries(Lanes.settingsOf(lane))) {
+  process.env[name] = value;
+}
 
 const handedOut = new Set<number>();
 
@@ -72,6 +126,8 @@ for (const name of [
 
 const stage = defaultStage();
 const before = Effect.runSync(StageFiles.listing);
+/** Set by `run.ts`, which removes the run's mail once every lane is done. */
+const byRunner = process.env["DURABLEHOOKS_TEST_RUNNER"] === "1";
 const mailsBefore = StageFiles.mails();
 const seen = StageFiles.noNames();
 
@@ -102,26 +158,37 @@ afterEach(() => {
   }
 });
 
-afterAll(() => {
-  const now = Effect.runSync(StageFiles.listing);
-  const added = Effect.runSync(StageFiles.footprint(stage, seen)).filter(
-    (path) => now.has(path) && !before.has(path),
-  );
-  for (const path of added) {
-    rmSync(path, { recursive: true, force: true });
-  }
-  // Deepest first, so a folder is removed after the files in it.
-  const mailed = [...StageFiles.mails()]
-    .filter((path) => !mailsBefore.has(path))
-    .sort((a, b) => b.length - a.length);
-  for (const path of mailed) {
-    rmSync(path, { recursive: true, force: true });
-  }
-  // After the clean-up, which a failure here must not skip.
-  const stale = Budget.stale();
-  if (stale.length > 0) {
-    throw new Error(
-      `test/integration/Budget.ts excepts tests that did not run, in files that did: ${stale.map((each) => `"${each.name}" (${each.file})`).join(", ")}. Remove them.`,
-    );
-  }
-});
+// Bun runs a preload's `afterAll` once, after the last file.
+afterAll(
+  async () => {
+    try {
+      // The lane's stack, destroyed, and its processes stopped.
+      await Lanes.close();
+    } finally {
+      const now = Effect.runSync(StageFiles.listing);
+      const added = Effect.runSync(StageFiles.footprint(stage, seen)).filter(
+        (path) => now.has(path) && !before.has(path),
+      );
+      for (const path of added) {
+        rmSync(path, { recursive: true, force: true });
+      }
+      if (!byRunner) {
+        // Deepest first, so a folder is removed after the files in it.
+        const mailed = [...StageFiles.mails()]
+          .filter((path) => !mailsBefore.has(path))
+          .sort((a, b) => b.length - a.length);
+        for (const path of mailed) {
+          rmSync(path, { recursive: true, force: true });
+        }
+      }
+    }
+    // After the clean-up, which a failure here must not skip.
+    const stale = Budget.stale();
+    if (stale.length > 0) {
+      throw new Error(
+        `test/integration/Budget.ts excepts tests that did not run, in files that did: ${stale.map((each) => `"${each.name}" (${each.file})`).join(", ")}. Remove them.`,
+      );
+    }
+  },
+  { timeout: 120_000 },
+);

@@ -17,13 +17,11 @@ import { expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
 import { Effect, Schema } from "effect";
 import * as Authenticator from "./Authenticator.ts";
+import * as Lanes from "./Lanes.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-
-/** Addresses no other run used. */
-const run = crypto.randomUUID().slice(0, 8);
-const address = (who: string) => `${who}-${run}@example.test`;
+/** Addresses no other file or run used. */
+const address = (who: string) => Lanes.person("passkeys", who);
 const people = {
   operator: address("operator"),
   owner: address("owner"),
@@ -32,10 +30,12 @@ const people = {
   removes: address("removes"),
   tenant: address("tenant"),
 };
-Stack.setting("DURABLEHOOKS_SIGNUP_ALLOWLIST", Object.values(people).join(","));
-Stack.setting("DURABLEHOOKS_OPERATORS", people.operator);
 
-const { test, stack } = Stack.make();
+// Sign-in on, no mail (the `hosted` lane, `Lanes.ts`).
+const { test, stack } = Stack.make({
+  operators: [people.operator],
+  signUp: Object.values(people).filter((email) => email !== people.operator),
+});
 const { timeout } = Stack;
 
 const password = "correct horse battery staple";
@@ -369,9 +369,10 @@ test(
     const whoami = yield* send(`${adminUrl}/v1/operator`, {
       headers: { cookie: answer.cookie },
     });
-    const log = yield* send(`${adminUrl}/v1/log?limit=1`, {
-      headers: { cookie: answer.cookie },
-    });
+    const log = yield* send(
+      `${adminUrl}/v1/log?limit=1&operator=${encodeURIComponent(people.operator)}`,
+      { headers: { cookie: answer.cookie } },
+    );
     const page = yield* Schema.decodeUnknownEffect(LogPage)(log.body);
 
     expect(challenge.status).toBe(200);

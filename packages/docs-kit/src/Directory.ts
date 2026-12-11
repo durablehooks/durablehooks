@@ -5,7 +5,7 @@
  * script under Node or Bun, and nothing a server or browser loads imports
  * it.
  */
-import { readdir, readFile, writeFile, mkdir } from "node:fs/promises";
+import { readdir, readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { Effect } from "effect";
 import { compile, type CompileError, type Source } from "./Compile.ts";
@@ -40,12 +40,23 @@ export const compileDirectory = (
 ): Effect.Effect<Manifest, CompileError> =>
   Effect.flatMap(readSources(directory), (sources) => compile(site, sources));
 
-/** Writes a manifest as JSON, making its directory if need be. */
+/**
+ * Writes a manifest as JSON, making its directory if need be, unless the
+ * file already holds it: a host's server bundles the manifest, and a dev
+ * server watching it would otherwise rebuild for a build that changed
+ * nothing. Written beside it and renamed into place, so a reader never
+ * finds it half written.
+ */
 export const writeManifest = (
   manifest: Manifest,
   file: string,
 ): Effect.Effect<void> =>
   Effect.promise(async () => {
+    const text = `${JSON.stringify(encode(manifest))}\n`;
+    const current = await readFile(file, "utf8").catch(() => undefined);
+    if (current === text) return;
     await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, `${JSON.stringify(encode(manifest))}\n`);
+    const beside = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+    await writeFile(beside, text);
+    await rename(beside, file);
   });

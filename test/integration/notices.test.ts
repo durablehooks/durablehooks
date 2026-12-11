@@ -79,15 +79,8 @@ import * as RelaySocket from "./RelaySocket.ts";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-Stack.setting(
-  "DURABLEHOOKS_SIGNUP_ALLOWLIST",
-  "ada@example.test, babbage@example.test, hopper@example.test, noether@example.test, lovelace@example.test",
-);
-Stack.setting(
-  "DURABLEHOOKS_OPERATORS",
-  "operator@example.test, chooser@example.test",
-);
+// Sign-in on, in a lane of its own (`Lanes.ts`): every notice the stack
+// makes is this file's.
 
 /** The app's bot token, which the stand-in takes and no other. */
 const slackToken = "xoxb-0000-0000-notices-tests-token";
@@ -269,6 +262,14 @@ const { test, stack } = Stack.make({
     apiUrl: `http://127.0.0.1:${slack.port}/api/`,
   },
   canary: { url: `http://127.0.0.1:${canary.port}`, token: canaryToken },
+  operators: ["operator@example.test", "chooser@example.test"],
+  signUp: [
+    "ada@example.test",
+    "babbage@example.test",
+    "hopper@example.test",
+    "noether@example.test",
+    "lovelace@example.test",
+  ],
 });
 const { timeout } = Stack;
 

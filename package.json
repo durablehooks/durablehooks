@@ -47,7 +47,7 @@
     "verify": "bun fmt --check && bun lint && bun check && bun run test && bun run test:integration && bun run test:harness && bun run test:e2e",
     "verify:fast": "bun fmt --check && bun lint && bun check && bun run test",
     "test": "bun test",
-    "test:integration": "bun test --config=test/integration/bunfig.toml",
+    "test:integration": "bun test/integration/run.ts",
     "test:e2e": "bun e2e/run.ts",
     "test:harness": "bun test --config=e2e/harness/bunfig.toml",
     "e2e:up": "bun e2e/up.ts",
@@ -100,6 +100,7 @@
     "effect": "catalog:"
   },
   "patchedDependencies": {
-    "@alchemy.run/cloudflare-runtime@2.0.0-beta.87": "patches/@alchemy.run%2Fcloudflare-runtime@2.0.0-beta.87.patch"
+    "@alchemy.run/cloudflare-runtime@2.0.0-beta.87": "patches/@alchemy.run%2Fcloudflare-runtime@2.0.0-beta.87.patch",
+    "@alchemy.run/cloudflare@2.0.0-beta.87": "patches/@alchemy.run%2Fcloudflare@2.0.0-beta.87.patch"
   }
 }

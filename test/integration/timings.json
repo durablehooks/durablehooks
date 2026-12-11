@@ -1,24 +1,14 @@
 {
-  "version": 1,
-  "files": {
-    "test/integration/relay.test.ts": 22174,
-    "test/integration/deliver.test.ts": 15514,
-    "test/integration/destinations.test.ts": 14732,
-    "test/integration/secrets-key.test.ts": 12977,
-    "test/integration/signatures.test.ts": 11152,
-    "test/integration/hosted.test.ts": 11137,
-    "test/integration/admin-tenants.test.ts": 11129,
-    "test/integration/accounts-mail.test.ts": 10619,
-    "test/integration/admin-environments.test.ts": 10421,
-    "test/integration/passkeys.test.ts": 10250,
-    "test/integration/notices.test.ts": 10143,
-    "test/integration/invitations.test.ts": 9954,
-    "test/integration/usage.test.ts": 9898,
-    "test/integration/admin-canary.test.ts": 9605,
-    "test/integration/admin.test.ts": 9541,
-    "test/integration/alerts.test.ts": 8870,
-    "test/integration/receive.test.ts": 8327,
-    "test/integration/usage-object.test.ts": 4250,
-    "test/integration/local-d1.test.ts": 370
+  "version": 2,
+  "lanes": {
+    "open": 37869,
+    "hosted": 24265,
+    "mail": 18368,
+    "notices": 15149,
+    "canary": 15083,
+    "secrets-key": 14616,
+    "destinations": 12557,
+    "usage-object": 12026,
+    "local-d1": 778
   }
 }

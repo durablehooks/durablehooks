@@ -53,8 +53,8 @@ import { HttpClient } from "effect/http";
 import { failing, gap } from "./KnownGap.ts";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off, as `bun run dev` runs it: any environment can be used.
-process.env["DURABLEHOOKS_AUTH"] = "false";
+// Sign-in off, as `bun run dev` runs it (the `open` lane, `Lanes.ts`): any
+// environment can be used.
 
 /** How many times a destination that never succeeds is tried. */
 const attemptsUntilFailed = 3;

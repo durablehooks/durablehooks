@@ -1,0 +1,21 @@
+diff --git a/src/Workers/ViteChild.shared.ts b/src/Workers/ViteChild.shared.ts
+index 7faa7d5c397226e80bb17608d304e6aa4fe9d6d6..71d5ec7b6b53ce1162cf2039504784d4b7bb4f39 100644
+--- a/src/Workers/ViteChild.shared.ts
++++ b/src/Workers/ViteChild.shared.ts
+@@ -14,8 +14,15 @@ import type { WorkerBinding } from "./WorkerBinding.ts";
+  * Default first port of the local dev-server range. Vite and
+  * cloudflare-runtime advance to the next available port when it is taken,
+  * unless `strictPort` is set.
++ *
++ * `ALCHEMY_DEV_PORT` moves the range, so dev sessions run side by side
++ * can each be given one of their own: the allocator coordinates only
++ * within one process, and a port another process holds costs every Worker
++ * that asks for it a grace window of waiting before it moves on.
+  */
+-export const DEFAULT_DEV_PORT = 1337;
++export const DEFAULT_DEV_PORT =
++  Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.ALCHEMY_DEV_PORT) ||
++  1337;
+ 
+ /** Plain-data configuration transferred from the provider to a Vite child. */
+ export interface ViteChildConfig {

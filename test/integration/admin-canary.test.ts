@@ -20,10 +20,6 @@ import * as Test from "@alchemy.run/test/Bun";
 import { Effect } from "effect";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "tenant@example.test";
-process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
-
 const canaryToken = "canary-token-for-the-integration-tests";
 const at = "2026-11-30T12:00:00.000Z";
 
@@ -196,13 +192,17 @@ if (canaryPort === undefined) {
 }
 afterAll(() => canary.stop(true));
 
-const { test, stack } = Stack.make({
-  canary: { url: `http://127.0.0.1:${canaryPort}`, token: canaryToken },
-});
-
 const password = "correct horse battery staple";
 const operatorEmail = "operator@example.test";
 const tenantEmail = "tenant@example.test";
+
+// Sign-in on, in a lane of its own (`Lanes.ts`): the one stack that reads
+// a canary.
+const { test, stack } = Stack.make({
+  canary: { url: `http://127.0.0.1:${canaryPort}`, token: canaryToken },
+  operators: [operatorEmail],
+  signUp: [tenantEmail],
+});
 
 interface Sent {
   readonly status: number;

@@ -2,7 +2,7 @@
  * The control plane, run as it is deployed: sign-in on, an operator's
  * address on the operators' list. Locally that list is the
  * `DURABLEHOOKS_OPERATORS` secret the stack makes in the simulator from the
- * variable set below, read by the Workers through the same binding a
+ * variable its lane sets (`Lanes.ts`), read by the Workers through the same binding a
  * deployed stack has. The operators are on no sign-up list: an operator's
  * address may always sign up. An operator signs in on the admin
  * Worker's own origin and is told who they are, and who the operators
@@ -18,16 +18,19 @@ import * as Test from "@alchemy.run/test/Bun";
 import { Effect, Schema } from "effect";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "tenant@example.test";
-process.env["DURABLEHOOKS_OPERATORS"] =
-  " Operator@Example.test , founder@example.test";
-
-const { test, stack } = Stack.make();
-
 const password = "correct horse battery staple";
 const operatorEmail = "operator@example.test";
+const founderEmail = "founder@example.test";
 const tenantEmail = "tenant@example.test";
+
+// Sign-in on (the `hosted` lane, `Lanes.ts`, whose operators' list starts
+// ` Operator@Example.test , founder@example.test`, as a person might write
+// it). The lane's other files are on the same stack, so what this file
+// reads of the operators' list and the log is narrowed to its own.
+const { test, stack } = Stack.make({
+  operators: [operatorEmail, founderEmail],
+  signUp: [tenantEmail],
+});
 
 interface Sent {
   readonly status: number;
@@ -134,9 +137,10 @@ test(
       headers: { cookie },
     });
     const me = yield* Schema.decodeUnknownEffect(Operator)(json(whoami));
-    const log = yield* send(`${adminUrl}/v1/log?limit=5`, {
-      headers: { cookie },
-    });
+    const log = yield* send(
+      `${adminUrl}/v1/log?limit=5&operator=${operatorEmail}`,
+      { headers: { cookie } },
+    );
     const page = yield* Schema.decodeUnknownEffect(LogPage)(json(log));
 
     expect(whoami.status).toBe(200);
@@ -168,7 +172,7 @@ test(
       headers: { origin: apiUrl },
       json: { name: "Stranger", email: "stranger@example.test", password },
     });
-    const signedIn = yield* signIn(adminUrl, "founder@example.test");
+    const signedIn = yield* signIn(adminUrl, founderEmail);
 
     expect(founder.status).toBe(200);
     expect(stranger.status).toBe(403);
@@ -195,10 +199,12 @@ test(
     // The founder signs up, if no test has yet: an operator's address may.
     yield* send(`${apiUrl}/api/auth/sign-up/email`, {
       headers: { origin: apiUrl },
-      json: { name: "Founder", email: "founder@example.test", password },
+      json: { name: "Founder", email: founderEmail, password },
     });
+    // The newest row of this operator's, who reads below.
+    const newest = `${adminUrl}/v1/log?limit=1&operator=${operatorEmail}`;
     const before = yield* Schema.decodeUnknownEffect(LogPage)(
-      json(yield* send(`${adminUrl}/v1/log?limit=1`, { headers: { cookie } })),
+      json(yield* send(newest, { headers: { cookie } })),
     );
 
     const listed = yield* send(`${adminUrl}/v1/operators`, {
@@ -211,20 +217,22 @@ test(
       json(yield* send(`${adminUrl}/v1/operator`, { headers: { cookie } })),
     );
     const after = yield* Schema.decodeUnknownEffect(LogPage)(
-      json(yield* send(`${adminUrl}/v1/log?limit=1`, { headers: { cookie } })),
+      json(yield* send(newest, { headers: { cookie } })),
     );
 
     expect(listed.status).toBe(200);
-    // In the secret's order, as compared: trimmed and in lower case.
-    expect(operators.map((entry) => entry.email)).toEqual([
+    // In the secret's order, as compared: trimmed and in lower case. The
+    // list starts with this file's two; the lane's other files' follow.
+    expect(operators.slice(0, 2).map((entry) => entry.email)).toEqual([
       operatorEmail,
-      "founder@example.test",
+      founderEmail,
     ]);
-    expect(operators.map((entry) => entry.you)).toEqual([true, false]);
-    expect(operators[0]?.person?.id).toBe(me.userId);
-    expect(operators[1]?.person?.email.toLowerCase()).toBe(
-      "founder@example.test",
+    // Only the operator asking is `you`.
+    expect(operators.map((entry) => entry.you)).toEqual(
+      operators.map((_, index) => index === 0),
     );
+    expect(operators[0]?.person?.id).toBe(me.userId);
+    expect(operators[1]?.person?.email.toLowerCase()).toBe(founderEmail);
     // A read: nothing is logged.
     expect(after.items[0]?.id).toBe(before.items[0]?.id);
 
@@ -235,7 +243,7 @@ test(
     });
     expect(tenant.status).toBe(403);
     expect(json(tenant)).toMatchObject({ _tag: "Forbidden" });
-    expect(tenant.text).not.toContain("founder@example.test");
+    expect(tenant.text).not.toContain(founderEmail);
   }),
   Stack.timeout,
 );
@@ -248,7 +256,11 @@ test(
 
     const refused = yield* signIn(adminUrl, operatorEmail, "not the password");
     const page = yield* Schema.decodeUnknownEffect(LogPage)(
-      json(yield* send(`${adminUrl}/v1/log`, { headers: { cookie } })),
+      json(
+        yield* send(`${adminUrl}/v1/log?operator=${operatorEmail}`, {
+          headers: { cookie },
+        }),
+      ),
     );
 
     expect(refused.status).toBe(401);

@@ -35,19 +35,16 @@ import { Effect, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as Mailbox from "./Mailbox.ts";
+import * as Lanes from "./Lanes.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-Stack.setting("DURABLEHOOKS_MAIL_FROM", "noreply@mail.example.test");
-
-/** Addresses no other run used, so no mail but this run's names them. */
-const run = crypto.randomUUID().slice(0, 8);
-const address = (who: string) => `${who}-${run}@example.test`;
+/** Addresses no other file or run used, so no mail but this file's names them. */
+const address = (who: string) => Lanes.person("alerts", who);
 const owner = address("owner");
 const member = address("member");
-Stack.setting("DURABLEHOOKS_SIGNUP_ALLOWLIST", owner);
 
-const { test, stack } = Stack.make();
+// Sign-in on and mail sent; the owner may sign up.
+const { test, stack } = Stack.make({ signUp: [owner] });
 const { timeout } = Stack;
 
 const password = "correct horse battery staple";

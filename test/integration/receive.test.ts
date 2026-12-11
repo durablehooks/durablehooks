@@ -14,8 +14,8 @@ import { Effect } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off, as `bun run dev` runs it: any environment can be used.
-process.env["DURABLEHOOKS_AUTH"] = "false";
+// Sign-in off, as `bun run dev` runs it (the `open` lane, `Lanes.ts`): any
+// environment can be used.
 
 const { test, stack } = Stack.make();
 const { newEnvironment, timeout } = Stack;

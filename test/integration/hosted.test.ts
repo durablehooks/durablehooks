@@ -51,18 +51,16 @@ import * as StageFiles from "../support/StageFiles.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-// The newcomer signs in with `dh login` to an account that is in no
-// workspace yet, whatever the other tests have given the owner.
-// The teammate is put in a workspace of the owner's, to see none of the
-// owner's saved views.
-process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
-  "Owner@Example.com, Newcomer@Example.com, Teammate@Example.com";
-// The control plane is built as it is deployed, with an operator. Nobody
-// here signs in to it: `admin.test.ts` does.
-process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
-
-const { test, stack } = Stack.make();
+// Sign-in on (the `hosted` lane, `Lanes.ts`), whose sign-up list names
+// these three as a person might write them, in any case. The newcomer
+// signs in with `dh login` to an account that is in no workspace yet,
+// whatever the other tests have given the owner. The teammate is put in a
+// workspace of the owner's, to see none of the owner's saved views. The
+// control plane is built as it is deployed, with operators; nobody here
+// signs in to it: `admin.test.ts` does.
+const { test, stack } = Stack.make({
+  signUp: ["Owner@Example.com", "Newcomer@Example.com", "Teammate@Example.com"],
+});
 const { timeout } = Stack;
 
 const password = "correct horse battery staple";
@@ -670,7 +668,32 @@ beforeAllBun(() => {
 
 afterAllBun(() => localStack.stop(true));
 
-const cliMain = new URL("../../apps/cli/src/main.ts", import.meta.url).pathname;
+/**
+ * `dh`, bundled from its source before the tests, as the end-to-end layer
+ * runs it (`e2e/run.ts`): the same code, started in a third of the time,
+ * which a test that runs it several times spends inside its second
+ * (`Budget.ts`).
+ */
+let cliMain = "";
+let cliBundle = "";
+
+beforeAllBun(async () => {
+  cliBundle = await mkdtemp(join(tmpdir(), "durablehooks-dh-"));
+  const built = await Bun.build({
+    entrypoints: [
+      new URL("../../apps/cli/src/main.ts", import.meta.url).pathname,
+    ],
+    target: "bun",
+    outdir: cliBundle,
+    naming: "dh.js",
+  });
+  if (!built.success) {
+    throw new AggregateError(built.logs, "dh did not build");
+  }
+  cliMain = join(cliBundle, "dh.js");
+});
+
+afterAllBun(() => rm(cliBundle, { recursive: true, force: true }));
 
 /**
  * The environment `dh` runs in: its own config directory, the local stack

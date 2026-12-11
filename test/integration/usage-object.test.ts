@@ -58,22 +58,10 @@ import { Effect, Schema } from "effect";
 import UsageProbe from "./UsageProbe.ts";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off: the probe calls objects by their identifiers.
-process.env["DURABLEHOOKS_AUTH"] = "false";
-process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
-// Delivered to the destination on `localhost`, as `Stack.make` says for
-// its stacks: run alone, this file's dispatcher would otherwise refuse it.
-Stack.setting("DURABLEHOOKS_DESTINATIONS", "any");
-// Every wait near zero, as `Stack.make` gives its stacks, but one retry.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "0.02");
-Stack.setting(
-  "DURABLEHOOKS_USAGE_FLUSH_SECONDS",
-  Stack.nearZero.DURABLEHOOKS_USAGE_FLUSH_SECONDS,
-);
-Stack.setting(
-  "DURABLEHOOKS_QUEUE_BATCH_WAIT",
-  Stack.nearZero.DURABLEHOOKS_QUEUE_BATCH_WAIT,
-);
+// A stack of this file's own making, in a lane of its own (`Lanes.ts`),
+// deployed with its settings: sign-in off, since the probe calls objects
+// by their identifiers; delivered to the destination on `localhost`; and
+// every wait near zero, but one retry.
 
 const UsageStack = Alchemy.Stack(
   "Durablehooks",

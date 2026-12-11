@@ -27,13 +27,10 @@ import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinitio
 import { Effect, Redacted, Schema } from "effect";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off, as `bun run dev` runs it: any environment can be used.
-process.env["DURABLEHOOKS_AUTH"] = "false";
-
-// As a deployed stage sends: to public addresses only.
-Stack.setting("DURABLEHOOKS_DESTINATIONS", "public");
-
-const { test, stack } = Stack.make({ probe: true });
+// Sign-in off, as `bun run dev` runs it: any environment can be used. Sent
+// as a deployed stage sends: to public addresses
+// only, in a lane of its own (`Lanes.ts`), with `ObjectProbe`.
+const { test, stack } = Stack.make();
 
 /** The paths the receiver here was sent, in order. */
 const arrived: Array<string> = [];

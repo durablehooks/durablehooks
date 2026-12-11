@@ -46,41 +46,48 @@ import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinitio
 import { DateTime, Effect, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import * as Lanes from "./Lanes.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-
 const operatorEmail = "operator@example.test";
-const tenantEmail = `tenant-${crypto.randomUUID().slice(0, 8)}@example.test`;
-
-Stack.setting("DURABLEHOOKS_OPERATORS", operatorEmail);
-Stack.setting("DURABLEHOOKS_SIGNUP_ALLOWLIST", tenantEmail);
+const tenantEmail = Lanes.person("secrets-key", "tenant");
 
 /** The variable a local stack's keyring is given in. */
 const keyringSetting = "DURABLEHOOKS_SECRETS_KEYRING";
-// Put back when the file ends; changed below between deploys.
-Stack.setting(keyringSetting, "1:sealing");
 
-const { test, stack, redeploy } = Stack.make();
+// Sign-in on, in a lane of its own (`Lanes.ts`), first deployed with the
+// keyring `1:sealing` and deployed again below with others: the walk
+// covers every environment of the stack, so no other file's are on it.
+const { test, stack, redeploy } = Stack.make({
+  operators: [operatorEmail],
+  signUp: [tenantEmail],
+});
 
 const password = "correct horse battery staple";
 const body = '{"id":"evt_rotation","type":"payment_intent.succeeded"}';
 
-/** What the receiver here was sent. */
-const arrived: Array<{
+interface Arrival {
   readonly headers: Record<string, string>;
   readonly body: string;
-}> = [];
+}
+
+/** Who waits for the receiver's next arrival. */
+const waiting: Array<(arrival: Arrival) => void> = [];
 let receiver: ReturnType<typeof Bun.serve>;
+
+/** The next arrival after this moment: told by the receiver, not polled. */
+const nextArrival = (): Promise<Arrival> =>
+  new Promise((resolve) => waiting.push(resolve));
 
 beforeAllBun(() => {
   receiver = Bun.serve({
     port: 0,
     fetch: async (request) => {
-      arrived.push({
+      const arrival = {
         headers: Object.fromEntries(request.headers),
         body: await request.text(),
-      });
+      };
+      for (const tell of waiting.splice(0)) tell(arrival);
       return new Response("thanks");
     },
   });
@@ -229,11 +236,7 @@ const walk = (cookie: string, reason: string, from: string | null = null) =>
 
 /** Deploys the stack again with another keyring. */
 const withKeyring = (keyring: string) =>
-  Effect.gen(function* () {
-    // `Stack.setting` above puts the variable back when the file ends.
-    process.env[keyringSetting] = keyring;
-    yield* redeploy;
-  });
+  redeploy({ [keyringSetting]: keyring });
 
 /** Stripe's header for the body at now, signed as Stripe signs. */
 const stripeSignature = (secret: string) =>
@@ -359,14 +362,16 @@ test(
     /** Sends one, and waits for its delivery to arrive. */
     const delivered = (environment: Environment, secret: string) =>
       Effect.gen(function* () {
-        const before = arrived.length;
+        // Waiting before sending, so an arrival quicker than the answer
+        // is not missed.
+        const arrival = nextArrival();
         expect(yield* send(environment, secret)).toBe(200);
-        yield* Stack.eventually(
-          Effect.sync(() => arrived.length),
-          (count) => count > before,
-          "the delivery did not arrive",
+        return yield* Effect.promise(() => arrival).pipe(
+          Effect.timeoutOrElse({
+            duration: "20 seconds",
+            orElse: () => Effect.die("the delivery did not arrive"),
+          }),
         );
-        return arrived[arrived.length - 1]!;
       });
 
     // 1. One key: every secret is sealed under it.

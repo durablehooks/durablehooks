@@ -42,16 +42,14 @@ import * as StageFiles from "../support/StageFiles.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-// Only the operator is on the deployment's list: everyone else in this
-// file is let in by an operator.
-process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "operator@example.test";
-process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
-
-const { test, stack } = Stack.make();
-
 const password = "correct horse battery staple";
-const operatorEmail = "operator@example.test";
+const operatorEmail = "operator@admin-environments.example.test";
+
+// Sign-in on (the `hosted` lane, `Lanes.ts`). This file's operator is on the
+// lane's list, and everyone else in this file is let in by an operator. The
+// lane's other files share the stack, so what this file reads of the
+// directory, the log and usage is its own.
+const { test, stack } = Stack.make({ operators: [operatorEmail] });
 const timeout = { timeout: 180_000 };
 
 /** The paths the destination server was sent, in order. */
@@ -255,10 +253,16 @@ const LogPage = Schema.Struct({
   ),
 });
 
-/** The newest entries of the operator log. */
+/**
+ * The newest entries of the operator log that are this file's operator's:
+ * the lane's other files have operators of their own on the same stack.
+ */
 const logged = (cookie: string) =>
   Effect.gen(function* () {
-    const page = yield* admin(cookie, "/v1/log?limit=100");
+    const page = yield* admin(
+      cookie,
+      `/v1/log?limit=100&operator=${operatorEmail}`,
+    );
     return (yield* Schema.decodeUnknownEffect(LogPage)(json(page))).items;
   });
 
@@ -870,7 +874,7 @@ test(
     const halfNamed = yield* admin(cookie, `/v1/log?targetKind=environment`);
     const resumes = yield* admin(
       cookie,
-      "/v1/log?action=environment.resume&outcome=succeeded&operator=OPERATOR@example.test",
+      "/v1/log?action=environment.resume&outcome=succeeded&operator=OPERATOR@ADMIN-ENVIRONMENTS.example.test",
     );
 
     expect(json(history)).toMatchObject({
