@@ -30,7 +30,8 @@
  * allowance and the plan's own.
  */
 import { Database } from "bun:sqlite";
-import { expect } from "bun:test";
+import { afterAll, expect } from "bun:test";
+import { createHmac } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import * as Test from "@alchemy.run/test/Bun";
@@ -52,7 +53,76 @@ const owner = address("owner");
 const limited = address("limited");
 const filled = address("filled");
 
-const { test, stack } = Stack.make({ signUp: [owner, limited, filled] });
+let customer: string | undefined;
+let product: string | undefined;
+const polar = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (
+      request.headers.get("authorization") !== "Bearer test-token" ||
+      request.headers.get("Polar-Version") !== "2026-10"
+    )
+      return new Response(null, { status: 401 });
+    const payload =
+      request.method === "GET"
+        ? {}
+        : ((await request.json()) as Record<string, unknown>);
+    if (url.pathname === "/v1/customers/" && payload["type"] === "team")
+      customer = String(payload["external_id"]);
+    if (url.pathname.startsWith("/v1/customers/"))
+      return customer
+        ? Response.json({
+            id: "team",
+            organization_id: "organization",
+            type: "team",
+            external_id: customer,
+          })
+        : new Response(null, { status: 404 });
+    if (url.pathname === "/v1/checkouts/" && payload["customer_id"] === "team")
+      return Response.json({
+        customer_id: "team",
+        url: url.origin + "/checkout",
+      });
+    if (
+      url.pathname === "/v1/customer-sessions/" &&
+      payload["external_customer_id"] === customer
+    )
+      return Response.json({ customer_portal_url: url.origin + "/portal" });
+    if (url.pathname.startsWith("/v1/subscriptions/")) {
+      if (
+        request.method === "PATCH" &&
+        payload["proration_behavior"] === "invoice"
+      )
+        product = String(payload["product_id"]);
+      const subscription = {
+        id: "sub",
+        product_id: product,
+        customer_id: "team",
+        status: "active",
+        cancel_at_period_end: false,
+        pending_update: null,
+        current_period_start: "2026-12-11T10:13:20Z",
+        current_period_end: "2027-01-11T10:13:20Z",
+      };
+      return Response.json(
+        request.method === "PATCH"
+          ? subscription
+          : {
+              items: product ? [subscription] : [],
+              pagination: { max_page: 1 },
+            },
+      );
+    }
+    return new Response(null, { status: 404 });
+  },
+});
+afterAll(() => polar.stop(true));
+const { test, stack } = Stack.make({
+  polar: polar.url.origin,
+  signUp: [owner, limited, filled],
+});
 
 const password = "correct horse battery staple";
 const timeout = { timeout: 180_000 };
@@ -288,6 +358,79 @@ test(
         asKey.usage.workspace({ params: { workspaceId: quiet.id } }),
       ),
     ).toBe("Forbidden");
+    const params = { workspaceId: workspace.id };
+    expect(
+      yield* outcome(
+        asKey.usage.checkout({ params, payload: { plan: "pro" } }),
+      ),
+    ).toBe("Forbidden");
+    expect(yield* outcome(asKey.usage.portal({ params }))).toBe("Forbidden");
+    const link = yield* api.usage.checkout({
+      params,
+      payload: { plan: "pro" },
+    });
+    expect(link.url).toBe(polar.url.origin + "/checkout");
+    expect(
+      yield* outcome(api.usage.checkout({ params, payload: { plan: "pro" } })),
+    ).toBe("BillingConflict");
+    expect(customer).toBe(workspace.id);
+    product = "prod-pro";
+    const { apiUrl } = yield* stack;
+    const body = JSON.stringify({
+      type: "subscription.active",
+      data: {
+        customer: {
+          external_id: workspace.id,
+          organization_id: "organization",
+        },
+      },
+    });
+    const timestamp = String(
+      Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
+    );
+    const signature = createHmac(
+      "sha256",
+      Buffer.from("MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "base64"),
+    )
+      .update("msg." + timestamp + "." + body)
+      .digest("base64");
+    const send = (text: string) =>
+      Effect.promise(
+        async () =>
+          (
+            await fetch(apiUrl + "/v1/billing/polar", {
+              method: "POST",
+              body: text,
+              headers: {
+                "webhook-id": "msg",
+                "webhook-timestamp": timestamp,
+                "webhook-signature": "v1," + signature,
+              },
+            })
+          ).status,
+      );
+    expect(yield* send(body + " ")).toBe(403);
+    expect(yield* send(body)).toBe(202);
+    expect(yield* send(body)).toBe(202);
+    yield* Stack.eventually(
+      webhook(environment.slug),
+      (r) => r.status === 200,
+      "a purchased plan releases refused ingest even without a new report",
+    );
+    yield* Stack.eventually(
+      api.usage.workspace({ params }),
+      (r) => r.billing && r.plan.name === "pro",
+      "Pro is active",
+    );
+    expect((yield* api.usage.portal({ params })).url).toBe(
+      polar.url.origin + "/portal",
+    );
+    yield* api.usage.change({ params, payload: { plan: "scale" } });
+    yield* Stack.eventually(
+      api.usage.workspace({ params }),
+      (r) => r.billing && r.plan.name === "scale",
+      "Scale upgrade",
+    );
   }),
   timeout,
 );
