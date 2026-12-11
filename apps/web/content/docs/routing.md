@@ -26,10 +26,10 @@ answer 503`. A route to a destination that is failing, or whose
 deliveries ran out of retries, is drawn red and dashed. A destination no
 source is connected to is marked **Not connected**.
 
-A source that sent webhooks in the last day but that the routing does not
-name is drawn after the others, dashed, **Not in routing**: the first
-three such sources by name, and the rest only in the table below. Its row below
-has **Connect**, which sends it to a destination. The map offers nothing
+Of the sources that sent webhooks in the last day but that the routing
+does not name, the three busiest are drawn after the others, dashed,
+**Not in routing**; the Sources table below lists the rest. Each one's
+row there has **Connect**, which sends it to a destination. The map offers nothing
 to do; the tables below do.
 
 Below the map are the two ends, each a table:

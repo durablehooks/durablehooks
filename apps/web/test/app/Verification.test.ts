@@ -1020,14 +1020,17 @@ describe("the map's sides and words", () => {
   });
 
   test("the few sources routing does not name it draws, the busiest first", () => {
+    // By name, as the sources' overview sends them.
     const listed = [
-      { name: "stripe", inRouting: true },
-      { name: "zeta", inRouting: false },
-      { name: "alpha", inRouting: false },
-      { name: "beta", inRouting: false },
-      { name: "gamma", inRouting: false },
+      { name: "alpha", inRouting: false, counts: { received: 2 } },
+      { name: "delta", inRouting: false, counts: { received: 9 } },
+      { name: "gamma", inRouting: false, counts: { received: 1 } },
+      { name: "kappa", inRouting: false, counts: { received: 9 } },
+      { name: "stripe", inRouting: true, counts: { received: 40 } },
+      { name: "zeta", inRouting: false, counts: { received: 12 } },
     ];
-    expect(RoutingMap.unroutedOf(listed)).toEqual(["zeta", "alpha", "beta"]);
+    // zeta is the busiest; delta and kappa tie, and go by name.
+    expect(RoutingMap.unroutedOf(listed)).toEqual(["zeta", "delta", "kappa"]);
     expect(RoutingMap.unroutedShown).toBe(3);
   });
 });
