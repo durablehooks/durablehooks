@@ -24,6 +24,7 @@
  * (`test/integration/deliver.test.ts`; the Issues badge in the dashboard is
  * `dashboard-replay.test.ts`'s); the alert posted to a webhook when it opens
  * and is resolved (`test/integration/alerts.test.ts`,
+ * `apps/environment/test/Alerts.test.ts`,
  * `apps/cli/test/AlertsFormat.test.ts`); and, as expected failures, that a
  * dropped connection and a refused one say so, not only "Transport error"
  * (`test/integration/deliver.test.ts`).

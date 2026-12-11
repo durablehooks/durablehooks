@@ -57,11 +57,14 @@ requests`, `dh activity` and `dh listen` say.
 - **The docs**: `/docs/verifying-signatures` and
   `/docs/signed-deliveries`, and the pages they touch.
 
-Checked through the stack by `test/integration/signatures.test.ts`
-(secrets, verifying, the sources' overview, checking again, test events),
+Checked on the object in Bun by `apps/environment/test/Secrets.test.ts`,
+`Verifying.test.ts` (verifying, the sources' overview),
+`CheckingAgain.test.ts` and `TestEvents.test.ts`; through the stack by
+`test/integration/signatures.test.ts` (what the API refuses, `no-store`,
+one environment's secrets not another's, ingest's 401),
 `apps/environment/test/Signing.test.ts` (a retry's signatures made fresh),
-`apps/environment/test/Taking.test.ts` (a machine's `Take` signed), `hosted.test.ts` (who may), `usage-object.test.ts`
-and `usage.test.ts` (the meter), `admin-tenants.test.ts` (what an
+`apps/environment/test/Taking.test.ts` (a machine's `Take` signed), `hosted.test.ts` (who may),
+`apps/environment/test/Usage.test.ts` and `usage.test.ts` (the meter), `admin-tenants.test.ts` (what an
 operator sees), `secrets-key.test.ts` (a rotation, as an operator does it and
 without the walk); from
 outside by the journeys
@@ -1166,13 +1169,14 @@ contexts/signatures apps/cli`. An HMAC is made once per key and
    credentials are.
 2. **Secrets**: the table, `Secrets`, `Cipher` on the Secrets Store key,
    the bootstrap's key, the object's calls, the endpoints, `dh secrets`.
-   Checked by `adapters/sqlite/test`, `signatures.test.ts` and
-   `hosted.test.ts`.
+   Checked by `adapters/sqlite/test`, `apps/environment/test/Secrets.test.ts`,
+   `signatures.test.ts` and `hosted.test.ts`.
 3. **Verify at receive**: `sources` in the config file and in
    `RoutingDefinition`, the join in `receive`, the columns, 401, held and
    report mode, the list filter, the change log, the counts and the
-   meter, and what `dh` says. Checked by `signatures.test.ts`,
-   `usage-object.test.ts`, `usage.test.ts` and the `verification` journey.
+   meter, and what `dh` says. Checked by
+   `apps/environment/test/Verifying.test.ts` and `Usage.test.ts`,
+   `signatures.test.ts`, `usage.test.ts` and the `verification` journey.
 4. **Sign at hand-out**: `DeliverySigning`, the table of headers, a
    delivery left pending when it cannot be signed, overlap while a secret
    is rolled, `dh listen`'s lines. Checked by
@@ -1182,7 +1186,8 @@ contexts/signatures apps/cli`. An HMAC is made once per key and
    Acme receivers verify as Stripe's library does.
 5. **Check again, and test events**: `Rechecks`, `packages/fixtures`, the
    test endpoint with its faults, `dh trigger`, `dh requests verify`.
-   Checked by `signatures.test.ts` and the `verification` journey.
+   Checked by `apps/environment/test/CheckingAgain.test.ts` and
+   `TestEvents.test.ts` and the `verification` journey.
 6. **The dashboard.** Checked by `apps/web/test/app` and the
    `dashboard-signatures` journey.
 7. **Operators, the canary, the docs, the site.** Checked by

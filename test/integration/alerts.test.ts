@@ -5,23 +5,26 @@
  * destination fails until the test fixes it, a webhook receiver on this
  * machine, and the local mailbox (`Mailbox.ts`).
  *
- * - who is told is set and read through the API: mail, and the webhook,
- *   which no answer ever carries (only its host and last four), every
- *   answer `no-store`;
+ * - who is told is set by a member and read through the API: mail, and
+ *   the webhook, which no answer ever carries (only its host and last
+ *   four), every answer `no-store`;
  * - the destination fails: an issue opens, and one alert is posted to the
  *   webhook in Slack's shape and one mailed to each member, naming them in
  *   its first line;
- * - another issue of that destination opens within 15 minutes: held by
- *   the rate rule, nothing is sent (telling it once the window is over is
- *   the unit tests', `adapters/sqlite/test/Alerts.test.ts`);
- * - a delivery succeeds: the issue that was told is resolved, and that is
- *   posted and mailed; the held one is told nothing;
+ * - a delivery succeeds: the issue is resolved, and that is posted and
+ *   mailed;
  * - a test alert goes the same way, marked as a test;
- * - mail is refused where it is not offered, and the webhook removed is
- *   posted nothing.
+ * - the webhook removed, a test goes by mail alone;
+ * - an address that is not one is refused without being quoted.
  *
- * A destination that is not a public address is refused on a stack that
- * sends only to public ones in `destinations.test.ts`.
+ * What the object decides (who is told, the rate rule holding a second
+ * issue within 15 minutes, which issues' openings and resolvings are
+ * handed to the alerts queue, nobody to tell a test to) is
+ * `apps/environment/test/Alerts.test.ts`'s, on the object itself; telling
+ * a held one once the window is over, `adapters/sqlite/test/
+ * Alerts.test.ts`'s. A destination that is not a public address is
+ * refused on a stack that sends only to public ones in
+ * `destinations.test.ts`.
  */
 import {
   afterAll as afterAllBun,
@@ -51,9 +54,8 @@ const password = "correct horse battery staple";
 
 /** What the receiver was posted, by path. */
 const posted: Array<{ readonly path: string; readonly body: unknown }> = [];
-/** The destination's keys that now answer 200, and those that answer 503. */
+/** The destination's keys that now answer 200. */
 const fixed = new Set<string>();
-const unavailable = new Set<string>();
 let server: ReturnType<typeof Bun.serve>;
 
 beforeAllBun(() => {
@@ -69,9 +71,7 @@ beforeAllBun(() => {
         const key = url.pathname.slice("/until-fixed/".length);
         return fixed.has(key)
           ? new Response("fixed")
-          : new Response("still broken", {
-              status: unavailable.has(key) ? 503 : 500,
-            });
+          : new Response("still broken", { status: 500 });
       }
       return new Response("thanks");
     },
@@ -145,7 +145,7 @@ const eventually = (check: () => boolean) =>
   Stack.eventually(Effect.sync(check), Boolean, "not yet");
 
 test(
-  "a failing destination is alerted by webhook and mail when its issue opens and when it is resolved, at most once in 15 minutes",
+  "a failing destination is alerted by webhook and mail when its issue opens and when it is resolved",
   Effect.gen(function* () {
     const { ingestUrl } = yield* stack;
     const key = crypto.randomUUID();
@@ -184,17 +184,13 @@ test(
       }),
     });
 
-    // Nobody is told at first, and a test has nobody to go to.
+    // Nobody is told at first, and mail is offered: this stack sends it.
     const none = yield* ownerApi.alerts.get({ params: { environmentId } });
     expect(none).toMatchObject({
       mail: false,
       mailOffered: "yes",
       webhook: null,
     });
-    const nothing = yield* ownerApi.alerts
-      .test({ params: { environmentId } })
-      .pipe(Effect.flip);
-    expect(nothing._tag).toBe("NothingToAlert");
 
     // Mail and the webhook, set by the member: the address is never said.
     const set = yield* memberApi.alerts.set({
@@ -258,18 +254,7 @@ test(
     expect(mail).toContain("billing is failing: 500 Internal Server Error");
     expect(mail).not.toContain("until-fixed");
 
-    // Another kind of failure of the same destination, within 15 minutes:
-    // held, and nothing is sent.
-    unavailable.add(key);
-    const second = yield* Stack.post(ingestUrl, environment.slug, "/stripe");
-    yield* Stack.settled(ownerApi, environmentId, second.deliveries[0]!);
-    const live = yield* ownerApi.issues.list({
-      params: { environmentId },
-      query: { state: "live" },
-    });
-    expect(live.items.map((each) => each.kind).sort()).toEqual(["500", "503"]);
-
-    // It answers again: both resolve, and only the one told is told.
+    // It answers again: the issue resolves, and that is told.
     fixed.add(key);
     yield* ownerApi.deliveries.replay({
       params: { environmentId, deliveryId: first.deliveries[0]! },
@@ -282,10 +267,10 @@ test(
     );
 
     // A test, the same way, to everyone who is told. It leaves on the
-    // alerts queue after anything the held issue would have sent, and the
-    // queue hands the alerter one batch at a time, the next once it has
-    // sent the last: so once the test is posted and mailed, anything else
-    // would have been too.
+    // alerts queue after anything else the object sent, and the queue
+    // hands the alerter one batch at a time, the next once it has sent the
+    // last: so once the test is posted and mailed, anything else would
+    // have been too.
     const tested = yield* ownerApi.alerts.test({ params: { environmentId } });
     expect(tested.channels).toEqual(["mail", "webhook"]);
     yield* eventually(

@@ -238,7 +238,9 @@ deliveries, attempts and change log rows with them); a held one is kept
 a paused environment) stays until that delivery settles, so the days are
 not a deadline. Unset, the default here and on `prod` today, nothing is
 deleted. A value that is not a whole number of days stops the stack from
-starting. Only `test/integration/retention.test.ts` sets it.
+starting. The integration tests' open lane sets 30
+(`test/integration/Lanes.ts`), and what it prunes is tested on the object
+in Bun (`apps/environment/test/Retention.test.ts`).
 
 `DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT`,
 `DURABLEHOOKS_DEV_WEB_PORT` and `DURABLEHOOKS_DEV_ADMIN_PORT` change the

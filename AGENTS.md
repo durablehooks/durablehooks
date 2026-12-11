@@ -35,10 +35,19 @@ are quicker still.
   `bootstrap/`, docs: nothing more. The unit tests cover them. Never run
   the bootstrap stack to check it: it changes the real account and
   repository.
+- What the environment object decides (a rule, a count, a wire shape, an
+  error, a timing): `bun test apps/environment`, on the object built in
+  Bun (`apps/environment/test/support/ObjectHarness.ts`), with the clock
+  moved. A new test of one goes there; the integration layer is for what
+  only workerd or another Worker shows.
 - `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/meter`,
   `apps/notifier`, `apps/api`, `apps/admin`, `packages/api`,
   `alchemy.run.ts`: the integration file for that path.
-  `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
+  `receive.test.ts` is in through ingest and read back (every method, a
+  body at the limit and over it, a column or a search the API refuses,
+  the deployment's retention reaching the object), and what the object
+  decides of a list and of retention is `apps/environment/test/
+Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts, end to end, and
   what the object decides of them (retries on the schedule, replays,
   signing, issues, the timeline) is `bun test apps/environment`, on the
@@ -55,9 +64,7 @@ are quicker still.
   and `Outcome`, watchers' replay and limit, `ListenerChanged`) is
   `apps/environment/test/Listening.test.ts`, `Taking.test.ts` and
   `Watching.test.ts`, on sockets modelled as workerd's
-  (`test/support/Sockets.ts`); `retention.test.ts` is a request
-  pruned by the object's alarm, the stack deployed again with a shorter
-  retention; `hosted.test.ts` is
+  (`test/support/Sockets.ts`); `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments, saved views and
   `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
@@ -85,10 +92,12 @@ are quicker still.
   `usage.test.ts` is usage through the whole pipeline (ingest, the
   meter, the ledger, the admin API's usage reads: the Overview, workspaces
   ranked and listed, one workspace, one environment; a deleted
-  environment's last usage), and `usage-object.test.ts` the object's side alone (its
-  reports, re-sending, settling, a purge's final reports, a held webhook
-  on `requests_rejected`), on a stack of its own with a probe Worker in
-  the meter's place.
+  environment's last usage), and `usage-object.test.ts` the object's
+  reports on the real usage queue, sent again and settled back, on a
+  stack of its own with a probe Worker in the meter's place; what the
+  object counts and reports, and when (a replay's delivery, a pause, a
+  purge's final reports, a held webhook on `requests_rejected`, a test
+  event on no meter), is `apps/environment/test/Usage.test.ts`.
   `notices.test.ts` is notices through the stack (the Slack channels
   chosen in the control plane, nothing posted before, one refused, and
   chosen again; a sign-up and a new
@@ -100,23 +109,30 @@ are quicker still.
   daily digest, and every hourly check reading the stack's databases;
   and an error in another Worker, heard as its Tail Worker, said once,
   counted and rolled up, while a destination's 503 is said as nothing).
-  `signatures.test.ts` is signatures through the stack: a source's and a destination's secrets (set, listed by their
-  last four, rolled, revealed, `no-store`, one environment's not
-  another's), verifying in through ingest (verified, held with a 401,
-  report mode, a `verify` or a secret refused), the sources' overview and
-  held webhooks in the activity, checking held webhooks again (delivered
-  with a provider's signature made fresh), and test events with each
-  fault. `apps/environment/test/Signing.test.ts` holds a retry's signatures made fresh,
+  `signatures.test.ts` is what only the stack shows of signatures: a
+  secret the API refuses (space around it, kept past seven days, one the
+  scheme cannot use), two first reveals at once one secret, `no-store`,
+  one environment's secrets not another's, a held webhook answered 401
+  by ingest, and a `verify` refused. What the object decides is
+  `apps/environment/test/`: `Secrets.test.ts` (set, listed by their last
+  four, rolled, revealed), `Verifying.test.ts` (verified, held, report
+  mode, the sources' overview and held webhooks in the activity),
+  `CheckingAgain.test.ts` (checking held webhooks again, delivered with
+  a provider's signature made fresh, and their timelines) and
+  `TestEvents.test.ts` (test events with each fault).
+  `apps/environment/test/Signing.test.ts` holds a retry's signatures made fresh,
   `apps/environment/test/Taking.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
   manage secrets, and `admin-tenants.test.ts` what an operator sees of a
   source.
   `alerts.test.ts` is alerts through the stack, with sign-in and mail on:
   who is told set by a member, the webhook never answered and `no-store`,
   a failing destination's issue posted to a stand-in webhook in Slack's
-  shape and mailed to each member (`Mailbox.ts`), a second issue of it held
-  by the rate rule, the resolving told, a test alert, an address that is
-  not one refused; `destinations.test.ts` also holds an alert webhook on
-  this machine refused at set and at send with `public`.
+  shape and mailed to each member (`Mailbox.ts`), the resolving told, a
+  test alert, an address that is not one refused; the object's side (a
+  second issue held by the rate rule, what is handed to the alerts
+  queue) is `apps/environment/test/Alerts.test.ts`;
+  `destinations.test.ts` also holds an alert webhook on this machine
+  refused at set and at send with `public`.
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service, its `verified` and `forged` scenarios included, and a
   service that is behind (no `sources`, no secret endpoints). To see it against the real thing, run it beside a local

@@ -23,7 +23,8 @@
  * `webSocketMessage` (a `ping` the auto-response does not match, `Take`,
  * `Outcome`) and `webSocketClose` (one with no code, a cut). `alarm` is
  * reached by every retry (`deliver.test.ts`) and every usage report
- * (`usage-object.test.ts`); that the sweep it runs nudges a machine again
+ * (`usage-object.test.ts`, and `receive.test.ts`, whose stored request
+ * asks for retention's wake-up); that the sweep it runs nudges a machine again
  * for a delivery that fell due is `adapters/sqlite/test/Deliveries.test.ts`'s,
  * on a clock it moves. A socket reaching its hour is a rule tested in a
  * table (`apps/environment/test/Watcher.test.ts`); no test waits an hour.

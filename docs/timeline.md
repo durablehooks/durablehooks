@@ -361,8 +361,9 @@ named, never `verify`, and says which it ran.
 3. **The object and the API.** The two RPC calls and endpoints, the
    claim, `Take` and `Outcome`, `docs/relay.md`. Checked with
    `apps/environment/test/Timeline.test.ts` (retries, replay, the timeline
-   read back), `signatures.test.ts` (Verify: verified, held, checked again;
-   what was sent shows no signature's value) and
+   read back), `apps/environment/test/CheckingAgain.test.ts` (Verify:
+   verified, held, checked again; what was sent shows no signature's
+   value) and
    `apps/environment/test/Taking.test.ts` (a machine's attempt, an
    `Outcome` without headers).
 4. **The dashboard.** The axis and words with their tests, the
