@@ -440,7 +440,13 @@ describe("the home page", () => {
       // Verification is a source's to turn on, and a key does not do what
       // only a person may (its workspace, keys, members, saved views).
       "is verified",
+      "verified · stored",
       "everything the dashboard",
+      // A search reads the first 256 KiB of a body, of up to 5 MiB.
+      "any value in its body",
+      // A sender's own `webhook-*` headers go as sent, with no signature of
+      // ours, and a delivery to a machine is not retried.
+      "every delivery to your app",
     ]) {
       expect({ claim, said: text.includes(claim) }).toEqual({
         claim,

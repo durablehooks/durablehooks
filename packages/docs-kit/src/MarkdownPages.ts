@@ -16,7 +16,7 @@
  * names in its head, and a sitemap leaves out.
  */
 import type { Manifest, Page } from "./Manifest.ts";
-import { toMarkdown } from "./ToMarkdown.ts";
+import { headingText, lineText, toMarkdown } from "./ToMarkdown.ts";
 
 /**
  * Where a page's Markdown is: its address with `.md` added. A site at the
@@ -32,6 +32,17 @@ export interface Options {
 
 /** Text on one line, for a heading or a line of its own. */
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * A title and a description, as the heading and the quote under it, each
+ * on one line and read as text: a title's `#` or a description's `*` is
+ * theirs, never Markdown's.
+ */
+const head = (title: string, description: string | null): Array<string> => [
+  `# ${headingText(oneLine(title))}`,
+  "",
+  ...(description === null ? [] : [`> ${lineText(oneLine(description))}`, ""]),
+];
 
 const originOf = (options: Options): string =>
   options.origin?.replace(/\/+$/, "") ?? "";
@@ -61,11 +72,7 @@ export const pageMarkdown = (
   options: Options = {},
 ): string =>
   [
-    `# ${oneLine(page.title)}`,
-    "",
-    ...(page.description === null
-      ? []
-      : [`> ${oneLine(page.description)}`, ""]),
+    ...head(page.title, page.description),
     toMarkdown(page.document, { link: linkFor(manifest, originOf(options)) }),
     "",
   ].join("\n");
@@ -80,16 +87,10 @@ export const llmsFullTxt = (
   options: Options = {},
 ): string => {
   const origin = originOf(options);
-  const head = [
-    `# ${oneLine(manifest.title)}`,
-    "",
-    ...(manifest.description === null
-      ? []
-      : [`> ${oneLine(manifest.description)}`, ""]),
-  ].join("\n");
+  const top = head(manifest.title, manifest.description).join("\n");
   const pages = manifest.pages.map(
     (page) =>
       `---\n\nSource: ${origin}${page.path}\n\n${pageMarkdown(manifest, page, options).trim()}\n`,
   );
-  return [head, ...pages].join("\n");
+  return [top, ...pages].join("\n");
 };

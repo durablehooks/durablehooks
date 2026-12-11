@@ -168,6 +168,39 @@ describe("what Markdown would read as syntax", () => {
   });
 });
 
+describe("what a naive writer would turn into other syntax", () => {
+  test("tildes, a heading's closing hash and a bang before a link stay text", () => {
+    readsBack("\\~\\~gone\\~\\~, about \\~5, and \\~\\~\\~ not a fence");
+    readsBack("## foo \\#");
+    readsBack("## \\#");
+    readsBack("## C#");
+    readsBack("Look\\![a link](/b), and wow!");
+  });
+
+  test("a link's address keeps an entity's text, and its title a final backslash", () => {
+    readsBack("[a](https://example.com/?q=&amp;copy;) and [b](/x\\y)");
+    readsBack('[a](/outside "trail\\\\") and ![b](/c.png "say \\"hi\\"")');
+  });
+
+  test("a code span keeps the spaces at its edges, and a fence its info string", () => {
+    readsBack("Here `  x  `, and ` ` alone.");
+    readsBack(["~~~bash [ab]`", "code", "~~~"].join("\n"));
+    readsBack(["~~~~bash [a`b]", "~~~", "````", "~~~~"].join("\n"));
+  });
+
+  test("emphasis right after emphasis stays two", () => {
+    readsBack("_a_*b*, **a**_b_, *a*__b__.");
+  });
+
+  test("a list straight after a list of its kind stays a list of its own", () => {
+    readsBack(["1. a", "", "1) b", "", "1. c"].join("\n"));
+    readsBack(["- a", "", "* b", "", "+ c"].join("\n"));
+    readsBack(
+      ["- a", "", "::::Steps", ":::CodeGroup", "* b", ":::", "::::"].join("\n"),
+    );
+  });
+});
+
 test("every link goes through what the caller gives", () => {
   const written = toMarkdown(parsed("[a](/x) and ![b](/y.png)"), {
     link: (url) => `https://example.com${url}`,

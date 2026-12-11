@@ -7,6 +7,7 @@ import {
   pageMarkdown,
 } from "../src/MarkdownPages.ts";
 import { manifest } from "./fixtures.ts";
+import { MarkdownParser } from "@effect/ui/html";
 
 const pageAt = (path: string) => {
   const page = manifest.pages.find((each) => each.path === path);
@@ -85,4 +86,30 @@ test("llms-full.txt is every page in reading order, each after a rule and its ad
   for (const page of manifest.pages) {
     expect(full).toContain(pageMarkdown(manifest, page, options).trim());
   }
+});
+
+test("a title and a description are text, whatever they hold", () => {
+  const page = {
+    ...pageAt("/docs/reference"),
+    title: "Keep #",
+    description: "# Not a *heading*",
+  };
+  const markdown = pageMarkdown(manifest, page);
+  const [heading, quote] = MarkdownParser.parseMarkdown(markdown).blocks;
+
+  expect(heading).toMatchObject({
+    _tag: "Heading",
+    content: [{ _tag: "Text", value: "Keep #" }],
+  });
+  expect(quote).toMatchObject({
+    _tag: "Blockquote",
+    blocks: [
+      {
+        _tag: "Paragraph",
+        content: [{ _tag: "Text", value: "# Not a *heading*" }],
+      },
+    ],
+  });
+  const full = llmsFullTxt({ ...manifest, title: "Kit #" });
+  expect(full.startsWith("# Kit \\#\n")).toBe(true);
 });

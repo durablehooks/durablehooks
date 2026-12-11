@@ -189,6 +189,6 @@ export const Diagram = <M>(h: Html.H<M>) => {
       h.svgText
         .attrs({ x: "430", y: "210", "text-anchor": "middle" })
         .class(cn("fill-faint-foreground font-mono text-2xs"))
-        .children("verified · stored · retried"),
+        .children("stored · queued · retried"),
     );
 };

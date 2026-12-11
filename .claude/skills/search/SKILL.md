@@ -43,8 +43,31 @@ The argument picks one; with none, run `audit`.
 Read, don't guess: `apps/web/src/site/Docs.ts` (the navigation),
 `apps/web/content/docs/**/*.md` (frontmatter and headings),
 `apps/web/src/site/Content.ts` and `Links.ts` (the site's pages), and
-the ledger. `bun run build` writes the manifest, `llms.txt` and the
-sitemap's pages; read them as a crawler would.
+the ledger.
+
+Then read what a crawler is served. `bun run build` writes only the docs'
+manifest: the pages, each page's `.md`, `llms.txt`, `llms-full.txt`,
+`robots.txt` and the sitemap are rendered by the web Worker when it
+runs, and the sitemap and canonical addresses only with the site's
+origin. Render them as the Worker does, with the origin, as
+`apps/web/test/site` does, after `bun run build`:
+
+```bash
+cd apps/web && bun -e '
+import { Effect, Option } from "effect";
+import * as Links from "./src/site/Links.ts";
+import * as Render from "./src/site/Render.ts";
+const site = await Effect.runPromise(
+  Render.render(Links.defaults, Option.some("https://durablehooks.com")),
+);
+for (const [path, body] of [...site.texts, ...site.xml]) console.log(`== ${path}\n${body}`);
+'
+```
+
+`site.pages` and `site.markdown` hold each page's HTML and Markdown by
+path. Compare with the live site (`curl` its `/llms.txt`, `/sitemap.xml`,
+`/robots.txt` and a page): what is deployed may be behind the branch.
+The report says which of these it read, and which it could not.
 
 ## 2. Edit: what is no longer true
 
@@ -76,7 +99,7 @@ Look in this order, and give each Add the evidence that it is asked:
 
 1. **What the product does that no page says.** `git log main
 --since=<last audit>` for features merged since; each provider in
-   `contexts/signatures/src/domain/presets/Presets.ts` and
+   `contexts/signatures/src/domain/Presets.ts` and
    `packages/fixtures/src/Fixtures.ts` without a guide.
 2. **What people ask.** Search (`WebSearch`) the question as a person
    would put it, and read who answers it: the provider's own docs,

@@ -55,7 +55,8 @@ JSON body as a column of the list: type a path into the body, such as
 three. A value is shown as it reads: text without quotes (`usd`), a
 number or `true` as it is, `null` where the body says null, an object or
 a list as JSON, and a dash where a body has nothing there or is not JSON.
-A value longer than 200 characters is cut, ending in `…`. Remove a column with its **×** in
+A value whose JSON, quotes and escapes included, is longer than 200
+characters is cut there, ending in `…`. Remove a column with its **×** in
 the same place. The columns are part of the address, like the filters, so
 a link shows them too.
 
@@ -160,12 +161,12 @@ new test event from the same source: see
 The **Timeline** card has a row for each stage, with how it stands in a
 word, then a lane for each delivery, under its destination's name:
 
-| Row          | What it says                                                                                                                                                                                                                                               |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Received** | When it arrived, on the line of time.                                                                                                                                                                                                                      |
-| **Verify**   | **Verified**, **Held**, or **Failed, delivered** when its source only reports. **Released** for a held webhook checked again and delivered without passing, since its source no longer verifies or only reports. **Not verified** when it does not verify. |
-| **Route**    | **Routed**; **Skipped** for a held webhook; **Not routed** when its source goes nowhere.                                                                                                                                                                   |
-| **Deliver**  | A lane per delivery, each **Delivered**, **Retrying** (**Due** before its first attempt), **Waiting** (for your machine), **Paused**, **Pending** or **Failed**. With none, **Skipped**.                                                                   |
+| Row          | What it says                                                                                                                                                                                                                                                                       |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Received** | When it arrived, on the line of time.                                                                                                                                                                                                                                              |
+| **Verify**   | **Verified**, **Held**, or **Failed, delivered** when its source only reports, a held webhook checked again under report mode included. **Released** for a held webhook checked again and delivered since its source no longer verifies. **Not verified** when it does not verify. |
+| **Route**    | **Routed**; **Skipped** for a held webhook; **Not routed** when its source goes nowhere.                                                                                                                                                                                           |
+| **Deliver**  | A lane per delivery, each **Delivered**, **Retrying** (**Due** before its first attempt), **Waiting** (for your machine), **Paused**, **Pending** or **Failed**. With none, **Skipped**.                                                                                           |
 
 A stage that did nothing for this webhook is drawn grey. Why it stands as
 it does is its detail, below the card: choose its row. Every row shares
@@ -283,12 +284,14 @@ not connect) and when, how many deliveries are retrying and when the next
 attempt is, and how many ran out of retries, as in `503 Service
 Unavailable · 2m ago · 12 retrying · next attempt in 2 min · 3 failed, not
 retried`, with **View 12 deliveries** and **View 3 failed**. A destination
-with deliveries that ran out of retries and none retrying has a banner of
-its own, **Deliveries to billing failed** (`503 Service Unavailable · 1h
-ago · 3 failed, not retried`), with **View 3 failed**. More than two
-destinations that need you are one banner, **3 destinations need
-attention**, naming them, with **View pending deliveries** and **View
-failed deliveries**. The first banner also has **Set up alerts**, or
+that is not failing but has deliveries that ran out of retries has a
+banner of its own, **Deliveries to billing failed**, with what it last
+answered and what failed (`503 Service Unavailable · 1h ago · 3 failed,
+not retried`), and **View 3 failed**. More than two destinations that
+need you are one banner, **3 destinations need attention**, naming them,
+with **View pending deliveries** when one of them is failing and **View
+failed deliveries** when one has deliveries that ran out of retries. The
+first banner also has **Set up alerts**, or
 **Alerts on** once someone is told. A source that verifies with
 no secret, or from which everything failed verification in the last day,
 has one too, which leads to its screen.

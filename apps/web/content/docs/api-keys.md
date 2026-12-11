@@ -56,8 +56,9 @@ or members, or use saved views: those need a person signed in.
 Revoking stops the key, not what it read: a signing secret it revealed
 still signs for its destination until that secret is rolled. So after
 revoking a key that leaked, roll each destination's signing secret with
-**Don't keep**, set each source's secret again, and check **Alerts** in
-the environment's **Settings**.
+**Don't keep**, set each source's secret again, and **Replace** the alert
+webhook under **Alerts** in the environment's **Settings**: it shows only
+the webhook's host and last four, which a key's own address could match.
 
 ## From the terminal
 

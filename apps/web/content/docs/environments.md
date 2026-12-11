@@ -16,8 +16,8 @@ Your first sign-in gives you a workspace, `Personal`, with one environment,
 The bar across the top of the dashboard names the workspace and the
 environment you are in, after the mark, with a slash between them. Open the
 workspace's name to choose another workspace, and the environment's name to
-choose another environment of this one; each environment is listed with the
-short name its ingest address ends in. On a narrow window the bar wraps,
+choose another environment of this one; each environment not linked from
+a machine is listed with the short name its ingest address ends in. On a narrow window the bar wraps,
 and its menu button opens the sidebar under it.
 
 Under **Linked from a machine**, your own local environment comes first,

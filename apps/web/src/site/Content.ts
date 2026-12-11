@@ -434,7 +434,7 @@ export const receive: FeatureBand = {
     {
       icon: "Search",
       title: "Search every payload",
-      body: "Find a webhook by any value in its body or headers.",
+      body: "Find a webhook by a value in its body or headers.",
       preview: lines(
         line(clip("data.object.customer:cus_8x2f")),
         line(
@@ -459,7 +459,7 @@ export const deliver: FeatureBand = {
   direction: "out",
   kicker: { icon: "ArrowUpRight", text: "Deliver" },
   heading: "Reliability you don't have to build",
-  lede: "Every delivery to your app is signed, retried and traced.",
+  lede: "Deliveries to your app are signed, retried and traced.",
   tiles: [
     {
       icon: "Refresh",

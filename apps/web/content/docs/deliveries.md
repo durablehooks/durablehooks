@@ -119,13 +119,14 @@ it when your app is ready.
 
 :::Callout{tone="warning" title="A provider's signature can be too old for a late retry"}
 Some libraries refuse a provider's signature older than a few minutes:
-Stripe's allow five by default. For a source that
-[verifies](/docs/verifying-signatures) as Stripe, Standard Webhooks, Svix,
-or an HMAC of your own with a `timestamp`, the provider's signature is made
-again at every attempt, so a retry or a
-replay passes. For any other source each attempt carries the signature as
-the provider sent it: if your app checks its age, allow for the retries
-you want it to accept, or check
+Stripe's allow five by default. For a webhook that was
+[verified](/docs/verifying-signatures) as Stripe, Standard Webhooks, Svix,
+or an HMAC of your own with a `timestamp`, while its source still verifies
+that way, the provider's signature is made again at every attempt, so a
+retry or a replay passes. Any other webhook, one that failed in report
+mode or arrived before its source verified included, carries the
+signature as the provider sent it at every attempt: if your app checks
+its age, allow for the retries you want it to accept, or check
 [ours](/docs/signed-deliveries#checking-it-in-your-app) instead, which is
 made at every attempt.
 :::

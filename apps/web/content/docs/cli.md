@@ -80,7 +80,8 @@ included, and once it is applied warns on standard error of each source
 that verifies with no secret (every webhook from it will be held, or
 under report mode fail), with the command that sets one, and of each
 source in report mode that has one (webhooks that fail verification are
-delivered).
+delivered). It reads the sources for these once routing is applied; if
+that read fails, it warns of nothing, so check with `dh secrets list`.
 
 `dh apply` replaces routing whole, so it refuses a file that leaves out a
 destination or connection added in the dashboard since the file was last
