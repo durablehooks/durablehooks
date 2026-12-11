@@ -272,6 +272,40 @@ describe("DestinationHealth's words", () => {
       "200 OK · 2m ago · 1 failed, not retried",
     );
     expect(failed(answered(200))?.title).toBe("A delivery to billing failed");
+    // Nothing retrying: no link to what waits.
+    expect(failed(answered(200))?.actions).toEqual([
+      { label: "View 1 failed", status: "failed", destination: "billing" },
+    ]);
+  });
+
+  test("a failed destination's banner says what still waits on it", () => {
+    // It answers again, so it is not failing, but some of its deliveries
+    // are still retrying.
+    const failed = destination({
+      failed: 6,
+      pending: 3,
+      retrying: 2,
+      nextAttemptAt: at("2026-11-27T12:02:00Z"),
+      lastAttempt: answered(200),
+    });
+    expect(DestinationHealth.of(failed)).toBe("Failed");
+    expect(DestinationHealth.alertOf(failed, now)).toEqual({
+      title: "Deliveries to billing failed",
+      text: "200 OK · 2m ago · 2 retrying · next attempt in 2 min · 6 failed, not retried",
+      actions: [
+        {
+          label: "View 3 deliveries",
+          status: "pending",
+          destination: "billing",
+        },
+        { label: "View 6 failed", status: "failed", destination: "billing" },
+      ],
+    });
+    expect(DestinationHealth.alertOf(failed, now, true)?.actions[0]).toEqual({
+      label: "View pending deliveries",
+      status: "pending",
+      destination: "billing",
+    });
   });
 
   test("no banner for a destination that needs nobody", () => {
@@ -308,5 +342,39 @@ describe("DestinationHealth's words", () => {
       },
       { label: "View failed deliveries", status: "failed", destination: null },
     ]);
+  });
+
+  test("several failed destinations link to what waits only when some of it is retrying", () => {
+    const failed = (name: string, retrying: number) =>
+      destination({
+        destination: name,
+        failed: 3,
+        retrying,
+        lastAttempt: answered(200),
+      });
+    const pending: DestinationHealth.Action = {
+      label: "View pending deliveries",
+      status: "pending",
+      destination: null,
+    };
+    const lost: DestinationHealth.Action = {
+      label: "View failed deliveries",
+      status: "failed",
+      destination: null,
+    };
+    expect(
+      DestinationHealth.alertOfSeveral([
+        failed("billing", 0),
+        failed("crm", 0),
+        failed("audit", 0),
+      ]).actions,
+    ).toEqual([lost]);
+    expect(
+      DestinationHealth.alertOfSeveral([
+        failed("billing", 0),
+        failed("crm", 2),
+        failed("audit", 0),
+      ]).actions,
+    ).toEqual([pending, lost]);
   });
 });
