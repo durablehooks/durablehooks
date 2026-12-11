@@ -26,6 +26,8 @@ import { Cancels } from "@durablehooks/delivery/application/Cancels";
 import { Pruning } from "@durablehooks/delivery/application/Pruning";
 import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Replays } from "@durablehooks/delivery/application/Replays";
+import { DatabaseSize } from "@durablehooks/delivery/application/DatabaseSize";
+import { Limiting } from "@durablehooks/delivery/application/Limiting";
 import { DeliverySigning } from "@durablehooks/delivery/application/DeliverySigning";
 import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
@@ -72,6 +74,7 @@ import {
   Result,
   Schema,
 } from "effect";
+import { sql } from "drizzle-orm";
 import { SecureRandom } from "effect/crypto";
 import * as AeadCipher from "@durablehooks/secrets-store/AeadCipher";
 import {
@@ -88,10 +91,12 @@ import {
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { CryptoAtOnce } from "@durablehooks/testing/CryptoAtOnce";
 import * as BunDatabase from "../src/BunDatabase.ts";
+import { Database } from "../src/Database.ts";
 import * as SecretRepositorySqlite from "../src/SecretRepositorySqlite.ts";
 import * as DeliveryHistorySqlite from "../src/DeliveryHistorySqlite.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
 import * as IssueRepositorySqlite from "../src/IssueRepositorySqlite.ts";
+import * as LimitsRepositorySqlite from "../src/LimitsRepositorySqlite.ts";
 import * as MeterRepositorySqlite from "../src/MeterRepositorySqlite.ts";
 import * as PauseRepositorySqlite from "../src/PauseRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
@@ -373,10 +378,13 @@ export class TestRetention extends Context.Service<
   );
 }
 
-const RetentionPolicyTest = Layer.effect(
-  RetentionPolicy,
+/**
+ * The object's policy, with the test's retention as the deployment's: the
+ * limits told win over it, as they do in the object.
+ */
+const RetentionPolicyTest = Layer.unwrap(
   Effect.map(Effect.service(TestRetention), (retention) =>
-    RetentionPolicy.of({ keep: Ref.get(retention.keep) }),
+    RetentionPolicy.told(Ref.get(retention.keep)),
   ),
 );
 
@@ -450,14 +458,24 @@ const IssueListenerTest = Layer.effect(
   }),
 );
 
-/** The database's size in a test: set by the test, `null` if unreadable. */
+/**
+ * The database's size in a test: set by the test, `null` if unreadable.
+ * With `perRequest` set, retention reads it instead as that many bytes for
+ * each request stored, so deleting requests shrinks it.
+ */
 export class TestStorageSize extends Context.Service<
   TestStorageSize,
-  { readonly bytes: Ref.Ref<number | null> }
+  {
+    readonly bytes: Ref.Ref<number | null>;
+    readonly perRequest: Ref.Ref<number | null>;
+  }
 >()("@durablehooks/sqlite/test/TestStorageSize") {
   static readonly layer = Layer.effect(
     TestStorageSize,
-    Effect.map(Ref.make<number | null>(4096), (bytes) => ({ bytes })),
+    Effect.all({
+      bytes: Ref.make<number | null>(4096),
+      perRequest: Ref.make<number | null>(null),
+    }),
   );
 }
 
@@ -466,6 +484,30 @@ const StorageSizeTest = Layer.effect(
   Effect.gen(function* () {
     const size = yield* TestStorageSize;
     return StorageSize.of({ bytes: Ref.get(size.bytes) });
+  }),
+);
+
+/**
+ * The delivery context's reading of the size: the same as usage's, or
+ * `perRequest` bytes for each request stored.
+ */
+const DatabaseSizeTest = Layer.effect(
+  DatabaseSize,
+  Effect.gen(function* () {
+    const size = yield* TestStorageSize;
+    const db = yield* Database;
+    return DatabaseSize.of({
+      bytes: Effect.gen(function* () {
+        const perRequest = yield* Ref.get(size.perRequest);
+        if (perRequest === null) {
+          return yield* Ref.get(size.bytes);
+        }
+        const rows = yield* db
+          .all<{ readonly n: number }>(sql`SELECT count(*) AS n FROM requests`)
+          .pipe(Effect.orDie);
+        return (rows[0]?.n ?? 0) * perRequest;
+      }),
+    });
   }),
 );
 
@@ -478,16 +520,19 @@ const Repositories = Layer.mergeAll(
   StatsRepositorySqlite.layer,
   PauseRepositorySqlite.layer,
   MeterRepositorySqlite.layer,
+  LimitsRepositorySqlite.layer,
 );
 
 /**
  * A fresh, migrated, in-memory database and every use case on top of it,
- * retrying on these waits, and reporting usage on the default flush
- * schedule with these parts replaced.
+ * retrying on these waits, reporting usage on the default flush schedule
+ * with these parts replaced, and pruning for size past `ceilingBytes`
+ * (8 GB unless said).
  */
 export const testLayerWith = (
   waits: ReadonlyArray<Duration.Duration>,
   flush: Partial<FlushSchedule> = {},
+  options: { readonly ceilingBytes?: number } = {},
 ) =>
   Layer.mergeAll(
     Requests.layer,
@@ -502,10 +547,18 @@ export const testLayerWith = (
     ActivityOverview.layer,
     Metering.layer,
     Issues.layer,
-    Pruning.layer,
+    Limiting.layer.pipe(
+      Layer.provideMerge(
+        options.ceilingBytes === undefined
+          ? Pruning.layer
+          : Pruning.layerWith({ ceilingBytes: options.ceilingBytes }),
+      ),
+    ),
   ).pipe(
     // Resuming asks the sweep for its wake-up, so it is one sweep for both.
     Layer.provideMerge(Sweep.layer),
+    // Retention reads the limits from the same repository they are kept in.
+    Layer.provide(RetentionPolicyTest),
     // The repositories too, so a test can read what was stored.
     Layer.provideMerge(Repositories),
     Layer.provide(
@@ -521,8 +574,8 @@ export const testLayerWith = (
         StorageSizeTest,
         IssueListenerTest,
         FlushPolicy.layerWith(flush),
-        RetentionPolicyTest,
         RetentionWakeupTest,
+        DatabaseSizeTest,
       ),
     ),
     Layer.provideMerge(

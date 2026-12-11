@@ -176,6 +176,26 @@ export const pause = sqliteTable("pause", {
   pausedAt: integer("paused_at").notNull(),
 });
 
+/**
+ * The limits the environment was last told (docs/billing.md, "Where it is
+ * decided"): one row, once it has been told any, replaced whole each time
+ * they change. No row is the same as nothing: refuse nothing, and keep
+ * history as the deployment says. Each column is `NULL` for "none".
+ */
+export const limits = sqliteTable("limits", {
+  /** Always 1. */
+  id: integer("id").primaryKey(),
+  /** Every sender's webhook is refused until then. Milliseconds. */
+  refuseUntil: integer("refuse_until"),
+  /** A webhook that would be held is not kept until then. Milliseconds. */
+  refuseHeldUntil: integer("refuse_held_until"),
+  /**
+   * How many days a request is kept once received; `NULL`, as the
+   * deployment's retention says.
+   */
+  historyDays: integer("history_days"),
+});
+
 export const deliveries = sqliteTable(
   "deliveries",
   {
@@ -648,6 +668,7 @@ export const relations = defineRelations({
   changeLog,
   routing,
   pause,
+  limits,
   deliveries,
   attempts,
   issues,

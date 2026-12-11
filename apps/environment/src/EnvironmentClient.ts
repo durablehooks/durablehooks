@@ -91,6 +91,7 @@ import {
   UsageReportsWire,
 } from "./EnvironmentRpc.ts";
 import * as Jurisdiction from "./Jurisdiction.ts";
+import { type Terms, TermsWire } from "./Terms.ts";
 
 // Both sides encode and decode with the same Schemas, from the same build.
 // If a value does not decode or encode, the two sides disagree: a defect.
@@ -130,6 +131,7 @@ const encodeReplayQuery = encode(ReplayQueryWire);
 const decodeReplayed = decode(ReplayedBatchWire);
 const decodeDeliveries = decode(DeliveriesWire);
 const encodeSettledHours = encode(SettledHoursWire);
+const encodeTerms = encode(TermsWire);
 const decodeMeterHours = decode(MeterHoursWire);
 const decodeUsageReports = decode(UsageReportsWire);
 const decodeSecretSummary = decode(SecretSummaryWire);
@@ -506,12 +508,19 @@ export const make = <Stub extends EnvironmentStub>(
 
     /**
      * The ledger holds these hours at these versions: the object marks
-     * them settled, and stops reporting them unless counted again.
+     * them settled, and stops reporting them unless counted again. With
+     * `terms`, it keeps them and acts on them from then on; without, what
+     * it keeps of terms is left as it is.
      */
-    settleUsage: (hours: ReadonlyArray<SettledHour>) =>
-      encodeSettledHours(hours).pipe(
-        Effect.flatMap((wire) => reachable(stub.settleUsage(wire))),
-      ),
+    settleUsage: (hours: ReadonlyArray<SettledHour>, terms?: Terms) =>
+      Effect.gen(function* () {
+        const wire = yield* encodeSettledHours(hours);
+        if (terms === undefined) {
+          return yield* reachable(stub.settleUsage(wire));
+        }
+        const termsWire = yield* encodeTerms(terms);
+        return yield* reachable(stub.settleUsage(wire, termsWire));
+      }),
 
     /** The newest hours of the environment's meter, newest first. */
     usageHours: (limit: number) =>

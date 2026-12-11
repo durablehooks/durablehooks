@@ -22,7 +22,7 @@
  *   (`DeliveryNotFound`): acked, and said at info. Retention deletes only
  *   settled deliveries, so this is a claim that lapsed while the job was
  *   sent, the delivery settled by another hand meanwhile and then pruned
- *   (docs/billing.md, "Retention"): there is nothing left to record it on,
+ *   (docs/definition.md, "Retention"): there is nothing left to record it on,
  *   and sending it again would deliver it twice.
  * - Its URL is one this deployment does not send to (`refuse`, on the
  *   hosted service an address that is not public): not sent, and recorded

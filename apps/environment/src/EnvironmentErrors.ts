@@ -19,6 +19,8 @@ import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNot
 import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
 import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
+import { AllowanceReached } from "@durablehooks/delivery/application/AllowanceReached";
+import { HeldNotKept } from "@durablehooks/delivery/application/HeldNotKept";
 import { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
@@ -42,6 +44,8 @@ import { EnvironmentGone } from "./EnvironmentRpc.ts";
 export const environmentErrors = [
   PayloadTooLarge,
   EnvironmentPaused,
+  AllowanceReached,
+  HeldNotKept,
   EnvironmentGone,
   RequestNotFound,
   DeliveryNotFound,

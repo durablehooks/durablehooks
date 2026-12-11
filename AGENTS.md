@@ -280,7 +280,9 @@ apps/          thin deployables: wiring only, no business rules
                  the alerts queue a tenant's alerts leave on
                  (`AlertQueueResource.ts`), the object's one alarm
                  for its four askers (`Alarm.ts`, its rules in
-                 `AlarmTimes.ts`), and the object's side of the relay's
+                 `AlarmTimes.ts`), the terms the meter tells it with a
+                 settle (`Terms.ts`, mapped to the delivery context's
+                 `Limits`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
                  the change log as it is written, and told when who is
@@ -436,11 +438,21 @@ contexts/      bounded contexts: pure domain and use cases
                  attempt; who asked for a replay or a check made again is
                  `by` on its event, a label as a secret's setter is.
                  Retention (`domain/Retention.ts`: when a request ages
-                 out, a held one at 7 days at most, and when to run
-                 again; `Pruning`, on the `RetentionPolicy` port, which
-                 the deployment's setting fills today and a plan later,
-                 and `RetentionWakeup`): a request with no pending
-                 delivery, deleted whole (`RequestRepository.prune`)
+                 out, a held one at 7 days at most, when to run again,
+                 and the storage ceiling; `Pruning`, on the
+                 `RetentionPolicy` port and `RetentionWakeup`): a
+                 request with no pending delivery, deleted whole
+                 (`RequestRepository.prune`), and past the storage
+                 ceiling the oldest settled whatever the retention
+                 (`DatabaseSize`, asked after every webhook). What
+                 the environment was last told to hold to
+                 (`domain/Limits.ts`: `Intake`, until when a sender's
+                 webhooks, or the held ones, are refused, which
+                 `Requests.receive` acts on with `AllowanceReached` and
+                 `HeldNotKept`; and how many days history is kept,
+                 which win over the deployment's setting in
+                 `RetentionPolicy.told`), kept by `Limiting` on the
+                 `LimitsRepository` port
   routing/       which destinations a source's webhooks go to, and what is
                  said of a source (`sources.<name>.verify`), kept as
                  written and never read; which destination URLs the cloud
@@ -485,8 +497,9 @@ contexts/      bounded contexts: pure domain and use cases
                  in `domain/SavedView.ts`: a name and a list's search, at
                  most 50 a person in an environment), whose owner
                  `Access.toOwnViews` says
-  usage/         what an environment counts by the hour (its meters) and
-                 how it reports them to the ledger (`Metering`: report,
+  usage/         what an environment counts by the hour (its meters, and
+                 `billable`, the unit plans are priced in, `Billable.ts`)
+                 and how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
                  (record a batch of reports, attribute an environment,
                  keep a dead letter) and `UsageReads` (totals, series,
@@ -559,7 +572,13 @@ adapters/      implementations of the contexts' ports
                  Alerts' settings, the webhook encrypted, in
                  `alert_settings` (`AlertSettingsRepositorySqlite.ts`), and
                  what the rate rule keeps, `alert_destinations` and
-                 `alert_issues` (`AlertStateSqlite.ts`)
+                 `alert_issues` (`AlertStateSqlite.ts`). The terms last
+                 told, one row of `limits` (`LimitsRepositorySqlite.ts`).
+                 What retention deletes, a batch in one transaction, read
+                 by a named index (`RequestRepositorySqlite.ts`, `prune`).
+                 The rows each path writes are pinned in
+                 `test/RowsWritten.test.ts`, which docs/billing.md's
+                 prices rest on
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
@@ -1535,25 +1554,49 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     counts its deliveries, or one with none, times its body's 64 KiB
     chunks (`Billable.ts` in the usage context); a test event's request and
     deliveries are on no meter, and its attempts are counted as any.
-13. Each member has a local environment of their own in each workspace
+    The meter may tell each environment its terms with the settle
+    (`settleUsage(hours, terms)`, docs/billing.md): the object keeps the
+    last in one row and acts on them. While `refuseUntil` is ahead,
+    `Requests.accepting` refuses a sender's webhook with
+    `AllowanceReached` before anything is checked, stored or counted, and
+    ingest answers 429 with `Retry-After` until then, at most a day; while
+    `refuseHeldUntil` is, a webhook its verdict would hold is refused with
+    `HeldNotKept`, answered 401 as a held one is, and kept nowhere. A test
+    event is refused by neither. A refusal ends by itself when its moment
+    passes.
+13. Retention is the alarm's fourth asker (`RetentionWakeup`). How long
+    an environment keeps its history is `RetentionPolicy`
+    (`RetentionPolicy.told`): the days its terms say (a plan's, with
+    billing on), else the deployment's `DURABLEHOOKS_RETENTION_DAYS`
+    (read in the environment Worker's outer Effect), else for good. A
+    request received that long ago, and none of whose deliveries is
+    pending (a cancelled one is settled), is deleted whole (`Pruning.run`,
+    the delivery context): its deliveries, their attempts, the change
+    log's rows about any of them (the log is kept as long as its request,
+    step 11) and the issues' `issue_deliveries`, in one transaction, a
+    hundred requests a run. A held one goes at the shorter of the
+    retention and 7 days. The check that nothing is pending and the delete
+    are one transaction, so nothing is claimed in between, and a claim is
+    only ever of a pending delivery: an attempt reported for a delivery
+    since deleted (a claim that lapsed) is `DeliveryNotFound`, which the
+    dispatcher acks and the relay answers `Forgotten`. It runs on
+    retention's own time on the alarm, asked for when a request is stored
+    (`Requests.receive`, `Pruning.wakeFor`: when it will age out), as an
+    instance starts, when the terms told change (`Limiting.tell`) and
+    after each run (`Retention.nextRun`: when the oldest ages out, no
+    sooner than an hour after a run, 10 seconds after one that deleted a
+    whole batch). A paused environment is still pruned. Deleting counts on
+    no meter and writes nothing to the change log, and issues, the
+    counts, verdict counts and `usage_hours` are never deleted. Past the
+    storage ceiling (8 GB of the 10 an object may hold), a run also
+    deletes the oldest settled requests, whatever the retention, and
+    every webhook asks for a run while the database is past it
+    (`Pruning.checkSize`). With no retention and under the ceiling,
+    nothing is asked or run.
+14. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary
     environment: none of the steps above changes for it.
-14. Where the deployment sets `DURABLEHOOKS_RETENTION_DAYS` (read in the
-    environment Worker's outer Effect, into `RetentionPolicy`), a
-    request received that long ago, and none of whose deliveries is
-    pending, is deleted whole (`Pruning.run`, the delivery context): its
-    deliveries, their attempts, the change log's rows about any of them
-    and the issues' `issue_deliveries`, in one transaction, a hundred
-    requests a run. A held one goes at the shorter of the retention and
-    7 days. It runs on retention's own time on the alarm, asked for when
-    a request is stored (`Requests.receive`, `Pruning.wakeFor`: when it
-    will age out), as an instance starts and after each run
-    (`Retention.nextRun`: when the oldest ages out, no sooner than an
-    hour after a run, 10 seconds after one that deleted a whole batch).
-    A paused environment is still pruned. Deleting counts on no meter
-    and writes nothing to the change log, and counts, verdict counts and
-    `usage_hours` are never deleted. Unset, nothing is asked or run.
 
 Contexts never import each other. `EnvironmentCore.ts` hosts routing,
 delivery and signatures and joins them: it is the only place that knows

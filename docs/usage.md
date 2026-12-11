@@ -15,8 +15,8 @@ backfill, the counts written beside the chart's (`MeterRows.ts`) and
 `UsageDatabaseResource.ts`), and its use cases in `contexts/usage`
 (`Ledger`, `UsageReads`, behind `LedgerRepository` and `Owners`) on
 `LedgerRepositoryD1.ts` and `OwnersD1.ts`. In the object
-(`apps/environment`): `Metering` runs, the alarm has two askers
-(`Alarm.ts`), reports go on the `UsageReportsEu` queue
+(`apps/environment`): `Metering` runs, usage is one of the alarm's four
+askers (`Alarm.ts`), reports go on the `UsageReportsEu` queue
 (`UsageReportQueueResource.ts`), `settleUsage` and `usageHours` are calls,
 and a purge hands the final reports to the queue, then keeps and answers
 them. The meter Worker
@@ -164,8 +164,8 @@ object may hold **[read]**, and is there if storage is ever billed.
 
 **The meter is not the chart's counts.** `request_stats` and
 `delivery_stats` are five-minute slots by source and destination, for the
-overview's chart, and are not pruned either: retention
-(`DURABLEHOOKS_RETENTION_DAYS`) deletes requests, deliveries and
+overview's chart, and are not pruned either: retention (a plan's days,
+or `DURABLEHOOKS_RETENTION_DAYS`) deletes requests, deliveries and
 attempts, never a count, so a chart over a week counts requests a short
 retention no longer lists. The meter is by hour, has no source or
 destination, and is never pruned: it is small (a row an hour) and it is
@@ -269,6 +269,22 @@ unsettled, which the wait before sending again doubles with. (Its
    it stored. The object sets `settled_version`. A count added since leaves
    the row unsettled, and it is reported again.
 
+   **Terms.** A settle may also carry the environment's terms
+   (docs/billing.md, "Where it is decided"): how many days to keep its
+   history, and until when to refuse a sender's webhooks, or the held
+   ones (`Terms` in `apps/environment`, each field nullable). The object
+   keeps the last terms it was told in one row (`limits`), written only
+   when they changed (`Limiting.tell`), and acts on them: `receive`
+   refuses (`AllowanceReached`, which ingest answers 429 with
+   `Retry-After`; `HeldNotKept`, answered 401 as a held webhook is),
+   storing and counting nothing, and retention prunes by their days,
+   which win over the deployment's `DURABLEHOOKS_RETENTION_DAYS`
+   (`RetentionPolicy.told`). A settle without terms changes nothing kept
+   of them, so a meter from before terms changes nothing. An object never
+   told any refuses nothing and keeps history as the deployment says. The
+   delivery context keeps them in its own words (`Limits`), and
+   `EnvironmentLive.ts` maps one to the other.
+
 A report that cannot be queued fails nothing. The alarm does not throw for
 it: an alarm is retried only six times **[read]**, so the object logs and
 asks to be woken again, as the sweep does for the dispatch queue. Nor for
@@ -285,7 +301,7 @@ from its stored requests (`RecordedEnvironmentId.ts`). An object that
 knows neither has stored nothing, so it has counted nothing: its alarm
 logs that and reports nothing.
 
-### The one alarm, two askers
+### The one alarm, four askers
 
 Today only the sweep asks for the alarm, and a paused environment takes it
 back (`Sweep.run`, `Pauses.pause`). A paused environment may still hold
@@ -303,11 +319,19 @@ the rule already (AGENTS.md, and Cloudflare's "Avoid letting independent
 timer owners overwrite the same object's alarm" **[read]**). When an
 instance starts it asks for both (`Sweep.schedule`, `Metering.schedule`).
 
+Two more askers came after usage, each with its own time and key, and
+each run only once its own time has come: alerts (`AlertsWakeup`, when an
+alert the rate rule held is due) and retention (`RetentionWakeup`, when
+the oldest request kept ages out, soon again while a batch left more, or
+at once when the database is past the storage ceiling;
+docs/definition.md, "Retention"). The rules for all four are
+`AlarmTimes.ts`; a new asker is a time there, never a call of its own.
+
 Metering asks after every webhook, so asking is cheap: the instance keeps
-the two times and the alarm's in memory, and an ask that changes nothing
+the times and the alarm's in memory, and an ask that changes nothing
 touches no storage. An instance that is evicted loses that memory; the
 next reads the times and the alarm again when first asked, and asks for
-both when it starts.
+each when it starts.
 
 The flush interval is five minutes unless `DURABLEHOOKS_USAGE_FLUSH_SECONDS`
 says otherwise (in seconds, a fraction of one on a local stack only);
