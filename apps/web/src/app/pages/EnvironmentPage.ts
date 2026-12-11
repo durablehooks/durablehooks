@@ -619,7 +619,7 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Overview":
           return OverviewPage(h, {
             key,
-            props: { route, now, ingest, freshness, local: own },
+            props: { route, now, ingest, freshness, local: own, workspaceId },
           });
         // A list keeps its key while a request opens beside it and closes
         // (`?request=`): the list is not read again, only the request.

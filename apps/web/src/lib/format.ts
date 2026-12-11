@@ -103,6 +103,12 @@ export const day = (time: DateTime.Utc): string => {
   return `${parts.day} ${months[parts.month - 1] ?? ""} ${parts.year}`;
 };
 
+/** A day without its year, in UTC: `3 Nov`. */
+export const dayOfMonth = (time: DateTime.Utc): string => {
+  const parts = DateTime.toPartsUtc(time);
+  return `${parts.day} ${months[parts.month - 1] ?? ""}`;
+};
+
 /** The time of day, in UTC: `08:55:09`. */
 export const clock = (time: DateTime.Utc): string => {
   const parts = DateTime.toPartsUtc(time);

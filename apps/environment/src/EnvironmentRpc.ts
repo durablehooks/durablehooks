@@ -64,6 +64,8 @@ import {
   ReplayedBatch,
 } from "@durablehooks/delivery/application/ReplayedBatch";
 import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
+import { AllowanceReached } from "@durablehooks/delivery/application/AllowanceReached";
+import { HeldNotKept } from "@durablehooks/delivery/application/HeldNotKept";
 import {
   CheckAgainQuery,
   CheckedAgain,
@@ -120,6 +122,7 @@ import { MeterHour } from "@durablehooks/usage/domain/MeterHour";
 import { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import { UsageReport } from "@durablehooks/usage/domain/UsageReport";
 import type { RuntimeContext } from "alchemy";
+import type { TermsWire } from "./Terms.ts";
 import { type Effect, Schema } from "effect";
 
 export const ReceivedWire = Schema.toCodecJson(Received);
@@ -257,7 +260,10 @@ export interface EnvironmentRpc {
    * environment's routing connects its source to. If routing says how the
    * source is verified, it is checked first and stored with its verdict,
    * and one that failed under `enforce` is held: given no delivery. A
-   * secret that cannot be read fails the call, and stores nothing.
+   * secret that cannot be read fails the call, and stores nothing. While
+   * the terms refuse a sender's webhooks it fails with `AllowanceReached`,
+   * and while they refuse held ones, one that would be held fails with
+   * `HeldNotKept`; either stores and counts nothing (docs/billing.md).
    */
   readonly receive: (
     input: IncomingRequest,
@@ -265,6 +271,8 @@ export interface EnvironmentRpc {
     typeof ReceivedWire,
     | PayloadTooLarge
     | EnvironmentPaused
+    | AllowanceReached
+    | HeldNotKept
     | SecretsKeyUnavailable
     | SecretUnreadable
   >;
@@ -641,9 +649,15 @@ export interface EnvironmentRpc {
    * "Settle"): each is marked settled up to that version, and a count
    * added since leaves it to be reported again. Called by the meter
    * Worker. Writes nothing to the change log.
+   *
+   * With `terms`, the environment keeps them in place of the last it was
+   * told, and acts on them: refusing at `receive`, and retention
+   * (docs/billing.md, "Where it is decided"). Without, nothing it keeps
+   * of terms changes, so a meter from before terms changes nothing.
    */
   readonly settleUsage: (
     hours: (typeof SettledHoursWire)["Encoded"],
+    terms?: (typeof TermsWire)["Encoded"],
   ) => Effect.Effect<void, EnvironmentGone | PersistenceError, RuntimeContext>;
 
   /**

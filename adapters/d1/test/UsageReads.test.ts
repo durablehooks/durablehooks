@@ -3,7 +3,8 @@
  * environment no workspace is known for, over ranges that leave some of
  * their usage out: totals and series for each scope, workspaces and
  * environments ranked, listed and by workspace, how many were active, the
- * largest storage readings.
+ * largest storage readings, and which workspace each environment is
+ * attributed to.
  */
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -90,6 +91,30 @@ const thirtieth = range("2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z", "hour");
 const twoDays = range("2026-11-29T00:00:00Z", "2026-12-01T00:00:00Z", "day");
 /** 10:00 to 11:00 on the 30th: one hour. */
 const tenOClock = range("2026-11-30T10:00:00Z", "2026-11-30T11:00:00Z", "hour");
+
+describe("Owners", () => {
+  it.effect(
+    "each environment's workspace as the ledger attributed it, none for the rest",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* UsageReads;
+        const owners = yield* reads.ownersOf([
+          globex,
+          acmeProduction,
+          local,
+          unheardOf,
+          acmeStaging,
+          globex,
+        ]);
+        expect(Object.fromEntries(owners)).toEqual({
+          [acmeProduction]: "org_acme",
+          [acmeStaging]: "org_acme",
+          [globex]: "org_globex",
+        });
+        expect((yield* reads.ownersOf([])).size).toBe(0);
+      }).pipe(Effect.provide(Seeded)),
+  );
+});
 
 describe("Totals", () => {
   it.effect("for everyone, over a range by the hour and by the day", () =>

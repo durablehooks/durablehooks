@@ -628,3 +628,53 @@ describe("API keys", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 });
+
+describe("What a workspace used", () => {
+  it.effect(
+    "its members and a key of one of its environments may read it, with its environments; nobody else",
+    () =>
+      Effect.gen(function* () {
+        const environments = yield* Environments;
+        const workspaces = yield* Workspaces;
+        const { environment, secret } = yield* maraKey;
+        const holder = Option.getOrThrow(
+          yield* (yield* ApiKeys).authenticate(secret),
+        );
+        const staging = yield* environments.create(mara, {
+          workspaceId: environment.workspaceId,
+          name: "staging",
+        });
+        const local = yield* environments.local(mara, environment.workspaceId);
+        // Tomas's own workspace, which Mara's key has nothing to do with.
+        const other = yield* workspaces.create(tomas, { name: "Globex" });
+
+        const asMara = yield* environments.ofWorkspaceUsage(
+          mara,
+          environment.workspaceId,
+        );
+        const asKey = yield* environments.ofWorkspaceUsage(
+          holder,
+          environment.workspaceId,
+        );
+        const refused = yield* Effect.all([
+          environments
+            .ofWorkspaceUsage(tomas, environment.workspaceId)
+            .pipe(Effect.flip),
+          environments.ofWorkspaceUsage(holder, other.id).pipe(Effect.flip),
+          environments
+            .ofWorkspaceUsage(new Anyone(), environment.workspaceId)
+            .pipe(Effect.flip),
+        ]);
+
+        expect(asMara.map((entry) => entry.id)).toEqual([
+          environment.id,
+          staging.id,
+          local.id,
+        ]);
+        expect(asKey).toEqual(asMara);
+        for (const error of refused) {
+          expect(error).toBeInstanceOf(Forbidden);
+        }
+      }).pipe(Effect.provide(TestLayer)),
+  );
+});

@@ -19,6 +19,13 @@
  * telling a forger which check it failed would help it. A sender may send
  * it again by itself; ingest does not deduplicate, and each is kept.
  *
+ * While its workspace's terms refuse webhooks (docs/billing.md, "Where it
+ * is decided": past Free's allowance), a webhook is answered 429 and kept
+ * nowhere, with `Retry-After` until the refusal ends, at most a day, so a
+ * sender that retries delivers once it has. While they refuse held
+ * webhooks, one its verdict would hold is answered 401 as a held one is,
+ * and not kept: there is no request to name.
+ *
  * An environment an operator suspended is answered 403 and keeps nothing:
  * a sender that tries again later delivers once it is resumed. One that was
  * deleted is answered as an address nobody has: the directory can still
@@ -34,7 +41,7 @@ import type {
 import type { ReceiveError } from "@durablehooks/environment/EnvironmentClient";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Cause, Effect, Option, Schema } from "effect";
+import { Cause, Clock, Effect, Option, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as IngestRoute from "./IngestRoute.ts";
 
@@ -48,6 +55,24 @@ const noEnvironment = "No environment has this address";
 /** What a held webhook's sender is told: the same, whatever the reason. */
 export const heldMessage =
   "The webhook failed verification: it was stored and will not be delivered";
+
+/** What a sender is told of a held webhook not kept: as fixed. */
+export const heldNotKeptMessage =
+  "The webhook failed verification: it was not stored and will not be delivered";
+
+/** The longest a refused sender is told to wait: a day, in seconds. */
+export const maxRetryAfterSeconds = 86_400;
+
+/**
+ * How long a sender refused until `until` (epoch milliseconds) is told
+ * to wait at `now`: whole seconds, at least one, at most a day.
+ */
+export const refusedFor = (until: number, now: number) =>
+  Math.min(maxRetryAfterSeconds, Math.max(1, Math.ceil((until - now) / 1000)));
+
+/** What a refused sender is told, in the API's voice. */
+export const allowanceMessage = (until: number) =>
+  `Allowance reached: webhooks are refused until ${new Date(until).toISOString()}. Send it again then, or upgrade the plan.`;
 
 const refuse = (
   status: number,
@@ -122,6 +147,14 @@ export const make = <R>(options: {
     Effect.catchTag("PayloadTooLarge", (error) =>
       refuse(413, `Body exceeds ${error.limit} bytes`),
     ),
+    Effect.catchTag("AllowanceReached", ({ until }) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        refuse(429, allowanceMessage(until), {
+          "retry-after": String(refusedFor(until, now)),
+        }),
+      ),
+    ),
+    Effect.catchTag("HeldNotKept", () => refuse(401, heldNotKeptMessage)),
     // Anything else means the webhook was not stored: the directory or the
     // object could not be reached, after the control database's own
     // retries, or something here broke. A defect is answered the same way

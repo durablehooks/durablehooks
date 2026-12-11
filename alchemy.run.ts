@@ -100,6 +100,12 @@
  * Worker cannot reach a private network over `fetch` anyway, and `any`
  * would only aim it at what is behind it.
  *
+ * Billing is off unless `DURABLEHOOKS_BILLING` says otherwise, and off
+ * with sign-in off whatever it says (`BillingSettings.ts` in the billing
+ * context, read by the Workers that enforce plans). A local stack may give
+ * Free a smaller allowance (`DURABLEHOOKS_FREE_ALLOWANCE`), so a test
+ * passes it with a handful of webhooks; a deployed one may not.
+ *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That
  * state also holds the secret Better Auth signs sessions with, so a deploy
@@ -114,6 +120,7 @@
  * is written `"prod"` there too: change it here and there together.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import AdminWorker from "@durablehooks/admin/AdminWorker";
 import * as DashboardOrigin from "@durablehooks/admin/DashboardOrigin";
 import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
@@ -193,6 +200,14 @@ export const workers = Effect.gen(function* () {
   if (reach === "any" && !local) {
     return yield* Effect.die(
       `${DestinationAddress.setting}=any is for a local stack only: a deployed stage sends only to public addresses. Unset it to deploy.`,
+    );
+  }
+  // A deployed stage sells Free as `Plan.ts` writes it: a smaller
+  // allowance is for a test on this machine.
+  const freeAllowance = yield* BillingSettings.freeAllowance.pipe(Effect.orDie);
+  if (Option.isSome(freeAllowance) && !local) {
+    return yield* Effect.die(
+      `${BillingSettings.freeAllowanceSetting} is for a local stack only: a deployed stage gives Free the allowance in contexts/billing/src/domain/Plan.ts. Unset it to deploy.`,
     );
   }
   // A stack under test runs its waits near zero, so no test waits on the

@@ -125,6 +125,7 @@ import { ConnectPayload, InvalidConnection } from "./Connections.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
 import { AlertsChange, AlertsView, MailNotOffered } from "./Alerts.ts";
+import { PlanLimitReached, WorkspaceUsage } from "./Billing.ts";
 import { InvalidField } from "./RequestFields.ts";
 import { InvalidSearch } from "./RequestSearch.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
@@ -265,8 +266,12 @@ export class WorkspacesGroup extends HttpApiGroup.make("workspaces")
     HttpApiEndpoint.post("create", "/workspaces", {
       payload: Schema.Struct({ name: DisplayName }),
       success: Workspace,
-      error: refused,
-    }).annotateMerge(summary("Create a workspace, with you as its owner")),
+      error: [PlanLimitReached, ...refused],
+    }).annotateMerge(
+      summary(
+        "Create a workspace, with you as its owner. With billing, a person owns at most two on Free",
+      ),
+    ),
     HttpApiEndpoint.get("members", "/workspaces/:workspaceId/members", {
       params: { workspaceId: WorkspaceId },
       success: Schema.Array(Member),
@@ -309,6 +314,7 @@ export class InvitationsGroup extends HttpApiGroup.make("invitations")
         InvitedMeanwhile.pipe(HttpApiSchema.status(409)),
         AddressNotInvitable.pipe(HttpApiSchema.status(400)),
         InvitedRecently.pipe(HttpApiSchema.status(429)),
+        PlanLimitReached,
         TooManyRequests,
         noMail,
         ...refused,
@@ -317,7 +323,7 @@ export class InvitationsGroup extends HttpApiGroup.make("invitations")
       OpenApi.annotations({
         summary: "Invite someone to a workspace, by mail",
         description:
-          "Replaces a pending invitation the address had to this workspace, if the caller may give its role; one made while this was asked is left standing (`InvitedMeanwhile`). Nobody may give a role above their own; a member may not invite. `mail` says whether the mail went; the invitation stands either way.",
+          "Replaces a pending invitation the address had to this workspace, if the caller may give its role; one made while this was asked is left standing (`InvitedMeanwhile`). Nobody may give a role above their own; a member may not invite. `mail` says whether the mail went; the invitation stands either way. With billing, refused (`PlanLimitReached`) where members and pending invitations already make as many as the plan includes.",
       }),
     ),
     HttpApiEndpoint.get("pending", "/workspaces/:workspaceId/invitations", {
@@ -376,6 +382,7 @@ export class InvitationsGroup extends HttpApiGroup.make("invitations")
         InvitationNotFound.pipe(HttpApiSchema.status(404)),
         InvitationNotPending.pipe(HttpApiSchema.status(409)),
         AddressNotConfirmed.pipe(HttpApiSchema.status(403)),
+        PlanLimitReached,
         noMail,
         ...refused,
       ],
@@ -414,8 +421,12 @@ export class EnvironmentsGroup extends HttpApiGroup.make("environments")
       params: { workspaceId: WorkspaceId },
       payload: Schema.Struct({ name: DisplayName }),
       success: Environment,
-      error: refused,
-    }).annotateMerge(summary("Create an environment in a workspace")),
+      error: [PlanLimitReached, ...refused],
+    }).annotateMerge(
+      summary(
+        "Create an environment in a workspace. With billing, Free includes two, a member's local one not counted",
+      ),
+    ),
     HttpApiEndpoint.post(
       "local",
       "/workspaces/:workspaceId/environments/local",
@@ -863,11 +874,12 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
         InvalidVerify.pipe(HttpApiSchema.status(400)),
         InvalidDestination.pipe(HttpApiSchema.status(400)),
         RoutingAhead.pipe(HttpApiSchema.status(409)),
+        PlanLimitReached,
         ...refused,
       ],
     }).annotateMerge(
       summary(
-        "Replace the environment's routing with this definition, and how its sources are verified. Refused if it leaves out a destination or connection added since routing was last applied whole, unless forced",
+        "Replace the environment's routing with this definition, and how its sources are verified. Refused if it leaves out a destination or connection added since routing was last applied whole, unless forced, and, with billing, if it gives a destination more retries than the workspace's plan allows",
       ),
     ),
     HttpApiEndpoint.post(
@@ -1250,6 +1262,32 @@ export class SignInMethods extends Schema.Class<SignInMethods>(
  * The one group anyone may read, signed in or not: it is added after
  * `Authentication`, which covers only the groups before it.
  */
+/**
+ * A workspace's plan and what it used in the period so far, for its
+ * members and a key of any of its environments. With billing off it says
+ * only that (`{ billing: false }`).
+ */
+export class UsageGroup extends HttpApiGroup.make("usage")
+  .add(
+    HttpApiEndpoint.get("workspace", "/workspaces/:workspaceId/usage", {
+      params: { workspaceId: WorkspaceId },
+      success: WorkspaceUsage,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Read a workspace's plan, its period, and the billable deliveries it used, by environment",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Usage",
+      description:
+        "A workspace's plan and what it used, from the ledger, a few minutes behind.",
+    }),
+  ) {}
+
 export class SignInGroup extends HttpApiGroup.make("signIn")
   .add(
     HttpApiEndpoint.get("methods", "/sign-in", {
@@ -1286,6 +1324,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(SourcesGroup)
   .add(SavedViewsGroup)
   .add(AlertsGroup)
+  .add(UsageGroup)
   .middleware(Authentication)
   .add(SignInGroup)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

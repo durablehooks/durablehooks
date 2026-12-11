@@ -57,7 +57,13 @@ import {
   type RequestOptions,
   WebAuthn,
 } from "../../src/app/services/WebAuthn.ts";
-import { environment, environmentId, now, workspace } from "./fixtures.ts";
+import {
+  environment,
+  environmentId,
+  now,
+  workspace,
+  billingOff,
+} from "./fixtures.ts";
 
 const offered = new SignInMethods({ mail: true, passkeys: true });
 const notOffered = new SignInMethods({ mail: true, passkeys: false });
@@ -465,7 +471,9 @@ describe("SettingsPage, with passkeys", () => {
         environments: [environment()],
       },
       viewerId: "user_1",
-    });
+    }).pipe(
+      Effect.tap((s) => Effect.sync(() => s.loaded("usage", billingOff))),
+    );
 
   it.effect(
     "lists Passkeys under the person's own account, where offered",

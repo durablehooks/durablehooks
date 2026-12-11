@@ -1,0 +1,1 @@
+ALTER TABLE `usage_hours` ADD `billable` integer DEFAULT 0 NOT NULL;

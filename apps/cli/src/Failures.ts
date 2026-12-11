@@ -35,6 +35,7 @@ import type { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
 import type { NothingToAlert } from "@durablehooks/alerts/application/NothingToAlert";
 import type { InvalidWebhookUrl } from "@durablehooks/alerts/domain/WebhookUrl";
 import type { MailNotOffered } from "@durablehooks/api/Alerts";
+import type { PlanLimitReached } from "@durablehooks/api/Billing";
 import { Console, Effect, type Schema } from "effect";
 import type { CliError } from "effect/cli";
 import type { HttpClientError } from "effect/http";
@@ -70,6 +71,17 @@ export const destinationRefused = (
 ): string =>
   `Routing refused (unchanged):\ndestinations.${error.destination}.${error.field}: ${error.message}`;
 
+/**
+ * What a refusal for the workspace's plan is answered with: the API's own
+ * words, after what was left as it was when it was routing.
+ */
+export const planLimitReached = (
+  error: Pick<PlanLimitReached, "limit" | "message">,
+): string =>
+  error.limit === "retries"
+    ? `Routing refused (unchanged):\n${error.message}`
+    : error.message;
+
 /** Prints a message for a failure the user can act on, and exits 1. */
 export const exitWith = (message: string) =>
   Console.error(message).pipe(
@@ -98,6 +110,7 @@ export type Failure =
   | AlertsUsage
   | InvalidWebhookUrl
   | MailNotOffered
+  | PlanLimitReached
   | NothingToAlert
   | ConfigFileError
   | ServiceUnavailable
@@ -197,6 +210,7 @@ export const handled = <A, R>(
       MailNotOffered: (error) =>
         exitWith(`Mail not turned on: ${error.message}`),
       NothingToAlert: () => exitWith(nothingToAlert),
+      PlanLimitReached: (error) => exitWith(planLimitReached(error)),
       ConfigFileError: (error) => exitWith(`${error.path}\n${error.message}`),
       ServiceUnavailable: (error) => exitWith(error.message),
       Unauthorized: (error) =>

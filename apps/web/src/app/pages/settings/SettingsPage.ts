@@ -24,13 +24,19 @@
  * environment's. Only where the deployment offers passkeys, and so never
  * with sign-in off.
  *
+ * Where billing is on, the workspace's section has Usage
+ * (`UsageSection.ts`): its plan, the period, the billable deliveries it
+ * used against the allowance, and each environment's share. Where it is
+ * off, or with sign-in off, there is no Usage to list.
+ *
  * The side list ends with Get started, a link to that screen, which is how it is
  * reached once setting up is done and the sidebar no longer lists it.
  *
  * Whether mail and passkeys are offered is a read of its own
- * (`GetSignInMethods`). Only an answer that says no hides them; a read
- * that failed says so in one line beside the sections, with Try again,
- * rather than leave an owner thinking there are no invitations.
+ * (`GetSignInMethods`), and so is whether billing is (`GetWorkspaceUsage`).
+ * Only an answer that says no hides what it is about; a read that failed
+ * says so in one line beside the sections, with Try again, rather than
+ * leave an owner thinking there are no invitations, or no plan.
  */
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Workspace } from "@durablehooks/tenancy/domain/Workspace";
@@ -62,32 +68,45 @@ import { failureOf, Problem } from "../../components/Parts.ts";
 import * as Format from "#lib/format";
 import { roleOf } from "../../domain/Invitations.ts";
 import { GetSignInMethods } from "../../queries/GetSignInMethods.ts";
+import { GetWorkspaceUsage } from "../../queries/GetWorkspaceUsage.ts";
 import { ListMembers } from "../../queries/ListMembers.ts";
-import { SignInMethodsTag } from "../../queries/tags.ts";
+import { SignInMethodsTag, UsageTag } from "../../queries/tags.ts";
 import { AppRoute, href, type SettingsSection } from "../../routes.ts";
 import { AlertsSection } from "./AlertsSection.ts";
 import { EnvironmentsSection } from "./EnvironmentsSection.ts";
 import { InvitationsSection } from "./InvitationsSection.ts";
 import { KeysSection } from "./KeysSection.ts";
 import { PasskeysSection } from "./PasskeysSection.ts";
+import { UsageSection } from "./UsageSection.ts";
 
 const SettingsRoute = AppRoute.subset(["Settings"]);
 
 export const SettingsPageMessage = UiSchema.TaggedEnum({
-  /** Asked to read again how the deployment signs people in. */
-  ClickedReadMethods: {},
+  /**
+   * Asked to read again what the deployment offers: how it signs people
+   * in, and whether it holds the workspace to a plan.
+   */
+  ClickedReadAgain: {},
 });
 
-/** Reads again how the deployment signs people in, after a failed read. */
-export class ReadMethodsAgain extends Command.Service<ReadMethodsAgain>()(
-  "settings/ReadMethodsAgain",
-  { invalidates: () => [SignInMethodsTag] },
+/**
+ * Reads again what the deployment offers, after a failed read: how it
+ * signs people in, and the workspace's usage. A read that had answered is
+ * read once more, which costs nothing a person sees.
+ */
+export class ReadSettingsAgain extends Command.Service<ReadSettingsAgain>()(
+  "settings/ReadSettingsAgain",
+  { invalidates: () => [SignInMethodsTag, UsageTag] },
 ) {
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
 }
 
 /** What Settings says when it could not learn what the deployment offers. */
 export const methodsUnread = "Invitations and passkeys are hidden.";
+/** What Settings says when it could not read the workspace's usage. */
+export const usageUnread = "Usage is hidden.";
+/** What Settings says when it could read neither. */
+export const bothUnread = "Invitations, passkeys and usage are hidden.";
 
 const sections: ReadonlyArray<{
   readonly section: SettingsSection;
@@ -97,6 +116,7 @@ const sections: ReadonlyArray<{
   { section: "members", label: "Members" },
   { section: "keys", label: "API keys" },
   { section: "environments", label: "Environments" },
+  { section: "usage", label: "Usage" },
   { section: "alerts", label: "Alerts" },
 ];
 
@@ -150,11 +170,20 @@ export const SettingsPageNoDeps = Html.component({
       query: GetSignInMethods,
       args: ({ props }) => (props.place !== null ? {} : undefined),
     },
+    // The workspace's plan and usage: asked by any screen of a signed-in
+    // person, since the side lists Usage only where billing is on.
+    usage: {
+      query: GetWorkspaceUsage,
+      args: ({ props }) =>
+        props.place !== null
+          ? { workspaceId: props.place.workspace.id }
+          : undefined,
+    },
   },
 }).make({
   init: () => ({}),
   update: {
-    ClickedReadMethods: ($) => $.run(ReadMethodsAgain.make()),
+    ClickedReadAgain: ($) => $.run(ReadSettingsAgain.make()),
   },
   head: () => [Head.title("Settings")],
   view: (h) => {
@@ -165,15 +194,33 @@ export const SettingsPageNoDeps = Html.component({
       h.queries.methods.value.passkeys;
     const methodsFailed =
       place !== null && AsyncResult.isFailure(h.queries.methods);
+    const usage = h.queries.usage;
+    const billing =
+      AsyncResult.isSuccess(usage) && usage.value.billing === true
+        ? usage.value
+        : undefined;
+    const usageFailed = place !== null && AsyncResult.isFailure(usage);
+    const unread =
+      methodsFailed && usageFailed
+        ? bothUnread
+        : methodsFailed
+          ? methodsUnread
+          : usageFailed
+            ? usageUnread
+            : undefined;
     const asked =
       place === null && !localSections.includes(route.search.section)
         ? "general"
         : route.search.section;
-    // An address that names Passkeys where none are offered shows General.
+    // An address that names Passkeys where none are offered, or Usage
+    // where billing is off, shows General.
     const section =
-      asked === "passkeys" &&
-      AsyncResult.isSuccess(h.queries.methods) &&
-      !passkeys
+      (asked === "passkeys" &&
+        AsyncResult.isSuccess(h.queries.methods) &&
+        !passkeys) ||
+      (asked === "usage" &&
+        AsyncResult.isSuccess(usage) &&
+        billing === undefined)
         ? "general"
         : asked;
     const link = (each: {
@@ -338,7 +385,8 @@ export const SettingsPageNoDeps = Html.component({
               sections
                 .filter(
                   (each) =>
-                    place !== null || localSections.includes(each.section),
+                    (place !== null || localSections.includes(each.section)) &&
+                    (each.section !== "usage" || billing !== undefined),
                 )
                 .map(link),
               // Get started, once the sidebar no longer lists it.
@@ -349,18 +397,18 @@ export const SettingsPageNoDeps = Html.component({
                 .key("setup")
                 .children("Get started"),
             ),
-            methodsFailed &&
+            unread !== undefined &&
               State(h, {
                 alert: true,
                 class: cn("px-3 py-4"),
                 title: "Some settings could not be loaded",
-                text: methodsUnread,
+                text: unread,
                 action: Button(h, {
                   variant: "outline",
                   size: "sm",
-                  onPress: SettingsPageMessage.ClickedReadMethods(),
+                  onPress: SettingsPageMessage.ClickedReadAgain(),
                 }).children("Try again"),
-              }).key("methods"),
+              }).key("unread"),
             place !== null &&
               passkeys &&
               h.div
@@ -388,21 +436,26 @@ export const SettingsPageNoDeps = Html.component({
                 ? KeysSection(h, { props: { environmentId, now } })
                 : section === "alerts"
                   ? AlertsSection(h, { props: { environmentId, now } })
-                  : section === "passkeys"
+                  : section === "usage"
                     ? place !== null &&
-                      AsyncResult.match(h.queries.methods, {
-                        onInitial: () => Loading(h),
-                        onFailure: () => false,
-                        onSuccess: () => PasskeysSection(h, { props: {} }),
-                      })
-                    : place !== null &&
-                      EnvironmentsSection(h, {
-                        props: {
-                          workspace: place.workspace,
-                          environmentId,
-                          environments: place.environments,
-                        },
-                      }),
+                      (billing !== undefined
+                        ? UsageSection(h, billing)
+                        : AsyncResult.isInitial(usage) && Loading(h))
+                    : section === "passkeys"
+                      ? place !== null &&
+                        AsyncResult.match(h.queries.methods, {
+                          onInitial: () => Loading(h),
+                          onFailure: () => false,
+                          onSuccess: () => PasskeysSection(h, { props: {} }),
+                        })
+                      : place !== null &&
+                        EnvironmentsSection(h, {
+                          props: {
+                            workspace: place.workspace,
+                            environmentId,
+                            environments: place.environments,
+                          },
+                        }),
         ),
       ),
     );
@@ -413,6 +466,7 @@ export const SettingsPage = SettingsPageNoDeps.pipe(
   Component.provide([
     ListMembers.layer,
     GetSignInMethods.layer,
-    ReadMethodsAgain.layer,
+    GetWorkspaceUsage.layer,
+    ReadSettingsAgain.layer,
   ]),
 );

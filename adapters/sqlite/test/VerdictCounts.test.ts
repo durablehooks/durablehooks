@@ -275,14 +275,14 @@ describe("A paused environment", () => {
       const requests = yield* Requests;
       const pauses = yield* Pauses;
 
-      yield* requests.accepting;
+      yield* requests.accepting({ test: false });
       yield* pauses.pause;
-      const refused = yield* Effect.exit(requests.accepting);
+      const refused = yield* Effect.exit(requests.accepting({ test: false }));
       yield* pauses.resume;
 
       expect(Exit.isFailure(refused)).toBe(true);
       expect(JSON.stringify(refused)).toContain("EnvironmentPaused");
-      yield* requests.accepting;
+      yield* requests.accepting({ test: false });
     }).pipe(Effect.provide(TestLayer)),
   );
 });
