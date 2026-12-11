@@ -119,7 +119,7 @@ export const footerLinks: ReadonlyArray<NavItem> = [
 
 /** What Durablehooks is, in one line: under the headline, and the page's description. */
 export const tagline =
-  "Open-source webhook infrastructure on Cloudflare. Every webhook you receive is verified, stored and delivered to your app.";
+  "Open-source webhook infrastructure on Cloudflare. Store every webhook you receive, check the provider's signature, and deliver it to your app.";
 
 /** The home page's title and description, for a browser and a search engine. */
 export const homeHead = {
@@ -225,7 +225,7 @@ export const tools = {
     {
       icon: "Braces",
       title: "API",
-      body: "Everything the dashboard does, with an API key.",
+      body: "An environment's webhooks, routing, issues and secrets, with an API key.",
       more: { label: "Use an API key", link: "apiKeys" },
       // A search of the environment's requests, broken so it fits the card.
       code: [

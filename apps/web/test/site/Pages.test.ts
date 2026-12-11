@@ -437,6 +437,10 @@ describe("the home page", () => {
       "microsoft teams",
       "pagerduty",
       "deploy guide",
+      // Verification is a source's to turn on, and a key does not do what
+      // only a person may (its workspace, keys, members, saved views).
+      "is verified",
+      "everything the dashboard",
     ]) {
       expect({ claim, said: text.includes(claim) }).toEqual({
         claim,
