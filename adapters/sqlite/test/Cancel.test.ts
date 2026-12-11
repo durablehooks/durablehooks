@@ -446,4 +446,36 @@ describe("A delivery cancelled by hand", () => {
         expect(result.settled.map((delivery) => delivery.id)).toEqual([done]);
       }).pipe(Effect.provide(TestLayer)),
   );
+
+  it.effect(
+    "cancelAll cancels a delivery that changed since it was read and that nobody holds now, and leaves one claimed since",
+    () =>
+      Effect.gen(function* () {
+        const cancels = yield* Cancels;
+        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        yield* TestClock.setTime(start);
+        const retried = yield* deliveryFor(billing);
+        const claimed = yield* deliveryFor(billing);
+        const read = yield* Effect.forEach([retried, claimed], (id) =>
+          Effect.map(reads.get(id), (detail) => detail.delivery),
+        );
+        // After the read: one is attempted and waits for its retry, held
+        // by nobody; the other is claimed and being sent.
+        yield* attempt(retried, serverError);
+        yield* deliveries.claim(claimed);
+
+        const result = yield* cancels.cancelAll(read, "user_sam");
+
+        expect(result.cancelled.map((delivery) => delivery.id)).toEqual([
+          retried,
+        ]);
+        expect(result.cancelled[0]?.attemptCount).toBe(1);
+        expect(result.sending.map((delivery) => delivery.id)).toEqual([
+          claimed,
+        ]);
+        expect((yield* reads.get(retried)).delivery.status).toBe("cancelled");
+        expect((yield* reads.get(claimed)).delivery.status).toBe("pending");
+      }).pipe(Effect.provide(TestLayer)),
+  );
 });
