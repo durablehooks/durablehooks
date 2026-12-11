@@ -21,6 +21,7 @@
  *
  * Proven a layer down: a cancelled delivery never attempted again, and one
  * being sent not cancelled (`test/integration/deliver.test.ts`,
+ * `apps/environment/test/Cancelling.test.ts`,
  * `adapters/sqlite/test/Cancel.test.ts`); the cancel's refusal in words
  * (`apps/cli/test/Failures.test.ts`).
  *

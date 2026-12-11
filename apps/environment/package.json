@@ -32,6 +32,8 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/dispatcher": "workspace:*",
+    "@durablehooks/http": "workspace:*",
     "@durablehooks/testing": "workspace:*",
     "@types/bun": "catalog:"
   }

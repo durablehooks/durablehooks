@@ -59,7 +59,7 @@ requests`, `dh activity` and `dh listen` say.
 
 Checked through the stack by `test/integration/signatures.test.ts`
 (secrets, verifying, the sources' overview, checking again, test events),
-`deliver.test.ts` (a retry's signatures made fresh), `relay.test.ts` (a
+`apps/environment/test/Signing.test.ts` (a retry's signatures made fresh), `relay.test.ts` (a
 machine's `Take` signed), `hosted.test.ts` (who may), `usage-object.test.ts`
 and `usage.test.ts` (the meter), `admin-tenants.test.ts` (what an
 operator sees), `secrets-key.test.ts` (a rotation, as an operator does it and
@@ -1175,7 +1175,8 @@ contexts/signatures apps/cli`. An HMAC is made once per key and
    `usage-object.test.ts`, `usage.test.ts` and the `verification` journey.
 4. **Sign at hand-out**: `DeliverySigning`, the table of headers, a
    delivery left pending when it cannot be signed, overlap while a secret
-   is rolled, `dh listen`'s lines. Checked by `deliver.test.ts`,
+   is rolled, `dh listen`'s lines. Checked by
+   `apps/environment/test/Signing.test.ts`,
    `relay.test.ts` and the `listen` and `verification` journeys, whose
    Acme receivers verify as Stripe's library does.
 5. **Check again, and test events**: `Rechecks`, `packages/fixtures`, the

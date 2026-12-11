@@ -39,7 +39,10 @@ are quicker still.
   `apps/notifier`, `apps/api`, `apps/admin`, `packages/api`,
   `alchemy.run.ts`: the integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
-  is routing, the queue, the dispatcher and attempts;
+  is routing, the queue, the dispatcher and attempts, end to end, and
+  what the object decides of them (retries on the schedule, replays,
+  signing, issues, the timeline) is `bun test apps/environment`, on the
+  object built in Bun (`test/support/ObjectHarness.ts`);
   `destinations.test.ts` is where the cloud may send, on a stack deployed
   with `DURABLEHOOKS_DESTINATIONS=public` (a destination that is not a
   public address refused at apply and at connect, and routing stored
@@ -97,7 +100,7 @@ are quicker still.
   report mode, a `verify` or a secret refused), the sources' overview and
   held webhooks in the activity, checking held webhooks again (delivered
   with a provider's signature made fresh), and test events with each
-  fault. `deliver.test.ts` also holds a retry's signatures made fresh,
+  fault. `apps/environment/test/Signing.test.ts` holds a retry's signatures made fresh,
   `relay.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
   manage secrets, and `admin-tenants.test.ts` what an operator sees of a
   source.

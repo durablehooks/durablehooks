@@ -609,10 +609,16 @@ const verdictOf = (scheme: Scheme, check: Check) =>
       }),
   );
 
-/** The crypto secrets are encrypted with: WebCrypto, as a Worker has it. */
-const SecretsCrypto = Layer.mergeAll(
+/**
+ * The crypto the object signs, checks and encrypts with: WebCrypto, as a
+ * Worker has it.
+ */
+const WebCrypto: Layer.Layer<
+  Aead.Aead | Kdf.Kdf | Mac.Mac | SecureRandom.SecureRandom
+> = Layer.mergeAll(
   Aead.layerWebCrypto,
   Kdf.layerWebCrypto,
+  Mac.layerWebCrypto,
 ).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 
 /** Where a webhook from the source a path names goes, in this routing. */
@@ -642,6 +648,14 @@ export interface Options {
    * been looked for: never for a deleted environment.
    */
   readonly openDatabase: Effect.Effect<Database["Service"], never, Scope.Scope>;
+  /**
+   * The crypto it signs, checks and encrypts with: WebCrypto when left
+   * out, as a Worker has it. A test that moves a `TestClock` gives
+   * `CryptoAtOnce`, which answers the same bytes without waiting.
+   */
+  readonly crypto?: Layer.Layer<
+    Aead.Aead | Kdf.Kdf | Mac.Mac | SecureRandom.SecureRandom
+  >;
 }
 
 /**
@@ -652,6 +666,7 @@ export interface Options {
 export const make = (options: Options) =>
   Effect.gen(function* () {
     const { secretsKeys } = options;
+    const SecretsCrypto = options.crypto ?? WebCrypto;
     const storage = yield* ObjectStorage;
     const sockets = yield* ObjectSockets;
     const dispatchQueue = yield* DispatchQueue;
@@ -1099,7 +1114,7 @@ export const make = (options: Options) =>
           ),
         ),
         Layer.provide(Layer.succeed(Database, db)),
-        Layer.provide(SecureRandom.layerWebCrypto),
+        Layer.provide(SecretsCrypto),
       ),
     );
     const alerts = Context.get(alertServices, Alerts);
@@ -1185,9 +1200,8 @@ export const make = (options: Options) =>
         ),
         Layer.provide(Layer.succeed(Database, db)),
         // The HMAC a webhook's signature is checked, and a delivery
-        // signed, with, on WebCrypto.
-        Layer.provide(Mac.layerWebCrypto),
-        Layer.provide(SecureRandom.layerWebCrypto),
+        // signed, with.
+        Layer.provide(SecretsCrypto),
       ),
     );
     const requests = Context.get(services, Requests);

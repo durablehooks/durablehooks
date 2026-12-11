@@ -15,7 +15,7 @@
  * a replay asked with an API key said so on the timeline
  * (`apps/web/test/app/RequestTimeline.test.ts`); who asked for a replay
  * kept on its event and read back in the timeline
- * (`test/integration/deliver.test.ts`); another tenant's environment
+ * (`apps/environment/test/Timeline.test.ts`); another tenant's environment
  * refused as one that never was (`hosted/tenant-isolation`).
  *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless

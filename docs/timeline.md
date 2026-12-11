@@ -360,8 +360,8 @@ named, never `verify`, and says which it ran.
    in `adapters/sqlite/test` and `adapters/http/test`.
 3. **The object and the API.** The two RPC calls and endpoints, the
    claim, `Take` and `Outcome`, `docs/relay.md`. Checked with
-   `test/integration/deliver.test.ts` (retries, replay, the timeline read
-   back), `signatures.test.ts` (Verify: verified, held, checked again;
+   `apps/environment/test/Timeline.test.ts` (retries, replay, the timeline
+   read back), `signatures.test.ts` (Verify: verified, held, checked again;
    what was sent shows no signature's value) and `relay.test.ts` (a
    machine's attempt, an `Outcome` without headers).
 4. **The dashboard.** The axis and words with their tests, the
