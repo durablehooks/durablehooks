@@ -18,6 +18,12 @@
  * - The environment was deleted (`EnvironmentGone`): acked. It has nothing
  *   to send, now or ever.
  * - Sent and recorded: acked.
+ * - Sent, and the delivery no longer there to record it on
+ *   (`DeliveryNotFound`): acked, and said at info. Retention deletes only
+ *   settled deliveries, so this is a claim that lapsed while the job was
+ *   sent, the delivery settled by another hand meanwhile and then pruned
+ *   (docs/billing.md, "Retention"): there is nothing left to record it on,
+ *   and sending it again would deliver it twice.
  * - Its URL is one this deployment does not send to (`refuse`, on the
  *   hosted service an address that is not public): not sent, and recorded
  *   as an `Unreachable` attempt that says why (`notSent`, which the
@@ -40,6 +46,7 @@ import type { RecordAttemptInput } from "@durablehooks/delivery/application/Reco
 import { Unreachable } from "@durablehooks/delivery/domain/Attempt";
 import { notSent } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Effect, Option, Schema } from "effect";
@@ -67,6 +74,7 @@ export interface Environment<E, R, EA = E> {
 
 const decodeMessage = Schema.decodeUnknownOption(DispatchMessage);
 const isGone = Schema.is(EnvironmentGone);
+const isNotFound = Schema.is(DeliveryNotFound);
 
 export const make = <E, R, ES, RS, EA = E>(options: {
   readonly environment: (id: EnvironmentId) => Environment<E, R, EA>;
@@ -116,10 +124,18 @@ export const make = <E, R, ES, RS, EA = E>(options: {
       onSome: refused,
       onNone: () => options.send(job.value),
     });
-    yield* environment.recordAttempt({
-      deliveryId: message.deliveryId,
-      ...sent,
-    });
+    yield* environment
+      .recordAttempt({
+        deliveryId: message.deliveryId,
+        ...sent,
+      })
+      .pipe(
+        Effect.catchIf(isNotFound, () =>
+          Effect.logInfo(
+            "attempt not recorded: the delivery is no longer there",
+          ),
+        ),
+      );
   });
 
   /** Settles one message: acked or retried, never left to the batch. */
