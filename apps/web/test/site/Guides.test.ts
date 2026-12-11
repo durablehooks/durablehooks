@@ -8,7 +8,8 @@
  * under its title, beside this app's dependencies (so `stripe` resolves as
  * it would in the reader's app), imported, and must accept the example as
  * it arrived, and refuse it with its body written out again as a parser
- * would, with another secret, and once its time is past the tolerance;
+ * would, with another secret, with text after its signature, and once
+ * its time is past the tolerance;
  * where the provider carries a signature per secret while one is rolled,
  * it must accept a header whose first signature is another secret's.
  *
@@ -84,6 +85,26 @@ const withEnv = async (
       process.env[name] = before;
     }
   }
+};
+
+/**
+ * The headers with `zz` after every hex signature (`v1=<hex>zz`), or
+ * `undefined` where there is none: a parser that stops at the first
+ * character that is not hex, as Node's `Buffer.from` does, would read the
+ * signature alone and accept it.
+ */
+const trailing = (headers: Headers): Headers | undefined => {
+  let changed = false;
+  const padded = Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [
+      name,
+      value.replace(/=([0-9a-f]{64})(?=,|$)/gi, (_, hex: string) => {
+        changed = true;
+        return `=${hex}zz`;
+      }),
+    ]),
+  );
+  return changed ? padded : undefined;
 };
 
 const guides: ReadonlyArray<Guide> = [
@@ -341,6 +362,20 @@ for (const guide of guides) {
             ),
           ).toBe(false);
         });
+
+        const padded = trailing(example.headers);
+        if (padded !== undefined) {
+          test("refuses a signature with text after it", async () => {
+            expect(
+              await accepts(
+                verifies,
+                await module,
+                { ...request, headers: padded },
+                arrived,
+              ),
+            ).toBe(false);
+          });
+        }
 
         if (tolerance !== undefined) {
           test("refuses it once it was signed too long ago", async () => {

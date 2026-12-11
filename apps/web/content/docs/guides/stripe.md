@@ -198,6 +198,8 @@ export function verifyStripeSignature(
     .update(rawBody)
     .digest();
   const matched = signatures.some((signature) => {
+    // Buffer.from stops at the first character that is not hex: check first.
+    if (!/^(?:[0-9a-f]{2})+$/i.test(signature)) return false;
     const given = Buffer.from(signature, "hex");
     return given.length === expected.length && timingSafeEqual(given, expected);
   });
