@@ -15,7 +15,10 @@ export const signaturesIn = (header: string | undefined) =>
  * secret: an HMAC-SHA256 of `<id>.<timestamp>.<body>` with the base64
  * after `whsec_`, among the signatures in the header.
  */
-export const standardVerifies = (request: Arrival, secret: string) => {
+export const standardVerifies = (
+  request: Pick<Arrival, "headers" | "body">,
+  secret: string,
+) => {
   const id = request.headers["webhook-id"] ?? "";
   const timestamp = request.headers["webhook-timestamp"] ?? "";
   const expected = `v1,${createHmac(

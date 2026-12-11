@@ -10,8 +10,9 @@
  * the client every Worker calls it through (`EnvironmentClient.make`), the
  * dispatcher's handling of a message (`Dispatch.ts`) and the sender
  * (`HttpSender`). What stands in: the runtime's storage, alarm, sockets and
- * queues (`ObjectPorts.ts`), the boundary between a Worker and the object
- * (`Wire.ts`), and the destinations (`Destinations.ts`). The secrets keys
+ * queues (`ObjectPorts.ts`, the sockets in `Sockets.ts`), the boundary
+ * between a Worker and the object (`Wire.ts`), and the destinations
+ * (`Destinations.ts`). The secrets keys
  * are the development keys a local stack uses, and the crypto answers at
  * once (`CryptoAtOnce`), so nothing a test runs waits on WebCrypto while
  * the clock moves.
@@ -24,18 +25,28 @@
  * asked for. A send that waits on a destination (one that hangs, or that
  * the test holds) is left waiting while everything else goes on.
  *
+ * The relay's sockets (`relay`) are opened as the API Worker opens them:
+ * an upgrade passed to the object's `fetch` with the principal it let in
+ * (`PrincipalHeader.ts`), `Anyone` unless said, as with sign-in off. Each
+ * gives the test the socket's client, which reads what the object sent and
+ * sends, closes and cuts as a machine or a watcher does. A close the object
+ * makes is answered by its client once the call that made it has ended.
+ *
  * Each call to `make` is a fresh object, with a database of its own.
  */
+import { protocolVersion } from "@durablehooks/api/Relay";
 import * as Dispatch from "@durablehooks/dispatcher/Dispatch";
 import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import type { DispatchMessage } from "@durablehooks/delivery/application/DispatchQueue";
 import type { IncomingRequest } from "@durablehooks/delivery/application/Requests";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
 import * as HttpSender from "@durablehooks/http/HttpSender";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import * as SecretsKeyValue from "@durablehooks/secrets-store/SecretsKeyValue";
 import * as BunDatabase from "@durablehooks/sqlite/BunDatabase";
 import { Database } from "@durablehooks/sqlite/Database";
+import { Anyone, type Principal } from "@durablehooks/tenancy/domain/Principal";
 import { CryptoAtOnce } from "@durablehooks/testing/CryptoAtOnce";
 import {
   Clock,
@@ -47,14 +58,21 @@ import {
   Layer,
   Option,
   Redacted,
+  Schema,
   Semaphore,
 } from "effect";
-import { HttpClient, HttpServerRequest } from "effect/http";
+import {
+  HttpClient,
+  HttpServerRequest,
+  type HttpServerResponse,
+} from "effect/http";
 import { TestClock } from "effect/testing";
 import * as EnvironmentClient from "../../src/EnvironmentClient.ts";
 import * as EnvironmentCore from "../../src/EnvironmentCore.ts";
+import { PrincipalHeader, principalHeader } from "../../src/PrincipalHeader.ts";
 import * as Destinations from "./Destinations.ts";
 import * as ObjectPorts from "./ObjectPorts.ts";
+import type * as Sockets from "./Sockets.ts";
 import * as Wire from "./Wire.ts";
 
 export interface Options {
@@ -106,6 +124,21 @@ const developmentKeys = () => {
 };
 
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const encodePrincipal = Schema.encodeSync(PrincipalHeader);
+
+/** A response's body, as text. */
+const textOf = (response: HttpServerResponse.HttpServerResponse) =>
+  response.body._tag === "Uint8Array" ? decoder.decode(response.body.body) : "";
+
+/** What the object answered an upgrade, and the socket it accepted. */
+export interface Upgraded {
+  readonly status: number;
+  /** The body of a refusal; empty for a 101. */
+  readonly body: string;
+  /** The socket's client, for a 101. */
+  readonly client: Sockets.Client | null;
+}
 
 /**
  * The client's calls with nothing required of Alchemy's runtime. The
@@ -159,16 +192,45 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
       HttpServerRequest.HttpServerRequest
     >;
   };
-  const stub = Wire.stub(
-    gate,
-    handlers,
-    (request) => (effect) =>
-      Effect.provideService(
-        effect,
-        HttpServerRequest.HttpServerRequest,
-        request,
+  // Each call, `fetch` too, ends with the clients' answers to any close it
+  // made, as those arrive once it has returned.
+  const sockets = ports.sockets;
+  const stub = new Proxy(
+    Wire.stub(
+      gate,
+      handlers,
+      (request) => (effect) =>
+        Effect.provideService(
+          effect,
+          HttpServerRequest.HttpServerRequest,
+          request,
+        ),
+    ),
+    {
+      get: (target, method) => {
+        const call: unknown = Reflect.get(target, method);
+        return typeof call === "function"
+          ? (...args: ReadonlyArray<unknown>) =>
+              Effect.ensuring(
+                call(...args) as Effect.Effect<unknown, unknown>,
+                sockets.answer,
+              )
+          : call;
+      },
+    },
+  ) as EnvironmentClient.EnvironmentStub;
+  // The runtime's handlers, which a client's frames and closes reach, one
+  // call at a time like the rest. A handler that fails is the test's to see.
+  sockets.bind({
+    message: (socket, message) =>
+      Effect.orDie(gate.withPermits(1)(core.webSocketMessage(socket, message))),
+    close: (socket, code, reason, wasClean) =>
+      Effect.orDie(
+        gate.withPermits(1)(
+          core.webSocketClose(socket, code, reason, wasClean),
+        ),
       ),
-  );
+  });
   const namespace: EnvironmentClient.EnvironmentNamespace<EnvironmentClient.EnvironmentStub> =
     {
       jurisdiction: () => ({
@@ -377,6 +439,58 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
     });
   };
 
+  /**
+   * An upgrade of the relay's address, as the API Worker passes it on: the
+   * principal it let in in `principalHeader` (`Anyone` unless said; `null`
+   * for none), and `upgrade: websocket` unless said otherwise.
+   */
+  const connect = (
+    query: Readonly<Record<string, string>>,
+    options: {
+      readonly principal?: Principal | null;
+      readonly upgrade?: boolean;
+    } = {},
+  ) =>
+    Effect.gen(function* () {
+      const principal =
+        options.principal === undefined ? new Anyone({}) : options.principal;
+      const headers: Record<string, string> = {};
+      if (options.upgrade !== false) headers["upgrade"] = "websocket";
+      if (principal !== null) {
+        headers[principalHeader] = encodePrincipal(principal);
+      }
+      const request = HttpServerRequest.fromWeb(
+        new Request(
+          `http://environment/v1/environments/${environmentId}/relay?${new URLSearchParams({ ...query })}`,
+          { headers },
+        ),
+      );
+      const before = sockets.count();
+      const response = yield* Effect.orDie(stub.fetch(request));
+      const upgraded: Upgraded = {
+        status: response.status,
+        body: textOf(response),
+        client:
+          response.status === 101 && sockets.count() > before
+            ? sockets.clientAt(before)
+            : null,
+      };
+      return upgraded;
+    });
+
+  /** The client of a socket the object accepted, or a defect. */
+  const accepted = (upgraded: Upgraded) =>
+    upgraded.client === null
+      ? Effect.die(
+          new Error(
+            `the upgrade was answered ${upgraded.status}: ${upgraded.body}`,
+          ),
+        )
+      : Effect.succeed(upgraded.client);
+
+  /** A new `dh listen` process's identifier. */
+  const newListener = ListenerId.generate.pipe(Effect.provide(CryptoAtOnce));
+
   return {
     environmentId,
     /** The object, through the client every Worker calls it with. */
@@ -397,24 +511,39 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
     sent: () => ports.sent(),
     /** Messages the dispatcher handed back more times than the queue retries. */
     dropped: (): ReadonlyArray<DispatchMessage> => [...dropped],
-    /** The sockets the object was handed. */
-    sockets: () => ports.sockets(),
-    /** The runtime's own handlers, one call at a time like the rest. */
-    runtime: {
-      fetch: (request: HttpServerRequest.HttpServerRequest) =>
-        stub.fetch(request),
-      webSocketMessage: (
-        socket: ObjectPorts.RecordedSocket,
-        message: string | ArrayBuffer,
-      ) => gate.withPermits(1)(core.webSocketMessage(socket, message)),
-      webSocketClose: (
-        socket: ObjectPorts.RecordedSocket,
-        code: number,
-        reason: string,
-        wasClean: boolean,
+    /** The relay's sockets, opened as the API Worker opens them. */
+    relay: {
+      connect,
+      newListener,
+      /**
+       * A `dh listen` connecting, as `listener` (a new one unless given) on
+       * `machine`. Its `Welcome` is left for the test to read.
+       */
+      listen: (
+        options: {
+          readonly listener?: ListenerId.ListenerId;
+          readonly machine?: string;
+          readonly protocol?: string;
+        } = {},
       ) =>
-        gate.withPermits(1)(
-          core.webSocketClose(socket, code, reason, wasClean),
+        Effect.gen(function* () {
+          const listener = options.listener ?? (yield* newListener);
+          return yield* accepted(
+            yield* connect({
+              protocol: options.protocol ?? protocolVersion,
+              listener,
+              machine: options.machine ?? "desk",
+            }),
+          );
+        }),
+      /**
+       * A watcher connecting from `now` or after a sequence. Its `Watching`
+       * is left for the test to read.
+       */
+      watch: (events: string | number = "now") =>
+        Effect.flatMap(
+          connect({ protocol: protocolVersion, events: String(events) }),
+          accepted,
         ),
     },
   };

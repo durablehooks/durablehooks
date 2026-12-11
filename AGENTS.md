@@ -47,9 +47,15 @@ are quicker still.
   with `DURABLEHOOKS_DESTINATIONS=public` (a destination that is not a
   public address refused at apply and at connect, and routing stored
   before the rule, written past the API by `ObjectProbe.ts`, refused again
-  at send); `relay.test.ts` is the relay's socket (a listener's upgrade,
-  presence, `Take` and `Outcome`, watchers and the change log's rows, an
-  object evicted with sockets open); `retention.test.ts` is a request
+  at send); `relay.test.ts` is the relay's socket through the real
+  runtime (a listener's upgrade and presence, the heartbeat, the close
+  codes workerd reports, a 5 MiB frame, the web origin, a webhook's rows
+  sent to a watcher through the dispatcher, an object evicted with sockets
+  open), and what the object decides on its sockets (one listener, `Take`
+  and `Outcome`, watchers' replay and limit, `ListenerChanged`) is
+  `apps/environment/test/Listening.test.ts`, `Taking.test.ts` and
+  `Watching.test.ts`, on sockets modelled as workerd's
+  (`test/support/Sockets.ts`); `retention.test.ts` is a request
   pruned by the object's alarm, the stack deployed again with a shorter
   retention; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments, saved views and
@@ -101,7 +107,7 @@ are quicker still.
   held webhooks in the activity, checking held webhooks again (delivered
   with a provider's signature made fresh), and test events with each
   fault. `apps/environment/test/Signing.test.ts` holds a retry's signatures made fresh,
-  `relay.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
+  `apps/environment/test/Taking.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
   manage secrets, and `admin-tenants.test.ts` what an operator sees of a
   source.
   `alerts.test.ts` is alerts through the stack, with sign-in and mail on:
@@ -3223,7 +3229,10 @@ millis` (every queue consumer's, `adapters/notices-queue`'s
   `alarm` and the `webSocket*` handlers are returned beside the calls of
   `EnvironmentRpc`, and only those are checked: a misspelt handler, or a
   frame no case handles, compiles and is never called. Every path you add
-  to one needs a test that reaches it (`test/integration/relay.test.ts`).
+  to one needs a test that reaches it, on the object in Bun
+  (`apps/environment/test/Listening.test.ts` and its neighbours), and each
+  handler is reached once through the real runtime
+  (`test/integration/relay.test.ts`).
 - **`state.getWebSockets` lists sockets that are dead or closing.** A
   replaced socket stays listed for a while, and a closed laptop's stays
   open on the server until the network gives up. Pick the listener's

@@ -50,13 +50,14 @@
  * The handlers are not checked by the types: `Environment.make` checks
  * what `EnvironmentLive` returns only against `EnvironmentRpc`, so a
  * misspelt handler compiles and is never called. `fetch`,
- * `webSocketMessage` (each frame, one that is not one, and a `ping` the
- * auto-response misses) and `webSocketClose` (a close, one with no code, a
- * cut) are each reached by a test in `test/integration/relay.test.ts`, as
- * is the object's `alarm`; `webSocketError` only logs, and no test can
- * make the runtime call it.
- * The two refusals at the top of `fetch` are for a caller other than the
- * API Worker, which checks both first, so no test reaches them.
+ * `webSocketMessage` (a `ping` the auto-response misses, `Take`,
+ * `Outcome`) and `webSocketClose` (one with no code, a cut) are each
+ * reached through the real runtime by `test/integration/relay.test.ts`;
+ * every path of each (each frame, one that is not one, a clean close, a
+ * takeover, the two refusals at the top of `fetch`, which the API Worker
+ * never lets through) by `apps/environment/test/Listening.test.ts` and
+ * `Taking.test.ts`, on the object in Bun. `webSocketError` only logs, and
+ * no test can make the runtime call it.
  */
 import {
   CloseCode,

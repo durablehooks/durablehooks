@@ -1015,18 +1015,28 @@ when slice 3 was built; it is in the branch's history as `spikes/relay/`.
 `test/integration/relay.test.ts` runs the real upgrade against the stack
 booted in-process, and `e2e/journeys/local/listen.test.ts` and
 `e2e/journeys/hosted/local-environment.test.ts` run `dh listen` as a
-process with an app behind it. Between them, on the local runtime:
+process with an app behind it. What the object decides on its sockets is
+tested on the object in Bun, its sockets modelled as workerd's
+hibernation API keeps them (`apps/environment/test/support/Sockets.ts`):
+the listener's socket in `apps/environment/test/Listening.test.ts`,
+deliveries over it in `Taking.test.ts`, watchers in `Watching.test.ts`.
+Between them:
 
-- `Welcome` first; presence with the machine, its principal and online; a
-  takeover (`Superseded`, 4001); a quiet replace (4004); nobody after a
-  clean close; `ping` and `pong`; a protocol not spoken (4002).
+- `Welcome` first; presence with the machine, its principal and online;
+  `ping` and `pong` from the runtime; a close with no code answered 1000,
+  and nobody after a cut (the local runtime). A takeover (`Superseded`,
+  4001); a quiet replace (4004); nobody after a clean close; a protocol
+  not spoken (4002); a frame that is not one (1007); and the object's own
+  refusals of a query that is not the relay's, a request with no
+  principal and one that is not an upgrade (the object in Bun).
 - The object evicted with the socket open: the socket still open and
   presence still right, and an `Outcome` that arrives after an eviction
   still recorded.
 - A webhook for a machine: `Waiting`, `Take`, a `Job` with the right
   request, `Outcome`, `Settled`, and the attempt's start stamped by the
   environment. `Nothing`, a backlog oldest first, an `Outcome` repeated
-  and one for an unknown delivery, and a 5 MiB body in one frame.
+  and one for an unknown delivery (the object in Bun), and a 5 MiB body in
+  one frame (the local runtime).
 - A destination the dispatcher sends to, on the same source, still
   delivered by it.
 - With sign-in on: a session and the environment's own key let in, no
@@ -1043,7 +1053,8 @@ process with an app behind it. Between them, on the local runtime:
   arrive, each retry of a failing delivery and its outcome, and a delivery
   `dh listen` sends settle (`e2e/journeys/local/send-and-tail.test.ts`,
   `listen.test.ts`); nothing from before it started is the watcher's
-  (`relay.test.ts`) and `dh tail`'s rules (`apps/cli/test/TailRules.test.ts`).
+  (`apps/environment/test/Watching.test.ts`) and `dh tail`'s rules
+  (`apps/cli/test/TailRules.test.ts`).
 - Watchers: `Watching` first; a webhook's rows in order with rising
   sequences, written by ingest and by the dispatcher's attempt; the rows of
   a listener's `Outcome`, with the listener undisturbed beside the watcher;
@@ -1053,8 +1064,10 @@ process with an app behind it. Between them, on the local runtime:
   the next row; `ListenerChanged` to every watcher when a listener is let
   in, replaces its socket, is taken over from and closes, and not for a
   watcher's own close; a frame from one closed with 1007; the 33rd refused with
-  4005 and the 32 kept; closed and cut watchers not stopping the rest; a
-  watcher through the web Worker; and with sign-in on, a session cookie
+  4005 and the 32 kept; closed and cut watchers not stopping the rest (all
+  of these on the object in Bun); a webhook's rows through ingest and the
+  real dispatcher, and a watcher through the web Worker (the local
+  runtime); and with sign-in on, a session cookie
   from the dashboard's origin let in, the same cookie from another origin
   or none refused 403 before the object, a bearer token let in without
   `Origin`, and another environment's key refused.
@@ -1101,10 +1114,11 @@ does not answer or refuses.
   relay.** Both are tested against a stand-in socket with the test's clock
   (`apps/web/test/app/Watcher.test.ts`), as are 4005 and the closes that
   stop it; no real socket is held an hour, or filled to 32 by a browser.
-- **`ListenerChanged` on Cloudflare,** and its send failing: tested in the
-  local runtime (`relay.test.ts`, on arrival, replacement, takeover and
-  close, to every watcher), and in Chrome end to end; nothing in a test
-  makes a send to a watcher fail.
+- **`ListenerChanged` on Cloudflare,** and its send failing: tested on the
+  object in Bun, on sockets modelled as workerd's
+  (`apps/environment/test/Watching.test.ts`, on arrival, replacement,
+  takeover and close, to every watcher), and in Chrome end to end; nothing
+  in a test makes a send to a watcher fail.
 - **A hidden tab.** The watcher holds what it owes while the tab is hidden
   or offline, from the query cache's own signals; that the browser host
   provides them to a Subscription is read, not run in a browser.

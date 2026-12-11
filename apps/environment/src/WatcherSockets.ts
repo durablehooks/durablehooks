@@ -41,7 +41,9 @@
  * The runtime's handlers are not checked by the types: the upgrade (let
  * in, refused for its query, refused as one too many), a watcher's `ping`
  * sent as bytes, any other frame from one (closed with 1007) and its close
- * are each reached by `test/integration/relay.test.ts`. The 503 for a log
+ * are each reached by `apps/environment/test/Watching.test.ts`, on the
+ * object in Bun; a watcher's upgrade through the real runtime by
+ * `test/integration/relay.test.ts`. The 503 for a log
  * that cannot be read is not, nor the 1011 for rows that could not be
  * sent: nothing in a test makes SQLite refuse a read, or a send fail.
  */

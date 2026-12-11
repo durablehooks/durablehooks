@@ -20,8 +20,8 @@
  *
  * Proven a layer down: that `dh tail` shows nothing from before it
  * started (`apps/cli/test/TailRules.test.ts`, it asks from now;
- * `test/integration/relay.test.ts`, a watcher from now is sent nothing
- * older). A delivery `dh listen` sends, seen settling in `dh tail`, is
+ * `apps/environment/test/Watching.test.ts`, a watcher from now is sent
+ * nothing older). A delivery `dh listen` sends, seen settling in `dh tail`, is
  * `listen.test.ts`'s.
  *
  * The stacks these journeys run on retry twice, 20 ms apart

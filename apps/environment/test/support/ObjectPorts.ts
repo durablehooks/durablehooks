@@ -7,8 +7,8 @@
  * - `AlarmStore`: keeps the one time asked for. The harness fires the
  *   core's `alarm` when the test's clock reaches it, and clears it first,
  *   as the runtime does: an alarm that fired is spent.
- * - `ObjectSockets`: sockets that keep every frame sent on them, their
- *   tags and their attachment, and whether they were closed.
+ * - `ObjectSockets`: the runtime's sockets and a client at the far end of
+ *   each (`Sockets.ts`).
  * - `DispatchQueue`: keeps the messages; the harness hands them to the
  *   dispatcher when the test lets things happen.
  * - `UsageReports`, `AlertQueue`, `Notices`: keep what was sent, in order.
@@ -23,19 +23,11 @@ import type { Notice } from "@durablehooks/notices/domain/Notice";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import { UsageReports } from "@durablehooks/usage/application/UsageReports";
 import type { UsageReport } from "@durablehooks/usage/domain/UsageReport";
-import { Context, Effect, Schema } from "effect";
-import { HttpServerResponse } from "effect/http";
+import { Context, Effect } from "effect";
 import { AlarmStore } from "../../src/AlarmStore.ts";
-import { ObjectSockets, type Socket } from "../../src/ObjectSockets.ts";
+import { ObjectSockets } from "../../src/ObjectSockets.ts";
 import { ObjectStorage } from "../../src/ObjectStorage.ts";
-
-/** A socket the object was handed, and everything done with it. */
-export interface RecordedSocket extends Socket {
-  /** Every text frame the object sent on it, in order. */
-  readonly frames: ReadonlyArray<string>;
-  /** How it was closed, or `null` while it is open. */
-  readonly closed: { readonly code: number; readonly reason: string } | null;
-}
+import * as Sockets from "./Sockets.ts";
 
 /** What the object handed off through its queues, in order. */
 export interface Sent {
@@ -45,43 +37,11 @@ export interface Sent {
   readonly notices: ReadonlyArray<Notice>;
 }
 
-const makeSocket = (tags: ReadonlyArray<string>) => {
-  const frames: Array<string> = [];
-  let closed: { code: number; reason: string } | null = null;
-  let attachment: unknown;
-  const socket: RecordedSocket = {
-    get frames() {
-      return [...frames];
-    },
-    get closed() {
-      return closed;
-    },
-    send: (data) =>
-      Effect.sync(() => {
-        if (closed === null) frames.push(data);
-      }),
-    close: (code, reason) =>
-      Effect.sync(() => {
-        closed ??= { code, reason };
-      }),
-    isOpen: () => closed === null,
-    tags: Effect.succeed([...tags]),
-    lastPing: Effect.succeed(null),
-    setAttachment: (schema, value) =>
-      Effect.map(Schema.encodeUnknownEffect(schema)(value), (encoded) => {
-        attachment = structuredClone(encoded);
-      }),
-    getAttachment: (schema) =>
-      Schema.decodeUnknownEffect(schema)(structuredClone(attachment)),
-  };
-  return socket;
-};
-
 /** The ports, and what a test reads of them. */
 export const make = () => {
   const storage = new Map<string, unknown>();
   let alarm: number | null = null;
-  const sockets: Array<RecordedSocket> = [];
+  const sockets = Sockets.make();
   const queued: Array<DispatchMessage> = [];
   const dispatch: Array<DispatchMessage> = [];
   const usage: Array<UsageReport> = [];
@@ -141,25 +101,7 @@ export const make = () => {
         }),
       }),
     ),
-    Context.add(
-      ObjectSockets,
-      ObjectSockets.of({
-        list: (tag) =>
-          Effect.sync(() =>
-            sockets.filter(
-              (socket) =>
-                tag === undefined || Effect.runSync(socket.tags).includes(tag),
-            ),
-          ),
-        upgrade: (options) =>
-          Effect.sync(() => {
-            const socket = makeSocket(options?.tags ?? []);
-            sockets.push(socket);
-            return [HttpServerResponse.empty({ status: 101 }), socket] as const;
-          }),
-        autoRespond: () => Effect.void,
-      }),
-    ),
+    Context.add(ObjectSockets, sockets.port),
     Context.add(
       DispatchQueue,
       DispatchQueue.of({
@@ -216,7 +158,8 @@ export const make = () => {
       queued.push(message);
     },
     hasQueued: () => queued.length > 0,
-    sockets: (): ReadonlyArray<RecordedSocket> => [...sockets],
+    /** The runtime's sockets, and their clients. */
+    sockets,
     sent: (): Sent => ({
       dispatch: [...dispatch],
       usage: [...usage],
