@@ -615,7 +615,9 @@ Use Node 22.14 or later with npm 11.15 or later for
    in on your machine and stage a small package from an empty directory.
    npm publishes its own placeholder, `0.0.0-stage`, as soon as you
    stage a new name. That version is reserved. Leave the empty `0.0.0`
-   unapproved and reject it by ID once you have set up trust.
+   staged until the real CLI is public. Rejecting the only staged
+   version before the first publish removes the placeholder and
+   unpublishes the package.
 
    ```bash
    npm login
@@ -639,13 +641,15 @@ Use Node 22.14 or later with npm 11.15 or later for
    npm trust github durablehooks --repo durablehooks/durablehooks --file release-dh.yml --env npm --allow-stage-publish
    ```
 
-4. Reject only the empty version with `npm stage reject <stage-id>`.
-   From the checkout run `gh variable set NPM_PUBLISH --body true`.
+4. From the checkout run `gh variable set NPM_PUBLISH --body true`.
    With no pending changesets, run `gh workflow run release-dh.yml --ref main -f stage=true`
-   and approve the first real version with `bun stage`. Do this within
+   and approve only the CLI version with `bun stage`. Do this within
    [48 hours](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire/)
    or an unused trust configuration expires. Without `-f stage=true`
    a manual run always shows a dry run.
+5. Once `npm view durablehooks@latest version` shows the CLI version,
+   find the ID of `0.0.0` with `npm stage list durablehooks` and reject
+   only that empty version with `npm stage reject <stage-id>`.
 
 ## Layout
 
