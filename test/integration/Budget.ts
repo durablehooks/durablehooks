@@ -33,6 +33,12 @@ export const exceptions: ReadonlyArray<Exception> = [
     reason:
       "Eviction is workerd's own idle timer, about ten seconds, which nothing sets shorter (the one wait `tests/no-waiting` allows): every claim about an evicted object shares it.",
   },
+  {
+    file: "test/integration/secrets-key.test.ts",
+    name: "the secrets key moves to another version: an operator shows both by fingerprint and re-encrypts every environment it walks, which then needs nothing set again once the old one retires; one it did not walk keeps working until then, and is no verdict after until its secrets are set anew",
+    reason:
+      "A rotation is one story across three deploys of the stack, each step relying on the keyring the one before left: two accounts signed up and in, eight webhooks verified and delivered, two walks. It waits on nothing but the receiver's arrivals, and takes about 800 ms alone, spread evenly over those calls, which a 2-core runner beside the other lanes stretched past 3 s; split, each part would deploy the stack again to reach its keyring.",
+  },
 ];
 
 let started = 0;
