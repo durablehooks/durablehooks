@@ -9,9 +9,7 @@
  * mid-send is cancelled, and the lapsed claim with it: an attempt its
  * sender reports late is then not listened to (`Deliveries.recordAttempt`
  * hears only a pending delivery claimed since its last attempt), and
- * neither settles it nor schedules a retry. The hand-out model checks this
- * (`formal/handout`, `NeverSentAfterCancel`, `LateAttemptIgnored`). That
- * holds until the delivery is replayed and handed out again: a report
+ * neither settles it nor schedules a retry. That holds until the delivery is replayed and handed out again: a report
  * names its delivery, not its hand-out, so one that comes after that is
  * taken as the new hand-out's (docs/definition.md, Known gaps).
  *
