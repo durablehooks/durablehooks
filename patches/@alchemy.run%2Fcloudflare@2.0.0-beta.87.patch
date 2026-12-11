@@ -16,10 +16,10 @@ index 907abec2353253d38407bf285da6f259ac880a92..61921708cd11d5e7ef00002aebdec1dd
        });
 diff --git a/src/Workers/Sources/DevBundleCache.ts b/src/Workers/Sources/DevBundleCache.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..16789b1562481503b193c50c86e4650e879ff0bb
+index 0000000000000000000000000000000000000000..9bb679ea0698acc4de1ec01d18872a134a0f810b
 --- /dev/null
 +++ b/src/Workers/Sources/DevBundleCache.ts
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,366 @@
 +/**
 + * A bundle cache for local stacks that are started, used and thrown away
 + * (stacks under test): `ALCHEMY_DEV_BUNDLE_CACHE=<directory>`.
@@ -188,18 +188,73 @@ index 0000000000000000000000000000000000000000..16789b1562481503b193c50c86e4650e
 +  }
 +};
 +
-+/** Takes the key's lock, or says who holds it. A dead holder's lock is taken over. */
-+const tryLock = (lock: string): boolean => {
++/**
++ * Puts a file naming this process at `path`, whole, unless one is there:
++ * the pid is written to a file of this process's own and linked into
++ * place, which fails if `path` exists, so no process ever reads a lock
++ * half written.
++ */
++const place = (path: string): boolean => {
++  const mine = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}`;
++  fs.writeFileSync(mine, String(process.pid));
 +  try {
-+    fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
++    fs.linkSync(mine, path);
 +    return true;
 +  } catch (error) {
 +    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-+    const holder = Number(fs.readFileSync(lock, "utf8"));
-+    if (Number.isInteger(holder) && holder > 0 && isAlive(holder)) return false;
-+    fs.rmSync(lock, { force: true });
-+    return tryLock(lock);
++    return false;
++  } finally {
++    fs.rmSync(mine, { force: true });
 +  }
++};
++
++/** The pid a lock names, `"gone"` once it is released, or undefined for none. */
++const holderOf = (lock: string): number | "gone" | undefined => {
++  try {
++    const holder = Number(fs.readFileSync(lock, "utf8"));
++    return Number.isInteger(holder) && holder > 0 ? holder : undefined;
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "gone";
++    throw error;
++  }
++};
++
++/** How long a breaker may hold a lock's breaking before it is taken to have died. */
++const breakingFor = 10_000;
++
++/**
++ * Removes a lock whose holder is dead (`dead`, or undefined for a lock
++ * naming nobody), if it still is that lock. One process breaks a lock at a
++ * time, holding `<lock>.break`, so none can remove a lock another has just
++ * taken in its place.
++ */
++const breakLock = (lock: string, dead: number | undefined) => {
++  const breaker = `${lock}.break`;
++  if (!place(breaker)) {
++    try {
++      if (Date.now() - fs.statSync(breaker).mtimeMs > breakingFor) {
++        fs.rmSync(breaker, { force: true });
++      }
++    } catch {
++      // Released meanwhile.
++    }
++    return;
++  }
++  try {
++    if (holderOf(lock) === dead) fs.rmSync(lock, { force: true });
++  } finally {
++    fs.rmSync(breaker, { force: true });
++  }
++};
++
++/** Takes the key's lock, or says someone holds it. A dead holder's lock is broken. */
++const tryLock = (lock: string): boolean => {
++  if (place(lock)) return true;
++  const holder = holderOf(lock);
++  if (holder === "gone") return tryLock(lock);
++  if (holder !== undefined && isAlive(holder)) return false;
++  breakLock(lock, holder);
++  return place(lock);
 +};
 +
 +const withLock = <A, E, R>(lock: string, effect: Effect.Effect<A, E, R>) =>

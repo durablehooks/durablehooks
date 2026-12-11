@@ -31,7 +31,9 @@
  * touched: `.alchemy/local` also holds the owner's own dev stage.
  *
  * Time: every test is held to the budget in `Budget.ts`, three seconds with
- * its deploys left out, and fails past it.
+ * its deploys left out, and fails past it. An exception to it that did not
+ * run fails the lane, unless the run was narrowed by name or `.only`
+ * (`Budget.filtered`).
  *
  * Mail is the exception to finding things by name: the local mail
  * simulator writes every message to one folder, whatever the stage, with
@@ -42,19 +44,20 @@
  * by hand.
  */
 import { afterAll, afterEach, beforeEach, expect } from "bun:test";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
 import { defaultStage } from "@alchemy.run/test/Bun";
 import { Effect } from "effect";
 import * as BundleCache from "../support/BundleCache.ts";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Budget from "./Budget.ts";
 import * as Lanes from "./Lanes.ts";
+import * as RunArgs from "./RunArgs.ts";
 
 /** The lane of the files this process was given, or why there is none. */
 const lane = ((): Lanes.LaneName => {
-  const given = process.argv
-    .slice(1)
-    .filter((arg) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(arg));
+  // A flag's value is never a file, though it be `-t deliver.test.ts`.
+  const given = RunArgs.testFiles(process.argv.slice(1));
   const outside = given.filter((file) => Lanes.laneOf(file) === undefined);
   if (outside.length > 0) {
     throw new Error(
@@ -85,7 +88,11 @@ const lane = ((): Lanes.LaneName => {
 })();
 
 process.env["DURABLEHOOKS_TEST_LANE"] = lane;
-process.env["ALCHEMY_TEST_STAGE"] ??= Lanes.stageOf(defaultStage(), lane);
+// The lane's stage, from the base every lane shares, whatever the shell
+// set: an `ALCHEMY_TEST_STAGE` inherited as it is would be every lane's.
+const baseStage = Lanes.baseStageOf(process.env, defaultStage());
+process.env[Lanes.baseStageSetting] = baseStage;
+process.env["ALCHEMY_TEST_STAGE"] = Lanes.stageOf(baseStage, lane);
 for (const name of Lanes.owned) {
   delete process.env[name];
 }
@@ -187,8 +194,16 @@ afterAll(
         }
       }
     }
-    // After the clean-up, which a failure here must not skip.
-    const stale = Budget.stale();
+    // After the clean-up, which a failure here must not skip. Only of a
+    // run that ran its files whole: a filter leaves exceptions out.
+    const narrowed = Budget.filtered({
+      env: process.env,
+      argv: process.argv,
+      sources: Budget.ranFiles().map((file) =>
+        readFileSync(resolve(import.meta.dir, "../..", file), "utf8"),
+      ),
+    });
+    const stale = narrowed ? [] : Budget.stale();
     if (stale.length > 0) {
       throw new Error(
         `test/integration/Budget.ts excepts tests that did not run, in files that did: ${stale.map((each) => `"${each.name}" (${each.file})`).join(", ")}. Remove them.`,

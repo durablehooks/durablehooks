@@ -27,35 +27,37 @@
  * `--update-timings` writes how long each lane took to `--timings=<file>`
  * (`test/integration/timings.json` unless given), for
  * `scripts/integration-shard.ts` to pack CI's runners by, and this to run
- * the longest first. Any other flag is passed to every lane's `bun test`.
+ * the longest first. Any other flag is passed to every lane's `bun test`,
+ * with its value (`-t retries`, `--timeout 60000`): only an argument that
+ * names a test file, or a path that exists, is a file to run
+ * (`RunArgs.ts`). A run that filters tests by name (`-t`, `--only`) tells
+ * each lane so (`DURABLEHOOKS_TEST_FILTERED`), so the budget's check for
+ * exceptions that did not run is left out.
  *
  * Mail is the one thing lanes share: the local simulator writes every
  * lane's to one folder. It is removed here, once every lane has ended.
  */
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { defaultStage } from "@alchemy.run/test/Bun";
 import { Glob } from "bun";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Lanes from "./Lanes.ts";
+import * as RunArgs from "./RunArgs.ts";
 
 const root = resolve(import.meta.dir, "../..");
 const folder = "test/integration";
-
-const args = process.argv.slice(2);
-const flag = (name: string) =>
-  args
-    .filter((arg) => arg.startsWith(`--${name}=`))
-    .map((arg) => arg.slice(name.length + 3));
-const ours = (arg: string) =>
-  ["--lane=", "--concurrency=", "--logs=", "--timings="].some((prefix) =>
-    arg.startsWith(prefix),
-  ) || arg === "--update-timings";
 
 const fail = (message: string): never => {
   console.error(message);
   process.exit(2);
 };
+
+const parsed = RunArgs.parse(process.argv.slice(2), (arg) =>
+  existsSync(resolve(arg)),
+);
+const args = parsed._tag === "Read" ? parsed.args : fail(parsed.message);
 
 // Every test file is in a lane, and every lane's files exist.
 const found = new Set<string>();
@@ -83,8 +85,8 @@ if (missing.length > 0) {
 
 /** The files to run, by lane, in the table's order. */
 const chosen = new Map<Lanes.LaneName, Array<string>>();
-const named = args.filter((arg) => !arg.startsWith("-"));
-const lanesNamed = flag("lane");
+const named = args.files;
+const lanesNamed = args.lanes;
 for (const name of lanesNamed) {
   if (!(name in Lanes.lanes))
     fail(`There is no lane ${name} in ${folder}/Lanes.ts.`);
@@ -113,20 +115,18 @@ if (named.length === 0) {
   }
 }
 
-const passed = args.filter((arg) => arg.startsWith("-") && !ours(arg));
-const concurrency = Math.max(
-  1,
-  Number(flag("concurrency")[0] ?? Math.floor(availableParallelism() / 6)),
-);
+const passed = args.passed;
+const concurrency =
+  args.concurrency ?? Math.max(1, Math.floor(availableParallelism() / 6));
+const baseStage = Lanes.baseStageOf(process.env, defaultStage());
 const run = (process.env["DURABLEHOOKS_TEST_RUN"] ??= crypto
   .randomUUID()
   .slice(0, 8));
-const logs =
-  flag("logs")[0] ?? join(tmpdir(), `durablehooks-integration-${run}`);
+const logs = args.logs ?? join(tmpdir(), `durablehooks-integration-${run}`);
 const alone = chosen.size === 1;
 // One lane alone prints as it goes, unless asked to keep its output (CI
 // asks, for the artifact a failure uploads).
-const keeping = !alone || flag("logs").length > 0;
+const keeping = !alone || args.logs !== undefined;
 if (keeping) mkdirSync(logs, { recursive: true });
 
 /**
@@ -213,6 +213,9 @@ const runLane = async (
         DURABLEHOOKS_TEST_LANE: lane,
         DURABLEHOOKS_TEST_RUNNER: "1",
         DURABLEHOOKS_TEST_RUN: run,
+        DURABLEHOOKS_TEST_FILTERED: args.filtered ? "1" : "",
+        // Each lane's stage is this, with the lane's name (`Lanes.stageOf`).
+        [Lanes.baseStageSetting]: baseStage,
       },
     },
   );
@@ -252,7 +255,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 
 /** How long each lane took last, for running the longest first. */
-const timingsFile = flag("timings")[0] ?? `${folder}/timings.json`;
+const timingsFile = args.timings ?? `${folder}/timings.json`;
 const lastTimings = await Bun.file(resolve(root, timingsFile))
   .json()
   .then(
@@ -295,7 +298,7 @@ if (keeping) {
   console.error(`  total ${(total / 1000).toFixed(1)} s; logs in ${logs}`);
 }
 
-if (args.includes("--update-timings")) {
+if (args.updateTimings) {
   const file = Bun.file(resolve(root, timingsFile));
   const kept = (await file.exists())
     ? (((await file.json()) as { lanes?: Record<string, number> }).lanes ?? {})

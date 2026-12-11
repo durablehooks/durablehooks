@@ -263,6 +263,28 @@ export const settingsOf = (
 export const stageOf = (base: string, name: LaneName): string =>
   `${base}_${name.replaceAll("-", "_")}`;
 
+/**
+ * The stage every lane's is made from: set by `run.ts` for every lane,
+ * and by the preload in a lane run by hand, so a process a lane starts
+ * that reads it again makes the lane's stage again, not one with the
+ * lane's name twice.
+ */
+export const baseStageSetting = "DURABLEHOOKS_TEST_BASE_STAGE";
+
+/**
+ * The base of every lane's stage: `baseStageSetting`, else `fallback`,
+ * Alchemy's default (`ALCHEMY_TEST_STAGE` from the shell, else the
+ * user's). Never `ALCHEMY_TEST_STAGE` as a lane set it, which is the
+ * lane's own.
+ */
+export const baseStageOf = (
+  env: Readonly<Record<string, string | undefined>>,
+  fallback: string,
+): string => {
+  const set = env[baseStageSetting];
+  return set === undefined || set === "" ? fallback : set;
+};
+
 /** The lane this process runs, as the preload chose it. */
 export const current = (): LaneName => {
   const name = process.env["DURABLEHOOKS_TEST_LANE"];

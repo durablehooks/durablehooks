@@ -42,8 +42,8 @@
  * This module runs in Bun and is never part of the bundle it builds.
  */
 import { watch } from "node:fs";
-import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, mkdtemp, readdir, rename, rm, rmdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import {
   compileDirectory,
   writeManifest,
@@ -156,8 +156,11 @@ export interface Options {
 
 /**
  * One bundle: its scripts and the stylesheet, into one directory. Built
- * into a directory of its own beside it first, at the same depth, so the
- * source maps' paths are the same, then copied where it differs.
+ * into a directory of its own first, then copied where it differs. That
+ * directory is outside the Worker's assets (`dist.building/` beside
+ * `dist/`), since a Worker serves its directory whole and a build cut
+ * short leaves it behind; and at the same depth as `out`, so the source
+ * maps' paths are the same.
  */
 const bundle = async (options: {
   readonly scripts: ReadonlyArray<string>;
@@ -166,12 +169,15 @@ const bundle = async (options: {
   readonly devtools: boolean;
   readonly analytics: string;
 }) => {
-  await mkdir(dirname(options.out), { recursive: true });
-  const built = await mkdtemp(`${options.out}.building-`);
+  const scratch = `${dirname(options.out)}.building`;
+  await mkdir(scratch, { recursive: true });
+  const built = await mkdtemp(join(scratch, `${basename(options.out)}-`));
   try {
     return await bundleInto(built, options);
   } finally {
     await rm(built, { recursive: true, force: true });
+    // Left while another build is using it.
+    await rmdir(scratch).catch(() => undefined);
   }
 };
 

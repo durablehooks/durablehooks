@@ -12,9 +12,12 @@
  *
  * The exceptions are listed here by file and name, each with why nothing
  * can make it faster. One whose file ran without it is reported at the end
- * of the run, so the list shrinks when a test is renamed or goes.
+ * of the run, so the list shrinks when a test is renamed or goes; but only
+ * of a run that ran each of its files whole (`filtered`), since one
+ * narrowed by name, or by `.only`, leaves an exception out on purpose.
  */
 import { Effect } from "effect";
+import * as RunArgs from "./RunArgs.ts";
 
 export const budgetMillis = 3_000;
 
@@ -89,7 +92,31 @@ export const finish = (path: string, name: string): string | undefined => {
   return `"${name}" took ${spent} ms, past the ${budgetMillis} ms an integration test may take (deploys left out). Wait for the event that proves it, not for a time; a test nothing can make faster goes in the exceptions of test/integration/Budget.ts, with why.`;
 };
 
-/** Exceptions whose file ran and whose test did not: to remove. */
+/** The files that ran a test, from the repository's root. */
+export const ranFiles = (): ReadonlyArray<string> => [...ran];
+
+/** A test, or a group, marked to run alone. */
+const only = /\b(?:it|test|describe)(?:\.\w+)*\.only\s*\(/;
+
+/**
+ * Whether a run left some of its files' tests out on purpose: a name
+ * filter `run.ts` passed on (it sets `DURABLEHOOKS_TEST_FILTERED`), one
+ * given to `bun test` by hand (`argv`), or `.only` in the source of a file
+ * that ran.
+ */
+export const filtered = (run: {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly argv: ReadonlyArray<string>;
+  readonly sources: ReadonlyArray<string>;
+}): boolean =>
+  run.env["DURABLEHOOKS_TEST_FILTERED"] === "1" ||
+  RunArgs.filtersNames(run.argv) ||
+  run.sources.some((source) => only.test(source));
+
+/**
+ * Exceptions whose file ran and whose test did not: to remove. Asked only
+ * of a run that was not `filtered`.
+ */
 export const stale = (): ReadonlyArray<Exception> =>
   exceptions.filter(
     (each) => ran.has(each.file) && !named.has(`${each.file}\n${each.name}`),
