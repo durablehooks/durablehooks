@@ -20,6 +20,8 @@ its docs come with it. Until then billing stays off on `prod`.
 | Members                                         | 3               | unlimited      | unlimited      |
 | Retries a destination may be given              | 9               | 20             | 20             |
 
+A held webhook is kept the shorter of the history and 7 days, the rule
+retention has with or without a plan, so a plan says only its history.
 A person owns at most 2 Free workspaces. Plans are data, in one module
 (`contexts/billing/src/domain/Plan.ts`); nothing else names a number of
 them. A workspace's plan is a row of the control database
@@ -58,8 +60,7 @@ every report (`settleUsage(hours, terms)`):
 
 ```
 Terms {
-  historyDays: number | null      // null: keep everything
-  heldDays: number | null
+  historyDays: number | null      // null: as the deployment says
   refuseUntil: DateTime | null    // Free past 110%: the period's end
   refuseHeldUntil: DateTime | null // held webhooks past 10x: the period's end
 }
@@ -86,7 +87,7 @@ terms it was told (one row) and acts on them:
 - **Held webhooks not stored.** Past ten times the allowance in
   `requests_rejected`, a webhook that would be held is answered 401, as a
   held one is, and not stored or counted.
-- **Kept.** See Retention.
+- **Kept.** History for the days the terms say, which win over the deployment's setting: see Retention.
 
 The lag is the flush interval: a workspace may pass 110% by a few
 minutes' webhooks before it is refused. A terms change reaches an
@@ -95,7 +96,8 @@ pushed to the objects by the billing slice, not left to the next report.
 
 With billing off (`DURABLEHOOKS_BILLING`, default off; with sign-in off
 there are no workspaces and billing is always off), the meter tells every
-environment the terms of no plan: keep everything, refuse nothing. The
+environment the terms of no plan: refuse nothing, and keep history as
+the deployment's retention says. The
 API refuses nothing for a plan and has no usage of a workspace to show.
 
 `DURABLEHOOKS_FREE_ALLOWANCE` changes Free's allowance on a local stack
@@ -133,34 +135,42 @@ refused.
 
 ## Retention
 
-The object prunes, on its alarm, as a fourth asker (`retention` in
-`AlarmTimes.ts`):
+Retention is the delivery context's, the same with billing or without
+(docs/definition.md, "Retention"; AGENTS.md, "How a webhook moves", step
+13): `Pruning` on the object's alarm, as its fourth asker (`retention`
+in `AlarmTimes.ts`), deleting a bounded batch of requests received too
+long ago in one transaction, each once none of its deliveries is pending
+(a cancelled one is settled), with its deliveries, their attempts, the
+change log's rows about them and `issue_deliveries`. A held request goes
+at the shorter of the retention and 7 days. Issues, the five-minute
+counts, the verdict counts and `usage_hours` are never deleted.
 
-- a request older than `historyDays`, once none of its deliveries is
-  pending, with its deliveries, their attempts, `issue_deliveries`, and
-  the change log's rows about the request and its deliveries (the log is
-  never pruned on its own: docs/timeline.md);
-- a held request older than `heldDays`;
-- resolved issues last changed before the cutoff, and stats slots older
-  than it;
-- never `usage_hours`, routing, secrets, settings or a pending delivery.
+How long is `RetentionPolicy`, which `RetentionPolicy.told` fills, in
+this order:
 
-Each pass deletes a bounded batch in one transaction, so a check that no
-delivery is pending and the delete are one step: nothing can be claimed
-between them, and a claim is only ever of a pending delivery. An attempt
-reported for a delivery no longer there is dropped. Retention asks to be
-woken when the oldest request it keeps falls due, soon again while a
-batch left more, and not at all with `historyDays` null.
+1. the days the terms last told say (`historyDays`: a plan's, with
+   billing on);
+2. else the deployment's `DURABLEHOOKS_RETENTION_DAYS`;
+3. else for good: nothing is deleted for age.
 
-**The storage ceiling.** Whatever the terms, an environment past 8 GB of
-its 10 GB prunes its oldest settled requests the same way until it is
-back under, and `receive` asks retention to run when it finds the
-database past it (`databaseSize` is cheap to read). Without it a busy
-environment on a long history fails at ingest when Cloudflare's limit is
-reached.
+The terms win, so a plan's 3 days hold on a deployment that keeps 30,
+and a deployment that does not bill is held to its own setting. Terms
+that change what is kept (`Limiting.tell`, writing the `limits` row only
+when they differ) ask retention to look again (`Pruning.schedule`): at
+once if anything has aged out under them, so a shorter history takes
+effect without waiting for a wake-up asked for under the longer one.
 
-Deletes are rows written; they are part of the planning cost of $40 per
-million billable deliveries.
+**The storage ceiling.** Whatever the retention, an environment past
+8 GB of its 10 GB also deletes its oldest settled requests, a batch a
+run, until it is back under, and `receive` asks for a run while the
+database is past it (`Pruning.checkSize`: `databaseSize` is cheap to
+read). Without it a busy environment on a long history fails at ingest
+when Cloudflare's limit is reached.
+
+An attempt reported for a delivery deleted meanwhile (a claim that
+lapsed) is `DeliveryNotFound`, which the dispatcher acks. Deletes are
+rows written; they are part of the planning cost of $40 per million
+billable deliveries.
 
 ## What a workspace sees
 
@@ -186,8 +196,10 @@ billing off neither is drawn.
 
 `adapters/sqlite/test/RowsWritten.test.ts` counts the rows each path
 writes (one destination, two, a failure then success, held, a test event,
-a replay, a retention pass) and the indexes on the tables they write, and
-fails when either rises. The prices rest on those numbers.
+a replay, a pending delivery cancelled, a retention pass) and the indexes
+on the tables they write, and fails when either rises. A cancel writes
+two rows and changes no meter: the deliveries it cancels were counted,
+and billed, when they were created. The prices rest on those numbers.
 
 ## Not here
 
