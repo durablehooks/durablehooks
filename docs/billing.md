@@ -9,16 +9,16 @@ its docs come with it. Until then billing stays off on `prod`.
 
 ## The plans
 
-| | Free | Pro | Scale |
-| --- | --- | --- | --- |
-| Price | $0 | $29 a month | $249 a month |
-| Billable deliveries included | 10,000 | 250,000 | 3,000,000 |
-| Over the allowance | refused at 110% | $8 per 100,000 | $6 per 100,000 |
-| History | 3 days | 30 days | 90 days |
-| Held webhooks kept | 3 days | 7 days | 7 days |
-| Environments (a member's local one not counted) | 2 | unlimited | unlimited |
-| Members | 3 | unlimited | unlimited |
-| Retries a destination may be given | 9 | 20 | 20 |
+|                                                 | Free            | Pro            | Scale          |
+| ----------------------------------------------- | --------------- | -------------- | -------------- |
+| Price                                           | $0              | $29 a month    | $249 a month   |
+| Billable deliveries included                    | 10,000          | 250,000        | 3,000,000      |
+| Over the allowance                              | refused at 110% | $8 per 100,000 | $6 per 100,000 |
+| History                                         | 3 days          | 30 days        | 90 days        |
+| Held webhooks kept                              | 3 days          | 7 days         | 7 days         |
+| Environments (a member's local one not counted) | 2               | unlimited      | unlimited      |
+| Members                                         | 3               | unlimited      | unlimited      |
+| Retries a destination may be given              | 9               | 20             | 20             |
 
 A person owns at most 2 Free workspaces. Plans are data, in one module
 (`contexts/billing/src/domain/Plan.ts`); nothing else names a number of

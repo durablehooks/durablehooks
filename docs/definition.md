@@ -946,9 +946,10 @@ Each line binds whoever builds its part. A part that is built moves to
   migration that added them, with no backfill.
 - **Deliveries are counted, and billed by nothing yet.** The `deliveries`
   meter counts one for each delivery created for a request that is not a
-  test event, so the unit billed can change from webhooks received
-  (docs/usage.md, section 1). It starts from the migration that added it,
-  with no backfill.
+  test event, and `billable` the unit plans are priced in (docs/billing.md,
+  "The unit"), each 64 KiB of a body past the first counting once more
+  (docs/usage.md, section 1). Both start from the migrations that added
+  them, with no backfill.
 - **A report is not bound to its hand-out.** An attempt is taken for a
   pending delivery claimed since its last attempt, from its kind of
   sender: a report names the delivery, not the claim it answers. So a

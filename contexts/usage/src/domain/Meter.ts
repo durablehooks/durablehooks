@@ -23,6 +23,14 @@ export const meters = [
    * that reopens a delivery, and a retry, create none.
    */
   "deliveries",
+  /**
+   * Billable deliveries (docs/billing.md, "The unit"): a webhook received
+   * or released counts its deliveries, or one if it has none, times its
+   * body's 64 KiB chunks (`Billable.ts`); a delivery a replay creates
+   * counts its webhook's chunks. Held webhooks, test events, retries and a
+   * replay that reopens count nothing.
+   */
+  "billable",
   /** Attempts the dispatcher made, a retry included. */
   "attempts",
   /** Attempts a machine running `dh listen` made. */

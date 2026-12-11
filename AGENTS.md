@@ -1530,7 +1530,10 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     `request_bytes`, until it is released, when it counts on those and
     its deliveries on `deliveries`, which counts every delivery created
     (received, released, or made by a replay for a destination connected
-    since), never one reopened or retried; a test event's request and
+    since), never one reopened or retried, and on `billable`, the unit
+    plans are priced in (docs/billing.md), in the same upsert: a webhook
+    counts its deliveries, or one with none, times its body's 64 KiB
+    chunks (`Billable.ts` in the usage context); a test event's request and
     deliveries are on no meter, and its attempts are counted as any.
 13. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
@@ -3414,8 +3417,8 @@ bun alchemy dev --stage dev_<name>`.
   backfill.
 - **A test event's request and deliveries are on no usage meter; its
   attempts are.** They are real sends to a real destination. A released
-  request is counted on `requests`, and its deliveries on `deliveries`,
-  when it is released; its `requests_rejected` stays.
+  request is counted on `requests`, and its deliveries on `deliveries`
+  and `billable`, when it is released; its `requests_rejected` stays.
 - **On a source's screen, what comes and goes is keyed.** An element added
   or removed before a component's position draws the component anew, and
   what a person just did in it (a test event's result) is gone. The

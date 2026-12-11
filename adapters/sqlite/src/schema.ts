@@ -493,6 +493,13 @@ export const usageHours = sqliteTable(
      * from the migration that added it, with no backfill.
      */
     deliveries: meter("deliveries"),
+    /**
+     * Billable deliveries (docs/billing.md, "The unit"): a webhook's
+     * deliveries, or one if it has none, times its body's 64 KiB chunks.
+     * Counted in the same upsert as `deliveries`, from the migration that
+     * added it, with no backfill.
+     */
+    billable: meter("billable"),
     attempts: meter("attempts"),
     relayAttempts: meter("relay_attempts"),
     delivered: meter("delivered"),

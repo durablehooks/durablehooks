@@ -85,16 +85,17 @@ marks:
 
 One row per hour in each object, a column per meter:
 
-| Meter               | Counts                                          | Billable?       |
-| ------------------- | ----------------------------------------------- | --------------- |
-| `requests`          | Webhooks accepted and stored, or released.      | The candidate.  |
-| `request_bytes`     | The bodies of those, in bytes.                  | Recorded.       |
-| `deliveries`        | Deliveries created for those, not retries.      | Recorded.       |
-| `attempts`          | Attempts the dispatcher made, a retry included. | Recorded.       |
-| `relay_attempts`    | Attempts a machine running `dh listen` made.    | Recorded.       |
-| `delivered`         | Deliveries settled as delivered.                | No: for health. |
-| `failed`            | Deliveries settled as failed.                   | No: for health. |
-| `requests_rejected` | Webhooks stored and held by verification.       | Not decided.    |
+| Meter               | Counts                                                   | Billable?          |
+| ------------------- | -------------------------------------------------------- | ------------------ |
+| `requests`          | Webhooks accepted and stored, or released.               | Recorded.          |
+| `request_bytes`     | The bodies of those, in bytes.                           | Recorded.          |
+| `deliveries`        | Deliveries created for those, not retries.               | Recorded.          |
+| `billable`          | Billable deliveries: deliveries (at least one) × chunks. | The unit.          |
+| `attempts`          | Attempts the dispatcher made, a retry included.          | Recorded.          |
+| `relay_attempts`    | Attempts a machine running `dh listen` made.             | Recorded.          |
+| `delivered`         | Deliveries settled as delivered.                         | No: for health.    |
+| `failed`            | Deliveries settled as failed.                            | No: for health.    |
+| `requests_rejected` | Webhooks stored and held by verification.                | For a limit alone. |
 
 A webhook refused (paused, unknown address, too large) is never stored, so
 it is not counted. A delivery the sweep fails as `Unreachable` counts as
@@ -130,17 +131,29 @@ is released. The meter begins with the migration that added it
 from webhooks received to deliveries without a history of its own
 missing for long.
 
+A billable delivery (docs/billing.md, "The unit") is counted on
+`billable`, in the same upsert as `deliveries`, so it writes no row of its
+own: a webhook received, or released, counts its deliveries, or one if
+routing sends it nowhere, times its chunks; a delivery a replay creates
+for a destination connected since counts its webhook's chunks. A chunk is
+64 KiB of body, and every body is at least one
+(`contexts/usage/src/domain/Billable.ts`). A held webhook counts nothing
+until it is released, and a replay that reopens a delivery and a retry
+count nothing. The meter begins with the migration that added it
+(`billable_meter`), with no backfill.
+
 A test event (`dh trigger`, the dashboard's **Send test event**) is sent
 by Durablehooks itself, so its request is counted on none of `requests`,
-`request_bytes`, `deliveries` and `requests_rejected`, whatever its
+`request_bytes`, `deliveries`, `billable` and `requests_rejected`, whatever its
 verdict, held or released, and so are the deliveries a replay of it
 creates. The attempts made delivering it are real sends to the
 customer's destination, and are counted on `attempts`, `relay_attempts`,
 `delivered` and `failed` as any are.
 
-Which meters are billed, and at what price, is not in the schema. Every
-meter is recorded the same way, so the choice can be made, or changed,
-without touching an object.
+Which meters are billed, and at what price, is not in the schema: the
+plans are `billable`'s (docs/billing.md). Every meter is recorded the
+same way, so the choice can be made, or changed, without touching an
+object.
 
 The object also reads the size of its database when it reports
 (`storage_bytes`). It is a reading, not a count: the ledger keeps the

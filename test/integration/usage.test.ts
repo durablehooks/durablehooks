@@ -411,6 +411,7 @@ const delivered = (n: number) => ({
   requests: n,
   request_bytes: n * bodyBytes,
   deliveries: n,
+  billable: n,
   attempts: n,
   delivered: n,
 });
@@ -704,6 +705,7 @@ test(
       requests: 6,
       request_bytes: 6 * bodyBytes,
       deliveries: 6,
+      billable: 6,
       attempts: 5 + 3,
       delivered: 5,
       failed: 1,

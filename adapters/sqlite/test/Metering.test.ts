@@ -128,6 +128,8 @@ describe("Metering", () => {
         requests: 2,
         request_bytes: 2 * receiveInput().body.byteLength,
         deliveries: 0,
+        // Routed nowhere, each counts once.
+        billable: 2,
         attempts: 0,
         relay_attempts: 0,
         delivered: 0,
