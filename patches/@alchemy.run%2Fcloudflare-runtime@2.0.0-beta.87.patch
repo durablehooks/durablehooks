@@ -89,3 +89,101 @@ index b8582931e0311e7e5778beadaaf1848f31218faf..c6104c7f5b6b37e75c3267d6f1d121b7
      }
    }
  
+diff --git a/src/core/proxy/WorkerProxy.ts b/src/core/proxy/WorkerProxy.ts
+index 086d01ece8df2b9cacca02e6012eb39173658979..edd1c3aa48e64941f41ff689dae718e436a7898d 100644
+--- a/src/core/proxy/WorkerProxy.ts
++++ b/src/core/proxy/WorkerProxy.ts
+@@ -72,6 +72,8 @@ export interface ServeOptions {
+    * @default "2 minutes"
+    */
+   readonly pendingTimeout?: Duration.Input;
++  /** Which Worker the proxy serves, named in the warning a 502 logs. */
++  readonly name?: string;
+ }
+ 
+ /** Maximum number of port-collision retries for a single `serve` call. */
+@@ -160,7 +162,11 @@ interface Relay {
+  * parked connections are waiting on and installs a fresh, already-settled
+  * one for those that follow, so a new object means the upstream moved.
+  */
+-const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
++const makeRelay = (
++  pendingTimeout: Duration.Duration,
++  name: string,
++  services: Context.Context<never>,
++): Relay => {
+   let current = Deferred.makeUnsafe<Upstream, SystemError>();
+   const timedOut = SystemError.make({
+     subtag: "WorkerProxyUpstream",
+@@ -206,6 +212,7 @@ const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
+     // between accept and connect), follow it. Otherwise the failure, or
+     // the timeout, or the message from `fail`, becomes the 502.
+     let awaited = current;
++    let tried: Upstream | undefined;
+     const spliced = yield* Effect.suspend(() => {
+       awaited = current;
+       return Deferred.await(awaited).pipe(
+@@ -213,9 +220,10 @@ const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
+           duration: pendingTimeout,
+           orElse: () => Effect.fail(timedOut),
+         }),
+-        Effect.flatMap((target) =>
+-          Effect.map(connect(target), (upstream) => ({ target, upstream })),
+-        ),
++        Effect.flatMap((target) => {
++          tried = target;
++          return Effect.map(connect(target), (upstream) => ({ target, upstream }));
++        }),
+       );
+     }).pipe(
+       Effect.retry({ while: () => awaited !== current }),
+@@ -243,7 +251,19 @@ const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
+             ].join("\r\n"),
+           );
+           return undefined;
+-        }),
++        }).pipe(
++          // Said in the stack's own log, so a 502 explains itself: which
++          // Worker, the port it last tried, and what the connect met.
++          Effect.tap(() =>
++            Effect.logWarning(
++              `worker proxy answered 502 for ${name}: ${error.message}` +
++                (tried === undefined ? "" : ` (upstream port ${tried.port})`) +
++                (error.cause instanceof Error
++                  ? ` cause: ${(error.cause as NodeJS.ErrnoException).code ?? error.cause.message}`
++                  : ""),
++            ),
++          ),
++        ),
+       ),
+     );
+ 
+@@ -288,7 +308,7 @@ const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
+       // destroys both sockets.
+       const fiber = Effect.race(connection(socket), closed(socket)).pipe(
+         Effect.scoped,
+-        Effect.runFork,
++        Effect.runForkWith(services),
+       );
+       connections.add(fiber);
+       fiber.addObserver(() => connections.delete(fiber));
+@@ -394,6 +414,7 @@ export const WorkerProxyLive = Layer.effect(
+         // served verbatim.
+         ipv6: options.host === undefined && ipv6Loopback,
+         pendingTimeout: Duration.fromInputUnsafe(options.pendingTimeout ?? DEFAULT_PENDING_TIMEOUT),
++        name: options.name,
+       };
+     });
+     type ResolvedOptions = Effect.Success<ReturnType<typeof normalizeOptions>>;
+@@ -403,8 +424,10 @@ export const WorkerProxyLive = Layer.effect(
+       port,
+       ipv6,
+       pendingTimeout,
++      name,
+     }: ResolvedOptions) {
+-      const relay = makeRelay(pendingTimeout);
++      // The connections' fibers log with the services `serve` runs with.
++      const relay = makeRelay(pendingTimeout, name ?? `port ${port}`, yield* Effect.context<never>());
+       // Registered first so it runs after the listeners close: the port is
+       // free again once this proxy stops, not when its reservation expires.
+       yield* Effect.addFinalizer(() => ports.release(port));

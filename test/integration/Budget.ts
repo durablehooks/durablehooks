@@ -1,11 +1,14 @@
 /**
- * What an integration test may take: a second, from its first line to its
- * last, leaving out deploying the stack (a file's `beforeAll`, and
+ * What an integration test may take: three seconds, from its first line to
+ * its last, leaving out deploying the stack (a file's `beforeAll`, and
  * `Stack.redeploy` inside a test). A test here proves wiring by waiting for
- * events, and an event on a local stack comes within a moment, so a test
- * past a second is waiting on something it should not: a guessed time, a
- * slow poll, a retry's real wait. `preload.ts` checks every test against it
- * and fails the one that runs over, naming it.
+ * events, and an event on a local stack comes within a moment: the slowest
+ * take under a second on a quiet machine. `tests/no-waiting` refuses a
+ * sleep where it is written; this catches a wait the lint cannot see (a
+ * setting left at its real value, a retry's real wait, a slow poll), which
+ * costs whole seconds. The headroom is for a busy machine: a budget a
+ * loaded runner can break by itself would be one more flake. `preload.ts`
+ * checks every test against it and fails the one that runs over, naming it.
  *
  * The exceptions are listed here by file and name, each with why nothing
  * can make it faster. One whose file ran without it is reported at the end
@@ -13,7 +16,7 @@
  */
 import { Effect } from "effect";
 
-export const budgetMillis = 1_000;
+export const budgetMillis = 3_000;
 
 export interface Exception {
   /** The file, from the repository's root. */
@@ -29,18 +32,6 @@ export const exceptions: ReadonlyArray<Exception> = [
     name: "after an object is evicted: a listener's socket is open and presence is right, an Outcome is still recorded, a watcher is sent the next row, and a deleted environment's object refuses and builds no tables again",
     reason:
       "Eviction is workerd's own idle timer, about ten seconds, which nothing sets shorter (the one wait `tests/no-waiting` allows): every claim about an evicted object shares it.",
-  },
-  {
-    file: "test/integration/deliver.test.ts",
-    name: "the largest bulk replay, 100 failed deliveries in one call, is stored whole",
-    reason:
-      "A replay takes only failed deliveries, and a hundred is the call's whole batch: a hundred deliveries failing their three attempts each is three hundred attempts through the dispatcher and the one object, near a second however near zero the waits between them are.",
-  },
-  {
-    file: "test/integration/secrets-key.test.ts",
-    name: "the secrets key moves to another version: an operator shows both by fingerprint and re-encrypts every environment it walks, which then needs nothing set again once the old one retires; one it did not walk keeps working until then, and is no verdict after until its secrets are set anew",
-    reason:
-      "A rotation is one story across three deploys of the stack, each step relying on the keyring the one before left: two accounts signed up and in, eight webhooks verified and delivered, two walks. It waits on nothing but the receiver's arrivals, and takes about 800 ms alone; split, each part would deploy the stack again to reach its keyring.",
   },
 ];
 

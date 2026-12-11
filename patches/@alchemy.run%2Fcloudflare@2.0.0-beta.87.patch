@@ -1,3 +1,19 @@
+diff --git a/src/Workers/LocalWorkerProvider.ts b/src/Workers/LocalWorkerProvider.ts
+index 907abec2353253d38407bf285da6f259ac880a92..61921708cd11d5e7ef00002aebdec1dd416f665a 100644
+--- a/src/Workers/LocalWorkerProvider.ts
++++ b/src/Workers/LocalWorkerProvider.ts
+@@ -216,7 +216,10 @@ export const LocalWorkerProvider = () =>
+ 
+       const startProxy = Effect.fn(function* (id: string, serverOptions: DevServerOptions) {
+         const scope = yield* Scope.fork(rootScope);
+-        const instance = yield* workerProxy.serve(serverOptions).pipe(Scope.provide(scope));
++        // Named, so a 502 the proxy answers says which Worker it was for.
++        const instance = yield* workerProxy
++          .serve({ ...serverOptions, name: id })
++          .pipe(Scope.provide(scope));
+         proxyInstances.set(id, { serverOptions, instance, scope });
+         return instance;
+       });
 diff --git a/src/Workers/ViteChild.shared.ts b/src/Workers/ViteChild.shared.ts
 index 7faa7d5c397226e80bb17608d304e6aa4fe9d6d6..71d5ec7b6b53ce1162cf2039504784d4b7bb4f39 100644
 --- a/src/Workers/ViteChild.shared.ts

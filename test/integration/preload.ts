@@ -30,8 +30,8 @@
  * it was not there when the lane began. Nothing that existed before is
  * touched: `.alchemy/local` also holds the owner's own dev stage.
  *
- * Time: every test is held to the budget in `Budget.ts`, a second with its
- * deploys left out, and fails past it.
+ * Time: every test is held to the budget in `Budget.ts`, three seconds with
+ * its deploys left out, and fails past it.
  *
  * Mail is the exception to finding things by name: the local mail
  * simulator writes every message to one folder, whatever the stage, with

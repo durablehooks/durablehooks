@@ -14,12 +14,11 @@
  *
  * At most `--concurrency` lanes run at once, the longest first by the last
  * timings: a lane for every six cores by default. A lane is a stack of
- * a dozen workerd processes and a Bun that drives them, and each test has
- * a second (`Budget.ts`), which CPU-bound tests (passwords hashed, a
- * hundred attempts) overrun when lanes contend: measured on a 12-core
- * machine already busy, two lanes at once kept every test in it, three
- * broke one budget in most runs, and six took minutes to start their
- * Workers. One lane's output goes straight through,
+ * a dozen workerd processes and a Bun that drives them, and CPU-bound tests (passwords
+ * hashed, a hundred attempts) slow when lanes contend: measured on a
+ * 12-core machine already busy, two lanes at once ran comfortably, three
+ * pushed CPU-bound tests near a second, and six took minutes to start
+ * their Workers. One lane's output goes straight through,
  * unless `--logs` is given; with several, each lane's results are printed
  * as it ends, so they do not interleave, and everything each lane printed
  * is kept in `--logs=<dir>` (a directory of the system's temporary one by

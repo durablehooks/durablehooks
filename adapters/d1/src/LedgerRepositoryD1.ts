@@ -435,8 +435,8 @@ export const environmentMetersQuery = (
   filter: EnvironmentFilter,
 ): SQL => {
   const { table } = sourceOf(range);
-  // Listed environments are read by their own rows, known to the ledger's
-  // directory or not, so hours written ahead of an environment's row count.
+  // Listed environments are read by their identifiers alone: their rows
+  // are read after, in a statement of their own (`environmentGroup`).
   return filter._tag === "Listed"
     ? sql`SELECT u.environment_id AS "key", u.meter AS "meter", sum(u.quantity) AS "quantity" FROM (SELECT value AS environment_id FROM json_each(${json(filter.environmentIds)})) AS l CROSS JOIN ${table} AS u WHERE u.environment_id = l.environment_id AND ${inRange(range)} GROUP BY u.environment_id, u.meter HAVING sum(u.quantity) > 0`
     : sql`SELECT u.environment_id AS "key", u.meter AS "meter", sum(u.quantity) AS "quantity" FROM usage_environments AS e CROSS JOIN ${table} AS u WHERE ${environmentCondition(filter)} AND u.environment_id = e.environment_id AND ${inRange(range)} GROUP BY u.environment_id, u.meter HAVING sum(u.quantity) > 0`;
@@ -725,44 +725,28 @@ export const layer = Layer.effect(
       range: UsageRange,
       filter: EnvironmentFilter,
     ) {
-      const rows = yield* decodeEnvironments(
-        yield* db.all(environmentRowsQuery(filter)),
-      );
+      // Two statements, and D1 holds no transaction, so a batch can land
+      // between them. The hours are read first: a batch gives an
+      // environment its row (and its workspace) before it writes any of
+      // its hours (`Ledger.record`), so every environment whose hours the
+      // first statement saw has its row by the second. Read the other way
+      // round, an environment's first batch landing between them showed
+      // its hours as nobody's.
       const meters = metersByKey(
         yield* decodeKeyedMeters(
           yield* db.all(environmentMetersQuery(range, filter)),
         ),
       );
-      const known = new Set<string>(rows.map((row) => row.environmentId));
-      // Hours whose environment has no row yet: a batch stopped between
-      // writing them and attributing, to be finished when it comes again.
-      const unknown =
-        filter._tag === "Listed"
-          ? filter.environmentIds.filter(
-              (id) => !known.has(id) && meters.has(id),
-            )
-          : [];
-      return [
-        ...rows.map(
-          (row) =>
-            new EnvironmentUsage({
-              ...row,
-              meters: meters.get(row.environmentId) ?? {},
-            }),
-        ),
-        ...unknown.map(
-          (environmentId) =>
-            new EnvironmentUsage({
-              environmentId,
-              workspaceId: null,
-              meters: meters.get(environmentId) ?? {},
-              storageBytes: null,
-              storageReadAt: null,
-              lastReportAt: null,
-              finalReportAt: null,
-            }),
-        ),
-      ];
+      const rows = yield* decodeEnvironments(
+        yield* db.all(environmentRowsQuery(filter)),
+      );
+      return rows.map(
+        (row) =>
+          new EnvironmentUsage({
+            ...row,
+            meters: meters.get(row.environmentId) ?? {},
+          }),
+      );
     });
 
     const environments = Effect.fn("LedgerRepository.environments")(function* (
