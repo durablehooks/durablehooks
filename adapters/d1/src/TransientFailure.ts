@@ -4,11 +4,16 @@
  *
  * The control database is one D1 database shared by every Worker. A
  * statement can fail for a reason that has nothing to do with the statement:
- * locally, `SQLITE_BUSY`, because the Workers are separate `workerd`
- * processes on one SQLite file; on Cloudflare, the transient errors D1
- * documents (the connection lost, the database reset or overloaded, a
- * storage timeout). Trying such a statement again a moment later usually
- * works, and one request should not fail because of it.
+ * the transient errors D1 documents (the connection lost, the database reset
+ * or overloaded, a storage timeout). Trying such a statement again a moment
+ * later usually works, and one request should not fail because of it.
+ *
+ * A lock held by another Worker is not one of them. D1 serialises every
+ * statement in one database, and the local simulator, where each Worker is
+ * a `workerd` process of its own on one SQLite file, waits for the lock as
+ * D1 would (`patches/@alchemy.run%2Fcloudflare-runtime@*.patch`, held to it
+ * by `test/integration/local-d1.test.ts`). So `SQLITE_BUSY` here is not
+ * transient: it means the simulator gave up, and it fails as it came.
  *
  * Trying again is only safe when doing the statement twice cannot do harm,
  * so a failure is classified by what it says about the statement:
@@ -33,20 +38,8 @@ import { Cause, Duration, Effect, Random, Schedule, Schema } from "effect";
 export type Transience = "NotApplied" | "OutcomeUnknown";
 
 /**
- * The statement was refused, or rolled back, so nothing it would write was
- * kept.
+ * The statement was refused, so nothing it would write was kept.
  *
- * - `Failed to get session commit token`: what the local simulator (Alchemy's
- *   `D1DatabaseObject`, from Miniflare) answers when the database is busy.
- *   It runs a request's statements and then reads the session bookmark in
- *   one storage transaction; the bookmark needs the write lock, which
- *   another `workerd` process may hold (`SQLITE_BUSY` in workerd's own log),
- *   and when it fails the whole transaction is rolled back, writes included.
- *   JavaScript sees only `D1_ERROR: Failed to get session commit token:
- *   internal error; reference = ...`.
- * - `SQLITE_BUSY` / `database is locked`: SQLite could not take a lock.
- *   Every control-database statement is its own transaction (D1 holds none
- *   open), and one that cannot take its lock is rolled back whole.
  * - `D1 DB is overloaded`: D1 turned the request away from its queue
  *   (`Too many requests queued`, `Requests queued for too long`): it never
  *   reached the database.
@@ -55,14 +48,7 @@ export type Transience = "NotApplied" | "OutcomeUnknown";
  * A bare `internal error; reference = ...` is not here: it can mean
  * anything, including a statement that ran.
  */
-const locked: ReadonlyArray<RegExp> = [
-  /Failed to get session commit token/,
-  /SQLITE_BUSY/,
-  /database is locked/,
-];
-
 const notApplied: ReadonlyArray<RegExp> = [
-  ...locked,
   /D1 DB is overloaded/,
   /Cannot resolve D1 DB due to transient issue/,
 ];
@@ -113,12 +99,6 @@ export const classify = (error: unknown): Transience | undefined => {
 };
 
 /**
- * Whether a failure is another process holding the database's lock: the
- * first three of `notApplied`, which only the local stack gives.
- */
-export const isLocked = (error: unknown): boolean => matches(error, locked);
-
-/**
  * Whether a statement only reads, so that running it twice changes nothing.
  * Only a statement that starts with `SELECT` counts: a `WITH` can lead to a
  * write in SQLite, and anything unrecognised is treated as a write.
@@ -134,8 +114,7 @@ export const mayRepeat = (
   transience === "NotApplied" || (transience === "OutcomeUnknown" && read);
 
 /**
- * How many times a statement is sent again, at most, after a failure that
- * is not a held lock.
+ * How many times a statement is sent again, at most.
  *
  * With the delays below, the last one is sent within 0.8 seconds of the
  * first (1.2 at the most, with jitter): well inside a Worker request, and
@@ -143,30 +122,12 @@ export const mayRepeat = (
  */
 export const retries = 5;
 
-/**
- * How many times a statement is sent again while the database is locked
- * (`isLocked`): the last within 3.2 seconds of the first, 4.8 at the most.
- *
- * A lock is another local `workerd` process's, held for the whole of one
- * request to the simulator, and it always passes: but how soon depends on
- * when that process next runs. Most last milliseconds. On a machine with
- * every core busy (CI's end-to-end run, with several browsers starting) one
- * was seen to outlast six tries over 0.8 seconds, and an operator's sign-in
- * was refused for it. Waiting longer is right for a lock and for nothing
- * else: the failures Cloudflare gives keep the shorter bound above.
- */
-export const lockRetries = 7;
-
-/** How many times a statement that failed this way may be sent again. */
-export const retriesFor = (error: unknown): number =>
-  isLocked(error) ? lockRetries : retries;
-
 /** The first delay, which doubles each time: 25, 50, 100, 200, 400 ms, and on. */
 export const firstDelay = Duration.millis(25);
 
 /**
  * Each delay is scaled by a random factor between one half and one and a
- * half, so Workers that met the same lock do not all come back together.
+ * half, so Workers that met the same failure do not all come back together.
  */
 const schedule = Schedule.exponential(firstDelay, 2).pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -181,7 +142,7 @@ export const longestWaitOver = (times: number): Duration.Duration =>
   Duration.millis(Duration.toMillis(firstDelay) * (2 ** times - 1) * 1.5);
 
 /** The longest any statement can spend waiting between its tries. */
-export const longestWait = longestWaitOver(Math.max(retries, lockRetries));
+export const longestWait = longestWaitOver(retries);
 
 /**
  * The control database could not run a statement, for a reason that should
@@ -250,8 +211,7 @@ export const controlDatabase = "control database";
 
 /**
  * Sends a statement, and again after a transient failure that allows it, up
- * to `retries` more times, or `lockRetries` while what it meets is a held
- * lock. A transient failure that is left at the end, or
+ * to `retries` more times. A transient failure that is left at the end, or
  * that does not allow sending again, fails as `ControlDatabaseUnavailable`;
  * any other failure fails unchanged, after one try.
  *
@@ -278,7 +238,7 @@ export const retrying = <A, E, R>(
       Effect.tapError((error) => {
         const transience = classify(error);
         return transience !== undefined &&
-          attempts <= retriesFor(error) &&
+          attempts <= retries &&
           mayRepeat(transience, statement.read)
           ? Effect.logWarning(
               `${database}: a statement failed transiently; sending it again`,
@@ -294,11 +254,8 @@ export const retrying = <A, E, R>(
       }),
       Effect.retry({
         schedule,
-        times: Math.max(retries, lockRetries),
-        // By the failure just met: a lock is waited for longer.
-        while: (error) =>
-          attempts <= retriesFor(error) &&
-          mayRepeat(classify(error), statement.read),
+        times: retries,
+        while: (error) => mayRepeat(classify(error), statement.read),
       }),
       Effect.mapError((error) => {
         const transience = classify(error);

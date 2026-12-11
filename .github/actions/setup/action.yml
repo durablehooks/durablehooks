@@ -3,9 +3,32 @@
 #
 # The pinned build is a canary (`bun lint` is not in a release yet), and
 # canaries are published to npm, not as GitHub releases, so it is installed
-# the way CONTRIBUTING.md says: `npm install --global bun@<version>`.
+# the way CONTRIBUTING.md says: `npm install --global bun@<version>`. That
+# takes several seconds of npm, so the binary it puts in place is kept in
+# the cache under its version, and a job that finds it runs it from there.
+#
+# The workspace's `node_modules` are kept the same way, under everything
+# that decides them: the lockfile, the Bun that installed them, the system,
+# and the patches (`patches/`), which `bun.lock` names but does not hash.
+# A job that finds them still runs `bun install --frozen-lockfile`, which
+# then checks them against the lockfile in a moment and changes nothing.
+# On a miss Bun installs from its package cache, as before.
+#
+# Several jobs start at once with the same keys, so only the one given
+# `save: "true"` (CI's Checks) writes them; the others only read. A key is
+# written once and never replaced: a new lockfile, Bun or patch is a new key.
 name: Set up
 description: Install the pinned Bun and the workspace's dependencies.
+
+inputs:
+  save:
+    description: Whether this job writes the caches it missed.
+    required: false
+    default: "false"
+  dependencies:
+    description: Whether to install the workspace's dependencies, or only Bun.
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -13,34 +36,110 @@ runs:
     - name: Read the pinned Bun version
       id: bun
       shell: bash
-      run: echo "version=$(jq -r '.packageManager | sub("^bun@"; "")' package.json)" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "version=$(jq -r '.packageManager | sub("^bun@"; "")' package.json)" >> "$GITHUB_OUTPUT"
+        echo "dir=$HOME/.cache/durablehooks/bun-bin" >> "$GITHUB_OUTPUT"
 
-    - name: Restore Bun's package cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: Restore Bun
+      id: bun-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.bun/install/cache
-        key: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock') }}
-        restore-keys: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-
+        path: ${{ steps.bun.outputs.dir }}
+        key: bun-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.bun.outputs.version }}
 
     # The package's postinstall puts the real binary in place; without it
     # `bun` is a stub that only errors. npm asks for install scripts to be
-    # allowed by name. The check after makes sure the `bun` on the PATH is
-    # this one, not one the runner image came with.
+    # allowed by name. The binary is then copied where the cache keeps it.
     - name: Install Bun
+      if: ${{ steps.bun-cache.outputs.cache-hit != 'true' }}
       shell: bash
       env:
         BUN_VERSION: ${{ steps.bun.outputs.version }}
+        BUN_DIR: ${{ steps.bun.outputs.dir }}
       run: |
         npm install --global --allow-scripts=bun --no-fund --no-audit "bun@$BUN_VERSION"
-        installed="$(npm prefix --global)/bin/bun"
-        if [ "$(command -v bun)" != "$installed" ]; then
-          echo "::error::bun on the PATH is $(command -v bun), not $installed"
+        mkdir -p "$BUN_DIR"
+        cp "$(readlink -f "$(npm prefix --global)/bin/bun")" "$BUN_DIR/bun"
+        ln -sf bun "$BUN_DIR/bunx"
+
+    - name: Save Bun
+      if: ${{ inputs.save == 'true' && steps.bun-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.bun.outputs.dir }}
+        key: ${{ steps.bun-cache.outputs.cache-primary-key }}
+
+    - name: Put Bun on the PATH
+      shell: bash
+      env:
+        BUN_DIR: ${{ steps.bun.outputs.dir }}
+      run: echo "$BUN_DIR" >> "$GITHUB_PATH"
+
+    # The `bun` on the PATH must be the pinned one, not one the runner image
+    # came with.
+    - name: Check Bun
+      shell: bash
+      env:
+        BUN_DIR: ${{ steps.bun.outputs.dir }}
+      run: |
+        if [ "$(command -v bun)" != "$BUN_DIR/bun" ]; then
+          echo "::error::bun on the PATH is $(command -v bun), not $BUN_DIR/bun"
           exit 1
         fi
         bun --revision
         echo "cores: $(nproc)"
 
+    - name: Restore node_modules
+      id: modules
+      if: ${{ inputs.dependencies == 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          node_modules
+          apps/*/node_modules
+          contexts/*/node_modules
+          adapters/*/node_modules
+          packages/*/node_modules
+          e2e/node_modules
+          bootstrap/node_modules
+          acme/node_modules
+        key: modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock', 'patches/**') }}
+
+    # Only on a miss: Bun's own cache of packages, from any earlier lockfile
+    # of this Bun, so an install fetches only what changed.
+    - name: Restore Bun's package cache
+      id: packages
+      if: ${{ inputs.dependencies == 'true' && steps.modules.outputs.cache-hit != 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock') }}
+        restore-keys: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-
+
     # `prepare` would clone `repos/`; it sees `CI` and skips.
     - name: Install dependencies
+      if: ${{ inputs.dependencies == 'true' }}
       shell: bash
       run: bun install --frozen-lockfile
+
+    - name: Save node_modules
+      if: ${{ inputs.save == 'true' && inputs.dependencies == 'true' && steps.modules.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          node_modules
+          apps/*/node_modules
+          contexts/*/node_modules
+          adapters/*/node_modules
+          packages/*/node_modules
+          e2e/node_modules
+          bootstrap/node_modules
+          acme/node_modules
+        key: ${{ steps.modules.outputs.cache-primary-key }}
+
+    - name: Save Bun's package cache
+      if: ${{ inputs.save == 'true' && inputs.dependencies == 'true' && steps.modules.outputs.cache-hit != 'true' && steps.packages.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: ${{ steps.packages.outputs.cache-primary-key }}

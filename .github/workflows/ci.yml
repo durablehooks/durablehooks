@@ -1,16 +1,22 @@
 # `bun run verify`, split across runners so the slow layers do not wait on
-# each other. Checks and Integration start at once; the end-to-end jobs
-# start when Checks has passed, so a formatting slip does not spend minutes
-# on stacks:
+# each other. Every job starts at once, and the run takes as long as its
+# slowest job, about four minutes:
 #
 #   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
-#                runner, and every step reports even when an earlier fails
-#   Integration  the stack in-process (`test/integration/`), on four runners
-#   E2E local    `e2e/journeys/local`, own stacks, own runner, with Chrome
+#                runner, and every step reports even when an earlier fails;
+#                the one job that writes the setup's caches
+#   Integration  the stack in-process (`test/integration/`), its lanes on
+#                three runners
+#   E2E local    `e2e/journeys/local`, own stack, own runner, with Chrome
 #   E2E hosted   `e2e/journeys/hosted`, own stacks, own runner, with Chrome
 #   Harness      the end-to-end harness's clean-up tests, slow by design
 #   CI           passes only when all of the above passed: the one check to
 #                require in branch protection
+#
+# The end-to-end jobs once waited for Checks, so a formatting slip did not
+# spend minutes on stacks. Checks takes two minutes and the end-to-end
+# jobs four, so waiting made every run six, to save a few runner-minutes on
+# the runs a slip fails; they start at once instead.
 #
 # It runs on pull requests, and from deploy.yml when a commit on `main` is
 # a tree no passing run has tested. Deploying is deploy.yml's.
@@ -41,11 +47,13 @@ jobs:
   checks:
     name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
         id: setup
+        with:
+          save: "true"
       # The oldest Node `dh` runs on, for the unit test that runs it there
       # (`apps/cli/test/Node.test.ts`); after the setup, so Bun is installed
       # as ever.
@@ -67,65 +75,86 @@ jobs:
           # `dh` on Node fails here rather than skipping.
           DURABLEHOOKS_REQUIRE_NODE: "1"
 
-  # The files run one after another, each deploying a stack of its own
-  # (about 10 seconds), so one runner takes minutes. They are packed onto
-  # four runners by how long each file took (`test/integration/timings.json`,
-  # `scripts/integration-shard.ts`), so the four end at about the same time.
-  # A file the timings do not name still runs, in one of the four: refresh
-  # them when one is added, or one has grown slower, with
-  # `bun run test:integration --timings=test/integration/timings.json
-  # --update-timings`.
+  # The files run in lanes (`test/integration/Lanes.ts`): each lane deploys
+  # one stack, which its files share, on a stage and ports of its own. The
+  # lanes are packed onto three runners by how long each took
+  # (`test/integration/timings.json`, `scripts/integration-shard.ts`), so
+  # the three end at about the same time. A lane the timings do not name
+  # still runs, in one of the three: refresh them when one is added, or one
+  # has grown slower, with `bun run test:integration --update-timings`.
+  #
+  # The Workers' bundles a stack under test builds are kept in
+  # `.alchemy/bundle-cache` (`test/support/BundleCache.ts`), each checked
+  # against the content of every file it was built from before it is used.
+  # So every job that starts stacks restores the newest set the cache has,
+  # from this commit or any before it, and builds only what changed. Every
+  # stack builds the same set, so one job writes it back, after its tests,
+  # whatever they came to: the first shard here.
   integration:
-    name: Integration ${{ matrix.shard }}/4
+    name: Integration ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      - name: Restore the Workers' bundles
+        id: bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}
+          restore-keys: bundles-${{ runner.os }}-
       # The run leaves nothing in `.alchemy/` (its preload removes what the
       # stages made), so what explains a failure is its output: the tests',
       # Alchemy's and every Worker's console. That is thousands of lines a
-      # file, so only the tests' results (Bun writes them to stderr) are
-      # shown as the run goes; all of it, in order, goes to a file, which is
+      # lane, so the runner writes each lane's to a file of its own and
+      # shows only the tests' results as each lane ends; the files are
       # printed and uploaded when the job fails.
       - name: Integration tests
-        # `shell: bash` runs it with pipefail, so a failure is not hidden by
-        # `tee` succeeding.
-        shell: bash
         env:
           SHARD: ${{ matrix.shard }}
         run: |
           # An assignment, so a script that fails stops the step (it also
-          # fails when it has no files: `bun test` would run every one).
-          listed=$(bun scripts/integration-shard.ts "$SHARD" 4)
-          files=()
-          while IFS= read -r file; do files+=("$file"); done <<<"$listed"
-          echo "Running: ${files[*]}"
-          log="$RUNNER_TEMP/integration.log"
-          # stdout (everything but the results) to the file alone; stderr
-          # (the results) to the file and the job's log.
-          bun run test:integration "${files[@]}" 2>&1 >>"$log" | tee -a "$log"
+          # fails when it has no lanes: the runner would run every one).
+          listed=$(bun scripts/integration-shard.ts "$SHARD" 3)
+          lanes=()
+          while IFS= read -r lane; do lanes+=("--lane=$lane"); done <<<"$listed"
+          echo "Running: ${lanes[*]}"
+          bun run test:integration "${lanes[@]}" --logs="$RUNNER_TEMP/integration-logs"
       - name: Print the run's output
         if: ${{ failure() }}
-        run: cat "$RUNNER_TEMP/integration.log"
+        run: |
+          for log in "$RUNNER_TEMP"/integration-logs/*.log; do
+            echo "::group::$(basename "$log")"
+            cat "$log"
+            echo "::endgroup::"
+          done
       - name: Upload the run's output
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: integration-${{ matrix.shard }}-of-4-logs
-          path: ${{ runner.temp }}/integration.log
+          name: integration-${{ matrix.shard }}-of-3-logs
+          path: ${{ runner.temp }}/integration-logs/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Keep the Workers' bundles
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.bundles.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}
 
+  # Each half starts only the stacks its journeys use (`e2e/run.ts`): the
+  # local half Acme and the stack with sign-in off; the hosted half both,
+  # since its `dh` reaches the other with `--local`.
   e2e:
     name: E2E ${{ matrix.half }}
-    needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -137,6 +166,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      - name: Restore the Workers' bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}
+          restore-keys: bundles-${{ runner.os }}-
       - name: End-to-end journeys
         run: bun run test:e2e e2e/journeys/${{ matrix.half }}
         env:
@@ -154,12 +189,17 @@ jobs:
 
   harness:
     name: Harness
-    needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      - name: Restore the Workers' bundles
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}
+          restore-keys: bundles-${{ runner.os }}-
       - name: Harness tests
         run: bun run test:harness
         env:

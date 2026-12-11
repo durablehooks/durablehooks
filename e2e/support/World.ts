@@ -7,6 +7,9 @@
  * - `world`: that, plus Acme and two Durablehooks stacks, one with sign-in
  *   off and one with sign-in on, started at the same time. It is built the
  *   first time a journey needs it and shared by every journey in the run.
+ *   Attached to instances a run of the local journeys alone started, it
+ *   has no stack with sign-in on (`Instances.stacksFor`), and a stand-in
+ *   where nothing answers takes its place.
  *
  * Both are disposed by the preload's `afterAll`, and by its signal handlers
  * when the run is interrupted. Disposing a runtime interrupts every fiber it
@@ -130,6 +133,31 @@ const booted = Layer.mergeAll(LocalStack.openLocal, hosted).pipe(
   Layer.provideMerge(Acme.local),
 );
 
+/**
+ * The stack with sign-in on, where the run started none: its addresses are
+ * where nothing answers, and an account from it is a defect that says why.
+ * Only the local journeys run then, and none of them reaches it.
+ */
+const notStarted =
+  "this run started no stack with sign-in on: it runs only e2e/journeys/local";
+
+const noHosted = Layer.mergeAll(
+  Layer.succeed(LocalStack.HostedStack, {
+    name: "not-started",
+    signIn: true,
+    apiUrl: "http://127.0.0.1:9",
+    ingestUrl: "http://127.0.0.1:9",
+    webUrl: "http://127.0.0.1:9",
+    adminUrl: "",
+    local: Option.none(),
+    tail: () => Effect.succeed(`(${notStarted})`),
+  }),
+  Layer.succeed(
+    Accounts,
+    Accounts.of({ next: Effect.die(new Error(notStarted)) }),
+  ),
+);
+
 /** The instances `bun run e2e:up` (or the run's wrapper) keeps running. */
 const attached = (instances: Instances.Instances) =>
   Layer.mergeAll(
@@ -138,11 +166,15 @@ const attached = (instances: Instances.Instances) =>
       LocalStack.OpenStack,
       Instances.attachedStack(instances.open, false),
     ),
-    Layer.succeed(
-      LocalStack.HostedStack,
-      Instances.attachedStack(instances.hosted, true),
-    ),
-    Accounts.pooled(instances.hosted.stage, instances.poolSize),
+    instances.hosted === null
+      ? noHosted
+      : Layer.mergeAll(
+          Layer.succeed(
+            LocalStack.HostedStack,
+            Instances.attachedStack(instances.hosted, true),
+          ),
+          Accounts.pooled(instances.hosted.stage, instances.poolSize),
+        ),
   );
 
 /**
@@ -160,7 +192,7 @@ const chosen = Layer.unwrap(
         return attached(found.value);
       }
       yield* Console.error(
-        `e2e: attached to running instances (pid ${found.value.runner.pid}; ${found.value.open.stage}, ${found.value.hosted.stage}) in ${Date.now() - startedAt}ms.`,
+        `e2e: attached to running instances (pid ${found.value.runner.pid}; ${found.value.open.stage}, ${found.value.hosted?.stage ?? "no stack with sign-in on"}) in ${Date.now() - startedAt}ms.`,
       );
       return attached(found.value);
     }

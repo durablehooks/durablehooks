@@ -73,10 +73,13 @@ const alicesData = Effect.gen(function* () {
 });
 
 journey(
-  "one owner cannot read another's requests, deliveries, routing or keys, and is told exactly what a made-up identifier gets",
+  "one owner cannot read another's requests, deliveries, routing or keys, nor apply routing there, and is told exactly what a made-up identifier gets; a webhook sent to one's address never appears in the other's",
   Effect.gen(function* () {
+    const acme = yield* Acme;
     const theirs = yield* alicesData;
     const dh = yield* (yield* bob).cli();
+
+    // 1. Reading, by dh and by the API.
     const pairs = [
       [
         ["-e", theirs.place.id, "requests", "list"],
@@ -190,15 +193,9 @@ journey(
       "list",
     );
     expect(keys).toEqual([{ revokedAt: null }]);
-  }),
-);
 
-journey(
-  "one owner cannot apply routing in another's environment",
-  Effect.gen(function* () {
-    const theirs = yield* alicesData;
-    const { api, cli } = yield* bob;
-    const dh = yield* cli();
+    // 2. Applying routing there, by dh and by the API: refused as for a
+    // made-up environment, and hers unchanged.
     const before = yield* theirs.dh.run(
       "-e",
       theirs.place.id,
@@ -239,14 +236,8 @@ journey(
     expect(
       yield* theirs.dh.run("-e", theirs.place.id, "routing", "--json"),
     ).toEqual(before);
-  }),
-);
 
-journey(
-  "a webhook sent to one environment's address never appears in another's",
-  Effect.gen(function* () {
-    const acme = yield* Acme;
-    const theirs = yield* alicesData;
+    // 3. A webhook to her address is hers alone.
     const mine = yield* bob;
     const mineDh = yield* mine.cli();
     const place = yield* mine.environment("mine");
@@ -276,4 +267,5 @@ journey(
       expect(bobSees.items).toEqual([]);
     }
   }),
+  { timeout: 120_000 },
 );

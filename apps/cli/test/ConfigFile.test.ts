@@ -102,6 +102,19 @@ describe("ConfigFile", () => {
     }),
   );
 
+  it.live("refuses a destination whose url is not one, saying where", () =>
+    Effect.gen(function* () {
+      const error = yield* ConfigFile.load(
+        fixture("invalid-url.config.ts"),
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain(
+        'Expected an http or https URL\n  at ["destinations"]["app"]["url"]',
+      );
+      expect(error.message).not.toContain("    at ");
+    }),
+  );
+
   it.live(
     "loads how each source is verified, kept as written, connected or not",
     () =>

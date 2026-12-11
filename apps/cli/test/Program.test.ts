@@ -1,0 +1,362 @@
+/**
+ * `dh` as a person runs it, a process with its exit code, stdout and
+ * stderr, against a stand-in for the API on this machine: no stack. What
+ * it says when an identifier names nothing, what a page's flags ask for,
+ * when a flag is out of range or a `--field` or `--search` does not read,
+ * when a config file is not valid (and that
+ * it sends nothing then), when `dh listen` is refused the environment (and
+ * that it never opens a socket then),
+ * when nothing answers at the local stack's address, and with `--help` on
+ * every command.
+ *
+ * The program is bundled once and each command run from the bundle, which
+ * starts in a fraction of the time the source does. A message for a
+ * person is plain words: never a stack trace.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import {
+  Forbidden,
+  noEnvironment,
+} from "@durablehooks/tenancy/application/Access";
+import { knownGap } from "@durablehooks/testing/KnownGap";
+import { Schema } from "effect";
+
+/** A stack trace's frames, as Bun and Effect print them. */
+const stackFrame = /^\s+at .+[:(]/m;
+
+const environment = "env_01M8F9MCJBW473FFFN7ETJA5S0";
+const requestId = "req_01M8F9MCJBW473FFFN7ETJA5S0";
+const deliveryId = "dlv_01M8F9MCJBW473FFFN7ETJA5S0";
+/** An environment the caller may not reach: every call about it is refused. */
+const notYours = "env_01M8F9MCJBW473FFFN7ETJA5S1";
+
+let directory = "";
+let dh = "";
+/** The stand-in API: every request and delivery is one it does not have. */
+let api: ReturnType<typeof Bun.serve>;
+/** A port nothing listens on. */
+let nowhere = 0;
+/** The query of each list of requests the stand-in was asked for. */
+const listed: Array<Record<string, string>> = [];
+/** Every request that would have changed something. */
+const changes: Array<string> = [];
+/** Every request to open a relay's socket. */
+const upgrades: Array<string> = [];
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), "dh-program-"));
+  const built = await Bun.build({
+    entrypoints: [new URL("../src/main.ts", import.meta.url).pathname],
+    target: "bun",
+    outdir: join(directory, "dist"),
+    naming: "dh.js",
+  });
+  expect(built.success, built.logs.join("\n")).toBe(true);
+  dh = join(directory, "dist", "dh.js");
+
+  api = Bun.serve({
+    port: 0,
+    fetch: (request) => {
+      const url = new URL(request.url);
+      const path = url.pathname;
+      if (request.method !== "GET") {
+        changes.push(`${request.method} ${path}`);
+      }
+      if (path.endsWith("/relay")) {
+        upgrades.push(path);
+      }
+      if (path.startsWith(`/v1/environments/${notYours}/`)) {
+        return Response.json(Schema.encodeSync(Forbidden)(noEnvironment), {
+          status: 403,
+        });
+      }
+      if (path === `/v1/environments/${environment}/requests`) {
+        listed.push(Object.fromEntries(url.searchParams));
+        return Response.json({ items: [], next: null });
+      }
+      if (path === `/v1/environments/${environment}/requests/${requestId}`) {
+        return Response.json(
+          Schema.encodeSync(RequestNotFound)(
+            new RequestNotFound({ id: RequestId.make(requestId) }),
+          ),
+          { status: 404 },
+        );
+      }
+      if (path === `/v1/environments/${environment}/deliveries/${deliveryId}`) {
+        return Response.json(
+          Schema.encodeSync(DeliveryNotFound)(
+            new DeliveryNotFound({ id: DeliveryId.make(deliveryId) }),
+          ),
+          { status: 404 },
+        );
+      }
+      return new Response(`not served by the stand-in: ${path}`, {
+        status: 500,
+      });
+    },
+  });
+
+  const closed = Bun.serve({ port: 0, fetch: () => new Response() });
+  nowhere = closed.port ?? 0;
+  await closed.stop(true);
+}, 60_000);
+
+afterAll(async () => {
+  await api.stop(true);
+  if (directory !== "") {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+/**
+ * `dh` with these arguments, on the local stack at `port` (the stand-in
+ * unless told otherwise), with a config directory of its own and none of
+ * this machine's `DURABLEHOOKS_*` variables.
+ */
+const run = async (
+  args: ReadonlyArray<string>,
+  port: number = api.port ?? 0,
+  at: string = environment,
+) => {
+  const child = Bun.spawn([process.execPath, dh, ...args], {
+    env: {
+      PATH: process.env["PATH"] ?? "",
+      DURABLEHOOKS_CONFIG_DIR: join(directory, "config"),
+      DURABLEHOOKS_DEV_API_PORT: String(port),
+      DURABLEHOOKS_HOSTED_API_URL: `http://127.0.0.1:${nowhere}`,
+      DURABLEHOOKS_ENVIRONMENT: at,
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  return { code, stdout, stderr };
+};
+
+describe("dh, run as a person runs it", () => {
+  test("an identifier that names nothing exits non-zero with a plain message", async () => {
+    const cases = [
+      [
+        ["requests", "get", requestId],
+        `No request ${requestId} in this environment.`,
+      ],
+      [
+        ["deliveries", "get", deliveryId],
+        `No delivery ${deliveryId} in this environment.`,
+      ],
+    ] as const;
+    for (const [args, says] of cases) {
+      const result = await run(["--local", ...args]);
+      expect({ args, code: result.code, stdout: result.stdout }).toEqual({
+        args,
+        code: 1,
+        stdout: "",
+      });
+      expect(result.stderr.trim()).toBe(says);
+    }
+
+    // Not even shaped like one: refused before anything is asked.
+    const malformed = await run(["--local", "requests", "get", "nonsense"]);
+    expect(malformed.code).toBe(1);
+    expect(malformed.stderr).toContain(
+      'Invalid value for argument <request-id>: "nonsense"',
+    );
+    expect(malformed.stderr).not.toMatch(stackFrame);
+  });
+
+  test("--limit and --before ask the API for that page", async () => {
+    const result = await run([
+      "--local",
+      "requests",
+      "list",
+      "--limit",
+      "2",
+      "--before",
+      requestId,
+    ]);
+
+    expect(result).toEqual({
+      code: 0,
+      stdout: "No requests yet.\n",
+      stderr: "",
+    });
+    expect(listed.at(-1)).toMatchObject({ limit: "2", before: requestId });
+  });
+
+  test("a --limit out of range is refused with a plain message", async () => {
+    const result = await run(["--local", "requests", "list", "--limit", "101"]);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("100");
+    expect(result.stderr).not.toMatch(stackFrame);
+  });
+
+  test("a --field or a --search that does not read is refused with what is wrong, before anything is asked", async () => {
+    const before = listed.length;
+    const cases = [
+      [["--field", "data.*"], '"data.*" is not a path a list can read'],
+      [["--search", "a..b:1"], `"a..b" is not a field's path`],
+    ] as const;
+    for (const [flags, says] of cases) {
+      const refused = await run(["--local", "requests", "list", ...flags]);
+      expect({ flags, code: refused.code, stdout: refused.stdout }).toEqual({
+        flags,
+        code: 1,
+        stdout: "",
+      });
+      expect(refused.stderr).toContain(says);
+      expect(refused.stderr).not.toMatch(stackFrame);
+    }
+    expect(listed.length).toBe(before);
+  });
+
+  test("a config file that is not valid is refused with what is wrong, and nothing is sent", async () => {
+    const fixture = (name: string) =>
+      new URL(`./fixtures/${name}`, import.meta.url).pathname;
+    const broken = [
+      [
+        "unknown-destination.config.ts",
+        'connection stripe -> ap: there is no destination "ap"',
+      ],
+      [
+        "invalid-url.config.ts",
+        'Expected an http or https URL\n  at ["destinations"]["app"]["url"]',
+      ],
+      [
+        "timeout-out-of-range.config.ts",
+        "a whole number of seconds from 1 to 30",
+      ],
+    ] as const;
+    for (const [file, says] of broken) {
+      const refused = await run([
+        "--local",
+        "apply",
+        "--config",
+        fixture(file),
+      ]);
+      expect({ file, code: refused.code, stdout: refused.stdout }).toEqual({
+        file,
+        code: 1,
+        stdout: "",
+      });
+      expect(refused.stderr).toContain(says);
+      expect(refused.stderr).not.toContain("    at ");
+    }
+    expect(changes).toEqual([]);
+  });
+
+  test("dh listen on an environment that is not the caller's is refused, and never listens", async () => {
+    const refused = await run(["--local", "listen"], api.port ?? 0, notYours);
+
+    expect(refused.code).toBe(1);
+    expect(refused.stderr.trim()).toBe(
+      "You do not have access to this environment.",
+    );
+    expect(upgrades).toEqual([]);
+  });
+
+  test("with no stack running, dh says nothing answered and how to start one", async () => {
+    const result = await run(["--local", "requests", "list"], nowhere);
+
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(
+      `Nothing answered at http://localhost:${nowhere}.\nStart the local stack (bun run dev), or pass --api-url.\n`,
+    );
+  });
+
+  test("--json with a mistyped identifier prints nothing on stdout", async () => {
+    const result = await run([
+      "--local",
+      "requests",
+      "get",
+      "nonsense",
+      "--json",
+    ]);
+
+    expect(result.code).toBe(1);
+    knownGap(
+      "a usage error prints the command's whole help on stdout as well as on stderr, so a script reading --json gets help text",
+      () => expect(result.stdout).toBe(""),
+    );
+  });
+});
+
+/** The subcommands a help text lists, by their first name. */
+const subcommandsIn = (help: string): ReadonlyArray<string> => {
+  const section = help.split(/^SUBCOMMANDS$/m)[1] ?? "";
+  return section
+    .split("\n")
+    .map((line) => /^ {2}([a-z][a-z-]*)/.exec(line)?.[1])
+    .filter((name): name is string => name !== undefined);
+};
+
+describe("dh --help", () => {
+  test("describes every command and subcommand", async () => {
+    const root = await run(["--help"]);
+    expect(root.code).toBe(0);
+    const groups = subcommandsIn(root.stdout);
+    expect(groups).toEqual([
+      "send",
+      "trigger",
+      "verify",
+      "tail",
+      "requests",
+      "deliveries",
+      "issues",
+      "activity",
+      "apply",
+      "routing",
+      "login",
+      "use",
+      "logout",
+      "whoami",
+      "workspaces",
+      "environments",
+      "keys",
+      "secrets",
+      "alerts",
+      "listen",
+      "listener",
+    ]);
+
+    const groupHelp = await Promise.all(
+      groups.map(async (group) => ({
+        command: [group],
+        help: await run([group, "--help"]),
+      })),
+    );
+    const subcommands = groupHelp.flatMap(({ command, help }) =>
+      subcommandsIn(help.stdout).map((sub) => [...command, sub]),
+    );
+    const subHelp = await Promise.all(
+      subcommands.map(async (command) => ({
+        command,
+        help: await run([...command, "--help"]),
+      })),
+    );
+
+    expect(subcommands.length).toBeGreaterThan(10);
+    for (const { command, help } of [...groupHelp, ...subHelp]) {
+      expect({ command, code: help.code, stderr: help.stderr }).toEqual({
+        command,
+        code: 0,
+        stderr: "",
+      });
+      expect(help.stdout).toContain(`USAGE\n  dh ${command.join(" ")}`);
+      expect(help.stdout).toContain("DESCRIPTION");
+    }
+  }, 30_000);
+});

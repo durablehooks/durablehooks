@@ -1,41 +1,63 @@
 /**
- * What every integration test file sets up the same way: the stack
- * deployed in this process before the file's tests and destroyed after
- * them, and the few calls the tests make on it in common.
+ * What every integration test file sets up the same way: the stack of its
+ * lane (`Lanes.ts`), deployed once for the lane's files, and the few calls
+ * the tests make on it in common.
  *
- * Each file sets `DURABLEHOOKS_AUTH` itself, before calling `make`: the
- * stack reads it when it is deployed, and which way it is set is what the
- * file is about. The ports are chosen in `preload.ts`, once per run.
+ * The lane's settings are in the environment before any file is loaded
+ * (`preload.ts`), and no file changes them: a file that counts on an
+ * address being an operator's, or on the sign-up list, names it to `make`,
+ * which fails if its lane does not have it. Only a lane of one file reads
+ * a canary or stands in for Slack's Web API, given to `make` here, since
+ * their stand-ins are the file's own: every other lane's stack has no
+ * canary, and its notifier posts nothing. Which channels notices go to is
+ * not a setting: the file chooses them in the control plane, as an
+ * operator does.
  *
- * A file that reads a canary says where it is (`canary`), and every other
- * file is deployed with none: the files share one process, so the settings
- * one file set would otherwise reach the next. Slack is the same: a file
- * that stands in for its Web API says where, with the app's token
- * (`slack`), and every other file's notifier posts nothing. Which channels
- * notices go to is not a setting: the file chooses them in the control
- * plane, as an operator does.
- *
- * The environment object's console is captured from before the deploy
+ * The stack's processes and logs belong to the lane, not to a file: the
+ * environment object's console is captured from before the deploy
  * (`objectLog`), so a test can see what the object said: that an instance
  * started, which is how an eviction is told apart from a socket that was
  * merely quiet. The notifier's is too (`notifierLog`), so a test can see
- * which of its scheduled checks ran.
+ * which of its scheduled checks ran, and so is the alerter's
+ * (`alerterLog`), so a test can see an alert it refused. Each holds what
+ * every file of the lane made happen, so a test reads it for its own
+ * environment.
  */
-import { afterAll as restoreAfterFile } from "bun:test";
+import { beforeAll as beforeFile, test as bunTest } from "bun:test";
+import type { TestOptions } from "bun:test";
+import { Database } from "bun:sqlite";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
-import { captureResourceLog } from "@alchemy.run/test/Core";
+import * as Core from "@alchemy.run/test/Core";
 import { Api } from "@durablehooks/api/Api";
 import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
-import { ConfigProvider, Effect, Schedule, Schema } from "effect";
+import {
+  ConfigProvider,
+  Duration,
+  Effect,
+  Exit,
+  Schedule,
+  Schema,
+  Scope,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import Durablehooks from "../../alchemy.run.ts";
+import * as Alchemy from "alchemy";
+import Durablehooks, {
+  options as stackOptions,
+  provided,
+  workers,
+} from "../../alchemy.run.ts";
 import * as StageFiles from "../support/StageFiles.ts";
+import * as Budget from "./Budget.ts";
+import * as Lanes from "./Lanes.ts";
+import ObjectProbe from "./ObjectProbe.ts";
 
 /** The logical id of the Worker that hosts the environment objects. */
 const objectHost = "EnvironmentHost";
@@ -43,121 +65,228 @@ const objectHost = "EnvironmentHost";
 /** The notifier's logical id: a test reads what its scheduled jobs logged. */
 const notifier = "Notifier";
 
+/** The alerter's: a test reads that it refused an alert, and why. */
+const alerter = "Alerter";
+
 /**
- * The file's test API, and the stack: its addresses (ingest, the API, the
- * web Worker and the admin Worker) and what the environment object has
- * logged so far. `redeploy` deploys the stack again, in place, for a file
- * that changes a setting the stack reads when it is planned (the keyring,
- * in `secrets-key.test.ts`) and sees the stack take it.
+ * The stack with `ObjectProbe` beside its Workers, for a lane whose files
+ * set up what the API would refuse (`probe` in `Lanes.ts`). Named as the
+ * stack is, so the preload finds what it leaves.
  */
-export const make = (
-  options: {
-    /** The canary the admin Worker reads: its origin and its token. */
-    readonly canary?: { readonly url: string; readonly token: string };
-    /**
-     * The Slack app the notifier posts as, and the admin Worker lists the
-     * channels of: its bot token, and the stand-in for Slack's Web API it
-     * is sent to.
-     */
-    readonly slack?: {
-      readonly token: string;
-      readonly apiUrl: string;
-    };
-  } = {},
-) => {
-  // Set, or unset, and put back when the file ends, as every variable a
-  // file sets is.
-  setting("DURABLEHOOKS_CANARY_URL", options.canary?.url);
-  setting("DURABLEHOOKS_CANARY_TOKEN", options.canary?.token);
-  setting("DURABLEHOOKS_SLACK_BOT_TOKEN", options.slack?.token);
-  setting("DURABLEHOOKS_SLACK_API_URL", options.slack?.apiUrl);
-  // Notices are gathered for five seconds when deployed; a test that waits
-  // for one would wait that out each time.
-  setting("DURABLEHOOKS_NOTICE_BATCH_WAIT", "100 millis");
-  const { test, beforeAll, afterAll, deploy, destroy } = harness();
-  const stack = beforeAll(
+const Probed = Alchemy.Stack(
+  "Durablehooks",
+  stackOptions,
+  provided(
     Effect.gen(function* () {
-      const objectLog = yield* captureResourceLog(objectHost);
-      const notifierLog = yield* captureResourceLog(notifier);
-      const urls = yield* deploy(Durablehooks);
-      return { ...urls, objectLog, notifierLog };
+      const urls = yield* workers;
+      const probe = yield* ObjectProbe;
+      return { ...urls, probeUrl: probe.url.as<string>() };
     }),
+  ),
+);
+
+/** What a file may ask of its lane's stack beyond the lane's settings. */
+export interface Options {
+  /** The canary the admin Worker reads: its origin and its token. */
+  readonly canary?: { readonly url: string; readonly token: string };
+  /**
+   * The Slack app the notifier posts as, and the admin Worker lists the
+   * channels of: its bot token, and the stand-in for Slack's Web API it
+   * is sent to.
+   */
+  readonly slack?: {
+    readonly token: string;
+    readonly apiUrl: string;
+  };
+  /** Addresses the file counts on being on the operators' list. */
+  readonly operators?: ReadonlyArray<string>;
+  /** Addresses the file counts on being on the sign-up list. */
+  readonly signUp?: ReadonlyArray<string>;
+}
+
+/** The settings `options` adds to the lane's, set or unset. */
+const settingsOf = (
+  options: Options,
+): Readonly<Record<string, string | undefined>> => ({
+  DURABLEHOOKS_CANARY_URL: options.canary?.url,
+  DURABLEHOOKS_CANARY_TOKEN: options.canary?.token,
+  DURABLEHOOKS_SLACK_BOT_TOKEN: options.slack?.token,
+  DURABLEHOOKS_SLACK_API_URL: options.slack?.apiUrl,
+});
+
+/**
+ * The configuration a deploy reads: this process's environment, which
+ * holds the lane's settings, and `extra` over it, without changing the
+ * environment. Read afresh for each deploy: a test's configuration is read
+ * once, the first time it is asked, and kept.
+ */
+const configWith = (extra: Readonly<Record<string, string | undefined>>) => {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries({ ...process.env, ...extra })) {
+    if (value !== undefined) env[name] = value;
+  }
+  return ConfigProvider.fromEnv({ env });
+};
+
+/** An address as a list of them is compared: trimmed and in lower case. */
+const listed = (setting: string): ReadonlyArray<string> =>
+  (process.env[setting] ?? "")
+    .split(",")
+    .map((each) => each.trim().toLowerCase())
+    .filter((each) => each !== "");
+
+const options = { providers: Cloudflare.providers(), dev: true };
+
+type Extra = Readonly<Record<string, string | undefined>>;
+
+/**
+ * Deploys the lane's stack with `extra` over the lane's settings, and
+ * starts reading its Workers' logs first. `again` deploys it once more, in
+ * place, for `redeploy`.
+ */
+const deployLane = (scope: Scope.Scope, extra: Extra) => {
+  const probe = (Lanes.lanes[Lanes.current()] as Lanes.Lane).probe === true;
+  const deploy = Core.makeDeploy(options, scope);
+  const again = (more: Extra) =>
+    (probe
+      ? deploy(Probed)
+      : Effect.map(deploy(Durablehooks), (urls) => ({ ...urls, probeUrl: "" }))
+    ).pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, configWith(more)),
+    );
+  return Effect.gen(function* () {
+    const objectLog = yield* Core.captureResourceLog(objectHost);
+    const notifierLog = yield* Core.captureResourceLog(notifier);
+    const alerterLog = yield* Core.captureResourceLog(alerter);
+    const urls = yield* again(extra);
+    return {
+      urls: { ...urls, objectLog, notifierLog, alerterLog },
+      again,
+      stack: probe ? Probed : Durablehooks,
+    };
+  });
+};
+
+type Deployment = Effect.Success<ReturnType<typeof deployLane>>;
+
+/** The lane's runtime: one per process, so one per lane. */
+interface Lane {
+  /** What the first file asked for beyond the lane's settings. */
+  readonly asked: string;
+  readonly extra: Extra;
+  /** Runs an effect in the lane's scope, ended before Bun's timeout. */
+  readonly run: <A>(effect: Core.TestEffect<A>, timeout?: number) => Promise<A>;
+  readonly deployment: Promise<Deployment>;
+}
+
+let lane: Lane | undefined;
+
+/** Bun's timeout less this, so an effect is interrupted before Bun gives up. */
+const deadlineMargin = 5_000;
+
+/**
+ * The lane's runtime, made the first time a file asks: `@alchemy.run/test`'s,
+ * built as its `Test.make` builds one, but for the lane: `Test.make` ties
+ * its scope, and the stack's processes with it, to the file that calls it.
+ * The stack is deployed in a scope that outlives every file, and the
+ * preload destroys it once the lane's files have run (`Lanes.close`).
+ */
+const start = (extra: Extra, asked: string): Lane => {
+  const scope = Scope.makeUnsafe("sequential");
+  const sidecar = Core.makeSidecarHandle(options);
+  const run = <A>(effect: Core.TestEffect<A>, timeout?: number) =>
+    Core.run(
+      timeout === undefined || timeout <= deadlineMargin * 2
+        ? effect
+        : effect.pipe(
+            Effect.timeout(Duration.millis(timeout - deadlineMargin)),
+          ),
+      options,
+      scope,
+      sidecar,
+    );
+  const deployment = run(deployLane(scope, extra));
+  // Read by the files' `beforeAll`; this keeps a failed deploy from being
+  // reported a second time as unhandled.
+  deployment.catch(() => undefined);
+  const closeScope = Scope.close(scope, Exit.void).pipe(Effect.ignore);
+  Lanes.onClose(async () => {
+    try {
+      const deployed = await deployment.catch(() => undefined);
+      if (deployed !== undefined) {
+        await run(
+          Core.destroy(options, deployed.stack, { scope }).pipe(
+            Effect.ensuring(closeScope),
+          ),
+        );
+      }
+    } finally {
+      await Effect.runPromise(closeScope);
+      if (sidecar !== undefined) await Effect.runPromise(sidecar.close);
+    }
+  });
+  return { asked, extra, run, deployment };
+};
+
+/**
+ * The file's test API, and its lane's stack: its addresses (ingest, the
+ * API, the web Worker and the admin Worker, and `probeUrl` in a lane with
+ * `ObjectProbe`) and what the stack's Workers have logged so far.
+ * `redeploy` deploys the stack again, in place, with settings given over
+ * the lane's, for a file that sees the stack take a setting it reads when
+ * it is planned (the keyring, in `secrets-key.test.ts`): only in a lane of
+ * its own, since the stack then stays as it left it.
+ */
+export const make = (fileOptions: Options = {}) => {
+  const name = Lanes.current();
+  for (const [setting, wanted] of [
+    ["DURABLEHOOKS_OPERATORS", fileOptions.operators ?? []],
+    ["DURABLEHOOKS_SIGNUP_ALLOWLIST", fileOptions.signUp ?? []],
+  ] as const) {
+    const has = listed(setting);
+    const missing = wanted.filter(
+      (address) => !has.includes(address.trim().toLowerCase()),
+    );
+    if (missing.length > 0) {
+      throw new Error(
+        `The lane ${name} does not have ${missing.join(", ")} in ${setting}: add them to its settings in test/integration/Lanes.ts.`,
+      );
+    }
+  }
+  const extra = settingsOf(fileOptions);
+  const asked = JSON.stringify(extra);
+  if (lane !== undefined && lane.asked !== asked) {
+    throw new Error(
+      `A file of the lane ${name} asks its stack for a canary or Slack that another file did not: give it a lane of its own in test/integration/Lanes.ts.`,
+    );
+  }
+  const current = (lane ??= start(extra, asked));
+  // The first file of the lane waits here, before its tests, for the
+  // deploy, which is left out of every test's budget; the others find it
+  // done.
+  beforeFile(() => current.deployment.then(() => undefined), 300_000);
+  const stack = Effect.promise(() =>
+    current.deployment.then((deployed) => deployed.urls),
   );
-  afterAll(destroy(Durablehooks));
-  // The environment as it is now: a test's configuration is read from the
-  // environment once, the first time it is asked, and kept for the test,
-  // so a setting changed between two deploys in one test would not reach
-  // the second.
-  const redeploy = Effect.suspend(() =>
-    deploy(Durablehooks).pipe(
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.fromEnv(),
+  const test = (
+    title: string,
+    effect: Core.TestEffect<void>,
+    testOptions?: TestOptions,
+  ) => {
+    const timeout =
+      typeof testOptions === "number" ? testOptions : testOptions?.timeout;
+    bunTest(title, () => current.run(effect, timeout), testOptions);
+  };
+  const redeploy = (more: Extra) =>
+    // A deploy is left out of the test's budget (`Budget.ts`).
+    Budget.outsideBudget(
+      Effect.flatMap(
+        Effect.promise(() => current.deployment),
+        (deployed) => deployed.again({ ...current.extra, ...more }),
       ),
-    ),
-  );
+    );
   return { test, stack, redeploy };
 };
-
-/**
- * The test API of `@alchemy.run/test`, for a file that deploys a stack in
- * this process, with what every local stack under test is deployed with:
- * built as a deploy builds it whatever the shell says (no devtools), and
- * delivering to any address, unlike a deploy, since every file's receivers
- * are on `localhost` (`destinations.test.ts` sets `public` itself). `make`
- * deploys the whole stack with it; a file that deploys a stack of its own
- * (`usage-object.test.ts`) takes it here, never from `Test.make`.
- *
- * Both are set with `setting`, so put back when the file ends. Set any
- * other way, they would hold for the files after it, and a file that
- * forgot one would pass or fail by where it fell in the run: that file's
- * deliveries to `localhost` were refused as not public when it ran alone
- * or first, and sent when another file had set `any` before it.
- */
-export const harness = () => {
-  setting("DURABLEHOOKS_DEVTOOLS", "false");
-  setting("DURABLEHOOKS_DESTINATIONS", "any");
-  return Test.make({ providers: Cloudflare.providers(), dev: true });
-};
-
-/**
- * Sets a variable the stack reads when it is deployed, or unsets it when
- * `value` is undefined, for the file that calls this and no other, and
- * puts back what was there when the file's tests end.
- *
- * Every file of the layer runs in one process, one after another, in an
- * order that is not the same on every machine. A variable set and left
- * would still be set for whichever files happen to come after: a usage
- * file's one-second reports once kept the relay file's object from ever
- * being evicted, on CI only. `DURABLEHOOKS_AUTH` is the exception, since
- * every file sets it.
- *
- * What is put back is what was there before the file first set the
- * variable, however many times it sets it (`harness` and the file itself
- * may both), so the order the file's restores run in does not matter.
- */
-export const setting = (name: string, value: string | undefined): void => {
-  if (!beforeFile.has(name)) {
-    const before = process.env[name];
-    beforeFile.set(name, before);
-    restoreAfterFile(() => {
-      beforeFile.delete(name);
-      if (before === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = before;
-      }
-    });
-  }
-  if (value === undefined) {
-    delete process.env[name];
-  } else {
-    process.env[name] = value;
-  }
-};
-
-/** Each variable the running file has set, and what it was before. */
-const beforeFile = new Map<string, string | undefined>();
 
 /** Every test takes this long at most. */
 export const timeout = { timeout: 120_000 };
@@ -212,20 +341,72 @@ export const post = (
     Effect.orDie,
   );
 
-/** Waits for a delivery to stop being pending, for up to 20 seconds. */
+/**
+ * How often a test reads again what it waits for, and for how long at
+ * most. A read is a call to the local stack, a few milliseconds, so a
+ * test learns of what it waits for within one of these of its happening;
+ * the bound is only for a test whose event never comes.
+ */
+const pollEvery = "20 millis";
+const pollFor = 1_000;
+
+/** A value as a failure says it last read it, as far as it can be written. */
+const lastRead = (value: unknown): string => {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+};
+
+/**
+ * Reads `read` again until `until` holds of what it answers, and answers
+ * that; dies saying `what`, and what it last read (a delivery's attempts
+ * say why it was not sent), if it never does, within 20 seconds. For an
+ * event the stack offers no way to be told of: where it does (a watcher's
+ * rows, a socket's next frame, a mail written), wait on that instead.
+ */
+export const eventually = <A, E, R>(
+  read: Effect.Effect<A, E, R>,
+  until: (value: A) => boolean,
+  what: string,
+): Effect.Effect<A, never, R> =>
+  read.pipe(
+    Effect.orDie,
+    Effect.flatMap((value) =>
+      until(value)
+        ? Effect.succeed(value)
+        : Effect.fail(`${what}; last read: ${lastRead(value)}`),
+    ),
+    Effect.retry({ schedule: Schedule.spaced(pollEvery), times: pollFor }),
+    Effect.orDie,
+  );
+
+/** Waits for a delivery to stop being pending. */
 export const settled = (
   api: Effect.Success<ReturnType<typeof client>>,
   environmentId: EnvironmentId.EnvironmentId,
   deliveryId: DeliveryId,
 ) =>
-  api.deliveries.get({ params: { environmentId, deliveryId } }).pipe(
-    Effect.flatMap((detail): Effect.Effect<DeliveryDetail, "pending"> =>
-      detail.delivery.status === "pending"
-        ? Effect.fail("pending")
-        : Effect.succeed(detail),
-    ),
-    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+  eventually(
+    api.deliveries.get({ params: { environmentId, deliveryId } }),
+    (detail): detail is DeliveryDetail => detail.delivery.status !== "pending",
+    `delivery ${deliveryId} is still pending`,
   );
+
+/**
+ * Calls `ObjectProbe` (`Stack.make({ probe: true })`): its status and the
+ * text it answered.
+ */
+export const probe = (probeUrl: string, path: string, body: unknown = {}) =>
+  Effect.promise(async () => {
+    const response = await fetch(`${probeUrl}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, text: await response.text() };
+  });
 
 /** What the object logs each time an instance of it starts, before its id. */
 const startedLine = "environment object started: ";
@@ -259,3 +440,63 @@ export const startsOf = (
       .split("\n")
       .filter((line) => lines.some((started) => line.includes(started))).length;
   });
+
+/**
+ * Reads an environment object's own SQLite file, as the local runtime
+ * keeps it (`test/support/StageFiles.ts`), from outside and read-only: what
+ * is stored is seen as it is, not as the object reports it.
+ */
+const readObject = <A>(environmentId: string, read: (db: Database) => A): A => {
+  const { workers } = StageFiles.remember(
+    Test.defaultStage(),
+    StageFiles.noNames(),
+  );
+  const local = join(StageFiles.alchemy, "local");
+  const namespace = readdirSync(local).find((name) =>
+    [...workers].some((worker) => name === `${worker}-Environment`),
+  );
+  if (namespace === undefined) {
+    throw new Error("the environment objects' storage was not found");
+  }
+  const file = join(
+    local,
+    namespace,
+    `${StageFiles.durableObjectFile(namespace, environmentId)}.sqlite`,
+  );
+  if (!existsSync(file)) {
+    throw new Error(`no storage at ${file}`);
+  }
+  const db = new Database(file, { readonly: true });
+  try {
+    return read(db);
+  } finally {
+    db.close();
+  }
+};
+
+const tableNames = (db: Database) =>
+  db
+    .query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    )
+    .all()
+    .map((row) => row.name);
+
+/** The tables in an environment object's own SQLite file: what a purge leaves. */
+export const tablesOf = (environmentId: string): ReadonlyArray<string> =>
+  readObject(environmentId, tableNames);
+
+/**
+ * The keys an environment object keeps in its key-value storage
+ * (`_cf_KV`): how a test sees which of the alarm's askers still has a time
+ * (`apps/environment/src/Alarm.ts`), which nothing the object answers says.
+ */
+export const storedKeysOf = (environmentId: string): ReadonlyArray<string> =>
+  readObject(environmentId, (db) =>
+    tableNames(db).includes("_cf_KV")
+      ? db
+          .query<{ key: string }, []>("SELECT key FROM _cf_KV ORDER BY key")
+          .all()
+          .map((row) => row.key)
+      : [],
+  );

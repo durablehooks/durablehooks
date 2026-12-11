@@ -4,7 +4,10 @@
  * run that found none) and described in `.alchemy/e2e/instances.json`.
  *
  * A run reads that file and attaches, which takes milliseconds, instead of
- * starting two stacks, which takes most of a minute. The file is trusted
+ * starting two stacks, which takes most of a minute. A run of the local
+ * journeys alone, which never reach the stack with sign-in on, starts only
+ * Acme and the stack with sign-in off (`Stacks`); its file says `hosted`
+ * is `null`, and a run that needs both does not attach to it. The file is trusted
  * only while the process that wrote it is alive (by pid and start time) and
  * every address in it answers; a stale one is removed, and the reaper deals
  * with what its dead owner left, as for any dead runner.
@@ -79,7 +82,8 @@ export const Instances = Schema.Struct({
   runner: ProcessTable.Recorded,
   acme: Schema.Struct({ url: Schema.String }),
   open: StackRecord,
-  hosted: StackRecord,
+  /** `null` when only the stack with sign-in off was started. */
+  hosted: Schema.NullOr(StackRecord),
   poolSize: Schema.Int,
   startedInMillis: Schema.Int,
 });
@@ -189,46 +193,84 @@ const claim = (runner: ProcessTable.Recorded) =>
   });
 
 /**
- * Starts Acme and both stacks, at the same time, and describes them in the
- * file until the scope closes. Closing it stops all three and removes their
- * files, as a run does. Fails with `AlreadyClaimed` when another process
- * has instances up or is starting them.
+ * Which stacks a set of instances has: both, or only the one with sign-in
+ * off, for a run of journeys that use only it.
  */
-export const start = Effect.gen(function* () {
-  const startedAt = Date.now();
-  const scope = yield* Effect.scope;
-  const runner = yield* ProcessTable.self;
-  if (runner === undefined) {
-    return yield* Effect.die(
-      new Error("this process is not in the process table"),
+export type Stacks = "both" | "open";
+
+/**
+ * The stacks journeys under these paths need: only the one with sign-in off
+ * when every path is under `e2e/journeys/local`, whose journeys never reach
+ * the other; both otherwise, every journey included. Each hosted journey
+ * has a `dh` whose `--local` is the stack with sign-in off, and two run
+ * commands there.
+ */
+export const stacksFor = (paths: ReadonlyArray<string>): Stacks =>
+  paths.length > 0 &&
+  paths.every((path) => /^(\.\/)?e2e\/journeys\/local(\/|$)/.test(path))
+    ? "open"
+    : "both";
+
+/** Whether these instances have what a run that needs `stacks` uses. */
+export const serves = (instances: Instances, stacks: Stacks): boolean =>
+  stacks === "open" || instances.hosted !== null;
+
+/**
+ * Starts Acme and the stacks asked for (both, at the same time), and
+ * describes them in the file until the scope closes. Closing it stops them
+ * all and removes their files, as a run does. Fails with `AlreadyClaimed`
+ * when another process has instances up or is starting them. `followEdits`
+ * is for instances kept up while someone works (`e2e:up`): their Workers
+ * are rebuilt when the source changes (`LocalStack`'s option).
+ */
+export const start = (options: {
+  readonly followEdits: boolean;
+  readonly stacks: Stacks;
+}) =>
+  Effect.gen(function* () {
+    const startedAt = Date.now();
+    const scope = yield* Effect.scope;
+    const runner = yield* ProcessTable.self;
+    if (runner === undefined) {
+      return yield* Effect.die(
+        new Error("this process is not in the process table"),
+      );
+    }
+    // Claimed first, so released last: after the stacks have stopped.
+    yield* Effect.acquireRelease(claim(runner), () => Effect.sync(removeOwn));
+    const acme = yield* Layer.buildWithScope(Acme.local, scope);
+    const pool = (stage: string) =>
+      Array.from({ length: poolSize }, (_, n) => address(stage, n));
+    const [open, hosted] = yield* Effect.all(
+      [
+        LocalStack.start({ signIn: false, followEdits: options.followEdits }),
+        options.stacks === "both"
+          ? Effect.map(
+              LocalStack.start({
+                signIn: true,
+                allowlist: pool,
+                followEdits: options.followEdits,
+              }),
+              Option.some,
+            )
+          : Effect.succeed(Option.none<LocalStack.Stack>()),
+      ],
+      { concurrency: 2 },
+    ).pipe(Effect.provideContext(acme));
+    const instances: Instances = {
+      runner,
+      acme: { url: Context.get(acme, Acme).url },
+      open: record(open),
+      hosted: Option.match(hosted, { onNone: () => null, onSome: record }),
+      poolSize,
+      startedInMillis: Date.now() - startedAt,
+    };
+    // Replaces the claim, in one step.
+    yield* Effect.sync(() =>
+      writeAtomically(file, JSON.stringify(instances, null, 2)),
     );
-  }
-  // Claimed first, so released last: after the stacks have stopped.
-  yield* Effect.acquireRelease(claim(runner), () => Effect.sync(removeOwn));
-  const acme = yield* Layer.buildWithScope(Acme.local, scope);
-  const pool = (stage: string) =>
-    Array.from({ length: poolSize }, (_, n) => address(stage, n));
-  const [open, hosted] = yield* Effect.all(
-    [
-      LocalStack.start({ signIn: false }),
-      LocalStack.start({ signIn: true, allowlist: pool }),
-    ],
-    { concurrency: 2 },
-  ).pipe(Effect.provideContext(acme));
-  const instances: Instances = {
-    runner,
-    acme: { url: Context.get(acme, Acme).url },
-    open: record(open),
-    hosted: record(hosted),
-    poolSize,
-    startedInMillis: Date.now() - startedAt,
-  };
-  // Replaces the claim, in one step.
-  yield* Effect.sync(() =>
-    writeAtomically(file, JSON.stringify(instances, null, 2)),
-  );
-  return { instances, open, hosted };
-});
+    return { instances, open, hosted };
+  });
 
 const readSync = (): Option.Option<Instances | Claim> => {
   try {
@@ -303,8 +345,12 @@ export const find: Effect.Effect<
       answers(`${acme.url}/health`),
       answers(`http://localhost:${open.apiPort}/v1/whoami`),
       answers(`http://localhost:${open.ingestPort}/`),
-      answers(`http://localhost:${hosted.apiPort}/api/auth/ok`),
-      answers(`http://localhost:${hosted.ingestPort}/`),
+      ...(hosted === null
+        ? []
+        : [
+            answers(`http://localhost:${hosted.apiPort}/api/auth/ok`),
+            answers(`http://localhost:${hosted.ingestPort}/`),
+          ]),
     ],
     { concurrency: 5 },
   );

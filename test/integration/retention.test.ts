@@ -27,17 +27,14 @@ import * as Test from "@alchemy.run/test/Bun";
 import * as RequestIds from "@durablehooks/delivery/domain/RequestId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { DateTime, Duration, Effect, Schedule, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off, as `bun run dev` runs it: any environment can be used.
-process.env["DURABLEHOOKS_AUTH"] = "false";
-
+// In a lane of its own (`Lanes.ts`), since it deploys its stack again:
+// sign-in off, as `bun run dev` runs it, so any environment can be used,
+// and thirty days kept until the test shortens it.
 const retentionSetting = "DURABLEHOOKS_RETENTION_DAYS";
-
-// Put back when the file ends; shortened below, and the stack deployed again.
-Stack.setting(retentionSetting, "30");
 
 const { test, stack, redeploy } = Stack.make();
 const { newEnvironment, timeout } = Stack;
@@ -152,23 +149,20 @@ test(
     const [oldDelivery] = old.deliveries;
 
     // Two days kept, read when the stack is deployed.
-    process.env[retentionSetting] = "2";
-    yield* redeploy;
+    yield* redeploy({ [retentionSetting]: "2" });
 
     // The new instance finds it due as it starts, and its alarm prunes it.
-    const gone = yield* api.requests
-      .get({ params: { environmentId, requestId: aged } })
-      .pipe(
-        Effect.flatMap(() => Effect.fail("still there" as const)),
+    const gone = yield* Stack.eventually(
+      api.requests.get({ params: { environmentId, requestId: aged } }).pipe(
+        Effect.as(null),
         Effect.catchTag("RequestNotFound", (missing) =>
           Effect.succeed(missing),
         ),
-        Effect.retry({
-          schedule: Schedule.spaced(Duration.millis(100)),
-          times: 150,
-        }),
-      );
-    expect(gone._tag).toBe("RequestNotFound");
+      ),
+      (answer) => answer !== null,
+      "the aged request was not pruned",
+    );
+    expect(gone?._tag).toBe("RequestNotFound");
 
     // Whole: its delivery, the delivery's attempts and every change log
     // row about either.

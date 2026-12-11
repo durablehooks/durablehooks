@@ -37,6 +37,30 @@ delete the rest.
 - Use cases run against real SQLite (`adapters/sqlite/test`), never fakes;
   this repo's layers and their commands are in AGENTS.md, "Tests".
 
+## Time, and which layer
+
+The owner's rule: no integration or end-to-end test waits on wall-clock
+time, not even a second.
+
+- A timing rule (a retry's wait, a lease, a window, an expiry, a limit
+  per minute) is a unit test that moves a `TestClock`, where an hour costs
+  nothing.
+- A test against a stack proves wiring, and waits for the event that
+  shows a thing happened: a read that comes true (`Stack.eventually`), a
+  watcher's row, a mail written, Acme's long poll, a process's next line.
+  To show that something did not happen, wait for a marker that must come
+  after it; a sleep would pass whether or not it happened.
+- Two checks hold it: the `tests/no-waiting` lint, and three seconds per
+  integration test (`test/integration/Budget.ts`). An exception to either
+  is named with the reason nothing else can replace it; one no longer
+  needed is reported. Never add one to get a test through: find the wait.
+- Journeys are few and deliberate. Each is a promise a person would
+  notice broken, followed as they would meet it; what a lower layer can
+  prove (a screen's states, a refusal's words, a flag's mistakes) is
+  proven there. A journey goes only once its promise is proven below at
+  the same strength, each security or privacy assertion mirrored
+  assertion for assertion, and the file's comment says where.
+
 ## Never delete
 
 A test that guards security, privacy or a promise to a tenant stays, even

@@ -52,8 +52,14 @@ things happened:
   file was there, its process alive (by pid and start time), and Acme and
   all four Workers answered. A stale file is removed and reaped.
 - `e2e: no instances are up ...: starting this run's own...`, then
-  `e2e: started in 12s.` It starts the same instances itself, runs, and
-  stops them afterwards. This is what CI and `verify` do.
+  `e2e: started in 12s.` It starts what its journeys use itself, runs,
+  and stops them afterwards: Acme and both stacks, or, given only
+  `e2e/journeys/local`, Acme and the stack with sign-in off
+  (`Instances.stacksFor`; every hosted journey's `dh` also reaches the
+  open stack with `--local`). Each Worker is bundled once and kept in
+  `.alchemy/bundle-cache` for the next run built from the same source
+  (`test/support/BundleCache.ts`); `e2e:up` does not, since its stacks
+  follow edits. This is what CI and `verify` do.
 
 Either way it bundles `dh` from source once for the run (`dh` started from
 the bundle takes about 60 ms instead of 140 ms, and a run starts a few
@@ -134,9 +140,10 @@ printed.
 
 ### The real browser
 
-The journeys that open a page (`journeys/local/dashboard`,
-`journeys/hosted/dashboard`, `journeys/hosted/sign-in-page`,
-`journeys/hosted/passkeys` and `journeys/hosted/control-plane`) drive
+The journeys that open a page (`inChrome`: the local dashboard, Get
+started, the timeline, replaying, issues, signatures and the docs; the
+hosted dashboard, replaying, connections, alerts, sign-in page, local
+environment, invitations, passkeys and control plane) drive
 headless Chrome over the DevTools protocol (`support/Chrome.ts`), with no
 dependency. `support/InChrome.ts` holds what they share: `inChrome`, which
 runs a journey only where Chrome is, and `submit` and `press`, which fill a
@@ -306,8 +313,15 @@ Owner.once()` at the top, `yield* owner` inside), makes an environment
   such as `dh login`, whose output can be awaited line by line.
 - `Browser.make` is a fast browser over HTTP with a cookie jar;
   `Chrome.launch` is the real one.
-- Never sleep. Wait with Acme's long poll (`received(name, { wait })`), a
-  process's `line`, or `eventually`.
+- Never sleep, not even a second. Wait with Acme's long poll
+  (`received(name, { wait })`), a process's `line`, `page.says`, or
+  `eventually`. The `tests/no-waiting` lint refuses a sleep or a timer in
+  `journeys/` and `support/` (its allow list, with a reason per entry, is
+  in the root `bunfig.toml`). A timing rule is a unit test with a
+  `TestClock`, never a journey.
+- A new journey earns its place: a promise a person would notice broken
+  that no lower layer can prove as strongly. A journey is removed only
+  once its promise is proven below at the same strength.
 - Options: `timeout`; `concurrent`; `skip`; `failing` (below).
 
 ### Expected failures
@@ -325,30 +339,52 @@ be seen from outside are written this way too.
 
 ## The journeys
 
-| File                        | Who, doing what                                                                                                                                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `local/receive`             | a developer reads back what a provider sent: JSON, binary, empty and 5 MiB bodies, the 413 above it, Stripe and GitHub presets, methods, paging                                                        |
-| `local/deliver`             | routes a source to their app: once, byte for byte; fan-out; a source with no connection; which headers a destination gets                                                                              |
-| `local/failing-destination` | their app answers 500, is slower than its destination's timeout, drops the connection, or is not there                                                                                                 |
-| `local/routing-changes`     | applies the config file again without a connection; an invalid file; a timeout out of range; the API's refusal                                                                                         |
-| `local/burst`               | a provider sends 50 webhooks, 10 at a time                                                                                                                                                             |
-| `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                                                                                  |
-| `local/listen`              | connects their machine with `dh listen`; a webhook `via: "listen"` reaches their app through it; one sent while it was stopped; a host off the machine refused, then `--allow-host`                    |
-| `local/dashboard`           | watches a webhook arrive and be delivered in the local dashboard, in Chrome: the live list, the request, the overview, connections                                                                     |
-| `local/timeline`            | reads a signed webhook's timeline in Chrome, at a desktop's width and a phone's: verified, two lanes, a failed attempt and its retry, the attempt's response and its signatures described, never shown |
-| `local/docs`                | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                                             |
-| `hosted/first-login`        | an owner's first `dh login`, confirming their address with the mailed code                                                                                                                             |
-| `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up and the mailed code, a stranger, Deny, a bad code, signing out, its headers; a forgotten password reset by a code                            |
-| `hosted/passkeys`           | adds a passkey in Settings, in Chrome; signs in with it alone to approve `dh login`; sees it listed; removes it, after which it signs nobody in and the password does                                  |
-| `hosted/invitations`        | an owner invites from Members; the person follows the mailed link, signs up with the address fixed, enters the code, accepts; a revoked one, and another account at its link                           |
-| `hosted/dashboard`          | a new person signs up in the dashboard, in Chrome: the workspace and environment made for them, a first webhook, a key, members, signing out                                                           |
-| `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off                                                                                                                         |
-| `hosted/closed-door`        | no credentials and made-up ones on every route `dh` uses; ingest's own door                                                                                                                            |
-| `hosted/api-keys`           | a key shown once, used by a program, refused elsewhere, unable to manage, revoked                                                                                                                      |
-| `hosted/tenant-isolation`   | two owners: every refusal the same as for a made-up identifier                                                                                                                                         |
-| `hosted/context`            | `dh use`, `--local`, `dh whoami`, `dh logout`, where a change was made                                                                                                                                 |
-| `hosted/delivery`           | routing in a hosted environment; a second environment kept apart; private destinations                                                                                                                 |
-| `hosted/listen`             | an owner's `dh listen` with their session, seen online and then gone; a webhook to their slug reaches their app, also after a restart; another environment's key refused                               |
+Each journey is a promise a person would notice broken, followed through
+the product as they would meet it, in named steps. What a lower layer
+proves (a screen's every state, every refusal's words, a flag's every
+mistake) is proven there and not again here: each file's comment says
+where. Forty-one journeys, one or two a file. Among them, each critical path
+a person depends on is followed once, end to end: a webhook received,
+routed and delivered; a failing app retried, its issue dealt with and its
+deliveries replayed; signatures verified, held, put right and rolled;
+routing from the file and from the dashboard; alerts set up and arriving;
+signing up, in, out and with a passkey; keys, members and tenants kept
+apart; and the control plane.
+
+| File                         | Who, doing what                                                                                                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `local/receive`              | a developer reads back what a provider sent: JSON exactly, binary byte for byte, an empty body, listed newest first                                                                        |
+| `local/deliver`              | routes a source to two apps: each gets it once, byte for byte, with the headers a destination gets and our signature; a source with no connection is stored                                |
+| `local/failing-destination`  | one source to four apps: one answers 500, one is slower than its timeout, one drops the connection, one is not there; each fails as itself, said by `dh`                                   |
+| `local/routing-changes`      | applies the config file without a connection; a file behind what was connected since, refused with the lines to add, applied with them, and `--force`                                      |
+| `local/burst`                | a provider sends 50 webhooks, 10 at a time                                                                                                                                                 |
+| `local/cli`                  | `dh use local` and plain commands, `dh login` with sign-in off; `--json` prints only JSON and a change says where on stderr                                                                |
+| `local/listen`               | `dh listen` with nothing to send, then a webhook `via: "listen"` delivered and tailed, a verified one signed fresh, one sent while stopped, a host off the machine refused, `--allow-host` |
+| `local/send-and-tail`        | `dh send` and `dh tail` side by side; a failing app's retries, issue opened and resolved, as text and as `--json`                                                                          |
+| `local/replay`               | a delivery waiting for its retry cancelled and refused again; replays by id, `--failed` narrowed, and of a request once its source is connected                                            |
+| `local/verification`         | a Stripe source that verifies: warned of, given a secret, verified and held webhooks said by `send`, `list` and `tail`; checked again; `dh trigger` and a fault                            |
+| `local/dashboard`            | in Chrome: a webhook pushed to the live list and delivered; the request beside the list; a column, a saved view, a search; the overview and connections; its own origin only               |
+| `local/dashboard-replay`     | in Chrome: what failed counted in the sidebar with its issue; one replayed from its request, the rest from Deliveries; the counts go                                                       |
+| `local/dashboard-signatures` | in Chrome: a held webhook put right from its page, a test event from the source's screen, a destination's secret revealed                                                                  |
+| `local/issues`               | in Chrome: two failing apps, an issue each; one acknowledged and resolved from its panel, the other with `dh issues`, which the open page shows                                            |
+| `local/secret-roll`          | a Stripe source's secret rolled with `--keep`: the old one verifies before and during the overlap, the new during and after, the old held once it ends                                     |
+| `local/timeline`             | reads a signed webhook's timeline in Chrome, at a desktop's width and a phone's: verified, two lanes, a failed attempt and its retry, signatures described, never shown                    |
+| `local/get-started`          | follows Get started in Chrome from a new environment to its first delivery                                                                                                                 |
+| `local/docs`                 | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                                 |
+| `hosted/sign-in-page`        | in Chrome: a first `dh login`, signing up with the mailed code, the workspace made and a webhook to it, its own origin only; signing out first, then Deny; a password reset by a code      |
+| `hosted/passkeys`            | adds a passkey in Settings, in Chrome; signs in with it alone to approve `dh login`; sees it listed; removes it, after which it signs nobody in and the password does                      |
+| `hosted/invitations`         | an owner invites from Members; the person follows the mailed link, signs up with the address fixed, enters the code, accepts                                                               |
+| `hosted/dashboard`           | in Chrome: signed out, nothing but the way in; a new person signs up, a first webhook pushed, a saved view, a key, members, signing out and back                                           |
+| `hosted/dashboard-replay`    | in Chrome: a signed-in owner replays a failed delivery from its request; delivered, and the timeline says "Replayed by" them                                                               |
+| `hosted/connections`         | in Chrome: Add destination from Connections; a webhook delivered to it; Not in config, and the lines Add to config gives applied with `dh apply`                                           |
+| `hosted/alerts`              | in Chrome: alerts by mail and to a Slack webhook turned on in Settings, a test alert arriving both ways; the webhook shown by host and last four                                           |
+| `hosted/local-environment`   | in Chrome: a new person's local environment, its commands run as printed, `dh listen` online in the bar, the menu and `dh listener`, a webhook sent while stopped                          |
+| `hosted/closed-door`         | no credentials and made-up ones on every route `dh` uses, and every `dh` command refused, nothing made                                                                                     |
+| `hosted/api-keys`            | a key shown once, used by a program, refused elsewhere as a made-up one, unable to manage, revoked; the exports it prints                                                                  |
+| `hosted/tenant-isolation`    | two owners: every refusal to read or apply the same as for a made-up identifier; a webhook to one never in the other's                                                                     |
+| `hosted/context`             | `dh use` by name, slug and id, a shared name, `--local`, where a change was made, the whole address, `dh login` again; `dh logout`                                                         |
+| `hosted/delivery`            | routing in a hosted environment, a webhook and `dh send` delivered once; a second environment kept apart; ingest's 404 for an unknown address                                              |
+| `hosted/control-plane`       | in Chrome: only an operator signs in; a tenant found, narrowed, suspended, disabled, found by its ingest URL, deleted, a pasted key refused; an operator's passkey                         |
 
 ## What this suite found
 
@@ -356,26 +392,23 @@ The expected failures, and two properties of the local stacks:
 
 - Under concurrent use, the hosted stack's control database (one D1
   database, a SQLite file the local Workers open from separate `workerd`
-  processes) is busy now and then: `SQLITE_BUSY` in workerd's log, and
-  `D1_ERROR: Failed to get session commit token: internal error` in the
-  Worker. It used to reach callers as 503s and 500s, and `dh login` gave up
-  on a 500. The D1 adapter now sends such a statement again
-  (`adapters/d1/src/TransientFailure.ts`, docs/definition.md), what is left
-  is a 503 with `Retry-After`, and `dh` asks again. A lock is waited for
-  longer than other failures, about three seconds: on CI, with every core
-  busy, one outlasted the first bound of under a second, and an operator's
-  sign-in in a browser, which nothing sends again, was refused for it. On
-  a runner with fewer cores one outlasted the three seconds too, so a
-  journey that signs an operator in does what the page then says, and
-  signs in again (`signInAt` in `hosted/control-plane.test.ts`), saying so
-  on stderr (`control plane: signed in again ...`). What made the locks
-  that long was six journeys with a Chrome each, run at once on two cores:
-  each took 30 to 45 seconds where four cores took 4 to 9, and any page's
-  wait could run out. A run now starts no more journeys of a file at once
-  than the machine has cores (`atOnce` in `run.ts`). Otherwise the hosted
-  half has no retry of its own. Acme still
-  sends a webhook again on 503, as providers do, and a journey says so on
-  stderr (`acme: resent after 503 ...`) when it had to, so a rise is seen.
+  processes) was locked by one Worker while another used it: `SQLITE_BUSY`
+  in workerd's log, and `D1_ERROR: Failed to get session commit token:
+internal error` in the Worker, so an operator's sign-in was now and then
+  "not working just now". D1 never says that, so the fix is the simulator's:
+  it is patched to wait for the lock as D1 would
+  (`patches/@alchemy.run%2Fcloudflare-runtime@*.patch`, held to it by
+  `test/integration/local-d1.test.ts`), and the D1 adapter does not treat a
+  lock as transient. What it does send again is D1's own transient failures
+  (`adapters/d1/src/TransientFailure.ts`, docs/definition.md); what is left
+  is a 503 with `Retry-After`, and `dh` asks again. What made the locks
+  long was six journeys with a Chrome each, run at once on two cores: each
+  took 30 to 45 seconds where four cores took 4 to 9, and any page's wait
+  could run out. A run now starts no more journeys of a file at once than
+  the machine has cores (`atOnce` in `run.ts`). The hosted half has no
+  retry of its own. Acme still sends a webhook again on 503, as providers
+  do, and a journey says so on stderr (`acme: resent after 503 ...`) when
+  it had to, so a rise is seen.
 - While one delivery waits on a destination that does not answer, the open
   stack's dispatcher takes no other batch, so deliveries to other
   destinations wait too. `test/integration/deliver.test.ts` states the
@@ -403,8 +436,19 @@ From outside, some promises cannot be seen without faking them:
   isolate per Worker; there is nothing to observe until Workers scale out.
 - **The dashboard's every screen and state**: the journeys follow a person
   through it once. What each screen shows for each answer of the API
-  (empty, failed, narrowed, paged) is covered in `apps/web/test/app`,
-  against the views themselves.
+  (empty, failed, narrowed, paged) is covered in `apps/web/test/app` and
+  `apps/web/test/admin`, against the views themselves.
+- **Every refusal's words, and every mistake with a flag**: `dh` as a
+  process against a stand-in API (`apps/cli/test/Program.test.ts`: an
+  identifier that names nothing, a page's flags, a flag out of range, a
+  config file that is not valid, no stack running, `--help` on every
+  command), and the API's refusals in `test/integration/`.
+- **Sizes, methods and paging at ingest; trace context; issues and alerts
+  in full; a destination that is not a public address; the secrets key's
+  rotation; a revoked invitation; a tenant's passkey on the control
+  plane**: `test/integration/` (`receive`, `deliver`, `alerts`,
+  `destinations`, `secrets-key`, `invitations`,
+  `passkeys`), each with the screen's words in `apps/web/test`.
 - **A new environment's address missed for 10 seconds** after it was probed
   before it existed: slugs are 60 random bits given by the server, so no
   one outside can probe a slug before the environment exists.

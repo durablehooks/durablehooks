@@ -154,6 +154,28 @@ so. When more happens than it can print as it happens, it says it is
 running behind, and skips ahead if it falls too far. It ends on Ctrl-C with exit code 0. An environment can be followed
 by up to 32 at once; one more stops at the start, saying so.
 
+`dh tail --json` prints one JSON object per line, named by its `_tag`:
+`Received` (the request, as `request`), `CheckedAgain`, `Retrying`,
+`Settled`, `IssueOpened`, `IssueResolved` and `DeliveryCancelled`. Skip a
+`_tag` you do not know: a newer `dh` may add one. `Retrying` (an attempt
+failed and another is scheduled) and `Settled` (an attempt delivered it,
+or it failed for good) carry the delivery as that attempt left it, as
+`delivery`:
+
+| Field            | What it is                                                      |
+| ---------------- | --------------------------------------------------------------- |
+| `id`             | The delivery (`dlv_...`)                                        |
+| `requestId`      | Its request (`req_...`)                                         |
+| `destination`    | The destination's name                                          |
+| `url`            | Where this attempt was sent                                     |
+| `status`         | `pending` for `Retrying`; `delivered` or `failed` for `Settled` |
+| `responseStatus` | The HTTP status the attempt got, or `null` if none came back    |
+| `attemptCount`   | This attempt's number: 1 for the first                          |
+| `nextAttemptAt`  | When the next attempt is, for `Retrying`; otherwise `null`      |
+| `at`             | When the attempt was recorded                                   |
+
+Read anything else about a delivery with `dh deliveries get <id> --json`.
+
 A request that says what it is about has its event type after its content
 type (`invoice.paid`, `push`: see
 [Inspecting requests](/docs/inspecting#event-type)), in `dh requests list`

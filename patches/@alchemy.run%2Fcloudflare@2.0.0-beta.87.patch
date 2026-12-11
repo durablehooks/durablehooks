@@ -1,0 +1,435 @@
+diff --git a/src/Workers/LocalWorkerProvider.ts b/src/Workers/LocalWorkerProvider.ts
+index 907abec2353253d38407bf285da6f259ac880a92..61921708cd11d5e7ef00002aebdec1dd416f665a 100644
+--- a/src/Workers/LocalWorkerProvider.ts
++++ b/src/Workers/LocalWorkerProvider.ts
+@@ -216,7 +216,10 @@ export const LocalWorkerProvider = () =>
+ 
+       const startProxy = Effect.fn(function* (id: string, serverOptions: DevServerOptions) {
+         const scope = yield* Scope.fork(rootScope);
+-        const instance = yield* workerProxy.serve(serverOptions).pipe(Scope.provide(scope));
++        // Named, so a 502 the proxy answers says which Worker it was for.
++        const instance = yield* workerProxy
++          .serve({ ...serverOptions, name: id })
++          .pipe(Scope.provide(scope));
+         proxyInstances.set(id, { serverOptions, instance, scope });
+         return instance;
+       });
+diff --git a/src/Workers/Sources/DevBundleCache.ts b/src/Workers/Sources/DevBundleCache.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9bb679ea0698acc4de1ec01d18872a134a0f810b
+--- /dev/null
++++ b/src/Workers/Sources/DevBundleCache.ts
+@@ -0,0 +1,366 @@
++/**
++ * A bundle cache for local stacks that are started, used and thrown away
++ * (stacks under test): `ALCHEMY_DEV_BUNDLE_CACHE=<directory>`.
++ *
++ * Local dev bundles every Worker with a rolldown watcher each time a stack
++ * starts, which is most of a test stack's start-up (and all of its CPU), the
++ * same work for every stack started from the same source. With this set, a
++ * Worker is built once, without a watcher, and its output kept in the
++ * directory under a key of everything that decides it: the bundler options
++ * (with the stage taken out, so stacks of any stage share it), this package
++ * and the lockfile, and the content of every file the build read (each
++ * module, and the `package.json` and `tsconfig.json` that resolved it). A
++ * later start whose files all hash the same serves the kept output, with
++ * the stage put back. Processes starting the same Worker at once build it
++ * once: the first holds a lock, the others wait for its output.
++ *
++ * Nothing is watched in this mode: a stack that should follow edits is
++ * started without it.
++ */
++import { createHash } from "node:crypto";
++import * as fs from "node:fs";
++import * as nodePath from "node:path";
++import type * as Bundle from "alchemy/Bundle/Bundle";
++import * as Effect from "effect/Effect";
++import * as Stream from "effect/Stream";
++
++/** The cache's directory, when this mode is on. */
++export const directory = (): string | undefined => {
++  const value = process.env.ALCHEMY_DEV_BUNDLE_CACHE;
++  return value === undefined || value === "" ? undefined : nodePath.resolve(value);
++};
++
++/** Stands in for the stage while building: put back in every text file. */
++const stagePlaceholder = "alchemy_dev_bundle_cache_stage_4f1c7a";
++
++const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
++
++/** Hashes, kept per process by path, size and mtime: a stack's Workers share most files. */
++const hashes = new Map<string, { size: number; mtimeMs: number; hash: string }>();
++
++const hashFile = (file: string): string | undefined => {
++  let stat: fs.Stats;
++  try {
++    stat = fs.statSync(file);
++  } catch {
++    return undefined;
++  }
++  if (!stat.isFile()) return undefined;
++  const known = hashes.get(file);
++  if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs) return known.hash;
++  const hash = sha256(fs.readFileSync(file));
++  hashes.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, hash });
++  return hash;
++};
++
++/** The `package.json` that governs a file, and the `tsconfig.json` beside it. */
++const governing = new Map<string, ReadonlyArray<string>>();
++const governingFiles = (dir: string): ReadonlyArray<string> => {
++  const known = governing.get(dir);
++  if (known) return known;
++  const manifest = nodePath.join(dir, "package.json");
++  const parent = nodePath.dirname(dir);
++  const found = fs.existsSync(manifest)
++    ? [manifest, nodePath.join(dir, "tsconfig.json")].filter((file) => fs.existsSync(file))
++    : parent === dir
++      ? []
++      : governingFiles(parent);
++  governing.set(dir, found);
++  return found;
++};
++
++/**
++ * The lockfiles from the working directory up, and the patches their
++ * `package.json` applies: a dependency moved or patched changes the key.
++ */
++const lockfiles = (): Record<string, string | undefined> => {
++  const found: Record<string, string | undefined> = {};
++  let dir = process.cwd();
++  while (true) {
++    for (const name of ["bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"]) {
++      const file = nodePath.join(dir, name);
++      if (fs.existsSync(file)) found[file] = hashFile(file);
++    }
++    try {
++      const manifest = JSON.parse(fs.readFileSync(nodePath.join(dir, "package.json"), "utf8"));
++      const patched = { ...manifest.patchedDependencies, ...manifest.pnpm?.patchedDependencies };
++      for (const patch of Object.values(patched)) {
++        if (typeof patch !== "string") continue;
++        const file = nodePath.resolve(dir, patch);
++        found[file] = hashFile(file);
++      }
++    } catch {
++      // No package.json here, or none that parses: nothing patched.
++    }
++    const parent = nodePath.dirname(dir);
++    if (parent === dir) return found;
++    dir = parent;
++  }
++};
++
++/** JSON of the options, functions by their source, in a stable key order. */
++const stableJson = (value: unknown): string =>
++  JSON.stringify(value, (_key, item: unknown) => {
++    if (typeof item === "function") return `function:${item.toString()}`;
++    if (typeof item === "bigint") return `bigint:${item}`;
++    if (item instanceof Uint8Array) return `bytes:${Buffer.from(item).toString("base64")}`;
++    if (item instanceof RegExp) return `regexp:${item.toString()}`;
++    if (item !== null && typeof item === "object" && !Array.isArray(item)) {
++      return Object.fromEntries(
++        Object.keys(item)
++          .sort()
++          .map((key) => [key, (item as Record<string, unknown>)[key]]),
++      );
++    }
++    return item;
++  });
++
++interface StoredFile {
++  readonly path: string;
++  readonly type?: string;
++  readonly text?: string;
++  readonly base64?: string;
++}
++
++interface Entry {
++  readonly inputs: Record<string, string>;
++  readonly files: ReadonlyArray<StoredFile>;
++}
++
++const readEntry = (file: string): Entry | undefined => {
++  try {
++    const entry = JSON.parse(fs.readFileSync(file, "utf8")) as Entry;
++    for (const [input, hash] of Object.entries(entry.inputs)) {
++      if (hashFile(input) !== hash) return undefined;
++    }
++    return entry;
++  } catch {
++    return undefined;
++  }
++};
++
++/** An entry nothing has used for this long is removed when another is written. */
++const unusedFor = 7 * 24 * 60 * 60 * 1000;
++
++const writeEntry = (file: string, entry: Entry) => {
++  const temporary = `${file}.${process.pid}.tmp`;
++  fs.writeFileSync(temporary, JSON.stringify(entry));
++  fs.renameSync(temporary, file);
++  const dir = nodePath.dirname(file);
++  for (const name of fs.readdirSync(dir)) {
++    const each = nodePath.join(dir, name);
++    try {
++      if (Date.now() - fs.statSync(each).mtimeMs > unusedFor) fs.rmSync(each, { force: true });
++    } catch {
++      // Removed by another process meanwhile.
++    }
++  }
++};
++
++const isAlive = (pid: number) => {
++  try {
++    process.kill(pid, 0);
++    return true;
++  } catch (error) {
++    return (error as NodeJS.ErrnoException).code === "EPERM";
++  }
++};
++
++/**
++ * Puts a file naming this process at `path`, whole, unless one is there:
++ * the pid is written to a file of this process's own and linked into
++ * place, which fails if `path` exists, so no process ever reads a lock
++ * half written.
++ */
++const place = (path: string): boolean => {
++  const mine = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}`;
++  fs.writeFileSync(mine, String(process.pid));
++  try {
++    fs.linkSync(mine, path);
++    return true;
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
++    return false;
++  } finally {
++    fs.rmSync(mine, { force: true });
++  }
++};
++
++/** The pid a lock names, `"gone"` once it is released, or undefined for none. */
++const holderOf = (lock: string): number | "gone" | undefined => {
++  try {
++    const holder = Number(fs.readFileSync(lock, "utf8"));
++    return Number.isInteger(holder) && holder > 0 ? holder : undefined;
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "gone";
++    throw error;
++  }
++};
++
++/** How long a breaker may hold a lock's breaking before it is taken to have died. */
++const breakingFor = 10_000;
++
++/**
++ * Removes a lock whose holder is dead (`dead`, or undefined for a lock
++ * naming nobody), if it still is that lock. One process breaks a lock at a
++ * time, holding `<lock>.break`, so none can remove a lock another has just
++ * taken in its place.
++ */
++const breakLock = (lock: string, dead: number | undefined) => {
++  const breaker = `${lock}.break`;
++  if (!place(breaker)) {
++    try {
++      if (Date.now() - fs.statSync(breaker).mtimeMs > breakingFor) {
++        fs.rmSync(breaker, { force: true });
++      }
++    } catch {
++      // Released meanwhile.
++    }
++    return;
++  }
++  try {
++    if (holderOf(lock) === dead) fs.rmSync(lock, { force: true });
++  } finally {
++    fs.rmSync(breaker, { force: true });
++  }
++};
++
++/** Takes the key's lock, or says someone holds it. A dead holder's lock is broken. */
++const tryLock = (lock: string): boolean => {
++  if (place(lock)) return true;
++  const holder = holderOf(lock);
++  if (holder === "gone") return tryLock(lock);
++  if (holder !== undefined && isAlive(holder)) return false;
++  breakLock(lock, holder);
++  return place(lock);
++};
++
++const withLock = <A, E, R>(lock: string, effect: Effect.Effect<A, E, R>) =>
++  Effect.acquireUseRelease(
++    Effect.gen(function* () {
++      while (!tryLock(lock)) yield* Effect.sleep("100 millis");
++    }),
++    () => effect,
++    () => Effect.sync(() => fs.rmSync(lock, { force: true })),
++  );
++
++/** The output as served: the stage put back, and every hash made again. */
++const restore = (files: ReadonlyArray<StoredFile>, stage: string): Bundle.BundleOutput => {
++  const restored = files.map((file): Bundle.BundleFile => {
++    const content =
++      file.text !== undefined
++        ? file.text.split(stagePlaceholder).join(stage)
++        : new Uint8Array(Buffer.from(file.base64 ?? "", "base64"));
++    return {
++      path: file.path,
++      content,
++      hash: sha256(content),
++      ...(file.type ? { type: file.type } : {}),
++    };
++  }) as unknown as [Bundle.BundleFile, ...Bundle.BundleFile[]];
++  return {
++    files: restored,
++    hash: sha256(
++      JSON.stringify(
++        restored.map((file) => ({
++          path: file.path,
++          hash: file.hash,
++          ...(file.type ? { type: file.type } : {}),
++        })),
++      ),
++    ),
++  };
++};
++
++interface CacheableOptions {
++  readonly stack: { readonly name: string; readonly stage: string };
++  readonly extraOptions?:
++    | { readonly input?: { readonly plugins?: unknown; readonly optimization?: unknown } }
++    | undefined;
++}
++
++/**
++ * The Worker's bundles as `watch` would give them: one, from the cache or
++ * built once with `build`, then none.
++ */
++export const bundles = <Options extends CacheableOptions, E, R>(
++  dir: string,
++  options: Options,
++  build: (options: Options) => Effect.Effect<Bundle.BundleOutput, E, R>,
++): Stream.Stream<Bundle.BundleWatchEvent, never, R> =>
++  Stream.fromEffect(
++    Effect.gen(function* () {
++      const stage = options.stack.stage;
++      const keyed = { ...options, stack: { ...options.stack, stage: stagePlaceholder } };
++      const key = sha256(
++        stableJson({
++          version: 1,
++          package: import.meta.url,
++          lockfiles: lockfiles(),
++          options: keyed,
++        }),
++      );
++      fs.mkdirSync(dir, { recursive: true });
++      const file = nodePath.join(dir, `${key}.json`);
++      const files = yield* withLock(
++        `${file}.lock`,
++        Effect.gen(function* () {
++          const kept = readEntry(file);
++          if (kept) {
++            // Used: kept from the clean-up of unused entries.
++            const now = new Date();
++            fs.utimesSync(file, now, now);
++            return kept.files;
++          }
++          const read = new Set<string>();
++          const collector = {
++            name: "alchemy:dev-bundle-cache",
++            buildEnd(this: { getModuleIds(): Iterable<string> }) {
++              for (const id of this.getModuleIds()) read.add(id);
++            },
++          };
++          const output = yield* build({
++            ...keyed,
++            extraOptions: {
++              ...keyed.extraOptions,
++              input: {
++                // As the watcher builds: a one-shot build would otherwise
++                // add constant inlining, which costs time a stack under
++                // test does not gain from.
++                optimization: {},
++                ...keyed.extraOptions?.input,
++                plugins: [keyed.extraOptions?.input?.plugins, collector],
++              },
++            },
++          } as Options);
++          const inputs: Record<string, string> = {};
++          for (const id of read) {
++            const real = id.split("?")[0]!;
++            if (real.startsWith("\0") || !nodePath.isAbsolute(real)) continue;
++            for (const each of [real, ...governingFiles(nodePath.dirname(real))]) {
++              const hash = hashFile(each);
++              if (hash !== undefined) inputs[each] = hash;
++            }
++          }
++          // Source maps are not kept: local dev never serves them
++          // (`toRuntimeModules`), and they are most of a bundle's size.
++          const stored = output.files.filter((each) => !each.path.endsWith(".map")).map(
++            (each): StoredFile => ({
++              path: each.path,
++              ...(each.type ? { type: each.type } : {}),
++              ...(typeof each.content === "string"
++                ? { text: each.content }
++                : { base64: Buffer.from(each.content).toString("base64") }),
++            }),
++          );
++          writeEntry(file, { inputs, files: stored });
++          return stored;
++        }),
++      );
++      return { _tag: "Success", output: restore(files, stage) } as Bundle.BundleWatchEvent;
++    }).pipe(
++      Effect.catch((error) =>
++        Effect.succeed({ _tag: "Error", error } as unknown as Bundle.BundleWatchEvent),
++      ),
++    ),
++  );
+diff --git a/src/Workers/Sources/Rolldown.ts b/src/Workers/Sources/Rolldown.ts
+index c4afc4517e28e2f236a12743cab1dfea4b8807fc..9f65c9365bf63ef4a6270aa079ba835c72b499f6 100644
+--- a/src/Workers/Sources/Rolldown.ts
++++ b/src/Workers/Sources/Rolldown.ts
+@@ -14,6 +14,7 @@ import type { SqlMigrationSnapshot } from "../SqlMigrationsRuntime.ts";
+ import type { WorkerProps } from "../Worker.ts";
+ import type { WorkerExport } from "../WorkerRuntimeContext.ts";
+ import type { ModuleRule } from "./Prebuilt.ts";
++import * as DevBundleCache from "./DevBundleCache.ts";
+ import { bundleSource } from "./shared.ts";
+ 
+ export type { WorkerBuildOptions } from "alchemy/Workers/Workerd/Bundle";
+@@ -278,7 +279,12 @@ export const makeRolldownSource = (options: {
+     watch: (ctx) =>
+       Effect.gen(function* () {
+         const bundler = yield* WorkerBundle;
+-        return bundler.watch(bundleOptions(ctx));
++        // A stack started to be thrown away builds each Worker once, or not
++        // at all when nothing it was built from changed (DevBundleCache.ts).
++        const cache = DevBundleCache.directory();
++        return cache === undefined
++          ? bundler.watch(bundleOptions(ctx))
++          : DevBundleCache.bundles(cache, bundleOptions(ctx), bundler.build);
+       }),
+   });
+ };
+diff --git a/src/Workers/ViteChild.shared.ts b/src/Workers/ViteChild.shared.ts
+index 7faa7d5c397226e80bb17608d304e6aa4fe9d6d6..71d5ec7b6b53ce1162cf2039504784d4b7bb4f39 100644
+--- a/src/Workers/ViteChild.shared.ts
++++ b/src/Workers/ViteChild.shared.ts
+@@ -14,8 +14,15 @@ import type { WorkerBinding } from "./WorkerBinding.ts";
+  * Default first port of the local dev-server range. Vite and
+  * cloudflare-runtime advance to the next available port when it is taken,
+  * unless `strictPort` is set.
++ *
++ * `ALCHEMY_DEV_PORT` moves the range, so dev sessions run side by side
++ * can each be given one of their own: the allocator coordinates only
++ * within one process, and a port another process holds costs every Worker
++ * that asks for it a grace window of waiting before it moves on.
+  */
+-export const DEFAULT_DEV_PORT = 1337;
++export const DEFAULT_DEV_PORT =
++  Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.ALCHEMY_DEV_PORT) ||
++  1337;
+ 
+ /** Plain-data configuration transferred from the provider to a Vite child. */
+ export interface ViteChildConfig {

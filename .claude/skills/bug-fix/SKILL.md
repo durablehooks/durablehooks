@@ -14,10 +14,14 @@ motivated.
 1. **Reproduce it.** On the layer where it happens: a unit test, the one
    integration file, or the one journey (AGENTS.md, "Verifying a change").
    A CI failure starts from its log (`gh run view <run> --log-failed`; a
-   failed end-to-end job uploads every process's log). A test that passes
-   on retry is a bug, not bad luck: find what differs between the runs
-   (ordering, the clock, another file's settings, a port). If it will not
+   failed integration job uploads each lane's whole output, and a failed
+   end-to-end job every process's log). A test that passes on retry is a
+   bug, not bad luck, and is never rerun to green: find what differs
+   between the runs (ordering, the clock, another file of the lane, a
+   port, a two-core runner's load beside the other lanes). If it will not
    happen on demand, tighten the conditions or add logging until it does.
+   A test fixed by waiting longer is not fixed: wait for the event instead
+   (`writing-tests`, "Time, and which layer").
 2. **Find the root cause.** The first place the system did something it
    should not, or failed to handle a state it should. Guards, retries,
    swallowed errors, clamped values and `orElse` are the usual ways to hide

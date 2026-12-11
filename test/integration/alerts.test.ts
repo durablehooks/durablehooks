@@ -31,25 +31,20 @@ import {
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { Effect, Redacted, Schedule, Schema } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as Mailbox from "./Mailbox.ts";
+import * as Lanes from "./Lanes.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-Stack.setting("DURABLEHOOKS_MAIL_FROM", "noreply@mail.example.test");
-// A failing destination fails within seconds, not a day.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1,1");
-
-/** Addresses no other run used, so no mail but this run's names them. */
-const run = crypto.randomUUID().slice(0, 8);
-const address = (who: string) => `${who}-${run}@example.test`;
+/** Addresses no other file or run used, so no mail but this file's names them. */
+const address = (who: string) => Lanes.person("alerts", who);
 const owner = address("owner");
 const member = address("member");
-Stack.setting("DURABLEHOOKS_SIGNUP_ALLOWLIST", owner);
 
-const { test, stack } = Stack.make();
+// Sign-in on and mail sent; the owner may sign up.
+const { test, stack } = Stack.make({ signUp: [owner] });
 const { timeout } = Stack;
 
 const password = "correct horse battery staple";
@@ -145,11 +140,9 @@ const alertMails = (to: string) =>
         text.includes("Test alert for "),
     );
 
-/** Waits until `check` holds, for up to 20 seconds. */
+/** Waits until `check` holds. */
 const eventually = (check: () => boolean) =>
-  Effect.suspend(() =>
-    check() ? Effect.void : Effect.fail("not yet" as const),
-  ).pipe(Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }));
+  Stack.eventually(Effect.sync(check), Boolean, "not yet");
 
 test(
   "a failing destination is alerted by webhook and mail when its issue opens and when it is resolved, at most once in 15 minutes",
@@ -287,30 +280,35 @@ test(
         posted.filter((one) => one.path === hook).length >= 2 &&
         alertMails(owner).length >= 2,
     );
-    // A moment for anything else that would have been sent.
-    yield* Effect.sleep("2 seconds");
-    const bodies = posted
-      .filter((one) => one.path === hook)
-      .map((one) => (one.body as { text: string }).text.split("\n")[0]);
-    expect(bodies).toEqual([
-      "billing is failing: 500 Internal Server Error",
-      "billing is resolved: 500 Internal Server Error",
-    ]);
-    expect(alertMails(owner)).toHaveLength(2);
-    expect(alertMails(member)).toHaveLength(2);
 
-    // A test, the same way, to everyone who is told.
+    // A test, the same way, to everyone who is told. It leaves on the
+    // alerts queue after anything the held issue would have sent, and the
+    // queue hands the alerter one batch at a time, the next once it has
+    // sent the last: so once the test is posted and mailed, anything else
+    // would have been too.
     const tested = yield* ownerApi.alerts.test({ params: { environmentId } });
     expect(tested.channels).toEqual(["mail", "webhook"]);
     yield* eventually(
       () =>
-        posted.filter((one) => one.path === hook).length >= 3 &&
-        alertMails(member).length >= 3,
+        posted.some(
+          (one) =>
+            one.path === hook &&
+            (one.body as { text: string }).text.includes("Test alert for"),
+        ) &&
+        alertMails(owner).some((text) => text.includes("Test alert for")) &&
+        alertMails(member).some((text) => text.includes("Test alert for")),
     );
-    expect(
-      (posted.filter((one) => one.path === hook)[2]?.body as { text: string })
-        .text,
-    ).toContain("Test alert for production");
+    const bodies = posted
+      .filter((one) => one.path === hook)
+      .map((one) => (one.body as { text: string }).text.split("\n")[0]);
+    expect(bodies.slice(0, 2)).toEqual([
+      "billing is failing: 500 Internal Server Error",
+      "billing is resolved: 500 Internal Server Error",
+    ]);
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2]).toContain("Test alert for production");
+    expect(alertMails(owner)).toHaveLength(3);
+    expect(alertMails(member)).toHaveLength(3);
 
     // Removed, the webhook is posted nothing; mail stays as it was.
     const removed = yield* ownerApi.alerts.set({

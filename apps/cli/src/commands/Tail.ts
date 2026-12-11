@@ -14,7 +14,7 @@
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Console, DateTime, Effect, Option, Schema } from "effect";
+import { Console, Effect, Option, Schema } from "effect";
 import { Command } from "effect/cli";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
 import * as IssueFormat from "../IssueFormat.ts";
@@ -37,15 +37,15 @@ import * as TailRules from "../TailRules.ts";
 
 const encodeEvent = Schema.encodeSync(Schema.toCodecJson(TailRules.TailEvent));
 
-/** The line a person reads for an event, as of `now`. */
-const lineOf = (event: TailRules.TailEvent, now: DateTime.Utc): string => {
+/** The line a person reads for an event. */
+const lineOf = (event: TailRules.TailEvent): string => {
   switch (event._tag) {
     case "Received":
       return RequestFormat.arrivalLine(event.request);
     case "CheckedAgain":
       return RequestFormat.checkedAgainLine(event);
     case "Retrying":
-      return DeliveryFormat.retryLine(event.delivery, now);
+      return DeliveryFormat.retryLine(event.delivery);
     case "Settled":
       return DeliveryFormat.outcomeLine(event.delivery);
     case "IssueOpened":
@@ -59,7 +59,9 @@ const lineOf = (event: TailRules.TailEvent, now: DateTime.Utc): string => {
 
 /**
  * Reads what a row needs over the API. What it names being gone (the
- * environment was emptied since) prints nothing.
+ * environment was emptied since) prints nothing. An attempt's delivery is
+ * read only for where it went, on a row from before that was kept: what
+ * the attempt did is the row's.
  */
 const reader =
   (api: ApiClient, environmentId: EnvironmentId) => (show: TailRules.Show) => {
@@ -75,9 +77,13 @@ const reader =
           );
       case "Attempt":
         return api.deliveries
-          .get({ params: { environmentId, deliveryId: show.deliveryId } })
+          .get({
+            params: { environmentId, deliveryId: show.attempt.deliveryId },
+          })
           .pipe(
-            Effect.map((detail) => TailRules.attempted(show, detail.delivery)),
+            Effect.map((detail) =>
+              Option.some(TailRules.attempted(show, detail.delivery)),
+            ),
             Effect.catchTag("DeliveryNotFound", () =>
               Effect.succeed(Option.none<TailRules.TailEvent>()),
             ),
@@ -87,7 +93,7 @@ const reader =
 
 /** What a row that could not be read was about, for the line that says so. */
 const subjectOf = (show: TailRules.Show): RequestId | DeliveryId =>
-  show._tag === "Request" ? show.requestId : show.deliveryId;
+  show._tag === "Request" ? show.requestId : show.attempt.deliveryId;
 
 export const tail = Command.make(
   "tail",
@@ -126,13 +132,11 @@ export const tail = Command.make(
             RelayRules.lostLine(event.ending, event.retryInMillis),
           );
         case "Show":
-          return Effect.flatMap(DateTime.now, (now) =>
-            Console.log(
-              root.json
-                ? // One event per line, so a script can read them as they come.
-                  JSON.stringify(encodeEvent(event.event))
-                : lineOf(event.event, now),
-            ),
+          return Console.log(
+            root.json
+              ? // One event per line, so a script can read them as they come.
+                JSON.stringify(encodeEvent(event.event))
+              : lineOf(event.event),
           );
         case "Unread":
           return Console.error(

@@ -8,7 +8,9 @@
  * again and ends in the same state (docs/usage.md, "The meter Worker"):
  * attribute the environments the ledger has no workspace for; write the
  * hours, newest version wins; roll the days they touch up again from the
- * hours; note each report. Only then is each environment told what is
+ * hours; note each report. The reads count on that order (an environment
+ * has its row before any of its hours: `LedgerRepositoryD1`'s
+ * `environmentGroup`). Only then is each environment told what is
  * settled: a batch that fails tells no one, and the objects send again.
  */
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

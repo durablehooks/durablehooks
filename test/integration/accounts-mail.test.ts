@@ -33,14 +33,16 @@ import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Authenticator from "./Authenticator.ts";
 import * as Mailbox from "./Mailbox.ts";
+import * as Lanes from "./Lanes.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-Stack.setting("DURABLEHOOKS_MAIL_FROM", "noreply@mail.example.test");
+// Sign-in on and mail sent, a minute between two codes to an address, as
+// deployed: this file is where the stack is seen keeping it, where every
+// file of another lane mails a code however soon after the last
+// (`Lanes.defaults`).
 
-/** Addresses no other run used, so no mail but this run's names them. */
-const run = crypto.randomUUID().slice(0, 8);
-const address = (who: string) => `${who}-${run}@example.test`;
+/** Addresses no other file or run used, so no mail but this file's names them. */
+const address = (who: string) => Lanes.person("accounts-mail", who);
 const people = {
   confirms: address("confirms"),
   guesses: address("guesses"),
@@ -54,15 +56,12 @@ const people = {
   passkey: address("passkey"),
   refused: address("not-allowed"),
 };
-Stack.setting(
-  "DURABLEHOOKS_SIGNUP_ALLOWLIST",
-  Object.entries(people)
-    .filter(([who]) => who !== "refused")
-    .map(([, email]) => email)
-    .join(","),
-);
 
-const { test, stack } = Stack.make();
+const { test, stack } = Stack.make({
+  signUp: Object.entries(people)
+    .filter(([who]) => who !== "refused")
+    .map(([, email]) => email),
+});
 const { timeout } = Stack;
 
 const password = "correct horse battery staple";
@@ -291,6 +290,8 @@ test(
     const refused = yield* signUp(people.refused);
 
     expect(refused.status).toBe(403);
+    // The server's own words, which the way in shows as they are.
+    expect(refused.body).toMatchObject({ message: "Sign-up is closed." });
     expect(Mailbox.to(people.refused)).toEqual([]);
   }),
   timeout,
@@ -506,18 +507,22 @@ test(
     for (let i = 0; i < 6; i++) {
       tries.push(yield* signIn(email, "wrong", from("203.0.113.7")));
     }
-    const elsewhere = yield* signIn(email, "wrong", from("198.51.100.4"));
-    const unsaid = [];
-    for (let i = 0; i < 6; i++) {
-      unsaid.push(yield* signIn(email, "wrong"));
-    }
+    // Counted only per address said, so these go at once: none of them
+    // can be the sixth from 203.0.113.7.
+    const [elsewhere, ...unsaid] = yield* Effect.all(
+      [
+        signIn(email, "wrong", from("198.51.100.4")),
+        ...Array.from({ length: 6 }, () => signIn(email, "wrong")),
+      ],
+      { concurrency: "unbounded" },
+    );
     const limited = tries[5];
 
     expect(tries.map((attempt) => attempt.status)).toEqual([
       401, 401, 401, 401, 401, 429,
     ]);
     expect(Number(limited?.headers["retry-after"])).toBeGreaterThan(0);
-    expect(elsewhere.status).toBe(401);
+    expect(elsewhere?.status).toBe(401);
     expect(unsaid.map((attempt) => attempt.status)).toEqual([
       401, 401, 401, 401, 401, 401,
     ]);

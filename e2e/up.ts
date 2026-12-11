@@ -30,14 +30,22 @@ const program = Effect.gen(function* () {
     return yield* Effect.sync(() => void (process.exitCode = 1));
   }
   yield* Console.error("Starting Acme and both stacks...");
-  const { instances, open, hosted } = yield* Instances.start;
+  const { instances, open, hosted } = yield* Instances.start({
+    followEdits: true,
+    stacks: "both",
+  });
   yield* Console.log(
     [
       `Up in ${(instances.startedInMillis / 1000).toFixed(1)}s. Runs of \`bun run test:e2e\` now attach.`,
       "",
       `  Acme                ${instances.acme.url}`,
       `  sign-in off  API    ${open.apiUrl}    ingest ${open.ingestUrl}    (${open.name})`,
-      `  sign-in on   API    ${hosted.apiUrl}    ingest ${hosted.ingestUrl}    (${hosted.name})`,
+      ...Option.match(hosted, {
+        onNone: () => [],
+        onSome: (stack) => [
+          `  sign-in on   API    ${stack.apiUrl}    ingest ${stack.ingestUrl}    (${stack.name})`,
+        ],
+      }),
       "",
       `  described in ${Instances.file}`,
       `  sign-up pool: ${instances.poolSize} addresses`,

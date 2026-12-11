@@ -1,9 +1,13 @@
 /**
  * The sender against a real HTTP server on this machine: what it puts on the
- * wire, and how each way a send can end is reported. How long it waits is
+ * wire, and how each way a send can end is reported, a connection refused
+ * and one cut off each in words of its own (as `dh listen` runs it, on Bun;
+ * the dispatcher's workerd says neither, a known gap in
+ * `test/integration/deliver.test.ts`). How long it waits is
  * tested on the test's clock, against a destination that answers when told.
  */
 import { afterAll, beforeAll, describe, expect } from "bun:test";
+import { createServer, type Server as NetServer } from "node:net";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -87,6 +91,28 @@ beforeAll(() => {
 
 afterAll(async () => {
   await server.stop(true);
+});
+
+/**
+ * A destination that takes the connection and hangs up as the request
+ * arrives, before any answer: an app that crashed mid-request.
+ */
+let dropper: { readonly port: number; readonly server: NetServer };
+
+beforeAll(async () => {
+  const listening = createServer((socket) => {
+    socket.on("data", () => socket.destroy());
+  });
+  await new Promise<void>((resolve) => listening.listen(0, resolve));
+  const address = listening.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("the dropping destination has no port");
+  }
+  dropper = { port: address.port, server: listening };
+});
+
+afterAll(() => {
+  dropper.server.close();
 });
 
 const job = (path: string, overrides: Partial<DispatchJob> = {}) =>
@@ -309,8 +335,28 @@ describe("HttpSender", () => {
       const reason =
         sent.outcome._tag === "Unreachable" ? sent.outcome.reason : "";
       expect(reason).toContain("http://localhost:1/hook");
-      expect(reason).toMatch(/ECONNREFUSED|refused|Unable to connect/i);
+      // In words a person tells apart from a connection cut off.
+      expect(reason).toMatch(/refused/i);
+      expect(reason).not.toMatch(/closed|reset/i);
     }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live(
+    "says a destination that hung up before answering closed the connection",
+    () =>
+      Effect.gen(function* () {
+        const sent = yield* HttpSender.send(
+          job("/hook", { url: `http://localhost:${dropper.port}/hook` }),
+        );
+
+        expect(sent.outcome._tag).toBe("Unreachable");
+        const reason =
+          sent.outcome._tag === "Unreachable" ? sent.outcome.reason : "";
+        expect(reason).toContain(`http://localhost:${dropper.port}/hook`);
+        // In words a person tells apart from a port nothing listens on.
+        expect(reason).toMatch(/closed|reset|hung up|ended/i);
+        expect(reason).not.toMatch(/refused/i);
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
   );
 
   it.live("says when a destination's name does not resolve", () =>

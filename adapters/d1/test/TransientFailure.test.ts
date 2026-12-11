@@ -1,7 +1,6 @@
 /**
  * Which control-database failures are tried again, and how: classified by
- * the messages D1 and its local simulator give, and retried on the test's
- * clock.
+ * the messages D1 gives, and retried on the test's clock.
  */
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -9,15 +8,6 @@ import { Cause, Clock, Duration, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import * as TransientFailure from "../src/TransientFailure.ts";
 
-/** What the local simulator throws when another Worker holds the lock. */
-const busy = new Error(
-  "D1_ERROR: Failed to get session commit token: internal error; reference = 2uqn93abd6d5hrhgbbk3idfc",
-  {
-    cause: new Error(
-      "Failed to get session commit token: internal error; reference = 2uqn93abd6d5hrhgbbk3idfc",
-    ),
-  },
-);
 const overloaded = new Error(
   "D1_ERROR: D1 DB is overloaded. Too many requests queued.",
 );
@@ -61,12 +51,9 @@ const settle = <A, E>(effect: Effect.Effect<A, E>) =>
   });
 
 describe("TransientFailure.classify", () => {
-  it.effect("the database being busy: refused, nothing applied", () =>
+  it.effect("the database turning it away: refused, nothing applied", () =>
     Effect.sync(() => {
       for (const message of [
-        busy.message,
-        "D1_ERROR: database is locked: SQLITE_BUSY",
-        "SQLITE_BUSY_SNAPSHOT",
         "D1_ERROR: D1 DB is overloaded. Too many requests queued.",
         "D1_ERROR: D1 DB is overloaded. Requests queued for too long.",
         "D1_ERROR: Cannot resolve D1 DB due to transient issue on remote node.",
@@ -103,17 +90,31 @@ describe("TransientFailure.classify", () => {
           "D1_ERROR: D1 DB's isolate exceeded its memory limit and was reset.",
         ),
         undefined,
-        { message: "SQLITE_BUSY" },
+        { message: "D1 DB is overloaded" },
       ]) {
         expect(TransientFailure.classify(error)).toBeUndefined();
       }
     }),
   );
 
+  it.effect(
+    "a lock another Worker holds is not transient: the simulator waits for it, so one that reaches here gave up",
+    () =>
+      Effect.sync(() => {
+        for (const message of [
+          "D1_ERROR: database is locked: SQLITE_BUSY",
+          "D1_ERROR: database is locked: SQLITE_BUSY (extended: SQLITE_BUSY_SNAPSHOT)",
+          "D1_ERROR: Failed to get session commit token: internal error; reference = 2uqn93abd6d5hrhgbbk3idfc",
+        ]) {
+          expect(TransientFailure.classify(new Error(message))).toBeUndefined();
+        }
+      }),
+  );
+
   it.effect("looks through the causes a driver wraps it in", () =>
     Effect.sync(() => {
       const wrapped = new Error("Failed to execute statement", {
-        cause: new Error("query failed", { cause: busy }),
+        cause: new Error("query failed", { cause: overloaded }),
       });
 
       expect(TransientFailure.classify(wrapped)).toBe("NotApplied");
@@ -143,9 +144,9 @@ describe("TransientFailure.isRead", () => {
 });
 
 describe("TransientFailure.retrying", () => {
-  it.effect("sends a busy statement again, and succeeds", () =>
+  it.effect("sends a refused statement again, and succeeds", () =>
     Effect.gen(function* () {
-      const { sent, send } = statement([busy, busy]);
+      const { sent, send } = statement([overloaded, overloaded]);
 
       const exit = yield* settle(TransientFailure.retrying(write, send));
 
@@ -183,62 +184,6 @@ describe("TransientFailure.retrying", () => {
         cause: overloaded,
       });
     }),
-  );
-
-  it.effect(
-    "waits longer for a lock: one that outlasts the ordinary bound still passes",
-    () =>
-      Effect.gen(function* () {
-        // What CI's end-to-end run met: locked for six tries in a row.
-        const held = new Error("D1_ERROR: database is locked: SQLITE_BUSY");
-        const { sent, send } = statement(
-          Array(1 + TransientFailure.retries).fill(held),
-        );
-
-        const exit = yield* settle(TransientFailure.retrying(write, send));
-
-        expect(exit).toEqual(Exit.succeed("rows"));
-        expect(sent).toHaveLength(2 + TransientFailure.retries);
-      }),
-  );
-
-  it.effect("gives up on a lock too, after its own longer bound", () =>
-    Effect.gen(function* () {
-      const { sent, send } = statement(Array(20).fill(busy));
-
-      const exit = yield* settle(TransientFailure.retrying(write, send));
-
-      expect(TransientFailure.lockRetries).toBeGreaterThan(
-        TransientFailure.retries,
-      );
-      expect(sent).toHaveLength(1 + TransientFailure.lockRetries);
-      expect((sent[sent.length - 1] ?? 0) - (sent[0] ?? 0)).toBeLessThanOrEqual(
-        Duration.toMillis(TransientFailure.longestWait),
-      );
-      expect(failureOf(exit)).toMatchObject({
-        transience: "NotApplied",
-        attempts: 1 + TransientFailure.lockRetries,
-        cause: busy,
-      });
-    }),
-  );
-
-  it.effect(
-    "counts by the failure just met: a lock, then one that is not",
-    () =>
-      Effect.gen(function* () {
-        // Six locks, then overloaded: past the ordinary bound already.
-        const { sent, send } = statement([
-          ...Array(1 + TransientFailure.retries).fill(busy),
-          overloaded,
-          overloaded,
-        ]);
-
-        const exit = yield* settle(TransientFailure.retrying(read, send));
-
-        expect(sent).toHaveLength(2 + TransientFailure.retries);
-        expect(failureOf(exit)).toMatchObject({ cause: overloaded });
-      }),
   );
 
   it.effect("says which database could not run it", () =>
@@ -316,7 +261,7 @@ describe("TransientFailure.isUnavailable", () => {
     message: "The control database could not run a statement. Try again.",
     transience: "NotApplied",
     attempts: 6,
-    cause: busy,
+    cause: overloaded,
   });
 
   it.effect("finds the database unavailable under what wrapped it", () =>
@@ -335,7 +280,7 @@ describe("TransientFailure.isUnavailable", () => {
       for (const error of [
         constraint,
         // What a retry has not yet turned into `ControlDatabaseUnavailable`.
-        busy,
+        overloaded,
         new Error("Expected a string", { cause: { cause: "deep" } }),
         undefined,
         null,

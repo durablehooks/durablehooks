@@ -3,7 +3,7 @@
  * each Worker that reads the directory.
  *
  * Every statement goes through `RetryingD1`, which sends it again after a
- * failure that should pass, such as the database being busy.
+ * failure that should pass, such as D1 being overloaded.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";

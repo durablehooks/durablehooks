@@ -5,7 +5,6 @@ import {
   addedWait,
   defaultWaits,
   forDestination,
-  fromSeconds,
   jittered,
   maxJitter,
   waitBefore,
@@ -53,9 +52,9 @@ describe("RetrySchedule", () => {
       28_800,
     ]);
     // A deployment's own schedule repeats its own last wait.
-    expect(secondsOf(forDestination(fromSeconds([1, 2]), 4))).toEqual([
-      1, 2, 2, 2,
-    ]);
+    expect(
+      secondsOf(forDestination([Duration.seconds(1), Duration.seconds(2)], 4)),
+    ).toEqual([1, 2, 2, 2]);
     // With no wait to repeat, 8 hours.
     expect(forDestination([], 2)).toEqual([addedWait, addedWait]);
   });
@@ -73,18 +72,17 @@ describe("RetrySchedule", () => {
     expect(jittered(wait, 2)).toEqual(Duration.seconds(660));
   });
 
-  test("the setting is whole seconds separated by commas; empty is no retries", () => {
-    expect(decode("30,120,600")).toEqual([30, 120, 600]);
-    expect(decode(" 1, 2 ")).toEqual([1, 2]);
+  test("the setting is seconds separated by commas; empty is no retries", () => {
+    const millis = (text: string) => decode(text).map(Duration.toMillis);
+    expect(millis("30,120,600")).toEqual([30_000, 120_000, 600_000]);
+    expect(millis(" 1, 2 ")).toEqual([1_000, 2_000]);
+    // A local stack's waits are fractions of a second.
+    expect(millis("0.02,1.5")).toEqual([20, 1_500]);
     expect(decode("")).toEqual([]);
-    expect(fromSeconds(decode("1,2"))).toEqual([
-      Duration.seconds(1),
-      Duration.seconds(2),
-    ]);
   });
 
   test("anything else in the setting is refused", () => {
-    for (const text of ["30,abc", "1.5", "0", "-1", "30;60"]) {
+    for (const text of ["30,abc", "0", "0.0001", "-1", "30;60"]) {
       expect(Option.isNone(decodeOption(text))).toBe(true);
     }
   });

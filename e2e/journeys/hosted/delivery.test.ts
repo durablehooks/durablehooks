@@ -1,27 +1,34 @@
 /**
  * An owner routes a hosted environment to their app, and a provider's
- * webhook reaches it. A second environment of the same workspace is kept
- * apart.
+ * webhook reaches it; they try it out with `dh send`. A second environment
+ * of the same workspace is kept apart, and an address that names no
+ * environment takes nothing.
  *
  * The documented promise: `dh apply` acts on the environment login
- * selected (README, "Against a deployed stack"); each webhook is sent once
- * to every connected destination (README, "What works today"). Each
- * environment has its own webhook data and its own ingest address
- * (`dh environments --help`; docs/definition.md, "Ingest address").
+ * selected (README, "Against a deployed stack"), and says which on stderr;
+ * each webhook is sent once to every connected destination (README, "What
+ * works today"). `dh send` posts to the selected environment's ingest
+ * address, which the API it talks to says: nothing about ingest is given
+ * to `dh` (`dh send --help`; docs/definition.md, "Worker addresses"), and
+ * `dh routing` prints that address whole. Each environment has its own
+ * webhook data and its own ingest address (`dh environments --help`;
+ * docs/definition.md, "Ingest address"). Ingest is the public endpoint
+ * (docs/definition.md, "Ingest Worker"): it needs no credential, and an
+ * address that names no environment is refused with 404 and stores
+ * nothing.
  *
- * "A destination can be any URL, including private addresses. That is right
- * for local development and must be restricted before hosting"
- * (docs/definition.md, "Known gaps"): the restriction is an expected
- * failure here, tried with addresses no hosted service should call. This
- * stack's own journeys deliver to Acme on `localhost`, so whatever closes
- * the gap has to tell a local stack from a hosted one.
+ * Proven a layer down: a destination that is not a public address refused
+ * at apply, at connect and at send on a stack that sends only to public
+ * addresses (`test/integration/destinations.test.ts`); this stack sends to
+ * Acme on `localhost`, so it allows any.
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
-import { gap, journey } from "../../support/Journey.ts";
+import { journey } from "../../support/Journey.ts";
+import { HostedStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
@@ -47,7 +54,7 @@ const configFile = (destinations: Record<string, string>, source: string) =>
   })};\n`;
 
 journey(
-  "an owner applies routing in their hosted environment, and a provider's webhook reaches their app once",
+  "an owner applies routing in their hosted environment, a provider's webhook reaches their app once, and so does one from dh send, at the address the API gives",
   Effect.gen(function* () {
     const acme = yield* Acme;
     const { environment, ingest, cli } = yield* owner;
@@ -94,13 +101,31 @@ journey(
     expect(settled.delivery.status).toBe("delivered");
     expect(settled.attempts).toHaveLength(1);
     expect((yield* acme.received(receiver)).count).toBe(1);
+
+    // `dh routing` gives the whole address, and `dh send` posts there,
+    // told nothing of ingest.
+    const address = ingest(production);
+    expect((yield* dh.run("routing")).stdout).toContain(`${address}/stripe`);
+    const sent = yield* dh.run("send", "stripe", "--json");
+    expect(sent.code).toBe(0);
+    expect(sent.stderr).toBe(`→ ${address}/stripe\n`);
+    const answer = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(Accepted.Accepted),
+    )(sent.stdout);
+    expect(answer.deliveries).toHaveLength(1);
+    const both = yield* acme.received(receiver, { wait: 2, timeout: 30_000 });
+    expect(both.count).toBe(2);
+    expect(both.requests[1]?.headers["x-durablehooks-request-id"]).toBe(
+      answer.id,
+    );
   }),
 );
 
 journey(
-  "a second environment of the workspace, staging, has its own address and its own data",
+  "a second environment of the workspace, staging, has its own address and its own data; an address that names no environment is refused with 404 and stores nothing",
   Effect.gen(function* () {
     const acme = yield* Acme;
+    const hosted = yield* HostedStack;
     const { environment, ingest, cli } = yield* owner;
     const production = yield* environment("main");
     const dh = yield* cli({ environment: production });
@@ -148,37 +173,24 @@ journey(
     const stagingRouting = yield* dh.run("-e", staging.id, "routing");
     expect(stagingRouting.stdout).toContain("/github");
     expect(stagingRouting.stdout).not.toContain("/stripe");
-  }),
-);
 
-journey(
-  "a hosted environment refuses a destination on a private or link-local address",
-  Effect.gen(function* () {
-    const { environment, cli } = yield* owner;
-    const dh = yield* cli();
-    const place = yield* environment("private");
-    for (const url of [
-      "http://169.254.169.254/latest/meta-data/",
-      "http://10.0.0.1/hooks/app",
-    ]) {
-      yield* dh.write(
-        "private.config.ts",
-        configFile({ inside: url }, "stripe"),
-      );
-      const refused = yield* dh.run(
-        "-e",
-        place.id,
-        "apply",
-        "--config",
-        "private.config.ts",
-      );
-      yield* gap(() =>
-        expect({ url, code: refused.code }).toEqual({ url, code: 1 }),
-      );
-    }
+    // Ingest took those with no credential at all; an address that names
+    // no environment takes nothing, and an identifier is not an address.
+    const unknown = yield* acme.emit({
+      to: `${hosted.ingestUrl}/in/${"z".repeat(12)}/stripe`,
+      json: { guess: true },
+    });
+    expect(unknown.answers).toMatchObject([
+      { status: 404, body: '{"error":"No environment has this address"}' },
+    ]);
+    const byId = yield* acme.emit({
+      to: `${hosted.ingestUrl}/in/${production.id}/stripe`,
+      json: { guess: true },
+    });
+    expect(byId.answers).toMatchObject([{ status: 404 }]);
+    expect(yield* dh.json(Page, "requests", "list")).toEqual(before);
+    expect(
+      (yield* dh.json(Page, "-e", staging.id, "requests", "list")).items,
+    ).toHaveLength(1);
   }),
-  {
-    failing:
-      "known gap: any URL is accepted as a destination, and the dispatcher would call it",
-  },
 );

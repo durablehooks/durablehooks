@@ -6,7 +6,10 @@
  *   bun run test:e2e                         # every journey
  *   bun run test:e2e e2e/journeys/local      # some; any `bun test` argument
  *
- * Its first line says which, and how long that took. Then it runs
+ * Started for a run of the local journeys alone, they are Acme and the
+ * stack with sign-in off: those journeys never reach the other
+ * (`Instances.stacksFor`). Its first line says which, and how long that
+ * took. Then it runs
  * `bun test` over `e2e/journeys`, files in parallel workers and the tests
  * of a file concurrently: journeys are isolated by environment, and spend
  * their time waiting on HTTP. Every worker attaches to the same instances.
@@ -24,6 +27,23 @@ import { RunDirectory } from "./support/RunDirectory.ts";
 import * as World from "./support/World.ts";
 
 const args = process.argv.slice(2);
+
+/** The stacks the journeys asked for need. */
+const stacks = Instances.stacksFor(
+  args.filter((arg) => arg.startsWith("e2e/")),
+);
+
+/**
+ * Instances someone else started that lack a stack this run needs: said,
+ * and the run ends. They are theirs to stop.
+ */
+const lacking = (instances: Instances.Instances) =>
+  Effect.as(
+    Console.error(
+      `e2e: the instances of pid ${instances.runner.pid} have no stack with sign-in on, which these journeys need. Wait for that run to end, then run again.`,
+    ),
+    1,
+  );
 
 /**
  * `dh` bundled from source for this run (`support/Dh.ts`): the same code,
@@ -145,7 +165,9 @@ const program = Effect.gen(function* () {
   const running = yield* Instances.find;
   const cli = yield* bundleCli;
   let code: number;
-  if (Option.isSome(running)) {
+  if (Option.isSome(running) && !Instances.serves(running.value, stacks)) {
+    code = yield* lacking(running.value);
+  } else if (Option.isSome(running)) {
     yield* Console.log(
       `e2e: attached to the instances of \`bun run e2e:up\` (pid ${running.value.runner.pid}) in ${Date.now() - startedAt}ms.`,
     );
@@ -158,7 +180,10 @@ const program = Effect.gen(function* () {
     if (reaped.length > 0) yield* Console.error(Reaper.describe(reaped));
     code = yield* Effect.scoped(
       Effect.gen(function* () {
-        const { instances } = yield* Instances.start;
+        const { instances } = yield* Instances.start({
+          followEdits: false,
+          stacks,
+        });
         yield* Console.log(
           `e2e: started in ${(instances.startedInMillis / 1000).toFixed(1)}s.`,
         );
@@ -175,6 +200,9 @@ const program = Effect.gen(function* () {
               `e2e: pid ${claimed.pid} holds the instances but they are not answering. Stop them with \`bun run e2e:down\`, then run again.`,
             );
             return 1;
+          }
+          if (!Instances.serves(theirs.value, stacks)) {
+            return yield* lacking(theirs.value);
           }
           yield* Console.log(
             `e2e: attached to the instances pid ${claimed.pid} was starting.`,

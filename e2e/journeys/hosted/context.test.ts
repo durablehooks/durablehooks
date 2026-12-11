@@ -1,6 +1,6 @@
 /**
  * An owner moves between environments and stacks with `dh use`, `--local`,
- * `dh whoami` and `dh logout`.
+ * `dh whoami`, `dh login` and `dh logout`.
  *
  * The documented promise (README, "Against a deployed stack";
  * docs/definition.md, "CLI target"):
@@ -12,16 +12,19 @@
  *   again.
  * - `dh whoami` says who the API takes you for, and which API and
  *   environment commands go to (`dh whoami --help`).
- * - `dh logout` ends the session on the API (docs/definition.md, "A CLI
- *   session can do whatever its person can"), and commands go back to the
- *   hosted service, signed out.
  * - Each command that changes something says which environment it acted
  *   on, on stderr.
  * - Where to send webhooks is printed whole, host and all: the API says
  *   where its ingest is served (docs/definition.md, "Worker addresses").
+ * - `dh login` when already signed in signs in again, and keeps the
+ *   environment chosen.
+ * - `dh logout` ends the session on the API (docs/definition.md, "A CLI
+ *   session can do whatever its person can"), and commands go back to the
+ *   hosted service, signed out.
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Browser from "../../support/Browser.ts";
 import * as Http from "../../support/Http.ts";
 import { journey } from "../../support/Journey.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
@@ -37,11 +40,14 @@ const WhoAmI = Schema.Struct({
 });
 
 journey(
-  "dh use selects an environment by its name, its slug or its identifier, and dh whoami says so",
+  "dh use selects an environment by its name, its slug or its identifier and never guesses a shared name; --local and dh use local go to the local stack and back; a change says where on stderr, with the whole ingest address; dh login again keeps the environment",
   Effect.gen(function* () {
     const hosted = yield* HostedStack;
+    const open = yield* OpenStack;
     const { environment, email, production, cli } = yield* owner;
     const dh = yield* cli();
+
+    // 1. By name, slug or identifier, and whoami says so.
     const chosen = yield* environment("chosen");
     for (const word of [chosen.name, chosen.slug, chosen.id]) {
       expect((yield* dh.run("use", "production")).code).toBe(0);
@@ -61,49 +67,30 @@ journey(
     expect(said.stdout).toContain(`Logged in as ${email}`);
     expect(said.stdout).toContain(`api          ${hosted.apiUrl}`);
     expect(said.stdout).toContain(`environment  ${chosen.name} (${chosen.id})`);
-    expect((yield* dh.run("use", production.id)).code).toBe(0);
-  }),
-);
 
-journey(
-  "a name two environments share is not guessed: dh use lists both",
-  Effect.gen(function* () {
-    const { cli } = yield* owner;
-    const dh = yield* cli();
+    // 2. A name two environments share is not guessed: both are listed,
+    // and the environment in use stays.
     const twins = [
       yield* dh.json(Owner.Environment, "environments", "create", "twin"),
       yield* dh.json(Owner.Environment, "environments", "create", "twin"),
     ];
-    const before = yield* dh.json(WhoAmI, "whoami");
-    const used = yield* dh.run("use", "twin");
-    expect(used.code).toBe(1);
-    expect(used.stderr).toContain(
+    const twin = yield* dh.run("use", "twin");
+    expect(twin.code).toBe(1);
+    expect(twin.stderr).toContain(
       "Several environments are called twin. Pick one by ID:",
     );
-    for (const twin of twins) {
-      expect(used.stderr).toContain(twin.id);
+    for (const each of twins) {
+      expect(twin.stderr).toContain(each.id);
     }
-    expect((yield* dh.json(WhoAmI, "whoami")).environmentId).toBe(
-      before.environmentId,
-    );
-  }),
-);
+    expect((yield* dh.json(WhoAmI, "whoami")).environmentId).toBe(chosen.id);
 
-journey(
-  "--local goes to the local stack for one command, and dh use local and back needs no address",
-  Effect.gen(function* () {
-    const hosted = yield* HostedStack;
-    const open = yield* OpenStack;
-    const { production, cli } = yield* owner;
-    const dh = yield* cli();
-
+    // 3. --local for one command; dh use local until dh use <environment>.
     const once = yield* dh.json(WhoAmI, "--local", "whoami");
     expect(once).toMatchObject({
       principal: { _tag: "Anyone" },
       apiUrl: open.apiUrl,
     });
     expect((yield* dh.json(WhoAmI, "whoami")).apiUrl).toBe(hosted.apiUrl);
-
     const toLocal = yield* dh.run("use", "local");
     expect(toLocal.code).toBe(0);
     expect(toLocal.stdout).toContain(`Using the local stack (${open.apiUrl})`);
@@ -112,7 +99,6 @@ journey(
       principal: { _tag: "Anyone" },
       apiUrl: open.apiUrl,
     });
-
     const back = yield* dh.run("use", "production");
     expect(back.code).toBe(0);
     expect(yield* dh.json(WhoAmI, "whoami")).toMatchObject({
@@ -120,17 +106,11 @@ journey(
       apiUrl: hosted.apiUrl,
       environmentId: production.id,
     });
-  }),
-);
 
-journey(
-  "a command that changes something names the environment and API it acted on, on stderr",
-  Effect.gen(function* () {
-    const hosted = yield* HostedStack;
-    const { environment, cli } = yield* owner;
-    const dh = yield* cli();
-    const place = yield* environment("changed");
-    const where = `→ ${place.name} (${place.id}) at ${hosted.apiUrl}\n`;
+    // 4. A change names the environment and API it acted on, on stderr;
+    // a read says nothing there. Where to send is the whole address.
+    const where = `→ ${chosen.name} (${chosen.id}) at ${hosted.apiUrl}\n`;
+    const address = `${hosted.ingestUrl}/in/${chosen.slug}`;
     yield* dh.write(
       "durablehooks.config.ts",
       `export default ${JSON.stringify({
@@ -138,11 +118,12 @@ journey(
         connections: [{ source: "stripe", destination: "app" }],
       })};\n`,
     );
-    const applied = yield* dh.run("-e", place.id, "apply");
+    const applied = yield* dh.run("-e", chosen.id, "apply");
     expect(applied.stderr).toBe(where);
+    expect(applied.stdout).toContain(`${address}/stripe`);
     const created = yield* dh.run(
       "-e",
-      place.id,
+      chosen.id,
       "keys",
       "create",
       "named",
@@ -151,11 +132,41 @@ journey(
     expect(created.stderr).toBe(where);
     const keyId = (JSON.parse(created.stdout) as { key: { id: string } }).key
       .id;
-    const revoked = yield* dh.run("-e", place.id, "keys", "revoke", keyId);
+    const revoked = yield* dh.run("-e", chosen.id, "keys", "revoke", keyId);
     expect(revoked.stderr).toBe(where);
-    // Reading changes nothing, and says nothing on stderr.
-    expect((yield* dh.run("-e", place.id, "routing")).stderr).toBe("");
+    expect((yield* dh.run("-e", chosen.id, "routing")).stderr).toBe("");
+    const usedChosen = yield* dh.run("use", chosen.id);
+    expect(usedChosen.stdout).toContain(`${address}/<source>`);
+
+    // 5. Signing in again, already signed in: a new session, and the
+    // environment chosen kept.
+    const before = yield* Owner.storedToken(dh, hosted.apiUrl);
+    const login = yield* dh.start(
+      "--api-url",
+      hosted.apiUrl,
+      "login",
+      "--no-browser",
+    );
+    const [, userCode = ""] = yield* login.line(
+      /\/device\?user_code=([A-Z0-9]+)/,
+      "30 seconds",
+    );
+    const browser = yield* Browser.make(hosted.apiUrl);
+    expect(
+      (yield* browser.signIn({ email, password: Owner.password })).status,
+    ).toBe(200);
+    yield* browser.claim(userCode);
+    expect((yield* browser.approve(userCode)).status).toBe(200);
+    expect(yield* login.finished).toBe(0);
+    expect(yield* login.outputOf("stdout")).toContain(
+      `Logged in to ${hosted.apiUrl} as ${email}`,
+    );
+    const after = yield* Owner.storedToken(dh, hosted.apiUrl);
+    expect(after._tag).toBe("Some");
+    expect(after).not.toEqual(before);
+    expect((yield* dh.json(WhoAmI, "whoami")).environmentId).toBe(chosen.id);
   }),
+  { timeout: 120_000 },
 );
 
 journey(
@@ -187,28 +198,5 @@ journey(
     const named = yield* leaving.dh.run("--api-url", hosted.apiUrl, "whoami");
     expect(named.code).toBe(1);
     expect(named.stderr).toContain("Log in (dh login)");
-  }),
-);
-
-journey(
-  "the hosted CLI prints the whole ingest address, host included",
-  Effect.gen(function* () {
-    const hosted = yield* HostedStack;
-    const { environment, cli } = yield* owner;
-    const dh = yield* cli();
-    const place = yield* environment("address");
-    const address = `${hosted.ingestUrl}/in/${place.slug}`;
-    yield* dh.write(
-      "durablehooks.config.ts",
-      `export default ${JSON.stringify({
-        destinations: { app: { url: "http://localhost:9/hooks/app" } },
-        connections: [{ source: "stripe", destination: "app" }],
-      })};\n`,
-    );
-    const applied = yield* dh.run("-e", place.id, "apply");
-    expect(applied.stdout).toContain(`${address}/stripe`);
-    const used = yield* dh.run("use", place.id);
-    expect(used.stdout).toContain(`${address}/<source>`);
-    expect((yield* dh.run("use", "production")).code).toBe(0);
   }),
 );

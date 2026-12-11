@@ -22,7 +22,7 @@ import {
 } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
 import { Database } from "bun:sqlite";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Api } from "@durablehooks/api/Api";
 import {
@@ -34,7 +34,7 @@ import {
 } from "@durablehooks/api/Relay";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { Duration, Effect, Redacted, Schedule, Schema } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -42,18 +42,14 @@ import * as StageFiles from "../support/StageFiles.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-// Only the operator is on the deployment's list: everyone else in this
-// file is let in by an operator.
-process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "operator@example.test";
-process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
-// A delivery to a destination that keeps failing fails in seconds, not a day.
-process.env["DURABLEHOOKS_RETRY_SECONDS"] = "1,1";
-
-const { test, stack } = Stack.make();
-
 const password = "correct horse battery staple";
-const operatorEmail = "operator@example.test";
+const operatorEmail = "operator@admin-environments.example.test";
+
+// Sign-in on (the `hosted` lane, `Lanes.ts`). This file's operator is on the
+// lane's list, and everyone else in this file is let in by an operator. The
+// lane's other files share the stack, so what this file reads of the
+// directory, the log and usage is its own.
+const { test, stack } = Stack.make({ operators: [operatorEmail] });
 const timeout = { timeout: 180_000 };
 
 /** The paths the destination server was sent, in order. */
@@ -257,10 +253,16 @@ const LogPage = Schema.Struct({
   ),
 });
 
-/** The newest entries of the operator log. */
+/**
+ * The newest entries of the operator log that are this file's operator's:
+ * the lane's other files have operators of their own on the same stack.
+ */
 const logged = (cookie: string) =>
   Effect.gen(function* () {
-    const page = yield* admin(cookie, "/v1/log?limit=100");
+    const page = yield* admin(
+      cookie,
+      `/v1/log?limit=100&operator=${operatorEmail}`,
+    );
     return (yield* Schema.decodeUnknownEffect(LogPage)(json(page))).items;
   });
 
@@ -273,11 +275,51 @@ const View = Schema.Struct({
 });
 const decodeView = (sent: Sent) => Schema.decodeUnknownEffect(View)(json(sent));
 
+/**
+ * Waits until everything put on the dispatch queue before now has been
+ * sent: in another environment of the workspace, routed to the destination
+ * server, two webhooks one after the other, each waited for until it is
+ * received. The local queue hands its messages over in the order they
+ * were sent, one batch at a time, the next only once the dispatcher is done
+ * with the last, so a message queued before the first marker was handled
+ * by the time the second is received. A test that something was not sent
+ * reads what was received after this, instead of waiting a while.
+ */
+const dispatchedSince = ({
+  api,
+  workspace,
+}: Effect.Success<ReturnType<typeof tenantEnvironment>>) =>
+  Effect.gen(function* () {
+    const marker = yield* api.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: `marker-${crypto.randomUUID().slice(0, 8)}` },
+    });
+    const path = `/marker-${marker.id}`;
+    yield* api.routing.apply({
+      query: {},
+      params: { environmentId: marker.id },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          marker: { url: `http://localhost:${destination.port}${path}` },
+        },
+        connections: [{ source: "stripe", destination: "marker" }],
+      }),
+    });
+    for (let n = 1; n <= 2; n++) {
+      expect((yield* post(marker.slug)).status).toBe(200);
+      yield* Stack.eventually(
+        Effect.sync(() => received.filter((sent) => sent === path).length),
+        (count) => count === n,
+        "the marker's webhook was not sent",
+      );
+    }
+  });
+
 test(
   "a suspended environment takes no webhook and sends nothing, its tenant can still read it, and once resumed what it held goes out",
   Effect.gen(function* () {
-    const { cookie, token, api, workspace, environment, routing } =
-      yield* tenantEnvironment("suspended");
+    const tenant = yield* tenantEnvironment("suspended");
+    const { cookie, token, api, workspace, environment, routing } = tenant;
     const params = { environmentId: environment.id };
     const path = `/v1/directory/environments/${environment.id}`;
 
@@ -288,18 +330,23 @@ test(
     );
     const [held] = deliveries;
     // The dispatcher's delivery of the first webhook, sent at once.
-    const audited = yield* api.deliveries.list({ params, query: {} }).pipe(
-      Effect.flatMap((page) => {
-        const found = page.items.find(
+    const audited = yield* Stack.eventually(
+      api.deliveries.list({ params, query: {} }),
+      (page) =>
+        page.items.some(
           (item) => item.destination === "audit" && item.status === "delivered",
-        );
-        return found === undefined
-          ? Effect.fail("not yet delivered")
-          : Effect.succeed(found);
-      }),
-      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+        ),
+      "not yet delivered",
+    ).pipe(
+      Effect.map((page) =>
+        page.items.find(
+          (item) => item.destination === "audit" && item.status === "delivered",
+        )!,
+      ),
     );
-    const sentBefore = received.length;
+    /** What the destination was sent of this environment's. */
+    const audits = () => received.filter((sent) => sent === "/suspended");
+    const sentBefore = audits().length;
 
     const withoutReason = yield* admin(cookie, `${path}/suspend`, {});
     const suspended = yield* admin(cookie, `${path}/suspend`, {
@@ -330,7 +377,7 @@ test(
     const replayed = yield* api.deliveries.replay({
       params: { ...params, deliveryId: audited.id },
     });
-    yield* Effect.sleep(Duration.seconds(2));
+    yield* dispatchedSince(tenant);
     const replayedLater = yield* api.deliveries.get({
       params: { ...params, deliveryId: audited.id },
     });
@@ -356,7 +403,7 @@ test(
     expect(replayed.status).toBe("pending");
     expect(replayedLater.delivery.status).toBe("pending");
     expect(replayedLater.attempts).toHaveLength(1);
-    expect(received.length).toBe(sentBefore);
+    expect(audits()).toHaveLength(sentBefore);
 
     const resumed = yield* admin(cookie, `${path}/resume`, {
       reason: "destination fixed",
@@ -381,22 +428,17 @@ test(
     const settled: Down = yield* socket.nextFrame;
     // The replay that waited goes out once resumed, before anything else
     // is received.
-    const replayedOut = yield* api.deliveries
-      .get({ params: { ...params, deliveryId: audited.id } })
-      .pipe(
-        Effect.flatMap((detail) =>
-          detail.delivery.status === "delivered" && detail.attempts.length === 2
-            ? Effect.succeed(detail)
-            : Effect.fail("the replay has not gone out"),
-        ),
-        Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
-      );
-    const sentOnResume = received.length;
+    const replayedOut = yield* Stack.eventually(
+      api.deliveries.get({ params: { ...params, deliveryId: audited.id } }),
+      (detail) => detail.delivery.status === "delivered",
+      "the replay has not gone out",
+    );
+    const sentOnResume = audits().length;
     const after = yield* post(environment.slug);
-    yield* Effect.suspend(() =>
-      received.length > sentBefore ? Effect.void : Effect.fail("not yet sent"),
-    ).pipe(
-      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+    yield* Stack.eventually(
+      Effect.sync(audits),
+      (sent) => sent.length > sentOnResume,
+      "the webhook after resuming was not sent",
     );
 
     expect(resumed.status).toBe(200);
@@ -409,6 +451,7 @@ test(
     expect(job.deliveryId as string).toBe(held ?? "");
     expect(settled).toMatchObject({ _tag: "Settled", status: "delivered" });
     expect(replayedOut.delivery.attemptCount).toBe(2);
+    expect(replayedOut.attempts).toHaveLength(2);
     expect(sentOnResume).toBe(sentBefore + 1);
     expect(after.status).toBe(200);
     expect((yield* api.environments.get({ params })).suspendedAt).toBeNull();
@@ -464,6 +507,7 @@ test(
     });
     const viewsBefore = savedViewsOf(environment.id);
     const warm = yield* post(environment.slug);
+    const tablesBefore = Stack.tablesOf(environment.id);
     const socket = yield* listen(environment.id, token);
     const asOwner = () =>
       send(`${apiUrl}/v1/environments/${environment.id}/requests`, {
@@ -487,6 +531,7 @@ test(
       reason: "tenant asked",
     });
     const closed = yield* socket.closed;
+    const tablesAfter = Stack.tablesOf(environment.id);
     const refused = yield* asOwner();
     const withKey = yield* send(`${apiUrl}/v1/environments/${environment.id}`, {
       headers: { authorization: `Bearer ${Redacted.value(issued.secret)}` },
@@ -513,6 +558,13 @@ test(
     expect(wrongSlug.status).toBe(409);
     expect(stillThere.status).toBe(200);
     expect(deleted.status).toBe(204);
+    // The object keeps only the marker: what an instance constructed
+    // again finds is `relay.test.ts`'s, which waits out an eviction.
+    for (const table of ["requests", "deliveries", "pause"]) {
+      expect(tablesBefore).toContain(table);
+    }
+    expect(tablesAfter).not.toContain("requests");
+    expect(tablesAfter).not.toContain("deliveries");
     expect(closed.code).toBe(1001);
     expect(refused.status).toBe(neverExisted.status);
     expect(refused.text).toBe(neverExisted.text);
@@ -581,85 +633,6 @@ const savedViewsOf = (environmentId: string): number => {
   }
   throw new Error("the control database was not found");
 };
-
-/**
- * The tables in an environment object's own SQLite file, as the local
- * runtime keeps it (`test/support/StageFiles.ts`): read from outside, so
- * what a purge leaves is seen as it is, not as the object reports it.
- */
-const tablesOf = (environmentId: string): ReadonlyArray<string> => {
-  const { workers } = StageFiles.remember(
-    Test.defaultStage(),
-    StageFiles.noNames(),
-  );
-  const local = join(StageFiles.alchemy, "local");
-  const namespace = readdirSync(local).find((name) =>
-    [...workers].some((worker) => name === `${worker}-Environment`),
-  );
-  if (namespace === undefined) {
-    throw new Error("the environment objects' storage was not found");
-  }
-  const file = join(
-    local,
-    namespace,
-    `${StageFiles.durableObjectFile(namespace, environmentId)}.sqlite`,
-  );
-  if (!existsSync(file)) {
-    throw new Error(`no storage at ${file}`);
-  }
-  const db = new Database(file, { readonly: true });
-  try {
-    return db
-      .query<{ name: string }, []>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
-      )
-      .all()
-      .map((row) => row.name);
-  } finally {
-    db.close();
-  }
-};
-
-test(
-  "a deleted environment's object keeps only the marker, and does not build its tables again when it wakes",
-  Effect.gen(function* () {
-    const { cookie, environment } = yield* tenantEnvironment("evicted");
-    const path = `/v1/directory/environments/${environment.id}`;
-    const warm = yield* post(environment.slug);
-    const before = tablesOf(environment.id);
-
-    const deleted = yield* admin(cookie, `${path}/delete`, {
-      slug: environment.slug,
-      reason: "closing the account",
-    });
-    const purged = tablesOf(environment.id);
-    // A timed wait is the point here: the local runtime evicts an idle
-    // object after about 10 seconds (see `relay.test.ts`). The next call
-    // then constructs a fresh instance from what storage holds: deleting
-    // again, which purges the object again, is that call.
-    yield* Effect.sleep(Duration.seconds(12));
-    const again = yield* admin(cookie, `${path}/delete`, {
-      reason: "making sure",
-    });
-    const afterWaking = tablesOf(environment.id);
-    const woken = yield* post(environment.slug);
-    const unknown = yield* post("nosuchslug00");
-
-    expect(warm.status).toBe(200);
-    expect(before).toEqual(
-      expect.arrayContaining(["requests", "deliveries", "pause"]),
-    );
-    expect(deleted.status).toBe(204);
-    expect(purged).not.toContain("requests");
-    expect(woken.status).toBe(404);
-    expect(woken.text).toBe(unknown.text);
-    expect(afterWaking).not.toContain("requests");
-    expect(afterWaking).not.toContain("deliveries");
-    expect(afterWaking.some((name) => name.includes("migrations"))).toBe(false);
-    expect(again.status).toBe(204);
-  }),
-  timeout,
-);
 
 test(
   "a signed-in person who is not an operator cannot suspend, resume or delete",
@@ -829,16 +802,14 @@ test(
       });
     // And the four to the host that answers settle on their own: the
     // counts read below are exact only once every delivery has settled.
-    yield* Effect.all([
-      failedPage("status=failed"),
-      failedPage("status=delivered&limit=100"),
-    ]).pipe(
-      Effect.flatMap(([failed, settled]) =>
-        failed.items.length === 2 && settled.items.length === 4
-          ? Effect.void
-          : Effect.fail("not yet settled"),
-      ),
-      Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }),
+    yield* Stack.eventually(
+      Effect.all([
+        failedPage("status=failed"),
+        failedPage("status=delivered&limit=100"),
+      ]),
+      ([failed, settled]) =>
+        failed.items.length === 2 && settled.items.length === 4,
+      "not yet settled",
     );
     const first = yield* failedPage("status=failed&limit=1");
     const second = yield* failedPage(
@@ -903,7 +874,7 @@ test(
     const halfNamed = yield* admin(cookie, `/v1/log?targetKind=environment`);
     const resumes = yield* admin(
       cookie,
-      "/v1/log?action=environment.resume&outcome=succeeded&operator=OPERATOR@example.test",
+      "/v1/log?action=environment.resume&outcome=succeeded&operator=OPERATOR@ADMIN-ENVIRONMENTS.example.test",
     );
 
     expect(json(history)).toMatchObject({

@@ -9,8 +9,11 @@
  * object's runtime handlers are not checked by the types, so each one is
  * reached here: `fetch` (every upgrade, and a query that is not the
  * relay's), `webSocketMessage` (a `ping` the auto-response does not match,
- * `Take`, `Outcome`, a frame that is not one), `webSocketClose` (a clean
- * close, one with no code, a cut) and `alarm` (a delivery that falls due).
+ * `Take`, `Outcome`, a frame that is not one) and `webSocketClose` (a
+ * clean close, one with no code, a cut). `alarm` is reached by every retry
+ * (`deliver.test.ts`) and every usage report (`usage-object.test.ts`); that
+ * the sweep it runs nudges a machine again for a delivery that fell due is
+ * `adapters/sqlite/test/Deliveries.test.ts`'s, on a clock it moves.
  * A delivery for the machine replayed through the API is offered to it
  * again over the same socket.
  *
@@ -35,7 +38,11 @@
  * from a `dh listen` from before them is recorded without.
  *
  * An eviction is waited for, since only time causes one, and then seen in
- * the object's log: a second instance started.
+ * the object's log: a second instance started. One test waits, once, for
+ * all of it: a listener's socket, a claimed delivery's `Outcome`, a
+ * watcher's socket, and a deleted environment's object (purged through
+ * `ObjectProbe`, as an operator's delete purges it), which builds no
+ * tables again when it wakes.
  */
 import {
   afterAll as afterAllBun,
@@ -77,9 +84,11 @@ import {
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off, as `bun run dev` runs it: anyone may listen anywhere.
-process.env["DURABLEHOOKS_AUTH"] = "false";
+// Sign-in off, as `bun run dev` runs it (the `open` lane, `Lanes.ts`):
+// anyone may listen anywhere.
 
+// With `ObjectProbe`, the lane's, which purges an object as an operator's
+// delete does.
 const { test, stack } = Stack.make();
 const { random, timeout } = Stack;
 
@@ -152,7 +161,11 @@ const range = (from: number, to: number) =>
  * Waits out an idle object's eviction: the local runtime evicts one after
  * 10 seconds with a socket open (measured when the relay was designed: not
  * at 9, at 10). Nothing may be sent meanwhile, or nothing is evicted; the
- * test then checks a new instance started.
+ * test then checks a new instance started. Nothing but time evicts an
+ * object, so this is the one wait on the clock in the layer: one test
+ * sets up everything that must survive an eviction, on objects of its own,
+ * and waits once (the allow list of `tests/no-waiting` in `bunfig.toml`,
+ * and the exceptions of `Budget.ts`, name it).
  */
 const evictionWait = Duration.seconds(12);
 
@@ -369,8 +382,8 @@ test(
     const nobody = yield* presence.pipe(
       Effect.repeat({
         until: (listening) => listening === null,
-        schedule: Schedule.spaced(Duration.millis(100)),
-        times: 50,
+        schedule: Schedule.spaced(Duration.millis(20)),
+        times: 250,
       }),
     );
     expect(nobody).toBeNull();
@@ -411,36 +424,6 @@ test(
     );
     expect((yield* socket.closed).code).toBe(CloseCode.unsupported);
     expect(yield* presence).toBeNull();
-  }).pipe(Effect.scoped),
-  timeout,
-);
-
-test(
-  "after the object is evicted, the same socket is open and presence is right",
-  Effect.gen(function* () {
-    const { presence, connect, starts } = yield* setUp;
-    const listener = yield* random(RelaySocket.newListener);
-    const socket = yield* connect(listener, "desk");
-    yield* socket.nextFrame;
-    const before = yield* starts;
-
-    yield* Effect.sleep(evictionWait);
-
-    expect(socket.raw.readyState).toBe(WebSocket.OPEN);
-    // The call wakes a fresh instance, which knows the socket from its tag
-    // and attachment alone.
-    const listening = yield* presence;
-    expect(yield* starts).toBe(before + 1);
-    expect(listening).toMatchObject({
-      listener,
-      machine: "desk",
-      principal: { _tag: "Anyone" },
-      online: true,
-    });
-    yield* socket.send(ping);
-    expect(yield* socket.nextText).toBe(pong);
-    yield* socket.send(new TextEncoder().encode(ping));
-    expect(yield* socket.nextText).toBe(pong);
   }).pipe(Effect.scoped),
   timeout,
 );
@@ -714,32 +697,6 @@ test(
 );
 
 test(
-  "an Outcome that arrives after the object was evicted is still recorded",
-  Effect.gen(function* () {
-    const { post, detail, listen, starts } = yield* setUpRouted();
-    const socket = yield* listen;
-    const received = yield* post(new TextEncoder().encode("{}"));
-    const deliveryId = received.deliveries[0]!;
-    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
-    yield* takeJob(socket);
-    const before = yield* starts;
-
-    // The claim is a row, not anything the evicted instance held.
-    yield* Effect.sleep(evictionWait);
-
-    yield* socket.send(outcomeFor(deliveryId));
-    expect(yield* socket.nextFrame).toMatchObject({
-      _tag: "Settled",
-      deliveryId,
-      status: "delivered",
-    });
-    expect(yield* starts).toBe(before + 1);
-    expect((yield* detail(deliveryId)).attempts).toHaveLength(1);
-  }).pipe(Effect.scoped),
-  timeout,
-);
-
-test(
   "a 5 MiB body comes down whole, in one frame",
   Effect.gen(function* () {
     const { post, listen } = yield* setUpRouted();
@@ -760,31 +717,136 @@ test(
   timeout,
 );
 
-test(
-  "a delivery nobody takes is offered again when it falls due: the alarm ran the sweep",
+/** How a deleted environment's object says it woke. */
+const wokeDeleted = "a deleted environment's object woke: it refuses";
+
+/** A webhook to an ingest address: its status and what was answered. */
+const postTo = (address: string) =>
   Effect.gen(function* () {
-    const { post, detail, listen } = yield* setUpRouted();
-    const socket = yield* listen;
-    const received = yield* post(new TextEncoder().encode("{}"));
-    const deliveryId = received.deliveries[0]!;
-    // The nudge that comes with the webhook. Not taken.
-    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
-    const due = (yield* detail(deliveryId)).delivery.dueAt;
-    expect(due).not.toBeNull();
+    const { ingestUrl } = yield* stack;
+    return yield* Effect.promise(async () => {
+      const response = await fetch(`${ingestUrl}/in/${address}/stripe`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      return { status: response.status, text: await response.text() };
+    });
+  });
 
-    // Nothing else sends `Waiting`: only the sweep, when the delivery falls
-    // due 30 seconds after it was made, and only the object's alarm runs
-    // the sweep.
-    const again = yield* socket.nextFrameWithin(Duration.seconds(50));
-    const arrived = yield* DateTime.now;
+test(
+  "after an object is evicted: a listener's socket is open and presence is right, an Outcome is still recorded, a watcher is sent the next row, and a deleted environment's object refuses and builds no tables again",
+  Effect.gen(function* () {
+    const { ingestUrl, probeUrl, objectLog } = yield* stack;
 
-    expect(again._tag).toBe("Waiting");
-    expect(
-      DateTime.toEpochMillis(arrived) - DateTime.toEpochMillis(due!),
-    ).toBeGreaterThanOrEqual(-1000);
-    // Still the machine's to take, and looked at again later.
-    const job = yield* takeJob(socket);
-    expect(job.deliveryId).toBe(deliveryId);
+    // A listener's socket, open.
+    const listening = yield* setUp;
+    const listener = yield* random(RelaySocket.newListener);
+    const socket = yield* listening.connect(listener, "desk");
+    yield* socket.nextFrame;
+
+    // A delivery a machine took, and has not reported. The claim is a
+    // row, not anything the evicted instance held.
+    const taking = yield* setUpRouted();
+    const machine = yield* taking.listen;
+    const taken = yield* taking.post(new TextEncoder().encode("{}"));
+    const deliveryId = taken.deliveries[0]!;
+    expect((yield* machine.nextFrame)._tag).toBe("Waiting");
+    yield* takeJob(machine);
+
+    // A watcher's socket, welcomed.
+    const watching = yield* setUp;
+    const watcher = yield* watching.watch();
+    yield* welcomed(watcher);
+
+    // A deleted environment: it stored a webhook, then was purged.
+    const deleting = yield* setUp;
+    const warm = yield* Stack.post(
+      ingestUrl,
+      deleting.environmentId,
+      "/stripe",
+    );
+    const tablesBefore = Stack.tablesOf(deleting.environmentId);
+    const purgePath = `/environments/${deleting.environmentId}/purge`;
+    const purged = yield* Stack.probe(probeUrl, purgePath);
+    const tablesPurged = Stack.tablesOf(deleting.environmentId);
+    const woke = Effect.map(
+      objectLog,
+      (log) => log.split(wokeDeleted).length - 1,
+    );
+
+    const before = {
+      listening: yield* listening.starts,
+      taking: yield* taking.starts,
+      watching: yield* watching.starts,
+      woke: yield* woke,
+    };
+    yield* Effect.sleep(evictionWait);
+
+    // The listener: the same socket, open, and the call that wakes a fresh
+    // instance knows it from its tag and attachment alone.
+    expect(socket.raw.readyState).toBe(WebSocket.OPEN);
+    const present = yield* listening.presence;
+    expect(yield* listening.starts).toBe(before.listening + 1);
+    expect(present).toMatchObject({
+      listener,
+      machine: "desk",
+      principal: { _tag: "Anyone" },
+      online: true,
+    });
+    yield* socket.send(ping);
+    expect(yield* socket.nextText).toBe(pong);
+    yield* socket.send(new TextEncoder().encode(ping));
+    expect(yield* socket.nextText).toBe(pong);
+
+    // The machine's Outcome, after the eviction: recorded once.
+    yield* machine.send(outcomeFor(deliveryId));
+    expect(yield* machine.nextFrame).toMatchObject({
+      _tag: "Settled",
+      deliveryId,
+      status: "delivered",
+    });
+    expect(yield* taking.starts).toBe(before.taking + 1);
+    expect((yield* taking.detail(deliveryId)).attempts).toHaveLength(1);
+
+    // The watcher: open, and the webhook that wakes a fresh instance,
+    // which finds it by its tag and where it is by its attachment, is
+    // sent to it.
+    expect(watcher.raw.readyState).toBe(WebSocket.OPEN);
+    const received = yield* Stack.post(
+      ingestUrl,
+      watching.environmentId,
+      "/stripe",
+    );
+    const [change] = yield* changes(watcher, 1);
+    expect(yield* watching.starts).toBe(before.watching + 1);
+    expect(change).toMatchObject({
+      sequence: 1,
+      kind: "RequestReceived",
+      subjectId: received.id,
+    });
+
+    // The deleted environment: purging again wakes a fresh instance from
+    // the marker alone, which answers the same last usage, refuses a
+    // webhook as an address that names nothing, and opens no database, so
+    // its migrations build no tables again.
+    const again = yield* Stack.probe(probeUrl, purgePath);
+    const afterWaking = Stack.tablesOf(deleting.environmentId);
+    const woken = yield* postTo(deleting.environmentId);
+    const unknown = yield* postTo("nosuchslug00");
+    expect(yield* woke).toBe(before.woke + 1);
+    expect(warm.deliveries).toEqual([]);
+    for (const table of ["requests", "deliveries", "pause"]) {
+      expect(tablesBefore).toContain(table);
+    }
+    expect(purged.status).toBe(200);
+    expect(tablesPurged).not.toContain("requests");
+    expect(again).toEqual(purged);
+    expect(woken.status).toBe(404);
+    expect(woken.text).toBe(unknown.text);
+    expect(afterWaking).not.toContain("requests");
+    expect(afterWaking).not.toContain("deliveries");
+    expect(afterWaking.some((name) => name.includes("migrations"))).toBe(false);
   }).pipe(Effect.scoped),
   timeout,
 );
@@ -868,8 +930,8 @@ test(
     const nobody = yield* presence.pipe(
       Effect.repeat({
         until: (listening) => listening === null,
-        schedule: Schedule.spaced(Duration.millis(100)),
-        times: 50,
+        schedule: Schedule.spaced(Duration.millis(20)),
+        times: 250,
       }),
     );
     expect(nobody).toBeNull();
@@ -1061,10 +1123,16 @@ test(
     for (const change of found) {
       expect(Option.isSome(eventOf(change))).toBe(true);
     }
+    // It says the attempt whole and where it went, so `dh tail` prints it
+    // from the row, whatever the delivery has done by the time it reads.
     expect(Option.getOrThrow(eventOf(found[4]!))).toMatchObject({
       _tag: "AttemptRecorded",
       deliveryId: forDispatcher,
+      requestId: received.id,
+      number: 1,
       deliveryStatus: "delivered",
+      destination: "audit",
+      url: expect.stringMatching(/\/audit$/),
     });
   }).pipe(Effect.scoped),
   timeout,
@@ -1161,33 +1229,6 @@ test(
     expect(next).toMatchObject({
       sequence: latest + 1,
       kind: "RoutingApplied",
-    });
-  }).pipe(Effect.scoped),
-  timeout,
-);
-
-test(
-  "after the object is evicted, a watcher's socket is open and is sent the next row",
-  Effect.gen(function* () {
-    const { environmentId, watch, starts } = yield* setUp;
-    const { ingestUrl } = yield* stack;
-    const socket = yield* watch();
-    yield* welcomed(socket);
-    const before = yield* starts;
-
-    yield* Effect.sleep(evictionWait);
-
-    expect(socket.raw.readyState).toBe(WebSocket.OPEN);
-    // The webhook wakes a fresh instance, which finds the watcher by its
-    // tag and where it is by its attachment.
-    const received = yield* Stack.post(ingestUrl, environmentId, "/stripe");
-    const [change] = yield* changes(socket, 1);
-
-    expect(yield* starts).toBe(before + 1);
-    expect(change).toMatchObject({
-      sequence: 1,
-      kind: "RequestReceived",
-      subjectId: received.id,
     });
   }).pipe(Effect.scoped),
   timeout,
@@ -1342,25 +1383,18 @@ test(
 );
 
 /**
- * The `ListenerChanged` frames a watcher is sent for one step: at least
- * one, and any more that follow within half a second (a displaced
- * socket's close is announced too, once its machine answers the close).
- * Fails on any other frame.
+ * The next `count` frames a watcher is sent, each of which must be
+ * `ListenerChanged`. A step that lets a listener in announces it once;
+ * one that also retires a socket (replaced, taken over) announces that
+ * socket's close too, once its machine answers the close: two. What comes
+ * after the last step is a row, so a frame more than these is seen there.
  */
-const listenerChanges = (socket: RelaySocket.RelaySocket) =>
+const listenerChanges = (socket: RelaySocket.RelaySocket, count: number) =>
   Effect.gen(function* () {
-    let count = 0;
-    for (;;) {
-      const next: Option.Option<WatchDown> =
-        count === 0
-          ? Option.some(yield* socket.nextWatch)
-          : yield* socket.nextWatch.pipe(
-              Effect.timeoutOption(Duration.millis(500)),
-            );
-      if (Option.isNone(next)) return count;
-      expect(next.value._tag).toBe("ListenerChanged");
-      count++;
+    for (let n = 0; n < count; n++) {
+      expect((yield* socket.nextWatch)._tag).toBe("ListenerChanged");
     }
+    return count;
   });
 
 test(
@@ -1378,29 +1412,31 @@ test(
     // A machine is let in: `fetch`.
     const first = yield* connect(desk, "desk");
     yield* first.nextFrame;
-    expect(yield* listenerChanges(one!)).toBeGreaterThanOrEqual(1);
-    expect(yield* listenerChanges(two!)).toBeGreaterThanOrEqual(1);
+    yield* listenerChanges(one!, 1);
+    yield* listenerChanges(two!, 1);
     expect(yield* presence).toMatchObject({ machine: "desk", online: true });
 
-    // The same `dh listen` replaces its socket.
+    // The same `dh listen` replaces its socket: let in, and the old one's
+    // close.
     const again = yield* connect(desk, "desk");
     yield* again.nextFrame;
     expect((yield* first.closed).code).toBe(CloseCode.replaced);
-    expect(yield* listenerChanges(one!)).toBeGreaterThanOrEqual(1);
-    expect(yield* listenerChanges(two!)).toBeGreaterThanOrEqual(1);
+    yield* listenerChanges(one!, 2);
+    yield* listenerChanges(two!, 2);
 
-    // Another machine takes over.
+    // Another machine takes over: let in, and the one it took over from
+    // closes.
     const other = yield* connect(laptop, "laptop");
     yield* other.nextFrame;
     expect((yield* again.closed).code).toBe(CloseCode.superseded);
-    expect(yield* listenerChanges(one!)).toBeGreaterThanOrEqual(1);
-    expect(yield* listenerChanges(two!)).toBeGreaterThanOrEqual(1);
+    yield* listenerChanges(one!, 2);
+    yield* listenerChanges(two!, 2);
     expect(yield* presence).toMatchObject({ machine: "laptop" });
 
     // It closes: `webSocketClose`, and nobody is listening.
     yield* other.close(1000);
-    expect(yield* listenerChanges(one!)).toBe(1);
-    expect(yield* listenerChanges(two!)).toBe(1);
+    yield* listenerChanges(one!, 1);
+    yield* listenerChanges(two!, 1);
     expect(yield* presence).toBeNull();
 
     // A watcher's own close is no change of listener.

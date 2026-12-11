@@ -88,8 +88,9 @@ JSON form (`Schema.toCodecJson(Notice)`).
   takes longer is logged as a warning and dropped: nothing a person does
   fails or waits because of a notice.
 - **Consuming.** Batches of up to ten, gathered for at most five seconds
-  (a deployment may say less with `DURABLEHOOKS_NOTICE_BATCH_WAIT`, such
-  as `100 millis`, which the integration tests do), posted one at a time (Slack takes about one message a second in a
+  (a local stack may say less with `DURABLEHOOKS_QUEUE_BATCH_WAIT`, which
+  sets every queue consumer's wait and which the integration and
+  end-to-end stacks set to none; a deployed stage refuses it), posted one at a time (Slack takes about one message a second in a
   channel). Each message is settled on its own, but for the errors the
   tail handler saw (`ErrorsSeen`): those of a batch are merged and
   counted together, and acknowledged or tried again together

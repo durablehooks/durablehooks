@@ -1,30 +1,42 @@
 /**
- * Approving `dh login` in a real browser. An owner opens the address
- * `dh login` printed, which the API sends on to the dashboard; they create
- * their account there, are asked for the code mailed to their address and
- * enter it, approve the code, and the terminal is signed in. The address
- * stays the one `dh login` printed throughout, so once they are in they
- * are where they were going. Then the other ways a visit can go: a
- * stranger whose address is not on the allowlist, a person who denies the
- * code, a code that is not valid, and a person who signs out before
- * approving. And a person who has forgotten their password resets it with
- * a code from a mail, and signs in with the new one.
+ * An owner signs in for the first time, approving `dh login` in a real
+ * browser. Told nothing, `dh login` prints an address on the hosted
+ * service with a code in it, which the API sends on to the dashboard; they
+ * create their account there, are asked for the code mailed to their
+ * address and enter it, approve the code, and the terminal is signed in.
+ * The address stays the one `dh login` printed throughout, so once they
+ * are in they are where they were going. The first login creates a
+ * workspace, Personal, with an environment, production, and selects it,
+ * and says where to send webhooks, host and all; after that, commands need
+ * no flags (README, "Against a deployed stack"; docs/definition.md, "First
+ * login", "Worker addresses").
+ *
+ * Then the other ways a visit can go: a person who signs out before
+ * approving leaves the code waiting, and one who denies it signs nothing
+ * in: RFC 8628 has the client stop with `access_denied`, and `dh` says so
+ * and stores nothing. And a person who has forgotten their password resets
+ * it with a code from a mail, and signs in with the new one.
  *
  * The hosted stack sends account mail (docs/definition.md, "Account
  * mail"): a code confirms an address before its account is signed in, and
- * a password is reset by a code. No address is sent more than one code a
- * minute, so a reset asked for within a minute of signing up is asked for
- * again, as the page says to, until its mail comes.
+ * a password is reset by a code. A deployed stage sends no address more
+ * than one code a minute; the stack under test sends one however soon
+ * after the last (`DURABLEHOOKS_CODE_MAIL_INTERVAL`), so a reset asked for
+ * straight after signing up is mailed at once. Should one not come, the
+ * person asks again, as the page says to.
  *
  * The page is the dashboard's, which may connect only to its own origin
  * (AGENTS.md, "The dashboard runs under a content security policy"), so
- * apart from its font it must fetch nothing from anywhere else. It refuses
- * to be framed inside someone else's page, so its headers say so.
+ * apart from its font it must fetch nothing from anywhere else.
  *
- * Sign-up is closed: only allowlisted addresses can create an account
- * (docs/definition.md, "Sign-up"), and the page shows the server's own
- * refusal. Denying makes `dh login` stop and store nothing (RFC 8628,
- * `access_denied`).
+ * Proven a layer down: the page's headers refuse framing and its policy
+ * (`test/integration/hosted.test.ts`, `apps/web/test/worker/AppShell.test.ts`);
+ * a sign-up for an address that may not sign up refused with the server's
+ * words, mailed nothing (`test/integration/accounts-mail.test.ts`), which
+ * the way in shows as they are (`apps/web/test/app/WayIn.test.ts`); a code
+ * that is not valid (`apps/web/test/app/AccountScreens.test.ts`, and a
+ * code never issued in `hosted.test.ts`); a code approved once, and a
+ * device code that is the CLI's alone (`hosted.test.ts`).
  *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
@@ -33,10 +45,11 @@ import { expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
+import { Acme } from "../../support/Acme.ts";
 import * as Browser from "../../support/Browser.ts";
 import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
-import * as Http from "../../support/Http.ts";
 import { eventually } from "../../support/Eventually.ts";
 import {
   confirmOnPage,
@@ -47,7 +60,6 @@ import {
   submit,
 } from "../../support/InChrome.ts";
 import * as Mailbox from "../../support/Mailbox.ts";
-import { journey } from "../../support/Journey.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
 import { Accounts } from "../../support/World.ts";
@@ -55,23 +67,20 @@ import { Accounts } from "../../support/World.ts";
 const owner = Owner.once();
 
 /**
- * `dh login --no-browser`, and the address and code it printed. The `dh`
- * is a stranger's, with nothing remembered, so a journey can say a login
- * that did not happen stored nothing.
+ * `dh login --no-browser`, told nothing, and the address and code it
+ * printed: on the hosted service, with the code in it. The `dh` is a
+ * stranger's, with nothing remembered, so a journey can say a login that
+ * did not happen stored nothing.
  */
 const startLogin = Effect.gen(function* () {
   const hosted = yield* HostedStack;
   const dh = yield* Dh.make({ local: yield* OpenStack, hosted });
-  const login = yield* dh.start(
-    "--api-url",
-    hosted.apiUrl,
-    "login",
-    "--no-browser",
-  );
+  const login = yield* dh.start("login", "--no-browser");
   const [, address = "", userCode = ""] = yield* login.line(
     /(\S+\/device\?user_code=([A-Z0-9]+))/,
     "30 seconds",
   );
+  expect(address).toBe(`${hosted.apiUrl}/device?user_code=${userCode}`);
   return { dh, login, address, userCode };
 });
 
@@ -84,12 +93,13 @@ const signInOnPage = (page: Chrome.Page) =>
   });
 
 inChrome(
-  "an owner approves dh login in the dashboard, which talks to nobody else",
+  "an owner signs in for the first time, approving dh login in the dashboard, which talks to nobody else, and webhooks reach the environment it made",
   (chromePath) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
+      const acme = yield* Acme;
       const email = yield* (yield* Accounts).next;
-      const { login, address, userCode } = yield* startLogin;
+      const { dh, login, address, userCode } = yield* startLogin;
 
       const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(address);
@@ -115,10 +125,27 @@ inChrome(
       yield* press(page, "Approve");
       yield* page.says("The CLI is signed in");
 
+      // The CLI says who signed in, and what it made.
       expect(yield* login.finished).toBe(0);
-      expect(yield* login.outputOf("stdout")).toContain(
-        `Logged in to ${hosted.apiUrl} as ${email}`,
+      const said = yield* login.outputOf("stdout");
+      expect(said).toContain(`Logged in to ${hosted.apiUrl} as ${email}`);
+      expect(said).toContain(
+        "Created workspace Personal and environment production.",
       );
+      const sendTo = /send to\s+(\S*\/in\/[^/\s]+)\/<source>/.exec(said)?.[1];
+      expect(sendTo?.slice(0, hosted.ingestUrl.length)).toBe(hosted.ingestUrl);
+      expect(sendTo?.slice(hosted.ingestUrl.length)).toMatch(
+        /^\/in\/[a-z0-9]+$/,
+      );
+
+      // A provider sends to the address it printed, on the ingest Worker,
+      // and a plain command, with no flags, shows it.
+      const emitted = yield* acme.emitStripe({ to: `${sendTo}/stripe` });
+      const accepted = yield* Accepted.of(emitted);
+      const listed = yield* dh.run("requests", "list");
+      expect(listed.code).toBe(0);
+      expect(listed.stdout).toContain(accepted.id);
+      expect(listed.stdout).toContain("/stripe");
 
       // Everything the page fetched came from the address `dh` printed, the
       // dashboard's own origin, or the font its policy allows.
@@ -148,113 +175,21 @@ inChrome(
     }),
 );
 
-journey(
-  "the page cannot be framed by another site, and may connect to nothing but its own origin",
-  Effect.gen(function* () {
-    const hosted = yield* HostedStack;
-    const { userCode } = yield* startLogin;
-    // The address `dh login` prints is the API's, which sends on to the
-    // dashboard: followed, it is the dashboard's document.
-    const served = yield* Http.send(
-      "GET",
-      `${hosted.apiUrl}/device?user_code=${userCode}`,
-    );
-    expect(served.status).toBe(200);
-    expect(served.headers["x-frame-options"]).toBe("DENY");
-    const policy = (served.headers["content-security-policy"] ?? "")
-      .split(";")
-      .map((part) => part.trim());
-    expect(policy).toContain("frame-ancestors 'none'");
-    expect(policy).toContain("default-src 'none'");
-    expect(policy).toContain("script-src 'self'");
-    expect(policy).toContain("connect-src 'self'");
-    expect(policy).toContain("form-action 'self'");
-  }),
-);
-
 inChrome(
-  "a stranger's sign-up is refused, and the page shows what the server said",
+  "a person who signs out before approving leaves the code waiting; one who denies it is told so, and dh login stops and stores nothing",
   (chromePath) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
-      const { address } = yield* startLogin;
-      const stranger = {
-        name: "Stranger",
-        email: "stranger@example.com",
-        password: Owner.password,
-      };
-      // What the server says to that address, asked directly.
-      const answer = yield* (yield* Browser.make(hosted.apiUrl)).signUp(
-        stranger,
-      );
-      expect(answer.status).toBe(403);
-      const said = (answer.body as { readonly message?: string }).message ?? "";
-      expect(said).toBe("Sign-up is closed.");
-
-      const page = yield* Chrome.launch(chromePath);
-      yield* page.navigate(address);
-      yield* page.says("Sign in to Durablehooks");
-      yield* press(page, "Create an account");
-      yield* page.says("Create your account");
-      yield* submit(page, {
-        name: stranger.name,
-        email: "another-stranger@example.com",
-        password: stranger.password,
-      });
-
-      expect(yield* page.shows("[role=alert]")).toBe(said);
-      // They are still where they were: nothing was made.
-      yield* page.says("Create your account");
-    }),
-);
-
-inChrome(
-  "an owner who denies the code sees it was not signed in, and dh login stops and stores nothing",
-  (chromePath) =>
-    Effect.gen(function* () {
-      const { dh, login, address } = yield* startLogin;
-      const page = yield* Chrome.launch(chromePath);
-      yield* page.navigate(address);
-      yield* signInOnPage(page);
-      yield* page.says("Sign in the CLI?");
-      yield* press(page, "Deny");
-      yield* page.says("The CLI was not signed in");
-
-      expect(yield* login.finished).toBe(1);
-      expect(yield* login.outputOf("stderr")).toContain(
-        "Login denied in the browser. Nothing stored.",
-      );
-      expect(existsSync(join(dh.configDir, "credentials.json"))).toBe(false);
-    }),
-);
-
-inChrome("a code that is not valid is said to be not valid", (chromePath) =>
-  Effect.gen(function* () {
-    const hosted = yield* HostedStack;
-    const page = yield* Chrome.launch(chromePath);
-    yield* page.navigate(`${hosted.apiUrl}/device?user_code=ZZZZZZZZ`);
-    yield* signInOnPage(page);
-    yield* page.says("This code is not valid");
-    yield* page.says("Run dh login again in your terminal for a new code.");
-  }),
-);
-
-inChrome(
-  "a person who signs out before approving leaves the code waiting",
-  (chromePath) =>
-    Effect.gen(function* () {
-      const hosted = yield* HostedStack;
-      const { address, userCode } = yield* startLogin;
+      const { dh, login, address, userCode } = yield* startLogin;
       const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(address);
       yield* signInOnPage(page);
       yield* page.says("Sign in the CLI?");
 
-      // They go to the dashboard instead, and sign out from its menu.
+      // 1. They go to the dashboard instead, and sign out from its menu.
       yield* page.navigate(`${hosted.webUrl}/app`);
       yield* signOut(page);
       yield* page.says("Sign in to Durablehooks");
-
       // The browser's session is over: the code's address asks to sign in.
       yield* page.navigate(address);
       yield* page.says("Sign in to approve the code from your terminal.");
@@ -266,6 +201,24 @@ inChrome(
         status: 200,
         body: { status: "pending" },
       });
+
+      // 2. Signed in again, they deny it.
+      yield* signInOnPage(page);
+      yield* page.says("Sign in the CLI?");
+      yield* press(page, "Deny");
+      yield* page.says("The CLI was not signed in");
+
+      expect(yield* login.finished).toBe(1);
+      expect(yield* login.outputOf("stderr")).toContain(
+        "Login denied in the browser. Nothing stored.",
+      );
+      expect(existsSync(join(dh.configDir, "credentials.json"))).toBe(false);
+      // Plain commands go to the hosted service, signed out.
+      const who = yield* dh.run("requests", "list");
+      expect(who.code).toBe(1);
+      expect(who.stderr).toBe(
+        `Not logged in to ${hosted.apiUrl}.\nLog in: dh login (or pass --api-key)\n`,
+      );
     }),
 );
 
@@ -292,9 +245,10 @@ inChrome(
 
       // The page says the same whether or not there is an account.
       yield* page.says(`If ${email} has an account`);
-      // Within a minute of the mail that confirmed the address none is
-      // sent, and nothing says so: the person asks again, as the page says
-      // to, until the mail comes.
+      // A deployed stage would send none within a minute of the mail that
+      // confirmed the address, and say nothing of it; this stack sends it
+      // at once. Should it not come, the person asks again, as the page
+      // says to.
       const code = yield* eventually(
         Effect.gen(function* () {
           const mailed = Mailbox.to(email).filter(
@@ -310,8 +264,8 @@ inChrome(
         }),
         {
           what: "a mail with a reset code",
-          within: "100 seconds",
-          every: "10 seconds",
+          within: "20 seconds",
+          every: "1 second",
         },
       );
       yield* submit(page, { code, password: "a new password, quite long" });
@@ -326,6 +280,4 @@ inChrome(
       yield* submit(page, { email, password: "a new password, quite long" });
       yield* page.says("Waiting for a webhook…", "30 seconds");
     }),
-  // A minute may pass before a reset code is mailed.
-  { timeout: 180_000 },
 );

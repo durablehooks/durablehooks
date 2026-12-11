@@ -134,20 +134,19 @@ describe("FlushSchedule", () => {
   });
 
   describe("a deployment's own interval", () => {
-    const decode = Schema.decodeUnknownExit(
-      FlushSchedule.IntervalSecondsFromString,
-    );
+    const decode = Schema.decodeUnknownExit(FlushSchedule.IntervalFromString);
 
-    test("is whole seconds, at least one", () => {
+    test("is seconds, a fraction of one included, at least a millisecond", () => {
       expect(Exit.isSuccess(decode("1"))).toBe(true);
       expect(Exit.isSuccess(decode("300"))).toBe(true);
-      for (const bad of ["0", "-5", "1.5", "five", ""]) {
+      expect(Exit.isSuccess(decode("0.05"))).toBe(true);
+      for (const bad of ["0", "-5", "0.0001", "five", ""]) {
         expect(Exit.isFailure(decode(bad))).toBe(true);
       }
     });
 
     test("sends again after two intervals, growing to twelve, and holds a week", () => {
-      const own = FlushSchedule.fromIntervalSeconds(1);
+      const own = FlushSchedule.fromInterval(Duration.seconds(1));
 
       expect(Duration.toSeconds(own.interval)).toBe(1);
       expect(Duration.toSeconds(own.resendAfter)).toBe(2);
@@ -158,6 +157,17 @@ describe("FlushSchedule", () => {
           Duration.toSeconds(FlushSchedule.resendWait(own, sends)),
         ),
       ).toEqual([2, 4, 8, 12, 12]);
+    });
+
+    test("keeps the same proportions to an interval shorter than a second", () => {
+      const own = FlushSchedule.fromInterval(Duration.millis(50));
+
+      expect(Duration.toMillis(own.interval)).toBe(50);
+      expect(
+        [1, 2, 3, 4, 5].map((sends) =>
+          Duration.toMillis(FlushSchedule.resendWait(own, sends)),
+        ),
+      ).toEqual([100, 200, 400, 600, 600]);
     });
   });
 });

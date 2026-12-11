@@ -60,8 +60,8 @@ import * as Stack from "./Stack.ts";
 
 const decodeRouting = Schema.decodeUnknownSync(RoutingDefinition);
 
-// Sign-in off, as `bun run dev` runs it: any environment can be used.
-process.env["DURABLEHOOKS_AUTH"] = "false";
+// Sign-in off, as `bun run dev` runs it (the `open` lane, `Lanes.ts`): any
+// environment can be used.
 
 const { test, stack } = Stack.make();
 const { newEnvironment, timeout } = Stack;
@@ -860,7 +860,7 @@ const setUpReceiving = Effect.gen(function* () {
       Effect.flatMap((mine) =>
         mine.length >= count ? Effect.succeed(mine) : Effect.fail("waiting"),
       ),
-      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 100 }),
+      Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 1_000 }),
       Effect.orDie,
     );
   return { ...verifyingSetUp, delivered };

@@ -33,7 +33,14 @@ command runs only its own files:
 | Harness     | `bun run test:harness`     | `e2e/harness/`                                                            | `e2e/harness/bunfig.toml`      |
 
 The integration tests boot the stack in-process with `@alchemy.run/test`
-and call it with the API's typed client. The end-to-end tests treat
+and call it with the API's typed client. They run in lanes
+(`test/integration/Lanes.ts`): the files of a lane share one stack,
+deployed with that lane's settings, and the lanes run at once, each on a
+stage and ports of its own, in about a minute in all. Every stack under
+test runs its waits near zero (retries, queue batches, the usage flush),
+and no test at either stack layer waits on the clock: a lint refuses a
+sleep there, and an integration test that takes over three seconds fails
+(AGENTS.md, "Tests"). The end-to-end tests treat
 Durablehooks as a black box: they start `alchemy dev` as a process, send
 webhooks over HTTP, run `dh` as a command, and use the dashboard in a
 browser. With `bun run e2e:up` running in another terminal, a run attaches
@@ -41,13 +48,14 @@ to its instances and takes about 20 seconds; without, it starts its own.
 How to run and extend them is in [e2e/README.md](e2e/README.md).
 
 CI (`.github/workflows/ci.yml`) runs the same as `verify`, split across
-runners: **Checks** (format, lint, typecheck and unit tests, together, since
-each takes seconds) and **Integration** (its files split across three
-runners, since each deploys a stack of its own) start at once; **E2E local**, **E2E
-hosted** (one runner each, because a run is bound by CPU) and **Harness**
-start once Checks has passed. The **CI** job passes only when all of them pass: it is
-the one to require in branch protection. A failed end-to-end run uploads
-its logs as an artifact.
+runners, every job at once, so a run takes about four to five minutes:
+**Checks** (format, lint, typecheck and unit tests, together, since each
+takes seconds), **Integration** (the lanes packed onto
+three runners by how long each took), **E2E local** and **E2E hosted**
+(one runner each, because a run is bound by CPU) and **Harness**. The
+**CI** job passes only when all of them pass: it is the one to require in
+branch protection. A failed integration or end-to-end run uploads its logs
+as an artifact.
 
 `bun install` also puts the Effect and Alchemy sources into `repos/`, each
 at the tag of the version pinned in the workspace catalog, as reference for
@@ -214,10 +222,12 @@ curl -X PUT http://localhost:3000/receivers/app/behavior -d '{"status":500}'
 ```
 
 It is retried after 30 seconds, then at longer waits, for about a day.
-`DURABLEHOOKS_RETRY_SECONDS` replaces the waits for a stack, as whole
-seconds separated by commas: `DURABLEHOOKS_RETRY_SECONDS=2,5 bun run dev`
-tries three times in seven seconds, and an empty value turns retries off.
-The integration and end-to-end tests run on `1,1`.
+`DURABLEHOOKS_RETRY_SECONDS` replaces the waits for a stack, as seconds
+separated by commas: `DURABLEHOOKS_RETRY_SECONDS=2,5 bun run dev` tries
+three times in seven seconds, and an empty value turns retries off. A local
+stack may give fractions of a second; the integration and end-to-end tests
+run on `0.02,0.02`, with every other wait near zero too (AGENTS.md, "A
+stack under test runs every wait near zero").
 
 `DURABLEHOOKS_RETENTION_DAYS` keeps each environment's requests for so
 many whole days, at least 1, and deletes them after, whole (the

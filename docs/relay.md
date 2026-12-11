@@ -441,14 +441,17 @@ summary (`query`, `source` and `contentType` beside the rest), so tail
 prints its line from the row and reads nothing; only a row written before
 the event carried those three, reached by resuming across the deploy that
 added them, is read over the API, request and all. An `AttemptRecorded`
-holds less than a line shows, so tail reads the delivery over the API and
-prints from what it read: `Retrying` when the attempt left the delivery
-pending, `Settled` when it settled it. Every
+carries the attempt as it left the delivery (its number, its outcome, the
+status it left, when the next is) and where it went (`destination`,
+`url`), so tail prints its line from the row too: `Retrying` when the
+attempt left the delivery pending, `Settled` when it settled it, each
+with the delivery as that attempt left it (`AttemptedDelivery`), never as
+it stands when tail gets to it. Only a row written before the event
+carried `destination` and `url` is read, for those alone. Every
 attempt is recorded through one path (`settle`), a sender's report and the
 sweep giving up a machine's delivery alike, so every way a delivery
-settles reaches it as an `AttemptRecorded`. A delivery read after it moved
-on (another attempt, a replay) prints nothing for that row, since the row
-that moved it on follows. An issue opening and being resolved
+settles reaches it as an `AttemptRecorded`, and each prints a line,
+however soon the next attempt or a replay follows. An issue opening and being resolved
 (`IssueOpened`, `IssueResolved`, written in the transaction of the
 attempt that opened or resolved it, or of a person's change) carry all
 their line says, so tail prints them from the row: `!!` and the issue,
@@ -883,9 +886,10 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    asked of the environment shown, and of the linked ones while the menu
    is open, every half minute, and the environment shown at once when its
    watcher hears `ListenerChanged`. With sign-in off the bar names the
-   machine presence reports. _Runs:_ end to end, the menu against a real
-   `dh listen`, hosted, and the bar with sign-in off
-   (`e2e/journeys/*/dashboard.test.ts`).
+   machine presence reports. _Runs:_ end to end, the bar and the menu
+   against a real `dh listen`, hosted
+   (`e2e/journeys/hosted/local-environment.test.ts`); the bar with sign-in
+   off in the dashboard's scenes (`apps/web/test/app/EnvironmentPage.test.ts`).
 5. **Events on the same socket** (milestone 6). The server side is built:
    `events=` in the query, `Watching` and `Change` frames from the change
    log (`WatcherSockets.ts`, its rules in `Watcher.ts`, the log read back in
@@ -1009,7 +1013,8 @@ when slice 3 was built; it is in the branch's history as `spikes/relay/`.
 ### What the tests hold now
 
 `test/integration/relay.test.ts` runs the real upgrade against the stack
-booted in-process, and `e2e/journeys/*/listen.test.ts` run `dh listen` as a
+booted in-process, and `e2e/journeys/local/listen.test.ts` and
+`e2e/journeys/hosted/local-environment.test.ts` run `dh listen` as a
 process with an app behind it. Between them, on the local runtime:
 
 - `Welcome` first; presence with the machine, its principal and online; a
@@ -1035,9 +1040,10 @@ process with an app behind it. Between them, on the local runtime:
 - Through `dh`: a webhook arriving at an app, one sent while `dh listen`
   was stopped arriving when it starts, an address off the machine refused
   and then sent with `--allow-host`; and `dh tail` showing a request
-  arrive, each retry of a failing delivery and its outcome, a delivery
-  `dh listen` sends settle, and nothing from before it started
-  (`e2e/journeys/local/send-and-tail.test.ts`).
+  arrive, each retry of a failing delivery and its outcome, and a delivery
+  `dh listen` sends settle (`e2e/journeys/local/send-and-tail.test.ts`,
+  `listen.test.ts`); nothing from before it started is the watcher's
+  (`relay.test.ts`) and `dh tail`'s rules (`apps/cli/test/TailRules.test.ts`).
 - Watchers: `Watching` first; a webhook's rows in order with rising
   sequences, written by ingest and by the dispatcher's attempt; the rows of
   a listener's `Outcome`, with the listener undisturbed beside the watcher;
@@ -1122,19 +1128,11 @@ does not answer or refuses.
   rows together at its end.
 - **A watcher may be sent a row twice** if two publishes overlap. Each
   carries its sequence, and a watcher skips one it has seen.
-- **`dh tail` makes a call to the API per attempt** it shows, since an
-  `AttemptRecorded` carries less than a line prints. A request's line comes
-  from its row, except for a row written before `RequestReceived` carried
-  the whole summary: that one is read, body and all.
-- **`dh tail` prints an attempt only if the delivery still stands as that
-  attempt left it.** It reads the delivery after the row, and a line is the
-  delivery as the API gives it, which is its state now. So an attempt
-  overtaken before it was read prints nothing: a retry whose next attempt
-  already landed (that one prints), or an outcome replayed at once (its
-  next attempt prints). With the default waits a read wins by half a minute;
-  it shows when tail is running behind a busy environment. The polling tail
-  had the same rule, two attempts between two looks being one line.
-  Printing each would need the row to carry the delivery as it then was.
+- **`dh tail` reads over the API only for rows from before.** A request's
+  line and an attempt's come from their rows, except for a row written
+  before `RequestReceived` carried the whole summary (read, body and all)
+  or before `AttemptRecorded` said where the attempt went (the delivery
+  read for that alone, the attempt still said as its row says it).
 - **Presence can be up to 75 seconds stale** after a machine vanishes
   without closing.
 - **The dashboard holds an environment's screens until its socket is

@@ -435,6 +435,47 @@ describe("Environments", () => {
       }).pipe(Effect.provide(Seeded)),
   );
 
+  it.effect(
+    "one whose first report is recorded while it is read is never shown without its workspace",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* UsageReads;
+        const ledger = yield* Ledger;
+        const test = yield* TestOwners;
+        const newcomer = environment(7);
+        yield* Ref.update(
+          test.owners,
+          (owners) => new Map([...owners, [newcomer, "org_acme"]]),
+        );
+        // The meter records its first report between the read's first
+        // statement and its second, as it may on D1, which holds no
+        // transaction.
+        yield* StatementLog.between(
+          1,
+          ledger
+            .record([
+              report(newcomer, [["2026-11-30T10:00:00Z", 1, { requests: 1 }]]),
+            ])
+            .pipe(Effect.orDie, Effect.asVoid),
+        );
+        const during = yield* reads.environment(newcomer, thirtieth);
+        // Not heard of yet, or heard of with its workspace: never as
+        // nobody's, which the control plane would show.
+        expect(
+          Option.match(during, {
+            onNone: () => "not yet",
+            onSome: (entry) => entry.workspaceId,
+          }),
+        ).not.toBeNull();
+        expect(
+          Option.map(yield* reads.environment(newcomer, thirtieth), (entry) => [
+            entry.workspaceId,
+            entry.meters,
+          ]),
+        ).toEqual(Option.some(["org_acme", { requests: 1 }]));
+      }).pipe(Effect.provide(Seeded)),
+  );
+
   it.effect("ranked by a meter across every tenant, limited", () =>
     Effect.gen(function* () {
       const reads = yield* UsageReads;

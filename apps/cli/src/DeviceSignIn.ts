@@ -117,6 +117,14 @@ const expired = new SignInError({
 });
 
 /**
+ * The least `dh` waits between two asks, whatever the API says. A local
+ * stack under test says none (`DURABLEHOOKS_DEVICE_POLL_SECONDS=0`), so
+ * `dh login` hears of an approval at once; asking in a spin would only
+ * load it.
+ */
+const shortestInterval = Duration.millis(100);
+
+/**
  * Asks, at the interval the API gave, whether the code has been approved,
  * and gives the session token once it has. It waits longer when the API
  * says `slow_down`, and stops when the code has expired.
@@ -128,7 +136,10 @@ export const awaitApproval = Effect.fn("DeviceSignIn.awaitApproval")(function* (
   const deadline =
     (yield* Clock.currentTimeMillis) +
     Duration.toMillis(Duration.seconds(code.expires_in));
-  let interval = Duration.seconds(Math.max(code.interval, 1));
+  let interval = Duration.max(
+    Duration.seconds(code.interval),
+    shortestInterval,
+  );
 
   while (true) {
     yield* Effect.sleep(interval);

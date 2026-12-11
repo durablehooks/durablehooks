@@ -78,7 +78,8 @@ export default class UsageProbe extends Cloudflare.Worker<UsageProbe>()(
 
     yield* Cloudflare.Queues.consumeQueueMessages(
       queue,
-      { batchSize: 10, maxWaitTime: "1 second" },
+      // Handed over at once: a test waits for what reaches the probe.
+      { batchSize: 10, maxWaitTime: "0 millis" },
       (incoming) =>
         incoming.pipe(
           Stream.runForEach((message) =>

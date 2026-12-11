@@ -9,7 +9,8 @@
  * the operator: everyone else gets in by being invited. An invited address
  * signs up, confirms with its code, accepts, and is a member with the role
  * it was given; once its invitation is revoked or past its time, the same
- * address cannot sign up. Nobody but the invited account learns anything
+ * address cannot sign up, and one that has an account reads it as revoked
+ * and cannot accept it. Nobody but the invited account learns anything
  * from an invitation's identifier. A member may not invite; an admin may
  * not make an owner, nor replace, send again or revoke an owner's pending
  * invitation; inviting again replaces. No address is mailed more
@@ -33,14 +34,11 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Mailbox from "./Mailbox.ts";
+import * as Lanes from "./Lanes.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-Stack.setting("DURABLEHOOKS_MAIL_FROM", "noreply@mail.example.test");
-
-/** Addresses no other run used, so no mail but this run's names them. */
-const run = crypto.randomUUID().slice(0, 8);
-const address = (who: string) => `${who}-${run}@example.test`;
+/** Addresses no other file or run used, so no mail but this file's names them. */
+const address = (who: string) => Lanes.person("invitations", who);
 const operatorEmail = address("operator");
 /** The few the deployment's list lets sign up: one owner per test. */
 const owners = {
@@ -49,13 +47,16 @@ const owners = {
   stranger: address("stranger"),
   roles: address("owner-roles"),
   ends: address("owner-ends"),
+  revokes: address("owner-revokes"),
   limited: address("owner-limited"),
   client: address("owner-client"),
 };
-Stack.setting("DURABLEHOOKS_SIGNUP_ALLOWLIST", Object.values(owners).join(","));
-Stack.setting("DURABLEHOOKS_OPERATORS", operatorEmail);
 
-const { test, stack } = Stack.make();
+// Sign-in on and mail sent.
+const { test, stack } = Stack.make({
+  operators: [operatorEmail],
+  signUp: Object.values(owners),
+});
 const { timeout } = Stack;
 
 const password = "correct horse battery staple";
@@ -396,7 +397,12 @@ test(
     // names the field, never a 500.
     expect(
       yield* outcome(
-        invite(api, workspaceId, `typo-${run}@example..test`, "member"),
+        invite(
+          api,
+          workspaceId,
+          `typo-${crypto.randomUUID().slice(0, 8)}@example..test`,
+          "member",
+        ),
       ),
     ).toBe("AddressNotInvitable");
     expect(links).toHaveLength(2);
@@ -465,6 +471,43 @@ test(
     expect(revokedAgain).toBe("InvitationNotFound");
     expect(pending).toEqual([]);
     expect(sendAgain).toBe("InvitationNotFound");
+  }),
+  timeout,
+);
+
+test(
+  "an invitation revoked is read by its person as revoked, cannot be accepted, and is gone from pending",
+  Effect.gen(function* () {
+    const { api, workspaceId } = yield* ownerWithWorkspace(
+      owners.revokes,
+      "Initech",
+    );
+    const kai = address("kai");
+    const sent = yield* invite(api, workspaceId, kai, "member");
+    // An account already, made while it was invited, so its person can
+    // read the invitation once it is revoked.
+    const asKai = yield* apiAs(yield* confirmed(kai));
+
+    yield* api.invitations.revoke({
+      params: { workspaceId, invitationId: sent.invitation.id },
+    });
+    const read = yield* asKai.invitations.read({
+      params: { invitationId: sent.invitation.id },
+    });
+    const accepted = yield* asKai.invitations
+      .accept({ params: { invitationId: sent.invitation.id } })
+      .pipe(Effect.flip);
+    const pending = yield* api.invitations.pending({ params: { workspaceId } });
+    const workspaces = yield* asKai.workspaces.list();
+
+    // Said as revoked (the dashboard's "This invitation was revoked").
+    expect(read.state).toBe("canceled");
+    expect(accepted).toMatchObject({
+      _tag: "InvitationNotPending",
+      state: "canceled",
+    });
+    expect(pending).toEqual([]);
+    expect(workspaces.map(({ id }) => id)).not.toContain(workspaceId);
   }),
   timeout,
 );

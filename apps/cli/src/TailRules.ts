@@ -16,9 +16,14 @@
  * before the event carried `query`, `source` and `contentType` (by an older
  * server, reached by resuming across a deploy) lacks them: then tail reads
  * the request over the API (`Show`), as it always did. An `AttemptRecorded`
- * says less than a line shows, so tail always reads the delivery. Every
- * attempt is recorded through one path, a sender's report and the sweep
- * giving up alike, so every way a delivery settles comes as an
+ * carries the attempt as it left the delivery (its number, its outcome,
+ * the status it left, when the next is) and where it went, so its line is
+ * printed from the row too: never from the delivery read later, which may
+ * have moved on (another attempt, a replay) by the time it is read. Only
+ * a row written before the event carried `destination` and `url` is
+ * read, for those alone: the attempt is still said as its row says it.
+ * Every attempt is recorded through one path, a sender's report and the
+ * sweep giving up alike, so every way a delivery settles comes as an
  * `AttemptRecorded`. A held request checked again (`RequestCheckedAgain`)
  * carries its outcome and its verdict whole, so its line is printed from
  * the row: delivered, or still held and why. An issue opening and being
@@ -41,13 +46,19 @@ import {
   type WatchDown,
 } from "@durablehooks/api/Relay";
 import { CheckOutcome } from "@durablehooks/delivery/domain/CheckOutcome";
-import { Delivery } from "@durablehooks/delivery/domain/Delivery";
-import { DeliveryCancelled } from "@durablehooks/delivery/domain/DeliveryEvent";
+import {
+  type Delivery,
+  DeliveryStatus,
+} from "@durablehooks/delivery/domain/Delivery";
+import {
+  type AttemptRecorded,
+  DeliveryCancelled,
+} from "@durablehooks/delivery/domain/DeliveryEvent";
 import {
   IssueOpened,
   IssueResolved,
 } from "@durablehooks/delivery/domain/IssueEvent";
-import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import {
   type ReceivedRequest,
   ReceivedRequestSummary,
@@ -58,14 +69,35 @@ import { Option, Schema } from "effect";
 import * as RelayRules from "./RelayRules.ts";
 
 /**
+ * A delivery as one attempt left it, said from that attempt's row in the
+ * change log, under the names `Delivery` gives the same facts: what came
+ * of it (`status`, `responseStatus`), `attemptCount` the attempts it had
+ * then (this one's number), `nextAttemptAt` when the next is, for one that
+ * will be retried, and `at` when the attempt was recorded. `url` is where
+ * this attempt went.
+ */
+export const AttemptedDelivery = Schema.Struct({
+  id: DeliveryId,
+  requestId: RequestId,
+  destination: Schema.String,
+  url: Schema.String,
+  status: DeliveryStatus,
+  responseStatus: Schema.NullOr(Schema.Int),
+  attemptCount: Schema.Int,
+  nextAttemptAt: Schema.NullOr(Schema.DateTimeUtc),
+  at: Schema.DateTimeUtc,
+});
+export type AttemptedDelivery = typeof AttemptedDelivery.Type;
+
+/**
  * One line of `dh tail`, and with `--json` one object per line:
  *
  * - `Received`: a request arrived.
  * - `Retrying`: an attempt at a delivery failed and another is scheduled.
- *   The delivery is as it was then: still pending, its last attempt's
- *   outcome on it, `attemptCount` the attempts so far and `readyAt` when
- *   the next is.
- * - `Settled`: a delivery has its outcome, delivered or failed.
+ *   The delivery is as the attempt left it (`AttemptedDelivery`): still
+ *   pending, the attempt's outcome on it, and when the next is.
+ * - `Settled`: an attempt gave a delivery its outcome, delivered or
+ *   failed, as the attempt left it.
  * - `CheckedAgain`: a held request was checked again: `verified` or
  *   `released` and given `deliveries`, or still `held`, with the verdict
  *   it has now.
@@ -84,8 +116,8 @@ export const TailEvent = Schema.Union([
     verification: Schema.NullOr(Verification),
     deliveries: Schema.Int,
   }),
-  Schema.TaggedStruct("Retrying", { delivery: Delivery }),
-  Schema.TaggedStruct("Settled", { delivery: Delivery }),
+  Schema.TaggedStruct("Retrying", { delivery: AttemptedDelivery }),
+  Schema.TaggedStruct("Settled", { delivery: AttemptedDelivery }),
   IssueOpened,
   IssueResolved,
   DeliveryCancelled,
@@ -112,13 +144,38 @@ export const eventsFrom = (cursor: Cursor): string =>
 export type Show =
   | { readonly _tag: "Request"; readonly requestId: RequestId }
   | {
+      /**
+       * An attempt whose row was written before it carried where it went:
+       * the delivery is read for that alone.
+       */
       readonly _tag: "Attempt";
-      readonly deliveryId: DeliveryId;
-      /** The attempt's number: the delivery's `attemptCount` it left. */
-      readonly number: number;
-      /** Whether the attempt settled the delivery. */
-      readonly settled: boolean;
+      readonly attempt: AttemptRecorded;
     };
+
+/** Where an attempt went, which its row says unless it is from before. */
+interface Where {
+  readonly requestId: RequestId;
+  readonly destination: string;
+  readonly url: string;
+}
+
+/** The line an attempt prints, from its row and where it went. */
+const fromRow = (row: AttemptRecorded, where: Where): TailEvent => {
+  const delivery: AttemptedDelivery = {
+    id: row.deliveryId,
+    requestId: where.requestId,
+    destination: where.destination,
+    url: where.url,
+    status: row.deliveryStatus,
+    responseStatus: row.responseStatus,
+    attemptCount: row.number,
+    nextAttemptAt: row.nextAttemptAt ?? null,
+    at: row.occurredAt,
+  };
+  return row.deliveryStatus === "pending"
+    ? { _tag: "Retrying", delivery }
+    : { _tag: "Settled", delivery };
+};
 
 /** What to do about a frame. */
 export type Step =
@@ -169,16 +226,18 @@ export const toStep = (change: Change): Step =>
               deliveries: event.deliveries,
             },
           };
-        case "AttemptRecorded":
-          return {
-            _tag: "Show",
-            show: {
-              _tag: "Attempt",
-              deliveryId: event.deliveryId,
-              number: event.number,
-              settled: event.deliveryStatus !== "pending",
-            },
-          };
+        case "AttemptRecorded": {
+          const { requestId, destination, url } = event;
+          return requestId !== undefined &&
+            destination !== undefined &&
+            url !== undefined
+            ? {
+                _tag: "Print",
+                event: fromRow(event, { requestId, destination, url }),
+              }
+            : // Written before the event said where the attempt went.
+              { _tag: "Show", show: { _tag: "Attempt", attempt: event } };
+        }
         case "IssueOpened":
         case "IssueResolved":
         case "DeliveryCancelled":
@@ -235,27 +294,21 @@ export const received = (request: ReceivedRequest): TailEvent => ({
 });
 
 /**
- * What an attempt prints, from the delivery as it was read. Read after the
- * row was written, the delivery may have moved on (another attempt, a
- * replay): then it prints nothing, since the row that moved it on is in the
- * stream too, and says what it became.
+ * What an attempt from an older row prints: the attempt as its row says
+ * it, with only what the row lacks (its destination, where it went, the
+ * request on a row older still) taken from the delivery as it was read.
+ * The delivery may have moved on since (another attempt, a replay), which
+ * changes nothing of what this attempt did.
  */
 export const attempted = (
   show: Extract<Show, { readonly _tag: "Attempt" }>,
-  delivery: Delivery,
-): Option.Option<TailEvent> => {
-  if (delivery.attemptCount !== show.number) {
-    return Option.none();
-  }
-  if (show.settled) {
-    return delivery.status === "pending"
-      ? Option.none()
-      : Option.some({ _tag: "Settled", delivery });
-  }
-  return delivery.status === "pending"
-    ? Option.some({ _tag: "Retrying", delivery })
-    : Option.none();
-};
+  delivery: Pick<Delivery, "requestId" | "destination" | "url">,
+): TailEvent =>
+  fromRow(show.attempt, {
+    requestId: show.attempt.requestId ?? delivery.requestId,
+    destination: show.attempt.destination ?? delivery.destination,
+    url: show.attempt.url ?? delivery.url,
+  });
 
 /** Why `dh tail` stops of its own accord. */
 export type Stop = { readonly _tag: "Full" } | RelayRules.ProtocolStop;

@@ -79,15 +79,8 @@ import * as RelaySocket from "./RelaySocket.ts";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as Stack from "./Stack.ts";
 
-process.env["DURABLEHOOKS_AUTH"] = "true";
-Stack.setting(
-  "DURABLEHOOKS_SIGNUP_ALLOWLIST",
-  "ada@example.test, babbage@example.test, hopper@example.test, noether@example.test, lovelace@example.test",
-);
-Stack.setting(
-  "DURABLEHOOKS_OPERATORS",
-  "operator@example.test, chooser@example.test",
-);
+// Sign-in on, in a lane of its own (`Lanes.ts`): every notice the stack
+// makes is this file's.
 
 /** The app's bot token, which the stand-in takes and no other. */
 const slackToken = "xoxb-0000-0000-notices-tests-token";
@@ -269,6 +262,14 @@ const { test, stack } = Stack.make({
     apiUrl: `http://127.0.0.1:${slack.port}/api/`,
   },
   canary: { url: `http://127.0.0.1:${canary.port}`, token: canaryToken },
+  operators: ["operator@example.test", "chooser@example.test"],
+  signUp: [
+    "ada@example.test",
+    "babbage@example.test",
+    "hopper@example.test",
+    "noether@example.test",
+    "lovelace@example.test",
+  ],
 });
 const { timeout } = Stack;
 
@@ -318,7 +319,7 @@ const postedWithAll = (wanted: ReadonlyArray<string>) =>
       ? Effect.succeed(texts)
       : Effect.fail(`nothing posted says ${missing.join(", ")}`);
   }).pipe(
-    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 120 }),
+    Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 1_500 }),
   );
 
 /** Every post's text, once one of them says `wanted`, within 30 seconds. */
@@ -340,7 +341,7 @@ const callsWhere = (what: string, matches: (post: Posted) => boolean) =>
       ? Effect.succeed(found)
       : Effect.fail(`no call to Slack yet: ${what}`);
   }).pipe(
-    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 120 }),
+    Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 1_500 }),
   );
 
 /** The edits of the message at `ts`, once one says `text`. */
@@ -444,7 +445,7 @@ const notPosted = (times: number) =>
       Effect.flatMap((said) =>
         said ? Effect.void : Effect.fail("the notifier has not said it yet"),
       ),
-      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 120 }),
+      Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 1_500 }),
     );
   });
 
@@ -1095,7 +1096,7 @@ test(
           ? Effect.fail("the hourly checks have not run")
           : Effect.succeed(log),
       ),
-      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 120 }),
+      Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 1_500 }),
     );
     expect(ran).toContain(
       "durablehooks.notice.checks: sign-up-burst,volume-spike,failure-spike,storage,reports-not-recorded,stuck-action",
@@ -1171,7 +1172,7 @@ test(
             ? Effect.succeed(detail)
             : Effect.fail("not attempted yet"),
         ),
-        Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+        Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 1_000 }),
       );
     const outcome = attempted.attempts[0]?.outcome;
     expect(outcome?._tag === "Responded" && outcome.status).toBe(503);
@@ -1202,22 +1203,30 @@ test(
       post.threadTs === said?.ts
         ? Number(canaryLine.exec(post.text)?.[1] ?? 0)
         : 0;
-    const rolledUp = yield* Effect.suspend(() =>
-      runCron(hourly).pipe(
-        Effect.andThen(Effect.sleep("500 millis")),
-        Effect.andThen(
-          Effect.suspend(() => {
-            const posts = postsAbout("Still happening").filter(
-              (post) => countOf(post) > 0,
-            );
-            const total = posts.reduce((sum, post) => sum + countOf(post), 0);
-            return total >= 2
-              ? Effect.succeed(posts)
-              : Effect.fail("not rolled up yet");
-          }),
-        ),
-      ),
-    ).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }));
+    // The hourly job, run until its roll-ups have said both: the job says
+    // in its log once it has rolled up, and the errors seen again reach
+    // the notifier when their traces do, which nothing announces.
+    const { notifierLog } = yield* stack;
+    const rollUps = Effect.map(
+      notifierLog,
+      (log) => log.split("the errors were rolled up").length - 1,
+    );
+    const rolledUp = yield* Effect.gen(function* () {
+      const before = yield* rollUps;
+      yield* runCron(hourly);
+      yield* Stack.eventually(
+        rollUps,
+        (count) => count > before,
+        "the hourly job did not roll up",
+      );
+      const posts = postsAbout("Still happening").filter(
+        (post) => countOf(post) > 0,
+      );
+      const total = posts.reduce((sum, post) => sum + countOf(post), 0);
+      return total >= 2
+        ? posts
+        : yield* Effect.fail("not rolled up yet" as const);
+    }).pipe(Effect.retry({ times: 100 }));
 
     // One new error, the canary's: the destination's 503 made none, and
     // its notices would have reached the queue before the canary's did.
@@ -1388,7 +1397,7 @@ test(
     const [signedUp] = yield* callsWhere(
       "the sign-up after the change",
       (post) => post.text.startsWith("New sign-up: lovelace@example.test"),
-    ).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 45 }));
+    );
     expect(signedUp?.channel).toBe(launchesChannel);
   }),
   { timeout: 180_000 },

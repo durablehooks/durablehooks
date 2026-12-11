@@ -10,15 +10,16 @@
  *   machine's name, the principal that connected, and whether it is online.
  * - Ctrl-C closes the socket cleanly and exits 0; the environment then has
  *   nobody listening.
+ * - With nothing in the routing for it, it says so, and listens anyway.
  * - A destination with `via: "listen"` is sent by the machine running
  *   `dh listen`, to its URL from there: the webhook arrives at the app, and
- *   `dh deliveries` shows it delivered. Stdout has one line per delivery
- *   once it is settled; with `--json`, the outcome it reported.
+ *   `dh deliveries` shows it delivered, and `dh tail` shows it settle.
+ *   Stdout has one line per delivery once it is settled; with `--json`, the
+ *   outcome it reported, and nothing else.
  * - One posted while `dh listen` was stopped waits, and arrives when it
  *   starts.
  * - `dh listen` sends only to its own machine unless told `--allow-host`;
  *   anything else fails as unreachable, saying the host and the flag.
- * - With nothing in the routing for it, it says so, and listens anyway.
  *
  * And what it says of signatures (docs/signatures.md, "Developing against
  * it locally"): once listening, each destination it sends to with its
@@ -57,7 +58,6 @@ const DeliveryDetail = Schema.Struct({
   ),
 });
 
-/** What ingest answers a sender. */
 /** One line of `dh listen --json`: the outcome it reported. */
 const Reported = Schema.fromJsonString(
   Schema.Struct({
@@ -67,51 +67,6 @@ const Reported = Schema.fromJsonString(
     outcome: Schema.Struct({ _tag: Schema.String, status: Schema.Number }),
   }),
 );
-
-/**
- * A fresh environment whose source `stripe` goes `via: "listen"` to `url`,
- * applied from a config file, and a way to post to it.
- */
-const listenedTo = (url: string) =>
-  Effect.gen(function* () {
-    const open = yield* OpenStack;
-    const acme = yield* Acme;
-    const environment = yield* Names.environment;
-    const dh = yield* Dh.make({ local: open, environment });
-    yield* dh.write(
-      "durablehooks.config.ts",
-      `export default ${JSON.stringify({
-        destinations: { app: { url, via: "listen" } },
-        connections: [{ source: "stripe", destination: "app" }],
-      })};\n`,
-    );
-    const applied = yield* dh.run("apply");
-    expect(applied.code).toBe(0);
-    const post = (json: unknown) =>
-      Effect.gen(function* () {
-        const emitted = yield* acme.emit({
-          to: `${open.ingestUrl}/in/${environment}/stripe`,
-          json,
-        });
-        const accepted = yield* Accepted.of(emitted);
-        const [deliveryId] = accepted.deliveries;
-        if (deliveryId === undefined) {
-          return yield* Effect.die(new Error("no delivery was created"));
-        }
-        return deliveryId;
-      });
-    const delivery = (deliveryId: string) =>
-      dh.json(DeliveryDetail, "deliveries", "get", deliveryId);
-    return { dh, acme, post, delivery };
-  });
-
-/** Starts `dh listen --local` and waits until it is listening. */
-const startListening = (dh: Dh.Dh, ...args: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
-    const process = yield* dh.start("listen", "--local", ...args);
-    yield* process.line(/^Listening to /, "30 seconds");
-    return process;
-  });
 
 const Presence = Schema.Struct({
   listening: Schema.NullOr(
@@ -126,31 +81,58 @@ const Presence = Schema.Struct({
   ),
 });
 
+const stripeSecret = "whsec_listen_journey_stripe_4e1a";
+const body = '{"id":"evt_listen","type":"payment_intent.succeeded"}';
+
+/** Text as a regular expression that matches only itself. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 journey(
-  "dh listen says it is listening, dh listener shows the machine online, and nobody once it stops",
+  "dh listen connects the machine, sends what routing gives it (one waiting from before, a verified one with signatures the app's checks accept), refuses a host off the machine until --allow-host, and leaves nobody listening once it stops",
   Effect.gen(function* () {
     const open = yield* OpenStack;
+    const acme = yield* Acme;
     const environment = yield* Names.environment;
-    const dh = yield* Dh.make({ local: open, environment });
+    const dh = yield* Dh.make({
+      local: open,
+      environment,
+      env: { STRIPE_WEBHOOK_SECRET: stripeSecret },
+    });
     const machine = `box-${yield* Names.word(6)}`;
+    const post = (source: string, json: unknown) =>
+      Effect.flatMap(
+        acme.emit({
+          to: `${open.ingestUrl}/in/${environment}/${source}`,
+          json,
+        }),
+        Accepted.of,
+      );
+    const delivery = (id: string) =>
+      dh.json(DeliveryDetail, "deliveries", "get", id);
+    const settled = (id: string, status: string) =>
+      eventually(
+        Effect.flatMap(delivery(id), (detail) =>
+          holds(status, detail, (d) => d.delivery.status === status),
+        ),
+        { what: `the delivery to be ${status}`, within: "10 seconds" },
+      );
 
+    // 1. Nothing routed to it yet: it listens, says so, is seen online, and
+    // nobody is listening once it stops.
     expect((yield* dh.json(Presence, "listener")).listening).toBeNull();
-
-    const listening = yield* Effect.scoped(
+    const first = yield* Effect.scoped(
       Effect.gen(function* () {
         const process = yield* dh.start("listen", "--local", "--name", machine);
         const [said] = yield* process.line(/^Listening to .*$/, "30 seconds");
         expect(said).toBe(
           `Listening to ${environment} at ${open.apiUrl} as ${machine}. Ctrl-C to stop.`,
         );
-        // Nothing is routed to it, and it says so once it is listening:
-        // the hint is read after it connects, so it never delays that.
+        // The hint is read after it connects, so it never delays that.
         yield* process.line(
           /^Warning: no destination has via: "listen"; nothing will be sent here\. /,
           "30 seconds",
         );
-        const shown = yield* dh.json(Presence, "listener");
-        expect(shown.listening).toMatchObject({
+        expect((yield* dh.json(Presence, "listener")).listening).toMatchObject({
           machine,
           principal: { _tag: "Anyone" },
           online: true,
@@ -160,219 +142,38 @@ journey(
         // Leaving the scope sends SIGINT, as Ctrl-C does.
       }),
     );
-    expect(yield* listening.exited).toBe(0);
-    expect(yield* listening.outputOf("stderr")).toContain("Stopped listening.");
-
-    const after = yield* eventually(
+    expect(yield* first.exited).toBe(0);
+    expect(yield* first.outputOf("stderr")).toContain("Stopped listening.");
+    yield* eventually(
       Effect.flatMap(dh.json(Presence, "listener"), (shown) =>
         holds("nobody listening", shown, (value) => value.listening === null),
       ),
       { what: "the listener went away", within: "10 seconds" },
     );
-    expect(after.listening).toBeNull();
-    const told = yield* dh.run("listener");
-    expect(told.stdout).toContain("No machine is listening.");
-  }),
-  { timeout: 60_000 },
-);
-
-journey(
-  "a webhook for a destination via dh listen arrives at the app through it, and dh deliveries shows it delivered",
-  Effect.gen(function* () {
-    const acmeUrl = (yield* Acme).url;
-    const receiver = yield* Names.receiver("listen");
-    const { dh, acme, post, delivery } = yield* listenedTo(
-      `${acmeUrl}/hooks/${receiver}`,
+    expect((yield* dh.run("listener")).stdout).toContain(
+      "No machine is listening.",
     );
 
-    const listening = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const process = yield* startListening(dh);
-        expect(yield* process.outputOf("stderr")).not.toContain(
-          "No destination",
-        );
-        const deliveryId = yield* post({ type: "payment_intent.succeeded" });
-
-        const arrived = yield* acme.received(receiver, {
-          wait: 1,
-          timeout: 30_000,
-        });
-        expect(arrived.requests).toHaveLength(1);
-        const [request] = arrived.requests;
-        expect(request?.method).toBe("POST");
-        expect(request?.headers["x-durablehooks-delivery-id"]).toBe(deliveryId);
-        expect(
-          JSON.parse(Buffer.from(request!.bodyBase64, "base64").toString()),
-        ).toEqual({ type: "payment_intent.succeeded" });
-
-        const [line] = yield* process.line(
-          new RegExp(`^${deliveryId} .*$`),
-          "30 seconds",
-        );
-        expect(line).toMatch(
-          new RegExp(
-            `^${deliveryId}  delivered +\\d+ms  ${acmeUrl}/hooks/${receiver}  200  `,
-          ),
-        );
-        const shown = yield* eventually(
-          Effect.flatMap(delivery(deliveryId), (detail) =>
-            holds(
-              "delivered",
-              detail,
-              (d) => d.delivery.status === "delivered",
-            ),
-          ),
-          { what: "the delivery settled", within: "10 seconds" },
-        );
-        expect(shown.delivery).toMatchObject({
-          via: "listen",
-          responseStatus: 200,
-        });
-        expect(shown.attempts).toHaveLength(1);
-        return process;
-      }),
-    );
-    expect(yield* listening.exited).toBe(0);
-  }),
-  { timeout: 90_000 },
-);
-
-journey(
-  "a webhook posted while dh listen was stopped arrives when it starts, and --json prints the outcome",
-  Effect.gen(function* () {
-    const acmeUrl = (yield* Acme).url;
-    const receiver = yield* Names.receiver("later");
-    const { dh, acme, post, delivery } = yield* listenedTo(
-      `${acmeUrl}/hooks/${receiver}`,
-    );
-
-    // Nobody is listening: it is stored, and waits.
-    const deliveryId = yield* post({ sent: "while away" });
-    expect((yield* delivery(deliveryId)).delivery.status).toBe("pending");
-    expect((yield* acme.received(receiver, { wait: 0 })).requests).toHaveLength(
-      0,
-    );
-
-    const listening = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const process = yield* startListening(dh, "--json");
-        const arrived = yield* acme.received(receiver, {
-          wait: 1,
-          timeout: 30_000,
-        });
-        expect(arrived.requests[0]?.headers["x-durablehooks-delivery-id"]).toBe(
-          deliveryId,
-        );
-        const [line] = yield* process.line(/^\{.*$/, "30 seconds");
-        const reported = yield* Schema.decodeUnknownEffect(Reported)(line);
-        expect(reported).toMatchObject({
-          deliveryId,
-          outcome: { _tag: "Responded", status: 200 },
-        });
-        yield* eventually(
-          Effect.flatMap(delivery(deliveryId), (detail) =>
-            holds(
-              "delivered",
-              detail,
-              (d) => d.delivery.status === "delivered",
-            ),
-          ),
-          { what: "the delivery settled", within: "10 seconds" },
-        );
-        return process;
-      }),
-    );
-    expect(yield* listening.exited).toBe(0);
-    // Stdout is the result alone: one JSON document per delivery.
-    expect(
-      (yield* listening.outputOf("stdout")).trim().split("\n"),
-    ).toHaveLength(1);
-  }),
-  { timeout: 90_000 },
-);
-
-journey(
-  "a destination that is not this machine is refused, saying why, and sent with --allow-host",
-  Effect.gen(function* () {
-    // 0.0.0.0 reaches Acme on this machine, but is not a loopback name.
-    const port = new URL((yield* Acme).url).port;
-    const receiver = yield* Names.receiver("elsewhere");
-    const url = `http://0.0.0.0:${port}/hooks/${receiver}`;
-    const { dh, acme, post, delivery } = yield* listenedTo(url);
-    const reason =
-      "Not sent: 0.0.0.0 is not this machine. Restart dh listen with --allow-host 0.0.0.0 to allow it.";
-
-    const refused = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const process = yield* startListening(dh);
-        const deliveryId = yield* post({ n: 1 });
-        const [line] = yield* process.line(
-          new RegExp(`^${deliveryId} .*$`),
-          "30 seconds",
-        );
-        expect(line).toBe(
-          `${deliveryId}  failed         0ms  ${url}  unreachable: ${reason}`,
-        );
-        const detail = yield* eventually(
-          Effect.flatMap(delivery(deliveryId), (found) =>
-            holds("failed", found, (d) => d.delivery.status === "failed"),
-          ),
-          { what: "the delivery settled", within: "10 seconds" },
-        );
-        expect(detail.attempts).toEqual([
-          { outcome: { _tag: "Unreachable", reason } },
-        ]);
-        return process;
-      }),
-    );
-    expect(yield* refused.exited).toBe(0);
-    expect((yield* acme.received(receiver, { wait: 0 })).requests).toHaveLength(
-      0,
-    );
-
-    const allowed = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const process = yield* startListening(dh, "--allow-host", "0.0.0.0");
-        const deliveryId = yield* post({ n: 2 });
-        const arrived = yield* acme.received(receiver, {
-          wait: 1,
-          timeout: 30_000,
-        });
-        expect(arrived.requests[0]?.headers["x-durablehooks-delivery-id"]).toBe(
-          deliveryId,
-        );
-        yield* process.line(
-          new RegExp(`^${deliveryId}  delivered `),
-          "30 seconds",
-        );
-        return process;
-      }),
-    );
-    expect(yield* allowed.exited).toBe(0);
-  }),
-  { timeout: 90_000 },
-);
-
-journey(
-  "dh listen prints the signing secret and what a verified source carries, and the webhook arrives with signatures the app's checks accept",
-  Effect.gen(function* () {
-    const open = yield* OpenStack;
-    const acme = yield* Acme;
-    const environment = yield* Names.environment;
-    const receiver = yield* Names.receiver("signed");
-    const stripeSecret = "whsec_listen_journey_stripe_4e1a";
-    const dh = yield* Dh.make({
-      local: open,
-      environment,
-      env: { STRIPE_WEBHOOK_SECRET: stripeSecret },
-    });
-    const url = acme.hook(receiver);
+    // 2. Routing that sends through the machine: its app, a verified
+    // Stripe source among what goes there, and a destination that is not
+    // this machine (0.0.0.0 reaches Acme here, but is not a loopback name).
+    const app = yield* Names.receiver("app");
+    const appUrl = acme.hook(app);
+    const elsewhere = yield* Names.receiver("elsewhere");
+    const elsewhereUrl = `http://0.0.0.0:${new URL(acme.url).port}/hooks/${elsewhere}`;
     yield* dh.write(
       "durablehooks.config.ts",
       `export default ${JSON.stringify({
         sources: { stripe: { verify: "stripe" } },
-        destinations: { app: { url, via: "listen" } },
-        connections: [{ source: "stripe", destination: "app" }],
+        destinations: {
+          app: { url: appUrl, via: "listen" },
+          elsewhere: { url: elsewhereUrl, via: "listen" },
+        },
+        connections: [
+          { source: "stripe", destination: "app" },
+          { source: "orders", destination: "app" },
+          { source: "remote", destination: "elsewhere" },
+        ],
       })};\n`,
     );
     expect((yield* dh.run("apply")).code).toBe(0);
@@ -385,22 +186,40 @@ journey(
         "STRIPE_WEBHOOK_SECRET",
       )).code,
     ).toBe(0);
-    const body = '{"id":"evt_listen","type":"payment_intent.succeeded"}';
     const event = yield* dh.write("event.json", body);
 
-    const listening = yield* Effect.scoped(
+    // Posted while nobody listens: stored, and it waits.
+    const waiting = yield* post("orders", { sent: "while away" });
+    const [waitingId = ""] = waiting.deliveries;
+    expect((yield* delivery(waitingId)).delivery.status).toBe("pending");
+    expect((yield* acme.received(app, { wait: 0 })).requests).toHaveLength(0);
+
+    // `dh tail` watches, in another terminal.
+    const tail = yield* dh.start("tail");
+    yield* tail.line(/^Watching .+ Ctrl-C to stop\.$/, "15 seconds");
+
+    // 3. Listening again: it says what it signs with, sends what waited,
+    // sends a verified webhook signed as Stripe's and ours, and refuses
+    // the destination that is not this machine.
+    const reason =
+      "Not sent: 0.0.0.0 is not this machine. Restart dh listen with --allow-host 0.0.0.0 to allow it.";
+    const second = yield* Effect.scoped(
       Effect.gen(function* () {
-        const process = yield* startListening(dh);
-        yield* process.line(/^ {2}app {2}/, "15 seconds");
-        const [, printed = ""] = yield* process.line(
-          /^ +Signing secret: (whsec_\S+)\s{3}\(webhook-signature, Standard Webhooks\)$/,
-          "15 seconds",
-        );
+        const process = yield* dh.start("listen", "--local");
+        yield* process.line(/^Listening to /, "30 seconds");
         yield* process.line(
           /^ +stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret$/,
           "15 seconds",
         );
-        // The secret printed is the destination's, as reveal prints it.
+        // App's block: its name, then its signing secret in full, which is
+        // the one reveal prints.
+        const said = (yield* process.outputOf("stderr")).split("\n");
+        const appLine = said.findIndex((line) => /^ {2}app {2}/.test(line));
+        expect(appLine).toBeGreaterThanOrEqual(0);
+        const [, printed = ""] =
+          /^ +Signing secret: (whsec_\S+)\s{3}\(webhook-signature, Standard Webhooks\)$/.exec(
+            said[appLine + 1] ?? "",
+          ) ?? [];
         const revealed = yield* dh.run(
           "secrets",
           "reveal",
@@ -409,7 +228,38 @@ journey(
         );
         expect(revealed.stdout.trim()).toBe(printed);
 
-        // Signed by "Stripe" two minutes ago, sent through ingest.
+        // What waited arrives, once, as it was sent.
+        const arrived = yield* acme.received(app, { wait: 1, timeout: 30_000 });
+        expect(arrived.requests).toHaveLength(1);
+        const [request] = arrived.requests;
+        expect(request?.method).toBe("POST");
+        expect(request?.headers["x-durablehooks-delivery-id"]).toBe(waitingId);
+        expect(
+          JSON.parse(Buffer.from(request!.bodyBase64, "base64").toString()),
+        ).toEqual({ sent: "while away" });
+        yield* process.line(
+          new RegExp(
+            `^${waitingId}  delivered +\\d+ms  ${literal(appUrl)}  200  `,
+          ),
+          "30 seconds",
+        );
+        const shown = yield* settled(waitingId, "delivered");
+        expect(shown.delivery).toMatchObject({
+          via: "listen",
+          responseStatus: 200,
+        });
+        expect(shown.attempts).toHaveLength(1);
+        // And `dh tail` saw it settle.
+        yield* tail.line(
+          new RegExp(
+            `<--  ${waitingId}  delivered  200  app \\(.+\\)  for ${waiting.id}$`,
+          ),
+          "30 seconds",
+        );
+
+        // Signed by "Stripe" two minutes ago, sent through ingest: it
+        // arrives with a Stripe signature made fresh, which Stripe's check
+        // accepts with the app's secret, and ours, with the printed one.
         const signedAt = Math.floor(Date.now() / 1000) - 120;
         const v1 = createHmac("sha256", stripeSecret)
           .update(`${signedAt}.${body}`)
@@ -423,16 +273,12 @@ journey(
           `stripe-signature: t=${signedAt},v1=${v1}`,
         );
         expect(sent.code).toBe(0);
-
-        const arrived = yield* acme.received(receiver, {
-          wait: 1,
-          timeout: 30_000,
-        });
-        const [request] = arrived.requests;
+        const both = yield* acme.received(app, { wait: 2, timeout: 30_000 });
+        const signed = both.requests[1];
         const delivered = new Uint8Array(
-          Buffer.from(request?.bodyBase64 ?? "", "base64"),
+          Buffer.from(signed?.bodyBase64 ?? "", "base64"),
         );
-        const headers = request?.headers ?? {};
+        const headers = signed?.headers ?? {};
         const now = Math.floor(Date.now() / 1000);
         expect(
           verifyStripe(
@@ -447,21 +293,72 @@ journey(
           "ok",
         );
         expect(headers["x-durablehooks-verified"]).toBe("true");
-
-        const deliveryId = headers["x-durablehooks-delivery-id"] ?? "";
-        expect(deliveryId).not.toBe("");
-        const literal = (text: string) =>
-          text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const signedId = headers["x-durablehooks-delivery-id"] ?? "";
+        expect(signedId).not.toBe("");
         yield* process.line(
           new RegExp(
-            `^${literal(deliveryId)}  delivered +\\d+ms  ${literal(url)}  200  .*  verified$`,
+            `^${literal(signedId)}  delivered +\\d+ms  ${literal(appUrl)}  200  .*  verified$`,
           ),
           "30 seconds",
         );
+
+        // Not this machine: refused, saying why and what to do.
+        const refused = yield* post("remote", { n: 1 });
+        const [refusedId = ""] = refused.deliveries;
+        const [line] = yield* process.line(
+          new RegExp(`^${refusedId} .*$`),
+          "30 seconds",
+        );
+        expect(line).toBe(
+          `${refusedId}  failed         0ms  ${elsewhereUrl}  unreachable: ${reason}`,
+        );
+        expect((yield* settled(refusedId, "failed")).attempts).toEqual([
+          { outcome: { _tag: "Unreachable", reason } },
+        ]);
         return process;
       }),
     );
-    expect(yield* listening.exited).toBe(0);
+    expect(yield* second.exited).toBe(0);
+    expect(
+      (yield* acme.received(elsewhere, { wait: 0 })).requests,
+    ).toHaveLength(0);
+
+    // 4. Allowed with --allow-host, and with --json: it arrives, and stdout
+    // is the outcome alone, one JSON document per delivery.
+    const third = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const process = yield* dh.start(
+          "listen",
+          "--local",
+          "--allow-host",
+          "0.0.0.0",
+          "--json",
+        );
+        yield* process.line(/^Listening to /, "30 seconds");
+        const allowed = yield* post("remote", { n: 2 });
+        const [allowedId = ""] = allowed.deliveries;
+        const arrived = yield* acme.received(elsewhere, {
+          wait: 1,
+          timeout: 30_000,
+        });
+        expect(arrived.requests[0]?.headers["x-durablehooks-delivery-id"]).toBe(
+          allowedId,
+        );
+        const [json] = yield* process.line(/^\{.*$/, "30 seconds");
+        expect(yield* Schema.decodeUnknownEffect(Reported)(json)).toMatchObject(
+          {
+            deliveryId: allowedId,
+            outcome: { _tag: "Responded", status: 200 },
+          },
+        );
+        yield* settled(allowedId, "delivered");
+        return process;
+      }),
+    );
+    expect(yield* third.exited).toBe(0);
+    expect((yield* third.outputOf("stdout")).trim().split("\n")).toHaveLength(
+      1,
+    );
   }),
-  { timeout: 90_000 },
+  { timeout: 120_000 },
 );

@@ -2,6 +2,8 @@ node_modules/
 dist/
 # The control plane's built files (`apps/web/src/Build.ts`).
 dist-admin/
+# Where a build bundles before copying into the two (`Build.ts`).
+*.building/
 # The package npm would publish (`apps/cli/scripts/BuildPackage.ts`).
 dist-npm/
 # What a build writes for the source to import (the docs' manifest).

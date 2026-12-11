@@ -8,8 +8,8 @@
  * API.
  *
  * It is quick, with no device flow: `dh login` waits at least one 2-second
- * poll, and it has journeys of its own (`first-login`, `login-edge-cases`,
- * `sign-in-page`). So a worker signs an owner up once per call of `once()`,
+ * poll, and it has journeys of its own (`sign-in-page`, and `context` for
+ * signing in again). So a worker signs an owner up once per call of `once()`,
  * and each journey works in an environment of its own (`environment`), with
  * a `dh` of its own (`cli`): a config directory holding the owner's session
  * as `dh login` would have stored it, in the file docs/definition.md names,

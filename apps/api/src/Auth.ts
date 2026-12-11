@@ -47,7 +47,8 @@
  * minutes from then, so a code already sent is never voided by asking
  * twice. It is stored encrypted, and never logged or put in a span. No
  * address is sent more than one code a minute or five an hour, however it
- * is asked for (`AccountMails`). Since a used-up code is replaced with a
+ * is asked for (`AccountMails`; a local stack may shorten the minute,
+ * `SignInWaits.ts`). Since a used-up code is replaced with a
  * new one whether or not its mail is sent, it is not the tries a code
  * allows that bound guessing: no address has a code tried more than
  * fifteen times an hour (`CodeTries`), counted for any address, with an
@@ -147,7 +148,7 @@
  * address it is served at.
  *
  * Better Auth's statements go through `RetryingD1`, as ours do, so a
- * statement that met a busy database is sent again. One that still cannot
+ * statement D1 turned away for now is sent again. One that still cannot
  * run is thrown as an `APIError` 503: Better Auth passes an `APIError` on
  * through its own error handling and answers with its status, where any
  * other error becomes a 500 (or, on sign-up, a 422 that blames the caller).
@@ -225,6 +226,7 @@ import {
 import { clientAddress } from "./ClientAddress.ts";
 import * as Passkeys from "./Passkeys.ts";
 import * as RelyingParty from "./RelyingParty.ts";
+import * as SignInWaits from "./SignInWaits.ts";
 import { trustedOrigins } from "./TrustedOrigins.ts";
 
 /** Where Better Auth's own endpoints are served. */
@@ -752,6 +754,10 @@ const make = Effect.gen(function* () {
   const operatorList = yield* OperatorListSecret.bind;
   // The sender, bound only if the deployment names one.
   const mailer = yield* AccountMailer.bind;
+  // A minute between codes, and two seconds between `dh login`'s asks,
+  // unless a local stack says less (`SignInWaits.ts`).
+  const codeMailInterval = yield* SignInWaits.codeMailInterval;
+  const devicePollSeconds = yield* SignInWaits.devicePollSeconds;
   const policy = yield* Effect.provide(
     Effect.gen(function* () {
       return yield* SignInPolicy;
@@ -777,7 +783,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             return yield* AccountMails;
           }),
-          AccountMails.layer.pipe(
+          AccountMails.layerWith(codeMailInterval).pipe(
             Layer.provide([
               CodeMailRepositoryD1.layer,
               Layer.succeed(Mailer, mailer.value),
@@ -912,7 +918,7 @@ const make = Effect.gen(function* () {
       deviceAuthorization({
         validateClient: (clientId) => clientId === DeviceAuthorization.clientId,
         expiresIn: "10m",
-        interval: "2s",
+        interval: `${devicePollSeconds}s`,
         // Resolved against the base URL, which ends in `basePath`: a path
         // from the root replaces that, so the address given out is
         // `<origin>/device?user_code=...`, which the API Worker sends on to

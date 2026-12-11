@@ -54,6 +54,17 @@ describe("the build", () => {
     ]);
   });
 
+  test("leaves nothing of its own work in either directory, or beside them", () => {
+    expect(readdirSync(join(into, Build.webDirectory)).sort()).toEqual([
+      "assets",
+      "favicon.ico",
+    ]);
+    expect(readdirSync(join(into, Build.adminDirectory))).toEqual(["assets"]);
+    expect(readdirSync(into).sort()).toEqual(
+      [Build.webDirectory, Build.adminDirectory].sort(),
+    );
+  });
+
   test("writes the mark as an icon file at the web Worker's root", () => {
     const icon = readFileSync(join(into, Build.webDirectory, "favicon.ico"));
     const view = new DataView(icon.buffer, icon.byteOffset, icon.byteLength);

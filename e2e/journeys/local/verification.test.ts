@@ -3,16 +3,19 @@
  * it does: `dh apply` warns that the source has no secret, `dh secrets
  * set` takes one from a variable, a webhook signed with it is verified and
  * delivered, and one signed with another secret is held, which `dh send`,
- * `dh requests list` and `dh tail` each say, with why.
+ * `dh requests list` and `dh tail` each say, with why. The other secret
+ * turns out to be the endpoint's own: they set it, check the held webhook
+ * again and get it, then try events of their own with `dh trigger`.
  *
  * The documented promises (docs/signatures.md, "What a person does"):
  * - `dh apply` warns on stderr of a source that verifies and has no
  *   secret, with the command that sets one.
  * - `dh secrets set <source> --from-env NAME` sets it, never from an
- *   argument, and says what the source now verifies with.
+ *   argument, and says what the source now verifies with, never the
+ *   secret.
  * - `dh send` says `verified (stripe)` of a verified webhook; of a held one,
- *   that ingest answered 401, held as which request, the reason, and the
- *   preset's hint, and exits 1.
+ *   that ingest answered 401, held as which request, the reason, the
+ *   preset's hint and `dh requests verify` to check it again, and exits 1.
  * - `dh requests list --verification failed` lists only the failed ones,
  *   marked `held`.
  * - `dh tail` marks a held webhook `held:` and says why, from the change.
@@ -21,6 +24,17 @@
  *   check accepts with the secret the app already has, and with ours,
  *   which a Standard Webhooks check accepts with the destination's secret
  *   from `dh secrets reveal`; and marked `x-durablehooks-verified: true`.
+ * - Once the secret is right, `dh requests verify --failed` checks every
+ *   held one again and says so in one line ("Checked 1 again: 1 verified
+ *   and delivered."), and what arrives verifies with the secret the app
+ *   has.
+ * - `dh trigger stripe --list` lists Stripe's events with what each is.
+ * - `dh trigger stripe payment_intent.succeeded` is received verified and
+ *   delivered, and arrives as a Stripe test-mode event, signed for the
+ *   source's secret.
+ * - `dh trigger stripe invoice.paid --fault tampered` is held, says why,
+ *   and exits 0: the failure is what was asked for. The request is shown
+ *   as a test.
  *
  * The webhooks are signed here, with this file's own code, as Stripe signs
  * them: `t=<seconds>,v1=<hex HMAC of "<seconds>.<body>">`. The checks at
@@ -38,7 +52,7 @@ import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
 const secret = "whsec_journey_signing_secret_9f2c";
-const otherSecret = "whsec_someone_elses_secret_1b7d";
+const endpointSecret = "whsec_the_endpoints_own_secret_1b7d";
 const body = '{"id":"evt_1","type":"payment_intent.succeeded"}';
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -57,7 +71,7 @@ const stripeSigned = (key: string, ageSeconds = 0) => {
 const stripeSignature = (key: string) => stripeSigned(key).header;
 
 journey(
-  "a Stripe source that verifies: warned of, given its secret, a signed webhook verified and a forged one held",
+  "a Stripe source that verifies: warned of, given its secret, a signed webhook verified and another held; the secret put right, the held one checked again and delivered; dh trigger sends Stripe's events, and a fault",
   Effect.gen(function* () {
     const open = yield* OpenStack;
     const acme = yield* Acme;
@@ -66,7 +80,10 @@ journey(
     const dh = yield* Dh.make({
       local: open,
       environment,
-      env: { STRIPE_WEBHOOK_SECRET: secret },
+      env: {
+        STRIPE_WEBHOOK_SECRET: secret,
+        ENDPOINT_SECRET: endpointSecret,
+      },
     });
     yield* dh.write(
       "durablehooks.config.ts",
@@ -160,7 +177,7 @@ journey(
       "-d",
       `@${event}`,
       "-H",
-      stripeSignature(otherSecret),
+      stripeSignature(endpointSecret),
     );
     expect(forged.code).toBe(1);
     const [, heldId = ""] =
@@ -169,6 +186,7 @@ journey(
     expect(forged.stderr).toContain(
       "Reason      No signature matched the secret ending 9f2c.\n            Each Stripe endpoint has its own secret",
     );
+    expect(forged.stderr).toContain(`dh requests verify ${heldId}`);
     expect(forged.stdout).toBe("");
 
     // Listed among the failed, and only it.
@@ -196,6 +214,101 @@ journey(
     // The held one was given no delivery.
     const owed = yield* dh.run("requests", "deliveries", heldId);
     expect(owed.stdout).toContain("No deliveries");
+
+    // The endpoint's own secret was the other one: put right, and every
+    // held webhook checked again.
+    const reset = yield* dh.run(
+      "secrets",
+      "set",
+      "stripe",
+      "--from-env",
+      "ENDPOINT_SECRET",
+    );
+    expect(reset.code).toBe(0);
+    expect(`${reset.stdout}${reset.stderr}`).not.toContain(endpointSecret);
+    const checked = yield* dh.run("requests", "verify", "--failed");
+    expect(checked.code).toBe(0);
+    expect(checked.stdout).toBe("Checked 1 again: 1 verified and delivered\n");
+    const released = yield* acme.received(receiver, {
+      wait: 2,
+      timeout: 30_000,
+    });
+    expect(released.count).toBe(2);
+    const [, again] = released.requests;
+    expect(again?.headers["x-durablehooks-request-id"]).toBe(heldId);
+    expect(
+      verifyStripe(
+        again?.headers["stripe-signature"],
+        new Uint8Array(Buffer.from(again?.bodyBase64 ?? "", "base64")),
+        endpointSecret,
+        nowSeconds(),
+      ),
+    ).toBe("ok");
+    expect(again?.headers["x-durablehooks-verified"]).toBe("true");
+
+    // Stripe's events, listed.
+    const listed = yield* dh.run("trigger", "stripe", "--list");
+    expect(listed.code).toBe(0);
+    expect(listed.stdout).toMatch(
+      /^payment_intent\.succeeded +A payment of \$20\.00 succeeded$/m,
+    );
+    expect(listed.stdout).toMatch(/^invoice\.paid +/m);
+
+    // One sent: verified, delivered, as a Stripe test-mode event.
+    const triggered = yield* dh.run(
+      "trigger",
+      "stripe",
+      "payment_intent.succeeded",
+    );
+    expect(triggered.code).toBe(0);
+    const [, triggeredId = ""] =
+      /^Received {4}(req_\w+) {2}verified \(stripe\)$/m.exec(
+        triggered.stdout,
+      ) ?? [];
+    expect(triggeredId).not.toBe("");
+    const third = yield* acme.received(receiver, {
+      wait: 3,
+      timeout: 30_000,
+    });
+    const [, , fixture] = third.requests;
+    const fixtureBody = new Uint8Array(
+      Buffer.from(fixture?.bodyBase64 ?? "", "base64"),
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(fixtureBody)) as {
+      readonly type: string;
+      readonly livemode: boolean;
+    };
+    expect(parsed).toMatchObject({
+      type: "payment_intent.succeeded",
+      livemode: false,
+    });
+    expect(
+      verifyStripe(
+        fixture?.headers["stripe-signature"],
+        fixtureBody,
+        endpointSecret,
+        nowSeconds(),
+      ),
+    ).toBe("ok");
+
+    // One made to fail: held, and why; what was asked for, so exit 0.
+    const tampered = yield* dh.run(
+      "trigger",
+      "stripe",
+      "invoice.paid",
+      "--fault",
+      "tampered",
+    );
+    expect(tampered.code).toBe(0);
+    const [, tamperedId = ""] =
+      /^Received {4}(req_\w+) {2}held$/m.exec(tampered.stdout) ?? [];
+    expect(tamperedId).not.toBe("");
+    expect(tampered.stdout).toContain(
+      "Reason      No signature matched the secret ending 1b7d.",
+    );
+    expect(tampered.stdout).toContain("Fault       tampered (as asked)");
+    const shown = yield* dh.run("requests", "get", tamperedId);
+    expect(shown.stdout.split("\n")[0]).toMatch(/ {2}test {2}held$/);
   }),
-  { timeout: 90_000 },
+  { timeout: 120_000 },
 );

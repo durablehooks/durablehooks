@@ -32,54 +32,32 @@ const Key = Schema.Struct({
   hint: Schema.String,
   revokedAt: Schema.NullOr(Schema.String),
 });
-const Issued = Schema.Struct({ key: Key, secret: Schema.String });
-
 const Page = Schema.Struct({
   items: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
 
-/** An environment of its own, a key for it, and a program holding the key. */
-const setUp = Effect.gen(function* () {
-  const hosted = yield* HostedStack;
-  const { environment, cli } = yield* owner;
-  const dh = yield* cli();
-  const place = yield* environment("keys");
-  const issued = yield* dh.json(Issued, "-e", place.id, "keys", "create", "ci");
-  // A program on another machine: no session, only what it is given.
-  const program = yield* Dh.make({
-    local: yield* OpenStack,
-    env: {
-      DURABLEHOOKS_API_URL: hosted.apiUrl,
-      DURABLEHOOKS_API_KEY: issued.secret,
-    },
-  });
-  return { hosted, place, issued, program };
-});
-
 journey(
-  "dh keys create shows the secret once, and dh keys list never does",
+  "a key is shown once and never listed; a program holding it acts in its environment, is refused in any other as if it did not exist, cannot manage anything, and is refused with 401 once revoked",
   Effect.gen(function* () {
-    const { environment, cli } = yield* owner;
+    const hosted = yield* HostedStack;
+    const { environment, cli, ingest, production, workspace } = yield* owner;
     const dh = yield* cli();
     const place = yield* environment("keys");
-    const created = yield* dh.run(
-      "-e",
-      place.id,
-      "keys",
-      "create",
-      "deploy-bot",
-    );
+
+    // 1. Created: the secret shown once, and never by a list.
+    const created = yield* dh.run("-e", place.id, "keys", "create", "ci");
     expect(created.code).toBe(0);
     const secret = /^\s+(dh_\S+)$/m.exec(created.stdout)?.[1] ?? "";
     expect(secret).toMatch(/^dh_/);
     expect(created.stdout).toContain("Copy it now: it is not shown again.");
-    expect(created.stderr).toContain(`→ ${place.name} (${place.id})`);
-
+    expect(created.stderr).toBe(
+      `→ ${place.name} (${place.id}) at ${hosted.apiUrl}\n`,
+    );
     const listed = yield* dh.run("-e", place.id, "keys", "list");
     const listedJson = yield* dh.run("-e", place.id, "keys", "list", "--json");
     for (const output of [listed, listedJson]) {
       expect(output.code).toBe(0);
-      expect(output.stdout).toContain("deploy-bot");
+      expect(output.stdout).toContain("ci");
       expect(output.stdout).not.toContain(secret);
     }
     const [key] = yield* Schema.decodeUnknownEffect(
@@ -87,20 +65,22 @@ journey(
     )(listedJson.stdout);
     expect(secret.startsWith(key?.hint ?? "-")).toBe(true);
     expect(key?.hint.length ?? 0).toBeLessThan(secret.length / 2);
-  }),
-);
+    const keyId = key?.id ?? "";
 
-journey(
-  "with only the API's address and a key, a program acts in the key's environment",
-  Effect.gen(function* () {
-    const { hosted, place, issued, program } = yield* setUp;
-    const { ingest } = yield* owner;
+    // 2. A program on another machine: no session, only the API's address
+    // and the key. It acts in the key's environment.
+    const program = yield* Dh.make({
+      local: yield* OpenStack,
+      env: {
+        DURABLEHOOKS_API_URL: hosted.apiUrl,
+        DURABLEHOOKS_API_KEY: secret,
+      },
+    });
     const sent = yield* (yield* Acme).emit({
       to: `${ingest(place)}/stripe`,
       json: { for: "the program" },
     });
     expect(sent.answers).toMatchObject([{ status: 200 }]);
-
     // `dh whoami --json`: the API's principal, and where commands go.
     const who = yield* program.json(
       Schema.Struct({
@@ -115,19 +95,104 @@ journey(
       "whoami",
     );
     expect(who).toEqual({
-      principal: {
-        _tag: "KeyHolder",
-        keyId: issued.key.id,
-        environmentId: place.id,
-      },
+      principal: { _tag: "KeyHolder", keyId, environmentId: place.id },
       apiUrl: hosted.apiUrl,
       environmentId: place.id,
     });
-    const page = yield* program.json(Page, "requests", "list");
-    expect(page.items).toHaveLength(1);
-    const applied = yield* program.run("routing");
-    expect(applied.code).toBe(0);
+    expect((yield* program.json(Page, "requests", "list")).items).toHaveLength(
+      1,
+    );
+    expect((yield* program.run("routing")).code).toBe(0);
+
+    // 3. Refused in another environment of the same owner, exactly as in
+    // one that does not exist, by dh and by the API.
+    const elsewhere = yield* program.run(
+      "-e",
+      production.id,
+      "requests",
+      "list",
+    );
+    expect(elsewhere.code).toBe(1);
+    expect(elsewhere.stdout).toBe("");
+    expect(elsewhere.stderr).toContain(
+      "You do not have access to this environment.",
+    );
+    const nowhere = yield* program.run(
+      "-e",
+      "env_01M8F9MCJBW473FFFN7ETJA5S0",
+      "requests",
+      "list",
+    );
+    expect(nowhere.stderr).toBe(elsewhere.stderr);
+    for (const environmentId of [
+      production.id,
+      "env_01M8F9MCJBW473FFFN7ETJA5S0",
+    ]) {
+      const answer = yield* Http.send(
+        "GET",
+        `${hosted.apiUrl}/v1/environments/${environmentId}/requests`,
+        { token: secret },
+      );
+      expect(answer.status).toBe(403);
+    }
+
+    // 4. It cannot manage anything: keys, workspaces and environments are
+    // for people, and nothing was made.
+    for (const command of [
+      ["keys", "create", "another"],
+      ["keys", "list"],
+      ["workspaces", "create", "Mine now"],
+      ["environments", "create", "mine-now", "-w", workspace.id],
+    ]) {
+      const refused = yield* program.run("-e", place.id, ...command);
+      expect({ command, code: refused.code }).toEqual({ command, code: 1 });
+      expect(refused.stderr).toContain(
+        "An API key cannot do this. Sign in instead.",
+      );
+    }
+    const keys = yield* dh.json(
+      Schema.Array(Key),
+      "-e",
+      place.id,
+      "keys",
+      "list",
+    );
+    expect(keys.map((each) => each.name)).toEqual(["ci"]);
+    const workspaces = yield* dh.json(
+      Schema.Array(Schema.Unknown),
+      "workspaces",
+      "list",
+    );
+    expect(workspaces).toHaveLength(1);
+
+    // 5. Revoked: refused at once, with 401, as an unknown key is.
+    const revoked = yield* dh.run("-e", place.id, "keys", "revoke", keyId);
+    expect(revoked.code).toBe(0);
+    expect(revoked.stdout).toContain(`Revoked ci (${keyId})`);
+    expect(revoked.stderr).toBe(
+      `→ ${place.name} (${place.id}) at ${hosted.apiUrl}\n`,
+    );
+    const afterwards = yield* program.run("requests", "list");
+    expect(afterwards.code).toBe(1);
+    expect(afterwards.stderr).toContain(
+      "Invalid API key. Use another, or sign in.",
+    );
+    const answer = yield* Http.send(
+      "GET",
+      `${hosted.apiUrl}/v1/environments/${place.id}/requests`,
+      { token: secret },
+    );
+    expect(answer.status).toBe(401);
+    const [gone] = yield* dh.json(
+      Schema.Array(Key),
+      "-e",
+      place.id,
+      "keys",
+      "list",
+    );
+    expect(gone?.revokedAt).not.toBeNull();
   }),
+  { timeout: 120_000 },
 );
 
 journey(
@@ -152,119 +217,5 @@ journey(
     });
     const who = yield* program.run("whoami", "--json");
     expect(who.stdout).toContain(`"apiUrl": "${hosted.apiUrl}"`);
-  }),
-);
-
-journey(
-  "a key is refused in another environment of the same owner, as if that environment did not exist",
-  Effect.gen(function* () {
-    const { hosted, issued, program } = yield* setUp;
-    const { production } = yield* owner;
-    const elsewhere = yield* program.run(
-      "-e",
-      production.id,
-      "requests",
-      "list",
-    );
-    expect(elsewhere.code).toBe(1);
-    expect(elsewhere.stdout).toBe("");
-    expect(elsewhere.stderr).toContain(
-      "You do not have access to this environment.",
-    );
-    const nowhere = yield* program.run(
-      "-e",
-      "env_01M8F9MCJBW473FFFN7ETJA5S0",
-      "requests",
-      "list",
-    );
-    expect(nowhere.stderr).toBe(elsewhere.stderr);
-
-    for (const environmentId of [
-      production.id,
-      "env_01M8F9MCJBW473FFFN7ETJA5S0",
-    ]) {
-      const answer = yield* Http.send(
-        "GET",
-        `${hosted.apiUrl}/v1/environments/${environmentId}/requests`,
-        { token: issued.secret },
-      );
-      expect(answer.status).toBe(403);
-    }
-  }),
-);
-
-journey(
-  "a key cannot create keys, workspaces or environments",
-  Effect.gen(function* () {
-    const { place, program } = yield* setUp;
-    const { workspace } = yield* owner;
-    for (const command of [
-      ["keys", "create", "another"],
-      ["keys", "list"],
-      ["workspaces", "create", "Mine now"],
-      ["environments", "create", "mine-now", "-w", workspace.id],
-    ]) {
-      const refused = yield* program.run("-e", place.id, ...command);
-      expect({ command, code: refused.code }).toEqual({ command, code: 1 });
-      expect(refused.stderr).toContain(
-        "An API key cannot do this. Sign in instead.",
-      );
-    }
-    const { cli } = yield* owner;
-    const dh = yield* cli();
-    const keys = yield* dh.json(
-      Schema.Array(Key),
-      "-e",
-      place.id,
-      "keys",
-      "list",
-    );
-    expect(keys.map((key) => key.name)).toEqual(["ci"]);
-    const workspaces = yield* dh.json(
-      Schema.Array(Schema.Unknown),
-      "workspaces",
-      "list",
-    );
-    expect(workspaces).toHaveLength(1);
-  }),
-);
-
-journey(
-  "after dh keys revoke, the key answers 401",
-  Effect.gen(function* () {
-    const { hosted, place, issued, program } = yield* setUp;
-    const { cli } = yield* owner;
-    const dh = yield* cli();
-    expect((yield* program.run("requests", "list")).code).toBe(0);
-
-    const revoked = yield* dh.run(
-      "-e",
-      place.id,
-      "keys",
-      "revoke",
-      issued.key.id,
-    );
-    expect(revoked.code).toBe(0);
-    expect(revoked.stdout).toContain(`Revoked ci (${issued.key.id})`);
-
-    const refused = yield* program.run("requests", "list");
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain(
-      "Invalid API key. Use another, or sign in.",
-    );
-    const answer = yield* Http.send(
-      "GET",
-      `${hosted.apiUrl}/v1/environments/${place.id}/requests`,
-      { token: issued.secret },
-    );
-    expect(answer.status).toBe(401);
-    const [listed] = yield* dh.json(
-      Schema.Array(Key),
-      "-e",
-      place.id,
-      "keys",
-      "list",
-    );
-    expect(listed?.revokedAt).not.toBeNull();
   }),
 );

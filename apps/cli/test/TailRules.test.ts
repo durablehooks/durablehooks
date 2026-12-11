@@ -214,18 +214,49 @@ const cancelledByKey = new DeliveryCancelled({
   attempts: 0,
 });
 
-const attempt = (number: number, deliveryStatus: Delivery["status"]) =>
+const later = DateTime.makeUnsafe("2026-11-28T12:00:30Z");
+
+/**
+ * An attempt's row as the object writes it now: where it went included.
+ * `before` gives one written before it carried that, or the request.
+ */
+const attempt = (
+  number: number,
+  deliveryStatus: Delivery["status"],
+  before?: "where" | "request",
+) =>
   new AttemptRecorded({
     attemptId: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R101"),
     deliveryId,
+    ...(before === "request" ? {} : { requestId }),
     environmentId,
     occurredAt: at,
     number,
     succeeded: deliveryStatus === "delivered",
     responseStatus: deliveryStatus === "delivered" ? 200 : 500,
     deliveryStatus,
-    nextAttemptAt: deliveryStatus === "pending" ? at : null,
+    ...(before === undefined
+      ? { destination: "app", url: "http://localhost:3000/hooks" }
+      : {}),
+    nextAttemptAt: deliveryStatus === "pending" ? later : null,
   });
+
+/** The delivery as attempt `number` left it, as tail prints it. */
+const attemptedAs = (
+  number: number,
+  status: Delivery["status"],
+  url = "http://localhost:3000/hooks",
+): TailRules.AttemptedDelivery => ({
+  id: deliveryId,
+  requestId,
+  destination: "app",
+  url,
+  status,
+  responseStatus: status === "delivered" ? 200 : 500,
+  attemptCount: number,
+  nextAttemptAt: status === "pending" ? later : null,
+  at,
+});
 
 const watching = (after: number, missed = false) =>
   new Relay.Watching({
@@ -359,33 +390,53 @@ describe("TailRules.onFrame", () => {
       { _tag: "Show", show: { _tag: "Request", requestId } },
     ],
     [
-      "an attempt that leaves the delivery pending is a retry to show",
+      "an attempt that leaves the delivery pending is printed as a retry, from its row",
       cursorAt(41),
       change(42, attempt(1, "pending")),
       cursorAt(42),
       {
-        _tag: "Show",
-        show: { _tag: "Attempt", deliveryId, number: 1, settled: false },
+        _tag: "Print",
+        event: { _tag: "Retrying", delivery: attemptedAs(1, "pending") },
       },
     ],
     [
-      "an attempt that delivers settles it",
+      "an attempt that delivers is printed settling it, from its row",
       cursorAt(41),
       change(42, attempt(1, "delivered")),
       cursorAt(42),
       {
-        _tag: "Show",
-        show: { _tag: "Attempt", deliveryId, number: 1, settled: true },
+        _tag: "Print",
+        event: { _tag: "Settled", delivery: attemptedAs(1, "delivered") },
       },
     ],
     [
-      "an attempt that fails it for good settles it",
+      "an attempt that fails it for good is printed settling it, from its row",
       cursorAt(41),
       change(42, attempt(3, "failed")),
       cursorAt(42),
       {
+        _tag: "Print",
+        event: { _tag: "Settled", delivery: attemptedAs(3, "failed") },
+      },
+    ],
+    [
+      "an attempt from before its row said where it went is read for that",
+      cursorAt(41),
+      change(42, attempt(2, "pending", "where")),
+      cursorAt(42),
+      {
         _tag: "Show",
-        show: { _tag: "Attempt", deliveryId, number: 3, settled: true },
+        show: { _tag: "Attempt", attempt: attempt(2, "pending", "where") },
+      },
+    ],
+    [
+      "an attempt from before its row named its request is read for that",
+      cursorAt(41),
+      change(42, attempt(1, "delivered", "request")),
+      cursorAt(42),
+      {
+        _tag: "Show",
+        show: { _tag: "Attempt", attempt: attempt(1, "delivered", "request") },
       },
     ],
     [
@@ -486,7 +537,12 @@ describe("TailRules.toStep: which rows need a read", () => {
     ["one without query is read", without("query"), "Show"],
     ["one without source is read", without("source"), "Show"],
     ["one without contentType is read", without("contentType"), "Show"],
-    ["an attempt is always read", attempt(1, "delivered"), "Show"],
+    ["an attempt prints from its row", attempt(1, "delivered"), "Print"],
+    [
+      "an attempt from before its row said where it went is read",
+      attempt(1, "delivered", "where"),
+      "Show",
+    ],
     ["a delivery created prints nothing", created, "Skip"],
   ];
   for (const [name, event, expected] of cases) {
@@ -592,73 +648,76 @@ const delivery = (status: Delivery["status"], attemptCount: number): Delivery =>
   });
 
 describe("TailRules.attempted", () => {
-  const retry = (number: number) =>
-    ({ _tag: "Attempt", deliveryId, number, settled: false }) as const;
-  const settle = (number: number) =>
-    ({ _tag: "Attempt", deliveryId, number, settled: true }) as const;
+  // An older row is read for where its attempt went, and the read comes
+  // after the row was written: the delivery may have moved on by then
+  // (with retries 20 ms apart, under load it always has). The attempt
+  // happened all the same, and is printed as its row says it.
+  const show = (row: AttemptRecorded) =>
+    ({ _tag: "Attempt", attempt: row }) as const;
   const cases: ReadonlyArray<
-    readonly [
-      string,
-      Extract<TailRules.Show, { _tag: "Attempt" }>,
-      Delivery,
-      Option.Option<TailRules.TailEvent["_tag"]>,
-    ]
+    readonly [string, AttemptRecorded, Delivery, TailRules.TailEvent]
   > = [
     [
-      "a retry read as it left it is Retrying",
-      retry(1),
+      "a retry read as it left the delivery is Retrying",
+      attempt(1, "pending", "where"),
       delivery("pending", 1),
-      Option.some("Retrying"),
+      { _tag: "Retrying", delivery: attemptedAs(1, "pending") },
     ],
     [
-      "a settling attempt read as it left it is Settled",
-      settle(1),
+      "a settling attempt read as it left the delivery is Settled",
+      attempt(1, "delivered", "where"),
       delivery("delivered", 1),
-      Option.some("Settled"),
+      { _tag: "Settled", delivery: attemptedAs(1, "delivered") },
     ],
     [
-      "the last retry failing is Settled",
-      settle(3),
-      delivery("failed", 3),
-      Option.some("Settled"),
-    ],
-    [
-      "a retry read after the next attempt prints nothing: that one will",
-      retry(1),
+      "a retry read after the next attempt is still printed as a retry",
+      attempt(1, "pending", "where"),
       delivery("pending", 2),
-      Option.none(),
+      { _tag: "Retrying", delivery: attemptedAs(1, "pending") },
     ],
     [
-      "a retry read after the delivery settled prints nothing: that will",
-      retry(2),
+      "a retry read after the delivery settled is still printed as a retry",
+      attempt(2, "pending", "where"),
       delivery("delivered", 3),
-      Option.none(),
+      { _tag: "Retrying", delivery: attemptedAs(2, "pending") },
     ],
     [
-      "an outcome read after a replay and another attempt prints nothing",
-      settle(1),
+      "an outcome read after a replay and another attempt is still printed",
+      attempt(1, "delivered", "where"),
       delivery("delivered", 2),
-      Option.none(),
+      { _tag: "Settled", delivery: attemptedAs(1, "delivered") },
     ],
     [
-      "an outcome read after a replay, with no attempt yet, prints nothing",
-      settle(1),
+      "an outcome read after a replay, with no attempt yet, is still printed",
+      attempt(1, "failed", "where"),
       delivery("pending", 1),
-      Option.none(),
+      { _tag: "Settled", delivery: attemptedAs(1, "failed") },
+    ],
+    [
+      "a row with no request takes it from the delivery",
+      attempt(1, "delivered", "request"),
+      delivery("delivered", 1),
+      { _tag: "Settled", delivery: attemptedAs(1, "delivered") },
     ],
   ];
-  for (const [name, show, read, expected] of cases) {
+  for (const [name, row, read, expected] of cases) {
     test(name, () => {
-      const event = TailRules.attempted(show, read);
-      expect(Option.map(event, (each) => each._tag)).toEqual(expected);
-      if (
-        Option.isSome(event) &&
-        (event.value._tag === "Retrying" || event.value._tag === "Settled")
-      ) {
-        expect(event.value.delivery).toBe(read);
-      }
+      expect(TailRules.attempted(show(row), read)).toEqual(expected);
     });
   }
+
+  test("where the row says the attempt went wins over the delivery's now", () => {
+    const row = new AttemptRecorded({
+      ...attempt(1, "pending"),
+      requestId,
+      destination: "app",
+      url: "http://localhost:3000/old",
+    });
+    expect(TailRules.attempted(show(row), delivery("pending", 2))).toEqual({
+      _tag: "Retrying",
+      delivery: attemptedAs(1, "pending", "http://localhost:3000/old"),
+    });
+  });
 });
 
 describe("TailRules.after", () => {

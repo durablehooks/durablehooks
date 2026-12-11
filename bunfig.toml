@@ -12,7 +12,9 @@ typeAware = true
 # plane (`apps/web`):
 # shadcn's linter checks every class against the theme, and the local
 # plugin makes sure it can see them (see `apps/web/lint/plugin.js`).
-plugins = ["@shadcn/lint", "./apps/web/lint/plugin.js"]
+# The tests' rule keeps the integration and end-to-end layers off the clock
+# (`test/lint/plugin.js`).
+plugins = ["@shadcn/lint", "./apps/web/lint/plugin.js", "./test/lint/plugin.js"]
 
 [lint.rules]
 # A class names something the theme has: a colour, a size on the scale, a
@@ -55,6 +57,31 @@ plugins = ["@shadcn/lint", "./apps/web/lint/plugin.js"]
 [[lint.overrides]]
 files = ["apps/web/src/ui/**"]
 rules = { "shadcn/no-arbitrary-values" = "off" }
+
+# A test that boots the stack, or drives it from outside, waits for the
+# event that proves a thing happened, never for a time (`test/lint/plugin.js`).
+# The waits nothing can replace are listed here by their file and their call
+# as written, each with why.
+[[lint.overrides]]
+files = [
+  "test/integration/**",
+  "test/support/**",
+  "e2e/journeys/**",
+  "e2e/support/**",
+]
+rules = { "tests/no-waiting" = [
+  "error",
+  { allow = [
+    { file = "test/integration/relay.test.ts", call = "Effect.sleep(evictionWait)", reason = "Eviction is workerd's own idle timer, about ten seconds, with nothing to wait on and no way to set it shorter: `abortAllDurableObjects` closes hibernated sockets, which eviction keeps. Every eviction claim shares this one wait." },
+    { file = "e2e/support/Instances.ts", call = "Effect.sleep(\"250 millis\")", reason = "Another process's `e2e:up` still starting: what it writes to its file is the only sign it is up, and the loop reads it again a moment apart, bounded by `startingPatience`." },
+  ] },
+] }
+
+# An integration file's settings are its lane's, never written to the
+# process the lane's files share (`tests/no-env-writes`).
+[[lint.overrides]]
+files = ["test/integration/*.test.ts"]
+rules = { "tests/no-env-writes" = "error" }
 
 [test]
 # `bun test` is the unit layer: the `test` folders beside the code, fast and

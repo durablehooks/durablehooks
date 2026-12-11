@@ -12,11 +12,11 @@ import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { Cause, Effect, Exit } from "effect";
 import { unavailable } from "../src/Unavailable.ts";
 
-const busy = new ControlDatabaseUnavailable({
+const refused = new ControlDatabaseUnavailable({
   message: "The control database could not run a statement. Try again.",
   transience: "NotApplied",
   attempts: 6,
-  cause: new Error("D1_ERROR: database is locked"),
+  cause: new Error("D1_ERROR: D1 DB is overloaded. Too many requests queued."),
 });
 
 /** How the call ends once `unavailable` has had its say. */
@@ -45,14 +45,14 @@ describe("unavailable", () => {
     }),
   );
 
-  it.effect("the control database, busy after its retries, is a 503", () =>
+  it.effect("the control database, refusing after its retries, is a 503", () =>
     Effect.gen(function* () {
       expect(
         yield* ending(
           new PersistenceError({
             operation: "ApiKeyRepository.findByHash",
             // Drizzle wraps what the driver threw in a query error.
-            cause: new Error("Failed query", { cause: busy }),
+            cause: new Error("Failed query", { cause: refused }),
           }),
         ),
       ).toBe("failed with ServiceUnavailable");

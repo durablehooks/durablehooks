@@ -32,9 +32,18 @@
  * docs, like the site's pages, are part of the Worker, so a change to them
  * shows once the stack is restarted.
  *
+ * A file is written only where what was built differs from what is there
+ * (`writeChanged`): a running stack watches what it bundles, so a build
+ * that changed nothing changes nothing, and stacks started side by side
+ * (the integration lanes) do not make each other rebuild. Each is written
+ * beside its place and renamed into it, so a Worker serving it never reads
+ * one half written.
+ *
  * This module runs in Bun and is never part of the bundle it builds.
  */
 import { watch } from "node:fs";
+import { mkdir, mkdtemp, readdir, rename, rm, rmdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import {
   compileDirectory,
   writeManifest,
@@ -72,6 +81,21 @@ const docsScript = new URL(
   import.meta.resolve("@durablehooks/docs-kit/client/docs"),
 ).pathname;
 
+/**
+ * Writes `bytes` to `path` unless it holds them already, through a file
+ * beside it renamed into place.
+ */
+const writeChanged = async (path: string, bytes: Uint8Array) => {
+  const file = Bun.file(path);
+  if ((await file.exists()) && Bun.deepEquals(await file.bytes(), bytes)) {
+    return;
+  }
+  await mkdir(dirname(path), { recursive: true });
+  const beside = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  await Bun.write(beside, bytes);
+  await rename(beside, path);
+};
+
 /** The web Worker's assets directory under `into`. */
 const webAssets = (into: string) => `${into}/${webDirectory}/assets`;
 
@@ -86,9 +110,9 @@ export const buildDocs = (into: string = root): Promise<number> =>
       const manifest = yield* compileDirectory(site, docsContent);
       yield* writeManifest(manifest, docsManifest);
       yield* Effect.promise(() =>
-        Bun.write(
+        writeChanged(
           `${webAssets(into.replace(/\/+$/, ""))}/${searchIndexName}`,
-          JSON.stringify(buildIndex(manifest)),
+          new TextEncoder().encode(JSON.stringify(buildIndex(manifest))),
         ),
       );
       return manifest.pages.length;
@@ -130,7 +154,14 @@ export interface Options {
   readonly into?: string;
 }
 
-/** One bundle: its scripts and the stylesheet, into one directory. */
+/**
+ * One bundle: its scripts and the stylesheet, into one directory. Built
+ * into a directory of its own first, then copied where it differs. That
+ * directory is outside the Worker's assets (`dist.building/` beside
+ * `dist/`), since a Worker serves its directory whole and a build cut
+ * short leaves it behind; and at the same depth as `out`, so the source
+ * maps' paths are the same.
+ */
 const bundle = async (options: {
   readonly scripts: ReadonlyArray<string>;
   readonly out: string;
@@ -138,11 +169,27 @@ const bundle = async (options: {
   readonly devtools: boolean;
   readonly analytics: string;
 }) => {
+  const scratch = `${dirname(options.out)}.building`;
+  await mkdir(scratch, { recursive: true });
+  const built = await mkdtemp(join(scratch, `${basename(options.out)}-`));
+  try {
+    return await bundleInto(built, options);
+  } finally {
+    await rm(built, { recursive: true, force: true });
+    // Left while another build is using it.
+    await rmdir(scratch).catch(() => undefined);
+  }
+};
+
+const bundleInto = async (
+  built: string,
+  options: Parameters<typeof bundle>[0],
+) => {
   const result = await Bun.build({
     // The stylesheet is an entry of its own: nothing imports it, so the
     // same source renders on a server and in a test with no CSS in sight.
     entrypoints: [...options.scripts, `${source}/styles/main.css`],
-    outdir: options.out,
+    outdir: built,
     naming: { entry: options.naming },
     target: "browser",
     format: "esm",
@@ -164,10 +211,25 @@ const bundle = async (options: {
   if (!result.success) {
     throw new AggregateError(result.logs, "The web module did not build.");
   }
+  for (const entry of await readdir(built, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (entry.isFile()) {
+      const from = join(entry.parentPath, entry.name);
+      await writeChanged(
+        join(options.out, from.slice(built.length + 1)),
+        await Bun.file(from).bytes(),
+      );
+    }
+  }
   return async (name: string): Promise<number> => {
     const output = result.outputs.find((each) => each.path.endsWith(name));
-    return Bun.gzipSync(new Uint8Array((await output?.arrayBuffer()) ?? []))
-      .byteLength;
+    const copy =
+      output === undefined
+        ? undefined
+        : Bun.file(join(options.out, output.path.slice(built.length + 1)));
+    return Bun.gzipSync((await copy?.bytes()) ?? new Uint8Array()).byteLength;
   };
 };
 

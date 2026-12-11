@@ -1,0 +1,189 @@
+diff --git a/dist/core/workers/bindings/d1/D1.worker.mjs b/dist/core/workers/bindings/d1/D1.worker.mjs
+index 192654c2c9a6b5a2b85c9fcc5ff72d0c5cc8a906..e29c0ffaa066f617d2c5e7aa72d95fee97244f69 100644
+--- a/dist/core/workers/bindings/d1/D1.worker.mjs
++++ b/dist/core/workers/bindings/d1/D1.worker.mjs
+@@ -3,7 +3,7 @@ import worker1 from "../../shared.worker-CoFX73N_.mjs";
+ 
+ export const main = "bindings/d1/D1.worker.mjs";
+ export const modules = {
+-  "bindings/d1/D1.worker.mjs": "import{E as isFailure,T as optional,a as Literal,c as NullOr,d as Struct,i as Finite,l as Number$1,m as Union,n as Boolean$1,p as Tuple,s as Null,t as ArraySchema,u as String$1,v as decodeUnknownResult}from\"../../Schema-DT4ltgvH.mjs\";import{n as HttpError}from\"../../shared.worker-CoFX73N_.mjs\";import{WorkerEntrypoint}from\"cloudflare:workers\";var D1Entry=class extends WorkerEntrypoint{async fetch(request){return this.env.OBJECT.getByName(this.ctx.props.databaseId).fetch(request)}async query(request){let{queries,bookmark}=parseD1RpcRequest(request),headers=new Headers({\"Content-Type\":`application/json`});bookmark&&headers.set(D1_SESSION_COMMIT_TOKEN_HTTP_HEADER,bookmark);let response=await this.fetch(new Request(`http://d1/query?resultsFormat=ROWS_AND_COLUMNS`,{method:`POST`,headers,body:JSON.stringify(queries)})),body=parseD1QueryResponse(await response.json());if(`success`in body){if(body.success)return{results:[{meta:body.meta,data:{kind:`raw`,columns:body.results[0].map((_,index)=>String(index)),rows:body.results}}]};let error=Error(body.error);throw error.name=`D1_ERROR`,error}let result={results:body.map(({meta,results})=>({meta,data:{kind:`raw`,...results}}))},responseBookmark=response.headers.get(D1_SESSION_COMMIT_TOKEN_HTTP_HEADER);return responseBookmark&&(result.bookmark=responseBookmark),result}};const D1ValueSchema=Union([Finite,String$1,Null,ArraySchema(Finite)]),D1RpcRequestSchema=Struct({queries:ArraySchema(Struct({sql:String$1,params:optional(D1ValueSchema.pipe(ArraySchema,NullOr))})),bookmark:optional(String$1)}),parseD1RpcRequest=request=>{let result=decodeUnknownResult(D1RpcRequestSchema)(request);if(isFailure(result))throw TypeError(`Invalid D1 query request: ${result.failure.message}`);return result.success},D1MetaSchema=Struct({served_by:String$1,served_by_primary:Boolean$1,total_attempts:Number$1,timings:Struct({sql_duration_ms:Number$1}),duration:Number$1,changes:Number$1,last_row_id:Number$1,changed_db:Boolean$1,size_after:Number$1,rows_read:Number$1,rows_written:Number$1}),D1QueryResponseSchema=Union([ArraySchema(Struct({meta:D1MetaSchema,results:Struct({columns:ArraySchema(String$1),rows:D1ValueSchema.pipe(ArraySchema,ArraySchema)})})),Struct({success:Literal(!1),error:String$1}),Struct({success:Literal(!0),results:Tuple([ArraySchema(String$1)]),meta:Struct({})})]),parseD1QueryResponse=body=>{let result=decodeUnknownResult(D1QueryResponseSchema)(body);if(isFailure(result))throw Error(`Invalid D1 query response: ${result.failure.message}`);return result.success};function decodeResultsFormat(value){return value===`ROWS_AND_COLUMNS`||value===`NONE`?value:`ARRAY_OF_OBJECTS`}const D1_SESSION_COMMIT_TOKEN_HTTP_HEADER=`x-cf-d1-session-commit-token`;var D1Error=class extends HttpError{cause;constructor(cause){super(500),this.cause=cause}toResponse(){let response={success:!1,error:typeof this.cause==`object`&&this.cause!==null&&`message`in this.cause&&typeof this.cause.message==`string`?this.cause.message:String(this.cause)};return Response.json(response)}};function convertParams(params){return(params??[]).map(param=>Array.isArray(param)?new Uint8Array(param).buffer:param)}function convertRows(rows){return rows.map(row=>row.map(value=>value instanceof ArrayBuffer?Array.from(new Uint8Array(value)):value))}function rowsToObjects(columns,rows){return rows.map(row=>Object.fromEntries(columns.map((name,i)=>[name,row[i]])))}var D1DatabaseObject=class{state;#sql;constructor(state){this.state=state,this.#sql=state.storage.sql}#changes(){return this.#sql.exec(`SELECT total_changes() AS totalChanges, last_insert_rowid() AS lastRowId`).one()}#query=(format,query)=>{let beforeSize=this.#sql.databaseSize,beforeChanges=this.#changes(),params=convertParams(query.params??[]),beforeTime=performance.now(),cursor=this.#sql.exec(query.sql,...params),columns=cursor.columnNames,rawRows=Array.from(cursor.raw()),duration=performance.now()-beforeTime,rows=convertRows(rawRows),results;results=format===`ROWS_AND_COLUMNS`?{columns,rows}:rowsToObjects(columns,rows);let afterSize=this.#sql.databaseSize,afterChanges=this.#changes(),changes=afterChanges.totalChanges-beforeChanges.totalChanges,hasChanges=changes!==0,lastRowChanged=afterChanges.lastRowId!==beforeChanges.lastRowId,changed=hasChanges||lastRowChanged||afterSize!==beforeSize;return{success:!0,results,meta:{served_by:`miniflare.db`,served_by_primary:!0,total_attempts:1,timings:{sql_duration_ms:duration},duration,changes,last_row_id:afterChanges.lastRowId,changed_db:changed,size_after:afterSize,rows_read:cursor.rowsRead,rows_written:cursor.rowsWritten}}};async#txn(queries,format){if(queries=queries.filter(query=>query.sql.replace(/^\\s+--.*/gm,``).trim().length>0),queries.length===0)throw new D1Error(/* @__PURE__ */ Error(`No SQL statements detected.`));try{return await this.state.storage.transaction(async()=>{let results=queries.map(this.#query.bind(this,format)),commitToken;try{commitToken=await this.state.storage.getCurrentBookmark()}catch(e){let message=e instanceof Error?e.message:String(e);throw Error(`Failed to get session commit token: ${message}`,{cause:e})}return{results,commitToken}})}catch(e){throw new D1Error(e)}}async fetch(req){try{let url=new URL(req.url),isQueryPath=url.pathname===`/query`||url.pathname===`/execute`;return req.method!==`POST`||!isQueryPath?new Response(null,{status:404}):await this.#queryExecute(req,url)}catch(e){if(e instanceof HttpError)return e.toResponse();let error=e instanceof Error?e:Error(String(e)),fallback=error.stack??error.message;return console.error(fallback),new Response(fallback,{status:500})}finally{req.body!==null&&!req.bodyUsed&&await req.body.pipeTo(new WritableStream)}}async#queryExecute(req,url){let queries=await req.json();if(Array.isArray(queries)||(queries=[queries]),this.#isExportPragma(queries))return this.#doExportData(queries);let resultsFormat=decodeResultsFormat(url.searchParams.get(`resultsFormat`)),{results,commitToken}=await this.#txn(queries,resultsFormat);return Response.json(results,{headers:{[D1_SESSION_COMMIT_TOKEN_HTTP_HEADER]:commitToken}})}#isExportPragma(queries){return queries.length===1&&queries[0].sql===`PRAGMA miniflare_d1_export(?,?,?);`&&(queries[0].params?.length||0)>=2}#doExportData(queries){let[noSchema,noData,...tables]=queries[0].params,options={noSchema:!!noSchema,noData:!!noData,tables};return Response.json({success:!0,results:[Array.from(dumpSql(this.#sql,options))],meta:{}})}};function*dumpSql(db,options){yield`PRAGMA defer_foreign_keys=TRUE;`;let filterTables=new Set(options?.tables||[]),{noData,noSchema}=options||{},tables=db.exec(`\n    SELECT name, type, sql\n      FROM sqlite_schema AS o\n    WHERE (true) AND type=='table'\n      AND sql NOT NULL\n    ORDER BY tbl_name='sqlite_sequence', rowid;\n  `).toArray();for(let{name:table,sql}of tables){if(filterTables.size>0&&!filterTables.has(table))continue;if(table===`sqlite_sequence`)noSchema||(yield`DELETE FROM sqlite_sequence;`);else if(table.match(/^sqlite_stat./))noSchema||(yield`ANALYZE sqlite_schema;`);else if(sql.startsWith(`CREATE VIRTUAL TABLE`))throw Error(`D1 Export error: cannot export databases with Virtual Tables (fts5)`);else if(table.startsWith(`_cf_`)||table.startsWith(`sqlite_`))continue;else sql.match(/CREATE TABLE ['\"].*/)?noSchema||(yield`CREATE TABLE IF NOT EXISTS ${sql.substring(13)};`):noSchema||(yield`${sql};`);if(noData)continue;let columns=db.exec(`PRAGMA table_info=${escapeId(table)}`).toArray(),select=`SELECT ${columns.map(c=>escapeId(c.name)).join(`, `)} FROM ${escapeId(table)};`,rowsCursor=db.exec(select),columnNames=columns.map(c=>escapeId(c.name)).join(`,`);for(let dataRow of rowsCursor.raw()){let formattedCells=dataRow.map((cell,i)=>{let colType=columns[i].type,cellType=typeof cell;return cell===null?`NULL`:cellType===`number`?Number.isFinite(cell)?cell.toString():cell>0?`9e999`:`-9e999`:cellType===`string`?outputQuotedEscapedString(cell):cell instanceof ArrayBuffer?`X'${Array.prototype.map.call(new Uint8Array(cell),b=>b.toString(16).padStart(2,`0`)).join(``)}'`:(console.error({message:`dumpSql: unexpected cell type`,colType,cellType,cell,column:columns[i]}),`ERROR`)});yield`INSERT INTO ${escapeId(table)} (${columnNames}) VALUES(${formattedCells.join(`,`)});`}}if(!noSchema){let restOfSchema=db.exec(`SELECT name, sql FROM sqlite_schema AS o WHERE (true) AND sql NOT NULL   AND type IN ('index', 'trigger', 'view') ORDER BY type COLLATE NOCASE`);for(let{name,sql}of restOfSchema)filterTables.size>0&&!filterTables.has(name)||(yield`${sql};`)}}function outputQuotedEscapedString(cell){let lfs=!1,crs=!1,outputString=`'${cell.replace(/'|(\\n)|(\\r)/g,(_,lf,cr)=>lf?(lfs=!0,`\\\\n`):cr?(crs=!0,`\\\\r`):`''`)}'`;return crs&&(outputString=`replace(${outputString},'\\\\r',char(13))`),lfs&&(outputString=`replace(${outputString},'\\\\n',char(10))`),outputString}function escapeId(id){return`\"${id.replace(/\"/g,`\"\"`)}\"`}var D1_worker_default=D1Entry??{};export{D1DatabaseObject,D1_worker_default as default};",
++  "bindings/d1/D1.worker.mjs": "import{E as isFailure,T as optional,a as Literal,c as NullOr,d as Struct,i as Finite,l as Number$1,m as Union,n as Boolean$1,p as Tuple,s as Null,t as ArraySchema,u as String$1,v as decodeUnknownResult}from\"../../Schema-DT4ltgvH.mjs\";import{n as HttpError}from\"../../shared.worker-CoFX73N_.mjs\";import{WorkerEntrypoint}from\"cloudflare:workers\";var D1Entry=class extends WorkerEntrypoint{async fetch(request){return this.env.OBJECT.getByName(this.ctx.props.databaseId).fetch(request)}async query(request){let{queries,bookmark}=parseD1RpcRequest(request),headers=new Headers({\"Content-Type\":`application/json`});bookmark&&headers.set(D1_SESSION_COMMIT_TOKEN_HTTP_HEADER,bookmark);let response=await this.fetch(new Request(`http://d1/query?resultsFormat=ROWS_AND_COLUMNS`,{method:`POST`,headers,body:JSON.stringify(queries)})),body=parseD1QueryResponse(await response.json());if(`success`in body){if(body.success)return{results:[{meta:body.meta,data:{kind:`raw`,columns:body.results[0].map((_,index)=>String(index)),rows:body.results}}]};let error=Error(body.error);throw error.name=`D1_ERROR`,error}let result={results:body.map(({meta,results})=>({meta,data:{kind:`raw`,...results}}))},responseBookmark=response.headers.get(D1_SESSION_COMMIT_TOKEN_HTTP_HEADER);return responseBookmark&&(result.bookmark=responseBookmark),result}};const D1ValueSchema=Union([Finite,String$1,Null,ArraySchema(Finite)]),D1RpcRequestSchema=Struct({queries:ArraySchema(Struct({sql:String$1,params:optional(D1ValueSchema.pipe(ArraySchema,NullOr))})),bookmark:optional(String$1)}),parseD1RpcRequest=request=>{let result=decodeUnknownResult(D1RpcRequestSchema)(request);if(isFailure(result))throw TypeError(`Invalid D1 query request: ${result.failure.message}`);return result.success},D1MetaSchema=Struct({served_by:String$1,served_by_primary:Boolean$1,total_attempts:Number$1,timings:Struct({sql_duration_ms:Number$1}),duration:Number$1,changes:Number$1,last_row_id:Number$1,changed_db:Boolean$1,size_after:Number$1,rows_read:Number$1,rows_written:Number$1}),D1QueryResponseSchema=Union([ArraySchema(Struct({meta:D1MetaSchema,results:Struct({columns:ArraySchema(String$1),rows:D1ValueSchema.pipe(ArraySchema,ArraySchema)})})),Struct({success:Literal(!1),error:String$1}),Struct({success:Literal(!0),results:Tuple([ArraySchema(String$1)]),meta:Struct({})})]),parseD1QueryResponse=body=>{let result=decodeUnknownResult(D1QueryResponseSchema)(body);if(isFailure(result))throw Error(`Invalid D1 query response: ${result.failure.message}`);return result.success};function decodeResultsFormat(value){return value===`ROWS_AND_COLUMNS`||value===`NONE`?value:`ARRAY_OF_OBJECTS`}const D1_SESSION_COMMIT_TOKEN_HTTP_HEADER=`x-cf-d1-session-commit-token`;var D1Error=class extends HttpError{cause;constructor(cause){super(500),this.cause=cause}toResponse(){let response={success:!1,error:typeof this.cause==`object`&&this.cause!==null&&`message`in this.cause&&typeof this.cause.message==`string`?this.cause.message:String(this.cause)};return Response.json(response)}};function convertParams(params){return(params??[]).map(param=>Array.isArray(param)?new Uint8Array(param).buffer:param)}function convertRows(rows){return rows.map(row=>row.map(value=>value instanceof ArrayBuffer?Array.from(new Uint8Array(value)):value))}function rowsToObjects(columns,rows){return rows.map(row=>Object.fromEntries(columns.map((name,i)=>[name,row[i]])))}const D1_BUSY_TIMEOUT_MS=5e3;function isLockContention(e){let message=e instanceof Error?e.message:String(e);return message.includes(`SQLITE_BUSY`)||message.startsWith(`Failed to get session commit token`)}var D1DatabaseObject=class{state;#sql;constructor(state){this.state=state,this.#sql=state.storage.sql}#changes(){return this.#sql.exec(`SELECT total_changes() AS totalChanges, last_insert_rowid() AS lastRowId`).one()}#query=(format,query)=>{let beforeSize=this.#sql.databaseSize,beforeChanges=this.#changes(),params=convertParams(query.params??[]),beforeTime=performance.now(),cursor=this.#sql.exec(query.sql,...params),columns=cursor.columnNames,rawRows=Array.from(cursor.raw()),duration=performance.now()-beforeTime,rows=convertRows(rawRows),results;results=format===`ROWS_AND_COLUMNS`?{columns,rows}:rowsToObjects(columns,rows);let afterSize=this.#sql.databaseSize,afterChanges=this.#changes(),changes=afterChanges.totalChanges-beforeChanges.totalChanges,hasChanges=changes!==0,lastRowChanged=afterChanges.lastRowId!==beforeChanges.lastRowId,changed=hasChanges||lastRowChanged||afterSize!==beforeSize;return{success:!0,results,meta:{served_by:`miniflare.db`,served_by_primary:!0,total_attempts:1,timings:{sql_duration_ms:duration},duration,changes,last_row_id:afterChanges.lastRowId,changed_db:changed,size_after:afterSize,rows_read:cursor.rowsRead,rows_written:cursor.rowsWritten}}};async#txn(queries,format){if(queries=queries.filter(query=>query.sql.replace(/^\\s+--.*/gm,``).trim().length>0),queries.length===0)throw new D1Error(/* @__PURE__ */ Error(`No SQL statements detected.`));for(let attempt=0,deadline=Date.now()+D1_BUSY_TIMEOUT_MS;;attempt++)try{return await this.state.storage.transaction(async()=>{let results=queries.map(this.#query.bind(this,format)),commitToken;try{commitToken=await this.state.storage.getCurrentBookmark()}catch(e){let message=e instanceof Error?e.message:String(e);throw Error(`Failed to get session commit token: ${message}`,{cause:e})}return{results,commitToken}})}catch(e){if(!isLockContention(e)||Date.now()>=deadline)throw new D1Error(e);await new Promise(resolve=>setTimeout(resolve,Math.min(2**attempt,100)*(.5+Math.random())))}}async fetch(req){try{let url=new URL(req.url),isQueryPath=url.pathname===`/query`||url.pathname===`/execute`;return req.method!==`POST`||!isQueryPath?new Response(null,{status:404}):await this.#queryExecute(req,url)}catch(e){if(e instanceof HttpError)return e.toResponse();let error=e instanceof Error?e:Error(String(e)),fallback=error.stack??error.message;return console.error(fallback),new Response(fallback,{status:500})}finally{req.body!==null&&!req.bodyUsed&&await req.body.pipeTo(new WritableStream)}}async#queryExecute(req,url){let queries=await req.json();if(Array.isArray(queries)||(queries=[queries]),this.#isExportPragma(queries))return this.#doExportData(queries);let resultsFormat=decodeResultsFormat(url.searchParams.get(`resultsFormat`)),{results,commitToken}=await this.#txn(queries,resultsFormat);return Response.json(results,{headers:{[D1_SESSION_COMMIT_TOKEN_HTTP_HEADER]:commitToken}})}#isExportPragma(queries){return queries.length===1&&queries[0].sql===`PRAGMA miniflare_d1_export(?,?,?);`&&(queries[0].params?.length||0)>=2}#doExportData(queries){let[noSchema,noData,...tables]=queries[0].params,options={noSchema:!!noSchema,noData:!!noData,tables};return Response.json({success:!0,results:[Array.from(dumpSql(this.#sql,options))],meta:{}})}};function*dumpSql(db,options){yield`PRAGMA defer_foreign_keys=TRUE;`;let filterTables=new Set(options?.tables||[]),{noData,noSchema}=options||{},tables=db.exec(`\n    SELECT name, type, sql\n      FROM sqlite_schema AS o\n    WHERE (true) AND type=='table'\n      AND sql NOT NULL\n    ORDER BY tbl_name='sqlite_sequence', rowid;\n  `).toArray();for(let{name:table,sql}of tables){if(filterTables.size>0&&!filterTables.has(table))continue;if(table===`sqlite_sequence`)noSchema||(yield`DELETE FROM sqlite_sequence;`);else if(table.match(/^sqlite_stat./))noSchema||(yield`ANALYZE sqlite_schema;`);else if(sql.startsWith(`CREATE VIRTUAL TABLE`))throw Error(`D1 Export error: cannot export databases with Virtual Tables (fts5)`);else if(table.startsWith(`_cf_`)||table.startsWith(`sqlite_`))continue;else sql.match(/CREATE TABLE ['\"].*/)?noSchema||(yield`CREATE TABLE IF NOT EXISTS ${sql.substring(13)};`):noSchema||(yield`${sql};`);if(noData)continue;let columns=db.exec(`PRAGMA table_info=${escapeId(table)}`).toArray(),select=`SELECT ${columns.map(c=>escapeId(c.name)).join(`, `)} FROM ${escapeId(table)};`,rowsCursor=db.exec(select),columnNames=columns.map(c=>escapeId(c.name)).join(`,`);for(let dataRow of rowsCursor.raw()){let formattedCells=dataRow.map((cell,i)=>{let colType=columns[i].type,cellType=typeof cell;return cell===null?`NULL`:cellType===`number`?Number.isFinite(cell)?cell.toString():cell>0?`9e999`:`-9e999`:cellType===`string`?outputQuotedEscapedString(cell):cell instanceof ArrayBuffer?`X'${Array.prototype.map.call(new Uint8Array(cell),b=>b.toString(16).padStart(2,`0`)).join(``)}'`:(console.error({message:`dumpSql: unexpected cell type`,colType,cellType,cell,column:columns[i]}),`ERROR`)});yield`INSERT INTO ${escapeId(table)} (${columnNames}) VALUES(${formattedCells.join(`,`)});`}}if(!noSchema){let restOfSchema=db.exec(`SELECT name, sql FROM sqlite_schema AS o WHERE (true) AND sql NOT NULL   AND type IN ('index', 'trigger', 'view') ORDER BY type COLLATE NOCASE`);for(let{name,sql}of restOfSchema)filterTables.size>0&&!filterTables.has(name)||(yield`${sql};`)}}function outputQuotedEscapedString(cell){let lfs=!1,crs=!1,outputString=`'${cell.replace(/'|(\\n)|(\\r)/g,(_,lf,cr)=>lf?(lfs=!0,`\\\\n`):cr?(crs=!0,`\\\\r`):`''`)}'`;return crs&&(outputString=`replace(${outputString},'\\\\r',char(13))`),lfs&&(outputString=`replace(${outputString},'\\\\n',char(10))`),outputString}function escapeId(id){return`\"${id.replace(/\"/g,`\"\"`)}\"`}var D1_worker_default=D1Entry??{};export{D1DatabaseObject,D1_worker_default as default};",
+   "Schema-DT4ltgvH.mjs": worker0,
+   "shared.worker-CoFX73N_.mjs": worker1,
+ };
+diff --git a/src/core/bindings/d1/D1.worker.ts b/src/core/bindings/d1/D1.worker.ts
+index b8582931e0311e7e5778beadaaf1848f31218faf..c6104c7f5b6b37e75c3267d6f1d121b7aa682c62 100644
+--- a/src/core/bindings/d1/D1.worker.ts
++++ b/src/core/bindings/d1/D1.worker.ts
+@@ -269,6 +269,28 @@ function rowsToObjects(
+   return rows.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i]])));
+ }
+ 
++/**
++ * How long a query waits for another process's lock on the database before
++ * failing, as SQLite's `busy_timeout` would.
++ *
++ * Each local Worker runs in a workerd process of its own, and every process
++ * hosts this object over the same SQLite file, so two Workers that bind one
++ * database contend for its lock. workerd opens the file with no busy handler,
++ * so a statement or the bookmark's commit fails at once with `SQLITE_BUSY`
++ * (the bookmark's failure reaches JavaScript only as "internal error"). D1
++ * serialises writes in one primary, so a caller never sees that from another
++ * writer; here the transaction, rolled back, is tried again until this passes.
++ */
++const D1_BUSY_TIMEOUT_MS = 5_000;
++
++/** Whether a failed transaction lost the database's lock to another process. */
++function isLockContention(e: unknown): boolean {
++  const message = e instanceof Error ? e.message : String(e);
++  return (
++    message.includes("SQLITE_BUSY") || message.startsWith("Failed to get session commit token")
++  );
++}
++
+ export class D1DatabaseObject implements DurableObject {
+   readonly #sql: SqlStorage;
+ 
+@@ -344,22 +366,28 @@ export class D1DatabaseObject implements DurableObject {
+       throw new D1Error(error);
+     }
+ 
+-    try {
+-      // Roll back the queries if bookmark retrieval fails, so a catchable
+-      // D1_ERROR never reports these writes as failed after committing them.
+-      return await this.state.storage.transaction(async () => {
+-        const results = queries.map(this.#query.bind(this, format));
+-        let commitToken: string;
+-        try {
+-          commitToken = await this.state.storage.getCurrentBookmark();
+-        } catch (e) {
+-          const message = e instanceof Error ? e.message : String(e);
+-          throw new Error(`Failed to get session commit token: ${message}`, { cause: e });
+-        }
+-        return { results, commitToken };
+-      });
+-    } catch (e) {
+-      throw new D1Error(e);
++    for (let attempt = 0, deadline = Date.now() + D1_BUSY_TIMEOUT_MS; ; attempt++) {
++      try {
++        // Roll back the queries if bookmark retrieval fails, so a catchable
++        // D1_ERROR never reports these writes as failed after committing them.
++        return await this.state.storage.transaction(async () => {
++          const results = queries.map(this.#query.bind(this, format));
++          let commitToken: string;
++          try {
++            commitToken = await this.state.storage.getCurrentBookmark();
++          } catch (e) {
++            const message = e instanceof Error ? e.message : String(e);
++            throw new Error(`Failed to get session commit token: ${message}`, { cause: e });
++          }
++          return { results, commitToken };
++        });
++      } catch (e) {
++        if (!isLockContention(e) || Date.now() >= deadline) throw new D1Error(e);
++        // The wait ends this turn, so workerd ends its implicit transaction
++        // and the next try reads a fresh snapshot.
++        const wait = Math.min(2 ** attempt, 100) * (0.5 + Math.random());
++        await new Promise((resolve) => setTimeout(resolve, wait));
++      }
+     }
+   }
+ 
+diff --git a/src/core/proxy/WorkerProxy.ts b/src/core/proxy/WorkerProxy.ts
+index 086d01ece8df2b9cacca02e6012eb39173658979..edd1c3aa48e64941f41ff689dae718e436a7898d 100644
+--- a/src/core/proxy/WorkerProxy.ts
++++ b/src/core/proxy/WorkerProxy.ts
+@@ -72,6 +72,8 @@ export interface ServeOptions {
+    * @default "2 minutes"
+    */
+   readonly pendingTimeout?: Duration.Input;
++  /** Which Worker the proxy serves, named in the warning a 502 logs. */
++  readonly name?: string;
+ }
+ 
+ /** Maximum number of port-collision retries for a single `serve` call. */
+@@ -160,7 +162,11 @@ interface Relay {
+  * parked connections are waiting on and installs a fresh, already-settled
+  * one for those that follow, so a new object means the upstream moved.
+  */
+-const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
++const makeRelay = (
++  pendingTimeout: Duration.Duration,
++  name: string,
++  services: Context.Context<never>,
++): Relay => {
+   let current = Deferred.makeUnsafe<Upstream, SystemError>();
+   const timedOut = SystemError.make({
+     subtag: "WorkerProxyUpstream",
+@@ -206,6 +212,7 @@ const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
+     // between accept and connect), follow it. Otherwise the failure, or
+     // the timeout, or the message from `fail`, becomes the 502.
+     let awaited = current;
++    let tried: Upstream | undefined;
+     const spliced = yield* Effect.suspend(() => {
+       awaited = current;
+       return Deferred.await(awaited).pipe(
+@@ -213,9 +220,10 @@ const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
+           duration: pendingTimeout,
+           orElse: () => Effect.fail(timedOut),
+         }),
+-        Effect.flatMap((target) =>
+-          Effect.map(connect(target), (upstream) => ({ target, upstream })),
+-        ),
++        Effect.flatMap((target) => {
++          tried = target;
++          return Effect.map(connect(target), (upstream) => ({ target, upstream }));
++        }),
+       );
+     }).pipe(
+       Effect.retry({ while: () => awaited !== current }),
+@@ -243,7 +251,19 @@ const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
+             ].join("\r\n"),
+           );
+           return undefined;
+-        }),
++        }).pipe(
++          // Said in the stack's own log, so a 502 explains itself: which
++          // Worker, the port it last tried, and what the connect met.
++          Effect.tap(() =>
++            Effect.logWarning(
++              `worker proxy answered 502 for ${name}: ${error.message}` +
++                (tried === undefined ? "" : ` (upstream port ${tried.port})`) +
++                (error.cause instanceof Error
++                  ? ` cause: ${(error.cause as NodeJS.ErrnoException).code ?? error.cause.message}`
++                  : ""),
++            ),
++          ),
++        ),
+       ),
+     );
+ 
+@@ -288,7 +308,7 @@ const makeRelay = (pendingTimeout: Duration.Duration): Relay => {
+       // destroys both sockets.
+       const fiber = Effect.race(connection(socket), closed(socket)).pipe(
+         Effect.scoped,
+-        Effect.runFork,
++        Effect.runForkWith(services),
+       );
+       connections.add(fiber);
+       fiber.addObserver(() => connections.delete(fiber));
+@@ -394,6 +414,7 @@ export const WorkerProxyLive = Layer.effect(
+         // served verbatim.
+         ipv6: options.host === undefined && ipv6Loopback,
+         pendingTimeout: Duration.fromInputUnsafe(options.pendingTimeout ?? DEFAULT_PENDING_TIMEOUT),
++        name: options.name,
+       };
+     });
+     type ResolvedOptions = Effect.Success<ReturnType<typeof normalizeOptions>>;
+@@ -403,8 +424,10 @@ export const WorkerProxyLive = Layer.effect(
+       port,
+       ipv6,
+       pendingTimeout,
++      name,
+     }: ResolvedOptions) {
+-      const relay = makeRelay(pendingTimeout);
++      // The connections' fibers log with the services `serve` runs with.
++      const relay = makeRelay(pendingTimeout, name ?? `port ${port}`, yield* Effect.context<never>());
+       // Registered first so it runs after the listeners close: the port is
+       // free again once this proxy stops, not when its reservation expires.
+       yield* Effect.addFinalizer(() => ports.release(port));

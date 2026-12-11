@@ -31,6 +31,12 @@
  * again, refused while it is being sent and once it has settled, and
  * replayed after (docs/definition.md, "Cancelling a delivery").
  *
+ * Four more expected failures, each a promise the product does not keep
+ * yet: a destination is sent none of our own trace context, and a sender's
+ * `traceparent` as sent; an attempt cut off, or refused, says so (workerd's
+ * fetch says only "Transport error"); and routing the API refuses says why
+ * (its 400 is empty).
+ *
  * And issues (docs/definition.md, "Issues"): a destination's failures of
  * one kind grouped as they are recorded, counted by attempt and by
  * delivery, resolved by the next delivery to it that succeeds, and
@@ -45,6 +51,7 @@ import * as Test from "@alchemy.run/test/Bun";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { createHmac } from "node:crypto";
+import { createServer, type Server } from "node:net";
 import {
   DestinationName,
   SourceName,
@@ -57,11 +64,8 @@ import { HttpClient } from "effect/http";
 import { failing, gap } from "./KnownGap.ts";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off, as `bun run dev` runs it: any environment can be used.
-process.env["DURABLEHOOKS_AUTH"] = "false";
-// Two retries a second apart, so a failing destination is tried three
-// times and fails in seconds, not a day.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1,1");
+// Sign-in off, as `bun run dev` runs it (the `open` lane, `Lanes.ts`): any
+// environment can be used.
 
 /** How many times a destination that never succeeds is tried. */
 const attemptsUntilFailed = 3;
@@ -165,15 +169,16 @@ beforeAllBun(() => {
           return new Response("try again", { status: 503 });
         }
       }
-      // Asks each delivery's first attempt to come back in 3 seconds,
-      // longer than the schedule's 1, and answers every other.
+      // Asks each delivery's first attempt to come back in a second, the
+      // least a `Retry-After` can ask, longer than the schedule's 20 ms, and
+      // answers every other.
       if (url.pathname === "/asks-later") {
         const id = request.headers.get("x-durablehooks-delivery-id") ?? "";
         if (!askedOnce.has(id)) {
           askedOnce.add(id);
           return new Response("busy", {
             status: 503,
-            headers: { "retry-after": "3" },
+            headers: { "retry-after": "1" },
           });
         }
       }
@@ -184,9 +189,31 @@ beforeAllBun(() => {
 
 afterAllBun(() => destination.stop(true));
 
+/**
+ * A destination that takes the connection and hangs up as the request
+ * arrives, before any answer: an app that crashed mid-request.
+ */
+let dropper: { readonly port: number; readonly server: Server };
+
+beforeAllBun(async () => {
+  const server = createServer((socket) => {
+    socket.on("data", () => socket.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("the dropping destination has no port");
+  }
+  dropper = { port: address.port, server };
+});
+
+afterAllBun(() => dropper.server.close());
+
 /** A destination's URL, or its URL and who sends to it. */
 type DestinationSpec =
-  string | { readonly url: string; readonly via: "listen" };
+  | string
+  | { readonly url: string; readonly via: "listen" }
+  | { readonly url: string; readonly retries: number };
 
 const routingTo = (destinations: Record<string, DestinationSpec>) =>
   Schema.decodeUnknownSync(RoutingDefinition)({
@@ -368,8 +395,8 @@ test(
     expect(byDestination["once"]?.delivery.status).toBe("failed");
     expect(byDestination["once"]?.attempts).toHaveLength(1);
 
-    // Tried again no sooner than its answer asked, 3 seconds, though the
-    // schedule's wait is 1.
+    // Tried again no sooner than its answer asked, a second, though the
+    // schedule's wait is 20 ms.
     const busy = byDestination["busy"];
     expect(busy?.delivery.status).toBe("delivered");
     expect(busy?.attempts).toHaveLength(2);
@@ -379,7 +406,7 @@ test(
       DateTime.toEpochMillis(first.startedAt) + first.durationMillis;
     expect(
       DateTime.toEpochMillis(second.startedAt) - firstEnded,
-    ).toBeGreaterThanOrEqual(3000);
+    ).toBeGreaterThanOrEqual(1000);
   }),
   { timeout: 60_000 },
 );
@@ -411,10 +438,13 @@ test(
       const [promptId] = orders.deliveries;
       if (promptId === undefined) throw new Error("no delivery was created");
 
-      // A delivery to an app that answers at once takes well under a
-      // second; two is generous. It must not wait for the other's four.
+      // A delivery to an app that answers at once arrives in tens of
+      // milliseconds here; half a second is ten times that. Nothing but
+      // time can show it is held back, so this gap is the one window on
+      // the clock in the file: too short only misses the gap closing,
+      // since the test is expected to fail.
       const promptly = yield* arrived(promptId).pipe(
-        Effect.timeoutOption("2 seconds"),
+        Effect.timeoutOption("500 millis"),
       );
       yield* gap(() => expect(Option.isSome(promptly)).toBe(true));
     }).pipe(
@@ -965,14 +995,49 @@ test(
   timeout,
 );
 
+test(
+  "the API refuses routing that is not valid with a message that names the problem",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const environmentId = yield* Stack.newEnvironment;
+    yield* Test.getWhenReady(
+      `${apiUrl}/v1/environments/${environmentId}/routing`,
+    );
+
+    // A connection to a destination that is not defined: `ap`, not `app`.
+    const refused = yield* Effect.promise(async () => {
+      const response = await fetch(
+        `${apiUrl}/v1/environments/${environmentId}/routing`,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            destinations: { app: { url: "http://localhost:9/hooks/app" } },
+            connections: [{ source: "stripe", destination: "ap" }],
+          }),
+        },
+      );
+      return { status: response.status, text: await response.text() };
+    });
+
+    expect(refused.status).toBe(400);
+    yield* gap(() => expect(refused.text).toContain("ap"));
+  }).pipe(
+    failing(
+      "the API answers 400 with an empty body: nothing says what is wrong (the same for every request it cannot decode)",
+    ),
+  ),
+  timeout,
+);
+
 /**
- * `count` destinations, `d0` to `d<count - 1>`, each at `url`. A Durable
+ * `count` destinations, `d0` to `d<count - 1>`, each as `spec`. A Durable
  * Object's SQLite binds at most 100 values a statement, and a delivery's
  * row alone is 19: these are more than one statement can store.
  */
-const many = (count: number, url: string) =>
+const many = (count: number, spec: DestinationSpec) =>
   Object.fromEntries(
-    Array.from({ length: count }, (_, index) => [`d${index}`, url]),
+    Array.from({ length: count }, (_, index) => [`d${index}`, spec]),
   );
 
 test(
@@ -999,11 +1064,13 @@ test(
 test(
   "the largest bulk replay, 100 failed deliveries in one call, is stored whole",
   Effect.gen(function* () {
-    // Port 1 is reserved and nothing listens on it, so each fails fast.
-    // Twenty webhooks to five destinations each: each stored in one
-    // statement, so the replay is the first write of a hundred at once.
-    const { api, environmentId, post, settled } = yield* setUp(() =>
-      many(5, "http://localhost:1/nothing"),
+    // Port 1 is reserved and nothing listens on it, so each fails fast,
+    // and with no retries a delivery fails at its one attempt: a hundred
+    // attempts to fail them, not three hundred. Twenty webhooks to five
+    // destinations each: each stored in one statement, so the replay is
+    // the first write of a hundred at once.
+    const { api, environmentId, post } = yield* setUp(() =>
+      many(5, { url: "http://localhost:1/nothing", retries: 0 }),
     );
     const received = yield* Effect.forEach(
       Array.from({ length: 20 }),
@@ -1012,9 +1079,14 @@ test(
     );
     const all = received.flatMap((each) => each.deliveries);
     expect(all).toHaveLength(100);
-    const failed = yield* Effect.forEach(all, settled, { concurrency: 10 });
-    expect(failed.every((detail) => detail.delivery.status === "failed")).toBe(
-      true,
+    // Settled once none is pending: one read, not a hundred.
+    yield* Stack.eventually(
+      api.deliveries.list({
+        params: { environmentId },
+        query: { status: "pending" },
+      }),
+      (page) => page.items.length === 0,
+      "deliveries to port 1 are still pending",
     );
 
     const batch = yield* api.deliveries.replayMatching({
@@ -1022,6 +1094,8 @@ test(
       payload: { status: "failed" },
     });
 
+    // Only failed deliveries are replayed: so all hundred failed, and all
+    // are reopened in the one call.
     expect([...batch.replayed].sort()).toEqual([...all].sort());
     expect(batch.next).toBeNull();
   }),
@@ -1094,7 +1168,7 @@ const revealed = (
   );
 
 test(
-  "a delivery carries our signature, which verifies with the secret the API reveals, and its retry the same id at a later time",
+  "a delivery carries our signature, which verifies with the secret the API reveals, and its retry the same id",
   Effect.gen(function* () {
     const { api, environmentId, post, settled } = yield* setUp((base) => ({
       app: `${base}/flaky`,
@@ -1120,7 +1194,11 @@ test(
       );
       expect(standardVerifies(request, secret)).toBe(true);
     }
-    expect(Number(retry.headers["webhook-timestamp"])).toBeGreaterThan(
+    // Signed as it is sent: the retries here are 20 ms apart, so in whole
+    // seconds it may be the same moment. That each attempt is signed at
+    // its own hand-out is the unit tests' (`adapters/sqlite`'s
+    // `Signing.test.ts`, on a test clock).
+    expect(Number(retry.headers["webhook-timestamp"])).toBeGreaterThanOrEqual(
       Number(first.headers["webhook-timestamp"]),
     );
   }),
@@ -1154,9 +1232,13 @@ test(
     );
     expect(replayed.headers["webhook-id"]).toBe(deliveryId);
     expect(standardVerifies(replayed, secret)).toBe(true);
-    expect(Number(replayed.headers["webhook-timestamp"])).toBeGreaterThan(
-      Number(first.headers["webhook-timestamp"]),
-    );
+    // Signed as it is sent: the retries here are 20 ms apart, so in whole
+    // seconds it may be the same moment. That each attempt is signed at
+    // its own hand-out is the unit tests' (`adapters/sqlite`'s
+    // `Signing.test.ts`, on a test clock).
+    expect(
+      Number(replayed.headers["webhook-timestamp"]),
+    ).toBeGreaterThanOrEqual(Number(first.headers["webhook-timestamp"]));
   }),
   { timeout: 120_000 },
 );
@@ -1264,11 +1346,14 @@ test(
 
     const arrivals = arrivalsOf(deliveryId);
     expect(arrivals).toHaveLength(2);
-    let previous = signedAt;
+    // Made fresh: after the stale one sent, and each no earlier than the
+    // last (20 ms apart here, so maybe the same second; each at its own
+    // hand-out is the unit tests', on a test clock).
+    let previous = signedAt + 1;
     for (const arrived of arrivals) {
       const stripe = stripeVerifies(arrived, stripeSecret);
       expect(stripe.matches).toBe(true);
-      expect(stripe.t).toBeGreaterThan(previous);
+      expect(stripe.t).toBeGreaterThanOrEqual(previous);
       previous = stripe.t;
       expect(arrived.headers["stripe-signature"]).not.toBe(sent);
       expect(arrived.headers["x-durablehooks-verified"]).toBe("true");
@@ -1344,6 +1429,158 @@ test(
     expect(arrived.headers["webhook-id"]).toBeUndefined();
     expect(arrived.headers["webhook-timestamp"]).toBeUndefined();
   }),
+  timeout,
+);
+
+/** Durablehooks's own trace context, which W3C and Zipkin propagation add. */
+const tracing = ["traceparent", "tracestate", "b3"];
+
+/**
+ * A webhook sent to ingest with this test's own trace context left off, so
+ * whatever trace context arrives at the destination is not the sender's.
+ */
+const untraced = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  Effect.provideService(self, HttpClient.TracerPropagationEnabled, false);
+
+test(
+  "a destination is sent none of Durablehooks's own trace context",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+    }));
+
+    const received = yield* untraced(
+      post("/stripe", new TextEncoder().encode('{"traced":false}')),
+    );
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+    // The sender sent none.
+    const stored = yield* api.requests.get({
+      params: { environmentId, requestId: RequestId.make(received.id) },
+    });
+    expect(
+      tracing.filter((name) => stored.headers[name] !== undefined),
+    ).toEqual([]);
+
+    const [arrived] = arrivalsOf(deliveryId);
+    if (arrived === undefined) throw new Error("the delivery did not arrive");
+    yield* gap(() =>
+      expect(
+        tracing.filter((name) => arrived.headers[name] !== undefined),
+      ).toEqual([]),
+    );
+  }).pipe(
+    failing(
+      "the dispatcher's own `b3` and `traceparent` reach the destination (docs/definition.md documents the traceparent)",
+    ),
+  ),
+  timeout,
+);
+
+test(
+  "a sender's own traceparent reaches the destination unchanged",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp((base) => ({ app: `${base}/ok` }));
+    const theirs = {
+      traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+      tracestate: "acme=00f067aa0ba902b7",
+    };
+
+    const received = yield* untraced(
+      post("/stripe", new TextEncoder().encode('{"traced":true}'), {
+        "content-type": "application/json",
+        ...theirs,
+      }),
+    );
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+
+    const [arrived] = arrivalsOf(deliveryId);
+    if (arrived === undefined) throw new Error("the delivery did not arrive");
+    yield* gap(() =>
+      expect({
+        traceparent: arrived.headers["traceparent"],
+        tracestate: arrived.headers["tracestate"],
+      }).toEqual(theirs),
+    );
+  }).pipe(
+    failing(
+      "the sender's traceparent is replaced by the dispatcher's own; it is stored as sent, but not forwarded as sent",
+    ),
+  ),
+  timeout,
+);
+
+/** Why each of a delivery's attempts could not reach its destination. */
+const unreachableReasons = (
+  attempts: ReadonlyArray<{
+    readonly outcome: { readonly _tag: string; readonly reason?: string };
+  }>,
+) =>
+  attempts.map((attempt) =>
+    attempt.outcome._tag === "Unreachable"
+      ? (attempt.outcome.reason ?? "")
+      : "",
+  );
+
+test(
+  "an attempt cut off by the destination says the connection was closed",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp(() => ({
+      app: `http://localhost:${dropper.port}/hooks/app`,
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+    expect(detail.delivery.status).toBe("failed");
+    expect(detail.attempts.map((attempt) => attempt.outcome._tag)).toEqual(
+      Array.from({ length: attemptsUntilFailed }, () => "Unreachable"),
+    );
+    const reasons = unreachableReasons(detail.attempts);
+
+    yield* gap(() => {
+      for (const reason of reasons) {
+        expect(reason).toMatch(/closed|reset|hung up|ended/i);
+      }
+    });
+  }).pipe(
+    failing(
+      "the attempt says only `Transport error (POST <url>)`, the same as for a port nothing listens on: workerd's fetch gives no cause (`dh listen`'s Bun does, `adapters/http/test/HttpSender.test.ts`)",
+    ),
+  ),
+  timeout,
+);
+
+test(
+  "an attempt at a port nothing listens on says the connection was refused",
+  Effect.gen(function* () {
+    // Port 1 is reserved and nothing listens on it.
+    const { post, settled } = yield* setUp(() => ({
+      app: "http://localhost:1/hooks/nobody",
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+    expect(detail.delivery.status).toBe("failed");
+    const reasons = unreachableReasons(detail.attempts);
+    expect(reasons).toHaveLength(attemptsUntilFailed);
+
+    yield* gap(() => {
+      for (const reason of reasons) {
+        expect(reason).toMatch(/refused/i);
+      }
+    });
+  }).pipe(
+    failing(
+      "the attempt says only `Transport error (POST <url>)`, the same as for a dropped connection: workerd's fetch gives no cause (`dh listen`'s Bun does, `adapters/http/test/HttpSender.test.ts`)",
+    ),
+  ),
   timeout,
 );
 
@@ -1560,14 +1797,12 @@ test(
     const get = api.deliveries.get({ params: { environmentId, deliveryId } });
     // Its first attempt answered, asking for an hour: pending, held by no
     // one, waiting.
-    yield* get.pipe(
-      Effect.filterOrFail(
-        (detail) =>
-          detail.delivery.attemptCount === 1 &&
-          detail.delivery.claimedUntil === null,
-        () => "not yet" as const,
-      ),
-      Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 200 }),
+    yield* Stack.eventually(
+      get,
+      (detail) =>
+        detail.delivery.attemptCount === 1 &&
+        detail.delivery.claimedUntil === null,
+      "the first attempt was not recorded",
     );
 
     const cancelled = yield* api.deliveries.cancel({

@@ -2,8 +2,8 @@
  * When a delivery that failed is tried again: a fixed list of waits, one
  * before each retry. The waits are not in the config file; a deployment
  * may replace them (`RetryPolicy`), which is how tests get waits of
- * seconds instead of hours. How many retries there are, a destination may
- * say (`destinations.<name>.retries`): `forDestination` cuts the list
+ * milliseconds instead of hours. How many retries there are, a destination
+ * may say (`destinations.<name>.retries`): `forDestination` cuts the list
  * short, or adds the last wait (8 hours by default) until it is as long.
  *
  * Each wait is lengthened by up to a tenth, at random, so deliveries that
@@ -11,6 +11,7 @@
  * come back at the same moment. A wait is never shortened: the schedule
  * promises a destination at least that much rest.
  */
+import { SecondsFromString } from "@durablehooks/kernel/SecondsFromString";
 import { Duration, Option, Schema, SchemaGetter } from "effect";
 
 /**
@@ -79,17 +80,14 @@ export const jittered = (
   return Duration.millis(millis + Math.floor(millis * share));
 };
 
-/** One wait as the deployment setting writes it: whole seconds, at least 1. */
-const WaitSeconds = Schema.NumberFromString.pipe(
-  Schema.decodeTo(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-);
-
 /**
- * The deployment setting's form: whole seconds, separated by commas
- * (`30,120,600`). Empty is a schedule with no retries.
+ * The deployment setting's form: seconds, one wait per retry, separated by
+ * commas (`30,120,600`), each as `SecondsFromString` reads it, so a local
+ * stack's may be fractions of one (`0.02,0.02`). Empty is a schedule with
+ * no retries.
  */
 export const WaitsFromString = Schema.String.pipe(
-  Schema.decodeTo(Schema.Array(WaitSeconds), {
+  Schema.decodeTo(Schema.Array(SecondsFromString), {
     decode: SchemaGetter.transform((text: string) =>
       text
         .split(",")
@@ -101,8 +99,3 @@ export const WaitsFromString = Schema.String.pipe(
     ),
   }),
 );
-
-/** Waits in seconds, as the setting gives them, as durations. */
-export const fromSeconds = (
-  seconds: ReadonlyArray<number>,
-): ReadonlyArray<Duration.Duration> => seconds.map(Duration.seconds);

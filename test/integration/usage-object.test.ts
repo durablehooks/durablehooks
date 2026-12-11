@@ -16,8 +16,9 @@
  * its destroy removes the probe's consumer before the next file deploys
  * the meter's on the same queue.
  *
- * Reports go every second here (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`), and
- * are sent again after two seconds, growing to twelve, while unconfirmed.
+ * Reports go every 50 ms here (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`), and
+ * are sent again after twice that, growing to twelve times, while
+ * unconfirmed.
  *
  * A webhook held by verification is counted on `requests_rejected` and not
  * on `requests`, and reported so; released when it is checked again, it is
@@ -34,6 +35,7 @@ import {
 } from "bun:test";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { captureResourceLog } from "@alchemy.run/test/Core";
+import * as Test from "@alchemy.run/test/Bun";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import {
   CheckedAgainWire,
@@ -52,16 +54,14 @@ import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinitio
 import { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import type { UsageReport } from "@durablehooks/usage/domain/UsageReport";
 import * as Alchemy from "alchemy";
-import { Duration, Effect, Schedule, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import UsageProbe from "./UsageProbe.ts";
 import * as Stack from "./Stack.ts";
 
-// Sign-in off: the probe calls objects by their identifiers.
-process.env["DURABLEHOOKS_AUTH"] = "false";
-// One retry, a second after the first attempt.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1");
-// Reports within a second of a count.
-Stack.setting("DURABLEHOOKS_USAGE_FLUSH_SECONDS", "1");
+// A stack of this file's own making, in a lane of its own (`Lanes.ts`),
+// deployed with its settings: sign-in off, since the probe calls objects
+// by their identifiers; delivered to the destination on `localhost`; and
+// every wait near zero, but one retry.
 
 const UsageStack = Alchemy.Stack(
   "Durablehooks",
@@ -74,9 +74,10 @@ const UsageStack = Alchemy.Stack(
   }).pipe(Effect.provide(EnvironmentHostLive)),
 );
 
-// With the settings every local stack under test has: deliveries to
-// `localhost` included, which the retries below are sent to.
-const { test, beforeAll, afterAll, deploy, destroy } = Stack.harness();
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  providers: Cloudflare.providers(),
+  dev: true,
+});
 const stack = beforeAll(
   Effect.gen(function* () {
     const objectLog = yield* captureResourceLog("EnvironmentHost");
@@ -175,28 +176,30 @@ const reportsOf = (environmentId: string) =>
       .filter((report) => report.environmentId === environmentId),
   );
 
+const { eventually } = Stack;
+
 /**
- * Asks again every 250 milliseconds until `until` holds, for 15 seconds.
- * Failing, it says what it last read: a delivery's attempts say why it
- * was not sent, which "the retry did not go out" alone did not.
+ * Waits until everything the usage queue was given before now has reached
+ * the probe: purges an environment of its own that stored one webhook, and
+ * waits for its final report. The local queue hands its messages over in
+ * the order they were sent, one batch at a time, the next only once the
+ * consumer is done with the last, so a report sent before this one has
+ * been kept by then. A test that something was not sent reads the reports
+ * after this, instead of waiting a while.
  */
-const eventually = <A>(
-  read: Effect.Effect<A>,
-  until: (value: A) => boolean,
-  what: string,
-) =>
-  read.pipe(
-    Effect.flatMap((value) =>
-      until(value)
-        ? Effect.succeed(value)
-        : Effect.fail(`${what}; last read: ${JSON.stringify(value)}`),
-    ),
-    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 60 }),
-    Effect.orDie,
+const queueDrained = Effect.gen(function* () {
+  const marker = yield* Stack.newEnvironment;
+  yield* receive(marker);
+  const purged = yield* purge(marker);
+  yield* eventually(
+    reportsOf(marker),
+    (found) => found.filter((report) => report.final).length === purged.length,
+    "the marker's final report did not reach the queue",
   );
+});
 
 test(
-  "webhooks are counted and reported within the interval, sent again until settled, and not after",
+  "webhooks are counted and reported within the interval, and sent again until the ledger settles them",
   Effect.gen(function* () {
     const environmentId = yield* Stack.newEnvironment;
     yield* receive(environmentId);
@@ -219,7 +222,7 @@ test(
       "no report of both webhooks reached the queue",
     );
     const withBoth = reports.filter(holdsBoth).length;
-    // Unconfirmed, it is sent again after two seconds.
+    // Unconfirmed, it is sent again after two intervals.
     yield* eventually(
       reportsOf(environmentId),
       (found) => found.filter(holdsBoth).length > withBoth,
@@ -229,11 +232,11 @@ test(
     const settled = yield* settle(environmentId, [
       new SettledHour({ hour: hour!.hour, version: 2 }),
     ]);
+    // What the alarm reads to decide whether to send again: that it then
+    // sends nothing more is the unit tests' (`adapters/sqlite/test/
+    // Metering.test.ts`, "asks for nothing more once the ledger settles
+    // what was sent"), on a clock they move.
     const after = yield* hours(environmentId);
-    const reportedBefore = (yield* reportsOf(environmentId)).length;
-    // Long enough for two more sends, had it not been settled.
-    yield* Effect.sleep(Duration.seconds(5));
-    const reportedAfter = (yield* reportsOf(environmentId)).length;
 
     expect(counted).toHaveLength(1);
     expect(counted[0]?.version).toBe(2);
@@ -250,7 +253,7 @@ test(
     expect(first?.storageBytes).toBeGreaterThan(0);
     expect(settled.status).toBe(200);
     expect(after[0]?.settledVersion).toBe(2);
-    expect(reportedAfter).toBe(reportedBefore);
+    expect(after[0]?.sentVersion).toBe(2);
   }),
   timeout,
 );
@@ -269,9 +272,15 @@ test(
     yield* settle(environmentId, [
       new SettledHour({ hour: first[0]!.hour, version: 1 }),
     ]);
-    // Past the wake-up left from before it was settled, which would send
-    // again after two seconds and report whatever was counted by then.
-    yield* Effect.sleep(Duration.seconds(4));
+    // Past the wake-up left from before it was settled, which would have
+    // reported whatever was counted by then: it has fired, and found
+    // nothing to send again, once usage keeps no time in the object's
+    // storage (`Alarm.ts`).
+    yield* eventually(
+      Effect.sync(() => Stack.storedKeysOf(environmentId)),
+      (keys) => !keys.includes("durablehooks.wakeup.usage"),
+      "the wake-up left from before the settle did not fire",
+    );
     // Paused, the replay's delivery is stored and told to nobody: no
     // attempt follows it, so only the replay itself can ask for the report.
     yield* call(`${environmentPath(environmentId)}/pause`, {});
@@ -395,9 +404,9 @@ test(
     const again = yield* purge(environmentId);
     const usage = yield* call(`${environmentPath(environmentId)}/usage`);
     const settled = yield* settle(environmentId, []);
-    // Long enough for a second purge's reports to arrive, had it sent any:
-    // it answers from the marker, and the reports already went.
-    yield* Effect.sleep(Duration.seconds(3));
+    // A second purge answers from the marker, and sends nothing: whatever
+    // it sent would be on the queue before the marker's report.
+    yield* queueDrained;
     const queuedAfter = yield* finalReportsOf(environmentId);
 
     expect(purged).toHaveLength(1);
@@ -422,8 +431,8 @@ test(
     const environmentId = yield* Stack.newEnvironment;
     expect(yield* purge(environmentId)).toEqual([]);
     expect(yield* purge(environmentId)).toEqual([]);
-    // And sends none.
-    yield* Effect.sleep(Duration.seconds(2));
+    // And sends none, which would be on the queue before the marker's.
+    yield* queueDrained;
     expect(yield* reportsOf(environmentId)).toEqual([]);
   }),
   timeout,
@@ -533,7 +542,7 @@ test(
       source: "stripe",
       body: '{"type":"invoice.paid"}',
     });
-    // Refused once, then delivered on its retry a second later.
+    // Refused once, then delivered on its retry 20 ms later.
     yield* eventually(
       hours(environmentId),
       ([hour]) => (hour?.meters["delivered"] ?? 0) === 1,
@@ -563,39 +572,59 @@ test(
     const { objectLog } = yield* stack;
     const environmentId = yield* Stack.newEnvironment;
     const path = environmentPath(environmentId);
-    // The line says no environment: no other test of this file sets a
-    // secret its source's scheme cannot use.
-    const mentions = Effect.map(
-      objectLog,
-      (log) =>
-        log.split("\n").filter((line) => line.includes(passedOver)).length,
-    );
+    // How often the object said it passed over a secret of `source`: the
+    // line, then what it was about, which names the source and not the
+    // environment. No other test of this file sets a secret its source's
+    // scheme cannot use.
+    const mentions = (source: string) =>
+      Effect.map(
+        objectLog,
+        (log) =>
+          log
+            .split(passedOver)
+            .slice(1)
+            .filter((after) =>
+              after.slice(0, 1_000).includes(`source: '${source}'`),
+            ).length,
+      );
     // A secret Standard Webhooks cannot make a key of, set while `signed`
-    // did not verify; then routing has it verify so. A check of a webhook
-    // from it passes the secret over, and says so.
-    yield* ok(Schema.Unknown, `${path}/secret`, {
-      source: "signed",
-      secret: "not base64 at all!",
-    });
+    // (and `marker`) did not verify; then routing has them verify so. A
+    // check of a webhook from either passes the secret over, and says so.
+    for (const source of ["signed", "marker"]) {
+      yield* ok(Schema.Unknown, `${path}/secret`, {
+        source,
+        secret: "not base64 at all!",
+      });
+    }
     yield* applyRouting(environmentId, {
-      sources: { signed: { verify: "standard-webhooks" } },
+      sources: {
+        signed: { verify: "standard-webhooks" },
+        marker: { verify: "standard-webhooks" },
+      },
       destinations: {},
       connections: [],
     });
-    const before = yield* mentions;
+    const before = yield* mentions("signed");
     yield* ok(Schema.Unknown, `${path}/pause`, {});
 
     const refused = yield* call(`${path}/receive`, {
       path: "/signed",
       body: "{}",
     });
-    // Long enough for the object's log of the call to reach the capture.
-    yield* Effect.sleep(Duration.seconds(1));
-    const whilePaused = yield* mentions;
     yield* ok(Schema.Unknown, `${path}/resume`, {});
+    // The object's log reaches the capture in the order it was written:
+    // once the check of a webhook sent after it is there, a check made
+    // while paused would be too.
+    yield* receive(environmentId, "/marker");
+    yield* eventually(
+      mentions("marker"),
+      (count) => count > 0,
+      "the marker's webhook was not checked",
+    );
+    const whilePaused = yield* mentions("signed");
     const checked = yield* receive(environmentId, "/signed");
     const afterResume = yield* eventually(
-      mentions,
+      mentions("signed"),
       (count) => count > before,
       "a webhook from the source was not checked once resumed",
     );
@@ -605,11 +634,11 @@ test(
     // Nothing was checked, so nothing was decrypted, while paused.
     expect(whilePaused).toBe(before);
     expect(checked.held).toBe(true);
-    expect(afterResume).toBeGreaterThan(before);
-    // Nothing was stored while paused: the one counted is the one after.
+    expect(afterResume).toBe(before + 1);
+    // Nothing was stored while paused: those counted are the two after.
     expect((yield* hours(environmentId))[0]?.meters).toMatchObject({
       requests: 0,
-      requests_rejected: 1,
+      requests_rejected: 2,
     });
   }),
   timeout,

@@ -4,10 +4,7 @@
  * follows the link in the mail, makes an account with the address the link
  * fixed, enters the code mailed to it, accepts, and is in the workspace;
  * the owner sees them among the members, and the invitation gone from
- * what is pending. And an owner revokes an invitation: the person it was
- * for, signed in, is told it was revoked, and anyone else who opens the
- * link is told there is no invitation there for their account, and can
- * sign out and come back to it.
+ * what is pending.
  *
  * The documented promises (docs/definition.md, "Invitations"): an owner or
  * an admin invites by address and role, on a deployment that sends mail;
@@ -16,6 +13,13 @@
  * to the account with the invited address and answers anyone else as it
  * answers an identifier that never existed; a signed-out person is told
  * only that they were invited to a workspace.
+ *
+ * Proven a layer down: an invitation revoked, read as cancelled by its
+ * person, who cannot accept it, and gone from what is pending; anyone
+ * else answered as for one that never was
+ * (`test/integration/invitations.test.ts`); the screen's words for each,
+ * Revoke asked first, and Sign out leaving the address as it is
+ * (`apps/web/test/app/Invitations.test.ts`).
  *
  * Every address here carries the stage's name (`LocalStack.addressFor`),
  * so the mail to it is the stage's, and is removed with it.
@@ -38,7 +42,6 @@ import { addressFor, HostedStack } from "../../support/LocalStack.ts";
 import * as Mailbox from "../../support/Mailbox.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
-import { Accounts } from "../../support/World.ts";
 
 const owner = Owner.once();
 
@@ -195,69 +198,6 @@ inChrome(
           ),
         ),
         { what: "the invitation gone from pending", within: "30 seconds" },
-      );
-    }),
-  { timeout: 120_000 },
-);
-
-inChrome(
-  "an owner revokes an invitation: its person is told so, and anyone else that there is none for them",
-  (chromePath) =>
-    Effect.gen(function* () {
-      const hosted = yield* HostedStack;
-      // An address with an account already, so its person can sign in at
-      // the link once the invitation is revoked.
-      const invited = yield* (yield* Accounts).next;
-      const made = yield* Browser.signUpConfirmed(
-        yield* Browser.make(hosted.apiUrl),
-        { name: "Revoked", email: invited, password: Owner.password },
-      );
-      expect(made.status).toBe(200);
-      const { email: ownerEmail } = yield* owner;
-
-      const { page: owners } = yield* ownersMembers(chromePath);
-      yield* invite(owners, invited, "member");
-      yield* listed(owners, invited);
-      const link = yield* Mailbox.link(invited, "invitation");
-
-      // Revoking asks first.
-      yield* owners.click(
-        `button[aria-label=${JSON.stringify(`Revoke the invitation to ${invited}`)}]`,
-      );
-      yield* owners.says("Revoke invitation?");
-      yield* owners.says(`The link sent to ${invited} stops working`);
-      yield* press(owners, "Revoke invitation");
-      yield* owners.says(`Invitation to ${invited} revoked`);
-      yield* eventually(
-        Effect.flatMap(pendingList(owners), (text) =>
-          holds(
-            "the invitation gone from pending",
-            text,
-            (list) => !list.includes(invited),
-          ),
-        ),
-        { what: "the invitation gone from pending", within: "15 seconds" },
-      );
-
-      // Its person signs in at the link, and is told it was revoked.
-      const page = yield* Chrome.launch(chromePath);
-      yield* page.navigate(link);
-      yield* page.says(invitedLine);
-      yield* press(page, "Sign in");
-      yield* page.says("Sign in to Durablehooks");
-      expect((yield* fixedAddress(page)).value).toBe(invited);
-      yield* submit(page, { password: Owner.password });
-      yield* page.says("This invitation was revoked", "30 seconds");
-
-      // The owner, signed in as someone else, opens the same link: there is
-      // nothing there for them, and they can sign out and come back to it.
-      yield* owners.navigate(link);
-      yield* owners.says("There is no invitation here for this account");
-      yield* owners.says(ownerEmail);
-      yield* press(owners, "Sign out");
-      yield* owners.says(invitedLine, "30 seconds");
-      expect(yield* owners.address).toBe(
-        new URL(link).pathname + new URL(link).search,
       );
     }),
   { timeout: 120_000 },

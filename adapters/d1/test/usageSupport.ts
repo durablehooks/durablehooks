@@ -9,7 +9,9 @@
  * as `adapters/sqlite`'s `BunDatabase` does for an object's: Bun's SQLite
  * allows thousands, so a statement that fails deployed would otherwise pass
  * every test here. It also keeps the most any statement bound, for a test
- * to read.
+ * to read, and can run a write between two statements of a read
+ * (`StatementLog.between`): D1 holds no transaction, so another Worker's
+ * statements land between any two of ours.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -26,7 +28,7 @@ import { SqliteClient } from "@effect/sql-sqlite-bun";
 import { EffectLogger } from "drizzle-orm/effect-core";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
-import { Context, DateTime, Effect, Layer, Ref } from "effect";
+import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
 import * as LedgerRepositoryD1 from "../src/LedgerRepositoryD1.ts";
 import { UsageDatabase } from "../src/UsageDatabase.ts";
 import { relations } from "../src/usageSchema.ts";
@@ -37,6 +39,12 @@ const migrationsFolder = new URL("../usage-migrations", import.meta.url)
 /** The most values D1 binds to one statement. */
 export const maxBoundParameters = 100;
 
+/** A write to run once `after` more statements have run. */
+interface Interjection {
+  readonly after: number;
+  readonly run: Effect.Effect<void>;
+}
+
 /** What the test database saw of the statements it ran. */
 export class StatementLog extends Context.Service<
   StatementLog,
@@ -45,12 +53,28 @@ export class StatementLog extends Context.Service<
     readonly mostBound: Ref.Ref<number>;
     /** How many statements ran. */
     readonly statements: Ref.Ref<number>;
+    /** What `between` will run, and how many statements it waits for. */
+    readonly interjection: Ref.Ref<Option.Option<Interjection>>;
   }
 >()("@durablehooks/d1/test/StatementLog") {
   static readonly layer = Layer.effect(
     StatementLog,
-    Effect.all({ mostBound: Ref.make(0), statements: Ref.make(0) }),
+    Effect.all({
+      mostBound: Ref.make(0),
+      statements: Ref.make(0),
+      interjection: Ref.make<Option.Option<Interjection>>(Option.none()),
+    }),
   );
+
+  /**
+   * Runs `run` once `after` more statements have run and before the next,
+   * as another Worker's write lands between two statements of ours.
+   */
+  static readonly between = (after: number, run: Effect.Effect<void>) =>
+    Effect.gen(function* () {
+      const log = yield* StatementLog;
+      yield* Ref.set(log.interjection, Option.some({ after, run }));
+    });
 }
 
 /** A fresh Usage database with its migrations applied, and nothing in it. */
@@ -64,6 +88,19 @@ export const UsageTestDatabase = Layer.effect(
     const limit = Layer.succeed(EffectLogger, {
       logQuery: (query, params) =>
         Effect.gen(function* () {
+          const interjection = yield* Ref.get(log.interjection);
+          if (Option.isSome(interjection)) {
+            const { after, run } = interjection.value;
+            if (after > 0) {
+              yield* Ref.set(
+                log.interjection,
+                Option.some({ after: after - 1, run }),
+              );
+            } else {
+              yield* Ref.set(log.interjection, Option.none());
+              yield* run;
+            }
+          }
           yield* Ref.update(log.statements, (n) => n + 1);
           yield* Ref.update(log.mostBound, (n) => Math.max(n, params.length));
           if (params.length > maxBoundParameters) {

@@ -34,6 +34,17 @@ const describe = (value: unknown): string => {
   }
 };
 
+/**
+ * How often a check runs when the caller does not say: 10 ms after the
+ * first try, half as long again each time, and never more than 100 ms
+ * apart. What usually holds within a moment is seen within a moment, and
+ * a long wait costs no more checks than it did at a fixed 100 ms.
+ */
+const promptly = Schedule.min([
+  Schedule.exponential("10 millis", 1.5),
+  Schedule.spaced("100 millis"),
+]);
+
 export const eventually = <A, E, R>(
   check: Effect.Effect<A, E, R>,
   options: {
@@ -44,9 +55,11 @@ export const eventually = <A, E, R>(
 ): Effect.Effect<A, NotYet, R> =>
   Effect.gen(function* () {
     const last = yield* Ref.make("it was never checked");
+    const schedule: Schedule.Schedule<unknown> =
+      options.every === undefined ? promptly : Schedule.spaced(options.every);
     return yield* check.pipe(
       Effect.tapError((error) => Ref.set(last, describe(error))),
-      Effect.retry(Schedule.spaced(options.every ?? "100 millis")),
+      Effect.retry(schedule),
       // Retried for ever: only the timeout below ends it.
       Effect.orDie,
       Effect.timeoutOrElse({
