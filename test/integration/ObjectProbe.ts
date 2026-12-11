@@ -24,12 +24,12 @@
  * environment that is gone, and 500 with the error for anything else.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Environment } from "@durablehooks/environment/Environment";
 import {
-  Environment,
   EnvironmentGone,
   RoutingDefinitionWire,
   UsageReportsWire,
-} from "@durablehooks/environment/Environment";
+} from "@durablehooks/environment/EnvironmentRpc";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

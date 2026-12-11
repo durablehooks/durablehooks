@@ -38,7 +38,7 @@ rarely reach the order that breaks it:
   once, never sent before `readyAt`, never sent unsigned, every pending
   delivery has a wake-up, an attempt is recorded only by the sender that
   holds the claim. Code: `contexts/delivery`, `DeliveryRepositorySqlite.ts`,
-  `EnvironmentLive.ts`, `apps/dispatcher`.
+  `EnvironmentCore.ts`, `apps/dispatcher`.
 - **The one alarm.** The sweep, usage and alerts each ask for a time
   (`Alarm.ts`, `AlarmTimes.ts`); the alarm is always the earliest; a pause
   takes back only the sweep's, a purge all. Promise: no asker's wake-up is

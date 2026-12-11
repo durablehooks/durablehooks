@@ -77,7 +77,7 @@ awaited; a call that awaits is split where it awaits.
 | `Take`                           | `RelaySockets.take`; `Deliveries.take` up to `signing.headers` (one try of `takeTries`)                                                                                                                   |
 | `ClaimSigned`                    | `handOut` after `signing.headers`: `paused`, `isClaimable`/`isTakeable` at `claimedAt`, `saveIfUnchanged` with `claimed`; `SigningUnavailable` (nothing written, the message retried)                     |
 | `Send`                           | `HttpSender` in the dispatcher or `dh listen`                                                                                                                                                             |
-| `DispatcherReport`               | `recordAttempt` through `EnvironmentLive`'s `recordAttempt` (`by: "dispatch"`); its answer lost means `message.retry()`                                                                                   |
+| `DispatcherReport`               | `recordAttempt` through `EnvironmentCore`'s `recordAttempt` (`by: "dispatch"`); its answer lost means `message.retry()`                                                                                   |
 | `MachineReport`, `StrayOutcome`  | `RelaySockets.outcome` → `Deliveries.recordAttempt` (`by: "listen"`)                                                                                                                                      |
 | `RecordAttempt`, `Settle`        | `Deliveries.recordAttempt`'s guards, `settle`'s `repository.recordAttempt` (`afterAttempt`), with the destination's `retries` (`retriesOf`) and the answer's `Retry-After` chosen there; paused, `asleep` |
 | `SettleWake`                     | `settle`'s `wakeup.noLaterThan(settled.readyAt)` after `listener.heard`                                                                                                                                   |
@@ -156,7 +156,7 @@ violation named (2026-12-10, at the commit above):
 
 Follow "Keeping a model true" in the formal-verification skill. Here:
 
-1. `git log 8fa9dd73..HEAD -- contexts/delivery adapters/sqlite/src/DeliveryRepositorySqlite.ts apps/environment/src/EnvironmentLive.ts apps/environment/src/Alarm.ts apps/environment/src/AlarmTimes.ts apps/environment/src/RelaySockets.ts apps/dispatcher`
+1. `git log 8fa9dd73..HEAD -- contexts/delivery adapters/sqlite/src/DeliveryRepositorySqlite.ts apps/environment/src/EnvironmentLive.ts apps/environment/src/EnvironmentCore.ts apps/environment/src/Alarm.ts apps/environment/src/AlarmTimes.ts apps/environment/src/RelaySockets.ts apps/dispatcher`
    and read each change against the table above.
 2. A new await inside a call is a new action boundary; a new write to a
    delivery is an action or part of one; a new guard is a condition.

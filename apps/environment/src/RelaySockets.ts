@@ -1,15 +1,16 @@
 /**
  * The environment object's side of the relay socket (docs/relay.md): the
  * upgrade `dh listen` arrives with, the heartbeat, the runtime's
- * `webSocket*` handlers, and presence. `EnvironmentLive` returns what `make`
- * builds beside its typed calls.
+ * `webSocket*` handlers, and presence. `EnvironmentCore` returns what `make`
+ * builds beside its typed calls. The sockets themselves are the
+ * `ObjectSockets` port.
  *
  * Every upgrade arrives at `fetch`, which checks what holds for any relay
  * socket (the principal the API Worker set, an upgrade, the protocol's
  * version). A query with `events` is a watcher's, which is handed to
  * `WatcherSockets.ts` from there; everything below is about listeners. A
  * watcher's socket is tagged `watcher`, never `listener`, so `listener`
- * never sees one, and `EnvironmentLive` sends a watcher's frames to
+ * never sees one, and `EnvironmentCore` sends a watcher's frames to
  * `WatcherSockets.ts`, not to `webSocketMessage` here.
  *
  * Sockets are accepted with the hibernation API, so the object may be
@@ -46,17 +47,17 @@
  * closed with 1007 and a reason, so a `dh` that speaks something else is
  * told, instead of waiting for answers that never come.
  *
- * The handlers are not checked by the types: `make` in `EnvironmentLive`
- * checks what it returns only against `EnvironmentRpc`, so a misspelt
- * handler compiles and is never called. `fetch`, `webSocketMessage` (each
- * frame, one that is not one, and a `ping` the auto-response misses) and
- * `webSocketClose` (a close, one with no code, a cut) are each reached by a
- * test in `test/integration/relay.test.ts`, as is the object's `alarm`;
- * `webSocketError` only logs, and no test can make the runtime call it.
+ * The handlers are not checked by the types: `Environment.make` checks
+ * what `EnvironmentLive` returns only against `EnvironmentRpc`, so a
+ * misspelt handler compiles and is never called. `fetch`,
+ * `webSocketMessage` (each frame, one that is not one, and a `ping` the
+ * auto-response misses) and `webSocketClose` (a close, one with no code, a
+ * cut) are each reached by a test in `test/integration/relay.test.ts`, as
+ * is the object's `alarm`; `webSocketError` only logs, and no test can
+ * make the runtime call it.
  * The two refusals at the top of `fetch` are for a caller other than the
  * API Worker, which checks both first, so no test reaches them.
  */
-import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   CloseCode,
   Connect,
@@ -80,7 +81,6 @@ import { Presence } from "@durablehooks/api/Presence";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import * as Listener from "@durablehooks/delivery/domain/Listener";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
-import type { RuntimeContext } from "alchemy";
 import { DateTime, Duration, Effect, Option, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
@@ -89,29 +89,13 @@ import {
   listenerTag,
   listening,
 } from "./ListenerAttachment.ts";
+import type { ObjectSockets, Socket } from "./ObjectSockets.ts";
 import { principalHeader, PrincipalHeader } from "./PrincipalHeader.ts";
-
-/** The `readyState` of an open WebSocket, in workerd as in the standard. */
-const OPEN = 1;
 
 const encodeDown = Schema.encodeSync(DownFrame);
 const decodeUp = Schema.decodeUnknownOption(UpFrame);
 const decodeConnect = Schema.decodeUnknownOption(Connect);
 const decodePrincipal = Schema.decodeUnknownOption(PrincipalHeader);
-
-/** workerd's global; the types this package loads do not declare it. */
-type AutoResponsePair = Parameters<
-  Cloudflare.DurableObjectState["Service"]["setWebSocketAutoResponse"]
->[0];
-const autoResponsePair = (request: string, response: string) =>
-  new (
-    globalThis as unknown as {
-      readonly WebSocketRequestResponsePair: new (
-        request: string,
-        response: string,
-      ) => AutoResponsePair;
-    }
-  ).WebSocketRequestResponsePair(request, response);
 
 const refuse = (status: number, text: string) =>
   HttpServerResponse.text(text, { status });
@@ -129,11 +113,11 @@ const codeOf = (as: Listener.Retirement): number => {
 };
 
 /**
- * Builds the relay's handlers on an instance's state. Runs when the
+ * Builds the relay's handlers on an instance's sockets. Runs when the
  * instance starts, before any handler: it turns the heartbeat on.
  */
 export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
-  state: Cloudflare.DurableObjectState["Service"],
+  sockets: ObjectSockets["Service"],
   /** Accepts a watcher's upgrade (`WatcherSockets.accept`). */
   watch: (
     principal: Principal,
@@ -146,17 +130,16 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
   announce: Effect.Effect<void, never, A>,
 ) {
   // Answered by the runtime, without waking the object (section 1).
-  yield* state.setWebSocketAutoResponse(autoResponsePair(ping, pong));
+  yield* sockets.autoRespond(ping, pong);
 
-  const send = (socket: Cloudflare.WebSocket, frame: Down) =>
-    socket.send(encodeDown(frame));
+  const send = (socket: Socket, frame: Down) => socket.send(encodeDown(frame));
 
-  /** Closes a socket; one already closed throws, and that is fine. */
-  const close = (socket: Cloudflare.WebSocket, code: number, reason: string) =>
-    Effect.try(() => socket.ws.close(code, reason)).pipe(Effect.ignore);
+  /** Closes a socket; one already closed is passed over. */
+  const close = (socket: Socket, code: number, reason: string) =>
+    socket.close(code, reason);
 
   const retire = Effect.fn("RelaySockets.retire")(function* (
-    socket: Cloudflare.WebSocket,
+    socket: Socket,
     as: Listener.Retirement,
   ) {
     yield* Effect.annotateCurrentSpan("durablehooks.relay.retired", as._tag);
@@ -168,19 +151,15 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
 
   /** Every socket tagged `listener`, as the runtime reports it now. */
   const candidates = Effect.gen(function* () {
-    const sockets = yield* state.getWebSockets(listenerTag);
-    return yield* Effect.forEach(sockets, (socket) =>
+    const listeners = yield* sockets.list(listenerTag);
+    return yield* Effect.forEach(listeners, (socket) =>
       Effect.gen(function* (): Effect.fn.Return<
-        Listener.Candidate<Cloudflare.WebSocket, ListenerAttachment>,
-        never,
-        RuntimeContext
+        Listener.Candidate<Socket, ListenerAttachment>
       > {
-        const lastPing = yield* state.getWebSocketAutoResponseTimestamp(
-          socket.ws,
-        );
+        const lastPing = yield* socket.lastPing;
         return {
           socket,
-          open: socket.ws.readyState === OPEN,
+          open: socket.isOpen(),
           // Unreadable is not a listener: `select` retires it as aged.
           connection: yield* Effect.option(
             socket.getAttachment(ListenerAttachmentWire),
@@ -230,9 +209,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
   );
 
   /** Whether `socket` is the listener's, as `listener` picks it now. */
-  const isListener = Effect.fnUntraced(function* (
-    socket: Cloudflare.WebSocket,
-  ) {
+  const isListener = Effect.fnUntraced(function* (socket: Socket) {
     const found = yield* listener;
     if (Option.isNone(found.listener)) {
       return false;
@@ -257,9 +234,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
    * one. Only the listener may take, so a socket on its way out (displaced,
    * aged) is never handed work; it is not answered at all.
    */
-  const take = Effect.fn("RelaySockets.take")(function* (
-    socket: Cloudflare.WebSocket,
-  ) {
+  const take = Effect.fn("RelaySockets.take")(function* (socket: Socket) {
     if (!(yield* isListener(socket))) {
       return yield* Effect.logInfo("relay: a Take from a socket not listening");
     }
@@ -289,7 +264,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
    * arrives, less the duration: a laptop's clock does not order attempts.
    */
   const outcome = Effect.fn("RelaySockets.outcome")(function* (
-    socket: Cloudflare.WebSocket,
+    socket: Socket,
     reported: Outcome,
   ) {
     const deliveries = yield* Deliveries;
@@ -361,7 +336,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
     if (query["protocol"] !== protocolVersion) {
       // A refused upgrade cannot be told apart from no server, so the
       // socket is opened to say why it closes.
-      const [response, socket] = yield* Cloudflare.upgrade();
+      const [response, socket] = yield* sockets.upgrade();
       yield* close(
         socket,
         CloseCode.unsupported,
@@ -391,7 +366,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       yield* retire(displaced.value.socket, displaced.value.as);
     }
 
-    const [response, socket] = yield* Cloudflare.upgrade({
+    const [response, socket] = yield* sockets.upgrade({
       tags: [listenerTag],
     });
     yield* socket
@@ -416,10 +391,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
     return response;
   }).pipe(Effect.withSpan("RelaySockets.fetch"));
 
-  const webSocketMessage = (
-    socket: Cloudflare.WebSocket,
-    message: string | ArrayBuffer,
-  ) =>
+  const webSocketMessage = (socket: Socket, message: string | ArrayBuffer) =>
     Effect.gen(function* () {
       // The runtime answers a text `ping` itself and this is never told.
       // One that reaches here anyway, such as a `ping` sent as a binary
@@ -463,7 +435,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
    * way, presence is worth reading again.
    */
   const webSocketClose = (
-    socket: Cloudflare.WebSocket,
+    socket: Socket,
     code: number,
     reason: string,
     _wasClean: boolean,
@@ -474,13 +446,13 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
         code === 1005 || code === 1006 ? 1000 : code,
         reason,
       );
-      const tags = yield* state.getTags(socket.ws);
+      const tags = yield* socket.tags;
       if (tags.includes(listenerTag)) {
         yield* announce;
       }
     });
 
-  const webSocketError = (_socket: Cloudflare.WebSocket, error: unknown) =>
+  const webSocketError = (_socket: Socket, error: unknown) =>
     Effect.logWarning("relay: a socket failed", { error: String(error) });
 
   return {

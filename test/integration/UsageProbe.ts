@@ -33,10 +33,10 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Environment } from "@durablehooks/environment/Environment";
 import {
   CheckedAgainWire,
   DeliveryDetailWire,
-  Environment,
   EnvironmentGone,
   MeterHoursWire,
   ReceivedWire,
@@ -44,7 +44,7 @@ import {
   SettledHoursWire,
   SinceWire,
   UsageReportsWire,
-} from "@durablehooks/environment/Environment";
+} from "@durablehooks/environment/EnvironmentRpc";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { UsageReportQueue } from "@durablehooks/environment/UsageReportQueueResource";

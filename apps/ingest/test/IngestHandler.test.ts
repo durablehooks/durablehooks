@@ -21,7 +21,7 @@ import {
 } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
-import { EnvironmentGone } from "@durablehooks/environment/Environment";
+import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import {
   EnvironmentUnreachable,
   type ReceiveError,

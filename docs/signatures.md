@@ -37,7 +37,7 @@ outbound, which needs the same secrets, signing and rotation.
   simulator locally, shared with the operators' list), `CachedSecretsKey.ts`,
   `SecretsKeyValue.ts`, and `AeadCipher.ts`, the `Cipher`. The bootstrap
   makes it (`bootstrap/src/SecretsKey.ts`).
-- **The object** (`apps/environment/src/EnvironmentLive.ts`) joins
+- **The object** (`apps/environment/src/EnvironmentCore.ts`) joins
   routing, delivery and signatures at receive, at hand-out, when a held
   request is checked again, for a test event and for the sources'
   overview. **The API**: `packages/api` (`Api.ts`'s `SecretsGroup` and
@@ -709,7 +709,7 @@ secret or real person.
 `Deliveries.handOut` builds the job for the dispatcher and for a machine
 alike, so signing there covers both, with the time of that attempt. The
 delivery context asks through a port, `DeliverySigning`, as it asks
-`Destinations` where a destination points; `EnvironmentLive.ts` fills it
+`Destinations` where a destination points; `EnvironmentCore.ts` fills it
 from `Signing`, with what routing says of the request's source now and
 the verdict the request was stored with.
 
@@ -891,7 +891,7 @@ is deleted by the next change to its name.
   `SecretRemoved`) carry the name and last four. A secret is `Redacted`
   from the API's payload to the object's boundary and from the object's
   answer onward; it crosses between the two Workers as text, on a call
-  nothing logs or traces (`Environment.ts`). Every answer under a secret's
+  nothing logs or traces (`EnvironmentRpc.ts`). Every answer under a secret's
   path is `no-store` (`NoStore.ts`).
 - **Losing a key** makes every secret under it unreadable: provider
   secrets must be set again and destinations get new ones. So a key is

@@ -13,7 +13,7 @@ import { Responded, Unreachable } from "@durablehooks/delivery/domain/Attempt";
 import { notSent } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import { EnvironmentGone } from "@durablehooks/environment/Environment";
+import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { it } from "@durablehooks/testing/it";

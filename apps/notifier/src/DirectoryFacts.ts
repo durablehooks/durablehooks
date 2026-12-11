@@ -1,7 +1,7 @@
 /**
  * The notifier's lookups (`NoticeFacts`), on the directory: tenancy's
  * ports on the control database. This is where the notices context, which
- * may not import tenancy, is joined to it, as `EnvironmentLive.ts` joins
+ * may not import tenancy, is joined to it, as `EnvironmentCore.ts` joins
  * routing to delivery.
  *
  * - A new workspace: whether it is the oldest of its creator's workspaces

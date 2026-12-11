@@ -89,7 +89,7 @@ import {
   SourcesWire,
   TimelineWire,
   UsageReportsWire,
-} from "./Environment.ts";
+} from "./EnvironmentRpc.ts";
 import * as Jurisdiction from "./Jurisdiction.ts";
 
 // Both sides encode and decode with the same Schemas, from the same build.

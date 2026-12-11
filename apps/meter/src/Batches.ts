@@ -24,7 +24,7 @@
  * **Dead letters.** Each is logged as an error and kept. If keeping one
  * fails, the batch fails and the queue tries again.
  */
-import { EnvironmentGone } from "@durablehooks/environment/Environment";
+import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import { UsageReportMessage } from "@durablehooks/environment/UsageReportQueueResource";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { Settlement } from "@durablehooks/usage/domain/Settlement";

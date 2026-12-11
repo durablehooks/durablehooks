@@ -45,7 +45,7 @@ import {
   RoutingDefinitionWire,
   SettledHoursWire,
   UsageReportsWire,
-} from "@durablehooks/environment/Environment";
+} from "@durablehooks/environment/EnvironmentRpc";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";

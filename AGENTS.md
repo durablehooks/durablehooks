@@ -271,7 +271,15 @@ apps/          thin deployables: wiring only, no business rules
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
                  the change log as it is written, and told when who is
                  listening changes (`WatcherSockets.ts`, its
-                 rules in `Watcher.ts`). `EnvironmentLive.ts` joins
+                 rules in `Watcher.ts`). The object's code is
+                 `EnvironmentCore.ts`, on ports of its own for its
+                 storage, alarm and sockets (`ObjectStorage.ts`,
+                 `AlarmStore.ts`, `ObjectSockets.ts`), so it runs in Bun
+                 too and imports nothing of Alchemy
+                 (`test/EnvironmentCore.test.ts`); `EnvironmentLive.ts`
+                 is its Cloudflare side, which binds and fills them. The
+                 calls and what crosses with them are
+                 `EnvironmentRpc.ts`. `EnvironmentCore.ts` joins
                  routing, delivery and signatures: verifying at receive,
                  signing at hand-out, checking a held webhook again, a
                  test event, the sources' overview; and delivery and
@@ -1336,7 +1344,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    which the meters count as no attempt, `sentNothing`), and retried on
    its schedule like any other. The job goes where the delivery's destination points
    in routing at that moment (the `Destinations` port, which
-   `EnvironmentLive.ts` fills from routing), and the attempt records the
+   `EnvironmentCore.ts` fills from routing), and the attempt records the
    URL. The object settles the delivery if the attempt succeeded. A
    hand-out is signed before it is claimed (`DeliverySigning`, filled from
    the signatures context's `Signing`): ours with the destination's
@@ -1373,7 +1381,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    destination. A person acknowledges or resolves one by hand (`Issues`).
    A resolved issue is never opened again (docs/definition.md, "Issues").
    Each issue that opens or is resolved is told, once stored, to alerts
-   (`IssueListener`, filled in `EnvironmentLive.ts`): with anyone to tell
+   (`IssueListener`, filled in `EnvironmentCore.ts`): with anyone to tell
    (the members by mail, a webhook), `Alerts.heard` applies the rate rule
    (one opening per destination per 15 minutes; one sooner is held, and
    told on the alarm when the window ends if it is still live; a
@@ -1455,7 +1463,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    again, sets the wake-up again and nudges the listener, and what waited
    goes out.
 10. A deleted environment's object holds only a marker (`goneKey` in
-    `EnvironmentLive.ts`), with its last usage as final reports, which
+    `EnvironmentCore.ts`), with its last usage as final reports, which
     `purge` put on the usage queue before emptying storage and answers
     every time it is run, and answers every other call with
     `EnvironmentGone`:
@@ -1537,7 +1545,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     and writes nothing to the change log, and counts, verdict counts and
     `usage_hours` are never deleted. Unset, nothing is asked or run.
 
-Contexts never import each other. `EnvironmentLive.ts` hosts routing,
+Contexts never import each other. `EnvironmentCore.ts` hosts routing,
 delivery and signatures and joins them: it is the only place that knows
 routing's answer becomes delivery's input, and that a source's `verify`
 becomes a scheme whose check becomes a verdict, when a webhook is received,
@@ -2413,8 +2421,8 @@ On a screen:
 3. Implement the port method in `adapters/sqlite`, and test the use case
    there.
 4. Expose it: add a method to `EnvironmentRpc` in
-   `apps/environment/src/Environment.ts`, implement it in
-   `EnvironmentLive.ts`, and add it to `EnvironmentClient.ts`.
+   `apps/environment/src/EnvironmentRpc.ts`, implement it in
+   `EnvironmentCore.ts`, and add it to `EnvironmentClient.ts`.
 5. If clients need it, add an endpoint to `packages/api/src/Api.ts`, handle
    it in `apps/api/src/ApiWorker.ts`, and add a command to `apps/cli`.
 
@@ -2664,7 +2672,7 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   enforce this, so nothing local catches it: look for it in review.
 - **Values lose their class across the Worker and object boundary.** Results,
   and any argument that is more than strings and bytes, are sent as the JSON
-  form of their Schema (`Schema.toCodecJson`): `EnvironmentLive` and
+  form of their Schema (`Schema.toCodecJson`): `EnvironmentCore` and
   `EnvironmentClient` do the encoding and decoding. Errors survive only if
   they are listed in `errors` on the `Environment` class.
 - **A failed call to an object fails with Alchemy's `RpcCallError`,** which
@@ -3192,9 +3200,11 @@ millis` (every queue consumer's, `adapters/notices-queue`'s
   class instance (a `DateTime`) fails the call with a `DataCloneError`,
   which arrives as `RpcCallError`. Give an error in `errors` only strings,
   numbers and plain values.
-- **An object has one alarm, and four askers.** Never call `setAlarm`,
-  `getAlarm` or `deleteAlarm` outside `apps/environment/src/Alarm.ts`: a
-  second caller would move another's wake-up. The sweep asks through
+- **An object has one alarm, and four askers.** Never use the alarm
+  outside `apps/environment/src/Alarm.ts`: it alone takes the
+  `AlarmStore` port, and `EnvironmentLive.ts`, which fills that port, is
+  the only other code that calls `setAlarm`, `getAlarm` or `deleteAlarm`.
+  A second caller would move another's wake-up. The sweep asks through
   `Wakeup`, usage through `UsageWakeup`, alerts through `AlertsWakeup`
   and retention through `RetentionWakeup`; each has its own time, kept
   in storage, and the alarm is the earliest. A pause takes back only the
@@ -3230,13 +3240,13 @@ millis` (every queue consumer's, `adapters/notices-queue`'s
   address (`api.<domain>`).
 - **Every call of the environment object that writes to the change log is
   followed by `publish`,** which sends watchers the rows written since
-  each was last sent any (`published` in `EnvironmentLive.ts`). Nothing in
+  each was last sent any (`published` in `EnvironmentCore.ts`). Nothing in
   the contexts announces a write: a new call, alarm path or socket frame
   that can write must be wrapped too, or watchers see its rows only when
   something else writes. `publish` never fails the call it follows.
 - **A watcher's socket is never a listener's.** It is tagged `watcher`,
   and everything about listeners reads only sockets tagged `listener`.
-  `webSocketMessage` in `EnvironmentLive.ts` sends a watcher's frames to
+  `webSocketMessage` in `EnvironmentCore.ts` sends a watcher's frames to
   `WatcherSockets.ts` by its tag; a watcher may send only `ping`.
 - **CI deploys `prod` with a token that can do only what the stack does
   today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV
