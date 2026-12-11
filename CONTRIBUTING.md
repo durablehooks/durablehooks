@@ -19,6 +19,7 @@ bun test          # unit tests: fast, no stack
 bun run test:integration   # the stack in this process, through the typed client
 bun run test:e2e  # the stack from outside, as a person uses it
 bun run test:harness  # the end-to-end harness's own clean-up tests
+bun run formal    # the TLA+ models, with TLC (needs Java 11 or later)
 bun run e2e:up    # keep end-to-end instances up, so test:e2e takes seconds
 ```
 
@@ -33,7 +34,14 @@ command runs only its own files:
 | Harness     | `bun run test:harness`     | `e2e/harness/`                                                            | `e2e/harness/bunfig.toml`      |
 
 The integration tests boot the stack in-process with `@alchemy.run/test`
-and call it with the API's typed client. The end-to-end tests treat
+and call it with the API's typed client. They run in lanes
+(`test/integration/Lanes.ts`): the files of a lane share one stack,
+deployed with that lane's settings, and the lanes run at once, each on a
+stage and ports of its own, in about a minute in all. Every stack under
+test runs its waits near zero (retries, queue batches, the usage flush),
+and no test at either stack layer waits on the clock: a lint refuses a
+sleep there, and an integration test that takes over three seconds fails
+(AGENTS.md, "Tests"). The end-to-end tests treat
 Durablehooks as a black box: they start `alchemy dev` as a process, send
 webhooks over HTTP, run `dh` as a command, and use the dashboard in a
 browser. With `bun run e2e:up` running in another terminal, a run attaches
@@ -41,13 +49,15 @@ to its instances and takes about 20 seconds; without, it starts its own.
 How to run and extend them is in [e2e/README.md](e2e/README.md).
 
 CI (`.github/workflows/ci.yml`) runs the same as `verify`, split across
-runners: **Checks** (format, lint, typecheck and unit tests, together, since
-each takes seconds) and **Integration** (its files split across three
-runners, since each deploys a stack of its own) start at once; **E2E local**, **E2E
-hosted** (one runner each, because a run is bound by CPU) and **Harness**
-start once Checks has passed. The **CI** job passes only when all of them pass: it is
-the one to require in branch protection. A failed end-to-end run uploads
-its logs as an artifact.
+runners, every job at once, so a run takes about four to five minutes:
+**Checks** (format, lint, typecheck and unit tests, together, since each
+takes seconds), **Formal** (the models on two runners, each shard skipped
+when its models passed before), **Integration** (the lanes packed onto
+three runners by how long each took), **E2E local** and **E2E hosted**
+(one runner each, because a run is bound by CPU) and **Harness**. The
+**CI** job passes only when all of them pass: it is the one to require in
+branch protection. A failed integration or end-to-end run uploads its logs
+as an artifact.
 
 `bun install` also puts the Effect and Alchemy sources into `repos/`, each
 at the tag of the version pinned in the workspace catalog, as reference for

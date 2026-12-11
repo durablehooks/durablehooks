@@ -19,10 +19,10 @@ a few seconds, so run all of them:
 bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 ```
 
-CI's Checks job also runs `bun run formal`, TLC over the TLA+ models in
-`formal/`: run it after changing what a model covers (each `verify-<area>`
-skill names its code). It needs Java 11 or later, and takes under a
-minute.
+`bun run formal` is TLC over the TLA+ models in `formal/`, a CI job of its
+own: run it after changing what a model covers (each `verify-<area>` skill
+names its code), or `bun run formal formal/<area>` for one model. It needs
+Java 11 or later, and takes a minute or two on a laptop.
 
 `bun fmt` fixes formatting; `bun lint --fix` fixes what it can. While
 working inside one package, `bun test <dir or file>` and `bun check <dir>`
@@ -40,9 +40,15 @@ are quicker still.
   `alchemy.run.ts`: the integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts;
-  `destinations.test.ts` is where the cloud may send (a destination that is
-  not a public address refused at apply, and again at send, on a stack
-  deployed again with `DURABLEHOOKS_DESTINATIONS=public`); `hosted.test.ts` is
+  `destinations.test.ts` is where the cloud may send, on a stack deployed
+  with `DURABLEHOOKS_DESTINATIONS=public` (a destination that is not a
+  public address refused at apply and at connect, and routing stored
+  before the rule, written past the API by `ObjectProbe.ts`, refused again
+  at send); `relay.test.ts` is the relay's socket (a listener's upgrade,
+  presence, `Take` and `Outcome`, watchers and the change log's rows, an
+  object evicted with sockets open); `retention.test.ts` is a request
+  pruned by the object's alarm, the stack deployed again with a shorter
+  retention; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments, saved views and
   `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
@@ -59,11 +65,14 @@ are quicker still.
   directory, and what an operator is never shown). `admin.test.ts` also
   covers how the admin Worker serves the control plane's app, and
   `admin-canary.test.ts` how it reads a canary and runs it, against a
-  stand-in for one.
-  `secrets-key.test.ts` is a rotation of the secrets key as an
-  operator does it (the keys by fingerprint, the walk that re-encrypts
-  every environment, the stack deployed again with each keyring, who is
-  refused, the log).
+  stand-in for one. `admin-environments.test.ts` is an operator
+  suspending, resuming and deleting an environment (the object's pause
+  and purge, as the tenant meets them) and what an operator is shown of
+  its data.
+  `secrets-key.test.ts` is a rotation of the secrets key as an operator
+  does it, the stack deployed three times with another keyring: the keys
+  by fingerprint, the walk that re-encrypts every environment, what it did
+  not re-encrypt once the old key retires, who is refused, the log.
   `usage.test.ts` is usage through the whole pipeline (ingest, the
   meter, the ledger, the admin API's usage reads: the Overview, workspaces
   ranked and listed, one workspace, one environment; a deleted
@@ -91,9 +100,7 @@ are quicker still.
   fault. `deliver.test.ts` also holds a retry's signatures made fresh,
   `relay.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
   manage secrets, and `admin-tenants.test.ts` what an operator sees of a
-  source. `secrets-key.test.ts` is the secrets key's keyring moved
-  through the stack, deployed three times with another keyring: what a
-  walk re-encrypted, and what it did not, once the old key retires.
+  source.
   `alerts.test.ts` is alerts through the stack, with sign-in and mail on:
   who is told set by a member, the webhook never answered and `no-store`,
   a failing destination's issue posted to a stand-in webhook in Slack's
@@ -131,31 +138,57 @@ tail`, and what the app receives, checked as Stripe's library and a
 - The end-to-end harness (`e2e/run.ts`, `up.ts`, `down.ts`, `reap.ts`,
   `e2e/support/`, `e2e/harness/`): `bun run test:harness`, and one journey
   to see the harness still runs one.
+- The integration layer's own files (`test/integration/run.ts`,
+  `Lanes.ts`, `preload.ts`, `Stack.ts`, `Budget.ts`), `test/support/`,
+  the `tests` lint (`test/lint/`) or `patches/`: `bun test test/lint` for
+  the lint, then a lane or two (`--lane=open --lane=mail`); after a patch
+  or a new Alchemy, `local-d1.test.ts` too (`patches/`, under "Where
+  things go").
 
 ```bash
-bun run test:integration test/integration/deliver.test.ts   # one file, ~15 s
+bun run test:integration test/integration/deliver.test.ts   # its lane's stack, that file, ~15 s
+bun run test:integration --lane=hosted                      # one lane's files
 bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; seconds with e2e:up running
 ```
 
-A new test is run on its own the same way. A new integration file goes in
-a lane of `test/integration/Lanes.ts` (`bun run test:integration
---lane=<name>` runs one lane). CI packs the lanes onto three runners by how
+A new test is run on its own the same way. Naming a file deploys its
+lane's stack, with the lane's settings, and runs that file alone. A new
+integration file goes in a lane of `test/integration/Lanes.ts`: `run.ts`
+stops before deploying anything when a file is in no lane, or the table
+names one that is not there. CI packs the lanes onto three runners by how
 long each took (`test/integration/timings.json`,
 `scripts/integration-shard.ts`): a new lane runs without a timing, weighed
 as the average, but after adding one, or making one much slower, refresh
-them with `bun run test:integration --update-timings`. Each integration
-run picks free
-ports for itself (`test/integration/preload.ts`) unless the
-`DURABLEHOOKS_DEV_*_PORT` variables say otherwise, so it does not collide
-with `bun run dev` or another checkout.
+them with `bun run test:integration --update-timings`. Each lane picks
+free ports for itself (`run.ts`, `preload.ts`; a lane run alone takes the
+`DURABLEHOOKS_DEV_*_PORT` variables if they are set), so it does not
+collide with `bun run dev`, another lane or another checkout.
+
+**What CI runs** (`.github/workflows/ci.yml`, whose header says why it is
+split so): every job starts at once and none waits on another, Checks
+included, so a run takes as long as its slowest job, about four to five
+minutes. **Checks** is `verify:fast`, and the one job that writes the
+setup's caches (Bun's binary, `node_modules`). **Formal 1/2** and **2/2**
+deal the models' configurations to two runners
+(`bun run formal --shard=<i>/2`); a shard whose models and
+`scripts/formal.ts` passed before is not checked again. **Integration
+1/3** to **3/3** run the lanes, packed by their timings. **E2E local** and
+**E2E hosted** run each half of the journeys on a runner of its own; the
+local half starts only Acme and the stack with sign-in off. **Harness**
+runs the harness's tests. Every job that starts stacks restores the
+Workers' bundles from the newest cache (`test/support/BundleCache.ts`),
+which Integration 1/3 writes back. **CI** passes only when every other job
+passed: it is the one check branch protection requires.
 
 **To finish, push and read CI.** Commit, push to the pull request, and wait
 for its checks. When a job fails, read its log
-(`gh run view <run> --log-failed`; a failed end-to-end job also uploads
-every process's log as an artifact), run that one file locally, fix it, and
-push again. The work is done when CI passes, not when the checks you chose
-pass. Run `bun run verify` locally only when asked, or when there is no
-pull request to push to.
+(`gh run view <run> --log-failed`; a failed integration job prints each
+lane's whole output and uploads it, and a failed end-to-end job uploads
+every process's log, as artifacts), run that one file locally, fix it, and
+push again. A test that failed and passes when run again is a bug: the
+`bug-fix` skill, never a rerun. The work is done when CI passes, not when
+the checks you chose pass. Run `bun run verify` locally only when asked,
+or when there is no pull request to push to.
 
 **CodeRabbit is not a check to wait for.** It reviews a pull request once,
 when it is opened, in about ten minutes, and posts no check
@@ -647,16 +680,53 @@ t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
 scripts/       sync-repos.ts; `formal.ts`, which `bun run formal` runs: TLC,
                a pinned `tla2tools.jar` kept in `~/.cache/durablehooks/tla/`,
-               over every `.cfg` under `formal/`
+               over every `.cfg` under `formal/`, or a shard of them
+               (`--shard`); `integration-shard.ts`, which deals the
+               integration lanes to CI's runners by their timings
 formal/        TLA+ models of what interleaves, one folder per area
                (`handout/`), each with its `verify-<area>` skill; a `.cfg`
                checks the module named before its first dot
-test/integration/  integration tests: the stack in-process, the typed client
-test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
-               the integration and end-to-end layers
-e2e/           end-to-end tests from outside, and Acme (`e2e/acme.ts`), the
-               outside world: a provider that sends webhooks and an app that
-               receives them. Its own package, importing nothing of ours
+patches/       bun patches of Alchemy (`patchedDependencies` in
+               `package.json`), each keyed to the exact version the catalog
+               pins, so a new Alchemy needs each made again with
+               `bun patch`. `@alchemy.run/cloudflare-runtime`'s: the local
+               D1 simulator waits up to five seconds for another workerd
+               process's lock on its SQLite file, as D1 never reports one
+               (`test/integration/local-d1.test.ts` fails without it, and on
+               a runtime the patch no longer reaches), and the local Worker
+               proxy says why it answered a 502. `@alchemy.run/cloudflare`'s:
+               `ALCHEMY_DEV_PORT` moves where Workers with no port of their
+               own are served (a block per integration lane, `run.ts`);
+               `ALCHEMY_DEV_BUNDLE_CACHE` builds each Worker once, with no
+               watcher, and keeps it under a key of everything that decides
+               it (`test/support/BundleCache.ts`); and each local Worker is
+               named, for that 502. Only the D1 patch has a test: without
+               the other two the tests still pass, slower (every Worker
+               waits out a held port, every stack bundles anew), so after an
+               upgrade see that a lane deploys in about two seconds with
+               the bundles warm
+test/integration/  integration tests: the stack in-process, the typed
+               client, in lanes. `Lanes.ts` says which files share a stack
+               and its settings; `run.ts` (`bun run test:integration`)
+               starts a `bun test` per lane, side by side; `preload.ts` sets
+               up a lane, holds each test to `Budget.ts` and removes what
+               the lane left; `Stack.ts` is the lane's stack and the calls
+               tests share; `ObjectProbe.ts` and `UsageProbe.ts` are Workers
+               for the tests alone, which reach an object past the API;
+               `KnownGap.ts` an expected failure; `timings.json` each
+               lane's last time, for CI
+test/support/  shared by the integration and end-to-end layers: what a
+               stage leaves in `.alchemy/` (`StageFiles.ts`), and where
+               stacks under test keep their Workers' bundles
+               (`BundleCache.ts`)
+test/lint/     the `tests` lint plugin, loaded from `bunfig.toml`:
+               `tests/no-waiting` (Conventions, "Tests")
+e2e/           end-to-end tests from outside: the journeys, each a promise
+               a person would notice broken (`e2e/README.md`, "The
+               journeys"), the harness that runs them, and Acme
+               (`e2e/acme.ts`), the outside world: a provider that sends
+               webhooks and an app that receives them. Its own package,
+               importing nothing of ours
 repos/         vendored reference source (read-only, gitignored)
 ```
 
@@ -2273,9 +2343,34 @@ On a screen:
   memory, not against fakes: it is the same repository code the environment
   object runs.
 - Pure domain rules are tested beside the context.
+- No integration or end-to-end test waits on the clock, not even for a
+  second. A timing rule (a retry's wait, a lease, a window, an expiry) is
+  a unit test that moves a `TestClock`; a test against a stack proves only
+  the wiring, and waits for the event that shows a thing happened:
+  `Stack.eventually` on a read, a watcher's next row, a mail written,
+  Acme's long poll, a process's next line. A wait meant to show that
+  something did not happen passes whether or not it would have: wait for
+  a marker that must come after it instead. Two checks hold this, each
+  with its exceptions named and the reason beside each, and each reporting
+  an exception that no longer matches, so the lists only shrink: the
+  `tests/no-waiting` lint (`test/lint/plugin.js`, its scope and allow list
+  in `bunfig.toml`) refuses `Effect.sleep`, `Effect.delay`, `Bun.sleep`,
+  `setTimeout`, `setInterval` and `timers/promises` in `test/integration`,
+  `test/support`, `e2e/journeys` and `e2e/support`; and every integration
+  test has three seconds, deploys left out (`test/integration/Budget.ts`,
+  checked by `preload.ts`), which catches the wait the lint cannot see: a
+  setting left at its real value, a slow poll.
 - `test/integration/*.test.ts` runs the stack with `@alchemy.run/test/Bun`
-  in local mode. Give each test its own `EnvironmentId`, so tests never
-  share data.
+  in local mode, in lanes. Every file is in one lane of
+  `test/integration/Lanes.ts` (`run.ts` refuses one that is not), and a
+  lane's files share one stack, deployed with the lane's settings over
+  `Lanes.defaults`. A file writes nothing to `process.env`, which nothing
+  catches: what its stack needs is its lane's settings, and a file whose
+  stack must differ gets a lane of its own. The files of a lane share the
+  stack's data, so give each test its own `EnvironmentId` and each file
+  its own people (`Lanes.person(file, who)`), and name the addresses a
+  file counts on to `Stack.make` (`operators`, `signUp`), which fails if
+  its lane does not have them.
 - A dashboard screen is tested in `apps/web/test/app` with Effect UI's
   harness: an `HtmlScene` gives a view the result a query would have had
   (`s.loaded("page", ...)`) and reads what it shows, a `Story` sends
@@ -2291,8 +2386,13 @@ On a screen:
   long-lived instances, so each uses its own environment, receivers and
   `dh` config directory; it gets Acme and both stacks from the
   run's world, and writes its expectations from the documentation, with its
-  own small schemas. Never a bare sleep: wait with `eventually`, Acme's
-  long poll, or a process's next line.
+  own small schemas. Journeys are few and deliberate: each is a promise a
+  person would notice broken, followed as they would meet it, and what a
+  lower layer can prove (a screen's every state, a refusal's words, a
+  flag's mistakes) is proven there; the file's comment says where. A
+  journey goes only once its promise is proven below at the same
+  strength, a security or privacy assertion mirrored assertion for
+  assertion (`writing-tests`).
 - The hosted end-to-end stack sends account mail, as the hosted service
   does: signing up there takes the code from the mail
   (`e2e/support/Mailbox.ts` reads what the local simulator writes under
@@ -2635,8 +2735,8 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   `DURABLEHOOKS_DESTINATIONS` is `public` unless it says `any`, read in the
   outer Effect of the API Worker (which refuses such routing at apply and
   at connect, `InvalidDestination`) and the dispatcher (which refuses it again at
-  send, for routing stored before). `bun run dev`, `test/integration/Stack.ts`
-  and `e2e/support/LocalStack.ts` set `any`, since their receivers are on
+  send, for routing stored before). `bun run dev`, `test/integration/Lanes.ts`
+  (`defaults`) and `e2e/support/LocalStack.ts` set `any`, since their receivers are on
   `localhost`, and `alchemy.run.ts` refuses `any` on a deployed stage. A
   new way to start a local stack must set it too, or its deliveries to
   `localhost` are refused. A destination `via: "listen"` is never checked
@@ -2754,7 +2854,7 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
 - **Local mail is a file, and a test moves the clock in the database.**
   Under `alchemy dev` and the tests, a sent mail's text is written to
   `.alchemy/local/email/text/` (`test/integration/Mailbox.ts` reads it,
-  `preload.ts` removes what a run wrote). The stack runs on the real
+  `run.ts` removes what a run wrote). The stack runs on the real
   clock, so `accounts-mail.test.ts` expires a code, or ages an address's
   last code mail, by writing to the stage's control database file with
   `bun:sqlite` (`invitations.test.ts` expires an invitation the same way).
@@ -3033,19 +3133,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `text` in `authTables.ts` and decode them with `StoredDate`; they sort
   correctly as text. `adapters/d1/test/support.ts` creates Better Auth's
   tables as it does on SQLite, for the tests: never in our migrations.
-- **An integration file's settings are its lane's.** Every file is in
-  exactly one lane of `test/integration/Lanes.ts` (the run stops
-  otherwise), and its stack is deployed with that lane's settings over
-  `Lanes.defaults`, sign-in included: a file writes nothing to
-  `process.env`. A lane is one process with a stage, ports and a stack of
-  its own, which its files share one after another, and the lanes run at
-  once. A file whose stack must differ from the others' (sign-in, mail, a
-  canary, `DURABLEHOOKS_DESTINATIONS=public`, a stack deployed again with
-  another setting, `Stack.redeploy`) gets a lane of its own, and a file's
-  people are its own (`Lanes.person`). A setting left in `process.env` once
-  reached whichever files came after: a one-second
-  `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set woke the relay file's object
-  every second, and its eviction test failed on CI alone.
+- **An integration file's settings are its lane's, never `process.env`**
+  (Conventions, "Tests"). A file whose stack must differ from the others'
+  (sign-in, mail, a canary, `DURABLEHOOKS_DESTINATIONS=public`, a stack
+  deployed again with another setting, `Stack.redeploy`) gets a lane of
+  its own. Nothing catches a file that writes `process.env`, and what it
+  writes reaches the files of its lane that run after it: a one-second
+  `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set once woke the relay file's
+  object every second, and its eviction test failed on CI alone.
 - **A stack under test runs every wait near zero; a deployed one never
   does.** The default retry waits add up to 24 hours, usage is flushed
   every five minutes, a queue's batch is gathered for seconds, `dh login`
@@ -3168,12 +3263,19 @@ bun alchemy dev --stage dev_<name>`.
 - **Stop a dev stack by its own process tree.** Other projects on the same
   machine may be running `alchemy dev` too, and so may a person in this one:
   never `pkill` by a pattern, and never stop a process you did not start.
-- **The integration test files of a lane share ports, a stage and a
-  stack.** They run one after another in the lane's process; the lanes run
-  at once, each on its own (`test/integration/run.ts`). The ports are free
-  ones each lane picks in `test/integration/preload.ts`, so two checkouts
-  running the layer at once do not meet. Setup they all share is in
-  `test/integration/Stack.ts`.
+- **The integration lanes run at once, and share the machine.** Each lane
+  is a `bun test` process with a stage, ports and a stack of its own, and
+  its files run one after another on that stack (`test/integration/run.ts`).
+  At most a lane for every six cores runs at a time (`--concurrency`): a
+  lane is a dozen workerd processes, and CPU-bound tests slow when lanes
+  contend. Lanes share two things. The folder the simulator writes mail
+  to: an address no other run uses (`Lanes.person`) keeps a lane's mail
+  its own, and `run.ts` removes what the run wrote once every lane has
+  ended. And the
+  Workers' bundles (`test/support/BundleCache.ts`): a stack started with
+  the cache never follows an edit, which is why `bun run dev` and
+  `e2e:up` leave it off. Each lane removes what its stage left in
+  `.alchemy/` when it ends (`preload.ts`), and only what it created.
 - **The end-to-end tests clean up after themselves, and after runs that
   could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
   ending its process tree is stopped and its files in `.alchemy/` removed.
@@ -3186,8 +3288,6 @@ bun alchemy dev --stage dev_<name>`.
   the default, so pass `session` when two pages are open. The server reads
   `apps/web/src/DevTools.ts` when it starts: restart it after a change
   there.
-- **The integration layer removes what its stage left** in `.alchemy/`
-  when it ends (`test/integration/preload.ts`), and only what it created.
 - **A signature's timestamp is read against when the webhook arrived,**
   never the clock. `Pattern.verify` is given the arrival (`receivedAt`),
   so checking a held webhook again a week later reads it as it arrived.

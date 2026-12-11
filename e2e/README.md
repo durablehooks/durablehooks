@@ -52,8 +52,14 @@ things happened:
   file was there, its process alive (by pid and start time), and Acme and
   all four Workers answered. A stale file is removed and reaped.
 - `e2e: no instances are up ...: starting this run's own...`, then
-  `e2e: started in 12s.` It starts the same instances itself, runs, and
-  stops them afterwards. This is what CI and `verify` do.
+  `e2e: started in 12s.` It starts what its journeys use itself, runs,
+  and stops them afterwards: Acme and both stacks, or, given only
+  `e2e/journeys/local`, Acme and the stack with sign-in off
+  (`Instances.stacksFor`; every hosted journey's `dh` also reaches the
+  open stack with `--local`). Each Worker is bundled once and kept in
+  `.alchemy/bundle-cache` for the next run built from the same source
+  (`test/support/BundleCache.ts`); `e2e:up` does not, since its stacks
+  follow edits. This is what CI and `verify` do.
 
 Either way it bundles `dh` from source once for the run (`dh` started from
 the bundle takes about 60 ms instead of 140 ms, and a run starts a few
@@ -307,8 +313,15 @@ Owner.once()` at the top, `yield* owner` inside), makes an environment
   such as `dh login`, whose output can be awaited line by line.
 - `Browser.make` is a fast browser over HTTP with a cookie jar;
   `Chrome.launch` is the real one.
-- Never sleep. Wait with Acme's long poll (`received(name, { wait })`), a
-  process's `line`, or `eventually`.
+- Never sleep, not even a second. Wait with Acme's long poll
+  (`received(name, { wait })`), a process's `line`, `page.says`, or
+  `eventually`. The `tests/no-waiting` lint refuses a sleep or a timer in
+  `journeys/` and `support/` (its allow list, with a reason per entry, is
+  in the root `bunfig.toml`). A timing rule is a unit test with a
+  `TestClock`, never a journey.
+- A new journey earns its place: a promise a person would notice broken
+  that no lower layer can prove as strongly. A journey is removed only
+  once its promise is proven below at the same strength.
 - Options: `timeout`; `concurrent`; `skip`; `failing` (below).
 
 ### Expected failures
@@ -434,7 +447,7 @@ From outside, some promises cannot be seen without faking them:
   in full; a destination that is not a public address; the secrets key's
   rotation; a revoked invitation; a tenant's passkey on the control
   plane**: `test/integration/` (`receive`, `deliver`, `alerts`,
-  `destinations`, `secrets-key` and `admin-secrets-key`, `invitations`,
+  `destinations`, `secrets-key`, `invitations`,
   `passkeys`), each with the screen's words in `apps/web/test`.
 - **A new environment's address missed for 10 seconds** after it was probed
   before it existed: slugs are 60 random bits given by the server, so no
