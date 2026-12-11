@@ -14,6 +14,10 @@
  * `Invitations` decides, since that is a matter of the address and not of
  * membership.
  *
+ * What a workspace as a whole has used (`toWorkspaceUsage`) is read by
+ * its members, and by a key of any of its environments, since a key in
+ * CI is what may be refused for the allowance.
+ *
  * A saved view is its owner's alone (`toOwnViews`): a person manages
  * their own in an environment they may reach, never another member's;
  * with sign-in off the stack's one developer has views as `local`; a key
@@ -90,6 +94,16 @@ export class Access extends Context.Service<
       principal: Principal,
       workspaceId: WorkspaceId,
     ) => Effect.Effect<SignedInUser, Forbidden | PersistenceError>;
+
+    /**
+     * Succeeds if the caller may read what this workspace has used: a
+     * member, or a key of one of its environments. With sign-in off there
+     * are no workspaces.
+     */
+    readonly toWorkspaceUsage: (
+      principal: Principal,
+      workspaceId: WorkspaceId,
+    ) => Effect.Effect<void, Forbidden | PersistenceError>;
 
     /**
      * Succeeds with the person if the caller is one and belongs to the
@@ -171,6 +185,30 @@ export class Access extends Context.Service<
           return yield* noWorkspace;
         }
         return person;
+      });
+
+      const toWorkspaceUsage = Effect.fn("Access.toWorkspaceUsage")(function* (
+        principal: Principal,
+        workspaceId: WorkspaceId,
+      ) {
+        switch (principal._tag) {
+          case "Anyone":
+            return yield* signInOff;
+          case "KeyHolder": {
+            const environment = yield* environments.findById(
+              principal.environmentId,
+            );
+            if (
+              Option.isNone(environment) ||
+              environment.value.workspaceId !== workspaceId
+            ) {
+              return yield* noWorkspace;
+            }
+            return;
+          }
+          case "SignedInUser":
+            yield* toWorkspace(principal, workspaceId);
+        }
       });
 
       const toManageInvitations = Effect.fn("Access.toManageInvitations")(
@@ -261,6 +299,7 @@ export class Access extends Context.Service<
         toOwnViews,
         toEnvironment,
         toWorkspace,
+        toWorkspaceUsage,
         toManageEnvironment,
         toManageInvitations,
         toInvite,
