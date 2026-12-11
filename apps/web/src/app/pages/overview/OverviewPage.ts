@@ -42,6 +42,14 @@
  * first webhook: an environment that has received nothing has a card that
  * links there, and nothing here competes with it.
  *
+ * Where billing is on, the workspace's usage has a banner too, from
+ * `near` its plan's allowance on (`domain/Usage.ts`): billable deliveries
+ * used of it this month, and View usage, which opens Settings' Usage. It
+ * comes after everything else that needs a person, since what they must
+ * fix comes first; but once webhooks are refused it comes first of all,
+ * since nothing is received. A read that failed says nothing here:
+ * Settings says it.
+ *
  * Each figure is a label, a value and at most one line under it: a
  * comparison with the window before, or the one number that qualifies it
  * (of how many, how many retrying, how many still held, the p95). Where a
@@ -59,6 +67,7 @@ import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { DateTime, Schema } from "effect";
 import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
@@ -107,6 +116,8 @@ import { GetPresence } from "../../queries/GetPresence.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
+import * as Usage from "../../domain/Usage.ts";
+import { GetWorkspaceUsage } from "../../queries/GetWorkspaceUsage.ts";
 import { AppRoute, href } from "../../routes.ts";
 
 const OverviewRoute = AppRoute.subset(["Overview"]);
@@ -169,6 +180,8 @@ export const OverviewPageNoDeps = Html.component({
         api: Schema.NullOr(Schema.String),
       }),
     ),
+    /** The environment's workspace; `null` on a stack with sign-in off. */
+    workspaceId: Schema.NullOr(WorkspaceId),
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -209,6 +222,14 @@ export const OverviewPageNoDeps = Html.component({
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
       }),
+    },
+    // Where the workspace stands against its plan: a banner from `near` on.
+    usage: {
+      query: GetWorkspaceUsage,
+      args: ({ props }) =>
+        props.workspaceId === null
+          ? undefined
+          : { workspaceId: props.workspaceId },
     },
     // How its sources verify: whether held webhooks are worth a figure, and
     // what needs a banner.
@@ -425,9 +446,51 @@ export const OverviewPageNoDeps = Html.component({
                 .filter((each) => each.state === "Failed")
                 .map(viewOf),
             ];
-      return views.length === 0
+      const usage = usageBanner();
+      const all =
+        usage === undefined
+          ? views
+          : usage.refused
+            ? [usage.view, ...views]
+            : [...views, usage.view];
+      return all.length === 0
         ? []
-        : [AttentionList(h).key("attention").children(views)];
+        : [AttentionList(h).key("attention").children(all)];
+    };
+
+    /**
+     * The workspace's usage, from `near` its allowance on: refused first
+     * of all, since nothing is received; otherwise after the rest.
+     */
+    const usageBanner = () => {
+      const usage = h.queries.usage;
+      if (!AsyncResult.isSuccess(usage) || usage.value.billing === false) {
+        return undefined;
+      }
+      const banner = Usage.bannerOf(usage.value);
+      if (banner === undefined) return undefined;
+      return {
+        refused: usage.value.state === "refused",
+        view: AttentionBanner(h, {
+          tone: banner.tone,
+          title: banner.title,
+          text: banner.text,
+          actions: h.a
+            .class(buttonVariants({ variant: "outline", size: "sm" }))
+            .attr(
+              "href",
+              href(
+                AppRoute.Settings({
+                  params: { environmentId },
+                  search: { section: "usage" },
+                }),
+              ),
+            )
+            .children("View usage"),
+        })
+          .key("usage")
+          .attr("data-slot", "usage-alert"),
+      };
     };
 
     /**
@@ -952,5 +1015,6 @@ export const OverviewPage = OverviewPageNoDeps.pipe(
     GetSources.layer,
     ListIssues.layer,
     GetAlerts.layer,
+    GetWorkspaceUsage.layer,
   ]),
 );

@@ -2123,6 +2123,7 @@ describe("the Overview, where sources verify", () => {
       ingest,
       freshness: "live",
       local: null,
+      workspaceId: null,
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>

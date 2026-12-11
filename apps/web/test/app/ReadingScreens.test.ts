@@ -51,6 +51,7 @@ describe("OverviewPage", () => {
       ingest,
       freshness: "live",
       local: null,
+      workspaceId: null,
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
@@ -396,6 +397,7 @@ describe("OverviewPage", () => {
           ingest,
           freshness: "live",
           local: null,
+          workspaceId: null,
         });
         s.loaded("issues", noIssues).loaded("alerts", noAlerts);
         s.loaded(
@@ -548,6 +550,7 @@ describe("OverviewPage", () => {
           ingest,
           freshness: "live",
           local: null,
+          workspaceId: null,
         });
         s.loaded("issues", noIssues).loaded("alerts", noAlerts);
         const quiet = activity({

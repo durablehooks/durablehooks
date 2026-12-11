@@ -60,6 +60,13 @@ export const SavedViewsTag = Query.Tag("saved-views");
  * here is read again by the command that made it, and nothing is pushed.
  */
 export const AlertsTag = Query.Tag("alerts");
+/**
+ * A workspace's plan and what it used in the period, from the ledger. Not
+ * in any environment's change log, and nothing the dashboard does changes
+ * it: it is read again each minute, and when a read that failed is tried
+ * again.
+ */
+export const UsageTag = Query.Tag("usage");
 /** The signed-in person's own passkeys. */
 export const PasskeysTag = Query.Tag("passkeys");
 /**

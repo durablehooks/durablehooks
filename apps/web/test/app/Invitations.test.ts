@@ -67,6 +67,7 @@ import {
   person,
   signedIn,
   workspace,
+  billingOff,
 } from "./fixtures.ts";
 
 const mailOn = new SignInMethods({ mail: true, passkeys: false });
@@ -232,7 +233,9 @@ describe("Settings' members, with invitations", () => {
         environments: [production],
       },
       viewerId: "user_1",
-    });
+    }).pipe(
+      Effect.tap((s) => Effect.sync(() => s.loaded("usage", billingOff))),
+    );
 
   it.effect("offers an owner or an admin the invitations, with mail on", () =>
     Effect.gen(function* () {

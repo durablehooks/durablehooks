@@ -596,6 +596,7 @@ describe("the Overview of a local environment", () => {
       ingest,
       freshness: "live",
       local,
+      workspaceId: null,
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
