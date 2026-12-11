@@ -652,6 +652,7 @@ describe("DeliveriesPage", () => {
         "Failed 40",
         "Pending 3",
         "Delivered",
+        "Cancelled",
       ]);
       expect(chipLabels(s)).toEqual(["State", "Destination", "Created"]);
       s.expect(HtmlLocator.role("link", { name: "Older" })).toHaveAttribute(
@@ -909,6 +910,32 @@ describe("ConnectionsPage", () => {
     );
 
   it.effect(
+    "says no number of retries for a destination a machine sends to, which is never retried",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(false);
+        s.loaded(
+          "routing",
+          routing({
+            destinations: {
+              app: {
+                url: "http://localhost:3000/hooks",
+                via: "listen",
+                retries: 3,
+              },
+            },
+            connections: [{ source: "stripe", destination: "app" }],
+          }),
+        );
+
+        s.expect(Locator.attr("data-destination", "app")).toHaveText(
+          /via dh listen/,
+        );
+        s.expect(Locator.text("3 retries")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
     "shows where each source is sent, and each destination's address below",
     () =>
       Effect.gen(function* () {
@@ -922,6 +949,7 @@ describe("ConnectionsPage", () => {
         s.expect(Locator.attr("data-route", "github")).toHaveText(/To billing/);
         s.expect(Locator.text("https://audit.acme.test/in")).toExist();
         s.expect(Locator.text("5 s to answer")).toExist();
+        s.expect(Locator.text("3 retries")).toExist();
         s.expect(Locator.text("Version 4 · applied 12m ago")).toExist();
         s.expect(Locator.text("durablehooks.config.ts")).toBeAbsent();
       }),

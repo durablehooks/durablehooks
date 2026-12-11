@@ -30,6 +30,18 @@ const pageOf = (manifest: Manifest.Manifest, path: string) => {
 };
 
 /**
+ * A docs page's title and description, for its tab and a search engine:
+ * the page's own description, else the site's, else its title.
+ */
+export const docsHead = (
+  manifest: Manifest.Manifest,
+  page: Manifest.Page,
+): { readonly title: string; readonly description: string } => ({
+  title: Manifest.documentTitle(manifest, page),
+  description: page.description ?? manifest.description ?? page.title,
+});
+
+/**
  * The docs page at `path` of `manifest`. The manifest is a prop, not an
  * import, so a test renders pages it compiled itself.
  */
@@ -43,14 +55,14 @@ export const makeDocsPage = (manifest: Manifest.Manifest) =>
     init: () => ({}),
     update: ($) => $.model,
     head: ({ props }) => {
-      const page = pageOf(manifest, props.path);
+      const { title, description } = docsHead(
+        manifest,
+        pageOf(manifest, props.path),
+      );
       return [
-        Head.title(Manifest.documentTitle(manifest, page)),
+        Head.title(title),
         HtmlHead.lang("en"),
-        HtmlHead.meta({
-          name: "description",
-          content: page.description ?? manifest.description ?? page.title,
-        }),
+        HtmlHead.meta({ name: "description", content: description }),
       ];
     },
     view: (h) => {

@@ -7,6 +7,7 @@ import { afterAll, describe, expect } from "bun:test";
 import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import * as RequestIds from "@durablehooks/delivery/domain/RequestId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as SearchQuery from "@durablehooks/delivery/domain/SearchQuery";
 import { it } from "@durablehooks/testing/it";
@@ -240,9 +241,9 @@ describe("Migrations", () => {
                  CASE WHEN i % 3 = 0 THEN 'delivered' ELSE 'pending' END, i, i
           FROM n
         `;
-        // Without statistics SQLite cannot tell the partial index is the
-        // smaller, and reads `deliveries_status_id` instead: what this shows
-        // is that the condition, written out, lets it use the index at all.
+        // Without statistics SQLite cannot tell this partial index is the
+        // smaller, and may read another instead: what this shows is that
+        // the condition, written out, lets it use the index at all.
         yield* sql`ANALYZE`;
 
         const plan = yield* sql<{ detail: string }>`
@@ -289,7 +290,7 @@ describe("Migrations", () => {
         expect(details).toContain(
           "SCAN deliveries USING INDEX deliveries_pending_listen_id",
         );
-        expect(details.join("\n")).not.toContain("deliveries_status_id");
+        expect(details.join("\n")).not.toContain("deliveries_pending_due_at");
         expect(details.join("\n")).not.toMatch(/SCAN deliveries$/m);
         // The oldest pending one for a machine.
         expect(found.map((row) => row.id)).toEqual(["dlv_00100"]);
@@ -317,7 +318,7 @@ describe("Migrations", () => {
         const found = yield* query;
 
         expect(plan.join("\n")).toContain("deliveries_pending_listen_id");
-        expect(plan.join("\n")).not.toContain("deliveries_status_id");
+        expect(plan.join("\n")).not.toContain("deliveries_pending_due_at");
         expect(plan.join("\n")).not.toMatch(/SCAN deliveries$/m);
         // Every pending one for a machine, oldest first.
         expect(found.map((row) => row.id)).toEqual([
@@ -335,6 +336,141 @@ describe("Migrations", () => {
           "dlv_01700",
           "dlv_01900",
           "dlv_02000",
+        ]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "lists narrowed to a delivery's state read the partial index of that state, or the primary key for delivered ones, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 3000 requests, a delivery each: nearly all delivered, one in a
+        // hundred failed, one in seven hundred cancelled, the newest twenty
+        // pending, and one in five hundred pending long after it was made,
+        // retrying.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/stripe', '', 'stripe',
+                 '{}', 0, 1, x''
+          FROM n
+        `;
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+          INSERT INTO deliveries
+            (id, environment_id, request_id, source, destination, url, via,
+             status, created_at, due_at)
+          SELECT printf('dlv_%05d', i), 'env', printf('req_%05d', i), 'stripe',
+                 CASE WHEN i % 2 = 0 THEN 'app' ELSE 'crm' END, 'http://x',
+                 'dispatch',
+                 CASE WHEN i > 2980 OR i % 500 = 1 THEN 'pending'
+                      WHEN i % 100 = 0 THEN 'failed'
+                      WHEN i % 700 = 7 THEN 'cancelled'
+                      ELSE 'delivered' END,
+                 i,
+                 CASE WHEN i > 2980 OR i % 500 = 1 THEN 10000 - i ELSE NULL END
+          FROM n
+        `;
+
+        const deliveriesIn = (
+          status: "pending" | "failed" | "delivered" | "cancelled",
+          before?: string,
+        ) =>
+          DeliveryRepositorySqlite.listQuery(db, {
+            limit: 3,
+            before: before as DeliveryId | undefined,
+            notBefore: undefined,
+            status,
+            destination: undefined,
+          });
+        const requestsWith = (
+          deliveries: "pending" | "failed",
+          before?: string,
+        ) =>
+          RequestRepositorySqlite.listQuery(db, {
+            limit: 3,
+            before: before as RequestId | undefined,
+            notBefore: undefined,
+            source: undefined,
+            deliveries,
+            verification: undefined,
+          });
+        const planIn = (query: { getSQL: () => SQL }) =>
+          Effect.map(planOf(db, query.getSQL()), (plan) => plan.join("\n"));
+        const ids = (rows: ReadonlyArray<{ readonly id: string }>) =>
+          rows.map((row) => row.id);
+
+        const plans = {
+          failed: yield* planIn(deliveriesIn("failed")),
+          pending: yield* planIn(deliveriesIn("pending")),
+          delivered: yield* planIn(deliveriesIn("delivered")),
+          cancelled: yield* planIn(deliveriesIn("cancelled")),
+          requestsFailed: yield* planIn(requestsWith("failed")),
+          requestsPending: yield* planIn(requestsWith("pending")),
+        };
+
+        expect(plans.failed).toContain("deliveries_failed_id");
+        expect(plans.cancelled).toContain("deliveries_cancelled_id");
+        expect(plans.requestsFailed).toContain("deliveries_failed_request_id");
+        // In `id` order already: no sort of every failed delivery.
+        for (const plan of [
+          plans.failed,
+          plans.cancelled,
+          plans.requestsFailed,
+        ]) {
+          expect(plan).not.toContain("TEMP B-TREE");
+        }
+        // Every pending one is read and sorted: the partial index holds
+        // only those, so a page reads them and none settled.
+        expect(plans.pending).toContain("deliveries_pending_due_at");
+        expect(plans.requestsPending).toContain("deliveries_pending_due_at");
+        // Delivered ones by the primary key, from the newest down.
+        expect(plans.delivered).toMatch(/sqlite_autoindex_deliveries_1/);
+        expect(plans.delivered).not.toContain("TEMP B-TREE");
+        for (const plan of Object.values(plans)) {
+          expect(plan).not.toContain("deliveries_request_id");
+          expect(plan).not.toMatch(/SCAN deliveries$/m);
+        }
+
+        expect(ids(yield* deliveriesIn("failed"))).toEqual([
+          "dlv_02900",
+          "dlv_02800",
+          "dlv_02700",
+        ]);
+        expect(ids(yield* deliveriesIn("pending"))).toEqual([
+          "dlv_03000",
+          "dlv_02999",
+          "dlv_02998",
+        ]);
+        expect(ids(yield* deliveriesIn("pending", "dlv_02981"))).toEqual([
+          "dlv_02501",
+          "dlv_02001",
+          "dlv_01501",
+        ]);
+        expect(ids(yield* deliveriesIn("cancelled"))).toEqual([
+          "dlv_02807",
+          "dlv_02107",
+          "dlv_01407",
+        ]);
+        expect(ids(yield* deliveriesIn("delivered"))).toEqual([
+          "dlv_02980",
+          "dlv_02979",
+          "dlv_02978",
+        ]);
+        expect(ids(yield* requestsWith("failed", "req_02800"))).toEqual([
+          "req_02700",
+          "req_02600",
+          "req_02500",
+        ]);
+        expect(ids(yield* requestsWith("pending", "req_02981"))).toEqual([
+          "req_02501",
+          "req_02001",
+          "req_01501",
         ]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -358,7 +494,6 @@ describe("Migrations", () => {
         expect(plan).toContain(
           "SEARCH deliveries USING INDEX deliveries_pending_due_at (due_at<?)",
         );
-        expect(plan.join("\n")).not.toContain("deliveries_status_request_id");
         expect(plan.join("\n")).not.toMatch(/SCAN deliveries$/m);
         // The longest overdue first, settled ones (1998) left out.
         expect(found.map((row) => [row.id, row.dueAt])).toEqual([
@@ -754,7 +889,7 @@ describe("Migrations", () => {
   );
 
   it.effect(
-    "reporting reads only the indexes of hours not yet settled and not yet sent, with no statistics gathered",
+    "reporting reads only the index of hours not yet settled, with no statistics gathered",
     () =>
       Effect.gen(function* () {
         const db = yield* BunDrizzle.makeWithDefaults({ relations });
@@ -802,16 +937,13 @@ describe("Migrations", () => {
           "SEARCH usage_hours USING INDEX usage_hours_unsettled (hour>?)",
         );
         expect(plans.unsent).toContain(
-          "SCAN usage_hours USING INDEX usage_hours_unsent",
+          "SCAN usage_hours USING INDEX usage_hours_unsettled",
         );
         expect(plans.due).toContain(
-          "SCAN usage_hours USING INDEX usage_hours_unsent",
-        );
-        expect(plans.due).toContain(
-          "SEARCH usage_hours USING INDEX usage_hours_waiting (sent_at<?)",
+          "SCAN usage_hours USING INDEX usage_hours_unsettled",
         );
         expect(plans.oldestWaiting).toContain(
-          "SEARCH usage_hours USING INDEX usage_hours_waiting (sent_at>?)",
+          "SCAN usage_hours USING INDEX usage_hours_unsettled",
         );
         for (const plan of Object.values(plans)) {
           expect(plan.join("\n")).not.toMatch(/SCAN usage_hours$/m);
@@ -1327,6 +1459,107 @@ describe("Migrations", () => {
         expect(found.every((row) => row.state !== "resolved")).toBe(true);
         const [count] = yield* db.all<{ count: number }>(counted);
         expect(count?.count).toBe(60);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "retention reads what aged out from the oldest, by primary key and the held index, never every request",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 2000 requests, a second apart from 1 January 2026, their
+        // identifiers made the moment each was received; one in fifty
+        // held; a delivery each for the rest, one in ten still pending.
+        const from = Date.UTC(2026, 0, 1);
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body, verification,
+             verification_mode)
+          SELECT 'r' || i, 'env', ${from} + i * 1000, 'POST', '/stripe', '',
+                 'stripe', '{}', 0, CASE WHEN i % 50 = 0 THEN 0 ELSE 1 END,
+                 CAST('{}' AS BLOB),
+                 CASE WHEN i % 50 = 0 THEN 'failed' ELSE NULL END,
+                 CASE WHEN i % 50 = 0 THEN 'enforce' ELSE NULL END
+          FROM n
+        `;
+        const ids = (yield* sql<{ id: string; receivedAt: number }>`
+          SELECT id, received_at AS receivedAt FROM requests
+        `).map((row) => ({
+          old: row.id,
+          made: RequestIds.floor(DateTime.makeUnsafe(row.receivedAt)),
+        }));
+        for (const { old, made } of ids) {
+          const id = made.slice(0, -6) + old.slice(1).padStart(6, "0");
+          yield* sql`UPDATE requests SET id = ${id} WHERE id = ${old}`;
+        }
+        yield* sql`
+          INSERT INTO deliveries
+            (id, environment_id, request_id, destination, url, status, created_at, due_at)
+          SELECT 'dlv' || id, 'env', id, 'app', 'http://x',
+                 CASE WHEN rowid % 10 = 0 THEN 'pending' ELSE 'delivered' END,
+                 received_at,
+                 CASE WHEN rowid % 10 = 0 THEN received_at ELSE NULL END
+          FROM requests WHERE delivery_count = 1
+        `;
+
+        const at = (seconds: number) =>
+          DateTime.makeUnsafe(from + seconds * 1000);
+        const cutoffs = { all: at(1000), held: at(1500) };
+        const plans = {
+          aged: yield* planOf(
+            db,
+            RequestRepositorySqlite.agedQuery(cutoffs, 100),
+          ),
+          agedHeld: yield* planOf(
+            db,
+            RequestRepositorySqlite.agedHeldQuery(cutoffs, 100),
+          ),
+          waiting: yield* planOf(
+            db,
+            RequestRepositorySqlite.waitingQuery(cutoffs.all),
+          ),
+          oldest: yield* planOf(
+            db,
+            RequestRepositorySqlite.oldestFromQuery(cutoffs.all),
+          ),
+          oldestHeld: yield* planOf(
+            db,
+            RequestRepositorySqlite.oldestHeldFromQuery(cutoffs.held),
+          ),
+        };
+        const aged = yield* db.all<{ id: string }>(
+          RequestRepositorySqlite.agedQuery(cutoffs, 2000),
+        );
+        const agedHeld = yield* db.all<{ id: string }>(
+          RequestRepositorySqlite.agedHeldQuery(cutoffs, 2000),
+        );
+        const [oldest] = yield* db.all<{ receivedAt: number }>(
+          RequestRepositorySqlite.oldestFromQuery(cutoffs.all),
+        );
+
+        expect(plans.aged.join("\n")).toMatch(
+          /SEARCH requests USING (INTEGER )?PRIMARY KEY \(rowid<\?\)|SEARCH requests USING INDEX sqlite_autoindex_requests_1 \(id<\?\)/,
+        );
+        expect(plans.aged.join("\n")).toContain("deliveries_request_id");
+        expect(plans.agedHeld.join("\n")).toContain("requests_held (id<?)");
+        expect(plans.waiting.join("\n")).toContain("deliveries_pending_due_at");
+        expect(plans.oldest.join("\n")).toMatch(/\(id>\?\)/);
+        expect(plans.oldestHeld.join("\n")).toContain("requests_held (id>?)");
+        for (const plan of Object.values(plans)) {
+          expect(plan.join("\n")).not.toMatch(/SCAN requests$/m);
+          expect(plan.join("\n")).not.toContain("USE TEMP B-TREE");
+        }
+        // Received by the 1000th second, less the 80 of them with a
+        // delivery pending (every tenth, but the held, which have none).
+        expect(aged).toHaveLength(1000 - 80);
+        // Held, and received after the 1000th and by the 1500th: one in
+        // fifty of those. The twenty before are the general query's.
+        expect(agedHeld).toHaveLength(10);
+        expect(oldest?.receivedAt).toBe(from + 1001 * 1000);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

@@ -8,6 +8,7 @@
  * second or a heartbeat of ten costs no time: `until` lets the sockets
  * work, a little at a time, and moves the clock between.
  */
+import * as BunSocket from "@effect/platform-bun/BunSocket";
 import { describe, expect } from "bun:test";
 import { ServiceUnavailable } from "@durablehooks/api/Api";
 import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
@@ -134,6 +135,7 @@ const listening = <E>(
       options.check ?? Effect.void,
     ).pipe(
       Effect.provide(options.http ?? FetchHttpClient.layer),
+      Effect.provide(BunSocket.layerWebSocketConstructor),
       Effect.forkChild,
     );
     return { events, fiber };

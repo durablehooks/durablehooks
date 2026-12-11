@@ -243,6 +243,7 @@ test(
     expect(counted[0]?.meters).toMatchObject({
       requests: 2,
       request_bytes: 2 * '{"type":"invoice.paid"}'.length,
+      deliveries: 0,
       attempts: 0,
     });
     const first = reports.find(holdsBoth);
@@ -253,6 +254,53 @@ test(
     expect(settled.status).toBe(200);
     expect(after[0]?.settledVersion).toBe(2);
     expect(after[0]?.sentVersion).toBe(2);
+  }),
+  timeout,
+);
+
+test(
+  "a delivery a replay creates is reported within the interval, with nothing else to wake the object",
+  Effect.gen(function* () {
+    const environmentId = yield* Stack.newEnvironment;
+    // Routed nowhere yet: one request, no delivery.
+    const { request } = yield* receive(environmentId);
+    const first = yield* eventually(
+      hours(environmentId),
+      ([hour]) => hour?.sentVersion === 1,
+      "the webhook was not reported",
+    );
+    yield* settle(environmentId, [
+      new SettledHour({ hour: first[0]!.hour, version: 1 }),
+    ]);
+    // Past the wake-up left from before it was settled, which would have
+    // reported whatever was counted by then: it has fired, and found
+    // nothing to send again, once usage keeps no time in the object's
+    // storage (`Alarm.ts`).
+    yield* eventually(
+      Effect.sync(() => Stack.storedKeysOf(environmentId)),
+      (keys) => !keys.includes("durablehooks.wakeup.usage"),
+      "the wake-up left from before the settle did not fire",
+    );
+    // Paused, the replay's delivery is stored and told to nobody: no
+    // attempt follows it, so only the replay itself can ask for the report.
+    yield* call(`${environmentPath(environmentId)}/pause`, {});
+    yield* applyRouting(environmentId, {
+      destinations: { app: { url: "http://localhost:3000/webhooks" } },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
+    const replayed = yield* call(
+      `${environmentPath(environmentId)}/replay/${request.id}`,
+      {},
+    );
+
+    const reported = yield* eventually(
+      hours(environmentId),
+      ([hour]) => hour?.sentVersion === 2,
+      "the delivery the replay created was not reported",
+    );
+
+    expect(replayed.status).toBe(200);
+    expect(reported[0]?.meters["deliveries"]).toBe(1);
   }),
   timeout,
 );
@@ -323,6 +371,7 @@ test(
     expect(received.filter((sentTo) => sentTo === path)).toHaveLength(2);
     expect(reported[0]?.meters).toMatchObject({
       requests: 1,
+      deliveries: 1,
       attempts: 2,
       delivered: 1,
       failed: 0,

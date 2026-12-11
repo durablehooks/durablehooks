@@ -1,6 +1,6 @@
 ---
 title: Inspecting requests
-description: The Requests list, its filters and columns, searching bodies and headers, saved views, a request beside the list and on its own page, its timeline, finding a request by id, and the Overview's numbers.
+description: Find a webhook you received: filter and search the Requests list, read a request's timeline and attempts, and see what the Overview says needs you.
 ---
 
 Every webhook an environment receives is kept as a request, exactly as it
@@ -52,8 +52,11 @@ event type too.
 JSON body as a column of the list: type a path into the body, such as
 `data.object.amount`, and **Add**. A path is keys joined by dots, with
 `[0]` for an item of a list (`items[0].id`), and the list shows up to
-three. Each value is shown as JSON (`1200`, `"usd"`), and a dash where a
-body has nothing there or is not JSON. Remove a column with its **×** in
+three. A value is shown as it reads: text without quotes (`usd`), a
+number or `true` as it is, `null` where the body says null, an object or
+a list as JSON, and a dash where a body has nothing there or is not JSON.
+A value whose JSON, quotes and escapes included, is longer than 200
+characters is cut there, ending in `…`. Remove a column with its **×** in
 the same place. The columns are part of the address, like the filters, so
 a link shows them too.
 
@@ -62,6 +65,7 @@ a link shows them too.
 The search field at the start of the filters finds the webhooks whose body
 and headers match what you type. Type one or more terms, separated by
 spaces, and press **Enter**: a webhook is listed when every term matches.
+A search has at most 8 terms and 500 characters.
 
 | You type                     | It finds webhooks whose…                                                     |
 | ---------------------------- | ---------------------------------------------------------------------------- |
@@ -87,8 +91,9 @@ undoes it.
 
 Durablehooks searches the newest webhooks first, and at most 2,000 of them
 at a time, so that a search never slows down receiving. Of each, it reads
-the first 256 KiB of the body, and a field only of a body no larger.
-When a search stops before the oldest webhook with fewer than a page of
+the first 256 KiB of the body, and a field only of a body no larger, and
+it reads at most 32 MiB of bodies at a time, so with large bodies it may
+stop before 2,000. When a search stops before the oldest webhook with fewer than a page of
 matches, the list says so, such as **Searched the newest 2,000 requests**,
 and **Search older** goes on from where it stopped. A search with no match
 in those says **No match in the newest 2,000 requests**, with **Search
@@ -100,8 +105,8 @@ The field across the top of every screen searches too: see
 ### Verification
 
 A webhook whose source [verifies](/docs/verifying-signatures) and that
-failed its check is marked **Held** (it was not delivered: its deliveries
-say **Not delivered**), or **Failed, delivered** (it failed under report
+failed its check says **Held** in its Deliveries column (it was not
+delivered), or is marked **Failed, delivered** (it failed under report
 mode). One that passed is not marked: **Verification** narrows the list to
 **Verified**. A test event sent from Durablehooks is marked **Test**.
 
@@ -156,18 +161,20 @@ new test event from the same source: see
 The **Timeline** card has a row for each stage, with how it stands in a
 word, then a lane for each delivery, under its destination's name:
 
-| Row          | What it says                                                                                                                             |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Received** | When it arrived, on the line of time.                                                                                                    |
-| **Verify**   | **Verified**, **Held**, or **Failed, delivered** when its source only reports. **Not verified** when it does not verify.                 |
-| **Route**    | **Routed**; **Skipped** for a held webhook; **Not routed** when its source goes nowhere.                                                 |
-| **Deliver**  | A lane per delivery, each **Delivered**, **Retrying**, **Waiting** (for your machine), **Paused** or **Failed**. With none, **Skipped**. |
+| Row          | What it says                                                                                                                                                                                                                                                                       |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Received** | When it arrived, on the line of time.                                                                                                                                                                                                                                              |
+| **Verify**   | **Verified**, **Held**, or **Failed, delivered** when its source only reports, a held webhook checked again under report mode included. **Released** for a held webhook checked again and delivered since its source no longer verifies. **Not verified** when it does not verify. |
+| **Route**    | **Routed**; **Skipped** for a held webhook; **Not routed** when its source goes nowhere.                                                                                                                                                                                           |
+| **Deliver**  | A lane per delivery, each **Delivered**, **Retrying** (**Due** before its first attempt), **Waiting** (for your machine), **Paused**, **Pending** or **Failed**. With none, **Skipped**.                                                                                           |
 
 A stage that did nothing for this webhook is drawn grey. Why it stands as
 it does is its detail, below the card: choose its row. Every row shares
 one line of time, so what happened at the same moment lines up. It stays
 up to date while it is open (**Live**), and a delivery waiting for a
-retry counts down to it: **next attempt in 12 s**.
+retry counts down to it: **next attempt in 12 s**, with **as Retry-After
+asked** when your app's answer asked for a longer wait
+([Retries](/docs/deliveries#retries)).
 
 Each attempt is a bar, green where your app answered with a `2xx` and red
 where it did not, labelled with its status and how long it took
@@ -178,14 +185,18 @@ where it did not, labelled with its status and how long it took
   length written over it (`30 s`, `2 h 4 m`), so a webhook delivered in
   80 ms and one retried over a day both fit. The wait after a failed
   attempt is its retry's, labelled with how the attempt ended and, where
-  there is room, how long it waited: **503 · retry after 30 s**. A
+  there is room, how long it waited: **503 · retry after 30 s**, or
+  **429 · retry after 10 m · as Retry-After asked** when the answer
+  asked for longer. A
   delivery for your machine shows how long it waited for it (**waiting
   for your machine · 4 m**); one in an environment that is paused,
   **paused** and for how long.
 - **A mark.** A replay, with who asked: **Replayed by Sam** for a member,
   **Replayed with an API key** for a program, or **Replayed** with sign-in
   off. **Now sent to** a new URL, when the destination's URL changed in
-  routing. Attempts after a mark are still the same delivery.
+  routing. **Cancelled by Sam** where a delivery was cancelled, and its
+  lane says **Cancelled**. Attempts after a mark are still the same
+  delivery.
 - **A folded run.** When a lane has too many attempts to fit, three or
   more attempts in a row that failed the same way are drawn as one bar, such as
   **Timed out ×5**, with the last of them apart. Choosing the bar shows
@@ -230,7 +241,9 @@ body for whoever can send one. An attempt made
 before Durablehooks kept these says **Not recorded for this attempt**.
 
 **Replay** on an attempt sends its delivery again: another attempt of the
-same delivery, at the end of its lane.
+same delivery, at the end of its lane. While a delivery is pending,
+**Cancel delivery** beside it stops it: see
+[Deliveries](/docs/deliveries#cancel).
 
 **Verify** shows the verdict's mark, what it was checked as, its
 **Mode**, and the secret that matched; then the check step by step, a
@@ -272,11 +285,20 @@ deliveries are being retried and its last attempt did not succeed) has a
 banner, **billing is failing**, with a line of facts: what it last
 answered (such as `503 Service Unavailable`, a timeout, or that it could
 not connect) and when, how many deliveries are retrying and when the next
-attempt is, as in `503 Service Unavailable · 2m ago · 12 retrying · next
-attempt in 2 min`, with **View 12 deliveries**. Deliveries that ran out of
-retries have a banner of their own (`6 failed, not retried`), with **View
-3 failed**. The first banner also has **Set up alerts**, or **Alerts on**
-once someone is told. A source that verifies with
+attempt is, and how many ran out of retries, as in `503 Service
+Unavailable · 2m ago · 12 retrying · next attempt in 2 min · 3 failed, not
+retried`, with **View 12 deliveries** and **View 3 failed**. A destination
+that is not failing but has deliveries that ran out of retries has a
+banner of its own, **Deliveries to billing failed**, with the same facts:
+what it last answered, how many are still retrying and when the next
+attempt is when some are, and what failed (`200 OK · 2m ago · 2 retrying ·
+next attempt in 2 min · 3 failed, not retried`), with **View 2
+deliveries** when some are retrying and **View 3 failed**. More than two
+destinations that need you are one banner, **3 destinations need
+attention**, naming them, with **View pending deliveries** when any of
+them has deliveries retrying and **View failed deliveries** when any has
+deliveries that ran out of retries. The first banner also has **Set up
+alerts**, or **Alerts on** once someone is told. A source that verifies with
 no secret, or from which everything failed verification in the last day,
 has one too, which leads to its screen.
 
@@ -299,11 +321,14 @@ they arrived.
 Below are a chart of deliveries over the window and two tables.
 **Destinations** says how each stands: **Failing**, **Failed** (deliveries
 ran out of retries in the window), **Retrying** (deliveries wait, and it
-answers again), **Healthy**, or **No deliveries**; what it last answered
+answers again), **Unknown** (its last attempt failed, and too many
+deliveries are pending to tell whether its own are retrying),
+**Healthy**, or **No deliveries**; what it last answered
 and when it is next tried; and how many were delivered, such as `0 of 12`.
 **Sources** says what each sent, how it stands with verification (**Not
 verified** with **Set up**, **Verified**, **Held** and how many, **No
-secret**, or **Not in routing** for a source routing does not name), and
+secret**, **Failing** when everything it sent in the last day failed
+verification, or **Not in routing** for a source routing does not name), and
 how many of its deliveries were delivered.
 
 ## From the terminal

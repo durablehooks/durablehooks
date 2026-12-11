@@ -144,13 +144,19 @@ export const RouteStage = Schema.TaggedStruct("Route", {
 
 /**
  * How its deliveries stand: `waiting` while any is pending, else `failed`
- * if any failed, else `done`; `idle` with none (`held`, or `unrouted`).
+ * if any failed, else `done` if any was delivered; `idle` with none
+ * (`held`, or `unrouted`), or with every one cancelled.
  */
 export const DeliverStage = Schema.TaggedStruct("Deliver", {
   state: StageState,
   delivered: Schema.Int,
   failed: Schema.Int,
   pending: Schema.Int,
+  /**
+   * Cancelled by hand. Absent from a timeline read before deliveries could
+   * be, so optional: a client from before skips it.
+   */
+  cancelled: Schema.optionalKey(Schema.Int),
   why: Schema.NullOr(Schema.Literals(["held", "unrouted"])),
 });
 
@@ -199,10 +205,26 @@ export const WaitedStep = Schema.TaggedStruct("Waited", {
   reason: Schema.Literals(["retry", "machine", "paused"]),
   from: Schema.DateTimeUtc,
   to: Schema.NullOr(Schema.DateTimeUtc),
+  /**
+   * A retry's wait that the failed attempt's answer asked for with
+   * `Retry-After`, longer than the schedule's (`AttemptRecorded`'s
+   * `retryAfter`). Absent otherwise.
+   */
+  retryAfter: Schema.optionalKey(Schema.Literal(true)),
 });
 
 /** Replayed by hand: what follows is more of the same delivery. */
 export const ReplayedStep = Schema.TaggedStruct("Replayed", {
+  at: Schema.DateTimeUtc,
+  /** Who asked, when that was kept: a label, as a secret's setter is. */
+  by: Schema.NullOr(Schema.String),
+});
+
+/**
+ * Cancelled by hand: nothing more is sent unless it is replayed, when a
+ * `Replayed` step follows.
+ */
+export const CancelledStep = Schema.TaggedStruct("Cancelled", {
   at: Schema.DateTimeUtc,
   /** Who asked, when that was kept: a label, as a secret's setter is. */
   by: Schema.NullOr(Schema.String),
@@ -220,6 +242,8 @@ export const RetargetedStep = Schema.TaggedStruct("Retargeted", {
  */
 export const NextStep = Schema.TaggedStruct("Next", {
   at: Schema.DateTimeUtc,
+  /** It is when the last answer's `Retry-After` asked, as `Waited` says. */
+  retryAfter: Schema.optionalKey(Schema.Literal(true)),
 });
 
 /**
@@ -254,6 +278,7 @@ export const Step = Schema.Union([
   AttemptStep,
   WaitedStep,
   ReplayedStep,
+  CancelledStep,
   RetargetedStep,
   NextStep,
   EndedStep,
@@ -491,6 +516,7 @@ const deliverStage = (
     delivered: count("delivered"),
     failed: count("failed"),
     pending: count("pending"),
+    cancelled: count("cancelled"),
   };
   if (deliveries.length === 0) {
     return DeliverStage.make({
@@ -501,7 +527,13 @@ const deliverStage = (
   }
   return DeliverStage.make({
     state:
-      counts.pending > 0 ? "waiting" : counts.failed > 0 ? "failed" : "done",
+      counts.pending > 0
+        ? "waiting"
+        : counts.failed > 0
+          ? "failed"
+          : counts.delivered > 0
+            ? "done"
+            : "idle",
     ...counts,
     why: null,
   });
@@ -518,6 +550,11 @@ type Happening =
     }
   | {
       readonly _tag: "Replayed";
+      readonly at: DateTime.Utc;
+      readonly by: string | null;
+    }
+  | {
+      readonly _tag: "Cancelled";
       readonly at: DateTime.Utc;
       readonly by: string | null;
     }
@@ -558,6 +595,13 @@ const happenings = (
       case "DeliveryReplayed":
         walked.push({
           _tag: "Replayed",
+          at: event.occurredAt,
+          by: event.by ?? null,
+        });
+        break;
+      case "DeliveryCancelled":
+        walked.push({
+          _tag: "Cancelled",
           at: event.occurredAt,
           by: event.by ?? null,
         });
@@ -615,6 +659,8 @@ const laneOf = (
   let readyFrom = delivery.createdAt;
   /** The end of a failed attempt whose retry is owed. */
   let retryFrom: DateTime.Utc | null = null;
+  /** That retry's wait is what the attempt's `Retry-After` asked. */
+  let retryAsked = false;
   /** Attempts since it was created or last replayed. */
   let sinceOpened = 0;
   let made = 0;
@@ -625,7 +671,16 @@ const laneOf = (
     to: DateTime.Utc | null,
   ) => {
     if (to === null || DateTime.isGreaterThan(to, from)) {
-      steps.push(WaitedStep.make({ reason, from, to }));
+      steps.push(
+        WaitedStep.make({
+          reason,
+          from,
+          to,
+          ...(reason === "retry" && retryAsked
+            ? { retryAfter: true as const }
+            : {}),
+        }),
+      );
     }
   };
 
@@ -688,6 +743,7 @@ const laneOf = (
             : delivery.status);
         if (after === "pending") {
           retryFrom = end;
+          retryAsked = recorded?.retryAfter === true;
         } else if (after === "failed") {
           steps.push(
             EndedStep.make({
@@ -721,6 +777,29 @@ const laneOf = (
         sinceOpened = 0;
         last = later(last, happening.at);
         return;
+      case "Cancelled":
+        // A cancel ends what it was waiting for: a retry's wait, or a
+        // machine to take it. Paused, the pause began before it.
+        if (
+          pausedSince !== null &&
+          DateTime.isLessThan(pausedSince, happening.at)
+        ) {
+          const pauseFrom = later(pausedSince, last);
+          if (retryFrom !== null) {
+            wait("retry", retryFrom, pauseFrom);
+          } else if (!delivery.isDispatched) {
+            wait("machine", readyFrom, pauseFrom);
+          }
+          wait("paused", pauseFrom, happening.at);
+        } else if (retryFrom !== null) {
+          wait("retry", retryFrom, happening.at);
+        } else if (!delivery.isDispatched) {
+          wait("machine", readyFrom, happening.at);
+        }
+        retryFrom = null;
+        steps.push(CancelledStep.make({ at: happening.at, by: happening.by }));
+        last = later(last, happening.at);
+        return;
       case "Retargeted":
         steps.push(
           RetargetedStep.make({ at: happening.at, url: happening.url }),
@@ -752,7 +831,14 @@ const laneOf = (
       if (retryFrom !== null) {
         wait("retry", retryFrom, delivery.readyAt);
       }
-      steps.push(NextStep.make({ at: delivery.readyAt }));
+      steps.push(
+        NextStep.make({
+          at: delivery.readyAt,
+          ...(retryFrom !== null && retryAsked
+            ? { retryAfter: true as const }
+            : {}),
+        }),
+      );
     } else {
       wait("machine", delivery.readyAt, null);
     }

@@ -4,7 +4,7 @@
  * the same by it, so both read it here; what `-d` says is decided in
  * `Send.bodySource`.
  */
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, Stdio, Stream } from "effect";
 import { type BodySource, SendUsage } from "./Send.ts";
 
 /** The body `source` names; `sample` when there is no `-d`. */
@@ -18,7 +18,9 @@ export const read = Effect.fnUntraced(function* (
     case "Text":
       return new TextEncoder().encode(source.text);
     case "Stdin":
-      return yield* Effect.promise(() => Bun.stdin.bytes());
+      return yield* Stream.mkUint8Array((yield* Stdio.Stdio).stdin).pipe(
+        Effect.orDie,
+      );
     case "File": {
       const fs = yield* FileSystem.FileSystem;
       return yield* fs.readFile(source.path).pipe(

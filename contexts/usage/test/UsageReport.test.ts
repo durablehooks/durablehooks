@@ -70,10 +70,11 @@ describe("UsageReport", () => {
     ).toThrow();
   });
 
-  test("the meters counted today are seven names", () => {
+  test("the meters counted today are eight names", () => {
     expect(meters).toEqual([
       "requests",
       "request_bytes",
+      "deliveries",
       "attempts",
       "relay_attempts",
       "delivered",

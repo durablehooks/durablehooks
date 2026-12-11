@@ -2,9 +2,8 @@
  * A band of features: a small label in the band's colour, a heading, a
  * line, and a grid of tiles. Each tile is an icon, a title, one sentence
  * and a small picture of that part of the product. The home page has
- * three of these, laid out from `Content.ts`.
+ * two of these, laid out from `Content.ts`.
  */
-import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import type { FeatureBand, Tile } from "../../Content.ts";
@@ -46,15 +45,13 @@ const FeatureTile = <M>(
           ),
     );
 
-/** A band's heading and its grid of tiles; `after` follows the grid. */
-// `C` defaults to nothing: left to its constraint, a band without an
-// `after` would be typed as needing services nobody can name.
-export const Features = <M, C extends View.Input<M, unknown> = undefined>(
+/** A band's heading and its grid of tiles. */
+export const Features = <M>(
   h: Html.H<M>,
-  options: { readonly band: FeatureBand; readonly after?: C | undefined },
+  options: { readonly band: FeatureBand },
 ) => {
   const { band } = options;
-  const heading = `${band.id ?? band.direction}-heading`;
+  const heading = `${band.id}-heading`;
   return Band(h, { id: band.id, heading }).children(
     Wrap(h).children(
       Kicker(h, { tone: band.direction }).children(
@@ -72,7 +69,6 @@ export const Features = <M, C extends View.Input<M, unknown> = undefined>(
         .children(
           band.tiles.map((tile) => FeatureTile(h, tile, band.direction)),
         ),
-      options.after,
     ),
   );
 };

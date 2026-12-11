@@ -27,6 +27,10 @@
  * its response carried and what was sent, our signature described by its
  * secret's last four and never by its value.
  *
+ * A pending delivery cancelled by hand through the API is never attempted
+ * again, refused while it is being sent and once it has settled, and
+ * replayed after (docs/definition.md, "Cancelling a delivery").
+ *
  * And issues (docs/definition.md, "Issues"): a destination's failures of
  * one kind grouped as they are recorded, counted by attempt and by
  * delivery, resolved by the next delivery to it that succeeds, and
@@ -74,8 +78,12 @@ let destination: ReturnType<typeof Bun.serve>;
 const seen: Array<Seen> = [];
 /** The deliveries `/flaky` has already refused once. */
 const refusedOnce = new Set<string>();
+/** The deliveries `/asks-later` has already asked to wait. */
+const askedOnce = new Set<string>();
 /** The keys of `/until-fixed/<key>` that now answer 200. */
 const fixed = new Set<string>();
+/** The keys of `/stalls/<key>` let answer; until then each attempt waits. */
+const stalled = new Map<string, () => void>();
 /** Lets `/held` answer: until then it keeps the attempt waiting. */
 let release: () => void = () => {};
 const held = new Promise<void>((resolve) => {
@@ -120,6 +128,23 @@ beforeAllBun(() => {
           ? new Response("fixed")
           : new Response("still broken", { status: 500 });
       }
+      // Asks to be tried again in an hour until the test says it is fixed,
+      // so a delivery to it waits, retrying, with nobody holding it.
+      if (url.pathname.startsWith("/later/")) {
+        const key = url.pathname.slice("/later/".length);
+        return fixed.has(key)
+          ? new Response("fixed")
+          : new Response("busy", {
+              status: 503,
+              headers: { "retry-after": "3600" },
+            });
+      }
+      // Keeps the attempt waiting until the test lets it go, then answers.
+      if (url.pathname.startsWith("/stalls/")) {
+        const key = url.pathname.slice("/stalls/".length);
+        await new Promise<void>((resolve) => stalled.set(key, resolve));
+        return new Response("at last");
+      }
       // Fails, once the test lets it answer.
       if (url.pathname === "/held") {
         await held;
@@ -135,6 +160,19 @@ beforeAllBun(() => {
         if (!refusedOnce.has(id)) {
           refusedOnce.add(id);
           return new Response("try again", { status: 503 });
+        }
+      }
+      // Asks each delivery's first attempt to come back in a second, the
+      // least a `Retry-After` can ask, longer than the schedule's 20 ms, and
+      // answers every other.
+      if (url.pathname === "/asks-later") {
+        const id = request.headers.get("x-durablehooks-delivery-id") ?? "";
+        if (!askedOnce.has(id)) {
+          askedOnce.add(id);
+          return new Response("busy", {
+            status: 503,
+            headers: { "retry-after": "1" },
+          });
         }
       }
       return new Response("thanks");
@@ -298,6 +336,50 @@ test(
     ).toEqual(["1", "2", "3"]);
   }),
   { timeout: 120_000 },
+);
+
+test(
+  "a destination's own retries, and its Retry-After, decide when and whether it is tried again",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUpWith((base) =>
+      Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          busy: { url: `${base}/asks-later` },
+          once: { url: `${base}/broken`, retries: 0 },
+        },
+        connections: [
+          { source: "stripe", destination: "busy" },
+          { source: "stripe", destination: "once" },
+        ],
+      }),
+    );
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const details = yield* Effect.forEach(received.deliveries, settled, {
+      concurrency: "unbounded",
+    });
+    const byDestination = Object.fromEntries(
+      details.map((detail) => [detail.delivery.destination, detail]),
+    );
+
+    // No retries: failed at its first failed attempt.
+    expect(byDestination["once"]?.delivery.status).toBe("failed");
+    expect(byDestination["once"]?.attempts).toHaveLength(1);
+
+    // Tried again no sooner than its answer asked, a second, though the
+    // schedule's wait is 20 ms.
+    const busy = byDestination["busy"];
+    expect(busy?.delivery.status).toBe("delivered");
+    expect(busy?.attempts).toHaveLength(2);
+    const [first, second] = busy?.attempts ?? [];
+    if (first === undefined || second === undefined) throw new Error();
+    const firstEnded =
+      DateTime.toEpochMillis(first.startedAt) + first.durationMillis;
+    expect(
+      DateTime.toEpochMillis(second.startedAt) - firstEnded,
+    ).toBeGreaterThanOrEqual(1000);
+  }),
+  { timeout: 60_000 },
 );
 
 test(
@@ -508,8 +590,8 @@ test(
       [routed.id, "stripe"],
     ]);
     expect(all.items.map((item) => item.deliveries)).toEqual([
-      { pending: 0, delivered: 0, failed: 0 },
-      { pending: 0, delivered: 1, failed: 1 },
+      { pending: 0, delivered: 0, failed: 0, cancelled: 0 },
+      { pending: 0, delivered: 1, failed: 1, cancelled: 0 },
     ]);
     expect(failing.items.map((item) => String(item.id))).toEqual([routed.id]);
     expect(sentNowhere.items.map((item) => String(item.id))).toEqual([
@@ -1481,6 +1563,105 @@ test(
     expect(noRequest).toMatchObject({ _tag: "RequestNotFound" });
     expect(noAttempt).toMatchObject({ _tag: "AttemptNotFound", deliveryId });
     expect(status).toBe(404);
+  }),
+  timeout,
+);
+
+test(
+  "a retrying delivery cancelled through the API is never attempted again, refused twice, and replayed",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/later/cancel-one`,
+    }));
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const get = api.deliveries.get({ params: { environmentId, deliveryId } });
+    // Its first attempt answered, asking for an hour: pending, held by no
+    // one, waiting.
+    yield* Stack.eventually(
+      get,
+      (detail) =>
+        detail.delivery.attemptCount === 1 &&
+        detail.delivery.claimedUntil === null,
+      "the first attempt was not recorded",
+    );
+
+    const cancelled = yield* api.deliveries.cancel({
+      params: { environmentId, deliveryId },
+    });
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.dueAt).toBeNull();
+    expect(cancelled.completedAt).not.toBeNull();
+    expect(cancelled.attemptCount).toBe(1);
+
+    // Settled: cancelling again is refused, and says it.
+    const again = yield* api.deliveries
+      .cancel({ params: { environmentId, deliveryId } })
+      .pipe(Effect.flip);
+    expect(again).toMatchObject({
+      _tag: "DeliverySettled",
+      id: deliveryId,
+      status: "cancelled",
+    });
+    const nothing = yield* api.deliveries
+      .cancel({
+        params: {
+          environmentId,
+          deliveryId: "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1ZZ" as DeliveryId,
+        },
+      })
+      .pipe(Effect.flip);
+    expect(nothing).toMatchObject({ _tag: "DeliveryNotFound" });
+
+    // Listed and counted as cancelled, and as nothing else.
+    const listed = yield* api.deliveries.list({
+      params: { environmentId },
+      query: { status: "cancelled" },
+    });
+    expect(listed.items.map((item) => item.id)).toEqual([deliveryId]);
+    const pendingNow = yield* api.deliveries.count({
+      params: { environmentId },
+      query: { status: "pending" },
+    });
+    expect(pendingNow).toEqual({ count: 0, more: false });
+
+    // Replayed once its destination answers: one more attempt, delivered.
+    fixed.add("cancel-one");
+    const replayed = yield* api.deliveries.replay({
+      params: { environmentId, deliveryId },
+    });
+    expect(replayed.status).toBe("pending");
+    const delivered = yield* settled(deliveryId);
+    expect(delivered.delivery.status).toBe("delivered");
+    expect(delivered.attempts.map((attempt) => attempt.number)).toEqual([1, 2]);
+  }),
+  timeout,
+);
+
+test(
+  "a delivery being sent is not cancelled: refused with a 409 that says so",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled, arrived } = yield* setUp(
+      (base) => ({ app: `${base}/stalls/cancel-sending` }),
+    );
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    yield* arrived(deliveryId);
+
+    const sending = yield* api.deliveries
+      .cancel({ params: { environmentId, deliveryId } })
+      .pipe(Effect.flip);
+    expect(sending).toMatchObject({
+      _tag: "DeliverySending",
+      id: deliveryId,
+      message: "This delivery is being sent. Try again in a moment.",
+    });
+
+    stalled.get("cancel-sending")?.();
+    const delivered = yield* settled(deliveryId);
+    expect(delivered.delivery.status).toBe("delivered");
   }),
   timeout,
 );

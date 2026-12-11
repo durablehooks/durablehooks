@@ -13,6 +13,7 @@ import type {
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import type { RequestId } from "../domain/RequestId.ts";
+import type { Cutoffs } from "../domain/Retention.ts";
 import type { SearchTerms } from "../domain/SearchQuery.ts";
 import type {
   Verification,
@@ -135,5 +136,38 @@ export class RequestRepository extends Context.Service<
       readonly events: ReadonlyArray<DeliveryEvent>;
       readonly at: DateTime.Utc;
     }) => Effect.Effect<boolean, PersistenceError>;
+
+    /**
+     * Deletes the oldest requests that have aged out (`Retention.ts`):
+     * received at or before `cutoffs.all`, or held and received at or
+     * before `cutoffs.held`, with no pending delivery. Each goes whole, in one
+     * transaction: its row, its deliveries, their attempts, the change
+     * log's rows whose subject is the request or one of its deliveries,
+     * and the rows a live issue keeps of which deliveries it counted. No
+     * more than `limit` requests; nothing is logged or counted for it.
+     */
+    readonly prune: (
+      cutoffs: Cutoffs,
+      limit: number,
+    ) => Effect.Effect<
+      { readonly requests: number; readonly deliveries: number },
+      PersistenceError
+    >;
+
+    /**
+     * What is left to age out, at these cutoffs: whether any request has
+     * aged out and could be pruned now (`prunable`), whether any has aged
+     * out and waits on a pending delivery (`waiting`), and when the oldest
+     * request, and the oldest held one, not yet aged out were received.
+     */
+    readonly remaining: (cutoffs: Cutoffs) => Effect.Effect<
+      {
+        readonly prunable: boolean;
+        readonly waiting: boolean;
+        readonly oldest: DateTime.Utc | null;
+        readonly oldestHeld: DateTime.Utc | null;
+      },
+      PersistenceError
+    >;
   }
 >()("@durablehooks/delivery/application/RequestRepository") {}

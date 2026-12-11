@@ -132,6 +132,7 @@ In a third, apply the routing in `durablehooks.config.ts` and watch the
 environment; in a fourth, send it webhooks:
 
 ```bash
+bun dh use local             # once: plain commands go to the local stack
 bun dh apply
 bun dh routing               # prints the URL each source is sent to
 bun dh tail                  # until Ctrl-C: --> each request, <-- each outcome
@@ -146,12 +147,13 @@ bun dh requests list
 bun dh requests get <request-id>
 ```
 
-`bun dh` runs the CLI from source, from the workspace root. Until you sign
-in to a hosted API it talks to the local stack and the local environment,
-`env_00000000000000000000000000`, whose ingest address is `/in/local`.
-After `bun dh login`, plain commands go to the hosted environment it
-selected; `--local` goes to the local stack for one command and
-`bun dh use local` until you choose again. `--api-url` and `-e` (or
+`bun dh` runs the CLI from source, from the workspace root. Told nothing,
+`dh` goes to the hosted service (`https://api.durablehooks.com`), as it
+does for anyone who installed it from npm; `bun dh use local` sends plain
+commands to the local stack and the local environment,
+`env_00000000000000000000000000`, whose ingest address is `/in/local`,
+until you choose again, and `--local` does for one command. After
+`bun dh login`, plain commands go to the hosted environment it selected. `--api-url` and `-e` (or
 `DURABLEHOOKS_API_URL` and `DURABLEHOOKS_ENVIRONMENT`) name another API and
 another environment, and `--json` prints the API's own encoding (`dh send
 --json` prints ingest's answer, and `dh tail --json` one event per line).
@@ -218,6 +220,15 @@ three times in seven seconds, and an empty value turns retries off. A local
 stack may give fractions of a second; the integration and end-to-end tests
 run on `0.02,0.02`, with every other wait near zero too (AGENTS.md, "A
 stack under test runs every wait near zero").
+
+`DURABLEHOOKS_RETENTION_DAYS` keeps each environment's requests for so
+many whole days, at least 1, and deletes them after, whole (the
+deliveries, attempts and change log rows with them); a held one is kept
+7 days at most, and one with a delivery still pending (a retry waiting,
+a paused environment) stays until that delivery settles, so the days are
+not a deadline. Unset, the default here and on `prod` today, nothing is
+deleted. A value that is not a whole number of days stops the stack from
+starting. Only `test/integration/retention.test.ts` sets it.
 
 `DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT`,
 `DURABLEHOOKS_DEV_WEB_PORT` and `DURABLEHOOKS_DEV_ADMIN_PORT` change the

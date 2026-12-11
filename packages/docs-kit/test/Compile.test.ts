@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { Effect, Exit } from "effect";
 import { compile, type CompileError, type Source } from "../src/Compile.ts";
 import * as Manifest from "../src/Manifest.ts";
+import { pageMarkdown } from "../src/MarkdownPages.ts";
 import { manifest, page, site, sources } from "./fixtures.ts";
 
 const failure = (
@@ -21,6 +22,37 @@ const failure = (
 
 const replacing = (file: string, text: string) =>
   sources.map((source) => (source.file === file ? { file, text } : source));
+
+describe("a page's frontmatter", () => {
+  // The served Markdown is written from the parsed page, never cut from
+  // the file: whatever the parser takes as frontmatter is not in it.
+  for (const [name, text] of [
+    [
+      "after a byte order mark",
+      `\uFEFF${page("Marked", "Body text.", "About it.")}`,
+    ],
+    [
+      "with Windows line endings",
+      page("Windows", "Body text.", "About it.").replaceAll("\n", "\r\n"),
+    ],
+  ] as const) {
+    test(`${name} is not in the page's Markdown`, () => {
+      const compiled = Effect.runSync(
+        compile(site, replacing("reference.md", text)),
+      );
+      const reference = compiled.pages.find(
+        (each) => each.path === "/docs/reference",
+      );
+      if (reference === undefined) throw new Error("no reference page");
+      const markdown = pageMarkdown(compiled, reference);
+
+      expect(markdown).toBe(
+        `# ${reference.title}\n\n> About it.\n\nBody text.\n`,
+      );
+      expect(markdown).not.toMatch(/title:|description:|^---/m);
+    });
+  }
+});
 
 describe("a site that compiles", () => {
   test("has every page, in the navigation's order, at its address", () => {

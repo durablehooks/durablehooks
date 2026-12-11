@@ -23,7 +23,8 @@
  * carries its outcome and its verdict whole, so its line is printed from
  * the row: delivered, or still held and why. An issue opening and being
  * resolved (`IssueOpened`, `IssueResolved`) carry all their line says, so
- * they are printed from the row too. The other kinds, and any this build
+ * they are printed from the row too, and so does a delivery cancelled by
+ * hand (`DeliveryCancelled`). A `dh` from before cancels skips its row. The other kinds, and any this build
  * does not know, print nothing: a secret set, rolled or removed
  * (`SecretSet`, `SecretRolled`, `SecretRemoved`) and an issue acknowledged
  * among them, for now. A `dh` from before issues skips their rows, as it
@@ -41,6 +42,7 @@ import {
 } from "@durablehooks/api/Relay";
 import { CheckOutcome } from "@durablehooks/delivery/domain/CheckOutcome";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import { DeliveryCancelled } from "@durablehooks/delivery/domain/DeliveryEvent";
 import {
   IssueOpened,
   IssueResolved,
@@ -69,6 +71,8 @@ import * as RelayRules from "./RelayRules.ts";
  *   it has now.
  * - `IssueOpened`, `IssueResolved`: an issue opened, or was resolved, as
  *   the change log's event says it (`IssueEvent`).
+ * - `DeliveryCancelled`: a delivery was cancelled by hand, as the change
+ *   log's event says it.
  */
 export const TailEvent = Schema.Union([
   Schema.TaggedStruct("Received", { request: ReceivedRequestSummary }),
@@ -84,6 +88,7 @@ export const TailEvent = Schema.Union([
   Schema.TaggedStruct("Settled", { delivery: Delivery }),
   IssueOpened,
   IssueResolved,
+  DeliveryCancelled,
 ]);
 export type TailEvent = typeof TailEvent.Type;
 
@@ -176,6 +181,7 @@ export const toStep = (change: Change): Step =>
           };
         case "IssueOpened":
         case "IssueResolved":
+        case "DeliveryCancelled":
           return { _tag: "Print", event };
         // A secret changed: nothing a line of tail shows.
         case "SecretSet":

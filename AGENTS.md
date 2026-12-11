@@ -19,6 +19,11 @@ a few seconds, so run all of them:
 bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 ```
 
+CI's Checks job also runs `bun run formal`, TLC over the TLA+ models in
+`formal/`: run it after changing what a model covers (each `verify-<area>`
+skill names its code). It needs Java 11 or later, and takes under a
+minute.
+
 `bun fmt` fixes formatting; `bun lint --fix` fixes what it can. While
 working inside one package, `bun test <dir or file>` and `bun check <dir>`
 are quicker still.
@@ -129,13 +134,14 @@ bun run test:integration test/integration/deliver.test.ts   # one file, ~15 s
 bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; seconds with e2e:up running
 ```
 
-A new test is run on its own the same way. CI packs the integration
-files onto four runners by how long each took
-(`test/integration/timings.json`, `scripts/integration-shard.ts`): a new
-file runs without a timing, weighed as the average, but after adding one,
-or making one much slower, refresh them with
-`bun run test:integration --timings=test/integration/timings.json
---update-timings`. Each integration run picks free
+A new test is run on its own the same way. A new integration file goes in
+a lane of `test/integration/Lanes.ts` (`bun run test:integration
+--lane=<name>` runs one lane). CI packs the lanes onto three runners by how
+long each took (`test/integration/timings.json`,
+`scripts/integration-shard.ts`): a new lane runs without a timing, weighed
+as the average, but after adding one, or making one much slower, refresh
+them with `bun run test:integration --update-timings`. Each integration
+run picks free
 ports for itself (`test/integration/preload.ts`) unless the
 `DURABLEHOOKS_DEV_*_PORT` variables say otherwise, so it does not collide
 with `bun run dev` or another checkout.
@@ -192,9 +198,17 @@ Code loads each when its situation arises; another agent reads the file:
 - `writing-tests`: test what a caller sees; never drop a security or
   privacy test.
 - `formal-verification`: TLA+ models of claims, retries, the alarm and the
-  other interleavings, each with a `verify-<area>` skill.
+  other interleavings, each with a `verify-<area>` skill. The models are
+  in `formal/<area>/`, and `bun run formal` checks every one with TLC,
+  failing on any violation. `formal/handout` is the first: a delivery's
+  hand-out, its claim, the sweep, replays and the pause
+  (`verify-handout`).
 
-`/harden` makes one repeated mistake impossible, as one PR.
+`/harden` makes one repeated mistake impossible, as one PR. `/search`
+audits the public site and docs for search engines and answer engines
+(what to add, edit and remove), and does what the person picks, as one
+PR; its ledger, `docs/search.md`, keeps each page's questions, the files
+its facts come from and when it was last checked.
 
 ## Where things go
 
@@ -215,7 +229,7 @@ apps/          thin deployables: wiring only, no business rules
                  milestones told as notices once each (`Milestones.ts`),
                  the alerts queue a tenant's alerts leave on
                  (`AlertQueueResource.ts`), the object's one alarm
-                 for its three askers (`Alarm.ts`, its rules in
+                 for its four askers (`Alarm.ts`, its rules in
                  `AlarmTimes.ts`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
@@ -288,7 +302,11 @@ apps/          thin deployables: wiring only, no business rules
                  app: its built files and its one document
                  (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
-                 types. `dh listen` is a dispatcher for one machine.
+                 types. It runs on Bun and on Node 22.18 or later, and
+                 `main.ts` alone chooses the runtime's services and
+                 WebSocket (`test/Node.test.ts` runs it on Node, and holds
+                 every other module to naming neither). `dh listen` is a
+                 dispatcher for one machine.
                  `dh verify` runs the signatures context's check on the
                  machine (`Verify.ts`); `dh secrets` (`Secrets.ts`,
                  `SecretInput.ts`), `dh trigger` (`Trigger.ts`) and
@@ -298,7 +316,18 @@ apps/          thin deployables: wiring only, no business rules
                  signing `ListenSigning.ts`. `dh issues` (list, get, ack,
                  resolve) is the API's, said by `IssueFormat.ts`, which
                  also words the lines `dh tail` prints as an issue opens
-                 and is resolved
+                 and is resolved. It runs on Bun and Node, and only
+                 `main.ts` names either. Published as the npm package
+                 `durablehooks` (not yet): `scripts/BuildPackage.ts`
+                 (`bun run build:dh`) bundles it whole, with no
+                 dependencies, into `dist-npm/`, with `durablehooks/config`
+                 as JavaScript and its types written out; `npm/README.md`
+                 is the package's; `test/Package.test.ts` installs it as
+                 npm would; `.github/workflows/release-dh.yml` publishes
+                 it, by hand or on a tag `dh-v*`. A release says once a
+                 day on stderr when a newer one is on npm (`UpdateCheck.ts`,
+                 `UpdateRules.ts`; its version is `Version.ts`, written in
+                 by the build)
   web/           everything a browser opens, on Effect UI: the public site
                  (`/`, `/pricing`), the docs (`/docs`, Markdown in
                  `content/docs/`), the dashboard (`/app`), the control
@@ -315,6 +344,7 @@ contexts/      bounded contexts: pure domain and use cases
                  request's verdict, kept as its caller gave it
                  (`domain/Verification.ts`), held when it failed under
                  `enforce`; checking a held one again (`Rechecks.ts`);
+                 cancelling a pending delivery by hand (`Cancels.ts`);
                  the `DeliverySigning` port a hand-out asks for its
                  headers. A request's event type, read once when it is
                  received by one fixed rule (`domain/EventType.ts`: a
@@ -346,7 +376,13 @@ contexts/      bounded contexts: pure domain and use cases
                  described and never its value, is `domain/SentHeaders.ts`,
                  kept on the delivery with the claim and taken by its
                  attempt; who asked for a replay or a check made again is
-                 `by` on its event, a label as a secret's setter is
+                 `by` on its event, a label as a secret's setter is.
+                 Retention (`domain/Retention.ts`: when a request ages
+                 out, a held one at 7 days at most, and when to run
+                 again; `Pruning`, on the `RetentionPolicy` port, which
+                 the deployment's setting fills today and a plan later,
+                 and `RetentionWakeup`): a request with no pending
+                 delivery, deleted whole (`RequestRepository.prune`)
   routing/       which destinations a source's webhooks go to, and what is
                  said of a source (`sources.<name>.verify`), kept as
                  written and never read; which destination URLs the cloud
@@ -606,7 +642,12 @@ acme/          Acme, the canary: a customer of the hosted service, as a
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
-scripts/       sync-repos.ts
+scripts/       sync-repos.ts; `formal.ts`, which `bun run formal` runs: TLC,
+               a pinned `tla2tools.jar` kept in `~/.cache/durablehooks/tla/`,
+               over every `.cfg` under `formal/`
+formal/        TLA+ models of what interleaves, one folder per area
+               (`handout/`), each with its `verify-<area>` skill; a `.cfg`
+               checks the module named before its first dot
 test/integration/  integration tests: the stack in-process, the typed client
 test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
                the integration and end-to-end layers
@@ -805,9 +846,11 @@ closed.
 A Requests row is named by its request's event type when it has one
 (`data-slot=event-type`, its method and path faint beside it), and by its
 method and path otherwise; a request's panel and page are titled with it
-too. Beside it a row is marked only for a verdict that needs a look (held,
-or failed and delivered anyway; never verified, which is the usual) and
-for a test event; its identifier and size are the request's own page's.
+too. Beside it a row is marked only for a verdict delivered anyway (failed
+in report mode; never verified, which is the usual) and for a test event;
+a held one says `Held` once, in its Deliveries column
+(`data-slot=held`), and is not marked beside its name. Its identifier and
+size are the request's own page's.
 **Columns** (`components/Columns.ts`, on `#ui/popover`), in the
 filter bar's actions, shows up to three paths into each JSON body as
 columns of the list: a small form read on submit adds one, a × removes
@@ -815,7 +858,11 @@ one, and it tells the screen only the columns chosen now (`Chose`). They
 are the address's `columns` (`domain/Columns.ts`: comma-separated, read
 leniently, at most three), so a link shows them; `ListRequests` sends
 them as the API's `fields`, and the object reads them for the page's rows
-only (docs/definition.md, "Payload columns").
+only (docs/definition.md, "Payload columns"). The API answers each
+value as JSON text; a cell shows it by the delivery context's
+`FieldPath.shown` (`Columns.cell`), which `dh requests list --field`
+shares: a string without its quotes, JSON's `null` faint and apart from
+the `—` of nothing at the path, an object or array as JSON in monospace.
 
 The filter bar's search field on Requests (`FilterSearch`) is the
 address's `q`, the same search the strip opens: `ListRequests` sends it
@@ -957,7 +1004,10 @@ says `Skipped` in the place of its lanes. Then what is chosen on it, which
 says why: a stage's detail (Verify: the verdict, every check step by
 step, Check again and Set secret; Route: where routing sent it) or an
 attempt's
-(`components/AttemptDetail.ts`, with Replay for its delivery), then the
+(`components/AttemptDetail.ts`, with Replay for its delivery, and while
+it is pending **Cancel delivery**, asked first, which the Route stage's
+detail also offers beside a delivery not yet attempted; a cancelled lane
+never attempted has Replay at its mark), then the
 body and headers. What is chosen is in the address (`?step=`,
 `?attempt=`, set with `Router.patchSearch`, history replaced), or in the
 panel beside a list its own Model's (`pickedOf`); nothing chosen is
@@ -1232,8 +1282,15 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    good.
 4. A failed attempt is retried: the delivery stays pending, with `readyAt`
    and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
-   when the waits are used up. Nobody may claim it before `readyAt`, so a
-   stray message cannot send a retry early.
+   when the waits are used up. How many waits there are is its
+   destination's `retries` in routing when the wait is decided
+   (`RetrySchedule.forDestination`, asked of `Destinations` in `settle`),
+   the schedule's when it says nothing; and a wait is the longer of the
+   schedule's and what the answer's `Retry-After` asked, up to 24 hours,
+   read from the headers the attempt keeps (`RetryAfter.ts`, which marks
+   the attempt's `AttemptRecorded` `retryAfter` when it set the wait).
+   Nobody may claim it before `readyAt`, so a stray message cannot send a
+   retry early.
    Every attempt, the dispatcher's, a machine's and the sweep giving up a
    machine's delivery alike, also counts in its destination's issues, in
    its own transaction (`settle`, `IssueStep.afterAttempt`): a failure
@@ -1292,6 +1349,16 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    fails again stays held. The write applies only over a request still
    held, so two checks at once give one set of deliveries, announced as a
    replay's are.
+   A pending delivery nobody holds is cancelled by hand
+   (`cancelDelivery`, the delivery context's `Cancels`, one at a time
+   today and shaped for many, `cancelAll`): written only over the
+   delivery as read (`saveIfUnchanged`), it is settled as `cancelled`,
+   with no `dueAt` and no claim, a lapsed one taken with it, so a late
+   report of that claim is ignored (`formal/handout`'s `Cancel`). One
+   whose claim is live is refused (`DeliverySending`, 409), one settled
+   already too (`DeliverySettled`, 409). It works while paused, opens and
+   resolves no issue, counts as neither delivered nor failed, and a
+   replay reopens it. Its event is `DeliveryCancelled`, with `by`.
 8. A test event (`dh trigger`, **Send test event**, a request's **Edit
    and send**) is a body the caller built (a fixture of
    `packages/fixtures`, a sample, or a stored request's, edited) that the object
@@ -1331,7 +1398,8 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     `RequestReceived` carries a verdict whole and whether it is a test, so
     `dh tail` prints it with no read; a held request checked again is
     `RequestCheckedAgain`, which `dh tail` prints and which makes the
-    dashboard read deliveries and what verification says again; a
+    dashboard read deliveries and what verification says again;
+    `DeliveryCancelled` is printed by `dh tail` from the row; a
     secret set, rolled or removed (`SecretSet`, `SecretRolled`,
     `SecretRemoved`, with the name and last four only) makes the
     dashboard read verification again, and `dh tail` print nothing. An
@@ -1347,8 +1415,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     retention, export or deletion of requests takes them with it; the log
     is never pruned on a schedule of its own (docs/timeline.md, "Where it
     comes from").
-12. Usage is counted in the transactions above (a request stored, an
-    attempt recorded, a delivery settled) into the hour's row of
+12. Usage is counted in the transactions above (a request stored, a
+    delivery created, an attempt recorded, a delivery settled) into the
+    hour's row of
     `usage_hours`. After each call that can count, the object asks for
     usage's wake-up within the flush interval (`Metering.counted`, cheap:
     `Alarm.ts` keeps what was asked in memory). When it comes, the alarm
@@ -1367,13 +1436,30 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     purge answers before the delete counts as done (the meter records the
     same reports from the queue; the second changes nothing). A held
     webhook is counted on `requests_rejected` alone, not `requests` or
-    `request_bytes`, until it is released, when it counts on those; a
-    test event's request is on no meter, and its attempts are counted as
-    any.
+    `request_bytes`, until it is released, when it counts on those and
+    its deliveries on `deliveries`, which counts every delivery created
+    (received, released, or made by a replay for a destination connected
+    since), never one reopened or retried; a test event's request and
+    deliveries are on no meter, and its attempts are counted as any.
 13. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary
     environment: none of the steps above changes for it.
+14. Where the deployment sets `DURABLEHOOKS_RETENTION_DAYS` (read in the
+    environment Worker's outer Effect, into `RetentionPolicy`), a
+    request received that long ago, and none of whose deliveries is
+    pending, is deleted whole (`Pruning.run`, the delivery context): its
+    deliveries, their attempts, the change log's rows about any of them
+    and the issues' `issue_deliveries`, in one transaction, a hundred
+    requests a run. A held one goes at the shorter of the retention and
+    7 days. It runs on retention's own time on the alarm, asked for when
+    a request is stored (`Requests.receive`, `Pruning.wakeFor`: when it
+    will age out), as an instance starts and after each run
+    (`Retention.nextRun`: when the oldest ages out, no sooner than an
+    hour after a run, 10 seconds after one that deleted a whole batch).
+    A paused environment is still pruned. Deleting counts on no meter
+    and writes nothing to the change log, and counts, verdict counts and
+    `usage_hours` are never deleted. Unset, nothing is asked or run.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts routing,
 delivery and signatures and joins them: it is the only place that knows
@@ -1597,7 +1683,10 @@ tests set. The API, ingest and admin Workers all read that switch.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
-  the order there, and in its table of tests, not in a command. Where
+  the order there, and in its table of tests, not in a command. Told
+  nothing, with nothing remembered, `dh` goes to the hosted API
+  (`Dh.hostedApiUrl`, `https://api.durablehooks.com`); `--local` and
+  `dh use local` (kept as `current: "local"`) mean the dev stack. Where
   ingest is, `dh` is never told: it asks the API it talks to
   (`GET /v1/addresses`), as the dashboard does (`GetAddresses`).
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
@@ -2501,11 +2590,12 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   even then may not.** The sweep's queries and a machine's `take` write
   `status = 'pending'` into the SQL: bound as a parameter, the condition
   cannot match the index. And with no statistics, which nothing gathers in
-  an environment's database, the planner prefers any other index that
-  begins with `status`, so those queries also name their index with
-  `INDEXED BY` (`adapters/sqlite/src/DeliveryRepositorySqlite.ts`), and
-  `Migrations.test.ts` checks each one's plan. A new index that begins with
-  `status` can change the plan of a query that does not name its own.
+  an environment's database, the planner may prefer another index, so
+  those queries, and the lists and counts narrowed to a delivery's state,
+  also name their index with `INDEXED BY`
+  (`adapters/sqlite/src/DeliveryRepositorySqlite.ts`), and
+  `Migrations.test.ts` checks each one's plan. A new index can change the
+  plan of a query that does not name its own.
 - **A statement on a Durable Object's SQLite binds at most 100 values.**
   Past that workerd refuses it (`too many SQL variables`), and Bun's SQLite
   would not: a multi-row insert binds a value per column of every row (a
@@ -2578,9 +2668,10 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   clock-driven test that hashes, signs or encrypts the same. Every use case
   of the signatures context hashes.
 - **An integration file that wants a canary says so.** `Stack.make` takes
-  `canary: { url, token }` and sets the two settings from it, or removes
-  them: the files share one process, and one file's settings would
-  otherwise reach the next. Every other file's stack has no canary. Slack
+  `canary: { url, token }` and deploys its lane's stack with the two
+  settings from it; the lane's other files must ask for the same, or the
+  run stops (the `canary` lane is that file's alone). Every other file's
+  stack has no canary. Slack
   is the same: `slack: { token, apiUrl }`, a stand-in for its Web API on
   this machine (`notices.test.ts`, which chooses the channels as an
   operator does, through the admin API), and every other file's notifier
@@ -2903,6 +2994,13 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   says. The hosted integration test points it at a stand-in server, and
   the end-to-end tests at the run's own stack, so `--local` never reaches a
   stack someone else is running.
+- **A `dh` told nothing goes to the real hosted service.** A test that
+  runs `dh` sets `DURABLEHOOKS_HOSTED_API_URL`, which moves it: to the
+  run's hosted stack for a stranger's `dh` (`hosted` in `e2e/support/Dh.ts`),
+  and otherwise to an address where nothing answers, after writing what
+  `dh use local` leaves, as a developer here has run it once. In this
+  repository, run `bun dh use local` once before `bun dh` against
+  `bun run dev`.
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep
   it that way in a new command.
@@ -2929,24 +3027,28 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `text` in `authTables.ts` and decode them with `StoredDate`; they sort
   correctly as text. `adapters/d1/test/support.ts` creates Better Auth's
   tables as it does on SQLite, for the tests: never in our migrations.
-- **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
-  the stack reads it when it is built. A new one must set it too.
-- **Any other variable an integration file sets, it sets with
-  `Stack.setting`,** which puts it back when the file ends. The files run
-  in one process, in an order that differs between machines, so one set
-  with `process.env` stays set for whichever files come after: a
-  one-second `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set once woke the
-  relay file's object every second, and its eviction test failed on CI
-  alone.
+- **An integration file's settings are its lane's.** Every file is in
+  exactly one lane of `test/integration/Lanes.ts` (the run stops
+  otherwise), and its stack is deployed with that lane's settings over
+  `Lanes.defaults`, sign-in included: a file writes nothing to
+  `process.env`. A lane is one process with a stage, ports and a stack of
+  its own, which its files share one after another, and the lanes run at
+  once. A file whose stack must differ from the others' (sign-in, mail, a
+  canary, `DURABLEHOOKS_DESTINATIONS=public`, a stack deployed again with
+  another setting, `Stack.redeploy`) gets a lane of its own, and a file's
+  people are its own (`Lanes.person`). A setting left in `process.env` once
+  reached whichever files came after: a one-second
+  `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set woke the relay file's object
+  every second, and its eviction test failed on CI alone.
 - **A stack under test runs every wait near zero; a deployed one never
   does.** The default retry waits add up to 24 hours, usage is flushed
   every five minutes, a queue's batch is gathered for seconds, `dh login`
   asks every two seconds and an address is mailed one code a minute, and
   the stacks under test run in real time. So every integration stack
-  (`Stack.nearZero`, which a file overrides by setting its own with
-  `Stack.setting` before `Stack.make`) and every end-to-end stack
-  (`e2e/support/LocalStack.ts`, which exports `attemptsUntilFailed`) is
-  started with `DURABLEHOOKS_RETRY_SECONDS=0.02,0.02`,
+  (`Lanes.defaults`, which a lane overrides in its settings) and every
+  end-to-end stack (`e2e/support/LocalStack.ts`, which exports
+  `attemptsUntilFailed`) is started with
+  `DURABLEHOOKS_RETRY_SECONDS=0.02,0.02`,
   `DURABLEHOOKS_USAGE_FLUSH_SECONDS=0.05` (both seconds, decimals allowed,
   `SecondsFromString` in `packages/kernel`, read by
   `apps/environment/src/Schedules.ts`), `DURABLEHOOKS_QUEUE_BATCH_WAIT=0
@@ -2954,11 +3056,16 @@ millis` (every queue consumer's, `adapters/notices-queue`'s
   `QueueBatchWait.ts`), `DURABLEHOOKS_DEVICE_POLL_SECONDS=0` and
   `DURABLEHOOKS_CODE_MAIL_INTERVAL=0 millis` (`apps/api/src/SignInWaits.ts`).
   `alchemy.run.ts` refuses the last three on a deployed stage, and the
-  first two under a second. A timing rule is proven in a unit test with
-  the `TestClock` (give the layer its waits, `testLayerWith` in
-  `adapters/sqlite/test/support.ts`); a stack under test proves only the
-  wiring, waiting for what happens. A file that must see a real wait sets
-  it, as `accounts-mail.test.ts` sets the minute between codes.
+  first two under a second. A destination that must fail at its first
+  failed attempt says `retries: 0` in routing. A `Retry-After` lengthens a
+  wait past the setting, up to 24 hours, and asks at least a second: a
+  test's receiver that answers one asks for that wait, so keep it to `1`.
+  A timing rule is proven in a unit test with the `TestClock` (give the
+  layer its waits, `testLayerWith` in `adapters/sqlite/test/support.ts`);
+  a stack under test proves only the wiring, waiting for what happens
+  (`tests/no-waiting` refuses a sleep there, and `Budget.ts` gives an
+  integration test three seconds). A file that must see a real wait sets
+  it in its lane, as the `mail` lane sets the minute between codes.
 - **A failed delivery is `pending` until its retries run out.** "Failed"
   after one attempt is true only of a delivery a machine sends, or with no
   retries configured. A pending delivery may have attempts behind it:
@@ -2983,14 +3090,15 @@ millis` (every queue consumer's, `adapters/notices-queue`'s
   class instance (a `DateTime`) fails the call with a `DataCloneError`,
   which arrives as `RpcCallError`. Give an error in `errors` only strings,
   numbers and plain values.
-- **An object has one alarm, and three askers.** Never call `setAlarm`,
+- **An object has one alarm, and four askers.** Never call `setAlarm`,
   `getAlarm` or `deleteAlarm` outside `apps/environment/src/Alarm.ts`: a
   second caller would move another's wake-up. The sweep asks through
-  `Wakeup`, usage through `UsageWakeup` and alerts through
-  `AlertsWakeup`; each has its own time, kept in storage, and the alarm
-  is the earliest. A pause takes back only the sweep's, a purge all.
-  When it fires the sweep runs every time, and the usage report and held
-  alerts only once their own time has come. Another asker gets a time of
+  `Wakeup`, usage through `UsageWakeup`, alerts through `AlertsWakeup`
+  and retention through `RetentionWakeup`; each has its own time, kept
+  in storage, and the alarm is the earliest. A pause takes back only the
+  sweep's, a purge all. When it fires the sweep runs every time, and the
+  usage report, held alerts and retention's pruning only once their own
+  time has come. Another asker gets a time of
   its own there (`AlarmTimes.ts`), never a call of its own. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which
   the sweep already wakes for, and a watcher's old socket is closed when
@@ -3054,11 +3162,12 @@ bun alchemy dev --stage dev_<name>`.
 - **Stop a dev stack by its own process tree.** Other projects on the same
   machine may be running `alchemy dev` too, and so may a person in this one:
   never `pkill` by a pattern, and never stop a process you did not start.
-- **The integration test files share ports and a stage.** They pass run one
-  after another, which is `bun test`'s default. Do not run them in parallel.
-  The ports are free ones the run picks in `test/integration/preload.ts`,
-  once, so two checkouts running the layer at once do not meet. Setup they
-  all share is in `test/integration/Stack.ts`.
+- **The integration test files of a lane share ports, a stage and a
+  stack.** They run one after another in the lane's process; the lanes run
+  at once, each on its own (`test/integration/run.ts`). The ports are free
+  ones each lane picks in `test/integration/preload.ts`, so two checkouts
+  running the layer at once do not meet. Setup they all share is in
+  `test/integration/Stack.ts`.
 - **The end-to-end tests clean up after themselves, and after runs that
   could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
   ending its process tree is stopped and its files in `.alchemy/` removed.
@@ -3163,7 +3272,7 @@ bun alchemy dev --stage dev_<name>`.
   reads in the object that also serves ingest (`seenSourcesCap`).
 - **A held request has no delivery,** so it is also listed under
   `deliveries=none`, the Requests screen's **Not routed** filter included,
-  though its row says "Not delivered". Narrowed by both, the list is the
+  though its row says "Held" there. Narrowed by both, the list is the
   held ones.
 - **A secret set for a source is checked against the scheme routing has
   then.** One a later `verify` cannot use is passed over when a webhook is
@@ -3171,9 +3280,10 @@ bun alchemy dev --stage dev_<name>`.
 - **Verdict counts begin with their migration,** as the other counts do:
   the day's verified, failed and held, and `requests_rejected`, have no
   backfill.
-- **A test event's request is on no usage meter; its attempts are.** They
-  are real sends to a real destination. A released request is counted on
-  `requests` when it is released; its `requests_rejected` stays.
+- **A test event's request and deliveries are on no usage meter; its
+  attempts are.** They are real sends to a real destination. A released
+  request is counted on `requests`, and its deliveries on `deliveries`,
+  when it is released; its `requests_rejected` stays.
 - **On a source's screen, what comes and goes is keyed.** An element added
   or removed before a component's position draws the component anew, and
   what a person just did in it (a test event's result) is gone. The

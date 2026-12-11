@@ -1,8 +1,9 @@
 /**
  * `dh deliveries`: requests on their way to a destination. `list` pages
  * through them newest first, narrowed by state or destination, `get` shows
- * one with every attempt, and `replay` attempts one again by hand, or every
- * failed one (`Replay.ts` decides which form was asked for).
+ * one with every attempt, `replay` attempts one again by hand, or every
+ * failed one (`Replay.ts` decides which form was asked for), and `cancel`
+ * stops a pending one nobody is sending.
  */
 import { DeliveriesGroup } from "@durablehooks/api/Api";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
@@ -149,7 +150,30 @@ const replay = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Replay a delivery, or every failed one"));
 
+const cancel = Command.make(
+  "cancel",
+  {
+    id: Argument.String("delivery-id").pipe(
+      Argument.withDescription("Delivery ID (dlv_...)"),
+      Argument.withSchema(DeliveryId),
+    ),
+  },
+  Effect.fn(function* ({ id }) {
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const delivery = yield* api.deliveries.cancel({
+      params: { environmentId, deliveryId: id },
+    });
+    yield* actedOnEnvironment(environmentId);
+    yield* show(
+      answerOf(endpoints.cancel),
+      delivery,
+      DeliveryFormat.summaryLine,
+    );
+  }, sessionEnded),
+).pipe(Command.withDescription("Cancel a pending delivery"));
+
 export const deliveries = Command.make("deliveries").pipe(
-  Command.withDescription("Inspect and replay deliveries"),
-  Command.withSubcommands([list, get, replay]),
+  Command.withDescription("Inspect, replay and cancel deliveries"),
+  Command.withSubcommands([list, get, replay, cancel]),
 );

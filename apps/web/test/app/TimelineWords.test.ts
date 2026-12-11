@@ -10,9 +10,11 @@ import * as Words from "../../src/app/domain/Timeline.ts";
 import { now } from "./fixtures.ts";
 import {
   attemptId,
+  cancelled,
   failedThenReplayed,
   heldThenReleased,
   machine,
+  machineCancelled,
   retrying,
   sam,
   sentVerified,
@@ -113,6 +115,31 @@ describe("the stages", () => {
   });
 });
 
+describe("a cancelled delivery", () => {
+  test("its lane says Cancelled, how far it got, and who cancelled it", () => {
+    const [, billing] = cancelled().lanes;
+    const [desktop] = machineCancelled().lanes;
+    if (billing === undefined || desktop === undefined) throw new Error();
+    expect(Words.laneWord(billing)).toBe("Cancelled");
+    expect(Words.laneState(billing)).toBe("idle");
+    expect(Words.laneLine(billing)).toBe("Cancelled after 2 attempts");
+    expect(Words.laneLine(desktop)).toBe("Cancelled");
+    expect(Words.cancelledLine(sam, names)).toBe("Cancelled by Sam Rivera");
+    expect(Words.cancelledLine(null, names)).toBe("Cancelled");
+    expect(Words.cancelledLine("key_1", names)).toBe(
+      "Cancelled with an API key",
+    );
+    expect(Words.labels(cancelled())).toContain(sam);
+  });
+
+  test("Deliver says Cancelled only when every delivery was", () => {
+    expect(Words.deliverWord(Words.deliverOf(machineCancelled()))).toBe(
+      "Cancelled",
+    );
+    expect(Words.deliverWord(Words.deliverOf(cancelled()))).toBe("Delivered");
+  });
+});
+
 describe("a lane", () => {
   test("says how it stands in a word, in words with its name, and where it goes", () => {
     const [api, billing, laptop] = retrying().lanes;
@@ -149,6 +176,18 @@ describe("a lane", () => {
         now,
       ),
     ).toBe("retry after 30 s");
+    expect(
+      Words.waitLine(
+        {
+          _tag: "Waited",
+          reason: "retry",
+          from: T0,
+          to: DateTime.add(T0, { minutes: 10 }),
+          retryAfter: true,
+        },
+        now,
+      ),
+    ).toBe("retry after 10 m · as Retry-After asked");
     expect(
       Words.waitLine(
         { _tag: "Waited", reason: "machine", from: T0, to: null },
@@ -229,6 +268,16 @@ describe("a lane", () => {
     expect(Words.nextLine({ _tag: "Next", at: T0 }, now)).toBe(
       "next attempt due now",
     );
+    expect(
+      Words.nextLine(
+        {
+          _tag: "Next",
+          at: DateTime.add(now, { minutes: 10 }),
+          retryAfter: true,
+        },
+        now,
+      ),
+    ).toBe("next attempt in 10 m · as Retry-After asked");
   });
 
   test("an attempt as a screen reader hears it", () => {

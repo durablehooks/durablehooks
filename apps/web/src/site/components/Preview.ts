@@ -1,8 +1,7 @@
 /**
  * A small picture of the product: a few lines as the dashboard would show
  * them, in a frame cut off at the bottom as if there were more below. A
- * feature tile has one under its text, and the customer portal's picture
- * is made of the same lines.
+ * feature tile has one under its text.
  *
  * The lines are data (`Line` and `Part` in `Content.ts`), drawn with the
  * component library's own dot, badge and button, so a picture of the
@@ -48,7 +47,7 @@ export const PictureButton = <M>(
     }),
   );
 
-const PreviewPart = <M>(h: Html.H<M>, part: Part, off: boolean) => {
+const PreviewPart = <M>(h: Html.H<M>, part: Part) => {
   switch (part._) {
     case "bold":
       return h.b.class(cn("font-medium")).children(part.text);
@@ -56,15 +55,7 @@ const PreviewPart = <M>(h: Html.H<M>, part: Part, off: boolean) => {
       return h.span.children(part.text);
     case "clip":
       return h.span
-        .class(
-          cn(
-            "truncate",
-            off
-              ? "text-faint-foreground line-through"
-              : "text-muted-foreground",
-            part.mono && "font-mono",
-          ),
-        )
+        .class(cn("truncate text-muted-foreground", part.mono && "font-mono"))
         .children(part.text);
     case "faint":
       return h.span
@@ -121,12 +112,8 @@ export const PreviewRow = <M>(
 
 /** A line of the content, drawn part by part. */
 export const PreviewLine = <M>(h: Html.H<M>, line: Line) =>
-  PreviewRow(h, {
-    class: cn(line.off === true && "text-faint-foreground"),
-  }).children(
-    line.parts.map((part, index) =>
-      PreviewPart(h, part, line.off === true).key(String(index)),
-    ),
+  PreviewRow(h).children(
+    line.parts.map((part, index) => PreviewPart(h, part).key(String(index))),
   );
 
 /** The frame a tile's picture sits in, at the foot of the tile. */

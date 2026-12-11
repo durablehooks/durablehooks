@@ -46,6 +46,10 @@ export const site = {
       ],
     },
     { title: "Reference", pages: ["cli", "config-file"] },
+    // Last: a guide is for someone who does not use Durablehooks yet, and
+    // is reached from a search, not read in order, so the path from the
+    // Quickstart into the rest of the docs is not broken by one.
+    { title: "Guides", pages: ["guides/stripe"] },
   ],
 } as const satisfies typeof SiteDefinition.Encoded;
 

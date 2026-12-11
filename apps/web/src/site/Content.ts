@@ -4,8 +4,11 @@
  * feature tiles, and the pricing plans. The pages under `pages/` lay this
  * out; edit it here, not in their markup.
  *
- * The copy is the owner's, from `docs/mockups/marketing.html`, word for
- * word. Every price and limit in `plans` is a placeholder: none is decided.
+ * The copy began as the owner's, from `docs/mockups/marketing.html`. It
+ * claims only what the product does today, checked against the code:
+ * search engines and answer engines repeat a page's claims as fact, so a
+ * feature is added here when it ships, never before. Every price and limit
+ * in `plans` is a placeholder: none is decided.
  *
  * Nothing here is markup. A link is named by its key in `Links.ts`, which
  * holds the addresses; an icon by its name in `components/Icon.ts`, which
@@ -18,28 +21,23 @@ import type { LinkName } from "./Links.ts";
 export type IconName =
   | "AppWindow"
   | "ArrowDownLeft"
-  | "ArrowLeftRight"
   | "ArrowUpRight"
   | "BellRing"
   | "Braces"
   | "Building"
   | "ChartGantt"
   | "FileCode"
-  | "Filter"
-  | "Gauge"
   | "Globe"
   | "History"
   | "Mail"
   | "Refresh"
   | "Replay"
   | "ScanSearch"
+  | "Search"
   | "ShieldCheck"
   | "Signature"
   | "Split"
-  | "Tags"
-  | "Terminal"
-  | "Users"
-  | "Webhook";
+  | "Terminal";
 
 /** A brand the site names. Its logo is in `Logos.ts`, under the same key. */
 export interface Brand {
@@ -64,44 +62,31 @@ const brandList = {
   paypal: { name: "PayPal" },
   twitch: { name: "Twitch" },
   cloudflare: { name: "Cloudflare" },
-  amazonsqs: { name: "AWS SQS" },
-  amazons3: { name: "Amazon S3" },
-  googlepubsub: { name: "Google Pub/Sub" },
-  apachekafka: { name: "Kafka" },
-  rabbitmq: { name: "RabbitMQ" },
-  snowflake: { name: "Snowflake" },
-  datadog: { name: "Datadog" },
-  microsoftteams: { name: "Microsoft Teams" },
-  pagerduty: { name: "PagerDuty" },
-  opsgenie: { name: "Opsgenie" },
 } as const satisfies Record<string, Brand>;
 
 export type BrandKey = keyof typeof brandList;
 
 export const brands: Readonly<Record<BrandKey, Brand>> = brandList;
 
-/**
- * Something shown by its mark: a brand's logo, or an icon with a label,
- * drawn in the outbound accent when `outbound` says so.
- */
+/** Something shown by its mark: a brand's logo, or an icon with a label. */
 export type Mark =
   | { readonly brand: BrandKey; readonly label?: string }
-  | {
-      readonly icon: IconName;
-      readonly label: string;
-      readonly outbound?: boolean;
-    };
+  | { readonly icon: IconName; readonly label: string };
 
-/** The site header's links, in order. `optional` ones hide on narrow screens. */
+/** The site header's links, in order. */
 export interface NavItem {
   readonly label: string;
   readonly link: LinkName;
+  /**
+   * Moved into the header's menu below `md`, where the bar has no room
+   * for it. Every link is in the menu below `sm`, where the bar has none.
+   */
   readonly optional?: boolean;
 }
 
 export const nav: ReadonlyArray<NavItem> = [
   { label: "Receive", link: "receive" },
-  { label: "Send", link: "send" },
+  { label: "Deliver", link: "deliver" },
   { label: "Pricing", link: "pricing" },
   { label: "Docs", link: "docs", optional: true },
   { label: "GitHub", link: "github", optional: true },
@@ -134,11 +119,11 @@ export const footerLinks: ReadonlyArray<NavItem> = [
 
 /** What Durablehooks is, in one line: under the headline, and the page's description. */
 export const tagline =
-  "Open-source webhook infrastructure on Cloudflare, for the webhooks you receive and the ones you send your customers.";
+  "Open-source webhook infrastructure on Cloudflare. Store every webhook you receive, check the provider's signature, and deliver it to your app.";
 
 /** The home page's title and description, for a browser and a search engine. */
 export const homeHead = {
-  title: "Durablehooks: receive and send webhooks, reliably",
+  title: "Durablehooks: receive and deliver webhooks, reliably",
   description: tagline,
 } as const;
 
@@ -150,13 +135,14 @@ export const startFreeNote = "Free to start. No credit card required.";
 
 /**
  * The top of the home page. The headline's two verbs are each filled with
- * their direction's gradient.
+ * their direction's gradient: blue for what arrives, orange for what is
+ * delivered on to your app.
  */
 export const hero = {
   headline: {
     receive: "Receive",
     between: " and ",
-    send: "send",
+    deliver: "deliver",
     after: " webhooks, reliably",
   },
   lede: tagline,
@@ -167,72 +153,6 @@ export const hero = {
 
 /** The heading over the row of providers' logos. */
 export const providersHeading = "Works with every provider";
-
-/** The heading before the places a sent webhook can be delivered to. */
-export const destinationsHeading = "Deliver to";
-
-/** One of a customer's endpoints, in the portal's picture. */
-export interface PortalEndpoint {
-  readonly ok: boolean;
-  readonly url: string;
-  readonly events: string;
-  /** Whether `events` is a pattern, drawn as code. */
-  readonly mono: boolean;
-}
-
-/** One of a customer's recent deliveries, in the portal's picture. */
-export interface PortalDelivery {
-  readonly ok: boolean;
-  readonly event: string;
-  readonly result: string;
-  /** The button beside a failed one. */
-  readonly replay?: string;
-}
-
-/**
- * The portal a product embeds for its customers, and the picture of one in
- * someone's app: their endpoints, and their recent deliveries with a failed
- * one to replay.
- */
-export const portal = {
-  title: "A portal for your customers",
-  body: "Embed it in your app. Customers add endpoints, choose events, read logs and replay failures themselves.",
-  ticks: [
-    "Embed it, or send a link",
-    "Your logo, colours and domain",
-    "Fewer tickets about missing webhooks",
-  ],
-  picture: {
-    label:
-      "A customer's webhook settings in your app: their endpoints and recent deliveries, with a failed one to replay",
-    crumbs: { host: "yourapp.com", section: "Settings", page: "Webhooks" },
-    endpoints: {
-      heading: "Endpoints",
-      add: "Add endpoint",
-      rows: [
-        {
-          ok: true,
-          url: "https://hooks.globex.com/yourapp",
-          events: "invoice.*",
-          mono: true,
-        },
-        {
-          ok: false,
-          url: "https://ops.globex.com/events",
-          events: "all events",
-          mono: false,
-        },
-      ] satisfies ReadonlyArray<PortalEndpoint>,
-    },
-    deliveries: {
-      heading: "Recent deliveries",
-      rows: [
-        { ok: true, event: "invoice.paid", result: "200 · 2s ago" },
-        { ok: false, event: "user.created", result: "503", replay: "Replay" },
-      ] satisfies ReadonlyArray<PortalDelivery>,
-    },
-  },
-} as const;
 
 /**
  * One piece of a code sample: plain text, or text drawn as a string, a
@@ -266,23 +186,22 @@ const output = (...parts: ReadonlyArray<CodePart>): CodePart => ({
 /** "Tools for the way you work": each card, and what using it looks like. */
 export const tools = {
   heading: "Tools for the way you work",
-  lede: "Test locally, keep routing in your repo, send from your code.",
+  lede: "Test locally, keep routing in your repo, script the rest.",
   cards: [
     {
       icon: "Terminal",
       title: "CLI",
-      body: "Forward live webhooks to localhost.",
+      body: "Deliver to localhost, and send test events.",
       more: { label: "Install the CLI", link: "cli" },
+      // What a person runs: their local environment by its slug, a machine
+      // listening for its `via: "listen"` destinations, and a test event.
       code: [
         punctuation("$"),
-        " dh listen 3000\n",
-        output(
-          "stripe  invoice.paid  ",
-          str("200"),
-          "  41 ms\ngithub  push          ",
-          str("200"),
-          "  18 ms",
-        ),
+        " dh use k3x9m2pq7wzt\n",
+        punctuation("$"),
+        " dh listen\n",
+        punctuation("$"),
+        " dh trigger stripe invoice.paid",
       ],
     },
     {
@@ -306,20 +225,13 @@ export const tools = {
     {
       icon: "Braces",
       title: "API",
-      body: "Send an event with one request.",
-      more: { label: "API reference", link: "apiReference" },
+      body: "An environment's webhooks, routing, issues and secrets, with an API key.",
+      more: { label: "Use an API key", link: "apiKeys" },
+      // A search of the environment's requests, broken so it fits the card.
       code: [
-        punctuation("POST"),
-        " /api/events\n",
-        output(
-          '{ "type": ',
-          str('"invoice.paid"'),
-          ',\n  "customer": ',
-          str('"acme"'),
-          ',\n  "data": { "amount": ',
-          { _: "number", text: "4900" },
-          " } }",
-        ),
+        punctuation("GET"),
+        " /v1/environments/\n  env_01JD…/requests\n  ?q=",
+        str("data.object.customer:cus_8x2f"),
       ],
     },
   ] satisfies ReadonlyArray<ToolCard>,
@@ -353,7 +265,7 @@ export const production = {
       title: "Open source",
       body: "Apache-2.0. Use our cloud, or deploy to your own Cloudflare account.",
       items: [
-        "Self-host with one command",
+        "Every line on GitHub",
         "The same dashboard, API and CLI",
         "No lock-in",
       ],
@@ -400,26 +312,12 @@ export const providers: ReadonlyArray<BrandKey> = [
   "twitch",
 ];
 
-/** "Deliver to", under the sending features. */
-export const destinations: ReadonlyArray<Mark> = [
-  { icon: "Webhook", label: "Webhooks", outbound: true },
-  { brand: "cloudflare", label: "Cloudflare Queues" },
-  { brand: "amazonsqs" },
-  { brand: "amazons3" },
-  { brand: "googlepubsub" },
-  { brand: "apachekafka" },
-  { brand: "rabbitmq" },
-  { brand: "snowflake" },
-  { brand: "datadog" },
-];
-
-/** Where a failure alert is sent, in the "Get alerted on failures" tile. */
+/**
+ * Where a failure alert is sent, in the "Get alerted on failures" tile:
+ * the workspace's members by mail, and a Slack incoming webhook.
+ */
 export const alertChannels: ReadonlyArray<Mark> = [
   { brand: "slack" },
-  { brand: "discord" },
-  { brand: "microsoftteams" },
-  { brand: "pagerduty" },
-  { brand: "opsgenie" },
   { icon: "Mail", label: "Email" },
 ];
 
@@ -453,8 +351,6 @@ export type Part =
 
 export interface Line {
   readonly parts: ReadonlyArray<Part>;
-  /** Greyed and struck through: an event a filter skipped. */
-  readonly off?: boolean;
 }
 
 /** A tile's picture: still lines, or the live feed of arriving requests. */
@@ -462,7 +358,7 @@ export type Preview =
   | { readonly _: "lines"; readonly lines: ReadonlyArray<Line> }
   | { readonly _: "live" };
 
-export type Direction = "in" | "out" | "both";
+export type Direction = "in" | "out";
 
 export interface Tile {
   readonly icon: IconName;
@@ -474,7 +370,7 @@ export interface Tile {
 /** A band of the home page: a kicker, a heading, a line, and its tiles. */
 export interface FeatureBand {
   /** The section's id, for links such as `/#receive`. */
-  readonly id?: string;
+  readonly id: string;
   readonly direction: Direction;
   readonly kicker: { readonly icon: IconName; readonly text: string };
   readonly heading: string;
@@ -494,11 +390,6 @@ const faint = (value: string, mono = false): Part => ({
   text: value,
   mono,
 });
-const tag = (value: string, mono = true): Part => ({
-  _: "tag",
-  text: value,
-  mono,
-});
 const dot = (state: DotState): Part => ({ _: "dot", state });
 const arrow: Part = { _: "arrow" };
 const spacer: Part = { _: "spacer" };
@@ -513,7 +404,7 @@ export const receive: FeatureBand = {
   direction: "in",
   kicker: { icon: "ArrowDownLeft", text: "Receive" },
   heading: "Receive webhooks from any provider",
-  lede: "Give each provider a Durablehooks URL. Every webhook is stored, then delivered to your endpoints.",
+  lede: "Give each provider a Durablehooks URL. Every webhook is stored, then delivered to your app.",
   tiles: [
     {
       icon: "Split",
@@ -526,27 +417,9 @@ export const receive: FeatureBand = {
       ),
     },
     {
-      icon: "Filter",
-      title: "Filter what gets delivered",
-      body: "Drop the events a destination doesn't need.",
-      preview: lines(
-        line(tag("type"), faint("matches"), tag("invoice.*")),
-        line(dot("delivered"), clip("invoice.paid")),
-        {
-          off: true,
-          parts: [
-            dot("none"),
-            clip("customer.updated"),
-            spacer,
-            text("skipped"),
-          ],
-        },
-      ),
-    },
-    {
       icon: "ShieldCheck",
       title: "Verify signatures",
-      body: "Built in for Stripe, GitHub, Shopify and more.",
+      body: "Built in for Stripe, GitHub, GitLab, Shopify, Svix and Standard Webhooks.",
       preview: lines(
         line(clip("stripe-signature")),
         line(clip("t=1795813200,v1=5257a869e7ec…")),
@@ -554,78 +427,46 @@ export const receive: FeatureBand = {
           dot("delivered"),
           bold("Verified"),
           spacer,
-          faint("forwarded byte for byte"),
+          faint("a forged one gets a 401"),
+        ),
+      ),
+    },
+    {
+      icon: "Search",
+      title: "Search every payload",
+      body: "Find a webhook by a value in its body or headers.",
+      preview: lines(
+        line(clip("data.object.customer:cus_8x2f")),
+        line(
+          dot("delivered"),
+          bold("invoice.paid"),
+          spacer,
+          faint("09:14", true),
+        ),
+        line(
+          dot("delivered"),
+          bold("customer.updated"),
+          spacer,
+          faint("09:02", true),
         ),
       ),
     },
   ],
 };
 
-export const send: FeatureBand = {
-  id: "send",
+export const deliver: FeatureBand = {
+  id: "deliver",
   direction: "out",
-  kicker: { icon: "ArrowUpRight", text: "Send" },
-  heading: "Send webhooks to your customers",
-  lede: "Post an event once. Durablehooks signs it and delivers it to every endpoint that subscribed.",
-  tiles: [
-    {
-      icon: "Signature",
-      title: "Sign every payload",
-      body: "A secret per endpoint, so customers can verify it's you.",
-      preview: lines(
-        line(clip("webhook-signature")),
-        line(clip("v1,K5oZfzN95Z9UVu1EsfQmfVNQ…")),
-        line(
-          dot("delivered"),
-          bold("Signed"),
-          spacer,
-          faint("secret rotates without downtime"),
-        ),
-      ),
-    },
-    {
-      icon: "Building",
-      title: "Endpoints for every customer",
-      body: "Each customer adds their own URLs, kept apart from the rest.",
-      preview: lines(
-        line(bold("acme"), clip("hooks.acme.dev"), spacer, dot("delivered")),
-        line(
-          bold("globex"),
-          clip("api.globex.com/events"),
-          spacer,
-          dot("delivered"),
-        ),
-        line(
-          bold("initech"),
-          clip("initech.io/webhooks"),
-          spacer,
-          dot("failed"),
-        ),
-      ),
-    },
-    {
-      icon: "Tags",
-      title: "Subscribe by event type",
-      body: "Each endpoint gets only the events it asked for.",
-      preview: lines(
-        line(clip("hooks.acme.dev"), spacer, tag("invoice.*")),
-        line(clip("api.globex.com/events"), spacer, tag("user.created")),
-        line(clip("initech.io/webhooks"), spacer, tag("all events", false)),
-      ),
-    },
-  ],
-};
-
-export const both: FeatureBand = {
-  direction: "both",
-  kicker: { icon: "ArrowLeftRight", text: "Both directions" },
+  kicker: { icon: "ArrowUpRight", text: "Deliver" },
   heading: "Reliability you don't have to build",
-  lede: "Inbound or outbound, every delivery gets the same treatment.",
+  lede: "Deliveries to your app are signed, retried and traced.",
   tiles: [
     {
       icon: "Refresh",
       title: "Retry failures automatically",
-      body: "Exponential backoff until your endpoint is back.",
+      // The schedule's waits run from 30 seconds to 8 hours, nine in a day
+      // (`RetrySchedule.ts`); a destination may set its own count, 0 to 20.
+      body: "Nine retries over a day, or as many as a destination sets. Retry-After is respected.",
       preview: lines(
         line(
           dot("failed"),
@@ -660,7 +501,12 @@ export const both: FeatureBand = {
           bold("37 failed"),
           clip("in the last hour", false),
           spacer,
-          { _: "button", text: "Replay all", primary: true, icon: "Replay" },
+          {
+            _: "button",
+            text: "Replay all",
+            primary: true,
+            icon: "Replay",
+          },
         ),
         line(clip("dlv_01M8E3F2"), bold("api"), spacer, faint("503", true)),
         line(clip("dlv_01M8E3D9"), bold("api"), spacer, faint("503", true)),
@@ -673,32 +519,32 @@ export const both: FeatureBand = {
       preview: { _: "live" },
     },
     {
-      icon: "Gauge",
-      title: "Control delivery rate",
-      body: "Queue spikes and throttle each destination.",
+      icon: "Signature",
+      title: "Signed deliveries",
+      body: "A secret per destination, so your app knows it came from us.",
       preview: lines(
-        line(bold("api"), clip("api.acme.dev"), spacer, tag("50 / sec")),
-        line(dot("pending"), bold("1,204 queued"), spacer, faint("draining")),
+        line(clip("webhook-signature")),
+        line(clip("v1,K5oZfzN95Z9UVu1EsfQmfVNQ…")),
         line(
-          bold("audit"),
-          clip("audit.acme.dev"),
+          dot("delivered"),
+          bold("Signed"),
           spacer,
-          tag("no limit", false),
+          faint("secret rolls without downtime"),
         ),
       ),
     },
     {
       icon: "BellRing",
       title: "Get alerted on failures",
-      body: "Know a destination is down before your customers do.",
+      body: "Failures grouped into issues, sent by email and to Slack.",
       preview: lines(
         line(
           dot("failed"),
-          bold("api is failing"),
+          bold("api is failing: 503"),
           spacer,
           faint("2 min ago", true),
         ),
-        line(clip("37 deliveries returned 503 since 09:14", false)),
+        line(clip("37 deliveries · 52 failed attempts", false)),
         line(faint("Sent to"), { _: "marks", marks: alertChannels }),
       ),
     },
@@ -777,6 +623,12 @@ export const pricing = {
   lede: "Every plan includes retries, replay and the CLI.",
 } as const;
 
+/** The pricing page's title and description, for a browser and a search engine. */
+export const pricingHead = {
+  title: "Pricing · Durablehooks",
+  description: `${pricing.heading}. ${pricing.lede}`,
+} as const;
+
 /** Placeholders, every one of them: no price or limit here is decided. */
 export const plans: ReadonlyArray<Plan> = [
   {
@@ -815,9 +667,9 @@ export const plans: ReadonlyArray<Plan> = [
     features: [
       "No limits but your own",
       "Your data stays with you",
-      "Deploys with one command",
+      "Apache-2.0 licensed",
       "Same dashboard, API and CLI",
     ],
-    action: { label: "Read the deploy guide", link: "deployGuide" },
+    action: { label: "View on GitHub", link: "github" },
   },
 ];

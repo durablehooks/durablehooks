@@ -9,6 +9,11 @@ export const DeliveryCounts = Schema.Struct({
   pending: Schema.Int,
   delivered: Schema.Int,
   failed: Schema.Int,
+  /**
+   * Cancelled by hand: neither delivered nor failed. Absent from an answer
+   * from before deliveries could be, so optional, and missing is none.
+   */
+  cancelled: Schema.optionalKey(Schema.Int),
 });
 export type DeliveryCounts = typeof DeliveryCounts.Type;
 
@@ -17,4 +22,5 @@ export const noDeliveries: DeliveryCounts = {
   pending: 0,
   delivered: 0,
   failed: 0,
+  cancelled: 0,
 };

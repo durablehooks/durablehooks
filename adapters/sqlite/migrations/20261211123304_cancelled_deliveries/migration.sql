@@ -1,0 +1,1 @@
+CREATE INDEX `deliveries_cancelled_id` ON `deliveries` (`id`) WHERE status = 'cancelled';

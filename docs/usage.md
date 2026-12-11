@@ -88,6 +88,7 @@ One row per hour in each object, a column per meter:
 | ------------------- | ----------------------------------------------- | --------------- |
 | `requests`          | Webhooks accepted and stored, or released.      | The candidate.  |
 | `request_bytes`     | The bodies of those, in bytes.                  | Recorded.       |
+| `deliveries`        | Deliveries created for those, not retries.      | Recorded.       |
 | `attempts`          | Attempts the dispatcher made, a retry included. | Recorded.       |
 | `relay_attempts`    | Attempts a machine running `dh listen` made.    | Recorded.       |
 | `delivered`         | Deliveries settled as delivered.                | No: for health. |
@@ -115,10 +116,24 @@ gives it its deliveries. Its `requests_rejected`, counted in the hour it
 arrived, stays: it was held then. A held webhook checked again and still
 held adds nothing.
 
+A delivery is counted on `deliveries` once, in the hour it was created,
+in the transaction that creates it: the deliveries a webhook is given
+when it is received (in the same upsert as its `requests`, so a webhook
+writes one row of usage however many destinations it goes to), those a
+held webhook is given when it is released (likewise), and one a replay
+creates for a destination routing has connected since. A replay that
+reopens a delivery creates none, and a retry is an attempt of the same
+delivery, so neither adds to it. A held webhook has no delivery until it
+is released. The meter begins with the migration that added it
+(`deliveries_meter`), with no backfill, so the unit billed can change
+from webhooks received to deliveries without a history of its own
+missing for long.
+
 A test event (`dh trigger`, the dashboard's **Send test event**) is sent
 by Durablehooks itself, so its request is counted on none of `requests`,
-`request_bytes` and `requests_rejected`, whatever its verdict, held or
-released. The attempts made delivering it are real sends to the
+`request_bytes`, `deliveries` and `requests_rejected`, whatever its
+verdict, held or released, and so are the deliveries a replay of it
+creates. The attempts made delivering it are real sends to the
 customer's destination, and are counted on `attempts`, `relay_attempts`,
 `delivered` and `failed` as any are.
 
@@ -135,9 +150,12 @@ object may hold **[read]**, and is there if storage is ever billed.
 
 **The meter is not the chart's counts.** `request_stats` and
 `delivery_stats` are five-minute slots by source and destination, for the
-overview's chart, and retention will one day prune them. The meter is by
-hour, has no source or destination, and is never pruned: it is small (a row
-an hour) and it is money. They are written side by side in one transaction.
+overview's chart, and are not pruned either: retention
+(`DURABLEHOOKS_RETENTION_DAYS`) deletes requests, deliveries and
+attempts, never a count, so a chart over a week counts requests a short
+retention no longer lists. The meter is by hour, has no source or
+destination, and is never pruned: it is small (a row an hour) and it is
+money. Deleting is counted on no meter. They are written side by side in one transaction.
 
 **History.** The migration that adds the meter fills it from the slots an
 environment already has: `requests`, `delivered` and `failed` exactly;
@@ -164,7 +182,7 @@ What hours cost, knowingly:
   it was counted.
 - **Nothing is known that was not counted.** The meter has no source and no
   destination, so a price by source could not be worked out for the past
-  once retention has pruned the events. A new meter counts from the day it
+  once retention has pruned the events (where a deployment sets one). A new meter counts from the day it
   is added.
 - **A day in a time zone a half hour off UTC** is drawn from whole UTC
   hours, so its edges are thirty minutes out. Invoices are in UTC.
@@ -197,10 +215,15 @@ The object's table, `usage_hours`:
 
 A row is unsettled while `version > settled_version`, unsent while
 `version > sent_version`, and waiting (sent, not confirmed, nothing counted
-since) while it is unsettled and not unsent. A partial index on each
-condition keeps the reads to the few rows in it: `usage_hours_waiting` is
-by `sent_at`, so which waiting hours are due, and when the next one is,
-are read off its first entries. One more table, `usage_flush`, holds a
+since) while it is unsettled and not unsent. One partial index,
+`usage_hours_unsettled`, keeps the reads to the few unsettled rows: the
+unsent and the waiting hours are among them, and are read off it too
+(which waiting hours are due, and when the next one is, by sorting those
+few by `sent_at`). An index whose condition names `version` is written
+again by every count, so it is a row more per count (two per webhook): an index per
+condition would be two more. Without any, each report would read every
+hour the environment has had (8,760 after a year of steady traffic,
+several times a report). One more table, `usage_flush`, holds a
 single row: how many reports have been sent since nothing was last left
 unsettled, which the wait before sending again doubles with. (Its
 `last_sent_at` is no longer used: each hour keeps its own time.)

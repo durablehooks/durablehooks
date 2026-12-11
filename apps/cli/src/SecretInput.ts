@@ -7,7 +7,7 @@
  *
  * It is `Redacted` from the moment it is read.
  */
-import { Config, Effect, Redacted } from "effect";
+import { Config, Effect, Redacted, Stdio, Stream } from "effect";
 import { Prompt } from "effect/cli";
 
 /** Where a secret is read from. */
@@ -42,7 +42,13 @@ export const read = Effect.fnUntraced(function* <E>(
         Effect.mapError(() => failures.unset(from.name)),
       );
     case "Stdin": {
-      const text = fromStdin(yield* Effect.promise(() => Bun.stdin.text()));
+      const text = fromStdin(
+        yield* (yield* Stdio.Stdio).stdin.pipe(
+          Stream.decodeText,
+          Stream.mkString,
+          Effect.orDie,
+        ),
+      );
       return text === ""
         ? yield* Effect.fail(failures.none)
         : Redacted.make(text);

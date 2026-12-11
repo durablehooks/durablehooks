@@ -120,18 +120,46 @@ const operatorAccount = Effect.gen(function* () {
   }
 }).pipe(Effect.cached, Effect.runSync);
 
+/**
+ * Opens the control plane's way in and signs in there. It returns what the
+ * page then shows first: the Overview's tenants, or an alert that says
+ * anything else. The control database is a SQLite file the Workers'
+ * separate `workerd` processes lock in turn, and the local simulator waits
+ * for that lock as D1 would (e2e/README.md, "What this suite found"), so a
+ * sign-in is answered once, as a person's is.
+ */
+const signInAt = <E, R>(
+  page: Chrome.Page,
+  signIn: Effect.Effect<unknown, E, R>,
+) =>
+  Effect.gen(function* () {
+    const hosted = yield* HostedStack;
+    yield* page.navigate(`${hosted.adminUrl}/`);
+    yield* page.says("Sign in to the control plane");
+    yield* signIn;
+    return yield* page.shows("[data-slot=tenants], [role=alert]", "30 seconds");
+  });
+
+/** Signs in with the browser's passkey, on the way in already open. */
+const withPasskey = (page: Chrome.Page) =>
+  Effect.gen(function* () {
+    yield* page.says("Sign in with a passkey");
+    yield* press(page, "Sign in with a passkey");
+  });
+
 /** Signs the operator in to the control plane, on a page of its own. */
 const operatorPage = (chromePath: string) =>
   Effect.gen(function* () {
     const hosted = yield* HostedStack;
     yield* operatorAccount;
     const page = yield* Chrome.launch(chromePath);
-    yield* page.navigate(`${hosted.adminUrl}/`);
-    yield* page.says("Sign in to the control plane");
-    yield* submit(page, {
-      email: operatorOf(hosted.name),
-      password: Owner.password,
-    });
+    yield* signInAt(
+      page,
+      submit(page, {
+        email: operatorOf(hosted.name),
+        password: Owner.password,
+      }),
+    );
     yield* page.shows("[data-slot=tenants]", "30 seconds");
     return page;
   });
@@ -220,14 +248,7 @@ const post = (address: string) =>
 
 /** Signs in on the control plane's page, and says what the page said. */
 const tryToSignIn = (page: Chrome.Page, email: string, password: string) =>
-  Effect.gen(function* () {
-    const hosted = yield* HostedStack;
-    // A fresh page each time, so what it says is this try's answer.
-    yield* page.navigate(`${hosted.adminUrl}/`);
-    yield* page.says("Sign in to the control plane");
-    yield* submit(page, { email, password });
-    return yield* page.shows("[role=alert]");
-  });
+  signInAt(page, submit(page, { email, password }));
 
 inChrome(
   "only an operator signs in to the control plane; they read their sign-in in the log, let an address sign up, and sign out",
@@ -251,12 +272,13 @@ inChrome(
       expect(wrongPassword).toBe("That email and password did not work.");
 
       // The operator signs in, and is shown the control plane.
-      yield* page.navigate(`${hosted.adminUrl}/`);
-      yield* page.says("Sign in to the control plane");
-      yield* submit(page, {
-        email: operatorOf(hosted.name),
-        password: Owner.password,
-      });
+      yield* signInAt(
+        page,
+        submit(page, {
+          email: operatorOf(hosted.name),
+          password: Owner.password,
+        }),
+      );
       // It opens on the Overview, at the root, under the sidebar folded
       // into a bar that says it is the control plane; its menu opens the
       // screens and the way out.
@@ -800,10 +822,7 @@ inChrome(
       yield* page.says("Sign in to Durablehooks");
 
       // On the control plane, the passkey alone signs them in.
-      yield* page.navigate(`${hosted.adminUrl}/`);
-      yield* page.says("Sign in to the control plane");
-      yield* page.says("Sign in with a passkey");
-      yield* press(page, "Sign in with a passkey");
+      yield* signInAt(page, withPasskey(page));
       yield* page.shows("[data-slot=tenants]", "30 seconds");
 
       // The log says how they came in.
@@ -838,11 +857,7 @@ inChrome(
       yield* signOut(page);
       yield* page.says("Sign in to Durablehooks");
 
-      yield* page.navigate(`${hosted.adminUrl}/`);
-      yield* page.says("Sign in to the control plane");
-      yield* page.says("Sign in with a passkey");
-      yield* press(page, "Sign in with a passkey");
-      expect(yield* page.shows("[role=alert]", "30 seconds")).toBe(
+      expect(yield* signInAt(page, withPasskey(page))).toBe(
         "That passkey did not work. Try again, or sign in with your password.",
       );
 

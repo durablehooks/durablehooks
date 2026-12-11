@@ -40,6 +40,7 @@ import {
   Schema,
   Semaphore,
 } from "effect";
+import type * as Socket from "effect/socket/Socket";
 import * as RelayRules from "./RelayRules.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as TailRules from "./TailRules.ts";
@@ -112,7 +113,11 @@ export const watchUrl = (
 export const run = <E, R, E2, R2>(
   options: Options<E, R>,
   check: Effect.Effect<void, E2, R2>,
-): Effect.Effect<TailRules.Stop, E | E2, R | R2> =>
+): Effect.Effect<
+  TailRules.Stop,
+  E | E2,
+  R | R2 | Socket.WebSocketConstructor
+> =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const cursor = yield* Ref.make(TailRules.start);

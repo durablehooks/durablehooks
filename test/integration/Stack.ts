@@ -350,9 +350,19 @@ export const post = (
 const pollEvery = "20 millis";
 const pollFor = 1_000;
 
+/** A value as a failure says it last read it, as far as it can be written. */
+const lastRead = (value: unknown): string => {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+};
+
 /**
  * Reads `read` again until `until` holds of what it answers, and answers
- * that; dies saying `what` if it never does, within 20 seconds. For an
+ * that; dies saying `what`, and what it last read (a delivery's attempts
+ * say why it was not sent), if it never does, within 20 seconds. For an
  * event the stack offers no way to be told of: where it does (a watcher's
  * rows, a socket's next frame, a mail written), wait on that instead.
  */
@@ -364,7 +374,9 @@ export const eventually = <A, E, R>(
   read.pipe(
     Effect.orDie,
     Effect.flatMap((value) =>
-      until(value) ? Effect.succeed(value) : Effect.fail(what),
+      until(value)
+        ? Effect.succeed(value)
+        : Effect.fail(`${what}; last read: ${lastRead(value)}`),
     ),
     Effect.retry({ schedule: Schedule.spaced(pollEvery), times: pollFor }),
     Effect.orDie,
@@ -430,11 +442,11 @@ export const startsOf = (
   });
 
 /**
- * The tables in an environment object's own SQLite file, as the local
- * runtime keeps it (`test/support/StageFiles.ts`): read from outside, so
- * what a purge leaves is seen as it is, not as the object reports it.
+ * Reads an environment object's own SQLite file, as the local runtime
+ * keeps it (`test/support/StageFiles.ts`), from outside and read-only: what
+ * is stored is seen as it is, not as the object reports it.
  */
-export const tablesOf = (environmentId: string): ReadonlyArray<string> => {
+const readObject = <A>(environmentId: string, read: (db: Database) => A): A => {
   const { workers } = StageFiles.remember(
     Test.defaultStage(),
     StageFiles.noNames(),
@@ -456,13 +468,35 @@ export const tablesOf = (environmentId: string): ReadonlyArray<string> => {
   }
   const db = new Database(file, { readonly: true });
   try {
-    return db
-      .query<{ name: string }, []>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
-      )
-      .all()
-      .map((row) => row.name);
+    return read(db);
   } finally {
     db.close();
   }
 };
+
+const tableNames = (db: Database) =>
+  db
+    .query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    )
+    .all()
+    .map((row) => row.name);
+
+/** The tables in an environment object's own SQLite file: what a purge leaves. */
+export const tablesOf = (environmentId: string): ReadonlyArray<string> =>
+  readObject(environmentId, tableNames);
+
+/**
+ * The keys an environment object keeps in its key-value storage
+ * (`_cf_KV`): how a test sees which of the alarm's askers still has a time
+ * (`apps/environment/src/Alarm.ts`), which nothing the object answers says.
+ */
+export const storedKeysOf = (environmentId: string): ReadonlyArray<string> =>
+  readObject(environmentId, (db) =>
+    tableNames(db).includes("_cf_KV")
+      ? db
+          .query<{ key: string }, []>("SELECT key FROM _cf_KV ORDER BY key")
+          .all()
+          .map((row) => row.key)
+      : [],
+  );

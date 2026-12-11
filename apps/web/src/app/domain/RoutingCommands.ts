@@ -27,6 +27,7 @@ export const destinationLine = (
   destination: {
     readonly url: string;
     readonly timeoutSeconds?: number | undefined;
+    readonly retries?: number | undefined;
     readonly via?: "listen" | undefined;
   },
 ): string =>
@@ -34,6 +35,8 @@ export const destinationLine = (
     destination.timeoutSeconds === undefined
       ? ""
       : `, timeoutSeconds: ${destination.timeoutSeconds}`
+  }${
+    destination.retries === undefined ? "" : `, retries: ${destination.retries}`
   }${destination.via === "listen" ? `, via: "listen"` : ""} },`;
 
 /** A connection's entry in `connections`, indented as the file's are. */

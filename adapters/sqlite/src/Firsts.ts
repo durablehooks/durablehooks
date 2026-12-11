@@ -14,8 +14,11 @@
  *
  * - A request is the first when it counts and no stored request that
  *   counts has a lower identifier. Identifiers sort by the time they were
- *   made, those made in the same millisecond included, and requests are
- *   never deleted. A request counts when a sender sent it and it was taken:
+ *   made, those made in the same millisecond included. Requests are
+ *   deleted only once a retention ages them out, a day after they arrived
+ *   at the soonest, long after the call after the first has written the
+ *   milestone's key, which decides it for good whatever the rows say
+ *   later. A request counts when a sender sent it and it was taken:
  *   a test event (sent by Durablehooks) never counts, nor does a request
  *   held by verification (failed under `enforce`, given no delivery) while
  *   it is held. One released by a check again counts from then on.
@@ -26,8 +29,12 @@
  *
  * Like `ChangeLog` and `RecordedEnvironmentId`, these are reads for the
  * host, behind no port: no use case decides anything from them. Each
- * stops at the first row it finds, by an index, so on an environment with
- * a long history it reads a row or two.
+ * stops at the first row it finds, so on an environment with a long
+ * history it reads a row or two. A delivery's walks the table from its
+ * oldest row, since no index of delivered ones is kept (one would be
+ * written by every attempt): the first delivered delivery reads past every
+ * delivery that failed or waits before it, once, as the milestone is then
+ * decided for good.
  */
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";

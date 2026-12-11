@@ -25,6 +25,8 @@ export const statusTones: Readonly<Record<Delivery["status"], Tone>> = {
   delivered: "success",
   failed: "destructive",
   pending: "warning",
+  /** Stopped by hand: nothing happened, and nothing will. */
+  cancelled: "none",
 };
 
 /**
@@ -38,6 +40,7 @@ export const stateTones: Readonly<
   Failed: statusTones.failed,
   Retrying: statusTones.pending,
   Pending: statusTones.pending,
+  Cancelled: statusTones.cancelled,
 };
 
 /**
@@ -63,10 +66,12 @@ export const DeliveryStatus = <M>(
 
 /**
  * Where a request's deliveries stand: a dot for each, and the count that
- * matters most (failures, then what is still pending, then successes).
+ * matters most (failures, then what is still pending, then successes,
+ * then what was cancelled).
  */
 export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
-  const total = counts.pending + counts.delivered + counts.failed;
+  const cancelled = counts.cancelled ?? 0;
+  const total = counts.pending + counts.delivered + counts.failed + cancelled;
   if (total === 0) {
     return Status(h, { class: cn("text-faint-foreground") }).children(
       Dot(h, { tone: "none" }),
@@ -78,11 +83,14 @@ export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
       ? ["failed", counts.failed]
       : counts.pending > 0
         ? ["pending", counts.pending]
-        : ["delivered", counts.delivered];
+        : counts.delivered > 0
+          ? ["delivered", counts.delivered]
+          : ["cancelled", cancelled];
   const dots: Array<Delivery["status"]> = [
     ...Array.from({ length: counts.delivered }, () => "delivered" as const),
     ...Array.from({ length: counts.pending }, () => "pending" as const),
     ...Array.from({ length: counts.failed }, () => "failed" as const),
+    ...Array.from({ length: cancelled }, () => "cancelled" as const),
   ];
   return Status(h).children(
     DotRow(h).children(

@@ -328,9 +328,11 @@ export const answerLine = (
 /** The tone of a delivery's dot: delivered, failed, or waiting. */
 export const answerTone = (
   delivery: Pick<Delivery, "status">,
-): "success" | "destructive" | "warning" =>
+): "success" | "destructive" | "warning" | "none" =>
   delivery.status === "delivered"
     ? "success"
     : delivery.status === "failed"
       ? "destructive"
-      : "warning";
+      : delivery.status === "cancelled"
+        ? "none"
+        : "warning";

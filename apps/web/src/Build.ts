@@ -4,7 +4,9 @@
  * Worker's static assets, so `dist/assets/main.css` is `/assets/main.css`
  * on the web Worker's origin.
  *
- * - `dist/`, for the web Worker. There are four files: the stylesheet,
+ * - `dist/`, for the web Worker. At its root, `favicon.ico`, the mark as
+ *   an icon file for what asks for that address blindly (`FaviconIco.ts`).
+ *   Under `assets/`, four files: the stylesheet,
  *   which the public site, the docs and the dashboard share; the
  *   dashboard's script; the docs' script (`docs.js`, the kit's browser
  *   entry: search, copying code, the outline); and the docs' search index
@@ -49,7 +51,9 @@ import {
 import { buildIndex } from "@durablehooks/docs-kit/Search";
 import tailwind from "bun-plugin-tailwind";
 import { Effect } from "effect";
+import * as FaviconIco from "./FaviconIco.ts";
 import { site } from "./site/Docs.ts";
+import * as Favicon from "./worker/Favicon.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const source = `${root}src`;
@@ -230,6 +234,10 @@ const bundleInto = async (
 export const build = async (options: Options = {}): Promise<Built> => {
   const into = (options.into ?? root).replace(/\/+$/, "");
   const docs = await buildDocs(into);
+  await Bun.write(
+    `${into}/${webDirectory}/${Favicon.fileName}`,
+    FaviconIco.ico(),
+  );
   const [web, admin] = await Promise.all([
     bundle({
       scripts: [`${source}/app/main.ts`, docsScript],

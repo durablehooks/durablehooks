@@ -11,6 +11,7 @@ import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import {
   AttemptRecorded,
+  DeliveryCancelled,
   DeliveryCreated,
   DeliveryEvent,
   RequestCheckedAgain,
@@ -36,6 +37,7 @@ import {
 } from "@durablehooks/signatures/domain/SecretEvent";
 import { DateTime, Option, Schema } from "effect";
 import type * as RelayRules from "../src/RelayRules.ts";
+import * as DeliveryFormat from "../src/DeliveryFormat.ts";
 import * as IssueFormat from "../src/IssueFormat.ts";
 import * as RequestFormat from "../src/RequestFormat.ts";
 import * as TailRules from "../src/TailRules.ts";
@@ -196,6 +198,22 @@ const created = new DeliveryCreated({
   destination: "app",
   url: "http://localhost:3000/hooks",
 });
+const cancelledByHand = new DeliveryCancelled({
+  deliveryId,
+  environmentId,
+  requestId,
+  occurredAt: at,
+  attempts: 2,
+  by: "usr_1",
+});
+const cancelledByKey = new DeliveryCancelled({
+  deliveryId,
+  environmentId,
+  requestId,
+  occurredAt: at,
+  attempts: 0,
+});
+
 const attempt = (number: number, deliveryStatus: Delivery["status"]) =>
   new AttemptRecorded({
     attemptId: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R101"),
@@ -318,6 +336,13 @@ describe("TailRules.onFrame", () => {
       issueChange(42, issueResolved),
       cursorAt(42),
       { _tag: "Print", event: issueResolved },
+    ],
+    [
+      "a delivery cancelled is printed from the row",
+      cursorAt(41),
+      change(42, cancelledByHand),
+      cursorAt(42),
+      { _tag: "Print", event: cancelledByHand },
     ],
     [
       "an issue acknowledged prints nothing and moves the cursor on",
@@ -707,6 +732,25 @@ describe("TailRules.stopMessage", () => {
     expect(TailRules.stopMessage({ _tag: "Unreadable", code: 1007 })).toContain(
       "Update dh, then run dh tail again.",
     );
+  });
+});
+
+describe("a cancelled delivery's line in dh tail", () => {
+  test("with who cancelled it, and without", () => {
+    expect(DeliveryFormat.cancelledLine(cancelledByHand)).toBe(
+      `2026-11-28T12:00:00.000Z  <--  ${deliveryId}  cancelled  for ${requestId}  by usr_1`,
+    );
+    expect(DeliveryFormat.cancelledLine(cancelledByKey)).toBe(
+      `2026-11-28T12:00:00.000Z  <--  ${deliveryId}  cancelled  for ${requestId}`,
+    );
+  });
+
+  test("a dh from before cancelling skips its row: a kind it does not know", () => {
+    const unknown = new Relay.Change({
+      ...change(42, cancelledByHand),
+      kind: "DeliveryWithdrawn",
+    });
+    expect(TailRules.toStep(unknown)._tag).toBe("Skip");
   });
 });
 

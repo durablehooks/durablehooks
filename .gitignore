@@ -2,6 +2,8 @@ node_modules/
 dist/
 # The control plane's built files (`apps/web/src/Build.ts`).
 dist-admin/
+# The package npm would publish (`apps/cli/scripts/BuildPackage.ts`).
+dist-npm/
 # What a build writes for the source to import (the docs' manifest).
 generated/
 coverage/

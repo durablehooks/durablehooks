@@ -37,7 +37,9 @@ import {
   ReceivedRequest,
   ReceivedRequestSummary,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
+import * as RequestIds from "@durablehooks/delivery/domain/RequestId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { Cutoffs } from "@durablehooks/delivery/domain/Retention";
 import {
   bodyBytes,
   booleanOf,
@@ -55,7 +57,7 @@ import {
 } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
-import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { DateTime, Duration, Effect, Layer, Option, Schema } from "effect";
 import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
@@ -63,8 +65,10 @@ import { deliveryRow } from "./DeliveryRepositorySqlite.ts";
 import { failAs } from "./failAs.ts";
 import * as MeterRows from "./MeterRows.ts";
 import {
+  attempts,
   changeLog,
   deliveries,
+  issueDeliveries,
   requests,
   requestStats,
   usageHours,
@@ -218,38 +222,44 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
   // not outside, so the page is still `limit` long.
   const ofItsRequest = and(verdict, received);
   // A request with a delivery in one state is found from the
-  // deliveries, whose index on state and request is in this order: the
-  // newest such requests are its first rows. Starting from the requests
-  // would read every one of them to find a few. The state is written
-  // into the query so the index can be chosen.
+  // deliveries, off the partial index of that state, named with `INDEXED
+  // BY` as the sweep's queries name theirs: with no statistics the planner
+  // would walk every delivery by request instead. Failed ones are in
+  // request order, so the newest such requests are its first entries;
+  // pending ones are in `due_at` order, so all of them are read and
+  // sorted, and they are few. Starting from the requests would read every
+  // one of them to find a few. The state is written into the query so the
+  // index can be used.
   const withDeliveryIn =
     state === "failed" || state === "pending"
       ? inArray(
           requests.id,
-          db
-            .selectDistinct({ id: deliveries.requestId })
-            .from(deliveries)
-            .where(
-              and(
-                state === "failed"
-                  ? sql`${deliveries.status} = 'failed'`
-                  : sql`${deliveries.status} = 'pending'`,
-                query.before
-                  ? lt(deliveries.requestId, query.before)
-                  : undefined,
-                query.notBefore
-                  ? gte(deliveries.requestId, query.notBefore)
-                  : undefined,
-                query.source === undefined
-                  ? undefined
-                  : eq(deliveries.source, query.source),
-                ofItsRequest === undefined
-                  ? undefined
-                  : sql`EXISTS (SELECT 1 FROM ${requests} WHERE ${requests.id} = ${deliveries.requestId} AND ${ofItsRequest})`,
-              ),
-            )
-            .orderBy(desc(deliveries.requestId))
-            .limit(query.limit),
+          sql`(
+            SELECT DISTINCT request_id FROM deliveries INDEXED BY ${
+              state === "failed"
+                ? sql`deliveries_failed_request_id`
+                : sql`deliveries_pending_due_at`
+            }
+            WHERE ${
+              state === "failed"
+                ? sql`status = 'failed'`
+                : sql`status = 'pending'`
+            }${query.before ? sql` AND request_id < ${query.before}` : sql``}${
+              query.notBefore
+                ? sql` AND request_id >= ${query.notBefore}`
+                : sql``
+            }${
+              query.source === undefined
+                ? sql``
+                : sql` AND source = ${query.source}`
+            }${
+              ofItsRequest === undefined
+                ? sql``
+                : sql` AND EXISTS (SELECT 1 FROM ${requests} WHERE ${requests.id} = ${deliveries.requestId} AND ${ofItsRequest})`
+            }
+            ORDER BY request_id DESC
+            LIMIT ${query.limit}
+          )`,
         )
       : undefined;
 
@@ -440,6 +450,127 @@ export const matchingQuery = (
     AND ${sql.join(terms.map(termCondition), sql` AND `)}
 `;
 
+/**
+ * How far a request's identifier is expected to be made after the moment
+ * it was received: the identifier is made once the request is stored,
+ * after its signature was checked. Retention's rule is on `received_at`;
+ * its queries bound the primary key by the cutoff and this, so they read
+ * from the oldest request to a little past the cutoff, never the whole
+ * table. It is a bound on what is read, not a promise: a request stored
+ * later than this after it arrived is past the bound when it ages out,
+ * so `beyond` counts it among what is left, and it is woken for and found
+ * by a later run, once the cutoff has moved past its identifier.
+ */
+const madeWithin = Duration.minutes(1);
+
+/** The lowest identifier made at or after `time` less `madeWithin`. */
+const idsFrom = (time: DateTime.Utc) =>
+  RequestIds.floor(DateTime.subtractDuration(time, madeWithin));
+
+/** Past the identifier of any request received at or before `time`. */
+const idsPast = (time: DateTime.Utc) =>
+  RequestIds.floor(DateTime.addDuration(time, madeWithin));
+
+/**
+ * The row is not one `agedQuery` finds at `cutoff`: received after it, or
+ * with an identifier past what that query reads. The held query leaves
+ * out what the general one has found already, so the two fill one batch
+ * between them; and what is left to age out starts here.
+ */
+const beyond = (cutoff: DateTime.Utc) =>
+  sql`(received_at > ${DateTime.toEpochMillis(cutoff)} OR id >= ${idsPast(cutoff)})`;
+
+/** No delivery of the request in the row is pending: written out. */
+const noPendingDelivery = sql`NOT EXISTS (
+  SELECT 1 FROM deliveries INDEXED BY deliveries_request_id
+  WHERE deliveries.request_id = requests.id AND deliveries.status = 'pending'
+)`;
+
+/**
+ * The statements that find requests retention prunes, oldest first:
+ * exported so their plans can be checked (`Migrations.test.ts`). Every
+ * request received at or before `cutoffs.all`, on the primary key; and
+ * every held one at or before `cutoffs.held`, on the index of held requests,
+ * named as `heldQuery`'s is. Neither keeps a request with a delivery
+ * pending, whatever the others' statuses are.
+ */
+export const agedQuery = (cutoffs: Cutoffs, limit: number) => sql<{
+  id: string;
+}>`
+  SELECT id FROM requests
+  WHERE id < ${idsPast(cutoffs.all)}
+    AND received_at <= ${DateTime.toEpochMillis(cutoffs.all)}
+    AND ${noPendingDelivery}
+  ORDER BY id
+  LIMIT ${limit}
+`;
+
+export const agedHeldQuery = (cutoffs: Cutoffs, limit: number) => sql<{
+  id: string;
+}>`
+  SELECT id FROM requests INDEXED BY requests_held
+  WHERE ${heldCondition}
+    AND id < ${idsPast(cutoffs.held)}
+    AND received_at <= ${DateTime.toEpochMillis(cutoffs.held)}
+    AND ${beyond(cutoffs.all)}
+    AND ${noPendingDelivery}
+  ORDER BY id
+  LIMIT ${limit}
+`;
+
+/**
+ * Whether a request received by `cutoff` waits on a pending delivery:
+ * read off the pending deliveries, which are few, each request by its
+ * primary key.
+ */
+export const waitingQuery = (cutoff: DateTime.Utc) => sql<{ one: number }>`
+  SELECT 1 AS one FROM deliveries INDEXED BY deliveries_pending_due_at
+  WHERE deliveries.status = 'pending'
+    AND EXISTS (
+      SELECT 1 FROM requests
+      WHERE requests.id = deliveries.request_id
+        AND requests.received_at <= ${DateTime.toEpochMillis(cutoff)}
+    )
+  LIMIT 1
+`;
+
+/**
+ * When the oldest request `agedQuery` does not find at `cutoff` was
+ * received, on the primary key from a little before the cutoff; and the
+ * oldest such held one, on the index of held requests. Nearly always it
+ * was received after the cutoff, and ages out then. One stored long after
+ * it arrived may have aged out already (`madeWithin`): its time is past,
+ * and the next run comes as soon as runs do.
+ */
+export const oldestFromQuery = (cutoff: DateTime.Utc) => sql<{
+  receivedAt: number;
+}>`
+  SELECT received_at AS receivedAt FROM requests
+  WHERE id >= ${idsFrom(cutoff)}
+    AND ${beyond(cutoff)}
+  ORDER BY id
+  LIMIT 1
+`;
+
+export const oldestHeldFromQuery = (cutoff: DateTime.Utc) => sql<{
+  receivedAt: number;
+}>`
+  SELECT received_at AS receivedAt FROM requests INDEXED BY requests_held
+  WHERE ${heldCondition}
+    AND id >= ${idsFrom(cutoff)}
+    AND ${beyond(cutoff)}
+  ORDER BY id
+  LIMIT 1
+`;
+
+/** A list of identifiers as one bound value, read with `json_each`. */
+const oneOf = (ids: ReadonlyArray<string>) =>
+  sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+
+const decodeReceivedRows = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ receivedAt: Schema.DateTimeUtcFromMillis })),
+);
+
 const FieldRow = Schema.Struct({
   id: RequestId,
   f0: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -501,7 +632,7 @@ export const layer = Layer.effect(
             .insert(requestStats)
             .values(counted.values)
             .onConflictDoUpdate(counted.onConflict);
-          const metered = MeterRows.requestStored(request);
+          const metered = MeterRows.requestStored(request, owed.length);
           if (metered !== undefined) {
             yield* tx
               .insert(usageHours)
@@ -679,8 +810,13 @@ export const layer = Layer.effect(
           }
           if (released) {
             // Delivered now, so counted now, as one not held is when it
-            // arrives. Its `requests_rejected` stays: it was, then.
-            const metered = MeterRows.requestReleased(input.request, input.at);
+            // arrives, with its deliveries. Its `requests_rejected` stays:
+            // it was, then.
+            const metered = MeterRows.requestReleased(
+              input.request,
+              input.at,
+              input.deliveries.length,
+            );
             if (metered !== undefined) {
               yield* tx
                 .insert(usageHours)
@@ -701,6 +837,94 @@ export const layer = Layer.effect(
       );
     }, failAs("RequestRepository.recheck"));
 
+    const prune = Effect.fn("RequestRepository.prune")(function* (
+      cutoffs: Cutoffs,
+      limit: number,
+    ) {
+      return yield* db.transaction((tx) =>
+        Effect.gen(function* () {
+          // Read and deleted in one transaction, so no delivery is made
+          // pending, by a replay, between finding a request and deleting it.
+          const aged = yield* decodeIdRows(
+            yield* tx.all(agedQuery(cutoffs, limit)),
+          );
+          const found = new Set(aged.map((row) => row.id));
+          if (found.size < limit) {
+            const held = yield* decodeIdRows(
+              yield* tx.all(agedHeldQuery(cutoffs, limit - found.size)),
+            );
+            for (const row of held) {
+              found.add(row.id);
+            }
+          }
+          if (found.size === 0) {
+            return { requests: 0, deliveries: 0 };
+          }
+          const requestIds = [...found];
+          const deliveryRows = yield* tx
+            .select({ id: deliveries.id })
+            .from(deliveries)
+            .where(inArray(deliveries.requestId, oneOf(requestIds)));
+          const deliveryIds = deliveryRows.map((row) => row.id);
+          if (deliveryIds.length > 0) {
+            yield* tx
+              .delete(attempts)
+              .where(inArray(attempts.deliveryId, oneOf(deliveryIds)));
+            // What a live issue kept of which deliveries it counted: the
+            // issue keeps its counts, and these can count nothing more.
+            yield* tx
+              .delete(issueDeliveries)
+              .where(inArray(issueDeliveries.deliveryId, oneOf(deliveryIds)));
+            yield* tx
+              .delete(deliveries)
+              .where(inArray(deliveries.id, oneOf(deliveryIds)));
+          }
+          // The log's rows about the request and its deliveries live
+          // exactly as long as it does (docs/timeline.md).
+          yield* tx
+            .delete(changeLog)
+            .where(
+              inArray(
+                changeLog.subjectId,
+                oneOf([...requestIds, ...deliveryIds]),
+              ),
+            );
+          yield* tx
+            .delete(requests)
+            .where(inArray(requests.id, oneOf(requestIds)));
+          return {
+            requests: requestIds.length,
+            deliveries: deliveryIds.length,
+          };
+        }),
+      );
+    }, failAs("RequestRepository.prune"));
+
+    const remaining = Effect.fn("RequestRepository.remaining")(function* (
+      cutoffs: Cutoffs,
+    ) {
+      const prunable =
+        (yield* db.all(agedQuery(cutoffs, 1))).length > 0 ||
+        (yield* db.all(agedHeldQuery(cutoffs, 1))).length > 0;
+      const waiting = (yield* db.all(waitingQuery(cutoffs.all))).length > 0;
+      const [oldest] = yield* decodeReceivedRows(
+        yield* db.all(oldestFromQuery(cutoffs.all)),
+      );
+      // A held request ages out sooner only when the retention is longer
+      // than a held one's.
+      const [oldestHeld] = DateTime.isLessThan(cutoffs.all, cutoffs.held)
+        ? yield* decodeReceivedRows(
+            yield* db.all(oldestHeldFromQuery(cutoffs.held)),
+          )
+        : [];
+      return {
+        prunable,
+        waiting,
+        oldest: oldest?.receivedAt ?? null,
+        oldestHeld: oldestHeld?.receivedAt ?? null,
+      };
+    }, failAs("RequestRepository.remaining"));
+
     return RequestRepository.of({
       add,
       list,
@@ -712,6 +936,8 @@ export const layer = Layer.effect(
       held,
       heldCount,
       recheck,
+      prune,
+      remaining,
     });
   }),
 );

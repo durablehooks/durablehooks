@@ -62,6 +62,7 @@ bun e2e/acme.ts              # in a second terminal: something to deliver to
 In a third terminal, say where webhooks go and watch what happens:
 
 ```bash
+bun dh use local             # once: dh goes to the hosted service unless told
 bun dh apply                 # reads durablehooks.config.ts, prints the URL to send to
 bun dh tail                  # each request as it arrives, each delivery as it settles
 ```
@@ -101,8 +102,9 @@ deliveries at `/hooks/<name>`, and sends webhooks as Stripe or GitHub would.
 It prints how to drive it with `curl` when it starts; see
 [e2e/README.md](e2e/README.md).
 
-`dh` talks to the local stack and its local environment unless told
-otherwise. The local stack runs with sign-in off. `dh send` posts to the
+After `dh use local`, `dh` talks to the local stack and its local
+environment; told nothing, it goes to the hosted service. The local stack
+runs with sign-in off. `dh send` posts to the
 ingest address like any sender, so `curl` to the URL `dh apply` printed
 works as well.
 

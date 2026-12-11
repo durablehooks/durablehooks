@@ -583,6 +583,7 @@ describe("A request replayed to where routing sends it now", () => {
           pending: 1,
           delivered: 0,
           failed: 0,
+          cancelled: 0,
         });
         expect(yield* deliveryCount(unrouted.request.id)).toBe(1);
         expect(yield* queued).toEqual([replayed[0]!.id]);

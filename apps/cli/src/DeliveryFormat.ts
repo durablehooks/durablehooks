@@ -87,6 +87,26 @@ export const outcomeLine = (delivery: Delivery): string =>
     `for ${delivery.requestId}`,
   ].join("  ");
 
+/**
+ * A delivery cancelled by hand, as `dh tail` shows it: when, `<--`, the
+ * delivery, `cancelled`, the request it carried, and who asked when that
+ * was kept. The event names no destination.
+ */
+export const cancelledLine = (cancelled: {
+  readonly deliveryId: DeliveryId;
+  readonly requestId: string;
+  readonly occurredAt: DateTime.Utc;
+  readonly by?: string | undefined;
+}): string =>
+  [
+    DateTime.formatIso(cancelled.occurredAt),
+    "<--",
+    cancelled.deliveryId,
+    "cancelled",
+    `for ${cancelled.requestId}`,
+    ...(cancelled.by === undefined ? [] : [`by ${cancelled.by}`]),
+  ].join("  ");
+
 const outcomeText = (outcome: AttemptOutcome): string => {
   switch (outcome._tag) {
     case "Responded":
@@ -164,6 +184,14 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
   return lines.join("\n");
 };
 
+/** A destination's own number of retries: `no retries`, `3 retries`. */
+const retriesPhrase = (retries: number): string =>
+  retries === 0
+    ? "no retries"
+    : retries === 1
+      ? "1 retry"
+      : `${retries} retries`;
+
 /**
  * The routing in force: its version, then one line per connection. A
  * destination given its own timeout says so; one without has the default.
@@ -189,11 +217,15 @@ export const routing = (
       destination?.timeoutSeconds === undefined
         ? ""
         : `, timeout ${destination.timeoutSeconds}s`;
+    const retries =
+      destination?.retries === undefined
+        ? ""
+        : `, ${retriesPhrase(destination.retries)}`;
     const via = destination?.via === "listen" ? ", via dh listen" : "";
     lines.push(
       "",
       `${ingestPath}/${connection.source}`,
-      `  -> ${connection.destination} (${destination?.url ?? "?"}${timeout}${via})`,
+      `  -> ${connection.destination} (${destination?.url ?? "?"}${timeout}${retries}${via})`,
     );
   }
   return lines.join("\n");

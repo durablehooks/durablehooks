@@ -13,7 +13,9 @@
  * deliveries still owed to it. Each attempt records the URL it went to.
  *
  * A delivery the dispatcher sends is tried again when an attempt fails, on
- * the waits of `RetrySchedule`, and fails only once they are used up. While
+ * the waits of `RetrySchedule` (as many as its destination says, when it
+ * says), each lengthened to what the answer's `Retry-After` asked when that
+ * is longer (`RetryAfter`), and fails only once they are used up. While
  * it waits it is pending, with attempts behind it and a `readyAt` ahead of
  * it, and nobody may send it before then. One a machine sends is never
  * retried: its one attempt settles it.
@@ -30,6 +32,7 @@ import {
 } from "./Attempt.ts";
 import { DeliveryId } from "./DeliveryId.ts";
 import { RequestId } from "./RequestId.ts";
+import * as RetryAfter from "./RetryAfter.ts";
 import * as RetrySchedule from "./RetrySchedule.ts";
 
 /**
@@ -37,11 +40,15 @@ import * as RetrySchedule from "./RetrySchedule.ts";
  *   last one failed and another is scheduled (`readyAt`).
  * - `delivered`: the destination answered an attempt with a 2xx status.
  * - `failed`: the last attempt did not succeed, and no other will be made.
+ * - `cancelled`: a person stopped it while it was pending and nobody held
+ *   it. Neither delivered nor failed: nothing more is sent unless it is
+ *   replayed. It may have no attempt at all.
  */
 export const DeliveryStatus = Schema.Literals([
   "pending",
   "delivered",
   "failed",
+  "cancelled",
 ]);
 export type DeliveryStatus = typeof DeliveryStatus.Type;
 
@@ -77,6 +84,14 @@ export const DeliveryTarget = Schema.Struct({
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
   via: DeliveryVia,
+  /**
+   * How many retries its destination has, when routing says
+   * (`destinations.<name>.retries`). Absent: the schedule's. Read when a
+   * failed attempt's wait is decided, never kept on the delivery.
+   */
+  retries: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  ),
 });
 export type DeliveryTarget = typeof DeliveryTarget.Type;
 
@@ -184,6 +199,21 @@ export type Replay =
   | { readonly _tag: "Sending" };
 
 /**
+ * What cancelling a delivery by hand comes to.
+ *
+ * - `Cancelled`: it was pending and nobody held it. It is `delivery` now:
+ *   settled, with nothing scheduled or claimed. A claim that had lapsed
+ *   goes with it, so a sender that reports late for it is not listened
+ *   to (`Deliveries.recordAttempt`).
+ * - `Sending`: someone holds it right now. It is left exactly as it is.
+ * - `Settled`: it is delivered, failed or cancelled already. Left as it is.
+ */
+export type Cancel =
+  | { readonly _tag: "Cancelled"; readonly delivery: Delivery }
+  | { readonly _tag: "Sending" }
+  | { readonly _tag: "Settled" };
+
+/**
  * How long a pending delivery is left before it is looked at again: as
  * long as it has been ready and unsent, at least `requeueAfter` and at most
  * `maxRequeueDelay`. Doubling as it waits, so one that stays pending does
@@ -202,8 +232,9 @@ const nextLookAfter = (
 
 /**
 /**
- * What a failed attempt is retried with: the schedule's waits, and a number
- * in [0, 1) drawn for the jitter of the next one.
+ * What a failed attempt is retried with: the waits of its destination's
+ * schedule (`RetrySchedule.forDestination`), and a number in [0, 1) drawn
+ * for the jitter of the next one.
  */
 export interface Retry {
   readonly waits: ReadonlyArray<Duration.Duration>;
@@ -219,7 +250,8 @@ export interface Retry {
  * and no time it settled. It may have attempts behind it: a retry is
  * pending after a failed attempt, and a replay reopens a settled delivery
  * with its attempts kept. A settled one has an attempt, a time it settled,
- * and nothing left scheduled or claimed. Either way, every retry scheduled
+ * and nothing left scheduled or claimed; only a cancelled one may never
+ * have been tried. Either way, every retry scheduled
  * since it was last opened followed an attempt, so there are never more
  * retries than attempts.
  */
@@ -249,8 +281,8 @@ const lifecycle = Schema.makeFilter(
     if (delivery.completedAt === null) {
       return "a settled delivery has a completedAt";
     }
-    if (delivery.attemptCount < 1) {
-      return "a settled delivery has had an attempt";
+    if (delivery.status !== "cancelled" && delivery.attemptCount < 1) {
+      return "a delivered or failed delivery has had an attempt";
     }
     if (delivery.dueAt !== null) return "a settled delivery has no dueAt";
     if (delivery.claimedUntil !== null) {
@@ -496,6 +528,40 @@ export class Delivery extends Schema.Class<Delivery>(
   }
 
   /**
+   * What cancelling it by hand at `now` comes to (`Cancel`). Only a pending
+   * delivery nobody holds now is cancelled: one being sent is left to the
+   * attempt under way, which settles it, and one settled already stays as
+   * it is. It works the same whether or not its environment is paused.
+   */
+  cancel(now: DateTime.Utc): Cancel {
+    if (!this.isPending) {
+      return { _tag: "Settled" };
+    }
+    if (
+      this.claimedUntil !== null &&
+      DateTime.isGreaterThan(this.claimedUntil, now)
+    ) {
+      return { _tag: "Sending" };
+    }
+    return { _tag: "Cancelled", delivery: this.cancelled(now) };
+  }
+
+  /**
+   * The delivery stopped by a person at `now`: settled, as neither
+   * delivered nor failed, with nothing scheduled or claimed. Its attempts
+   * and the last one's outcome stay as they were.
+   */
+  cancelled(now: DateTime.Utc): Delivery {
+    return new Delivery({
+      ...this,
+      status: "cancelled",
+      completedAt: now,
+      dueAt: null,
+      claimedUntil: null,
+    });
+  }
+
+  /**
    * The delivery reopened by a replay: pending, ready now, at the start of
    * its retry schedule, and due a check as a new delivery is. Its attempts
    * so far stay as they were.
@@ -574,8 +640,9 @@ export class Delivery extends Schema.Class<Delivery>(
   /**
    * The delivery after this attempt. Delivered if it succeeded. If not, and
    * the dispatcher sends it and the schedule has a wait left, it stays
-   * pending until the end of that wait, jittered: then it is due, and
-   * claimable, again. Otherwise it has failed.
+   * pending until the end of that wait, jittered, or of what the answer's
+   * `Retry-After` asked when that is longer: then it is due, and claimable,
+   * again. Otherwise it has failed, whatever `Retry-After` asked.
    */
   afterAttempt(attempt: Attempt, at: DateTime.Utc, retry: Retry): Delivery {
     const tried = {
@@ -594,7 +661,10 @@ export class Delivery extends Schema.Class<Delivery>(
     if (Option.isSome(wait)) {
       const readyAt = DateTime.addDuration(
         at,
-        RetrySchedule.jittered(wait.value, retry.draw),
+        RetryAfter.lengthened(
+          RetrySchedule.jittered(wait.value, retry.draw),
+          RetryAfter.asked(attempt.outcome, at),
+        ).wait,
       );
       return new Delivery({
         ...tried,

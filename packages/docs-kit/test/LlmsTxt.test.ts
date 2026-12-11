@@ -12,12 +12,12 @@ test("lists every page under its group, with what it is about", () => {
       "",
       "## Start",
       "",
-      "- [Welcome](/docs): Where to begin.",
-      "- [Setup](/docs/guides/setup)",
+      "- [Welcome](/docs.md): Where to begin.",
+      "- [Setup](/docs/guides/setup.md)",
       "",
       "## Reference",
       "",
-      "- [Reference](/docs/reference)",
+      "- [Reference](/docs/reference.md)",
       "",
     ].join("\n"),
   );
@@ -25,6 +25,6 @@ test("lists every page under its group, with what it is about", () => {
 
 test("makes the links absolute when told the origin", () => {
   expect(llmsTxt(manifest, { origin: "https://example.com/" })).toContain(
-    "- [Setup](https://example.com/docs/guides/setup)",
+    "- [Setup](https://example.com/docs/guides/setup.md)",
   );
 });

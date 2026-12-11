@@ -333,6 +333,12 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap(decodeDelivery),
       ),
 
+    /** `by` is who asked, as `SetBy.ts` labels a caller. */
+    cancelDelivery: (id: DeliveryId, by?: string) =>
+      reachable(stub.cancelDelivery(id, by ?? null)).pipe(
+        Effect.flatMap(decodeDelivery),
+      ),
+
     replayDeliveries: (query: ReplayDeliveriesQuery, by?: string) =>
       encodeReplayQuery(query).pipe(
         Effect.flatMap((wire) =>

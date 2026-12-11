@@ -8,7 +8,7 @@
  * about the delivery: it ends in an attempt, which is recorded, or lapses.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { type DateTime, Option, Schema } from "effect";
+import { DateTime, Duration, Option, Schema } from "effect";
 import { type Attempt, responseStatus, succeeded } from "./Attempt.ts";
 import { AttemptId } from "./AttemptId.ts";
 import { type Delivery, DeliveryStatus } from "./Delivery.ts";
@@ -19,6 +19,7 @@ import {
   ReceivedRequestSummary,
 } from "./ReceivedRequest.ts";
 import { RequestId } from "./RequestId.ts";
+import * as RetryAfter from "./RetryAfter.ts";
 import { CheckOutcome } from "./CheckOutcome.ts";
 import { Verification } from "./Verification.ts";
 
@@ -405,6 +406,39 @@ export class DeliveryReplayed extends Schema.TaggedClass<DeliveryReplayed>()(
   }
 }
 
+/**
+ * A delivery was cancelled by hand: it was pending and nobody held it, and
+ * nothing more is sent unless it is replayed. Counted as neither delivered
+ * nor failed. `by` is who asked, as on a replay.
+ */
+export class DeliveryCancelled extends Schema.TaggedClass<DeliveryCancelled>()(
+  "DeliveryCancelled",
+  {
+    deliveryId: DeliveryId,
+    requestId: RequestId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    /** How many attempts it had had, none if it was never tried. */
+    attempts: Schema.Int,
+    by: ByField,
+  },
+) {
+  static of(
+    delivery: Delivery,
+    occurredAt: DateTime.Utc,
+    by?: string,
+  ): DeliveryCancelled {
+    return new DeliveryCancelled({
+      deliveryId: delivery.id,
+      requestId: delivery.requestId,
+      environmentId: delivery.environmentId,
+      occurredAt,
+      attempts: delivery.attemptCount,
+      ...(by === undefined ? {} : { by }),
+    });
+  }
+}
+
 /** A delivery was tried, and this is how it left the delivery. */
 export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
   "AttemptRecorded",
@@ -430,6 +464,12 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
      * rewritten.
      */
     nextAttemptAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtc)),
+    /**
+     * `true` when the wait until `nextAttemptAt` is what the answer's
+     * `Retry-After` asked, longer than the schedule's. Absent otherwise, and
+     * from events recorded before it was honoured.
+     */
+    retryAfter: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   static of(
@@ -448,9 +488,35 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
       responseStatus: responseStatus(attempt.outcome),
       deliveryStatus: delivery.status,
       nextAttemptAt: delivery.nextAttemptAt,
+      ...(waitedAsAsked(delivery, attempt, occurredAt)
+        ? { retryAfter: true as const }
+        : {}),
     });
   }
 }
+
+/**
+ * Whether the delivery's wait after this attempt, recorded at `at`, is
+ * the one its answer's `Retry-After` asked: `afterAttempt` takes the longer
+ * of that and the schedule's, so it is when the retry falls exactly where
+ * the header put it.
+ */
+const waitedAsAsked = (
+  delivery: Delivery,
+  attempt: Attempt,
+  at: DateTime.Utc,
+): boolean => {
+  if (!delivery.isPending || delivery.attemptCount !== attempt.number) {
+    return false;
+  }
+  const asked = RetryAfter.asked(attempt.outcome, at);
+  return (
+    Option.isSome(asked) &&
+    Duration.toMillis(asked.value) > 0 &&
+    DateTime.toEpochMillis(delivery.readyAt) ===
+      DateTime.toEpochMillis(at) + Duration.toMillis(asked.value)
+  );
+};
 
 /** Every event of this context. */
 export const DeliveryEvent = Schema.Union([
@@ -463,6 +529,7 @@ export const DeliveryEvent = Schema.Union([
   DeliveryResumed,
   DeliveryRetargeted,
   DeliveryReplayed,
+  DeliveryCancelled,
   AttemptRecorded,
 ]);
 export type DeliveryEvent = typeof DeliveryEvent.Type;

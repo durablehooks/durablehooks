@@ -14,14 +14,16 @@ How to install `dh` is not covered here yet.
 ## Signing in
 
 ```bash
-dh login --api-url <api address>   # the first time; remembered after that
+dh login                           # sign in to Durablehooks
 dh login --no-browser              # only print the address to open
 dh whoami                          # who you are, and where commands go
 dh logout                          # end the session
 ```
 
 `dh login` shows a code and opens the dashboard, where you sign in and
-approve it. Ctrl-C stops it waiting, stores nothing, and exits with 0. A
+approve it. Told nothing, `dh` goes to Durablehooks,
+`https://api.durablehooks.com`; `dh login --api-url <api address>` signs
+in to another deployment instead, and is remembered. Ctrl-C stops it waiting, stores nothing, and exits with 0. A
 session lasts 30 days from the last day it was used. A program uses an
 [API key](/docs/api-keys) instead.
 
@@ -36,7 +38,7 @@ With `--json`, each prints one object:
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `dh whoami` | `principal`, who the API takes you for, as the API answers it; `apiUrl`, where commands go; `environmentId`, or `null` when none is chosen |
 | `dh login`  | `apiUrl`; `signedIn`, `false` when the API has sign-in off; `email`; `environment`, the one selected, or `null`                            |
-| `dh logout` | `apiUrl`, or `null` with no session; `signedOut`; `endedOnApi`, whether the API ended the session too                                      |
+| `dh logout` | `apiUrl`, the API it signed out of; `signedOut`, `false` with no session; `endedOnApi`, whether the API ended the session too              |
 
 ## Choosing where commands go
 
@@ -45,17 +47,24 @@ dh use                  # choose an environment from a list
 dh use staging          # by name, slug or identifier
 ```
 
-| Flag                  | Variable                   | What it says                                                     |
-| --------------------- | -------------------------- | ---------------------------------------------------------------- |
-| `--api-url`           | `DURABLEHOOKS_API_URL`     | The API. Defaults to the one `dh login` signed in to.            |
-| `-e`, `--environment` | `DURABLEHOOKS_ENVIRONMENT` | The environment. Defaults to a key's own, else the one selected. |
-| `--api-key`           | `DURABLEHOOKS_API_KEY`     | An API key to use instead of your session.                       |
-| `--local`             |                            | Go to the stack running on this machine, for one command.        |
-| `--json`              |                            | Print the result as JSON.                                        |
+| Flag                  | Variable                   | What it says                                                                      |
+| --------------------- | -------------------------- | --------------------------------------------------------------------------------- |
+| `--api-url`           | `DURABLEHOOKS_API_URL`     | The API. Defaults to the one `dh login` signed in to, else Durablehooks.          |
+| `-e`, `--environment` | `DURABLEHOOKS_ENVIRONMENT` | The environment's ID (`env_...`). Defaults to a key's own, else the one selected. |
+| `--api-key`           | `DURABLEHOOKS_API_KEY`     | An API key to use instead of your session.                                        |
+| `--local`             |                            | Go to the stack running on this machine, for one command.                         |
+| `--json`              |                            | Print the result as JSON.                                                         |
 
-`dh use local` goes to the stack on this machine until `dh use` names an
-environment again, keeping your session to go back to. `localhost`,
-`127.0.0.1` and `[::1]` on its port are all that same stack.
+`-e` takes only an ID; `dh use` takes a name, slug or ID. With `--json`,
+`dh use` prints `apiUrl`, `environmentId` and `environment`, the one
+selected (`null` for the local stack).
+
+With no flag, commands go to the API `dh login` signed in to, else to
+Durablehooks itself. `dh use local` goes to the stack on this machine until
+`dh use` names an environment again, keeping your session to go back to.
+`localhost`, `127.0.0.1` and `[::1]` on its port are all that same stack.
+To develop against your own app, use your
+[local environment](/docs/local-development) and `dh listen` instead.
 
 ## Routing
 
@@ -69,7 +78,10 @@ dh routing                   # what is applied, each source's address, and how e
 `dh apply` checks the file before it sends it, a source's `verify`
 included, and once it is applied warns on standard error of each source
 that verifies with no secret (every webhook from it will be held, or
-under report mode fail), with the command that sets one.
+under report mode fail), with the command that sets one, and of each
+source in report mode that has one (webhooks that fail verification are
+delivered). It reads the sources for these once routing is applied; if
+that read fails, it warns of nothing, so check with `dh secrets list`.
 
 `dh apply` replaces routing whole, so it refuses a file that leaves out a
 destination or connection added in the dashboard since the file was last
@@ -124,7 +136,7 @@ dh requests list --search 'type:invoice.paid acme'  # every term must match
 dh requests get req_01...               # its check step by step, headers and body
 dh requests deliveries req_01...        # its deliveries and their attempts
 
-dh deliveries list --status failed      # or pending, or delivered
+dh deliveries list --status failed      # or pending, delivered, cancelled
 dh deliveries list --destination app
 dh deliveries get dlv_01...
 
@@ -136,7 +148,7 @@ arrived before is what `dh requests list` is for. It prints a line for each
 request as it arrives (ending `verified`, or `held:` and why, for a source
 that verifies), for each held webhook checked again, for each attempt that failed and will be retried,
 with the time of the next one, and when each delivery settles, whoever sent
-it, `dh listen` included, and as each issue opens and is resolved. If its connection drops, it connects again and
+it, `dh listen` included, or is cancelled, and as each issue opens and is resolved. If its connection drops, it connects again and
 carries on where it left off; if it was away too long to catch up, it says
 so. When more happens than it can print as it happens, it says it is
 running behind, and skips ahead if it falls too far. It ends on Ctrl-C with exit code 0. An environment can be followed
@@ -146,9 +158,13 @@ A request that says what it is about has its event type after its content
 type (`invoice.paid`, `push`: see
 [Inspecting requests](/docs/inspecting#event-type)), in `dh requests list`
 and `dh tail` alike. `--field` adds the value at a path
-into each JSON body to the end of its line, as `data.object.amount=1200`,
-or `data.object.amount=-` where the body has nothing there; repeat it for
-up to three.
+into each JSON body to the end of its line, as `data.object.amount=1200`
+or `data.object.currency=usd` (text without its quotes, an object or a
+list as JSON, `null` for null), or `data.object.amount=-` where the body
+has nothing there; repeat it for up to three. A value is shown up to 200
+characters, then cut with `…`. `--json` gives each value as JSON text
+(`"usd"`), and `null` where the body has nothing there; a value that was
+cut is no longer JSON, so check for the `…` before parsing one.
 
 `--search` lists only the requests whose body and headers match every
 term of a search, in the same words as the dashboard's (see
@@ -164,6 +180,7 @@ it stops before the oldest, it ends with how many it searched and the
 
 A list shows up to 100 with `--limit`, and the next page with `--before`
 and the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.
+`dh requests ls` and `dh deliveries ls` are the same as `list`.
 
 ## Issues
 
@@ -183,6 +200,7 @@ Acknowledging one already acknowledged or resolved, or resolving one
 already resolved, answers it as it is. `dh tail` prints a line as an issue
 opens (`!!`) and is resolved (`ok`). With `--json`, each command prints the
 API's answer; a list also says how many issues are live (`live`).
+`dh issues ls` is the same as `list`.
 
 ## Alerts
 
@@ -235,13 +253,16 @@ or `failed verification` when its webhook was checked.
 dh deliveries replay dlv_01...          # one delivery, whatever became of it
 dh deliveries replay --failed           # every failed delivery
 dh deliveries replay --failed --destination app --since 24h
+dh deliveries cancel dlv_01...          # a pending delivery, never attempted again
 dh requests replay req_01...            # to every destination its source goes to now
 dh requests replay req_01... --destination app
 ```
 
 A replay is another attempt of the same delivery. See
 [Deliveries](/docs/deliveries#replay). A held webhook is refused: it is
-checked again with `dh requests verify` instead.
+checked again with `dh requests verify` instead. `dh deliveries cancel`
+refuses a delivery being sent at that moment, and one that is no longer
+pending: see [Deliveries](/docs/deliveries#cancel).
 
 ## Verifying signatures
 
@@ -330,6 +351,22 @@ dh keys create "deploy pipeline"
 dh keys revoke key_01...
 ```
 
-`--workspace` (or `DURABLEHOOKS_WORKSPACE`) names the workspace when you are
-in more than one. See [Environments and workspaces](/docs/environments) and
+`-w`, `--workspace` (or `DURABLEHOOKS_WORKSPACE`) takes the workspace's ID
+when you are in more than one; `dh workspaces list` prints each one's.
+`dh envs` is the same as `dh environments`, and `ls` as `list` for
+workspaces, environments and keys. See [Environments and workspaces](/docs/environments) and
 [API keys](/docs/api-keys).
+
+## Updates
+
+Once a day at most, `dh` says on standard error when a newer version is
+out, before a command's own output:
+
+```text
+dh 0.0.2 is out (this is 0.0.1). Update: npm install -g durablehooks
+```
+
+It asks npm in the background and never holds a command up: what it
+learns, a later command says. It never does in CI (`CI` set), or when
+standard error is not a terminal, so scripts and `--json` output are
+unchanged. Set `DURABLEHOOKS_NO_UPDATE_CHECK=1` to turn it off.

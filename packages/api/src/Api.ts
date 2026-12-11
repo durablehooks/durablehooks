@@ -26,6 +26,8 @@ import {
   IssuePage,
 } from "@durablehooks/delivery/application/IssuePage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
+import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
@@ -658,6 +660,24 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
     ).annotateMerge(
       summary(
         "Replay a delivery: attempt it again, whatever its status, as another attempt of its own",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "cancel",
+      "/environments/:environmentId/deliveries/:deliveryId/cancel",
+      {
+        params: { environmentId: EnvironmentId, deliveryId: DeliveryId },
+        success: Delivery,
+        error: [
+          DeliveryNotFound.pipe(HttpApiSchema.status(404)),
+          DeliverySending.pipe(HttpApiSchema.status(409)),
+          DeliverySettled.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Cancel a pending delivery nobody is sending: nothing more is sent unless it is replayed. One being sent, or settled already, is refused",
       ),
     ),
     HttpApiEndpoint.post(

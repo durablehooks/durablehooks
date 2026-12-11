@@ -57,6 +57,24 @@ export const TimeoutSeconds = Schema.Number.check(
   ),
 );
 
+/** The most retries a destination may be given. */
+export const maxRetries = 20;
+
+const retriesExpected = `a whole number from 0 to ${maxRetries}`;
+
+/**
+ * How many times a failed delivery to a destination is tried again: a
+ * whole number from 0 to 20. Fewer than the schedule's nine cuts it short,
+ * more adds 8-hour waits to it, and 0 never retries.
+ */
+export const Retries = Schema.Number.check(
+  Schema.isInt({ expected: retriesExpected }),
+  Schema.isBetween(
+    { minimum: 0, maximum: maxRetries },
+    { expected: retriesExpected },
+  ),
+);
+
 /**
  * Who sends a destination's webhooks:
  *
@@ -73,6 +91,12 @@ export class Destination extends Schema.Class<Destination>(
   url: DestinationUrl,
   /** Absent: `defaultTimeoutSeconds`. */
   timeoutSeconds: Schema.optionalKey(TimeoutSeconds),
+  /**
+   * Absent: the deployment's retry schedule, as it is. Read when a failed
+   * attempt's retry is decided, so a change reaches the deliveries still
+   * owed to it.
+   */
+  retries: Schema.optionalKey(Retries),
   /**
    * Absent: the dispatcher sends it. A file only ever names the exception,
    * so routing stored before the key existed reads as it did.
@@ -108,13 +132,15 @@ export class Connection extends Schema.Class<Connection>(
 
 /**
  * One place a webhook is to be sent: a destination by name, its URL, how
- * long it is given to answer, and who sends it.
+ * long it is given to answer, who sends it, and how many retries it has
+ * when it says (absent: the schedule's).
  */
 export interface Target {
   readonly destination: DestinationName;
   readonly url: DestinationUrl;
   readonly timeoutSeconds: number;
   readonly via: Via;
+  readonly retries?: number;
 }
 
 const RoutingFields = Schema.Struct({
@@ -268,6 +294,9 @@ export class RoutingDefinition extends Schema.Class<RoutingDefinition>(
       url: destination.url,
       timeoutSeconds: destination.timeoutSeconds ?? defaultTimeoutSeconds,
       via: destination.via ?? "dispatch",
+      ...(destination.retries === undefined
+        ? {}
+        : { retries: destination.retries }),
     };
   }
 

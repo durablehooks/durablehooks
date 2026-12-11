@@ -4,8 +4,10 @@
  * `test/site/Pages.test.ts`.
  */
 import { describe, expect, it } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { HttpServerResponse } from "effect/http";
+import { site as docsSite } from "../../src/site/Docs.ts";
+import * as Favicon from "../../src/worker/Favicon.ts";
 import * as Links from "../../src/site/Links.ts";
 import * as Render from "../../src/site/Render.ts";
 import * as Site from "../../src/worker/Site.ts";
@@ -66,6 +68,8 @@ describe("pages", () => {
     const other = Site.make({
       pages: new Map([["/about", "<p>About</p>"]]),
       texts: new Map(),
+      markdown: new Map(),
+      xml: new Map(),
       scripted: new Set(),
       notFound: "<p>Nothing</p>",
     });
@@ -85,7 +89,7 @@ describe("pages", () => {
     );
 
     expect(rendered.pages.get("/")).toContain(
-      'href="https://example.com/fork#readme"',
+      'href="https://example.com/fork"',
     );
     expect(rendered.pages.get("/")).not.toContain(Links.repository);
   });
@@ -128,6 +132,234 @@ describe("the docs", () => {
     expect(
       site.respond({ method: "HEAD", path: "/docs/llms.txt" }).body,
     ).toBeNull();
+  });
+});
+
+const origin = "https://durablehooks.test";
+const hosted = await Effect.runPromise(
+  Site.render(Links.defaults, Option.some(origin)),
+);
+
+describe("for crawlers", () => {
+  const fetch = (path: string, ifNoneMatch?: string) =>
+    hosted.respond({ method: "GET", path, ifNoneMatch });
+
+  it("the sitemap is XML, cached as the pages are", () => {
+    const reply = fetch("/sitemap.xml");
+
+    expect(reply.status).toBe(200);
+    expect(reply.headers["content-type"]).toBe(
+      "application/xml; charset=utf-8",
+    );
+    expect(reply.headers["cache-control"]).toBe(
+      "public, max-age=0, must-revalidate",
+    );
+    expect(reply.headers["x-content-type-options"]).toBe("nosniff");
+    expect(fetch("/sitemap.xml", reply.headers.etag).status).toBe(304);
+    expect(
+      hosted.respond({ method: "HEAD", path: "/sitemap.xml" }).body,
+    ).toBeNull();
+  });
+
+  it("the sitemap lists the site's pages and every docs page, each whole", () => {
+    const body = bodyOf(fetch("/sitemap.xml"));
+    const listed = Array.from(
+      body.matchAll(/<loc>([^<]+)<\/loc>/g),
+      (match) => match[1],
+    );
+    const docs = docsSite.navigation.flatMap((group) =>
+      group.pages.map((name) => (name === "index" ? "/docs" : `/docs/${name}`)),
+    );
+
+    expect(body.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(
+      true,
+    );
+    expect(body).toContain(
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    );
+    expect(listed.sort()).toEqual(
+      ["/", "/pricing", ...docs].map((path) => `${origin}${path}`).sort(),
+    );
+    // A page's Markdown is an alternate of it: the HTML is what is indexed.
+    expect(listed.filter((address) => address?.endsWith(".md"))).toEqual([]);
+    // Every address it lists is a page the site serves.
+    for (const address of listed) {
+      expect(fetch((address ?? "").slice(origin.length)).status).toBe(200);
+    }
+  });
+
+  it("robots.txt keeps crawlers out of the dashboard and names the sitemap", () => {
+    const reply = fetch("/robots.txt");
+
+    expect(reply.status).toBe(200);
+    expect(reply.headers["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(reply.headers["cache-control"]).toBe(
+      "public, max-age=0, must-revalidate",
+    );
+    expect(bodyOf(reply).split("\n")).toEqual([
+      "User-agent: *",
+      "Disallow: /app/",
+      "",
+      `Sitemap: ${origin}/sitemap.xml`,
+      "",
+    ]);
+  });
+
+  it("with no origin known, there is no sitemap and robots.txt names none", () => {
+    expect(get("/sitemap.xml").status).toBe(404);
+    expect(bodyOf(get("/robots.txt"))).toBe("User-agent: *\nDisallow: /app/\n");
+  });
+
+  it("the icon is cached for a week by the asset layer, where it is served", () => {
+    // `/favicon.ico` is a static file, answered before the site is asked;
+    // these are the rules the asset layer is given for it.
+    const lines = Favicon.headersRule.trimEnd().split("\n");
+
+    expect(lines[0]).toBe("/favicon.ico");
+    expect(lines.slice(1)).toEqual([
+      "  Cache-Control: public, max-age=604800",
+      "  X-Content-Type-Options: nosniff",
+    ]);
+  });
+});
+
+describe("for agents", () => {
+  const markdownOf = (path: string) =>
+    path === "/docs" ? "/docs.md" : `${path}.md`;
+
+  it("each docs page's Markdown is served beside it, as Markdown", () => {
+    for (const path of ["/docs", "/docs/routing", "/docs/cli"]) {
+      const reply = get(markdownOf(path));
+
+      expect(reply.status).toBe(200);
+      expect(reply.headers["content-type"]).toBe(
+        "text/markdown; charset=utf-8",
+      );
+      expect(reply.headers["cache-control"]).toBe(
+        "public, max-age=0, must-revalidate",
+      );
+      expect(reply.headers["content-security-policy"]).toBe(
+        Site.contentSecurityPolicy,
+      );
+      expect(reply.headers["x-content-type-options"]).toBe("nosniff");
+      expect(bodyOf(reply).startsWith("# ")).toBe(true);
+      expect(get(markdownOf(path), reply.headers.etag).status).toBe(304);
+      expect(
+        site.respond({ method: "HEAD", path: markdownOf(path) }).body,
+      ).toBeNull();
+    }
+    expect(bodyOf(get("/docs/cli.md"))).toContain("dh login");
+  });
+
+  it("names the HTML page as canonical on each Markdown answer, with an origin", () => {
+    for (const path of ["/docs", "/docs/cli"]) {
+      const reply = hosted.respond({ method: "GET", path: markdownOf(path) });
+      expect(reply.headers.link).toBe(`<${origin}${path}>; rel="canonical"`);
+      expect(reply.headers["x-robots-tag"]).toBeUndefined();
+      expect(
+        hosted.respond({
+          method: "GET",
+          path: markdownOf(path),
+          ifNoneMatch: reply.headers.etag,
+        }).headers.link,
+      ).toBe(`<${origin}${path}>; rel="canonical"`);
+      // With no origin known, no address is guessed.
+      expect(get(markdownOf(path)).headers.link).toBeUndefined();
+    }
+    // Only the Markdown names another address as canonical.
+    expect(
+      hosted.respond({ method: "GET", path: "/docs/cli" }).headers.link,
+    ).toBeUndefined();
+  });
+
+  it("answers Markdown it does not have with the 404 page", () => {
+    for (const path of [
+      "/docs/nope.md",
+      "/docs/index.md",
+      "/index.md",
+      "/pricing.md",
+    ]) {
+      const reply = get(path);
+      expect({ path, status: reply.status }).toEqual({ path, status: 404 });
+      expect(bodyOf(reply)).toContain("Page not found");
+    }
+  });
+
+  for (const [name, served, prefix] of [
+    ["with an origin", hosted, origin],
+    ["with none", site, ""],
+  ] as const) {
+    it(`llms.txt and llms-full.txt are text, and link only to what the site serves, ${name}`, () => {
+      for (const path of ["/llms.txt", "/llms-full.txt", "/docs/llms.txt"]) {
+        const reply = served.respond({ method: "GET", path });
+        expect(reply.status).toBe(200);
+        expect(reply.headers["content-type"]).toBe("text/plain; charset=utf-8");
+        // Every link, and each page's address in llms-full.txt. The pages'
+        // own links there are as their Markdown has them: a path, or a
+        // heading of the same page; a link to another site is not this
+        // origin's to serve.
+        const full = path === "/llms-full.txt";
+        const linked = Array.from(
+          bodyOf(reply).matchAll(/\]\(([^)\s]+)\)|^Source: (\S+)$/gm),
+          (match) => match[1] ?? match[2] ?? "",
+        ).filter(
+          (address) =>
+            !(full && address.startsWith("#")) &&
+            (!/^https?:/.test(address) || address.startsWith(`${prefix}/`)),
+        );
+        expect(linked.length).toBeGreaterThan(10);
+        for (const address of linked) {
+          const whole = address.startsWith(`${prefix}/`);
+          expect({
+            from: path,
+            address,
+            whole: whole || (full && address.startsWith("/")),
+          }).toEqual({ from: path, address, whole: true });
+          const at =
+            (whole ? address.slice(prefix.length) : address).split("#")[0] ??
+            "";
+          // The dashboard, which the Worker answers before the site.
+          if (at === "/app" || at.startsWith("/app/")) {
+            continue;
+          }
+          expect({
+            from: path,
+            address,
+            status: served.respond({ method: "GET", path: at }).status,
+          }).toEqual({ from: path, address, status: 200 });
+        }
+      }
+    });
+  }
+
+  it("llms.txt names the site, its pages, and links each docs page's Markdown", () => {
+    const body = bodyOf(get("/llms.txt"));
+
+    expect(body.startsWith("# Durablehooks\n\n> ")).toBe(true);
+    expect(body).toContain("- [Home](/): ");
+    expect(body).toContain("- [Pricing](/pricing): ");
+    expect(body).toContain("(/llms-full.txt)");
+    for (const group of docsSite.navigation) {
+      expect(body).toContain(`## ${group.title}\n`);
+    }
+    expect(body).toContain("(/docs/cli.md)");
+    expect(body).not.toContain("(/docs/cli)");
+  });
+
+  it("llms-full.txt is every docs page's Markdown, in reading order", () => {
+    const body = bodyOf(get("/llms-full.txt"));
+    const docs = docsSite.navigation.flatMap((group) =>
+      group.pages.map((name) => (name === "index" ? "/docs" : `/docs/${name}`)),
+    );
+    const starts = docs.map((path) =>
+      body.indexOf(`---\n\nSource: ${path}\n\n# `),
+    );
+
+    expect(starts.every((start) => start > 0)).toBe(true);
+    expect(starts).toEqual([...starts].sort((a, b) => a - b));
+    for (const path of docs) {
+      expect(body).toContain(bodyOf(get(markdownOf(path))).trim());
+    }
   });
 });
 
@@ -265,7 +497,6 @@ describe("other requests", () => {
     "/sign-up",
     "/device",
     "/portal/abc",
-    "/favicon.ico",
   ]) {
     it(`${path} is the 404 page`, () => {
       const reply = get(path);

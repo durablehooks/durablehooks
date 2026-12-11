@@ -18,7 +18,6 @@ import {
   type ApiClient,
   clientFor,
   dh,
-  noApi,
   printJson,
   rememberedApi,
 } from "../Dh.ts";
@@ -109,11 +108,7 @@ export const login = Command.make(
   },
   Effect.fn(function* ({ noBrowser }) {
     const root = yield* dh;
-    const known = yield* rememberedApi;
-    if (Option.isNone(known)) {
-      return yield* noApi;
-    }
-    const where = known.value;
+    const where = yield* rememberedApi;
 
     const anonymous = yield* clientFor(where.url, Option.none());
     const who = yield* anonymous.session.whoami().pipe(

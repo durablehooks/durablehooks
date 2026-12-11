@@ -762,6 +762,12 @@ export const ConnectionsPageNoDeps = Html.component({
         destination?.timeoutSeconds === undefined
           ? null
           : `${destination.timeoutSeconds} s to answer`,
+        // A machine's delivery is never retried, whatever routing says.
+        listen || destination?.retries === undefined
+          ? null
+          : destination.retries === 0
+            ? "no retries"
+            : `${destination.retries} ${destination.retries === 1 ? "retry" : "retries"}`,
       ].filter((fact) => fact !== null);
       return TableRow(h, {
         marked: state !== null && DestinationHealth.needsPerson(state),
@@ -797,12 +803,19 @@ export const ConnectionsPageNoDeps = Html.component({
                       }),
                     ),
                 ),
+                // The address gives way to the facts, so a long one does
+                // not push them out of the row.
                 h.div
-                  .class(cn("truncate text-xs text-muted-foreground"))
-                  .attr("title", url)
+                  .class(cn("flex min-w-0 text-xs text-muted-foreground"))
                   .children(
-                    h.span.class(cn("font-mono")).children(url),
-                    facts.length > 0 && ` · ${facts.join(" · ")}`,
+                    h.span
+                      .class(cn("truncate font-mono"))
+                      .attr("title", url)
+                      .children(url),
+                    facts.length > 0 &&
+                      h.span
+                        .class(cn("shrink-0 whitespace-pre"))
+                        .children(` · ${facts.join(" · ")}`),
                   ),
               ),
             ),
@@ -840,6 +853,9 @@ export const ConnectionsPageNoDeps = Html.component({
                           ...(destination.timeoutSeconds === undefined
                             ? {}
                             : { timeoutSeconds: destination.timeoutSeconds }),
+                          ...(destination.retries === undefined
+                            ? {}
+                            : { retries: destination.retries }),
                           ...(destination.via === undefined
                             ? {}
                             : { via: destination.via }),

@@ -29,6 +29,7 @@ import type { IssueStep } from "@durablehooks/delivery/domain/IssueStep";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { SentHeaders } from "@durablehooks/delivery/domain/SentHeaders";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as Hour from "@durablehooks/usage/domain/Hour";
 import { and, asc, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as BoundParameters from "./BoundParameters.ts";
@@ -212,8 +213,8 @@ const changes = (delivery: Delivery) => {
  * up). `ready_at` is `NULL` on deliveries from before retries, which were
  * ready when they were created. Without statistics,
  * which nothing ever gathers in an environment's database, SQLite's planner
- * prefers `deliveries_status_id` instead, and walks every pending delivery.
- * So the index is named with `INDEXED BY`: SQLite then uses it or refuses
+ * may prefer another index, such as `deliveries_pending_due_at`, and walk
+ * every pending delivery. So the index is named with `INDEXED BY`: SQLite then uses it or refuses
  * the statement, and never quietly reads another. The condition is written
  * into the SQL as well, because SQLite uses a partial index only when it
  * can see that the query implies the index's own.
@@ -271,9 +272,9 @@ export const pendingForMachineQuery = (db: Database["Service"]) =>
  * Only pending deliveries are in `deliveries_pending_due_at`, so the sweep
  * reads a few rows however many an environment has settled. As with
  * `oldestForMachineQuery`, writing the index's condition out is not enough
- * on its own: with no statistics SQLite prefers `deliveries_status_request_id`,
- * which begins with `status` too, and sorts every pending delivery to find
- * the earliest. So the index is named with `INDEXED BY`, and read in
+ * on its own: with no statistics SQLite may prefer another index (an index
+ * that began with `status` once had it sort every pending delivery to find
+ * the earliest). So the index is named with `INDEXED BY`, and read in
  * `due_at` order up to the limit.
  */
 export const dueQuery = (
@@ -368,8 +369,8 @@ export const latestAttemptQuery = (
  * What `lastAttemptTo` reads for a destination `destination_attempts` has
  * no row of, tried only before it was kept: the last attempt of its newest
  * delivery that has had one. Its deliveries newest first on
- * `deliveries_destination_id`, named so the planner never prefers an index
- * that begins with `status`, past those not yet tried, to the first that
+ * `deliveries_destination_id`, named so the planner never prefers another
+ * index, past those not yet tried, to the first that
  * was; then its attempts on `attempts_delivery_id`, the last one.
  * Exported so a test can read its plan.
  */
@@ -395,16 +396,116 @@ export const lastAttemptQuery = (
     .limit(1);
 
 /**
+ * Where the deliveries in one state are read from, for a list and a count.
+ * The state is written into the SQL, not bound, as `pending` is everywhere
+ * else: one of four known words, picked here, never the caller's text,
+ * and SQLite uses a partial index only when it can see its condition.
+ *
+ * - Pending: `deliveries_pending_due_at`, named with `INDEXED BY` so the
+ *   planner, which has no statistics in an environment's database, never
+ *   walks the table instead. It holds only what is pending, in `due_at`
+ *   order, so a list reads every pending delivery and sorts them: few,
+ *   since a delivery is pending only until it settles.
+ * - Failed: `deliveries_failed_id`, in `id` order, named the same way.
+ * - Cancelled: `deliveries_cancelled_id`, the same, written only by a
+ *   cancel.
+ * - Delivered: nearly every row, so the primary key from the newest down
+ *   (or `deliveries_destination_id` for one destination) finds a page
+ *   after reading little more than it. No index of it is kept, since one
+ *   would be written by every claim and attempt.
+ */
+const inState = (status: DeliveryStatus) =>
+  ({
+    pending: {
+      from: sql`deliveries INDEXED BY deliveries_pending_due_at`,
+      where: sql`status = 'pending'`,
+      newestFirst: sql``,
+    },
+    failed: {
+      from: sql`deliveries INDEXED BY deliveries_failed_id`,
+      where: sql`status = 'failed'`,
+      newestFirst: sql` ORDER BY id DESC`,
+    },
+    cancelled: {
+      from: sql`deliveries INDEXED BY deliveries_cancelled_id`,
+      where: sql`status = 'cancelled'`,
+      newestFirst: sql` ORDER BY id DESC`,
+    },
+    delivered: {
+      from: sql`deliveries`,
+      where: sql`status = 'delivered'`,
+      newestFirst: sql` ORDER BY id DESC`,
+    },
+  })[status];
+
+/**
+ * The query behind `list`, exported so a test can read its plan. Narrowed
+ * to a state, the page's identifiers are read where `inState` says, then
+ * its rows by primary key.
+ */
+export const listQuery = (
+  db: Database["Service"],
+  query: {
+    readonly limit: number;
+    readonly before: DeliveryId | undefined;
+    readonly notBefore: DeliveryId | undefined;
+    readonly status: DeliveryStatus | undefined;
+    readonly destination: string | undefined;
+  },
+) => {
+  const bounds = and(
+    query.before ? lt(deliveries.id, query.before) : undefined,
+    query.notBefore ? gte(deliveries.id, query.notBefore) : undefined,
+    query.destination === undefined
+      ? undefined
+      : eq(deliveries.destination, query.destination),
+  );
+  if (query.status === undefined) {
+    return db
+      .select()
+      .from(deliveries)
+      .where(bounds)
+      .orderBy(desc(deliveries.id))
+      .limit(query.limit);
+  }
+  const { from, where } = inState(query.status);
+  const before =
+    query.before === undefined ? sql`` : sql` AND id < ${query.before}`;
+  const notBefore =
+    query.notBefore === undefined ? sql`` : sql` AND id >= ${query.notBefore}`;
+  const destination =
+    query.destination === undefined
+      ? sql``
+      : sql` AND destination = ${query.destination}`;
+  return db
+    .select()
+    .from(deliveries)
+    .where(
+      inArray(
+        deliveries.id,
+        sql`(
+          SELECT id FROM ${from}
+          WHERE ${where}${before}${notBefore}${destination}
+          ORDER BY id DESC
+          LIMIT ${query.limit}
+        )`,
+      ),
+    )
+    .orderBy(desc(deliveries.id));
+};
+
+/**
  * The query behind `count`, exported so a test can read its plan.
  *
  * It counts the rows of a subquery that stops at `limit`, so it reads no
  * more than that many matches however many there are: `count(*)` over the
- * state itself would read every one. The subquery walks
- * `deliveries_status_id` from the newest down, named with `INDEXED BY` so
- * the planner, which has no statistics in an environment's database, never
- * walks the whole table for a destination instead. The state is written
- * into the SQL, not bound, as `pending` is everywhere else: one of three
- * known words, picked here, never the caller's text.
+ * state itself would read every one. The subquery reads where `inState`
+ * says, from the newest down where that is the order it is kept in
+ * (`newestFirst`): failed ones off their index, delivered ones off the
+ * primary key, so a destination that recovered after many failures does
+ * not have every failure read to reach what it delivered since. Pending
+ * ones are read in their index's own order, by `due_at`: the count up to
+ * the cap is the same in any order, and ordering them would sort them.
  */
 export const countQuery = (query: {
   readonly limit: number;
@@ -412,11 +513,7 @@ export const countQuery = (query: {
   readonly status: DeliveryStatus;
   readonly destination: string | undefined;
 }) => {
-  const status = {
-    pending: sql`status = 'pending'`,
-    delivered: sql`status = 'delivered'`,
-    failed: sql`status = 'failed'`,
-  }[query.status];
+  const { from, where, newestFirst } = inState(query.status);
   const notBefore =
     query.notBefore === undefined ? sql`` : sql` AND id >= ${query.notBefore}`;
   const destination =
@@ -425,9 +522,8 @@ export const countQuery = (query: {
       : sql` AND destination = ${query.destination}`;
   return sql<{ count: number }>`
     SELECT count(*) AS count FROM (
-      SELECT 1 FROM deliveries INDEXED BY deliveries_status_id
-      WHERE ${status}${notBefore}${destination}
-      ORDER BY id DESC
+      SELECT 1 FROM ${from}
+      WHERE ${where}${notBefore}${destination}${newestFirst}
       LIMIT ${query.limit}
     )
   `;
@@ -512,23 +608,7 @@ export const layer = Layer.effect(
       readonly status: DeliveryStatus | undefined;
       readonly destination: string | undefined;
     }) {
-      const rows = yield* db
-        .select()
-        .from(deliveries)
-        .where(
-          and(
-            query.before ? lt(deliveries.id, query.before) : undefined,
-            query.notBefore ? gte(deliveries.id, query.notBefore) : undefined,
-            query.status === undefined
-              ? undefined
-              : eq(deliveries.status, query.status),
-            query.destination === undefined
-              ? undefined
-              : eq(deliveries.destination, query.destination),
-          ),
-        )
-        .orderBy(desc(deliveries.id))
-        .limit(query.limit);
+      const rows = yield* listQuery(db, query);
       const decoded = yield* decodeDeliveryRows(rows);
       return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.list"));
@@ -592,10 +672,9 @@ export const layer = Layer.effect(
       const rows = yield* db
         .select({ count: count() })
         .from(deliveries)
-        // Any index that begins with `status` counts these without reading
-        // a row, so which one SQLite picks does not matter here, unlike for
-        // `due` and `nextDue`.
-        .where(eq(deliveries.status, "pending"));
+        // Written out, not bound, so the partial index of pending ones,
+        // which counts them without reading a row, can be seen to match.
+        .where(sql`${deliveries.status} = 'pending'`);
       return yield* decodeCount(rows[0]?.count ?? 0);
     }).pipe(
       failAs("DeliveryRepository.pendingCount"),
@@ -762,10 +841,14 @@ export const layer = Layer.effect(
         encode: encodeEvent,
         subjectId,
       });
-      // How many each request is given, so its count is added to once.
-      const added = new Map<RequestId, number>();
+      // How many each request is given, so its count is added to once, and
+      // when: a delivery is metered in the hour it was created.
+      const added = new Map<RequestId, { count: number; at: DateTime.Utc }>();
       for (const delivery of input.created) {
-        added.set(delivery.requestId, (added.get(delivery.requestId) ?? 0) + 1);
+        added.set(delivery.requestId, {
+          count: (added.get(delivery.requestId)?.count ?? 0) + 1,
+          at: delivery.createdAt,
+        });
       }
 
       yield* db.transaction((tx) =>
@@ -781,11 +864,32 @@ export const layer = Layer.effect(
             input.created.map(deliveryRow),
             (run) => tx.insert(deliveries).values(run),
           );
-          for (const [requestId, count] of added) {
-            yield* tx
+          // A test event's deliveries are on no meter: the update says
+          // which requests are, at no statement of its own. A replay
+          // creates its deliveries at one moment, so this is one upsert.
+          const hours = new Map<number, { count: number; at: DateTime.Utc }>();
+          for (const [requestId, { count, at }] of added) {
+            const updated = yield* tx
               .update(requests)
               .set({ deliveryCount: sql`${requests.deliveryCount} + ${count}` })
-              .where(eq(requests.id, requestId));
+              .where(eq(requests.id, requestId))
+              .returning({ test: requests.test });
+            if (updated.some((row) => !row.test)) {
+              const hour = Hour.millisOf(at);
+              hours.set(hour, {
+                count: (hours.get(hour)?.count ?? 0) + count,
+                at,
+              });
+            }
+          }
+          for (const { count, at } of hours.values()) {
+            const counted = MeterRows.deliveriesCreated(at, count);
+            if (counted !== undefined) {
+              yield* tx
+                .insert(usageHours)
+                .values(counted.values)
+                .onConflictDoUpdate(counted.onConflict);
+            }
           }
           yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
             tx.insert(changeLog).values(run),

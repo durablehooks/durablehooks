@@ -87,14 +87,23 @@ export const unroutedShown = 3;
 
 /**
  * The sources routing does not name that the map draws, of those the
- * sources' overview lists (`inRouting` false), in its order, the busiest
- * first.
+ * sources' overview lists (`inRouting` false): the busiest first, by what
+ * each received, and by name among equals. The overview lists its sources
+ * by name, so its first few are not the busiest.
  */
 export const unroutedOf = (
-  listed: ReadonlyArray<{ readonly name: string; readonly inRouting: boolean }>,
+  listed: ReadonlyArray<{
+    readonly name: string;
+    readonly inRouting: boolean;
+    readonly counts: { readonly received: number };
+  }>,
 ): ReadonlyArray<string> =>
   listed
     .filter((source) => !source.inRouting)
+    .sort(
+      (a, b) =>
+        b.counts.received - a.counts.received || a.name.localeCompare(b.name),
+    )
     .slice(0, unroutedShown)
     .map((source) => source.name);
 

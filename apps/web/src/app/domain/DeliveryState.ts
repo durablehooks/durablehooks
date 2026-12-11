@@ -1,6 +1,6 @@
 /**
- * Where a delivery stands, as a person needs to read it. The API has three
- * statuses; a person needs a fourth: a pending delivery that has been
+ * Where a delivery stands, as a person needs to read it. The API has four
+ * statuses; a person needs a fifth: a pending delivery that has been
  * attempted and is waiting out the wait before its next attempt is
  * retrying, and says when that attempt is. Nothing is stored for it: it is
  * read off the delivery and the time now, so a screen that is drawn again
@@ -27,7 +27,9 @@ export type DeliveryState =
    * Owed an attempt now: none has been made, it was replayed, or the wait
    * for its retry is over and it is about to be sent.
    */
-  | { readonly _tag: "Pending"; readonly attempts: number };
+  | { readonly _tag: "Pending"; readonly attempts: number }
+  /** Stopped by hand before it settled: never attempted again. */
+  | { readonly _tag: "Cancelled"; readonly attempts: number };
 
 /** The state of `delivery` at `now`. */
 export const of = (
@@ -40,6 +42,8 @@ export const of = (
       return { _tag: "Delivered", attempts };
     case "failed":
       return { _tag: "Failed", attempts };
+    case "cancelled":
+      return { _tag: "Cancelled", attempts };
     case "pending":
       return attempts > 0 && DateTime.isGreaterThan(delivery.readyAt, now)
         ? { _tag: "Retrying", attempts, nextAttemptAt: delivery.readyAt }
@@ -73,6 +77,8 @@ export const headline = (state: DeliveryState): string => {
       return "Retrying";
     case "Pending":
       return "Pending";
+    case "Cancelled":
+      return "Cancelled";
   }
 };
 

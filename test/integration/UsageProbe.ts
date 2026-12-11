@@ -169,6 +169,10 @@ export default class UsageProbe extends Cloudflare.Worker<UsageProbe>()(
               return environment
                 .getDelivery((argument ?? "") as DeliveryId)
                 .pipe(Effect.flatMap(Schema.encodeEffect(DeliveryDetailWire)));
+            case "replay":
+              return environment
+                .replayRequest((argument ?? "") as RequestId, null)
+                .pipe(Effect.as(null));
             case "verify":
               return environment
                 .verifyRequest((argument ?? "") as RequestId)

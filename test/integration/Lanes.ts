@@ -19,8 +19,9 @@
  *   reads a canary (a stand-in the file starts).
  * - `destinations` refuses addresses on this machine, which every other
  *   file's receivers are; `secrets-key` deploys its stack again with other
- *   keyrings, and walks every environment there is; `usage-object` is a
- *   stack of its own making, with a probe in the meter's place.
+ *   keyrings, and walks every environment there is; `retention` deploys
+ *   its stack again with a shorter retention; `usage-object` is a stack of
+ *   its own making, with a probe in the meter's place.
  * - `local-d1` deploys nothing.
  *
  * A setting that differs between the files of a lane (who may sign up, who
@@ -93,6 +94,7 @@ export const owned: ReadonlyArray<string> = [
   "DURABLEHOOKS_SLACK_BOT_TOKEN",
   "DURABLEHOOKS_SLACK_API_URL",
   "DURABLEHOOKS_DOMAIN",
+  "DURABLEHOOKS_RETENTION_DAYS",
 ];
 
 const passkeys = ["owner", "other", "disabled", "removes", "tenant"];
@@ -211,6 +213,14 @@ export const lanes = {
       DURABLEHOOKS_SIGNUP_ALLOWLIST: person("secrets-key", "tenant"),
       // Deployed again with others, inside its tests (`Stack.redeploy`).
       DURABLEHOOKS_SECRETS_KEYRING: "1:sealing",
+    },
+  },
+  retention: {
+    files: ["retention.test.ts"],
+    settings: {
+      DURABLEHOOKS_AUTH: "false",
+      // Shortened to two days inside its test (`Stack.redeploy`).
+      DURABLEHOOKS_RETENTION_DAYS: "30",
     },
   },
   "usage-object": {

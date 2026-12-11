@@ -12,6 +12,7 @@ import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import {
   type AttemptOutcome,
+  keptHeaders,
   Responded,
   TimedOut,
   Unreachable,
@@ -1656,5 +1657,112 @@ describe("A delivery goes where its destination points when it is sent", () => {
 
       expect(job.url).toBe("http://localhost:3001/mine");
     }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("A destination's own retries, and its Retry-After", () => {
+  /** A 503 asking, with `Retry-After`, for a wait. */
+  const asking = (retryAfter: string) =>
+    new Responded({
+      status: 503,
+      contentType: null,
+      bodyExcerpt: new Uint8Array(),
+      headers: keptHeaders([["retry-after", retryAfter]]),
+    });
+
+  it.effect(
+    "with no retries, a failed attempt fails the delivery at once",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* routingHas({ ...billing, retries: 0 });
+        const { deliveryId } = yield* receiveFor(billing);
+
+        const settled = yield* attempt(deliveryId, serverError);
+
+        expect(settled.status).toBe("failed");
+        expect(settled.retries).toBe(0);
+      }).pipe(drawing(0), Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "follows routing as it is when each wait is decided: cut short, or past the schedule's end",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* DeliveryReads;
+        yield* TestClock.setTime(start);
+        // A schedule of two waits of a second, as the stacks under test have.
+        yield* routingHas({ ...billing, retries: 3 });
+        const { deliveryId } = yield* receiveFor(billing);
+        const tries = yield* Effect.forEach([1, 2, 3, 4], () =>
+          Effect.gen(function* () {
+            const settled = yield* attempt(deliveryId, serverError);
+            yield* TestClock.adjust("1 second");
+            return settled.status;
+          }),
+        );
+        // Three retries on a schedule of two: the third waits the last again.
+        expect(tries).toEqual(["pending", "pending", "pending", "failed"]);
+
+        yield* routingHas({ ...billing, retries: 1 });
+        const { deliveryId: other } = yield* receiveFor(billing);
+        yield* attempt(other, serverError);
+        yield* TestClock.adjust("1 second");
+        // Routing says no retries now: the next failure ends it.
+        yield* routingHas({ ...billing, retries: 0 });
+        const ended = yield* attempt(other, serverError);
+        expect(ended.status).toBe("failed");
+        expect((yield* reads.get(other)).attempts).toHaveLength(2);
+      }).pipe(
+        drawing(0),
+        Effect.provide(
+          testLayerWith([Duration.seconds(1), Duration.seconds(1)]),
+        ),
+      ),
+  );
+
+  it.effect(
+    "a wait Retry-After asks for, longer than the schedule's, is the wait, and the log says so",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+
+        const retried = yield* attempt(deliveryId, asking("600"));
+        const log = yield* logOf(deliveryId);
+
+        expect(retried.status).toBe("pending");
+        expect(DateTime.formatIso(retried.readyAt)).toBe(after("10 minutes"));
+        expect(retried.dueAt && DateTime.formatIso(retried.dueAt)).toBe(
+          after("10 minutes"),
+        );
+        expect(
+          log.find((row) => row.kind === "AttemptRecorded")?.payload,
+        ).toMatchObject({
+          nextAttemptAt: after("10 minutes"),
+          retryAfter: true,
+        });
+      }).pipe(drawing(0), Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "Retry-After never shortens a wait, nor saves a delivery with no retries left",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        const retried = yield* attempt(deliveryId, asking("1"));
+        expect(DateTime.formatIso(retried.readyAt)).toBe(after("30 seconds"));
+        expect(
+          (yield* logOf(deliveryId)).find(
+            (row) => row.kind === "AttemptRecorded",
+          )?.payload,
+        ).not.toHaveProperty("retryAfter");
+
+        yield* routingHas({ ...billing, retries: 0 });
+        const { deliveryId: last } = yield* receiveFor(billing);
+        const failed = yield* attempt(last, asking("600"));
+        expect(failed.status).toBe("failed");
+      }).pipe(drawing(0), Effect.provide(TestLayer)),
   );
 });

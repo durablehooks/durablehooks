@@ -3,7 +3,16 @@
  * address, each rendered once with Effect UI's server renderer and set in
  * a document. The docs are pages like the others, one for each page of the
  * compiled manifest, and `llms.txt` beside them is their table of contents
- * as text.
+ * as text. For crawlers, `robots.txt` keeps them out of the dashboard, and
+ * `sitemap.xml` lists every page, each by its whole address on the site's
+ * origin.
+ *
+ * For agents and answer engines, each docs page is also served as
+ * Markdown at its address with `.md` added, named in the page's head as
+ * its alternate; the site's own `llms.txt` and `llms-full.txt` are at the
+ * root (`LlmsTxt.ts`). For search engines and link previews, every page's
+ * head says its canonical address and its Open Graph and Twitter card
+ * tags, from the page's own title and description.
  *
  * The pages are static: what they show does not depend on who asks or
  * when. So the render keeps none of what a page that comes alive in the
@@ -17,13 +26,19 @@
  */
 import type * as DocsKit from "@durablehooks/docs-kit/Manifest";
 import { llmsTxt } from "@durablehooks/docs-kit/LlmsTxt";
+import {
+  markdownPath,
+  pageMarkdown,
+} from "@durablehooks/docs-kit/MarkdownPages";
 import { HtmlServer } from "@effect/ui/html";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import * as Head from "../Head.ts";
+import { homeHead, pricingHead } from "./Content.ts";
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
-import { makeDocsPage } from "./pages/DocsPage.ts";
+import * as SiteLlms from "./LlmsTxt.ts";
+import { docsHead, makeDocsPage } from "./pages/DocsPage.ts";
 import { HomePage } from "./pages/HomePage.ts";
 import { NotFoundPage } from "./pages/NotFoundPage.ts";
 import { PricingPage } from "./pages/PricingPage.ts";
@@ -32,8 +47,12 @@ import { PricingPage } from "./pages/PricingPage.ts";
 export interface Rendered {
   /** By path: `/`, `/pricing`, `/docs`, `/docs/cli`. */
   readonly pages: ReadonlyMap<string, string>;
-  /** Plain text by path: `/docs/llms.txt`. */
+  /** Plain text by path: `/llms.txt`, `/docs/llms.txt`, `/robots.txt`. */
   readonly texts: ReadonlyMap<string, string>;
+  /** Markdown by path: each docs page's, `/docs/cli.md`. */
+  readonly markdown: ReadonlyMap<string, MarkdownPage>;
+  /** XML by path: `/sitemap.xml`, when the site's origin is known. */
+  readonly xml: ReadonlyMap<string, string>;
   /**
    * The pages that load a script, the docs' (`Head.docsScript`), and are
    * served with the policy that allows it. Every other page runs nothing.
@@ -43,18 +62,76 @@ export interface Rendered {
 }
 
 /**
+ * A docs page's Markdown, and the whole address of the HTML page it is an
+ * alternate of, which its answer names as canonical so a search engine
+ * indexes the page and not the text. `null` where the site's origin is not
+ * known: an address is never guessed.
+ */
+export interface MarkdownPage {
+  readonly body: string;
+  readonly canonical: string | null;
+}
+
+/** What a page says of itself to a search engine and a link preview. */
+export interface Meta {
+  /** Its address on the site: `/`, `/docs/cli`. */
+  readonly path: string;
+  readonly title: string;
+  readonly description: string;
+  /** `article` for a docs page, `website` for the others. */
+  readonly type: "website" | "article";
+  /** Where its Markdown is, for a page that has one. */
+  readonly markdown?: string | undefined;
+}
+
+/**
+ * A page's canonical address, its Markdown alternate, and its Open Graph
+ * and Twitter card tags. The canonical address and `og:url` are whole
+ * addresses on the site's origin, so with no origin known they are left
+ * out rather than guessed. There is no image yet, so the card is the
+ * plain `summary` and no `og:image` is claimed.
+ */
+export const metaTags = (meta: Meta, origin: Option.Option<string>): string =>
+  [
+    ...Option.match(origin, {
+      onNone: () => [],
+      onSome: (site) => [
+        `<link rel="canonical" href="${Head.escape(`${site}${meta.path}`)}" />`,
+      ],
+    }),
+    ...(meta.markdown === undefined
+      ? []
+      : [
+          `<link rel="alternate" type="text/markdown" href="${Head.escape(meta.markdown)}" />`,
+        ]),
+    `<meta property="og:title" content="${Head.escape(meta.title)}" />`,
+    `<meta property="og:description" content="${Head.escape(meta.description)}" />`,
+    `<meta property="og:type" content="${meta.type}" />`,
+    `<meta property="og:site_name" content="Durablehooks" />`,
+    ...Option.match(origin, {
+      onNone: () => [],
+      onSome: (site) => [
+        `<meta property="og:url" content="${Head.escape(`${site}${meta.path}`)}" />`,
+      ],
+    }),
+    `<meta name="twitter:card" content="summary" />`,
+  ].join("\n    ");
+
+/**
  * A rendered page as a whole document. The page's own `head` gives the
  * title, the description and the language; `Head.ts` gives what every
- * document on this origin loads.
+ * document on this origin loads; `meta` what it says of itself to search
+ * engines and link previews, where it is a page at an address.
  */
 const document = (
   page: HtmlServer.Rendered<unknown>,
   script = "",
+  meta = "",
 ): string => `<!doctype html>
 <html ${page.htmlAttributes}>
   <head>
     ${Head.tags}
-    ${page.head}${script === "" ? "" : `\n    ${script}`}
+    ${page.head}${meta === "" ? "" : `\n    ${meta}`}${script === "" ? "" : `\n    ${script}`}
   </head>
   <body ${page.bodyAttributes}>
     ${page.html}
@@ -72,35 +149,99 @@ const options = { budget: 0, static: true } as const;
  * a 200. It is our own page that is broken, so the render dies instead.
  */
 const finished =
-  (name: string, script = "") =>
+  (name: string, script = "", meta = "") =>
   (rendered: HtmlServer.Rendered<unknown>): Effect.Effect<string> =>
     rendered.model === undefined
       ? Effect.die(new Error(`The site's ${name} page did not render.`))
-      : Effect.succeed(document(rendered, script));
+      : Effect.succeed(document(rendered, script, meta));
+
+/** Where the sitemap is, on the site's origin. */
+export const sitemapPath = "/sitemap.xml";
+
+/** Where `robots.txt` is. */
+export const robotsPath = "/robots.txt";
+
+const escapeXml = (value: string): string =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+
+/** The sitemap: each of these paths, by its whole address on `origin`. */
+export const sitemap = (origin: string, paths: ReadonlyArray<string>): string =>
+  `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${paths.map((path) => `  <url><loc>${escapeXml(`${origin}${path}`)}</loc></url>\n`).join("")}</urlset>
+`;
+
+/**
+ * `robots.txt`: crawlers are welcome everywhere but the dashboard, whose
+ * every address is the same document for someone signed out. It names
+ * the sitemap where the site's origin is known.
+ */
+export const robots = (origin: Option.Option<string>): string =>
+  [
+    "User-agent: *",
+    "Disallow: /app/",
+    ...Option.match(origin, {
+      onNone: () => [],
+      onSome: (site) => ["", `Sitemap: ${site}${sitemapPath}`],
+    }),
+    "",
+  ].join("\n");
 
 /**
  * Every page, rendered with these links. The docs are the manifest the
  * build compiled, unless a test gives its own.
+ *
+ * `origin` is the site's own address, as the stack binds it into the web
+ * Worker, for the sitemap, whose addresses must be whole, and each page's
+ * canonical address. Without it, as while the stack is planned, there is
+ * no sitemap, `robots.txt` names none, and no page names its canonical
+ * address; the `llms.txt` files link by path.
  *
  * The docs pages are rendered with the rest, so the first request an
  * isolate serves pays for all of them: a few milliseconds a page.
  */
 export const render = (
   links: Links,
+  origin: Option.Option<string> = Option.none(),
   given?: DocsKit.Manifest,
 ): Effect.Effect<Rendered> =>
   Effect.gen(function* () {
     const manifest = given ?? (yield* DocsManifest.load);
+    const site = Option.getOrElse(origin, () => "");
     const home = yield* HtmlServer.renderToHtml(
       HomePage,
       { links },
       options,
-    ).pipe(Effect.flatMap(finished("home")));
+    ).pipe(
+      Effect.flatMap(
+        finished(
+          "home",
+          "",
+          metaTags({ path: "/", type: "website", ...homeHead }, origin),
+        ),
+      ),
+    );
     const pricing = yield* HtmlServer.renderToHtml(
       PricingPage,
       { links },
       options,
-    ).pipe(Effect.flatMap(finished("pricing")));
+    ).pipe(
+      Effect.flatMap(
+        finished(
+          "pricing",
+          "",
+          metaTags(
+            { path: "/pricing", type: "website", ...pricingHead },
+            origin,
+          ),
+        ),
+      ),
+    );
     const notFound = yield* HtmlServer.renderToHtml(
       NotFoundPage,
       { links },
@@ -109,6 +250,15 @@ export const render = (
     const DocsPage = makeDocsPage(manifest);
     const docsPages: Array<readonly [string, string]> = [];
     for (const page of manifest.pages) {
+      const meta = metaTags(
+        {
+          path: page.path,
+          type: "article",
+          markdown: markdownPath(page.path),
+          ...docsHead(manifest, page),
+        },
+        origin,
+      );
       docsPages.push([
         page.path,
         yield* HtmlServer.renderToHtml(
@@ -116,13 +266,43 @@ export const render = (
           { links, path: page.path },
           options,
         ).pipe(
-          Effect.flatMap(finished(`docs ${page.path}`, Head.docsScriptTag)),
+          Effect.flatMap(
+            finished(`docs ${page.path}`, Head.docsScriptTag, meta),
+          ),
         ),
       ]);
     }
+    const pages = new Map([["/", home], ["/pricing", pricing], ...docsPages]);
     return {
-      pages: new Map([["/", home], ["/pricing", pricing], ...docsPages]),
-      texts: new Map([[llmsTxtPath, llmsTxt(manifest)]]),
+      pages,
+      texts: new Map([
+        [SiteLlms.llmsTxtPath, SiteLlms.llmsTxt(manifest, site)],
+        [SiteLlms.llmsFullTxtPath, SiteLlms.llmsFullTxt(manifest, site)],
+        [llmsTxtPath, llmsTxt(manifest, { origin: site })],
+        [robotsPath, robots(origin)],
+      ]),
+      // The sitemap lists `pages` alone: a page's Markdown is an
+      // alternate of it, and the HTML is the address to index.
+      markdown: new Map(
+        manifest.pages.map(
+          (page) =>
+            [
+              markdownPath(page.path),
+              {
+                body: pageMarkdown(manifest, page, { origin: site }),
+                canonical: Option.match(origin, {
+                  onNone: () => null,
+                  onSome: (whole) => `${whole}${page.path}`,
+                }),
+              },
+            ] as const,
+        ),
+      ),
+      xml: Option.match(origin, {
+        onNone: () => new Map(),
+        onSome: (site) =>
+          new Map([[sitemapPath, sitemap(site, Array.from(pages.keys()))]]),
+      }),
       scripted: new Set(docsPages.map(([path]) => path)),
       notFound,
     };

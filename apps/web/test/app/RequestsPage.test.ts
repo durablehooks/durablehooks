@@ -111,15 +111,23 @@ describe("RequestsPage", () => {
             source: "linear",
             deliveries: { pending: 0, delivered: 0, failed: 0 },
           }),
+          // Its one delivery cancelled by hand: routed, not "Not routed".
+          request(4, {
+            path: "/github",
+            source: "github",
+            deliveries: { pending: 0, delivered: 0, failed: 0, cancelled: 1 },
+          }),
         ],
         next: null,
       });
 
-      s.expect(HtmlLocator.role("row")).toHaveCount(4);
+      s.expect(HtmlLocator.role("row")).toHaveCount(5);
       s.expect(Locator.text("2 of 2 delivered")).toExist();
       s.expect(Locator.text("1 of 1 failed")).toExist();
+      s.expect(Locator.text("1 of 1 cancelled")).toExist();
+      s.expect(Locator.text("Not routed")).toHaveCount(1);
       s.expect(Locator.text("Not routed")).toExist();
-      s.expect(Locator.text("41s ago")).toHaveCount(3);
+      s.expect(Locator.text("41s ago")).toHaveCount(4);
       // Its size and identifier are its own page's, not a column's.
       s.expect(Locator.text("1.2 KB")).toBeAbsent();
       s.expect(
@@ -239,20 +247,30 @@ describe("RequestsPage", () => {
   );
 
   it.effect(
-    "shows each path the address names as a column, with a dash where a body has nothing",
+    "shows each path the address names as a column: a string unquoted, null apart from a dash where a body has nothing",
     () =>
       Effect.gen(function* () {
         // A path the API would refuse, in an address someone edited, is
         // passed over.
-        const search = { columns: "data.object.amount,$.bad,type" };
+        const search = {
+          columns: "data.object.amount,$.bad,data.object.customer,data.object",
+        };
         const s = yield* open(search);
         s.loaded("routing", routing).loaded("page", {
           items: [
             request(1, {
-              fields: { "data.object.amount": "1200", type: '"invoice.paid"' },
+              fields: {
+                "data.object.amount": "1200",
+                "data.object.customer": '"cus_Qe81"',
+                "data.object": '{"id":"in_1"}',
+              },
             }),
             request(2, {
-              fields: { "data.object.amount": null, type: null },
+              fields: {
+                "data.object.amount": null,
+                "data.object.customer": "null",
+                "data.object": null,
+              },
             }),
           ],
           next: null,
@@ -261,13 +279,25 @@ describe("RequestsPage", () => {
         s.expect(
           HtmlLocator.role("columnheader", { name: "data.object.amount" }),
         ).toExist();
-        s.expect(HtmlLocator.role("columnheader", { name: "type" })).toExist();
-        s.expect(HtmlLocator.role("columnheader")).toHaveCount(5);
+        s.expect(
+          HtmlLocator.role("columnheader", { name: "data.object.customer" }),
+        ).toExist();
+        s.expect(HtmlLocator.role("columnheader")).toHaveCount(6);
         s.expect(Locator.text("1200")).toExist();
-        s.expect(Locator.text('"invoice.paid"')).toExist();
-        s.expect(Locator.text("–")).toHaveCount(2);
+        // A string is its text: the API's JSON quotes are not shown.
+        s.expect(Locator.text("cus_Qe81")).toExist();
+        s.expect(Locator.text('"cus_Qe81"')).toBeAbsent();
+        s.expect(Locator.attr("title", "cus_Qe81")).toExist();
+        // An object is its JSON.
+        s.expect(Locator.text('{"id":"in_1"}')).toExist();
+        // JSON's null is said, apart from the dash of nothing at a path.
+        s.expect(Locator.text("null")).toHaveCount(1);
+        s.expect(Locator.text("—")).toHaveCount(2);
+        s.expect(Locator.attr("title", "Nothing at data.object")).toExist();
         // The list reads them, as the address names them once read.
-        expect(listArgs(route(search)).columns).toBe("data.object.amount,type");
+        expect(listArgs(route(search)).columns).toBe(
+          "data.object.amount,data.object.customer,data.object",
+        );
       }),
   );
 

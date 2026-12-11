@@ -3,7 +3,7 @@
  * request as it arrives (with its verdict when its source verifies, and
  * why a held one was held), each held request checked again and what came
  * of it, each attempt that failed and will be retried,
- * each delivery as it settles, and each issue as it opens and is resolved. The environment tells it each change as it
+ * each delivery as it settles or is cancelled, and each issue as it opens and is resolved. The environment tells it each change as it
  * is made, over a watcher's socket (`Tail.ts`); what each change prints is
  * decided in `TailRules.ts`, and this module says it, for a person.
  *
@@ -52,6 +52,8 @@ const lineOf = (event: TailRules.TailEvent, now: DateTime.Utc): string => {
       return IssueFormat.openedLine(event);
     case "IssueResolved":
       return IssueFormat.resolvedLine(event);
+    case "DeliveryCancelled":
+      return DeliveryFormat.cancelledLine(event);
   }
 };
 
