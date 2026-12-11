@@ -761,13 +761,15 @@ test(
         reason: "tenant asked",
       });
 
-    // One the ledger has heard from, which counts once more and is
-    // deleted at once.
+    // Delete one after the ledger has seen its latest delivery.
     yield* post(reported.slug, 2);
     yield* eventually(usageOf(cookie, reported.id), (usage) =>
       same(usage.totals, delivered(2)),
     );
     yield* post(reported.slug, 1);
+    yield* eventually(usageOf(cookie, reported.id), (usage) =>
+      same(usage.totals, delivered(3)),
+    );
     const deletedReported = yield* deleteEnvironment(reported);
     // One deleted the moment it counted: the ledger may hear of it first
     // from its final report.
