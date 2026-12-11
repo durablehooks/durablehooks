@@ -507,7 +507,7 @@ export const layer = Layer.effect(
             .insert(requestStats)
             .values(counted.values)
             .onConflictDoUpdate(counted.onConflict);
-          const metered = MeterRows.requestStored(request);
+          const metered = MeterRows.requestStored(request, owed.length);
           if (metered !== undefined) {
             yield* tx
               .insert(usageHours)
@@ -685,8 +685,13 @@ export const layer = Layer.effect(
           }
           if (released) {
             // Delivered now, so counted now, as one not held is when it
-            // arrives. Its `requests_rejected` stays: it was, then.
-            const metered = MeterRows.requestReleased(input.request, input.at);
+            // arrives, with its deliveries. Its `requests_rejected` stays:
+            // it was, then.
+            const metered = MeterRows.requestReleased(
+              input.request,
+              input.at,
+              input.deliveries.length,
+            );
             if (metered !== undefined) {
               yield* tx
                 .insert(usageHours)

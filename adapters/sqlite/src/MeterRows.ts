@@ -27,6 +27,7 @@ import { usageHours } from "./schema.ts";
 type MeterColumn =
   | "requests"
   | "requestBytes"
+  | "deliveries"
   | "attempts"
   | "relayAttempts"
   | "delivered"
@@ -52,39 +53,65 @@ const add = (
   };
 };
 
+/** `deliveries` added only when there are some, so a count reads as one. */
+const created = (count: number) => (count > 0 ? { deliveries: count } : {});
+
 /**
- * A request stored: one more, and its body's bytes, in the hour it came.
+ * A request stored: one more, and its body's bytes, in the hour it came,
+ * and the deliveries it was given (`owed`), in the same upsert, so a
+ * webhook writes one row of usage however many destinations it goes to.
  * One held by verification is counted apart, as rejected, and not as a
- * request or its bytes, so billing can leave it out (docs/signatures.md).
- * One that failed under `report` was delivered, and counts as any other.
+ * request or its bytes, so billing can leave it out (docs/signatures.md);
+ * it is given no delivery. One that failed under `report` was delivered,
+ * and counts as any other.
  *
  * A test event (`dh trigger`, **Send test event**) is sent by Durablehooks
- * itself, so none of its request's meters is counted: `undefined`, and
- * nothing is written. What delivering it sends is counted as any attempt.
+ * itself, so none of its request's meters is counted, its deliveries
+ * included: `undefined`, and nothing is written. What delivering it sends
+ * is counted as any attempt.
  */
-export const requestStored = (request: ReceivedRequest) =>
+export const requestStored = (request: ReceivedRequest, owed: number) =>
   request.test
     ? undefined
     : add(
         request.receivedAt,
         request.held
           ? { requestsRejected: 1 }
-          : { requests: 1, requestBytes: request.body.byteLength },
+          : {
+              requests: 1,
+              requestBytes: request.body.byteLength,
+              ...created(owed),
+            },
       );
 
 /**
  * A held request released when it was checked again: delivered now, so
- * counted now, at `at`, as one request and its bytes, as a request not
- * held is when it arrives. Its `requests_rejected`, counted when it
- * arrived, stays: it was held then. A test event's is not counted.
+ * counted now, at `at`, as one request, its bytes and the deliveries it is
+ * given (`owed`), as a request not held is when it arrives. Its
+ * `requests_rejected`, counted when it arrived, stays: it was held then. A
+ * test event's is not counted.
  */
 export const requestReleased = (
   request: ReceivedRequestSummary,
   at: DateTime.Utc,
+  owed: number,
 ) =>
   request.test
     ? undefined
-    : add(at, { requests: 1, requestBytes: request.bodySize });
+    : add(at, {
+        requests: 1,
+        requestBytes: request.bodySize,
+        ...created(owed),
+      });
+
+/**
+ * Deliveries a replay created, for requests that had none to a
+ * destination routing has connected since, counted in the hour they were
+ * created (`at`). `count` leaves out a test event's. A replay that only
+ * reopens deliveries creates none, and writes nothing here: `undefined`.
+ */
+export const deliveriesCreated = (at: DateTime.Utc, count: number) =>
+  count > 0 ? add(at, { deliveries: count }) : undefined;
 
 /**
  * An attempt recorded, counted in the hour it was recorded in, the moment

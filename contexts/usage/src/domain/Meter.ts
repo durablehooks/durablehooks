@@ -16,6 +16,13 @@ export const meters = [
   "requests",
   /** The bodies of those, in bytes. */
   "request_bytes",
+  /**
+   * Deliveries created for a request that is not a test event: when it is
+   * received, when a check again releases it, and when a replay of it
+   * gives it one to a destination routing has connected since. A replay
+   * that reopens a delivery, and a retry, create none.
+   */
+  "deliveries",
   /** Attempts the dispatcher made, a retry included. */
   "attempts",
   /** Attempts a machine running `dh listen` made. */

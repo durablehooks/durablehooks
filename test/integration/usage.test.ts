@@ -404,6 +404,7 @@ const same = (a: Record<string, number>, b: Record<string, number>) =>
 const delivered = (n: number) => ({
   requests: n,
   request_bytes: n * bodyBytes,
+  deliveries: n,
   attempts: n,
   delivered: n,
 });
@@ -670,6 +671,7 @@ test(
     const expected = {
       requests: 6,
       request_bytes: 6 * bodyBytes,
+      deliveries: 6,
       attempts: 5 + 3,
       delivered: 5,
       failed: 1,

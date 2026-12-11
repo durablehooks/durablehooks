@@ -29,6 +29,7 @@ import type { IssueStep } from "@durablehooks/delivery/domain/IssueStep";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { SentHeaders } from "@durablehooks/delivery/domain/SentHeaders";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as Hour from "@durablehooks/usage/domain/Hour";
 import { and, asc, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as BoundParameters from "./BoundParameters.ts";
@@ -833,10 +834,14 @@ export const layer = Layer.effect(
         encode: encodeEvent,
         subjectId,
       });
-      // How many each request is given, so its count is added to once.
-      const added = new Map<RequestId, number>();
+      // How many each request is given, so its count is added to once, and
+      // when: a delivery is metered in the hour it was created.
+      const added = new Map<RequestId, { count: number; at: DateTime.Utc }>();
       for (const delivery of input.created) {
-        added.set(delivery.requestId, (added.get(delivery.requestId) ?? 0) + 1);
+        added.set(delivery.requestId, {
+          count: (added.get(delivery.requestId)?.count ?? 0) + 1,
+          at: delivery.createdAt,
+        });
       }
 
       yield* db.transaction((tx) =>
@@ -852,11 +857,32 @@ export const layer = Layer.effect(
             input.created.map(deliveryRow),
             (run) => tx.insert(deliveries).values(run),
           );
-          for (const [requestId, count] of added) {
-            yield* tx
+          // A test event's deliveries are on no meter: the update says
+          // which requests are, at no statement of its own. A replay
+          // creates its deliveries at one moment, so this is one upsert.
+          const hours = new Map<number, { count: number; at: DateTime.Utc }>();
+          for (const [requestId, { count, at }] of added) {
+            const updated = yield* tx
               .update(requests)
               .set({ deliveryCount: sql`${requests.deliveryCount} + ${count}` })
-              .where(eq(requests.id, requestId));
+              .where(eq(requests.id, requestId))
+              .returning({ test: requests.test });
+            if (updated.some((row) => !row.test)) {
+              const hour = Hour.millisOf(at);
+              hours.set(hour, {
+                count: (hours.get(hour)?.count ?? 0) + count,
+                at,
+              });
+            }
+          }
+          for (const { count, at } of hours.values()) {
+            const counted = MeterRows.deliveriesCreated(at, count);
+            if (counted !== undefined) {
+              yield* tx
+                .insert(usageHours)
+                .values(counted.values)
+                .onConflictDoUpdate(counted.onConflict);
+            }
           }
           yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
             tx.insert(changeLog).values(run),

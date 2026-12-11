@@ -483,6 +483,11 @@ export const usageHours = sqliteTable(
     hour: integer("hour").primaryKey(),
     requests: meter("requests"),
     requestBytes: meter("request_bytes"),
+    /**
+     * Deliveries created for requests that are not test events. Counted
+     * from the migration that added it, with no backfill.
+     */
+    deliveries: meter("deliveries"),
     attempts: meter("attempts"),
     relayAttempts: meter("relay_attempts"),
     delivered: meter("delivered"),

@@ -23,6 +23,7 @@ const HourRow = Schema.Struct({
   hour: Schema.DateTimeUtcFromMillis,
   requests: MeterCount,
   requestBytes: MeterCount,
+  deliveries: MeterCount,
   attempts: MeterCount,
   relayAttempts: MeterCount,
   delivered: MeterCount,
@@ -57,6 +58,7 @@ const toMeterHour = (row: typeof HourRow.Type): MeterHour =>
     meters: {
       requests: row.requests,
       request_bytes: row.requestBytes,
+      deliveries: row.deliveries,
       attempts: row.attempts,
       relay_attempts: row.relayAttempts,
       delivered: row.delivered,

@@ -240,6 +240,7 @@ test(
     expect(counted[0]?.meters).toMatchObject({
       requests: 2,
       request_bytes: 2 * '{"type":"invoice.paid"}'.length,
+      deliveries: 0,
       attempts: 0,
     });
     const first = reports.find(holdsBoth);
@@ -320,6 +321,7 @@ test(
     expect(received.filter((sentTo) => sentTo === path)).toHaveLength(2);
     expect(reported[0]?.meters).toMatchObject({
       requests: 1,
+      deliveries: 1,
       attempts: 2,
       delivered: 1,
       failed: 0,
