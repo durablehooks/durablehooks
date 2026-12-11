@@ -13,6 +13,7 @@
         "@durablehooks/alerts": "workspace:*",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/api-worker": "workspace:*",
+        "@durablehooks/billing": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/dispatcher": "workspace:*",
         "@durablehooks/environment": "workspace:*",
@@ -457,6 +458,18 @@
         "@types/bun": "catalog:",
       },
     },
+    "contexts/billing": {
+      "name": "@durablehooks/billing",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/kernel": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "contexts/delivery": {
       "name": "@durablehooks/delivery",
       "version": "0.0.0",
@@ -721,6 +734,8 @@
     "@durablehooks/api": ["@durablehooks/api@workspace:packages/api"],
 
     "@durablehooks/api-worker": ["@durablehooks/api-worker@workspace:apps/api"],
+
+    "@durablehooks/billing": ["@durablehooks/billing@workspace:contexts/billing"],
 
     "@durablehooks/bootstrap": ["@durablehooks/bootstrap@workspace:bootstrap"],
 
