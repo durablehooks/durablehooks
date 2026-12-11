@@ -15,15 +15,15 @@ Last confirmed at: `d919cf3cc0093dd76f9aa603cbd59d645be9def4`
 
 ## What it promises, and the harm when it breaks
 
-| Invariant               | Promise                                                                                                                                                                                                                        | Harm                                                            |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| `NeverTwoSenders`       | No two senders hold a hand-out of one delivery at once: from being handed the job until reporting, within the lease.                                                                                                           | The tenant's app receives the same webhook twice, concurrently. |
-| `NeverBeforeReady`      | No sender sends before the `readyAt` of the delivery as it was handed out.                                                                                                                                                     | A retry goes out before its wait is over.                       |
-| `NeverUnsigned`         | Every job sent was signed for that hand-out.                                                                                                                                                                                   | An app that verifies our signature refuses the delivery.        |
-| `AttemptOnlyFromHolder` | An attempt is recorded only from the sender of the stored claim (or by the sweep giving up).                                                                                                                                   | A stray or forged `Outcome` settles a delivery nobody sent.     |
-| `NeverSentAfterCancel`  | Once a person cancels a delivery, nobody sends it until it is replayed: not the sender whose claim the cancel overtook, nor one handed it after.                                                                               | The app receives a webhook its owner stopped.                   |
-| `LateAttemptIgnored`    | An attempt reported by a sender whose hand-out a cancel overtook (a claim that lapsed while it sent, as a machine's may) neither settles the delivery nor schedules a retry, before or after a replay.                         | A cancelled delivery is sent again, or said delivered, unasked. |
-| `EveryPendingHasWakeup` | Unless paused, every pending delivery has a wake-up by its `dueAt` (or within `requeueAfter` of now, if due sooner), counting the alarm and every call in flight that will still ask for one, or a sweep or resume is running. | A delivery whose message is lost is never sent.                 |
+| Invariant               | Promise                                                                                                                                                                                                                                        | Harm                                                            |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `NeverTwoSenders`       | No two senders hold a hand-out of one delivery at once: from being handed the job until reporting, within the lease.                                                                                                                           | The tenant's app receives the same webhook twice, concurrently. |
+| `NeverBeforeReady`      | No sender sends before the `readyAt` of the delivery as it was handed out.                                                                                                                                                                     | A retry goes out before its wait is over.                       |
+| `NeverUnsigned`         | Every job sent was signed for that hand-out.                                                                                                                                                                                                   | An app that verifies our signature refuses the delivery.        |
+| `AttemptOnlyFromHolder` | An attempt is recorded only from the sender of the stored claim (or by the sweep giving up).                                                                                                                                                   | A stray or forged `Outcome` settles a delivery nobody sent.     |
+| `NeverSentAfterCancel`  | Once a person cancels a delivery, nobody sends it until it is replayed: not the sender whose claim the cancel overtook, nor one handed it after.                                                                                               | The app receives a webhook its owner stopped.                   |
+| `LateAttemptIgnored`    | An attempt reported by a sender whose hand-out a cancel overtook (a claim that lapsed while it sent, as a machine's may) neither settles the delivery nor schedules a retry, before or after a replay, until the delivery is handed out again. | A cancelled delivery is sent again, or said delivered, unasked. |
+| `EveryPendingHasWakeup` | Unless paused, every pending delivery has a wake-up by its `dueAt` (or within `requeueAfter` of now, if due sooner), counting the alarm and every call in flight that will still ask for one, or a sweep or resume is running.                 | A delivery whose message is lost is never sent.                 |
 
 `TypeOK` also holds `Delivery`'s own `lifecycle` check: a pending
 delivery is due, and not before it is ready, and a cancelled one has no
@@ -107,7 +107,12 @@ next calls the object). Two assumptions the code makes too: a sender
 sends and reports within its lease, except that a machine may report
 late; and senders are told apart by kind (`via`), as `recordAttempt`
 tells them, so a late report from one dispatcher while another holds the
-claim is outside the model, which the lease rules out.
+claim is outside the model, which the lease rules out. Nor is a report
+bound to its hand-out: once a cancelled delivery is replayed and handed
+out again, a late report from the hand-out the cancel overtook is taken
+as the new one's, and `LateAttemptIgnored` does not see it, since the
+model's one machine is then the holder (docs/definition.md, Known gaps,
+"A report is not bound to its hand-out").
 
 ## Seen failing
 

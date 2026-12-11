@@ -747,7 +747,12 @@ NeverSentAfterCancel == ~sentCancelled
 
 \* An attempt reported by a sender whose hand-out a cancel overtook (its
 \* claim lapsed while it sent, as a machine's may) neither settles the
-\* delivery nor schedules a retry, before or after a replay.
+\* delivery nor schedules a retry, before a replay or after one, for as
+\* long as nobody has been handed the delivery again. Once someone has,
+\* this says nothing: a report names its delivery and not its hand-out
+\* (docs/definition.md, Known gaps), so a machine's late one is taken as
+\* the new holder's, and the model, with its one machine, counts it as
+\* the holder's own (`StrayOutcome`).
 LateAttemptIgnored == ~lateSettled
 
 \* What will set the alarm: the alarm itself, and every call in flight that

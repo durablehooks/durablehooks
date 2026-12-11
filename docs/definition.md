@@ -922,6 +922,16 @@ Each line binds whoever builds its part. A part that is built moves to
   test event, so the unit billed can change from webhooks received
   (docs/usage.md, section 1). It starts from the migration that added it,
   with no backfill.
+- **A report is not bound to its hand-out.** An attempt is taken for a
+  pending delivery claimed since its last attempt, from its kind of
+  sender: a report names the delivery, not the claim it answers. So a
+  sender that reports after its claim lapsed, once the delivery has been
+  handed out again (a machine that reconnects after another took it, and
+  the same after a cancel and a replay), has its outcome recorded as the
+  new hand-out's, and the new holder's own report is then not listened
+  to. Each was sent; one attempt is recorded, and it may be the older
+  one's. An identifier of the hand-out, carried by the job and its report
+  and matched against the stored claim, would bind them.
 - **Nothing limits how fast one destination is sent to.** A
   `Retry-After` lengthens the retry of the delivery whose answer carried
   it, and no other: the destination's other deliveries, new ones and
