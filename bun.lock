@@ -235,6 +235,7 @@
         "@better-auth/passkey": "catalog:",
         "@durablehooks/alerts": "workspace:*",
         "@durablehooks/api": "workspace:*",
+        "@durablehooks/billing": "workspace:*",
         "@durablehooks/d1": "workspace:*",
         "@durablehooks/email": "workspace:*",
         "@durablehooks/environment": "workspace:*",
@@ -245,6 +246,7 @@
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "alchemy": "catalog:",
         "better-auth": "catalog:",
         "effect": "catalog:",
@@ -560,6 +562,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@durablehooks/alerts": "workspace:*",
+        "@durablehooks/billing": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
