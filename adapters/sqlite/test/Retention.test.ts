@@ -525,6 +525,30 @@ describe("Retention on SQLite", () => {
   );
 
   it.effect(
+    "a webhook is stored and answered though its wake-up could not be asked for, and an instance that starts asks",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const wakeup = yield* TestRetentionWakeup;
+        yield* keepFor(Duration.days(3));
+        yield* Ref.set(wakeup.broken, true);
+
+        // Held, so nothing else of its receipt asks for a wake-up.
+        const received = yield* Effect.exit(receive({ held: true }));
+
+        expect(Exit.isSuccess(received)).toBe(true);
+        expect((yield* rows).requests).toBe(1);
+        yield* Ref.set(wakeup.broken, false);
+        yield* (yield* Pruning).schedule;
+        expect(yield* wakeupAt).toEqual(
+          Option.some(
+            DateTime.addDuration(DateTime.makeUnsafe(start), Duration.days(3)),
+          ),
+        );
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
     "an instance that starts asks for what is stored: at once if something aged out, else when the oldest will",
     () =>
       Effect.gen(function* () {

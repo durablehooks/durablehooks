@@ -345,13 +345,18 @@ const UsageWakeupTest = Layer.effect(
     const wakeup = yield* TestUsageWakeup;
     return UsageWakeup.of({
       noLaterThan: (time) =>
-        Effect.andThen(
-          Ref.update(wakeup.asked, (all) => [...all, time]),
-          Ref.update(wakeup.at, (set) =>
-            Option.isSome(set) && DateTime.isLessThanOrEqualTo(set.value, time)
-              ? set
-              : Option.some(time),
-          ),
+        Effect.flatMap(Ref.get(wakeup.broken), (broken) =>
+          broken
+            ? Effect.die("the wake-up could not be written")
+            : Effect.andThen(
+                Ref.update(wakeup.asked, (all) => [...all, time]),
+                Ref.update(wakeup.at, (set) =>
+                  Option.isSome(set) &&
+                  DateTime.isLessThanOrEqualTo(set.value, time)
+                    ? set
+                    : Option.some(time),
+                ),
+              ),
         ),
     });
   }),
@@ -389,6 +394,8 @@ export class TestRetentionWakeup extends Context.Service<
   {
     readonly at: Ref.Ref<Option.Option<DateTime.Utc>>;
     readonly asked: Ref.Ref<ReadonlyArray<DateTime.Utc>>;
+    /** Set, asking dies, as a storage write that was refused does. */
+    readonly broken: Ref.Ref<boolean>;
   }
 >()("@durablehooks/sqlite/test/TestRetentionWakeup") {
   static readonly layer = Layer.effect(
@@ -396,6 +403,7 @@ export class TestRetentionWakeup extends Context.Service<
     Effect.all({
       at: Ref.make(Option.none<DateTime.Utc>()),
       asked: Ref.make<ReadonlyArray<DateTime.Utc>>([]),
+      broken: Ref.make(false),
     }),
   );
 }
@@ -406,13 +414,18 @@ const RetentionWakeupTest = Layer.effect(
     const wakeup = yield* TestRetentionWakeup;
     return RetentionWakeup.of({
       noLaterThan: (time) =>
-        Effect.andThen(
-          Ref.update(wakeup.asked, (all) => [...all, time]),
-          Ref.update(wakeup.at, (set) =>
-            Option.isSome(set) && DateTime.isLessThanOrEqualTo(set.value, time)
-              ? set
-              : Option.some(time),
-          ),
+        Effect.flatMap(Ref.get(wakeup.broken), (broken) =>
+          broken
+            ? Effect.die("the wake-up could not be written")
+            : Effect.andThen(
+                Ref.update(wakeup.asked, (all) => [...all, time]),
+                Ref.update(wakeup.at, (set) =>
+                  Option.isSome(set) &&
+                  DateTime.isLessThanOrEqualTo(set.value, time)
+                    ? set
+                    : Option.some(time),
+                ),
+              ),
         ),
     });
   }),
