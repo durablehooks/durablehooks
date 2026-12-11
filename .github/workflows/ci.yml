@@ -5,8 +5,8 @@
 #   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
 #                runner, and every step reports even when an earlier fails;
 #                the one job that writes the setup's caches
-#   Integration  the stack in-process (`test/integration/`), its lanes on
-#                three runners
+#   Integration  the stack in-process (`test/integration/`), its lanes two
+#                at a time on one runner
 #   E2E local    `e2e/journeys/local`, own stack, own runner, with Chrome
 #   E2E hosted   `e2e/journeys/hosted`, own stacks, own runner, with Chrome
 #   Harness      the end-to-end harness's clean-up tests, slow by design
@@ -76,12 +76,12 @@ jobs:
           DURABLEHOOKS_REQUIRE_NODE: "1"
 
   # The files run in lanes (`test/integration/Lanes.ts`): each lane deploys
-  # one stack, which its files share, on a stage and ports of its own. The
-  # lanes are packed onto three runners by how long each took
-  # (`test/integration/timings.json`, `scripts/integration-shard.ts`), so
-  # the three end at about the same time. A lane the timings do not name
-  # still runs, in one of the three: refresh them when one is added, or one
-  # has grown slower, with `bun run test:integration --update-timings`.
+  # one stack, which its files share, on a stage and ports of its own. Once
+  # the object's rules were tested on the object in Bun, the lanes are a
+  # couple of minutes in all, so one runner takes them, two at a time
+  # (`--concurrency`, against the runner's four cores), the longest first
+  # by `test/integration/timings.json`: refresh it when a lane is added, or
+  # one has grown slower, with `bun run test:integration --update-timings`.
   #
   # The Workers' bundles a stack under test builds are kept in
   # `.alchemy/bundle-cache` (`test/support/BundleCache.ts`), each checked
@@ -89,15 +89,11 @@ jobs:
   # So every job that starts stacks restores the newest set the cache has,
   # from this commit or any before it, and builds only what changed. Every
   # stack builds the same set, so one job writes it back, after its tests,
-  # whatever they came to: the first shard here.
+  # whatever they came to: this one.
   integration:
-    name: Integration ${{ matrix.shard }}/3
+    name: Integration
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -115,16 +111,7 @@ jobs:
       # shows only the tests' results as each lane ends; the files are
       # printed and uploaded when the job fails.
       - name: Integration tests
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: |
-          # An assignment, so a script that fails stops the step (it also
-          # fails when it has no lanes: the runner would run every one).
-          listed=$(bun scripts/integration-shard.ts "$SHARD" 3)
-          lanes=()
-          while IFS= read -r lane; do lanes+=("--lane=$lane"); done <<<"$listed"
-          echo "Running: ${lanes[*]}"
-          bun run test:integration "${lanes[@]}" --logs="$RUNNER_TEMP/integration-logs"
+        run: bun run test:integration --concurrency=2 --logs="$RUNNER_TEMP/integration-logs"
       - name: Print the run's output
         if: ${{ failure() }}
         run: |
@@ -137,12 +124,12 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: integration-${{ matrix.shard }}-of-3-logs
+          name: integration-logs
           path: ${{ runner.temp }}/integration-logs/
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep the Workers' bundles
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.bundles.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.bundles.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .alchemy/bundle-cache
