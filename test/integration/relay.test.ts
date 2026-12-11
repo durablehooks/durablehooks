@@ -1123,10 +1123,16 @@ test(
     for (const change of found) {
       expect(Option.isSome(eventOf(change))).toBe(true);
     }
+    // It says the attempt whole and where it went, so `dh tail` prints it
+    // from the row, whatever the delivery has done by the time it reads.
     expect(Option.getOrThrow(eventOf(found[4]!))).toMatchObject({
       _tag: "AttemptRecorded",
       deliveryId: forDispatcher,
+      requestId: received.id,
+      number: 1,
       deliveryStatus: "delivered",
+      destination: "audit",
+      url: expect.stringMatching(/\/audit$/),
     });
   }).pipe(Effect.scoped),
   timeout,

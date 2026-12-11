@@ -45,6 +45,22 @@ const delivery = (overrides: Partial<Delivery> = {}) => {
   });
 };
 
+/** A delivery as one attempt left it, as `dh tail` has it from the row. */
+const attempted = (
+  overrides: Partial<DeliveryFormat.Attempted> &
+    Pick<DeliveryFormat.Attempted, "status">,
+): DeliveryFormat.Attempted => ({
+  id: deliveryId,
+  requestId: "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+  destination: "app",
+  url: "http://localhost:3000/hooks",
+  responseStatus: null,
+  attemptCount: 1,
+  nextAttemptAt: null,
+  at,
+  ...overrides,
+});
+
 const attempt = (outcome: Attempt["outcome"]) =>
   new Attempt({
     id: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
@@ -71,10 +87,11 @@ describe("DeliveryFormat", () => {
   test("an outcome line has the time it settled, an arrow out, and its request", () => {
     expect(
       DeliveryFormat.outcomeLine(
-        delivery({
+        attempted({
           status: "failed",
           responseStatus: 500,
-          completedAt: DateTime.makeUnsafe("2026-11-26T12:00:01Z"),
+          attemptCount: 3,
+          at: DateTime.makeUnsafe("2026-11-26T12:00:01Z"),
         }),
       ),
     ).toBe(
@@ -200,17 +217,16 @@ describe("DeliveryFormat", () => {
     ).not.toContain("sent to");
   });
 
-  test("a retry line says when tail saw it, the outcome, and when the next attempt is", () => {
+  test("a retry line says when the attempt was made, the outcome, and when the next is", () => {
     expect(
       DeliveryFormat.retryLine(
-        delivery({
+        attempted({
+          status: "pending",
           attemptCount: 2,
-          retries: 2,
           responseStatus: 503,
-          readyAt: DateTime.makeUnsafe("2026-11-26T12:02:00Z"),
-          dueAt: DateTime.makeUnsafe("2026-11-26T12:02:00Z"),
+          nextAttemptAt: DateTime.makeUnsafe("2026-11-26T12:02:00Z"),
+          at: DateTime.makeUnsafe("2026-11-26T12:00:05Z"),
         }),
-        DateTime.makeUnsafe("2026-11-26T12:00:05Z"),
       ),
     ).toBe(
       "2026-11-26T12:00:05.000Z  <--  dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  retrying   503  app (http://localhost:3000/hooks)  for req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  attempt 2 failed, next at 2026-11-26T12:02:00.000Z",

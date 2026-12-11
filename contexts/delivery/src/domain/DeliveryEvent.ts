@@ -458,6 +458,16 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
     responseStatus: Schema.NullOr(Schema.Int),
     deliveryStatus: DeliveryStatus,
     /**
+     * The delivery's destination, and where this attempt was sent, so a
+     * watcher can say the attempt from its row alone, whatever the
+     * delivery has done since (`dh tail`). Missing from events recorded
+     * before they were added, so optional: the log is never rewritten. A
+     * client from before skips them, as it skips any field it does not
+     * know.
+     */
+    destination: Schema.optionalKey(Schema.String),
+    url: Schema.optionalKey(Schema.String),
+    /**
      * When the next attempt is to be made, if the delivery stays pending
      * for a retry. `null` when this attempt settled it. Missing from
      * events recorded before retries, so optional: the log is never
@@ -487,6 +497,8 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
       succeeded: succeeded(attempt.outcome),
       responseStatus: responseStatus(attempt.outcome),
       deliveryStatus: delivery.status,
+      destination: delivery.destination,
+      url: attempt.url ?? delivery.url,
       nextAttemptAt: delivery.nextAttemptAt,
       ...(waitedAsAsked(delivery, attempt, occurredAt)
         ? { retryAfter: true as const }

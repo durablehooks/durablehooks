@@ -1396,7 +1396,10 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     let in or closes, every watcher is sent `ListenerChanged`, a nudge with
     no sequence, so the dashboard reads presence again at once.
     `RequestReceived` carries a verdict whole and whether it is a test, so
-    `dh tail` prints it with no read; a held request checked again is
+    `dh tail` prints it with no read; `AttemptRecorded` carries the attempt
+    as it left the delivery and where it went, so `dh tail` prints each
+    attempt from its row, never from the delivery read later, which may
+    have moved on; a held request checked again is
     `RequestCheckedAgain`, which `dh tail` prints and which makes the
     dashboard read deliveries and what verification says again;
     `DeliveryCancelled` is printed by `dh tail` from the row; a

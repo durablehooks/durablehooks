@@ -103,7 +103,10 @@ const receivedWholeRow = (sequence: number, n: number) =>
     }),
   );
 
-/** Row `sequence`: delivery `n` delivered at its first attempt. */
+/**
+ * Row `sequence`: delivery `n` delivered at its first attempt, as a row
+ * written before it said where the attempt went: so it is read.
+ */
 const deliveredRow = (sequence: number, n: number) =>
   row(
     sequence,
@@ -157,7 +160,7 @@ const relay = (onOpen: (connection: Connection, index: number) => void) =>
 
 /** What a read stands in for: the line it would print, named by what it read. */
 const named = (show: TailRules.Show): string =>
-  show._tag === "Request" ? show.requestId : show.deliveryId;
+  show._tag === "Request" ? show.requestId : show.attempt.deliveryId;
 
 /** Runs `Tail.run` in a fiber of its own, recording what it reports. */
 const tailing = <E>(

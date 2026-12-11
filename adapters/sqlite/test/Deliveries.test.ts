@@ -401,10 +401,16 @@ describe("Deliveries on SQLite", () => {
         ["DeliveryCreated", deliveryId],
         ["AttemptRecorded", deliveryId],
       ]);
+      // The attempt whole, as it left the delivery, and where it went:
+      // `dh tail` prints it from this row, whatever the delivery does next.
       expect(log[2]?.payload).toMatchObject({
+        requestId: received.request.id,
+        number: 1,
         succeeded: true,
         responseStatus: 200,
         deliveryStatus: "delivered",
+        destination: "billing",
+        url: "http://localhost:3000/webhooks",
         nextAttemptAt: null,
       });
     }).pipe(Effect.provide(TestLayer)),

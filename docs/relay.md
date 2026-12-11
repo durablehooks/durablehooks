@@ -441,14 +441,17 @@ summary (`query`, `source` and `contentType` beside the rest), so tail
 prints its line from the row and reads nothing; only a row written before
 the event carried those three, reached by resuming across the deploy that
 added them, is read over the API, request and all. An `AttemptRecorded`
-holds less than a line shows, so tail reads the delivery over the API and
-prints from what it read: `Retrying` when the attempt left the delivery
-pending, `Settled` when it settled it. Every
+carries the attempt as it left the delivery (its number, its outcome, the
+status it left, when the next is) and where it went (`destination`,
+`url`), so tail prints its line from the row too: `Retrying` when the
+attempt left the delivery pending, `Settled` when it settled it, each
+with the delivery as that attempt left it (`AttemptedDelivery`), never as
+it stands when tail gets to it. Only a row written before the event
+carried `destination` and `url` is read, for those alone. Every
 attempt is recorded through one path (`settle`), a sender's report and the
 sweep giving up a machine's delivery alike, so every way a delivery
-settles reaches it as an `AttemptRecorded`. A delivery read after it moved
-on (another attempt, a replay) prints nothing for that row, since the row
-that moved it on follows. An issue opening and being resolved
+settles reaches it as an `AttemptRecorded`, and each prints a line,
+however soon the next attempt or a replay follows. An issue opening and being resolved
 (`IssueOpened`, `IssueResolved`, written in the transaction of the
 attempt that opened or resolved it, or of a person's change) carry all
 their line says, so tail prints them from the row: `!!` and the issue,
@@ -1122,19 +1125,11 @@ does not answer or refuses.
   rows together at its end.
 - **A watcher may be sent a row twice** if two publishes overlap. Each
   carries its sequence, and a watcher skips one it has seen.
-- **`dh tail` makes a call to the API per attempt** it shows, since an
-  `AttemptRecorded` carries less than a line prints. A request's line comes
-  from its row, except for a row written before `RequestReceived` carried
-  the whole summary: that one is read, body and all.
-- **`dh tail` prints an attempt only if the delivery still stands as that
-  attempt left it.** It reads the delivery after the row, and a line is the
-  delivery as the API gives it, which is its state now. So an attempt
-  overtaken before it was read prints nothing: a retry whose next attempt
-  already landed (that one prints), or an outcome replayed at once (its
-  next attempt prints). With the default waits a read wins by half a minute;
-  it shows when tail is running behind a busy environment. The polling tail
-  had the same rule, two attempts between two looks being one line.
-  Printing each would need the row to carry the delivery as it then was.
+- **`dh tail` reads over the API only for rows from before.** A request's
+  line and an attempt's come from their rows, except for a row written
+  before `RequestReceived` carried the whole summary (read, body and all)
+  or before `AttemptRecorded` said where the attempt went (the delivery
+  read for that alone, the attempt still said as its row says it).
 - **Presence can be up to 75 seconds stale** after a machine vanishes
   without closing.
 - **The dashboard holds an environment's screens until its socket is

@@ -54,31 +54,46 @@ export const summaryLine = (delivery: Delivery): string =>
     .join("  ");
 
 /**
- * An attempt that failed and will be tried again, as `dh tail` shows it:
- * when tail saw it, `<--`, `retrying` and the outcome, where it went, the
- * request it carried, and when the next attempt is. The delivery says what
- * came of its last attempt and when its next is, not when the last was
- * made, so the time at the front is `seenAt`.
+ * A delivery as one attempt left it, as `dh tail` says it from the
+ * attempt's row (`TailRules.AttemptedDelivery`): `attemptCount` is the
+ * attempt's number, `url` where it went, `at` when it was recorded.
  */
-export const retryLine = (delivery: Delivery, seenAt: DateTime.Utc): string =>
+export interface Attempted {
+  readonly id: DeliveryId;
+  readonly requestId: string;
+  readonly destination: string;
+  readonly url: string;
+  readonly status: DeliveryStatus;
+  readonly responseStatus: number | null;
+  readonly attemptCount: number;
+  readonly nextAttemptAt: DateTime.Utc | null;
+  readonly at: DateTime.Utc;
+}
+
+/**
+ * An attempt that failed and will be tried again, as `dh tail` shows it:
+ * when it was made, `<--`, `retrying` and the outcome, where it went, the
+ * request it carried, and when the next attempt is.
+ */
+export const retryLine = (delivery: Attempted): string =>
   [
-    DateTime.formatIso(seenAt),
+    DateTime.formatIso(delivery.at),
     "<--",
     delivery.id,
     "retrying ",
     String(delivery.responseStatus ?? "-").padEnd(3),
     `${delivery.destination} (${delivery.url})`,
     `for ${delivery.requestId}`,
-    `attempt ${delivery.attemptCount} failed, next at ${DateTime.formatIso(delivery.readyAt)}`,
+    `attempt ${delivery.attemptCount} failed${delivery.nextAttemptAt === null ? "" : `, next at ${DateTime.formatIso(delivery.nextAttemptAt)}`}`,
   ].join("  ");
 
 /**
  * A delivery as `dh tail` shows it settling: when, `<--`, its outcome, where
- * it went, and the request it carried.
+ * the attempt that settled it went, and the request it carried.
  */
-export const outcomeLine = (delivery: Delivery): string =>
+export const outcomeLine = (delivery: Attempted): string =>
   [
-    DateTime.formatIso(delivery.completedAt ?? delivery.createdAt),
+    DateTime.formatIso(delivery.at),
     "<--",
     delivery.id,
     delivery.status.padEnd(9),
