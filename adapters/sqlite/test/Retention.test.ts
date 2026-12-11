@@ -8,6 +8,7 @@
  * pruned, and with no retention nothing is read, deleted or asked for.
  */
 import { describe, expect } from "bun:test";
+import { Cancels } from "@durablehooks/delivery/application/Cancels";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import { Issues } from "@durablehooks/delivery/application/Issues";
@@ -258,6 +259,21 @@ describe("Retention on SQLite", () => {
         const settled = yield* run;
         expect(settled.requests).toBe(1);
         expect((yield* rows).requests).toBe(0);
+      }).pipe(Effect.provide(SlowRetry)),
+  );
+
+  it.effect(
+    "a request whose delivery was cancelled goes as one settled any other way",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* keepFor(Duration.days(1));
+        const received = yield* receive();
+        yield* (yield* Cancels).cancel(received.deliveries[0]!);
+        yield* TestClock.adjust(Duration.days(1));
+
+        expect((yield* run).requests).toBe(1);
+        expect(yield* rows).toMatchObject({ requests: 0, deliveries: 0 });
       }).pipe(Effect.provide(SlowRetry)),
   );
 
