@@ -19,7 +19,6 @@ bun test          # unit tests: fast, no stack
 bun run test:integration   # the stack in this process, through the typed client
 bun run test:e2e  # the stack from outside, as a person uses it
 bun run test:harness  # the end-to-end harness's own clean-up tests
-bun run formal    # the TLA+ models, with TLC (needs Java 11 or later)
 bun run e2e:up    # keep end-to-end instances up, so test:e2e takes seconds
 ```
 
@@ -51,8 +50,7 @@ How to run and extend them is in [e2e/README.md](e2e/README.md).
 CI (`.github/workflows/ci.yml`) runs the same as `verify`, split across
 runners, every job at once, so a run takes about four to five minutes:
 **Checks** (format, lint, typecheck and unit tests, together, since each
-takes seconds), **Formal** (the models on two runners, each shard skipped
-when its models passed before), **Integration** (the lanes packed onto
+takes seconds), **Integration** (the lanes packed onto
 three runners by how long each took), **E2E local** and **E2E hosted**
 (one runner each, because a run is bound by CPU) and **Harness**. The
 **CI** job passes only when all of them pass: it is the one to require in

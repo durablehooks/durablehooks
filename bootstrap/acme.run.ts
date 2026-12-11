@@ -209,12 +209,23 @@ export default Alchemy.Stack(
 
     // The service's own deploy reads these two, from the environment its
     // own bootstrap owns: named here, never made or changed.
+    // The origin is a secret, though it is not one: the deploy's logs are
+    // public, a variable is printed in them and a secret is masked, and its
+    // `workers.dev` subdomain is a person's handle.
+    yield* GitHub.Secret("CanaryUrlSecret", {
+      ...repository,
+      environment: "production",
+      name: "DURABLEHOOKS_CANARY_URL",
+      value: Redacted.make(given.acmeUrl),
+    });
+    // The variable it was before, read by nothing now. Not protected, so
+    // the run after this one may delete it by leaving it out.
     yield* GitHub.Variable("CanaryUrl", {
       ...repository,
       environment: "production",
       name: "DURABLEHOOKS_CANARY_URL",
       value: given.acmeUrl,
-    });
+    }).pipe(Alchemy.RemovalPolicy.destroy());
     yield* GitHub.Secret("CanaryToken", {
       ...repository,
       environment: "production",

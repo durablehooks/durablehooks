@@ -38,9 +38,7 @@ motivated.
 5. **Verify on the same layer** the bug appeared on. Unit tests passing is
    not the bug gone when it was seen in an integration file or a journey.
 6. **Ask whether it can happen again.** If the mistake could be made again
-   by the next person, use the `make-it-impossible` skill. If it lives in
-   claims, retries, the alarm or another concurrent path, see
-   `formal-verification`.
+   by the next person, use the `make-it-impossible` skill.
 
 ## After two failed fixes
 

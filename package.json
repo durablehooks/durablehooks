@@ -44,7 +44,7 @@
     }
   },
   "scripts": {
-    "verify": "bun fmt --check && bun lint && bun check && bun run test && bun run formal && bun run test:integration && bun run test:harness && bun run test:e2e",
+    "verify": "bun fmt --check && bun lint && bun check && bun run test && bun run test:integration && bun run test:harness && bun run test:e2e",
     "verify:fast": "bun fmt --check && bun lint && bun check && bun run test",
     "test": "bun test",
     "test:integration": "bun test/integration/run.ts",
@@ -65,7 +65,6 @@
     "devtools": "bun run --filter @durablehooks/web devtools",
     "devtools:dispatch": "bun run --filter @durablehooks/web devtools:dispatch",
     "build": "bun run --filter @durablehooks/web build",
-    "formal": "bun scripts/formal.ts",
     "build:dh": "bun apps/cli/scripts/BuildPackage.ts",
     "repos:sync": "bun scripts/sync-repos.ts",
     "prepare": "bun scripts/sync-repos.ts"

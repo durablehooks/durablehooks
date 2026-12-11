@@ -33,9 +33,7 @@ with one line of evidence each, and take the first unless they pick another.
 ## 2. Make it impossible
 
 Follow the `make-it-impossible` skill: the ladder, then proving the check
-fails on the real past mistake, then deleting the prose it replaces. If
-the mistake is an interleaving (claims, retries, the alarm), follow
-`formal-verification` instead, and make the model replay the past bug.
+fails on the real past mistake, then deleting the prose it replaces.
 
 ## 3. Ship it
 

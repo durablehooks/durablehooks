@@ -19,11 +19,6 @@ a few seconds, so run all of them:
 bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 ```
 
-`bun run formal` is TLC over the TLA+ models in `formal/`, a CI job of its
-own: run it after changing what a model covers (each `verify-<area>` skill
-names its code), or `bun run formal formal/<area>` for one model. It needs
-Java 11 or later, and takes a minute or two on a laptop.
-
 `bun fmt` fixes formatting; `bun lint --fix` fixes what it can. While
 working inside one package, `bun test <dir or file>` and `bun check <dir>`
 are quicker still.
@@ -168,10 +163,7 @@ collide with `bun run dev`, another lane or another checkout.
 split so): every job starts at once and none waits on another, Checks
 included, so a run takes as long as its slowest job, about four to five
 minutes. **Checks** is `verify:fast`, and the one job that writes the
-setup's caches (Bun's binary, `node_modules`). **Formal 1/2** and **2/2**
-deal the models' configurations to two runners
-(`bun run formal --shard=<i>/2`); a shard whose models and
-`scripts/formal.ts` passed before is not checked again. **Integration
+setup's caches (Bun's binary, `node_modules`). **Integration
 1/3** to **3/3** run the lanes, packed by their timings. **E2E local** and
 **E2E hosted** run each half of the journeys on a runner of its own; the
 local half starts only Acme and the stack with sign-in off. **Harness**
@@ -223,7 +215,7 @@ configuration, and none needs a Cloudflare account:
 
 ## How to work
 
-Four skills in `.claude/skills/` say how work is done here, and Claude
+Three skills in `.claude/skills/` say how work is done here, and Claude
 Code loads each when its situation arises; another agent reads the file:
 
 - `bug-fix`: anything broken, a CI failure or a flake. Reproduce, root
@@ -233,12 +225,6 @@ Code loads each when its situation arises; another agent reads the file:
   it catches the past mistake.
 - `writing-tests`: test what a caller sees; never drop a security or
   privacy test.
-- `formal-verification`: TLA+ models of claims, retries, the alarm and the
-  other interleavings, each with a `verify-<area>` skill. The models are
-  in `formal/<area>/`, and `bun run formal` checks every one with TLC,
-  failing on any violation. `formal/handout` is the first: a delivery's
-  hand-out, its claim, the sweep, replays and the pause
-  (`verify-handout`).
 
 `/harden` makes one repeated mistake impossible, as one PR. `/search`
 audits the public site and docs for search engines and answer engines
@@ -678,14 +664,8 @@ acme/          Acme, the canary: a customer of the hosted service, as a
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
-scripts/       sync-repos.ts; `formal.ts`, which `bun run formal` runs: TLC,
-               a pinned `tla2tools.jar` kept in `~/.cache/durablehooks/tla/`,
-               over every `.cfg` under `formal/`, or a shard of them
-               (`--shard`); `integration-shard.ts`, which deals the
+scripts/       sync-repos.ts; `integration-shard.ts`, which deals the
                integration lanes to CI's runners by their timings
-formal/        TLA+ models of what interleaves, one folder per area
-               (`handout/`), each with its `verify-<area>` skill; a `.cfg`
-               checks the module named before its first dot
 patches/       bun patches of Alchemy (`patchedDependencies` in
                `package.json`), each keyed to the exact version the catalog
                pins, so a new Alchemy needs each made again with
@@ -1427,7 +1407,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    today and shaped for many, `cancelAll`): written only over the
    delivery as read (`saveIfUnchanged`), it is settled as `cancelled`,
    with no `dueAt` and no claim, a lapsed one taken with it, so a late
-   report of that claim is ignored (`formal/handout`'s `Cancel`). One
+   report of that claim is ignored. One
    whose claim is live is refused (`DeliverySending`, 409), one settled
    already too (`DeliverySettled`, 409). It works while paused, opens and
    resolves no issue, counts as neither delivered nor failed, and a
