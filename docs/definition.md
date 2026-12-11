@@ -460,9 +460,8 @@ Each line binds whoever builds its part. A part that is built moves to
   do all of it, an API key included. History, restoring a version and a
   form for a source's `verify` come after.
 - **What is billed.** Webhooks received (the `requests` meter), retries
-  free. A `deliveries` meter is counted from now, so the unit can change.
-  Held webhooks and test events are never billed. Outbound will count
-  events posted.
+  free. Held webhooks and test events are never billed. Outbound will
+  count events posted.
 - **Over the allowance.** Free is refused at ingest with a 429 and
   `Retry-After` once its workspace passes 110%; what was already accepted
   is still delivered. A paid plan is never refused: the overage is
@@ -911,12 +910,17 @@ Each line binds whoever builds its part. A part that is built moves to
   (a row from another key, say) keeps a machine's oldest-first `Take`
   behind it until the hour it waits runs out, and the newer deliveries
   after it wait too.
-- **A test event's attempts are counted.** Its request is on no usage
-  meter, but the attempts made delivering it are real sends to a real
-  destination, and are counted as any.
+- **A test event's attempts are counted.** Its request and its
+  deliveries are on no usage meter, but the attempts made delivering it
+  are real sends to a real destination, and are counted as any.
 - **Verdict counts begin with their migration.** The day's verified,
   failed and held counts, and `requests_rejected`, start from the
   migration that added them, with no backfill.
+- **Deliveries are counted, and billed by nothing yet.** The `deliveries`
+  meter counts one for each delivery created for a request that is not a
+  test event, so the unit billed can change from webhooks received
+  (docs/usage.md, section 1). It starts from the migration that added it,
+  with no backfill.
 - **Nothing limits how fast one destination is sent to.** A
   `Retry-After` lengthens the retry of the delivery whose answer carried
   it, and no other: the destination's other deliveries, new ones and
