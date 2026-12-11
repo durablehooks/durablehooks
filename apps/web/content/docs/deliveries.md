@@ -99,7 +99,8 @@ header, in seconds or as a date, the next retry waits that long if it is
 longer than the table's wait, up to 24 hours. It never makes a wait
 shorter, and it is still one of the retries: a delivery with none left is
 **Failed**. On the request's timeline the wait says
-**as Retry-After asked**.
+**as Retry-After asked**. Only the first 50 headers of an answer, and
+8 KB of them, are read: a `Retry-After` past that is not.
 
 Each attempt is sent to the destination's URL as it is at that moment. If
 the URL was wrong, correct it in your routing: the deliveries still waiting

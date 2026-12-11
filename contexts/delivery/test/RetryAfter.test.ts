@@ -65,6 +65,18 @@ describe("RetryAfter.read", () => {
       expect(RetryAfter.read(value, at)).toEqual(Option.none());
     }
   });
+
+  test("a date the calendar does not have cannot be read", () => {
+    // A date parser moves 31 February on to March, which would be a wait
+    // nobody asked for.
+    for (const value of [
+      "Wed, 31 Feb 2027 13:00:00 GMT",
+      "Thu, 31 Dec 2026 24:00:00 GMT",
+      "Fri, 10 Dec 2026 13:00:00 GMT",
+    ]) {
+      expect(RetryAfter.read(value, at)).toEqual(Option.none());
+    }
+  });
 });
 
 describe("RetryAfter.asked", () => {
@@ -99,6 +111,39 @@ describe("RetryAfter.asked", () => {
       bodyExcerpt: new Uint8Array(),
     });
     expect(RetryAfter.asked(noHeaders, at)).toEqual(Option.none());
+  });
+
+  test("nothing from a value the kept headers cut short", () => {
+    // The headers kept ran out of room inside its value: `86400garbage`
+    // is kept as `86400`, which the whole header never said.
+    const cut = new Responded({
+      status: 503,
+      contentType: null,
+      bodyExcerpt: new Uint8Array(),
+      headers: keptHeaders([
+        ["x-padding", "x".repeat(8167)],
+        ["Retry-After", "86400garbage"],
+      ]),
+    });
+    expect(cut.headers?.headers.at(-1)).toEqual({
+      name: "retry-after",
+      value: "86400",
+    });
+    expect(RetryAfter.asked(cut, at)).toEqual(Option.none());
+  });
+
+  test("one kept whole is read, though headers after it were left out", () => {
+    const more = new Responded({
+      status: 503,
+      contentType: null,
+      bodyExcerpt: new Uint8Array(),
+      headers: keptHeaders([
+        ["Retry-After", "60"],
+        ["x-padding", "x".repeat(9000)],
+      ]),
+    });
+    expect(more.headers?.cut).toBe(true);
+    expect(seconds(RetryAfter.asked(more, at))).toEqual(Option.some(60));
   });
 });
 

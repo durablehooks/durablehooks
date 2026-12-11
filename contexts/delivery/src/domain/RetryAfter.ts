@@ -19,6 +19,9 @@ export const maxAsked = Duration.hours(24);
 
 const seconds = /^\d+$/;
 const httpDate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/;
+/** The one form of an HTTP date a sender may write today (RFC 9110). */
+const fixdate =
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
 
 /**
  * How long a `Retry-After` value asks to wait, from `at`: whole seconds,
@@ -40,6 +43,13 @@ export const read = (
     return Option.none();
   }
   return DateTime.make(text).pipe(
+    // The date parser moves a date the calendar does not have on to one
+    // it does (31 February to March), and that would be a wait nobody
+    // asked for: a date in today's form must be the one written.
+    Option.filter(
+      (date) =>
+        !fixdate.test(text) || DateTime.toDateUtc(date).toUTCString() === text,
+    ),
     Option.map((date) =>
       DateTime.isGreaterThan(date, at)
         ? DateTime.distance(at, date)
@@ -51,7 +61,11 @@ export const read = (
 /**
  * What an attempt's answer asks a retry to wait, capped at `maxAsked`:
  * `None` for an answer that succeeded, no answer, no `Retry-After` kept,
- * or one that cannot be read.
+ * or one that cannot be read. An attempt keeps only so much of an
+ * answer's headers (`keptHeaders`), and where that ran out the last one
+ * kept may be the start of its value: `86400garbage` kept as `86400`. So
+ * a `Retry-After` that is the last header of a list cut short is not
+ * read, and one past the limit is not there to read.
  */
 export const asked = (
   outcome: AttemptOutcome,
@@ -60,10 +74,12 @@ export const asked = (
   if (outcome._tag !== "Responded" || succeeded(outcome)) {
     return Option.none();
   }
-  const header = outcome.headers?.headers.find(
-    (kept) => kept.name === "retry-after",
-  );
+  const kept = outcome.headers;
+  const header = kept?.headers.find((one) => one.name === "retry-after");
   if (header === undefined || header.value === null) {
+    return Option.none();
+  }
+  if (kept?.cut === true && kept.headers.at(-1) === header) {
     return Option.none();
   }
   return read(header.value, at).pipe(

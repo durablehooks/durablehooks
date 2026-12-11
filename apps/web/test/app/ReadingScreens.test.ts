@@ -909,6 +909,32 @@ describe("ConnectionsPage", () => {
     );
 
   it.effect(
+    "says no number of retries for a destination a machine sends to, which is never retried",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(false);
+        s.loaded(
+          "routing",
+          routing({
+            destinations: {
+              app: {
+                url: "http://localhost:3000/hooks",
+                via: "listen",
+                retries: 3,
+              },
+            },
+            connections: [{ source: "stripe", destination: "app" }],
+          }),
+        );
+
+        s.expect(Locator.attr("data-destination", "app")).toHaveText(
+          /via dh listen/,
+        );
+        s.expect(Locator.text("3 retries")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
     "shows where each source is sent, and each destination's address below",
     () =>
       Effect.gen(function* () {
