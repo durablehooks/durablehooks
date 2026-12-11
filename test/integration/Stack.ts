@@ -44,6 +44,29 @@ const objectHost = "EnvironmentHost";
 const notifier = "Notifier";
 
 /**
+ * The waits every file's stack runs with unless the file sets its own: a
+ * queue's batch handed over at once, two retries 20 ms apart, usage
+ * reported every 50 ms, `dh login` told at once, and a code mailed to an
+ * address however soon after the last. Timing rules are proven in unit
+ * tests with a test clock; a stack under test proves only the wiring, by
+ * waiting for what happens, never for the clock (`alchemy.run.ts` refuses
+ * each on a deployed stage).
+ */
+export const nearZero = {
+  DURABLEHOOKS_QUEUE_BATCH_WAIT: "0 millis",
+  DURABLEHOOKS_RETRY_SECONDS: "0.02,0.02",
+  DURABLEHOOKS_USAGE_FLUSH_SECONDS: "0.05",
+  DURABLEHOOKS_DEVICE_POLL_SECONDS: "0",
+  DURABLEHOOKS_CODE_MAIL_INTERVAL: "0 millis",
+} as const;
+
+/**
+ * The variables the file being run has set with `setting`, which `make`
+ * leaves as the file set them.
+ */
+const chosen = new Set<string>();
+
+/**
  * The file's test API, and the stack: its addresses (ingest, the API, the
  * web Worker and the admin Worker) and what the environment object has
  * logged so far. `redeploy` deploys the stack again, in place, for a file
@@ -76,9 +99,13 @@ export const make = (
   setting("DURABLEHOOKS_CANARY_TOKEN", options.canary?.token);
   setting("DURABLEHOOKS_SLACK_BOT_TOKEN", options.slack?.token);
   setting("DURABLEHOOKS_SLACK_API_URL", options.slack?.apiUrl);
-  // Notices are gathered for five seconds when deployed; a test that waits
-  // for one would wait that out each time.
-  setting("DURABLEHOOKS_NOTICE_BATCH_WAIT", "100 millis");
+  // Every wait near zero, so no test waits on the clock: a file that
+  // proves a wait's length sets its own (`setting`, before this).
+  for (const [name, value] of Object.entries(nearZero)) {
+    if (!chosen.has(name)) {
+      setting(name, value);
+    }
+  }
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Cloudflare.providers(),
     dev: true,
@@ -120,6 +147,7 @@ export const make = (
  * every file sets it.
  */
 export const setting = (name: string, value: string | undefined): void => {
+  chosen.add(name);
   const before = process.env[name];
   if (value === undefined) {
     delete process.env[name];
@@ -127,6 +155,7 @@ export const setting = (name: string, value: string | undefined): void => {
     process.env[name] = value;
   }
   restoreAfterFile(() => {
+    chosen.delete(name);
     if (before === undefined) {
       delete process.env[name];
     } else {

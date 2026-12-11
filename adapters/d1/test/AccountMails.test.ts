@@ -9,13 +9,14 @@
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { AccountMails } from "@durablehooks/tenancy/application/AccountMails";
+import type { CodeMailRepository } from "@durablehooks/tenancy/application/CodeMailRepository";
 import { Mailer, MailNotSent } from "@durablehooks/tenancy/application/Mailer";
 import {
   type AccountMail,
   PasswordResetCode,
   VerificationCode,
 } from "@durablehooks/tenancy/domain/AccountMail";
-import { Context, Effect, Layer, Redacted, Ref } from "effect";
+import { Context, Duration, Effect, Layer, Redacted, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import * as CodeMailRepositoryD1 from "../src/CodeMailRepositoryD1.ts";
 import { TestDatabase } from "./support.ts";
@@ -59,11 +60,16 @@ const MailerLive = Layer.effect(
   }),
 );
 
-const TestLayer = AccountMails.layer.pipe(
-  Layer.provide([CodeMailRepositoryD1.layer, MailerLive]),
-  Layer.provideMerge(Outbox.layer),
-  Layer.provide(TestDatabase),
-);
+const withMails = (
+  mails: Layer.Layer<AccountMails, never, Mailer | CodeMailRepository>,
+) =>
+  mails.pipe(
+    Layer.provide([CodeMailRepositoryD1.layer, MailerLive]),
+    Layer.provideMerge(Outbox.layer),
+    Layer.provide(TestDatabase),
+  );
+
+const TestLayer = withMails(AccountMails.layer);
 
 const sentTo = Effect.gen(function* () {
   const { sent } = yield* Outbox;
@@ -192,5 +198,29 @@ describe("Account mail", () => {
       expect([...answers].sort()).toEqual(["held", "sent"]);
       expect(yield* sentTo).toEqual(["mara@example.com"]);
     }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a local stack's shorter spacing sends the next code sooner, and keeps the hour's five",
+    () =>
+      Effect.gen(function* () {
+        const mails = yield* AccountMails;
+        yield* TestClock.setTime(start);
+
+        const answers = [];
+        for (let ask = 0; ask < 6; ask++) {
+          answers.push(yield* mails.send(code("mara@example.com")));
+          yield* TestClock.adjust("1 millis");
+        }
+
+        expect(answers).toEqual([
+          "sent",
+          "sent",
+          "sent",
+          "sent",
+          "sent",
+          "held",
+        ]);
+      }).pipe(Effect.provide(withMails(AccountMails.layerWith(Duration.zero)))),
   );
 });

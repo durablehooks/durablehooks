@@ -15,9 +15,9 @@
  * are of what is failed now: once a replay delivers them, neither counts
  * them.
  *
- * The stacks these journeys run on retry twice, a second apart
+ * The stacks these journeys run on retry twice, 20 ms apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so an app that is down fails a delivery
- * in seconds.
+ * at once.
  *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.

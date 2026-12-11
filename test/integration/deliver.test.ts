@@ -55,9 +55,6 @@ import * as Stack from "./Stack.ts";
 
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
 process.env["DURABLEHOOKS_AUTH"] = "false";
-// Two retries a second apart, so a failing destination is tried three
-// times and fails in seconds, not a day.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1,1");
 
 /** How many times a destination that never succeeds is tried. */
 const attemptsUntilFailed = 3;
@@ -1013,7 +1010,7 @@ const revealed = (
   );
 
 test(
-  "a delivery carries our signature, which verifies with the secret the API reveals, and its retry the same id at a later time",
+  "a delivery carries our signature, which verifies with the secret the API reveals, and its retry the same id",
   Effect.gen(function* () {
     const { api, environmentId, post, settled } = yield* setUp((base) => ({
       app: `${base}/flaky`,
@@ -1039,7 +1036,11 @@ test(
       );
       expect(standardVerifies(request, secret)).toBe(true);
     }
-    expect(Number(retry.headers["webhook-timestamp"])).toBeGreaterThan(
+    // Signed as it is sent: the retries here are 20 ms apart, so in whole
+    // seconds it may be the same moment. That each attempt is signed at
+    // its own hand-out is the unit tests' (`adapters/sqlite`'s
+    // `Signing.test.ts`, on a test clock).
+    expect(Number(retry.headers["webhook-timestamp"])).toBeGreaterThanOrEqual(
       Number(first.headers["webhook-timestamp"]),
     );
   }),
@@ -1073,9 +1074,13 @@ test(
     );
     expect(replayed.headers["webhook-id"]).toBe(deliveryId);
     expect(standardVerifies(replayed, secret)).toBe(true);
-    expect(Number(replayed.headers["webhook-timestamp"])).toBeGreaterThan(
-      Number(first.headers["webhook-timestamp"]),
-    );
+    // Signed as it is sent: the retries here are 20 ms apart, so in whole
+    // seconds it may be the same moment. That each attempt is signed at
+    // its own hand-out is the unit tests' (`adapters/sqlite`'s
+    // `Signing.test.ts`, on a test clock).
+    expect(
+      Number(replayed.headers["webhook-timestamp"]),
+    ).toBeGreaterThanOrEqual(Number(first.headers["webhook-timestamp"]));
   }),
   { timeout: 120_000 },
 );
@@ -1183,11 +1188,14 @@ test(
 
     const arrivals = arrivalsOf(deliveryId);
     expect(arrivals).toHaveLength(2);
-    let previous = signedAt;
+    // Made fresh: after the stale one sent, and each no earlier than the
+    // last (20 ms apart here, so maybe the same second; each at its own
+    // hand-out is the unit tests', on a test clock).
+    let previous = signedAt + 1;
     for (const arrived of arrivals) {
       const stripe = stripeVerifies(arrived, stripeSecret);
       expect(stripe.matches).toBe(true);
-      expect(stripe.t).toBeGreaterThan(previous);
+      expect(stripe.t).toBeGreaterThanOrEqual(previous);
       previous = stripe.t;
       expect(arrived.headers["stripe-signature"]).not.toBe(sent);
       expect(arrived.headers["x-durablehooks-verified"]).toBe("true");

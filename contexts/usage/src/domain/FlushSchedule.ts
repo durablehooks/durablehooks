@@ -11,7 +11,8 @@
  * the cap whatever else is sent meanwhile. The queue is not what makes
  * delivery sure: this re-sending is (docs/usage.md, "When an hour is done").
  */
-import { DateTime, Duration, Schema } from "effect";
+import { SecondsFromString } from "@durablehooks/kernel/SecondsFromString";
+import { DateTime, Duration } from "effect";
 import type { FlushState } from "./FlushState.ts";
 import type { MeterHour } from "./MeterHour.ts";
 
@@ -36,23 +37,22 @@ export const defaults: FlushSchedule = {
 
 /**
  * The deployment setting `DURABLEHOOKS_USAGE_FLUSH_SECONDS`: the flush
- * interval in whole seconds, at least 1.
+ * interval in seconds, as `SecondsFromString` reads it, so a local stack's
+ * may be a fraction of one (`0.05`).
  */
-export const IntervalSecondsFromString = Schema.NumberFromString.pipe(
-  Schema.decodeTo(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-);
+export const IntervalFromString = SecondsFromString;
 
 /**
  * The schedule for a deployment that sets its own interval. The waits to
  * send again keep the default's proportions to it (two intervals, growing
- * to twelve), so a test that reports every second also sends again within
- * seconds, not ten minutes.
+ * to twelve), so a test that reports every few milliseconds also sends
+ * again within them, not ten minutes later.
  */
-export const fromIntervalSeconds = (seconds: number): FlushSchedule => ({
+export const fromInterval = (interval: Duration.Duration): FlushSchedule => ({
   ...defaults,
-  interval: Duration.seconds(seconds),
-  resendAfter: Duration.seconds(seconds * 2),
-  resendCap: Duration.seconds(seconds * 12),
+  interval,
+  resendAfter: Duration.times(interval, 2),
+  resendCap: Duration.times(interval, 12),
 });
 
 /**

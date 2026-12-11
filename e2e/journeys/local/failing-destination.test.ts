@@ -8,9 +8,9 @@
  * of waits, and a delivery whose last attempt fails ends `failed`, every
  * attempt saying why, in words a person can act on. Every outcome that is
  * not a 2xx is retried. The waits are hours apart when deployed; the stacks
- * these journeys run on are given two of a second each
+ * these journeys run on are given two of 20 ms each
  * (`DURABLEHOOKS_RETRY_SECONDS`), so a failing app is tried
- * `attemptsUntilFailed` times, three, and the delivery fails in seconds.
+ * `attemptsUntilFailed` times, three, and the delivery fails at once.
  * Each request says which attempt it is, in `x-durablehooks-attempt`, and
  * `dh deliveries get` says how many attempts a failed delivery had.
  *

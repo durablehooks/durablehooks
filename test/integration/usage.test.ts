@@ -18,9 +18,8 @@
  * `requests_rejected`, which the ledger, the meter Worker and the admin
  * API carry as any other name, and not on `requests`.
  *
- * Reports go every second here (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`), and a
- * failing destination fails after two retries a second apart
- * (`DURABLEHOOKS_RETRY_SECONDS`). `usage-object.test.ts` checks the
+ * Reports go every 50 ms here, and a failing destination fails after two
+ * retries 20 ms apart (`Stack.nearZero`). `usage-object.test.ts` checks the
  * object's side alone, with a stack of its own.
  */
 import {
@@ -41,10 +40,6 @@ process.env["DURABLEHOOKS_AUTH"] = "true";
 // the operator.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "operator@example.test";
 process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
-// Reports within a second of a count.
-Stack.setting("DURABLEHOOKS_USAGE_FLUSH_SECONDS", "1");
-// Three attempts, a second apart, before a delivery fails.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1,1");
 
 const { test, stack } = Stack.make();
 

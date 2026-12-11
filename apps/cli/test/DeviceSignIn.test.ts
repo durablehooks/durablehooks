@@ -120,6 +120,27 @@ describe("DeviceSignIn.awaitApproval", () => {
       }),
   );
 
+  it.effect(
+    "asks a tenth of a second apart when the API says no interval, as a local stack does",
+    () =>
+      Effect.gen(function* () {
+        const endpoint = tokenEndpoint([pending, pending, granted]);
+        const fiber = yield* DeviceSignIn.awaitApproval(apiUrl, {
+          ...code,
+          interval: 0,
+        }).pipe(Effect.provide(endpoint.layer), Effect.forkChild);
+        for (let step = 0; step < 4; step++) {
+          yield* settle;
+          yield* TestClock.adjust("100 millis");
+        }
+        yield* settle;
+        const result = yield* Effect.result(Fiber.join(fiber));
+
+        expect(outcome(result)).toEqual({ token: "session-token" });
+        expect(endpoint.asked).toEqual([100, 200, 300]);
+      }),
+  );
+
   it.effect("says so when the sign-in was denied", () =>
     Effect.gen(function* () {
       const { result, asked } = yield* poll(

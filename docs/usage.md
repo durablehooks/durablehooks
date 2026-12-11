@@ -273,9 +273,10 @@ next reads the times and the alarm again when first asked, and asks for
 both when it starts.
 
 The flush interval is five minutes unless `DURABLEHOOKS_USAGE_FLUSH_SECONDS`
-says otherwise; then the waits to send again are two intervals, doubling
-to twelve, so a test that reports every second also sends again within
-seconds (`FlushSchedule.fromIntervalSeconds`).
+says otherwise (in seconds, a fraction of one on a local stack only);
+then the waits to send again are two intervals, doubling to twelve, so a
+test that reports every 50 ms also sends again within a fraction of a
+second (`FlushSchedule.fromInterval`).
 
 ### The report
 
@@ -483,7 +484,7 @@ before.
 rewrites the rows of its open hour. The flush interval is the knob: five
 minutes by default, set by `DURABLEHOOKS_USAGE_FLUSH_SECONDS` (read in the
 object's outer Effect, as `DURABLEHOOKS_RETRY_SECONDS` is), which the
-tests set to one second.
+tests set to 50 ms.
 
 ## 4. What reads it
 

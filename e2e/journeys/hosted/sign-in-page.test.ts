@@ -12,9 +12,11 @@
  *
  * The hosted stack sends account mail (docs/definition.md, "Account
  * mail"): a code confirms an address before its account is signed in, and
- * a password is reset by a code. No address is sent more than one code a
- * minute, so a reset asked for within a minute of signing up is asked for
- * again, as the page says to, until its mail comes.
+ * a password is reset by a code. A deployed stage sends no address more
+ * than one code a minute; the stack under test sends one however soon
+ * after the last (`DURABLEHOOKS_CODE_MAIL_INTERVAL`), so a reset asked for
+ * straight after signing up is mailed at once. Should one not come, the
+ * person asks again, as the page says to.
  *
  * The page is the dashboard's, which may connect only to its own origin
  * (AGENTS.md, "The dashboard runs under a content security policy"), so
@@ -288,9 +290,10 @@ inChrome(
 
       // The page says the same whether or not there is an account.
       yield* page.says(`If ${email} has an account`);
-      // Within a minute of the mail that confirmed the address none is
-      // sent, and nothing says so: the person asks again, as the page says
-      // to, until the mail comes.
+      // A deployed stage would send none within a minute of the mail that
+      // confirmed the address, and say nothing of it; this stack sends it
+      // at once. Should it not come, the person asks again, as the page
+      // says to.
       const code = yield* eventually(
         Effect.gen(function* () {
           const mailed = Mailbox.to(email).filter(
@@ -306,8 +309,8 @@ inChrome(
         }),
         {
           what: "a mail with a reset code",
-          within: "100 seconds",
-          every: "10 seconds",
+          within: "20 seconds",
+          every: "1 second",
         },
       );
       yield* submit(page, { code, password: "a new password, quite long" });
@@ -322,6 +325,4 @@ inChrome(
       yield* submit(page, { email, password: "a new password, quite long" });
       yield* page.says("Waiting for a webhook…", "30 seconds");
     }),
-  // A minute may pass before a reset code is mailed.
-  { timeout: 180_000 },
 );

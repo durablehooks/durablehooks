@@ -39,8 +39,6 @@ import * as Stack from "./Stack.ts";
 
 process.env["DURABLEHOOKS_AUTH"] = "true";
 Stack.setting("DURABLEHOOKS_MAIL_FROM", "noreply@mail.example.test");
-// A failing destination fails within seconds, not a day.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1,1");
 
 /** Addresses no other run used, so no mail but this run's names them. */
 const run = crypto.randomUUID().slice(0, 8);

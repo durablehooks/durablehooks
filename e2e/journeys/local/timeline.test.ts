@@ -18,9 +18,9 @@
  *   four, and never its value.
  * - Narrower than a tablet, each lane is a list of its attempts.
  *
- * The stacks these journeys run on retry a second apart
+ * The stacks these journeys run on retry 20 ms apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so the failing destination's retry comes
- * in a second.
+ * at once.
  *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.

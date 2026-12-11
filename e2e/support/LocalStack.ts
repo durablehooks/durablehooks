@@ -150,10 +150,11 @@ export const addressFor = (
 
 /**
  * The retry schedule every stack this starts is given: the waits before each
- * retry, in seconds (`DURABLEHOOKS_RETRY_SECONDS`). A second each, so a
- * journey sees a failing destination through to `failed` in seconds.
+ * retry, in seconds (`DURABLEHOOKS_RETRY_SECONDS`). 20 ms each, so a
+ * journey sees a failing destination through to `failed` at once, waiting
+ * for that and never for the clock.
  */
-const retrySeconds = "1,1";
+const retrySeconds = "0.02,0.02";
 
 /**
  * How many times a stack this starts tries a destination that never
@@ -163,11 +164,11 @@ export const attemptsUntilFailed = retrySeconds.split(",").length + 1;
 
 /**
  * How often every stack this starts reports usage to its ledger, in seconds
- * (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`): every second, not every five
- * minutes, so a journey sees a webhook in the control plane's usage within
- * seconds of sending it.
+ * (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`): every 50 ms, not every five
+ * minutes, so a journey sees a webhook in the control plane's usage as
+ * soon as it is sent.
  */
-export const usageFlushSeconds = 1;
+export const usageFlushSeconds = 0.05;
 
 const StackOutput = Schema.fromJsonString(
   Schema.Struct({
@@ -286,11 +287,17 @@ const startOnce = (options: Options) =>
         // Account mail, as the hosted service sends it: a code to confirm
         // an address, and one to reset a password.
         DURABLEHOOKS_MAIL_FROM: options.signIn ? mailFrom : "",
-        // Two retries a second apart, so a failing destination is tried
-        // three times and settles in seconds, not a day.
+        // Every wait near zero, so no journey waits on the clock: two
+        // retries 20 ms apart, so a failing destination is tried three
+        // times and settles at once; usage reported every 50 ms; every
+        // queue's batch handed over at once; `dh login` told as soon as
+        // its code is approved; and a code mailed however soon after the
+        // last (each refused on a deployed stage, `alchemy.run.ts`).
         DURABLEHOOKS_RETRY_SECONDS: retrySeconds,
-        // Usage reported every second, so the control plane shows it soon.
         DURABLEHOOKS_USAGE_FLUSH_SECONDS: String(usageFlushSeconds),
+        DURABLEHOOKS_QUEUE_BATCH_WAIT: "0 millis",
+        DURABLEHOOKS_DEVICE_POLL_SECONDS: "0",
+        DURABLEHOOKS_CODE_MAIL_INTERVAL: "0 millis",
         // Delivered to any address: the journeys' receivers, Acme's, are on
         // `localhost`, which a deployed stage never sends to.
         DURABLEHOOKS_DESTINATIONS: "any",

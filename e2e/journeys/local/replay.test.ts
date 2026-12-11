@@ -14,9 +14,9 @@
  * sends it nowhere. Each says on stderr where it acted, and stdout is only
  * the result.
  *
- * The stacks these journeys run on retry twice, a second apart
+ * The stacks these journeys run on retry twice, 20 ms apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so an app that is down fails a delivery
- * in seconds.
+ * at once.
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";

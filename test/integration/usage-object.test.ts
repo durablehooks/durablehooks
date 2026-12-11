@@ -16,8 +16,9 @@
  * its destroy removes the probe's consumer before the next file deploys
  * the meter's on the same queue.
  *
- * Reports go every second here (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`), and
- * are sent again after two seconds, growing to twelve, while unconfirmed.
+ * Reports go every 50 ms here (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`), and
+ * are sent again after twice that, growing to twelve times, while
+ * unconfirmed.
  *
  * A webhook held by verification is counted on `requests_rejected` and not
  * on `requests`, and reported so; released when it is checked again, it is
@@ -60,10 +61,19 @@ import * as Stack from "./Stack.ts";
 // Sign-in off: the probe calls objects by their identifiers.
 process.env["DURABLEHOOKS_AUTH"] = "false";
 process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
-// One retry, a second after the first attempt.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1");
-// Reports within a second of a count.
-Stack.setting("DURABLEHOOKS_USAGE_FLUSH_SECONDS", "1");
+// Delivered to the destination on `localhost`, as `Stack.make` says for
+// its stacks: run alone, this file's dispatcher would otherwise refuse it.
+Stack.setting("DURABLEHOOKS_DESTINATIONS", "any");
+// Every wait near zero, as `Stack.make` gives its stacks, but one retry.
+Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "0.02");
+Stack.setting(
+  "DURABLEHOOKS_USAGE_FLUSH_SECONDS",
+  Stack.nearZero.DURABLEHOOKS_USAGE_FLUSH_SECONDS,
+);
+Stack.setting(
+  "DURABLEHOOKS_QUEUE_BATCH_WAIT",
+  Stack.nearZero.DURABLEHOOKS_QUEUE_BATCH_WAIT,
+);
 
 const UsageStack = Alchemy.Stack(
   "Durablehooks",
@@ -216,7 +226,7 @@ test(
       "no report of both webhooks reached the queue",
     );
     const withBoth = reports.filter(holdsBoth).length;
-    // Unconfirmed, it is sent again after two seconds.
+    // Unconfirmed, it is sent again after two intervals.
     yield* eventually(
       reportsOf(environmentId),
       (found) => found.filter(holdsBoth).length > withBoth,
@@ -228,8 +238,9 @@ test(
     ]);
     const after = yield* hours(environmentId);
     const reportedBefore = (yield* reportsOf(environmentId)).length;
-    // Long enough for two more sends, had it not been settled.
-    yield* Effect.sleep(Duration.seconds(5));
+    // Long enough for two more sends, had it not been settled: the wait
+    // to send again is at most twelve intervals, 600 ms here.
+    yield* Effect.sleep(Duration.millis(1_500));
     const reportedAfter = (yield* reportsOf(environmentId)).length;
 
     expect(counted).toHaveLength(1);
@@ -246,7 +257,9 @@ test(
     expect(first?.storageBytes).toBeGreaterThan(0);
     expect(settled.status).toBe(200);
     expect(after[0]?.settledVersion).toBe(2);
-    expect(reportedAfter).toBe(reportedBefore);
+    // A send the alarm began as the settling came may still land; none
+    // begins after it.
+    expect(reportedAfter - reportedBefore).toBeLessThanOrEqual(1);
   }),
   timeout,
 );
@@ -487,7 +500,7 @@ test(
       source: "stripe",
       body: '{"type":"invoice.paid"}',
     });
-    // Refused once, then delivered on its retry a second later.
+    // Refused once, then delivered on its retry 20 ms later.
     yield* eventually(
       hours(environmentId),
       ([hour]) => (hour?.meters["delivered"] ?? 0) === 1,

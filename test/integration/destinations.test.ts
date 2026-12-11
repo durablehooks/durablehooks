@@ -34,8 +34,6 @@ const destinationsSetting = "DURABLEHOOKS_DESTINATIONS";
 
 // Put back when the file ends; set to `public` below, between deploys.
 Stack.setting(destinationsSetting, "any");
-// Two retries a second apart, so a refused delivery fails in seconds.
-Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1,1");
 
 const { test, stack, redeploy } = Stack.make();
 

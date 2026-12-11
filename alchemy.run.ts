@@ -84,6 +84,15 @@
  * be given another keyring (`DURABLEHOOKS_SECRETS_KEYRING`), for tests
  * that rotate the key; a deployed one may not.
  *
+ * A stack under test runs every wait near zero, so no test waits on the
+ * clock: each queue consumer's batch (`DURABLEHOOKS_QUEUE_BATCH_WAIT`), the
+ * retries and the usage flush in milliseconds
+ * (`DURABLEHOOKS_RETRY_SECONDS`, `DURABLEHOOKS_USAGE_FLUSH_SECONDS`), and
+ * `dh login`'s asks and the spacing of code mails at none
+ * (`DURABLEHOOKS_DEVICE_POLL_SECONDS`, `DURABLEHOOKS_CODE_MAIL_INTERVAL`).
+ * A deployed stage refuses all of that: the first, fourth and fifth set at
+ * all, the other two under a second.
+ *
  * The API Worker and the dispatcher send only to public addresses
  * (`DestinationAddress.ts` in the routing context). A local stack, whose
  * receivers are on `localhost`, is told otherwise with
@@ -110,6 +119,7 @@ import * as DashboardOrigin from "@durablehooks/admin/DashboardOrigin";
 import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
+import * as SignInWaits from "@durablehooks/api-worker/SignInWaits";
 import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
 import * as Analytics from "@durablehooks/web/Analytics";
 import * as Web from "@durablehooks/web/Build";
@@ -121,12 +131,14 @@ import * as AlerterWebOrigin from "@durablehooks/alerter/WebOrigin";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
 import { ErrorTail } from "@durablehooks/notices-queue/ErrorTail";
+import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import * as NotifierControlPlane from "@durablehooks/notifier/ControlPlane";
 import NotifierWorker from "@durablehooks/notifier/NotifierWorker";
 import * as NotifierWorkerNames from "@durablehooks/notifier/WorkerNames";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
+import * as Schedules from "@durablehooks/environment/Schedules";
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
 import WebWorker from "@durablehooks/web/worker/WebWorker";
@@ -175,6 +187,27 @@ export default Alchemy.Stack(
     if (reach === "any" && !local) {
       return yield* Effect.die(
         `${DestinationAddress.setting}=any is for a local stack only: a deployed stage sends only to public addresses. Unset it to deploy.`,
+      );
+    }
+    // A stack under test runs its waits near zero, so no test waits on the
+    // clock: every queue's batch, the retries and the usage flush in
+    // milliseconds, `dh login`'s asks and the spacing of code mails at
+    // none. A deployed stage keeps each Worker's own.
+    const localWaits = [
+      ...(Option.isSome(yield* Effect.orDie(QueueBatchWait.override))
+        ? [QueueBatchWait.setting]
+        : []),
+      ...(yield* Effect.orDie(SignInWaits.set)),
+    ];
+    if (localWaits.length > 0 && !local) {
+      return yield* Effect.die(
+        `${localWaits.join(", ")} ${localWaits.length === 1 ? "is" : "are"} for a local stack only. Unset to deploy.`,
+      );
+    }
+    const underASecond = yield* Effect.orDie(Schedules.underASecondSet);
+    if (underASecond.length > 0 && !local) {
+      return yield* Effect.die(
+        `A wait under a second in ${underASecond.join(", ")} is for a local stack only: a deployed stage retries and reports in whole seconds or more. Set a longer one to deploy.`,
       );
     }
     // Made before every other Worker, which names it as its Tail Worker.

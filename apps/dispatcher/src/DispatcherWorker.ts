@@ -31,8 +31,9 @@ import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient"
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import * as HttpSender from "@durablehooks/http/HttpSender";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
+import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
-import { Effect, Option, Stream } from "effect";
+import { Duration, Effect, Option, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Dispatch from "./Dispatch.ts";
 
@@ -55,6 +56,7 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
     const queue = yield* DeliveryDispatch;
     // Read here, in the outer Effect, so it is bound to the deployed Worker.
     const reach = yield* DestinationAddress.reach;
+    const maxWaitTime = yield* QueueBatchWait.batchWait(Duration.seconds(1));
 
     const handle = Dispatch.make({
       environment: (id) => EnvironmentClient.make(environments, id),
@@ -72,7 +74,7 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
 
     yield* Cloudflare.Queues.consumeQueueMessages(
       queue,
-      { batchSize: 10, maxWaitTime: "1 second", maxRetries: 10 },
+      { batchSize: 10, maxWaitTime, maxRetries: 10 },
       (messages) =>
         messages.pipe(
           Stream.mapEffect(handle, { concurrency: maxConcurrentSends }),

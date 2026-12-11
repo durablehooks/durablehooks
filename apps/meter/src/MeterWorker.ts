@@ -37,7 +37,8 @@ import {
 } from "@durablehooks/environment/UsageReportQueueResource";
 import { Ledger } from "@durablehooks/usage/application/Ledger";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
-import { Config, Effect, Layer, Stream } from "effect";
+import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
+import { Config, Duration, Effect, Layer, Stream } from "effect";
 import * as Batches from "./Batches.ts";
 
 /** Whether the directory has workspaces to ask about. */
@@ -47,15 +48,14 @@ const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
 
 /**
  * How a batch is consumed: up to a hundred reports, gathered for at most
- * two seconds, tried five times before it is dead-lettered. A report is
- * minutes behind its counts anyway; the wait lets a burst share one
- * write.
+ * two seconds (unless a local stack says otherwise, `QueueBatchWait.ts`),
+ * tried five times before it is dead-lettered. A report is minutes behind
+ * its counts anyway; the wait lets a burst share one write.
  */
-const reportBatches = {
-  batchSize: 100,
-  maxWaitTime: "2 seconds",
-  maxRetries: 5,
-} as const;
+const reportBatches = { batchSize: 100, maxRetries: 5 } as const;
+
+/** How long a batch of reports, or of dead letters, is gathered. */
+const batchWait = QueueBatchWait.batchWait(Duration.seconds(2));
 
 export default class MeterWorker extends Cloudflare.Worker<MeterWorker>()(
   "Meter",
@@ -68,6 +68,7 @@ export default class MeterWorker extends Cloudflare.Worker<MeterWorker>()(
     const signIn = yield* signInRequired;
     const usage = yield* UsageDatabaseResource.bind;
     const control = yield* ControlDatabaseResource.bind;
+    const maxWaitTime = yield* batchWait;
 
     // Built here, once per isolate.
     const ledger = yield* Effect.gen(function* () {
@@ -95,14 +96,14 @@ export default class MeterWorker extends Cloudflare.Worker<MeterWorker>()(
 
     yield* Cloudflare.Queues.consumeQueueMessages(
       reports,
-      { ...reportBatches, deadLetterQueue: deadLetters },
+      { ...reportBatches, maxWaitTime, deadLetterQueue: deadLetters },
       (messages) =>
         Stream.runCollect(messages).pipe(Effect.flatMap(batches.reports)),
     );
 
     yield* Cloudflare.Queues.consumeQueueMessages(
       deadLetters,
-      { batchSize: 100, maxWaitTime: "2 seconds" },
+      { batchSize: 100, maxWaitTime },
       (messages) =>
         Stream.runCollect(messages).pipe(Effect.flatMap(batches.deadLetters)),
     );

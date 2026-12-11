@@ -18,9 +18,9 @@
  *   `IssueResolved`. It follows the environment live, so a delivery
  *   `dh listen` sends shows as it settles too.
  *
- * The stacks these journeys run on retry twice, a second apart
+ * The stacks these journeys run on retry twice, 20 ms apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so an app that answers 500 is tried
- * `attemptsUntilFailed` times, three, and the delivery fails in seconds.
+ * `attemptsUntilFailed` times, three, and the delivery fails at once.
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";

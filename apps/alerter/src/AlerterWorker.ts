@@ -42,9 +42,18 @@ import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient"
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import * as AlertWebhookHttp from "@durablehooks/http/AlertWebhookHttp";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
+import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
 import type { RuntimeContext } from "alchemy";
-import { Config, Effect, Layer, Option, Redacted, Stream } from "effect";
+import {
+  Config,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Stream,
+} from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Messages from "./Messages.ts";
 import * as WebOrigin from "./WebOrigin.ts";
@@ -56,13 +65,18 @@ const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
 
 /**
  * How the queue is consumed: ten alerts at a time, gathered for a second
- * at most (an alert is news), tried as `Messages.ts` says.
+ * at most (an alert is news; a local stack may say less,
+ * `QueueBatchWait.ts`), tried as `Messages.ts` says.
  */
-const alertBatches = {
-  batchSize: 10,
-  maxWaitTime: "1 second",
-  maxRetries: Messages.maxRetries,
-} as const;
+const alertBatches = (maxWaitTime: Duration.Duration) =>
+  ({
+    batchSize: 10,
+    maxWaitTime,
+    maxRetries: Messages.maxRetries,
+  }) as const;
+
+/** How long a batch of alerts is gathered. */
+const batchWait = QueueBatchWait.batchWait(Duration.seconds(1));
 
 export default class AlerterWorker extends Cloudflare.Worker<AlerterWorker>()(
   "Alerter",
@@ -77,6 +91,7 @@ export default class AlerterWorker extends Cloudflare.Worker<AlerterWorker>()(
     const control = yield* ControlDatabaseResource.bind;
     const mailer = yield* AlertMailerEmail.bind;
     const webOrigin = yield* WebOrigin.webOrigin;
+    const maxWaitTime = yield* batchWait;
 
     // The webhook's address, asked of its environment as it is posted to,
     // with the runtime of the batch being handled.
@@ -147,7 +162,7 @@ export default class AlerterWorker extends Cloudflare.Worker<AlerterWorker>()(
 
     yield* Cloudflare.Queues.consumeQueueMessages(
       queue,
-      alertBatches,
+      alertBatches(maxWaitTime),
       (messages) =>
         Effect.gen(function* () {
           const delivery = yield* AlertDelivery;

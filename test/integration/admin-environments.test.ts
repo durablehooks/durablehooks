@@ -47,8 +47,6 @@ process.env["DURABLEHOOKS_AUTH"] = "true";
 // file is let in by an operator.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "operator@example.test";
 process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
-// A delivery to a destination that keeps failing fails in seconds, not a day.
-process.env["DURABLEHOOKS_RETRY_SECONDS"] = "1,1";
 
 const { test, stack } = Stack.make();
 

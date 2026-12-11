@@ -37,6 +37,10 @@ import * as Stack from "./Stack.ts";
 
 process.env["DURABLEHOOKS_AUTH"] = "true";
 Stack.setting("DURABLEHOOKS_MAIL_FROM", "noreply@mail.example.test");
+// The minute between two codes to an address, as deployed: this file is
+// where the stack is seen keeping it, where every other file mails a code
+// however soon after the last (`Stack.nearZero`).
+Stack.setting("DURABLEHOOKS_CODE_MAIL_INTERVAL", "1 minute");
 
 /** Addresses no other run used, so no mail but this run's names them. */
 const run = crypto.randomUUID().slice(0, 8);

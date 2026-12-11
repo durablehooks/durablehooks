@@ -147,11 +147,12 @@
  * and for one routing verifies only if its scheme can make a key of it.
  *
  * The retry schedule is the default unless the deployment sets
- * `DURABLEHOOKS_RETRY_SECONDS`: whole seconds, one wait per retry, separated
- * by commas (`30,120,600`). Empty means no retries. The tests set it to
- * waits of a second or two. Likewise the flush schedule, with
- * `DURABLEHOOKS_USAGE_FLUSH_SECONDS`: the flush interval in whole seconds,
- * with the waits to send again in proportion (`FlushSchedule`).
+ * `DURABLEHOOKS_RETRY_SECONDS`: seconds, one wait per retry, separated by
+ * commas (`30,120,600`). Empty means no retries. Likewise the flush
+ * schedule, with `DURABLEHOOKS_USAGE_FLUSH_SECONDS`: the flush interval in
+ * seconds, with the waits to send again in proportion (`FlushSchedule`).
+ * A local stack under test gives both waits of milliseconds; a deployed
+ * one may give nothing under a second (`Schedules.ts`).
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
@@ -205,7 +206,6 @@ import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -264,7 +264,6 @@ import type { UsageReport } from "@durablehooks/usage/domain/UsageReport";
 import type { RuntimeContext } from "alchemy";
 import {
   Array as Arr,
-  Config,
   Context,
   DateTime,
   Effect,
@@ -281,6 +280,7 @@ import { AlertQueue, AlertQueueMessage } from "./AlertQueueResource.ts";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
 import * as Milestones from "./Milestones.ts";
 import * as RelaySockets from "./RelaySockets.ts";
+import * as Schedules from "./Schedules.ts";
 import {
   UsageReportMessage,
   UsageReportQueue,
@@ -609,21 +609,6 @@ const targetsOf = (definition: RoutingDefinition, source: string | null) =>
     ? definition.targetsFor(source).map(deliveryTarget)
     : [];
 
-/**
- * The deployment's retry schedule, if it sets one. Read in the outer
- * Effect, where Alchemy binds what is read to the deployed Worker.
- */
-const retrySeconds = Config.schema(
-  RetrySchedule.WaitsFromString,
-  "DURABLEHOOKS_RETRY_SECONDS",
-).pipe(Config.option);
-
-/** The deployment's flush interval, if it sets one. Read as the above. */
-const flushSeconds = Config.schema(
-  FlushSchedule.IntervalSecondsFromString,
-  "DURABLEHOOKS_USAGE_FLUSH_SECONDS",
-).pipe(Config.option);
-
 export default Environment.make(
   Effect.gen(function* () {
     // Read while the Worker is deployed, and embedded in its bundle.
@@ -640,17 +625,19 @@ export default Environment.make(
     // read when first needed and kept for the instance's life.
     const secretsKeys = yield* SecretsKeySecret.bind;
     const state = yield* Cloudflare.DurableObjectState;
-    // A setting that is not a list of whole seconds is a broken deployment.
-    const RetryPolicyLive = Option.match(yield* Effect.orDie(retrySeconds), {
-      onNone: () => RetryPolicy.layer,
-      onSome: (seconds) =>
-        RetryPolicy.layerWith(RetrySchedule.fromSeconds(seconds)),
-    });
-    // So is a flush interval that is not a whole number of seconds.
-    const flushSchedule = Option.match(yield* Effect.orDie(flushSeconds), {
-      onNone: () => FlushSchedule.defaults,
-      onSome: FlushSchedule.fromIntervalSeconds,
-    });
+    // A retry setting that is not a list of waits is a broken deployment.
+    const RetryPolicyLive = Option.match(
+      yield* Effect.orDie(Schedules.retryWaits),
+      { onNone: () => RetryPolicy.layer, onSome: RetryPolicy.layerWith },
+    );
+    // So is a flush interval that is not a wait.
+    const flushSchedule = Option.match(
+      yield* Effect.orDie(Schedules.flushInterval),
+      {
+        onNone: () => FlushSchedule.defaults,
+        onSome: FlushSchedule.fromInterval,
+      },
+    );
 
     return Effect.gen(function* () {
       // Captured here so the adapters need nothing from their caller.

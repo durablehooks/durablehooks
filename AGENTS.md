@@ -2934,17 +2934,30 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `Stack.setting`,** which puts it back when the file ends. The files run
   in one process, in an order that differs between machines, so one set
   with `process.env` stays set for whichever files come after: a
-  one-second `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set woke the relay
-  file's object every second, and its eviction test failed on CI alone.
-- **A failing destination takes a day to fail unless the stack is told
-  otherwise.** The default retry waits add up to 24 hours, and the stacks
-  under test run in real time. `deliver.test.ts` sets
-  `DURABLEHOOKS_RETRY_SECONDS=1,1`, and every end-to-end stack is started
-  with the same (`e2e/support/LocalStack.ts`, which exports
-  `attemptsUntilFailed`). A new integration file that waits for a delivery
-  to fail must set it too. In the unit tests, give the layer its waits
-  (`testLayerWith` in `adapters/sqlite/test/support.ts`) and move the
-  `TestClock`.
+  one-second `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set once woke the
+  relay file's object every second, and its eviction test failed on CI
+  alone.
+- **A stack under test runs every wait near zero; a deployed one never
+  does.** The default retry waits add up to 24 hours, usage is flushed
+  every five minutes, a queue's batch is gathered for seconds, `dh login`
+  asks every two seconds and an address is mailed one code a minute, and
+  the stacks under test run in real time. So every integration stack
+  (`Stack.nearZero`, which a file overrides by setting its own with
+  `Stack.setting` before `Stack.make`) and every end-to-end stack
+  (`e2e/support/LocalStack.ts`, which exports `attemptsUntilFailed`) is
+  started with `DURABLEHOOKS_RETRY_SECONDS=0.02,0.02`,
+  `DURABLEHOOKS_USAGE_FLUSH_SECONDS=0.05` (both seconds, decimals allowed,
+  `SecondsFromString` in `packages/kernel`, read by
+  `apps/environment/src/Schedules.ts`), `DURABLEHOOKS_QUEUE_BATCH_WAIT=0
+millis` (every queue consumer's, `adapters/notices-queue`'s
+  `QueueBatchWait.ts`), `DURABLEHOOKS_DEVICE_POLL_SECONDS=0` and
+  `DURABLEHOOKS_CODE_MAIL_INTERVAL=0 millis` (`apps/api/src/SignInWaits.ts`).
+  `alchemy.run.ts` refuses the last three on a deployed stage, and the
+  first two under a second. A timing rule is proven in a unit test with
+  the `TestClock` (give the layer its waits, `testLayerWith` in
+  `adapters/sqlite/test/support.ts`); a stack under test proves only the
+  wiring, waiting for what happens. A file that must see a real wait sets
+  it, as `accounts-mail.test.ts` sets the minute between codes.
 - **A failed delivery is `pending` until its retries run out.** "Failed"
   after one attempt is true only of a delivery a machine sends, or with no
   retries configured. A pending delivery may have attempts behind it:

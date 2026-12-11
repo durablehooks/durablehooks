@@ -28,7 +28,12 @@ import { normalizeAddress } from "../domain/Operator.ts";
 import { CodeMailRepository } from "./CodeMailRepository.ts";
 import { Mailer, type MailNotSent } from "./Mailer.ts";
 
-/** How long after a code is sent to an address before it is sent another. */
+/**
+ * How long after a code is sent to an address before it is sent another.
+ * A local stack under test may give a shorter one (`layerWith`), so a
+ * journey that asks for two codes in a row need not wait the minute out;
+ * a deployed stage always keeps this one.
+ */
 export const codeMailInterval = Duration.minutes(1);
 
 /** How many codes an address is sent within one hour. */
@@ -49,37 +54,45 @@ export class AccountMails extends Context.Service<
     ) => Effect.Effect<Sent, MailNotSent | PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/AccountMails") {
-  static readonly layer = Layer.effect(
-    AccountMails,
-    Effect.gen(function* () {
-      const mailer = yield* Mailer;
-      const sent = yield* CodeMailRepository;
+  /** Account mail with `interval` between two codes to an address. */
+  static readonly layerWith = (interval: Duration.Duration) =>
+    Layer.effect(
+      AccountMails,
+      Effect.gen(function* () {
+        const mailer = yield* Mailer;
+        const sent = yield* CodeMailRepository;
 
-      const send = Effect.fn("AccountMails.send")(function* (
-        mail: AccountMail,
-      ) {
-        yield* Effect.annotateCurrentSpan("durablehooks.mail.kind", mail._tag);
-        const address = normalizeAddress(mail.to);
-        const now = yield* DateTime.now;
-        const limits = {
-          since: DateTime.subtractDuration(now, codeMailInterval),
-          hourSince: DateTime.subtractDuration(now, Duration.hours(1)),
-          hourly: codeMailsAnHour,
-        };
-        if (!(yield* sent.claim(address, now, limits))) {
-          return "held" as const;
-        }
-        yield* mailer
-          .send(mail)
-          .pipe(
-            Effect.tapError(() =>
-              sent.release(address, now).pipe(Effect.ignore),
-            ),
+        const send = Effect.fn("AccountMails.send")(function* (
+          mail: AccountMail,
+        ) {
+          yield* Effect.annotateCurrentSpan(
+            "durablehooks.mail.kind",
+            mail._tag,
           );
-        return "sent" as const;
-      });
+          const address = normalizeAddress(mail.to);
+          const now = yield* DateTime.now;
+          const limits = {
+            since: DateTime.subtractDuration(now, interval),
+            hourSince: DateTime.subtractDuration(now, Duration.hours(1)),
+            hourly: codeMailsAnHour,
+          };
+          if (!(yield* sent.claim(address, now, limits))) {
+            return "held" as const;
+          }
+          yield* mailer
+            .send(mail)
+            .pipe(
+              Effect.tapError(() =>
+                sent.release(address, now).pipe(Effect.ignore),
+              ),
+            );
+          return "sent" as const;
+        });
 
-      return AccountMails.of({ send });
-    }),
-  );
+        return AccountMails.of({ send });
+      }),
+    );
+
+  /** Account mail as a deployed stage sends it: one code a minute. */
+  static readonly layer = AccountMails.layerWith(codeMailInterval);
 }
