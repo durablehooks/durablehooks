@@ -147,7 +147,7 @@
  * address it is served at.
  *
  * Better Auth's statements go through `RetryingD1`, as ours do, so a
- * statement that met a busy database is sent again. One that still cannot
+ * statement D1 turned away for now is sent again. One that still cannot
  * run is thrown as an `APIError` 503: Better Auth passes an `APIError` on
  * through its own error handling and answers with its status, where any
  * other error becomes a 500 (or, on sign-up, a 422 that blames the caller).

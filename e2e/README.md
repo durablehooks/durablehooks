@@ -355,15 +355,16 @@ The expected failures, and two properties of the local stacks:
 
 - Under concurrent use, the hosted stack's control database (one D1
   database, a SQLite file the local Workers open from separate `workerd`
-  processes) is busy now and then: `SQLITE_BUSY` in workerd's log, and
-  `D1_ERROR: Failed to get session commit token: internal error` in the
-  Worker. It used to reach callers as 503s and 500s, and `dh login` gave up
-  on a 500. The D1 adapter now sends such a statement again
-  (`adapters/d1/src/TransientFailure.ts`, docs/definition.md), what is left
-  is a 503 with `Retry-After`, and `dh` asks again. A lock is waited for
-  longer than other failures, about three seconds: on CI, with every core
-  busy, one outlasted the first bound of under a second, and an operator's
-  sign-in in a browser, which nothing sends again, was refused for it. The hosted half runs at
+  processes) was locked by one Worker while another used it: `SQLITE_BUSY`
+  in workerd's log, and `D1_ERROR: Failed to get session commit token:
+internal error` in the Worker, so an operator's sign-in was now and then
+  "not working just now". D1 never says that, so the fix is the simulator's:
+  it is patched to wait for the lock as D1 would
+  (`patches/@alchemy.run%2Fcloudflare-runtime@*.patch`, held to it by
+  `test/integration/local-d1.test.ts`), and the D1 adapter does not treat a
+  lock as transient. What it does send again is D1's own transient failures
+  (`adapters/d1/src/TransientFailure.ts`, docs/definition.md); what is left
+  is a 503 with `Retry-After`, and `dh` asks again. The hosted half runs at
   full concurrency with no retry of its own. Acme still sends a webhook
   again on 503, as providers do, and a journey says so on stderr
   (`acme: resent after 503 ...`) when it had to, so a rise is seen.

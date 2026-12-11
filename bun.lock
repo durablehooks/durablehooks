@@ -6,6 +6,7 @@
       "name": "durablehooks-monorepo",
       "devDependencies": {
         "@alchemy.run/cloudflare": "catalog:",
+        "@alchemy.run/cloudflare-runtime": "catalog:",
         "@alchemy.run/test": "catalog:",
         "@durablehooks/admin": "workspace:*",
         "@durablehooks/alerter": "workspace:*",
@@ -601,9 +602,13 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@alchemy.run/cloudflare-runtime@2.0.0-beta.87": "patches/@alchemy.run%2Fcloudflare-runtime@2.0.0-beta.87.patch",
+  },
   "catalog": {
     "@alchemy.run/better-auth": "2.0.0-beta.87",
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@alchemy.run/cloudflare-runtime": "2.0.0-beta.87",
     "@alchemy.run/drizzle": "2.0.0-beta.87",
     "@alchemy.run/github": "2.0.0-beta.87",
     "@alchemy.run/test": "2.0.0-beta.87",

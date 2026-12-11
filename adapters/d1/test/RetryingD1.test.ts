@@ -22,10 +22,8 @@ import {
   isUnavailable,
 } from "../src/TransientFailure.ts";
 
-const busy = () =>
-  new Error(
-    "D1_ERROR: Failed to get session commit token: internal error; reference = x",
-  );
+const overloaded = () =>
+  new Error("D1_ERROR: D1 DB is overloaded. Too many requests queued.");
 const connectionLost = () => new Error("D1_ERROR: Network connection lost.");
 
 /**
@@ -76,9 +74,9 @@ const tryPromise = <A>(promise: () => Promise<A>) =>
   Effect.tryPromise({ try: promise, catch: (error) => error });
 
 describe("RetryingD1.wrap", () => {
-  it.live("sends a busy statement again, with its values", () =>
+  it.live("sends a refused statement again, with its values", () =>
     Effect.gen(function* () {
-      const { ran, database } = binding([busy()]);
+      const { ran, database } = binding([overloaded()]);
       const db = RetryingD1.wrap(database);
 
       const result = yield* tryPromise(() =>
@@ -177,7 +175,7 @@ describe("RetryingD1.wrap", () => {
 
   it.live("sends a script again only after it was refused", () =>
     Effect.gen(function* () {
-      const refused = binding([busy()]);
+      const refused = binding([overloaded()]);
       yield* tryPromise(() =>
         RetryingD1.wrap(refused.database).exec("create table t (x)"),
       );
