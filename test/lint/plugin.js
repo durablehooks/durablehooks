@@ -14,7 +14,8 @@
  * that no longer matches anything in its file is reported too, so the list
  * shrinks when a wait goes.
  *
- * It runs in `bun lint`, loaded from `bunfig.toml`.
+ * It runs in `bun lint`, loaded from `bunfig.toml`, beside
+ * `tests/no-env-writes` below.
  */
 
 /** `<object>.<property>` names that wait on the clock. */
@@ -100,7 +101,52 @@ const noWaiting = {
   },
 };
 
+/** Whether a node is `process.env.X` or `process.env[x]`. */
+const isProcessEnvMember = (node) =>
+  node?.type === "MemberExpression" &&
+  node.object.type === "MemberExpression" &&
+  nameOf(node.object.object) === "process" &&
+  nameOf(node.object.property) === "env";
+
+/**
+ * The rule that keeps an integration file's settings in its lane.
+ *
+ * The files of a lane share one process and one stack, so a variable one
+ * file writes is set for every file after it, and for none of the stack's
+ * Workers, which read their settings when the lane deploys: a one-second
+ * flush left set once woke another file's object every second, and its
+ * test failed on CI alone. A file's settings are its lane's
+ * (`test/integration/Lanes.ts`), or a redeploy's own (`Stack.redeploy`).
+ * So writing or deleting `process.env` is refused in
+ * `test/integration/*.test.ts` (`bunfig.toml` scopes it); the runner and
+ * the preload, which set up a lane, are not test files.
+ */
+const noEnvWrites = {
+  meta: {
+    type: "problem",
+    messages: {
+      write:
+        "A test file does not set process.env: its lane's files share the process, and the stack read its settings when it deployed. Give the setting to the lane in test/integration/Lanes.ts, or to Stack.redeploy.",
+    },
+    schema: false,
+  },
+  create(context) {
+    return {
+      AssignmentExpression(node) {
+        if (isProcessEnvMember(node.left)) {
+          context.report({ node, messageId: "write" });
+        }
+      },
+      UnaryExpression(node) {
+        if (node.operator === "delete" && isProcessEnvMember(node.argument)) {
+          context.report({ node, messageId: "write" });
+        }
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "tests" },
-  rules: { "no-waiting": noWaiting },
+  rules: { "no-waiting": noWaiting, "no-env-writes": noEnvWrites },
 };

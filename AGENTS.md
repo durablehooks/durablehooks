@@ -2364,8 +2364,8 @@ On a screen:
   in local mode, in lanes. Every file is in one lane of
   `test/integration/Lanes.ts` (`run.ts` refuses one that is not), and a
   lane's files share one stack, deployed with the lane's settings over
-  `Lanes.defaults`. A file writes nothing to `process.env`, which nothing
-  catches: what its stack needs is its lane's settings, and a file whose
+  `Lanes.defaults`. A file writes nothing to `process.env` (the
+  `tests/no-env-writes` lint refuses it): what its stack needs is its lane's settings, and a file whose
   stack must differ gets a lane of its own. The files of a lane share the
   stack's data, so give each test its own `EnvironmentId` and each file
   its own people (`Lanes.person(file, who)`), and name the addresses a
@@ -3137,8 +3137,9 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   (Conventions, "Tests"). A file whose stack must differ from the others'
   (sign-in, mail, a canary, `DURABLEHOOKS_DESTINATIONS=public`, a stack
   deployed again with another setting, `Stack.redeploy`) gets a lane of
-  its own. Nothing catches a file that writes `process.env`, and what it
-  writes reaches the files of its lane that run after it: a one-second
+  its own. The `tests/no-env-writes` lint refuses a file that writes
+  `process.env`, since what it writes reaches the files of its lane that
+  run after it: a one-second
   `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set once woke the relay file's
   object every second, and its eviction test failed on CI alone.
 - **A stack under test runs every wait near zero; a deployed one never

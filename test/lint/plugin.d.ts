@@ -20,7 +20,10 @@ interface Rule {
 
 declare const plugin: {
   readonly meta: { readonly name: string };
-  readonly rules: { readonly "no-waiting": Rule };
+  readonly rules: {
+    readonly "no-waiting": Rule;
+    readonly "no-env-writes": Rule;
+  };
 };
 
 export default plugin;

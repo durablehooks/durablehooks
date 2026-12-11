@@ -77,6 +77,12 @@ rules = { "tests/no-waiting" = [
   ] },
 ] }
 
+# An integration file's settings are its lane's, never written to the
+# process the lane's files share (`tests/no-env-writes`).
+[[lint.overrides]]
+files = ["test/integration/*.test.ts"]
+rules = { "tests/no-env-writes" = "error" }
+
 [test]
 # `bun test` is the unit layer: the `test` folders beside the code, fast and
 # with no stack. The integration and end-to-end layers have their own

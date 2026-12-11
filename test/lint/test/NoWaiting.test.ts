@@ -154,3 +154,75 @@ describe("tests/no-waiting", () => {
     ).toEqual(["stale: Effect.sleep(evictionWait)"]);
   });
 });
+
+describe("tests/no-env-writes", () => {
+  const envReports = (nodes: ReadonlyArray<Node>): ReadonlyArray<string> => {
+    const found: Array<string> = [];
+    const visitors = plugin.rules["no-env-writes"].create({
+      filename: "/repo/test/integration/usage.test.ts",
+      options: [],
+      sourceCode: { getText: (node: Node) => node.text ?? "" },
+      report: (report) => found.push(report.messageId),
+    }) as Record<string, ((node: Node) => void) | undefined>;
+    for (const node of nodes) visitors[node.type]?.(node);
+    return found;
+  };
+  const processEnv = (key: Node): Node => ({
+    type: "MemberExpression",
+    object: {
+      type: "MemberExpression",
+      object: { type: "Identifier", name: "process" },
+      property: { type: "Identifier", name: "env" },
+    },
+    property: key,
+  });
+
+  test("refuses setting, defaulting and deleting a variable", () => {
+    expect(
+      envReports([
+        {
+          type: "AssignmentExpression",
+          operator: "=",
+          left: processEnv({ type: "Identifier", name: "DURABLEHOOKS_AUTH" }),
+        },
+        {
+          type: "AssignmentExpression",
+          operator: "??=",
+          left: processEnv({
+            type: "Literal",
+            value: "DURABLEHOOKS_RETRY_SECONDS",
+          }),
+        },
+        {
+          type: "UnaryExpression",
+          operator: "delete",
+          argument: processEnv({
+            type: "Identifier",
+            name: "DURABLEHOOKS_AUTH",
+          }),
+        },
+      ]),
+    ).toEqual(["write", "write", "write"]);
+  });
+
+  test("lets a file read a variable, and write anything else", () => {
+    expect(
+      envReports([
+        {
+          type: "AssignmentExpression",
+          operator: "=",
+          left: { type: "Identifier", name: "settings" },
+        },
+        {
+          type: "UnaryExpression",
+          operator: "delete",
+          argument: {
+            type: "MemberExpression",
+            object: { type: "Identifier", name: "headers" },
+            property: { type: "Identifier", name: "cookie" },
+          },
+        },
+      ]),
+    ).toEqual([]);
+  });
+});
