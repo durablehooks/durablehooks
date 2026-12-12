@@ -4,7 +4,8 @@
  * an address on no list, no invitation and not an operator's.
  *
  * Anyone may make an account, and it has no session until the code mailed
- * to the address is entered; the account is no operator, so the control
+ * to the address is entered; it is given no workspace, and makes its first
+ * one as any account does; the account is no operator, so the control
  * plane refuses it; an operator can still disable it, and then it is
  * refused a session; and signing up is still limited per client address.
  * The control plane says sign-up is open. Every other lane leaves the
@@ -109,16 +110,21 @@ const SignedIn = Schema.Struct({
   user: Schema.Struct({ id: Schema.String }),
 });
 
-/** Who the API says a bearer token stands for, or how it refuses. */
-const whoami = (token: string) =>
-  Effect.gen(function* () {
-    const { apiUrl } = yield* stack;
-    const api = yield* HttpApiClient.make(Api, {
+/** The typed API client, as the holder of a bearer token. */
+const apiAs = (token: string) =>
+  Effect.flatMap(stack, ({ apiUrl }) =>
+    HttpApiClient.make(Api, {
       baseUrl: apiUrl,
       transformClient: HttpClient.mapRequest(
         HttpClientRequest.bearerToken(token),
       ),
-    });
+    }),
+  );
+
+/** Who the API says a bearer token stands for, or how it refuses. */
+const whoami = (token: string) =>
+  Effect.gen(function* () {
+    const api = yield* apiAs(token);
     return yield* api.session.whoami().pipe(
       Effect.map((who) => who._tag),
       Effect.catchTag("Unauthorized", (refused) =>
@@ -170,6 +176,44 @@ test(
     expect(confirmed.status).toBe(200);
     const { token } = Schema.decodeUnknownSync(SignedIn)(confirmed.body);
     expect(yield* whoami(token)).toBe("SignedInUser");
+  }),
+  timeout,
+);
+
+test(
+  "an account open sign-up made starts in no workspace, and makes its first one and its environment as their owner",
+  Effect.gen(function* () {
+    const email = address("newcomer");
+    expect((yield* signUp(email)).status).toBe(200);
+    const confirmed = yield* verify(email);
+    const { token } = Schema.decodeUnknownSync(SignedIn)(confirmed.body);
+    const api = yield* apiAs(token);
+
+    // As the dashboard and `dh login` do for an account with nowhere to work.
+    const before = yield* api.workspaces.list();
+    const personal = yield* api.workspaces.create({
+      payload: { name: "Personal" },
+    });
+    yield* api.environments.create({
+      params: { workspaceId: personal.id },
+      payload: { name: "production" },
+    });
+    const after = yield* api.workspaces.list();
+    const members = yield* api.workspaces.members({
+      params: { workspaceId: personal.id },
+    });
+    const environments = yield* api.environments.list({
+      params: { workspaceId: personal.id },
+    });
+
+    expect(before).toEqual([]);
+    expect(after.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: personal.id, name: "Personal" },
+    ]);
+    expect(members.map(({ email, role }) => ({ email, role }))).toEqual([
+      { email, role: "owner" },
+    ]);
+    expect(environments.map(({ name }) => name)).toEqual(["production"]);
   }),
   timeout,
 );
