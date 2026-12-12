@@ -331,6 +331,7 @@ describe("the home page", () => {
     const text = home.replace(/<[^>]+>/g, " ");
     for (const label of [
       "Free local testing. No account required.",
+      "npx durablehooks@latest demo",
       "dh dev stripe --to localhost:3000/billing",
       "dh trigger stripe invoice.paid",
       "dh replay latest",
@@ -366,7 +367,11 @@ describe("the home page", () => {
     }
     expect(text).not.toContain("npm install");
     const local = rendered.markdown.get("/docs/local-development.md")?.body;
-    expect(local).toContain("dh demo");
+    expect(local).toContain("npx durablehooks@latest demo");
+    expect(local).toContain("npm install -g durablehooks");
+    const cli = rendered.markdown.get("/docs/cli.md")?.body;
+    expect(cli).toContain("npm install -g durablehooks");
+    expect(cli).not.toContain("available from [source]");
     expect(local).toContain("dh trigger stripe invoice.paid --dev");
     expect(local).toContain("dh replay latest");
   });

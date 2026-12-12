@@ -61,7 +61,7 @@ test("a reader searches the docs and copies a command", async ({
     () =>
       document.querySelector("[data-docs-code] pre code")?.textContent ?? "",
   );
-  expect(command).toContain("dh login");
+  expect(command.trim()).toBe("npm install -g durablehooks");
   await screen.getByRole("button", "Copy the code").first().tap();
   await expect(screen.getByText("Copied the code")).toBeVisible();
   await expect
@@ -95,7 +95,7 @@ test("the home page leads to a local test or a copyable agent prompt without sig
           .querySelector("[data-docs-code] pre code")
           ?.textContent?.trim() ?? null,
     ),
-  ).toBe("dh demo");
+  ).toBe("npx durablehooks@latest demo");
   await app.open("/");
   await screen.getByRole("link", "Set up with an agent").tap();
   await expect(browser).toHaveURL(

@@ -134,6 +134,7 @@ export const hero = {
   scope: "Run the same handler in production with managed delivery.",
   start: { label: "Try it locally", link: "localDocs" },
   setup: { label: "Set up with an agent", link: "agent" },
+  demo: "npx durablehooks@latest demo",
   note: "Free local testing. No account required.",
   shortcuts: [
     { icon: "ChartGantt", label: "Inspect a request", link: "receive" },
