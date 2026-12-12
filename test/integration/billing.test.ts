@@ -61,6 +61,7 @@ const filled = address("filled");
 const customers = new Set<string>();
 const products = new Map<string, string>();
 const ended = new Map<string, string>();
+const shortened = new Set<string>();
 const polar = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -130,7 +131,9 @@ const polar = Bun.serve({
         cancel_at_period_end: false,
         pending_update: null,
         current_period_start: "2026-12-11T10:13:20Z",
-        current_period_end: "2027-01-11T10:13:20Z",
+        current_period_end: shortened.has(workspace)
+          ? "2026-12-11T10:18:00Z"
+          : "2027-01-11T10:13:20Z",
       };
       return Response.json(
         patch
@@ -539,6 +542,18 @@ test(
     );
     expect((yield* api.usage.portal({ params })).url).toBe(
       polar.url.origin + "/portal",
+    );
+    shortened.add(workspace.id);
+    expect(yield* send(body, "short-cycle")).toBe(202);
+    yield* Stack.eventually(
+      api.usage.workspace({ params }),
+      (r) =>
+        r.billing &&
+        r.plan.name === "pro" &&
+        r.used === 0 &&
+        DateTime.toEpochMillis(r.period.end) ===
+          Date.parse("2026-12-11T10:18:00Z"),
+      "a shortened cycle with no UTC hour boundary has zero usage",
     );
   }),
   timeout,
