@@ -1,8 +1,9 @@
 # Agent guide
 
 Durablehooks is a webhook platform on Cloudflare Durable Objects, written in
-Effect 4. Read [the product decisions](docs/definition.md) before changing
-how anything is shaped. Update them in the same PR if a decision changes.
+Effect 4. See [the product direction](docs/product.md) for the developer
+experience we want. Read [the product decisions](docs/definition.md) before
+changing how anything is shaped. Update them in the same PR if a decision changes.
 Paths and commands in this guide start at the repository root.
 
 ## Start here

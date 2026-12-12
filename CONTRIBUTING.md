@@ -674,8 +674,10 @@ Use Node 22.14 or later with npm 11.15 or later for
 
 ## Layout
 
-See [the architecture map](docs/architecture.md) for where things go and the dependency rules, and
-[docs/definition.md](docs/definition.md) for what was decided and why.
+Start with [the product direction](docs/product.md) for who we build for
+and how to assess a change. The [project definition](docs/definition.md)
+records product decisions. The [architecture map](docs/architecture.md)
+covers where things go and the dependency rules.
 
 Workspace packages are consumed as source: a package's `exports` point at
 its `.ts` files and nothing is built. Relative imports carry the `.ts`
