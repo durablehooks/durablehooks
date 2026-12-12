@@ -505,7 +505,7 @@ export const PersonPageNoDeps = Html.component({
 
     return Page(h, { width: "full" }).children(
       AsyncResult.match(h.queries.person, {
-        onInitial: () => [crumbs("Person"), Loading(h)],
+        onInitial: () => [crumbs("Person"), Loading(h, { shape: "detail" })],
         onFailure: (result) => {
           const failure = failureOf(result);
           return [

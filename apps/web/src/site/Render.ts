@@ -150,14 +150,13 @@ const document = (
 const options = { budget: 0, static: true } as const;
 
 /**
- * A rendered page as a document. A page whose view failed renders as
- * nothing, and says so only in the log; served, that is a blank page with
- * a 200. It is our own page that is broken, so the render dies instead.
+ * A rendered page as a document. A failed child can leave a page
+ * incomplete even when the root rendered. Never serve that as a 200.
  */
 const finished =
   (name: string, script = "", meta = "") =>
   (rendered: HtmlServer.Rendered<unknown>): Effect.Effect<string> =>
-    rendered.model === undefined
+    rendered.failures.length > 0 || rendered.model === undefined
       ? Effect.die(new Error(`The site's ${name} page did not render.`))
       : Effect.succeed(document(rendered, script, meta));
 

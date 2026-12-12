@@ -21,6 +21,7 @@ import {
 import { Html, HtmlHead } from "@effect/ui/html";
 import { DateTime, Effect, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { Opening } from "#ui/opening";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import {
@@ -121,8 +122,11 @@ export const AppNoDeps = Html.component({
   queries: {
     viewer: {
       query: GetViewer,
-      args: () => ({}),
-      onChange: () => AppMessage.ChangedViewer(),
+      args: (_) => ({}),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) && !result.waiting
+          ? AppMessage.ChangedViewer()
+          : undefined,
     },
   },
 }).make({
@@ -197,8 +201,7 @@ export const AppNoDeps = Html.component({
       );
 
     return AsyncResult.match(h.queries.viewer, {
-      onInitial: () =>
-        h.div.class(cn("min-h-screen bg-background")).attr("aria-busy", "true"),
+      onInitial: () => Opening(h),
       onFailure: () =>
         message(
           "Durablehooks could not be reached",

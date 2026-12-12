@@ -320,7 +320,7 @@ export const SettingsPageNoDeps = Html.component({
     const membersTable = () =>
       TableFrame(h).children(
         AsyncResult.match(h.queries.members, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             Table(h).children(

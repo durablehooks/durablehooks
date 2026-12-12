@@ -12,7 +12,7 @@
 import { Router } from "@effect/ui";
 import { BrowserHost, BrowserRouter } from "@effect/ui/html";
 import { DateTime, Effect, Layer } from "effect";
-import { FetchHttpClient } from "effect/http";
+import * as SameOrigin from "#lib/SameOrigin";
 import { App } from "./App.ts";
 import { AdminRoute } from "./routes.ts";
 
@@ -32,7 +32,7 @@ const Main = Layer.unwrap(
   }),
 ).pipe(
   Layer.provide(BrowserRouter.layer({ routes: AdminRoute })),
-  Layer.provide(FetchHttpClient.layer),
+  Layer.provide(SameOrigin.layer),
 );
 
 Layer.launch(Main).pipe(Effect.runFork);

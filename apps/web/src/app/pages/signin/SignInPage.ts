@@ -50,6 +50,7 @@ import { Mode, needsMail, Step, start } from "../../domain/WayIn.ts";
 import { GetPasskeySupport } from "../../queries/GetPasskeySupport.ts";
 import { GetSignInMethods } from "../../queries/GetSignInMethods.ts";
 import { AppRoute } from "../../routes.ts";
+import { Centered } from "#ui/centered";
 import { Loading } from "#ui/state";
 import { ConfirmEmailPage } from "./confirm/ConfirmEmailPage.ts";
 import { ForgotPasswordPage } from "./forgot-password/ForgotPasswordPage.ts";
@@ -184,7 +185,7 @@ export const SignInPageNoDeps = Html.component({
   }),
   message: SignInPageMessage,
   queries: {
-    methods: { query: GetSignInMethods, args: () => ({}) },
+    methods: { query: GetSignInMethods, args: (_) => ({}) },
     passkeySupport: {
       query: GetPasskeySupport,
       // Asked only where the deployment offers passkeys.
@@ -248,7 +249,7 @@ export const SignInPageNoDeps = Html.component({
     // not offered where none is, nor where that could not be read: then the
     // form, as with mail off.
     if (needsMail(asked) && AsyncResult.isInitial(h.queries.methods)) {
-      return Loading(h);
+      return Centered(h).children(Loading(h, { shape: "form" }));
     }
     const step = mail !== true && needsMail(asked) ? start : asked;
     const fixedEmail = mail === true ? fixedEmailOf(route) : undefined;
@@ -279,7 +280,7 @@ export const SignInPageNoDeps = Html.component({
           !AsyncResult.isSuccess(h.queries.methods) &&
           !AsyncResult.isFailure(h.queries.methods)
         ) {
-          return Loading(h);
+          return Centered(h).children(Loading(h, { shape: "form" }));
         }
         return SignInForm(h, {
           props: {

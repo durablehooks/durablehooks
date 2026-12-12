@@ -17,7 +17,7 @@ import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { cn } from "#lib/cn";
+import { Opening } from "#ui/opening";
 import {
   Centered,
   CenteredMark,
@@ -192,18 +192,13 @@ export const HomePageNoDeps = Html.component({
       (AsyncResult.isFailure(h.queries.places)
         ? "Your workspaces could not be loaded. Reload the page to try again."
         : null);
-    return Centered(h).children(
-      CenteredMark(h),
-      failure === null
-        ? h.p
-            .attr("aria-busy", "true")
-            .class(cn("text-muted-foreground"))
-            .children("Opening your environment…")
-        : [
-            CenteredTitle(h).children("The dashboard could not open"),
-            CenteredText(h).attr("role", "alert").children(failure),
-          ],
-    );
+    return failure === null
+      ? Opening(h, "Opening your environment…")
+      : Centered(h).children(
+          CenteredMark(h),
+          CenteredTitle(h).children("The dashboard could not open"),
+          CenteredText(h).attr("role", "alert").children(failure),
+        );
   },
 });
 

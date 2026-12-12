@@ -629,13 +629,12 @@ export const workspaceUsageDetail = (
   });
 
 /** The figure (`#ui/stat`) whose label is `label`, with its value and note. */
-export const figure = (label: string): Locator.Locator => ({
-  description: `the figure ${JSON.stringify(label)}`,
-  all: (root) =>
+export const figure = (label: string): Locator.Locator =>
+  Locator.make(`the figure ${JSON.stringify(label)}`, (root) =>
     Locator.attr("data-slot", "stat")
       .all(root)
       .filter((node) => Locator.textOf(node).startsWith(label)),
-});
+  );
 
 /**
  * The props a child component (a tooltip, a drop-down) was drawn with,
@@ -662,10 +661,9 @@ export const trend = (label: string): Locator.Locator =>
   Locator.inside(figure(label), Locator.attr("data-slot", "trend"));
 
 /** The table rows whose text holds `text`. */
-export const rowWith = (text: string): Locator.Locator => ({
-  description: `the row with ${JSON.stringify(text)}`,
-  all: (root) =>
+export const rowWith = (text: string): Locator.Locator =>
+  Locator.make(`the row with ${JSON.stringify(text)}`, (root) =>
     Locator.tag("tr")
       .all(root)
       .filter((node) => Locator.textOf(node).includes(text)),
-});
+  );

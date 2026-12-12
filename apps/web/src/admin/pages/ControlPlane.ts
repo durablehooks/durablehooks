@@ -53,6 +53,10 @@ import {
   sidebarToggleRef,
 } from "#ui/sidebar";
 import { State } from "#ui/state";
+import { ListPeople } from "../queries/ListPeople.ts";
+import { ListWorkspaces } from "../queries/ListWorkspaces.ts";
+import { ListWorkspacesUsage } from "../queries/ListWorkspacesUsage.ts";
+import { RankWorkspaces } from "../queries/RankWorkspaces.ts";
 import { SessionTag } from "../queries/tags.ts";
 import { AdminRoute, href, ScreenRoute, sidebarItemOf } from "../routes.ts";
 import { SignIn } from "../services/SignIn.ts";
@@ -179,6 +183,8 @@ const contentId = "control-plane-sidebar";
 /** The folded bar's menu button, which Escape gives focus back to. */
 const ToggleRef = sidebarToggleRef("ControlPlaneSidebarToggle");
 
+const directories = AdminRoute.subset(["People", "Workspaces"]);
+
 export const ControlPlaneNoDeps = Html.component({
   name: "ControlPlane",
   props: Schema.Struct({
@@ -238,6 +244,14 @@ export const ControlPlaneNoDeps = Html.component({
   },
   // Escape closes the folded sidebar while it is open.
   subscriptions: ({ model, props }) => [
+    // Only the two directories. No account details or operator actions
+    // are fetched by moving the pointer over a row.
+    Router.prefetch(directories, {
+      People: (route) => [Router.page(PeoplePage, { route, now: props.now })],
+      Workspaces: (route) => [
+        Router.page(WorkspacesPage, { route, now: props.now }),
+      ],
+    }),
     model.navOpenAt !== null &&
       model.navOpenAt === AdminRoute.printPath(props.route) &&
       HtmlSubscription.shortcuts([
@@ -445,5 +459,11 @@ export const ControlPlaneNoDeps = Html.component({
 });
 
 export const ControlPlane = ControlPlaneNoDeps.pipe(
-  Component.provide(SignOut.layer),
+  Component.provide([
+    SignOut.layer,
+    ListPeople.layer,
+    ListWorkspaces.layer,
+    ListWorkspacesUsage.layer,
+    RankWorkspaces.layer,
+  ]),
 );

@@ -181,10 +181,10 @@ export const SettingsPageNoDeps = Html.component({
   // After Back, the question is closed and nothing waits on an answer.
   restore: (model) => ({ ...model, asking: false, error: null }),
   queries: {
-    settings: { query: GetSlackSettings, args: () => ({}) },
+    settings: { query: GetSlackSettings, args: (_) => ({}) },
     history: {
       query: ListLog,
-      args: () => ({ target: slackTarget, limit: historyLength }),
+      args: (_) => ({ target: slackTarget, limit: historyLength }),
     },
   },
 }).make({

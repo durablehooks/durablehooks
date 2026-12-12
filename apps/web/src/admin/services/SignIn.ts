@@ -79,11 +79,7 @@ export class SignIn extends Context.Service<
     SignIn,
     Effect.gen(function* () {
       const client = (yield* HttpClient.HttpClient).pipe(
-        HttpClient.mapRequestInput(
-          HttpClientRequest.prependUrl(
-            `${globalThis.location.origin}/api/auth`,
-          ),
-        ),
+        HttpClient.mapRequestInput(HttpClientRequest.prependUrl("/api/auth")),
       );
 
       const send = <S extends Schema.Top>(

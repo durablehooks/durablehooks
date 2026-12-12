@@ -9,6 +9,7 @@ import { Viewer } from "../domain/Viewer.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 import { SignIn } from "../services/SignIn.ts";
+import { GetAddresses } from "./GetAddresses.ts";
 import { SessionTag } from "./tags.ts";
 
 /**
@@ -28,6 +29,9 @@ export class GetViewer extends Query.Service<GetViewer>()("session/GetViewer", {
       return () =>
         Effect.gen(function* () {
           const principal = yield* api.session.whoami();
+          // Only after authentication. The environment joins this fetch
+          // if it opens before the address arrives.
+          yield* GetAddresses.prefetch({});
           if (principal._tag === "Anyone") {
             return Viewer.Local();
           }
@@ -43,5 +47,5 @@ export class GetViewer extends Query.Service<GetViewer>()("session/GetViewer", {
           Effect.mapError(Failure.from),
         );
     }),
-  ).pipe(Layer.provide([DashboardApi.layer, SignIn.layer]));
+  ).pipe(Layer.provide([DashboardApi.layer, SignIn.layer, GetAddresses.layer]));
 }

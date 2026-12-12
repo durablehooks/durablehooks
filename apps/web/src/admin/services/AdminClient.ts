@@ -11,9 +11,7 @@ import { AdminApi } from "@durablehooks/api/AdminApi";
 import { Context, Effect, Layer } from "effect";
 import { HttpApiClient } from "effect/http-api";
 
-const make = Effect.suspend(() =>
-  HttpApiClient.make(AdminApi, { baseUrl: globalThis.location.origin }),
-);
+const make = HttpApiClient.make(AdminApi);
 
 export class AdminClient extends Context.Service<
   AdminClient,

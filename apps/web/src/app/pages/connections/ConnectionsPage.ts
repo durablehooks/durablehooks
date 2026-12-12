@@ -953,7 +953,7 @@ export const ConnectionsPageNoDeps = Html.component({
         },
         view: (alertDialog) =>
           h.div.children(
-            alertDialog.portal(h.dialog)?.children(
+            alertDialog.portal(h.div)?.children(
               AlertDialogBackdrop(h, alertDialog, {
                 class: cn("data-[ending-style]:transition-none"),
               }),
@@ -999,7 +999,7 @@ export const ConnectionsPageNoDeps = Html.component({
 
     return Page(h, { width: "full" }).children(
       AsyncResult.match(h.queries.routing, {
-        onInitial: () => [head(undefined), Loading(h)],
+        onInitial: () => [head(undefined), Loading(h, { shape: "detail" })],
         onFailure: (failed) => [head(undefined), Problem(h, failureOf(failed))],
         onSuccess: ({ value: applied }) => {
           const sources = AsyncResult.isSuccess(h.queries.sources)
@@ -1012,7 +1012,7 @@ export const ConnectionsPageNoDeps = Html.component({
               onInitial: () =>
                 Section(h).children(
                   sourcesHeader(),
-                  Card(h).children(Loading(h)),
+                  Card(h).children(Loading(h, { shape: "table" })),
                 ),
               onFailure: (failed) =>
                 Section(h).children(

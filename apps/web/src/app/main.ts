@@ -9,10 +9,11 @@
  * real only in a script built with a PostHog project's token.
  */
 import { MessageLog, Router } from "@effect/ui";
-import { BrowserHost, BrowserRouter } from "@effect/ui/html";
-import { Context, DateTime, Effect, Layer } from "effect";
-import { FetchHttpClient } from "effect/http";
+import { BrowserHost, BrowserRouter, HtmlHydrate } from "@effect/ui/html";
+import { Context, DateTime, Effect, Layer, Schema } from "effect";
+import * as SameOrigin from "#lib/SameOrigin";
 import * as Socket from "effect/socket/Socket";
+import { launch } from "./Launch.ts";
 import { App } from "./App.ts";
 import { Analytics } from "./services/Analytics.ts";
 import { AppRoute, base } from "./routes.ts";
@@ -81,15 +82,21 @@ const Observed = Layer.effectContext(
 const Main = Layer.unwrap(
   Effect.gen(function* () {
     const { route } = yield* Router.props(AppRoute);
-    return BrowserHost.mount(
-      App,
-      { route, startedAt: yield* DateTime.now },
+    const props = { route, startedAt: yield* DateTime.now };
+    const state = document.getElementById("dashboard-state");
+    if (state === null) return BrowserHost.mount(App, props, root);
+    return HtmlHydrate.hydrate(
+      launch((h) => App(h, { props })),
+      {},
       root,
+      yield* Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+      )(state.textContent).pipe(Effect.orDie),
     );
   }),
 ).pipe(
   Layer.provide(BrowserRouter.layer({ routes: AppRoute, base })),
-  Layer.provide(FetchHttpClient.layer),
+  Layer.provide(SameOrigin.layer),
   // The environment's watcher opens the browser's own sockets.
   Layer.provide(Socket.layerWebSocketConstructorGlobal),
   // The message log's sinks, and analytics.

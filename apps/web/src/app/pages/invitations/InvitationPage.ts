@@ -194,7 +194,7 @@ export const InvitationPageNoDeps = Html.component({
   message: InvitationPageMessage,
   restore: false,
   queries: {
-    methods: { query: GetSignInMethods, args: () => ({}) },
+    methods: { query: GetSignInMethods, args: (_) => ({}) },
     invitation: {
       query: GetInvitation,
       args: ({ props, queries }) =>

@@ -315,7 +315,7 @@ export const SourcePageNoDeps = Html.component({
               },
             }),
           AsyncResult.match(h.queries.failures, {
-            onInitial: () => Loading(h),
+            onInitial: () => Loading(h, { shape: "table" }),
             onFailure: (failed) => Problem(h, failureOf(failed)),
             onSuccess: ({ value: page }) =>
               page.items.length === 0
@@ -523,7 +523,7 @@ export const SourcePageNoDeps = Html.component({
         BreadcrumbCurrent(h).children(Code(h).children(name)),
       ),
       AsyncResult.match(h.queries.sources, {
-        onInitial: () => Loading(h),
+        onInitial: () => Loading(h, { shape: "detail" }),
         onFailure: (failed) => Problem(h, failureOf(failed)),
         onSuccess: ({ value: overview }) => {
           const source = overview.sources.find((each) => each.name === name);

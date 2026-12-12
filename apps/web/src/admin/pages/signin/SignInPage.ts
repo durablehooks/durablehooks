@@ -200,7 +200,7 @@ export const SignInPageNoDeps = Html.component({
   message: SignInPageMessage,
   restore: false,
   queries: {
-    methods: { query: GetOperatorSignIn, args: () => ({}) },
+    methods: { query: GetOperatorSignIn, args: (_) => ({}) },
     passkeySupport: {
       query: GetPasskeySupport,
       // Asked only where the deployment offers passkeys.

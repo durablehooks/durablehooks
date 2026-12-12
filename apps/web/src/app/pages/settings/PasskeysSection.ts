@@ -241,8 +241,8 @@ export const PasskeysSectionNoDeps = Html.component({
   message: PasskeysSectionMessage,
   restore: false,
   queries: {
-    passkeys: { query: ListPasskeys, args: () => ({}) },
-    support: { query: GetPasskeySupport, args: () => ({}) },
+    passkeys: { query: ListPasskeys, args: (_) => ({}) },
+    support: { query: GetPasskeySupport, args: (_) => ({}) },
   },
 }).make({
   init: () => ({
@@ -458,7 +458,7 @@ export const PasskeysSectionNoDeps = Html.component({
       FormProblem(h, model.error),
       TableFrame(h).children(
         AsyncResult.match(h.queries.passkeys, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.length === 0
@@ -489,7 +489,7 @@ export const PasskeysSectionNoDeps = Html.component({
         },
         view: (alertDialog) =>
           h.div.children(
-            alertDialog.portal(h.dialog)?.children(
+            alertDialog.portal(h.div)?.children(
               AlertDialogBackdrop(h, alertDialog, {
                 class: cn("data-[ending-style]:transition-none"),
               }),

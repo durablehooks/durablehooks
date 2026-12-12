@@ -106,6 +106,7 @@ export const WorkspacePageNoDeps = Html.component({
     },
     usage: {
       query: GetWorkspaceUsage,
+      dropPrevious: true,
       args: ({ props }) => ({
         workspaceId: props.route.params.workspaceId,
         window: props.route.search.window,
@@ -132,7 +133,7 @@ export const WorkspacePageNoDeps = Html.component({
 
     // The usage of the window asked for, once it is read for that window.
     const usage: OperatorWorkspaceUsageDetail | undefined =
-      AsyncResult.isSuccess(h.queries.usage) && !h.queries.usage.waiting
+      AsyncResult.isSuccess(h.queries.usage)
         ? h.queries.usage.value
         : undefined;
     const billing =
@@ -345,7 +346,8 @@ export const WorkspacePageNoDeps = Html.component({
             ),
           }),
           AsyncResult.match(h.queries.usage, {
-            onInitial: () => TableFrame(h).children(Loading(h)),
+            onInitial: () =>
+              TableFrame(h).children(Loading(h, { shape: "table" })),
             onFailure: (failed) =>
               TableFrame(h).children(
                 Problem(
@@ -372,7 +374,7 @@ export const WorkspacePageNoDeps = Html.component({
 
     return Page(h, { width: "full" }).children(
       AsyncResult.match(h.queries.workspace, {
-        onInitial: () => [crumbs("Workspace"), Loading(h)],
+        onInitial: () => [crumbs("Workspace"), Loading(h, { shape: "detail" })],
         onFailure: (failed) => {
           const failure = failureOf(failed);
           return [

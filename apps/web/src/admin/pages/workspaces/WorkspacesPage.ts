@@ -83,6 +83,7 @@ export const WorkspacesPageNoDeps = Html.component({
     // The page's usage, once the page is read: the list does not wait for it.
     usage: {
       query: ListWorkspacesUsage,
+      dropPrevious: true,
       args: ({ queries }) =>
         AsyncResult.isSuccess(queries.page) &&
         queries.page.value.items.length > 0
@@ -128,7 +129,7 @@ export const WorkspacesPageNoDeps = Html.component({
 
     // Each workspace's usage, once it has been read for this page.
     const usage = new Map<string, OperatorWorkspaceUsage>(
-      AsyncResult.isSuccess(h.queries.usage) && !h.queries.usage.waiting
+      AsyncResult.isSuccess(h.queries.usage)
         ? h.queries.usage.value.workspaces.flatMap((each) =>
             each.workspaceId === null
               ? []
@@ -201,9 +202,9 @@ export const WorkspacesPageNoDeps = Html.component({
           onSubmit: (text) => WorkspacesPageMessage.SubmittedSearch({ text }),
         }),
       ),
-      TableFrame(h).children(
+      TableFrame(h, { busy: h.queries.page.waiting }).children(
         AsyncResult.match(h.queries.page, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value: page }) =>
             page.items.length === 0
@@ -265,9 +266,9 @@ export const WorkspacesPageNoDeps = Html.component({
     ];
 
     const ranked = () =>
-      TableFrame(h).children(
+      TableFrame(h, { busy: h.queries.busiest.waiting }).children(
         AsyncResult.match(h.queries.busiest, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.workspaces.length === 0

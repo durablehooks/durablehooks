@@ -250,8 +250,8 @@ export const SignUpPageNoDeps = Html.component({
   }),
   message: SignUpPageMessage,
   queries: {
-    addresses: { query: ListAllowedAddresses, args: () => ({}) },
-    mailing: { query: GetSignUpMailing, args: () => ({}) },
+    addresses: { query: ListAllowedAddresses, args: (_) => ({}) },
+    mailing: { query: GetSignUpMailing, args: (_) => ({}) },
   },
 }).make({
   init: () => ({
@@ -491,7 +491,7 @@ export const SignUpPageNoDeps = Html.component({
           .children(model.allowError),
       TableFrame(h).children(
         AsyncResult.match(h.queries.addresses, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.length === 0

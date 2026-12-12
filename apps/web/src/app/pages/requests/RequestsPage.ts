@@ -706,9 +706,9 @@ export const RequestsPageNoDeps = Html.component({
                     .children(termWords(term)),
                 ),
               ),
-      TableFrame(h).children(
+      TableFrame(h, { busy: h.queries.page.waiting }).children(
         AsyncResult.match(h.queries.page, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) =>
             refused !== undefined
               ? State(h, {

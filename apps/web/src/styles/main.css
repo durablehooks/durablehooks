@@ -176,6 +176,19 @@
    */
   --animate-spin: spin 0.6s linear infinite;
 
+  /* Keep fast cache hits quiet. The reserved space stays put throughout. */
+  --animate-skeleton: skeleton 1.6s ease-in-out 120ms infinite backwards;
+
+  @keyframes skeleton {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
   /*
    * A dot that says "this is live": a copy of the dot behind it grows to a
    * 7px ring around it and fades. Only `transform` and `opacity` change,

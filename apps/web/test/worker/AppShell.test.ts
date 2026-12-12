@@ -3,13 +3,40 @@
  * API Worker instead of answering itself.
  */
 import { describe, expect, it } from "bun:test";
+import { Effect } from "effect";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as Head from "../../src/Head.ts";
 import * as AppShell from "../../src/worker/AppShell.ts";
 import { isForwarded, isUpgrade } from "../../src/worker/Forwarded.ts";
 import * as Site from "../../src/worker/Site.ts";
 
+const render = (response: Effect.Effect<Response>) =>
+  Effect.runPromise(
+    AppShell.render.pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          expect(request.url).toBe("https://api.test/v1/sign-in");
+          expect(request.headers.cookie).toBeUndefined();
+          expect(request.headers.authorization).toBeUndefined();
+          return Effect.map(response, (value) =>
+            HttpClientResponse.fromWeb(request, value),
+          );
+        }).pipe(
+          HttpClient.mapRequest(
+            HttpClientRequest.prependUrl("https://api.test"),
+          ),
+        ),
+      ),
+    ),
+  );
+
+const html = await render(
+  Effect.sync(() => Response.json({ mail: true, passkeys: false })),
+);
+
 describe("the dashboard's document", () => {
-  const shell = AppShell.make();
+  const shell = AppShell.make({ html });
   const open = (path: string, method = "GET") =>
     shell.respond({ method, path });
 
@@ -25,12 +52,32 @@ describe("the dashboard's document", () => {
         AppShell.contentSecurityPolicy,
       );
       expect(reply?.body?.startsWith("<!doctype html>")).toBe(true);
-      expect(reply?.body).toContain('<div id="app"></div>');
+      expect(reply?.body).toContain('aria-busy="true"');
+      expect(reply?.body).toContain(
+        'type="application/json" id="dashboard-state"',
+      );
+      expect(reply?.body).toContain('"mail":true');
+      expect(reply?.body).toContain('"passkeys":false');
       expect(reply?.body).toContain(
         '<script type="module" src="/assets/main.js"></script>',
       );
     });
   }
+
+  it("keeps the opening screen and leaves failed reads to the browser", async () => {
+    const body = await render(
+      Effect.sync(() => new Response("upstream detail", { status: 503 })),
+    );
+    expect(body).toContain('aria-busy="true"');
+    expect(body).not.toContain("upstream detail");
+    expect(body).not.toContain("GetSignInMethods");
+  });
+
+  it("serves the opening screen even if the API never responds", async () => {
+    const body = await render(Effect.never);
+    expect(body).toContain('aria-busy="true"');
+    expect(body).not.toContain("GetSignInMethods");
+  });
 
   it("loads the stylesheet the public site loads, and Geist", () => {
     const body = open("/app")?.body ?? "";
@@ -97,7 +144,8 @@ describe("the dashboard's document", () => {
     const body = open("/app")?.body ?? "";
 
     expect(body).not.toContain('<meta name="durablehooks-');
-    expect(body.match(/<script/g)).toHaveLength(1);
+    expect(body.match(/<script type="module"/g)).toHaveLength(1);
+    expect(body.match(/<script/g)).toHaveLength(2);
   });
 
   it("answers only to reading", () => {
