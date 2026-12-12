@@ -224,6 +224,8 @@ CLI forwards deliveries to your machine. The same applies to destinations
 added through **Connections**. A sample event shows the listener commands
 after you connect the handler.
 
+:::Steps
+
 ### Sign dh in
 
 `dh login --api-url <address>` opens the dashboard in your browser to
