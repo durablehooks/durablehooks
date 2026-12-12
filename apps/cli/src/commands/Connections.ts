@@ -17,12 +17,15 @@ import {
   Setup,
 } from "@durablehooks/api/Providers";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
+import * as Fixtures from "@durablehooks/fixtures/Fixtures";
+import * as NextCommand from "../NextCommand.ts";
 import * as Ingest from "../Ingest.ts";
 import { Config, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   actedOnEnvironment,
   client,
+  dh,
   environment,
   sessionEnded,
   target,
@@ -166,6 +169,28 @@ export const connect = Command.make(
         message: "Choose --oauth or --register.",
       });
     const environmentId = yield* environment;
+    const next = NextCommand.forEnvironment(environmentId, yield* dh);
+    const help = (
+      source: string,
+      verify: Presets.PresetName,
+      manual: boolean,
+    ) => {
+      const secret = next.setSecret(source);
+      if (secret === undefined || next.trigger === undefined)
+        return [next.manual];
+      return [
+        ...(manual
+          ? ["If the secret is missing, set it in your terminal", secret]
+          : []),
+        ...(listen ? [`dh listen ${next.target}`] : []),
+        "Send a sandbox event from your provider to check the connection.",
+        ...(Fixtures.forProvider(verify).length > 0
+          ? [
+              `List test events with dh trigger ${source} --list ${next.trigger}`,
+            ]
+          : []),
+      ];
+    };
     const api = yield* client;
     if (provider === "custom") {
       if (
@@ -209,18 +234,16 @@ export const connect = Command.make(
           ...(Option.isSome(verify) ? { verify: verify.value } : {}),
         },
         (r) =>
-          "Webhook URL: " +
-          r.endpoint +
-          "\n" +
-          (r.verify === undefined
-            ? "No provider signature check configured by this command."
-            : "Webhooks without a valid " +
-              r.verify +
-              " signature are held, as all are until the source has a secret.\nIf it has none, set it with dh secrets set " +
-              source.value +
-              ", then check with dh trigger " +
-              source.value +
-              " --list."),
+          [
+            "Webhook URL: " + r.endpoint,
+            ...(r.verify === undefined
+              ? ["No provider signature check configured by this command."]
+              : [
+                  NextCommand.held(r.verify),
+                  "Register this URL with the provider.",
+                  ...help(source.value, r.verify, true),
+                ]),
+          ].join("\n"),
       );
     }
     if (Option.isSome(verify))
@@ -257,7 +280,9 @@ export const connect = Command.make(
           provider +
           "\n" +
           approval.url +
-          "\nThen check dh routing.",
+          (next.target === undefined
+            ? "\nCheck Connections in the same dashboard."
+            : "\nThen check dh routing " + next.target),
       );
     }
     const result = yield* api.routing.setup({
@@ -274,13 +299,8 @@ export const connect = Command.make(
           (r.registered ? "Webhook registered" : "Manual setup"),
         r.endpoint,
         r.events.join(", "),
-        ...(r.registered
-          ? []
-          : [
-              r.instructions,
-              "Set the signing secret with dh secrets set " + r.source,
-            ]),
-        "List signed examples with dh trigger " + r.source + " --list",
+        ...(r.registered ? [] : [r.instructions]),
+        ...help(r.source, r.provider, !r.registered),
       ].join("\n"),
     );
   }, sessionEnded),

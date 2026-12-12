@@ -276,9 +276,14 @@ describe("dh, run as a person runs it", () => {
         `Webhook URL: https://in.example.test/in/${environment}/billing`,
       );
       expect(result.stdout).toContain(
-        "Webhooks without a valid stripe signature are held, as all are until the source has a secret.",
+        "Webhooks are held until they pass Stripe verification.",
       );
-      expect(result.stdout).toContain("dh secrets set billing");
+      expect(result.stdout).toContain(
+        `dh secrets set billing -e ${environment} --local`,
+      );
+      expect(result.stdout).toContain(
+        `dh trigger billing --list -e ${environment} --local`,
+      );
       expect(result.stdout).not.toContain("No provider signature check");
 
       const json = await run([
@@ -301,6 +306,41 @@ describe("dh, run as a person runs it", () => {
       ingest = undefined;
     }
   });
+  test("a manual sender with no examples keeps its own API and environment and offers a real next step", async () => {
+    ingest = "https://in.example.test";
+    try {
+      const origin = `http://127.0.0.1:${api.port}`;
+      const result = await run(
+        [
+          "connect",
+          "custom",
+          "--source",
+          "events",
+          "--verify",
+          "standard-webhooks",
+          "--listen",
+          "--url",
+          "http://localhost:3000/hook",
+          "-e",
+          environment,
+          "--api-url",
+          origin,
+        ],
+        api.port,
+        notYours,
+      );
+      expect(result.code).toBe(0);
+      const flags = `-e ${environment} --api-url ${origin}`;
+      expect(result.stdout).toContain(`dh secrets set events ${flags}`);
+      expect(result.stdout).toContain(`dh listen ${flags}`);
+      expect(result.stdout).not.toContain("--list");
+      expect(result.stdout).not.toContain(notYours);
+      expect(result.stdout).toContain("sandbox");
+    } finally {
+      ingest = undefined;
+    }
+  });
+
   test("custom connection without --verify asks for none and says nothing checks the sender", async () => {
     ingest = "https://in.example.test";
     try {
@@ -768,7 +808,7 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
       environmentId: environment,
       version: 1,
       verify: "stripe",
-      next: "If billing has no secret yet, its webhooks are held until one is set: run dh secrets set billing in a terminal. Never paste a signing secret into chat.",
+      next: `Webhooks are held until they pass Stripe verification. If the secret is missing, run dh secrets set billing -e ${environment} --local in a terminal. Never paste a signing secret into chat.`,
     },
   });
   // A preset no one has is refused by the tool's own schema, naming them.

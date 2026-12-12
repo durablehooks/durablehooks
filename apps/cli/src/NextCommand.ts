@@ -1,0 +1,44 @@
+/**
+ * A setup command can override the developer's usual environment. Keep
+ * that choice in every suggested follow-up, especially before the person
+ * types a secret. Only a bare API origin can appear in a command. An API
+ * key, credentials, a private path or a query never should.
+ */
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { SourceName } from "@durablehooks/routing/domain/Names";
+import * as Presets from "@durablehooks/signatures/domain/Presets";
+import { Option, Schema } from "effect";
+import type { Inputs } from "./Target.ts";
+
+const origin = Schema.is(
+  Schema.String.check(
+    Schema.isPattern(/^https?:\/\/(?:[\w.-]+|\[[a-fA-F0-9:]+\])(?::\d+)?\/?$/),
+  ),
+);
+
+export const forEnvironment = (
+  id: EnvironmentId,
+  flags: Pick<Inputs, "local" | "apiUrl">,
+) => {
+  const base = `-e ${id}`;
+  const target = flags.local
+    ? `${base} --local`
+    : Option.match(flags.apiUrl, {
+        onNone: () => base,
+        onSome: (url) => (origin(url) ? `${base} --api-url ${url}` : undefined),
+      });
+  return {
+    target,
+    // A project with a dh dev target must not intercept the managed example.
+    trigger:
+      target === undefined || flags.local ? target : `${target} --hosted`,
+    setSecret: (source: string) =>
+      target !== undefined && Schema.is(SourceName)(source)
+        ? `dh secrets set ${source} ${target}`
+        : undefined,
+    manual: `Set the signing secret on the same API in environment ${id}.`,
+  };
+};
+
+export const held = (verify: Presets.PresetName) =>
+  `Webhooks are held until they pass ${Presets.presetOf(verify).title} verification.`;

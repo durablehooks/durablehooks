@@ -35,6 +35,7 @@ import {
 } from "../Dh.ts";
 import * as Send from "../Send.ts";
 import * as Trigger from "../Trigger.ts";
+import * as NextCommand from "../NextCommand.ts";
 
 const { endpoints } = SourcesGroup;
 
@@ -235,6 +236,7 @@ export const trigger = Command.make(
           chosen.provider,
           source,
           Option.isSome(as) ? "as" : "source",
+          NextCommand.forEnvironment(environmentId, root).trigger ?? null,
         ),
         (text) => text,
       );

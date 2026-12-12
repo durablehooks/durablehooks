@@ -25,12 +25,14 @@ import {
   Schema,
 } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
+import * as NextCommand from "../NextCommand.ts";
 import * as DeliveryResult from "../DeliveryResult.ts";
 import * as DevelopmentTools from "../DevelopmentTools.ts";
 import { Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import {
   clientFor,
+  dh,
   environmentOf,
   sessionEnded,
   target,
@@ -235,6 +237,16 @@ export const mcp = Command.make(
     const apiUrl = where.api.url;
     const api = yield* clientFor(apiUrl, tokenOf(where.credential));
     const environmentId = yield* environmentOf(where);
+    const next = NextCommand.forEnvironment(environmentId, yield* dh);
+    const secretHint = (source: string) => {
+      const command = next.setSecret(source);
+      return (
+        (command === undefined
+          ? next.manual
+          : `If the secret is missing, run ${command} in a terminal.`) +
+        " Never paste a signing secret into chat."
+      );
+    };
     const changed = Console.error(whereLine(apiUrl, environmentId));
     const params = { environmentId };
     const sources = api.sources.list({ params });
@@ -320,10 +332,7 @@ export const mcp = Command.make(
             ...(r.registered
               ? {}
               : {
-                  next:
-                    "Run dh secrets set " +
-                    r.source +
-                    " in a terminal. Never paste a signing secret into chat.",
+                  next: secretHint(r.source),
                 }),
           })),
           Effect.mapError(safeError),
@@ -339,11 +348,9 @@ export const mcp = Command.make(
               : {
                   verify: payload.verify,
                   next:
-                    "If " +
-                    payload.source +
-                    " has no secret yet, its webhooks are held until one is set: run dh secrets set " +
-                    payload.source +
-                    " in a terminal. Never paste a signing secret into chat.",
+                    NextCommand.held(payload.verify) +
+                    " " +
+                    secretHint(payload.source),
                 }),
           })),
           Effect.mapError(safeError),
