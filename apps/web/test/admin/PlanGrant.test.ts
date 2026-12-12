@@ -1,3 +1,5 @@
+import { expect, test } from "bun:test";
+import * as Failure from "../../src/admin/services/Failure.ts";
 import { it } from "@durablehooks/testing/it";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
@@ -29,3 +31,9 @@ it.effect(
       s.expect(HtmlLocator.role("button", { name: "Grant plan" })).toExist();
     }),
 );
+test("a stale grant shows the server’s refresh instruction", () => {
+  expect(
+    Failure.from({ _tag: "BillingConflict", message: "Refresh the workspace." })
+      .message,
+  ).toBe("Refresh the workspace.");
+});

@@ -143,3 +143,51 @@ it.effect(
       Effect.orDie,
     ),
 );
+
+it.effect(
+  "an old collection cannot reserve usage from the hour of cancellation",
+  () =>
+    Effect.gen(function* () {
+      const db = yield* UsageDatabase;
+      const ledger = Ledger.make(db);
+      yield* ledger.remember(workspace, {
+        id: "sub",
+        plan: "pro",
+        start,
+        end,
+        status: "active",
+        cancel: false,
+        next: null,
+      });
+      const stale = (yield* ledger.windows(workspace, start))[0]!;
+      const hour = Date.UTC(2026, 11, 11, 11);
+      yield* ledger.close(stale, hour + 1200000);
+      yield* db.run(
+        sql`INSERT INTO usage_environments(environment_id,workspace_id) VALUES('env','acme')`,
+      );
+      yield* db.run(
+        sql`INSERT INTO usage_hourly(environment_id,hour,meter,quantity,version,updated_at) VALUES('env',${hour},'billable',280000,1,0)`,
+      );
+      yield* ledger.reserve(stale, hour + 1800000);
+      expect(yield* ledger.pending(workspace, "sub")).toEqual([]);
+    }).pipe(Effect.provide(UsageTestDatabase), Effect.orDie),
+);
+
+it.effect(
+  "one sweep can page past fifty new workspaces before any message settles",
+  () =>
+    Effect.gen(function* () {
+      const repo = Subscriptions.make(yield* ControlDatabase);
+      for (let n = 0; n < 55; n++)
+        yield* signInSystem.organization({
+          id: "o" + n,
+          name: "Workspace " + n,
+          at: start,
+        });
+      const first = yield* repo.due(start);
+      const second = yield* repo.due(start, first.at(-1));
+      expect(first.length).toBe(50);
+      expect(second.length).toBe(5);
+      expect(new Set([...first, ...second]).size).toBe(55);
+    }).pipe(Effect.provide(TestDatabaseWithSignIn), Effect.orDie),
+);

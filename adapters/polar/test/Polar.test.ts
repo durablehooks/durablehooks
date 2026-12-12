@@ -66,3 +66,37 @@ it.effect(
       }
     }),
 );
+
+it.effect("an unpaid subscription has ended", () =>
+  Effect.gen(function* () {
+    const polar = make(sandbox, (url) =>
+      Promise.resolve(
+        Response.json(
+          url.includes("/customers/")
+            ? {
+                type: "team",
+                id: "team",
+                external_id: "ws",
+                organization_id: "org",
+              }
+            : {
+                items: [
+                  {
+                    id: "sub",
+                    status: "unpaid",
+                    customer_id: "team",
+                    product_id: "pro",
+                    current_period_start: "2026-11-12T01:00:00Z",
+                    current_period_end: "2026-12-12T01:00:00Z",
+                    cancel_at_period_end: false,
+                    pending_update: null,
+                  },
+                ],
+                pagination: { max_page: 1 },
+              },
+        ),
+      ),
+    );
+    expect(yield* polar.current("team", "ws")).toBeNull();
+  }),
+);

@@ -284,18 +284,22 @@ const reachRefusal = (slug: string) =>
     );
   });
 
-const activation = (workspaceId: string) =>
+const activation = (workspaceId: string, unrelated = false) =>
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;
-    const body = JSON.stringify({
-      type: "subscription.active",
-      data: {
-        customer: {
-          external_id: workspaceId,
-          organization_id: "organization",
-        },
-      },
-    });
+    const body = JSON.stringify(
+      unrelated
+        ? { type: "customer.updated", data: { external_id: workspaceId } }
+        : {
+            type: "subscription.active",
+            data: {
+              customer: {
+                external_id: workspaceId,
+                organization_id: "organization",
+              },
+            },
+          },
+    );
     const timestamp = String(
       Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
     );
@@ -497,6 +501,8 @@ test(
     products.set(workspace.id, "prod-pro");
     const { body, send } = yield* activation(workspace.id);
     expect(yield* send(body + " ")).toBe(403);
+    const other = yield* activation(workspace.id, true);
+    expect(yield* other.send(other.body, "unrelated")).toBe(202);
     expect(yield* send(body)).toBe(202);
     expect(yield* send(body)).toBe(202);
     yield* Stack.eventually(
@@ -524,6 +530,23 @@ test(
       payload: { name: "Subscriber Ltd" },
     });
     const params = { workspaceId: workspace.id };
+    inControlDatabase(
+      "insert into workspace_plans (workspace_id, plan, updated_at, details) values (?, 'scale', 0, ?)",
+      workspace.id,
+      JSON.stringify({
+        subscription: null,
+        grant: { plan: "scale", until: 1 },
+        grace: null,
+        checkoutUntil: 0,
+        payer: null,
+        customer: null,
+      }),
+    );
+    const expired = yield* api.usage.workspace({ params });
+    expect(expired.billing && expired.payment).toMatchObject({
+      status: "free",
+      grantUntil: null,
+    });
     yield* api.usage.checkout({ params, payload: { plan: "pro" } });
     products.set(workspace.id, "prod-pro");
     const { body, send } = yield* activation(workspace.id);

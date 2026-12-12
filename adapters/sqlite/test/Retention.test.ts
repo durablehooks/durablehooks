@@ -32,9 +32,19 @@ import * as Retention from "@durablehooks/delivery/domain/Retention";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { it } from "@durablehooks/testing/it";
 import { count, sql } from "drizzle-orm";
-import { DateTime, Duration, Effect, Exit, Option, Random, Ref } from "effect";
+import {
+  DateTime,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Random,
+  Ref,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
+import * as LimitsRepositorySqlite from "../src/LimitsRepositorySqlite.ts";
 import {
   attempts,
   changeLog,
@@ -890,3 +900,29 @@ describe("The storage ceiling", () => {
       }).pipe(Effect.provide(Small)),
   );
 });
+
+it.effect(
+  "a new object ignores an older refusal even after identical paid terms were reaffirmed",
+  () =>
+    Effect.gen(function* () {
+      const paid = new Limits({ intake: Intake.open, historyDays: 30 });
+      const limiting = yield* Limiting;
+      yield* limiting.tell(paid, DateTime.makeUnsafe(100));
+      yield* limiting.tell(paid, DateTime.makeUnsafe(300));
+      const fresh = yield* Limiting.pipe(
+        Effect.provide(Layer.fresh(Limiting.layer)),
+        Effect.provide(Layer.fresh(LimitsRepositorySqlite.layer)),
+      );
+      yield* fresh.tell(
+        new Limits({
+          intake: new Intake({
+            refuseUntil: DateTime.makeUnsafe(500),
+            refuseHeldUntil: null,
+          }),
+          historyDays: 3,
+        }),
+        DateTime.makeUnsafe(200),
+      );
+      expect(yield* fresh.current).toEqual(paid);
+    }).pipe(Effect.provide(NoRetries)),
+);
