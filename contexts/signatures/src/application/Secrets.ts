@@ -138,6 +138,7 @@ export class Secrets extends Context.Service<
     readonly setSource: (
       input: Setting & {
         readonly initial?: boolean;
+        readonly reservationVersion?: number;
         readonly secret: SigningSecret.SigningSecret;
         readonly keepPreviousSeconds: number;
       },
@@ -291,7 +292,10 @@ export class Secrets extends Context.Service<
        * the change log tells apart from a set when there was a secret.
        */
       const attempt = Effect.fnUntraced(function* (
-        setting: Setting & { readonly kind: SecretKind },
+        setting: Setting & {
+          readonly kind: SecretKind;
+          readonly reservationVersion?: number;
+        },
         found: SecretsOfName,
         now: DateTime.Utc,
         options: {
@@ -390,6 +394,9 @@ export class Secrets extends Context.Service<
           name,
           at: now,
           expectedVersion: found.latestVersion,
+          ...(setting.reservationVersion !== undefined
+            ? { reservationVersion: setting.reservationVersion }
+            : {}),
           add: { record, sealed },
           currentUntil: keptUntil,
           drop: repeated,
@@ -542,7 +549,7 @@ export class Secrets extends Context.Service<
           yield* annotate("source", input.name);
           // A provider call may have waited while another writer set a key.
           // Make a single compare-and-set attempt and never rotate that key.
-          if (input.initial) {
+          if (input.initial || input.reservationVersion !== undefined) {
             const now = yield* DateTime.now;
             const found = yield* repository.read("source", input.name, now);
             if (
@@ -557,7 +564,7 @@ export class Secrets extends Context.Service<
             ) {
               return yield* new InvalidSecret({
                 message:
-                  "Source already has a secret. Check the endpoint before changing it.",
+                  "Routing changed or the source already has a secret. Check the endpoint before changing it.",
               });
             }
             return yield* summaryOf("source", input.name);

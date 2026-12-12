@@ -197,12 +197,19 @@ const open = Effect.fn("ProviderOAuth.open")(function* (
 export const approval = Effect.fn("ProviderOAuth.approval")(function* (
   c: Client,
   environmentId: EnvironmentId,
-  input: Intent,
+  { via: _requestedSender, ...input }: Intent,
   who: Principal,
+  destination: { readonly url: string; readonly via?: "listen" },
 ) {
+  // Snapshot both halves of the preview. An omitted sender means cloud
+  // dispatch, even if the caller asked to listen on an existing destination.
   const ticket = yield* seal(c, "link", {
     environmentId,
-    input,
+    input: {
+      ...input,
+      url: destination.url,
+      ...(destination.via ? { via: destination.via } : {}),
+    },
     owner: who._tag === "SignedInUser" ? who.userId : null,
     expires: (yield* Clock.currentTimeMillis) + lifetime * 1000,
   });
@@ -216,7 +223,9 @@ export const approval = Effect.fn("ProviderOAuth.approval")(function* (
     expiresInSeconds: lifetime,
   };
 });
-const cookie = (c: Client) => (c.secure ? "__Host-" : "") + "dh-oauth-" + c.app;
+// Each tab owns a separate verifier, even for two approvals of the same app.
+const cookie = (c: Client, state: string) =>
+  (c.secure ? "__Host-" : "") + "dh-oauth-" + c.app + "-" + state;
 const headers = {
   "cache-control": "no-store",
   "referrer-policy": "no-referrer",
@@ -224,8 +233,8 @@ const headers = {
     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   "x-frame-options": "DENY",
 };
-const withCookie = (c: Client, value: string) =>
-  HttpServerResponse.setCookieUnsafe(cookie(c), value, {
+const withCookie = (c: Client, state: string, value: string) =>
+  HttpServerResponse.setCookieUnsafe(cookie(c, state), value, {
     httpOnly: true,
     sameSite: "lax",
     secure: c.secure,
@@ -309,7 +318,7 @@ export const begin = Effect.fn("ProviderOAuth.begin")(function* (
       : HttpServerResponse.redirect(url, { headers });
   return {
     environmentId: data.environmentId,
-    response: response.pipe(withCookie(c, session)),
+    response: response.pipe(withCookie(c, state, session)),
   };
 });
 export const callback = Effect.fn("ProviderOAuth.callback")(function* (
@@ -318,21 +327,24 @@ export const callback = Effect.fn("ProviderOAuth.callback")(function* (
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const params = new URL(request.url, c.callback).searchParams;
+  const state = params.get("state");
+  if (!state) return yield* expired();
   const session = yield* Schema.decodeUnknownEffect(
     Schema.fromJsonString(Session),
-  )(yield* open(c, "browser", request.cookies[cookie(c)] ?? "")).pipe(
+  )(yield* open(c, "browser", request.cookies[cookie(c, state)] ?? "")).pipe(
     Effect.mapError(expired),
   );
   if (
     who._tag !== "SignedInUser" ||
     session.user !== who.userId ||
     session.expires <= (yield* Clock.currentTimeMillis) ||
-    params.get("state") !== session.state ||
+    state !== session.state ||
     appOf(session.input) !== c.app
   )
     return yield* expired();
   const code = params.get("code");
   return {
+    state: session.state,
     environmentId: session.environmentId,
     input: session.input,
     grant:
@@ -344,12 +356,16 @@ export const callback = Effect.fn("ProviderOAuth.callback")(function* (
         : null,
   };
 });
-export const finish = (c: Client, url: string) =>
+export const finish = (c: Client, state: string, url: string) =>
   HttpServerResponse.redirect(url, { headers, status: 303 }).pipe(
-    withCookie(c, ""),
+    withCookie(c, state, ""),
   );
-export const refused = (c: Client, message: string, back: string) =>
-  failure(message, back).pipe(withCookie(c, ""));
+export const refused = (
+  c: Client,
+  state: string,
+  message: string,
+  back: string,
+) => failure(message, back).pipe(withCookie(c, state, ""));
 
 const Token = Schema.Struct({
   access_token: Schema.RedactedFromValue(Schema.NonEmptyString),

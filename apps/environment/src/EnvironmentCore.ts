@@ -2069,6 +2069,9 @@ export const make = (options: Options) =>
                 environmentId: id,
                 name: source,
                 ...(setting.initial ? { initial: true } : {}),
+                ...(setting.reservationVersion !== undefined
+                  ? { reservationVersion: setting.reservationVersion }
+                  : {}),
                 secret,
                 keepPreviousSeconds: setting.keepPreviousSeconds,
                 setBy: setting.setBy,

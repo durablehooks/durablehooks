@@ -48,7 +48,7 @@ it.effect(
       expect(
         OAuth.client(config, "https://app.example", "polar"),
       ).toBeUndefined();
-      const { url } = yield* OAuth.approval(client, local, input, owner);
+      const { url } = yield* OAuth.approval(client, local, input, owner, input);
       expect(url).not.toContain("private.example");
       const begin = OAuth.begin(client, owner).pipe(request(url));
       yield* OAuth.begin(client, other).pipe(request(url), Effect.flip);
@@ -85,6 +85,46 @@ it.effect(
       yield* begin.pipe(Effect.flip);
       yield* callback.pipe(request(back, cookie), Effect.flip);
     }),
+);
+
+it.effect("two approvals in one browser can finish in either order", () =>
+  Effect.gen(function* () {
+    const start = (source: string) =>
+      Effect.gen(function* () {
+        const link = yield* OAuth.approval(
+          client,
+          local,
+          { ...input, source },
+          owner,
+          input,
+        );
+        const { response } = yield* OAuth.begin(client, owner).pipe(
+          request(link.url),
+        );
+        const headers = HttpServerResponse.toWeb(response).headers;
+        const cookie = headers.get("set-cookie")!.split(";")[0]!;
+        const state = new URL(headers.get("location")!).searchParams.get(
+          "state",
+        );
+        return { cookie, back: client.callback + "?code=test&state=" + state };
+      });
+    const a = yield* start("one");
+    const b = yield* start("two");
+    expect(a.cookie.split("=")[0]).not.toBe(b.cookie.split("=")[0]);
+    const callback = OAuth.callback(client, owner);
+    const first = yield* callback.pipe(
+      request(a.back, a.cookie + "; " + b.cookie),
+    );
+    expect(first.input.source).toBe("one");
+    const cleared = HttpServerResponse.toWeb(
+      OAuth.finish(client, first.state, "/app"),
+    ).headers.get("set-cookie")!;
+    expect(cleared.split("=")[0]).toBe(a.cookie.split("=")[0]);
+    expect((yield* callback.pipe(request(b.back, b.cookie))).input.source).toBe(
+      "two",
+    );
+    yield* callback.pipe(request(a.back, b.cookie), Effect.flip);
+  }),
 );
 
 it.effect(
@@ -170,7 +210,13 @@ it.effect(
         environmentId: local,
         keyId: ApiKeyId.make("key_00000000000000000000000000"),
       });
-      const { url } = yield* OAuth.approval(client, local, input, key);
+      const { url } = yield* OAuth.approval(
+        client,
+        local,
+        { ...input, url: "https://ignored.example", via: "listen" },
+        key,
+        { url: input.url },
+      );
       yield* OAuth.begin(client, key).pipe(request(url), Effect.flip);
       const { response } = yield* OAuth.begin(client, owner).pipe(request(url));
       const review = HttpServerResponse.toWeb(response);
@@ -185,6 +231,7 @@ it.effect(
       ])
         expect(html).toContain(detail);
       expect(html).not.toContain("synthetic-secret");
+      expect(html).not.toContain("via dh listen");
     }),
 );
 

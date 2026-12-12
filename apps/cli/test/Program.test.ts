@@ -100,6 +100,18 @@ beforeAll(async () => {
           expiresInSeconds: 600,
         });
       }
+      if (
+        path === `/v1/environments/${environment}/routing/connections` &&
+        request.method === "POST"
+      )
+        return Response.json({
+          version: 1,
+          appliedAt: null,
+          definition: {
+            destinations: { app: { url: "https://example.test" } },
+            connections: [{ source: "incoming", destination: "app" }],
+          },
+        });
       if (path === `/v1/environments/${environment}/requests`) {
         listed.push(Object.fromEntries(url.searchParams));
         return Response.json({ items: [], next: null });
@@ -433,6 +445,18 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
           },
         },
       },
+      {
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "connect_custom",
+          arguments: {
+            source: "incoming",
+            destination: "app",
+            url: "https://example.test",
+          },
+        },
+      },
     ]
       .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
       .join("\n") + "\n";
@@ -485,6 +509,12 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
   expect(providers).toContain("structuredContent");
   expect(providers).toContain("subscription.active");
   expect(providers).toContain("pull_request");
+  expect(messages.find((m) => m.id === 6)?.result).toMatchObject({
+    structuredContent: { environmentId: environment, version: 1 },
+  });
+  expect(stderr.trim()).toBe(
+    `→ ${environment} at http://localhost:${api.port}`,
+  );
   expect(messages.find((m) => m.id === 4)?.result.isError).toBe(true);
   expect(messages.find((m) => m.id === 5)?.result).toMatchObject({
     structuredContent: {

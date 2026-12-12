@@ -13,6 +13,7 @@ import { Result, Schema } from "effect";
 import { SourceExists } from "../application/SourceExists.ts";
 import { DestinationExists } from "../application/DestinationExists.ts";
 import { DestinationNotFound } from "../application/DestinationNotFound.ts";
+import { matchesPreset } from "./Added.ts";
 import { DestinationName, SourceName } from "./Names.ts";
 import {
   Connection,
@@ -70,7 +71,8 @@ export const connect = (
   if (
     verify !== undefined &&
     known &&
-    (request.exclusive || definition.sources?.[source]?.verify !== verify)
+    (request.exclusive ||
+      !matchesPreset(definition.sources?.[source]?.verify, verify))
   ) {
     return Result.fail(
       new SourceExists({

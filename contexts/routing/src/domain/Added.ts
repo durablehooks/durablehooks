@@ -9,7 +9,7 @@
  * of this out, unless forced (`RoutingAhead`), and once a file is applied
  * there is nothing added outside it.
  */
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { SourceName, DestinationName } from "./Names.ts";
 import { Connection, type RoutingDefinition } from "./RoutingDefinition.ts";
 
@@ -84,6 +84,23 @@ export interface LeftOut {
   readonly connections: ReadonlyArray<Connection>;
 }
 
+// A bare preset is shorthand for its enforcing form. Refuse any extra
+// settings here so applying a file cannot silently change verification.
+const unmodified = Schema.decodeUnknownOption(
+  Schema.Struct({
+    as: Schema.String,
+    mode: Schema.optionalKey(Schema.Literal("enforce")),
+  }),
+  { onExcessProperty: "error" },
+);
+
+export const matchesPreset = (
+  verify: Schema.Json | undefined,
+  preset: string,
+) =>
+  verify === preset ||
+  Option.exists(unmodified(verify), (form) => form.as === preset);
+
 /** What of `added` this definition leaves out: nothing when it has it all. */
 export const leftOut = (
   added: Added,
@@ -105,7 +122,8 @@ export const leftOut = (
     }
   }
   const sources = (added.sources ?? []).filter(
-    ({ name, verify }) => definition.sources?.[name]?.verify !== verify,
+    ({ name, verify }) =>
+      !matchesPreset(definition.sources?.[name]?.verify, verify),
   );
   return { destinations, connections, sources };
 };

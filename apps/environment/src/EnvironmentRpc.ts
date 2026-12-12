@@ -177,6 +177,7 @@ export const SetSourceSecretWire = Schema.Struct({
   source: Schema.String,
   secret: Schema.NonEmptyString,
   initial: Schema.optionalKey(Schema.Boolean),
+  reservationVersion: Schema.optionalKey(Schema.Int),
   keepPreviousSeconds: KeepPreviousSeconds,
   setBy: Schema.String,
 });

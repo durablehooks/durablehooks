@@ -385,6 +385,7 @@ export const make = <Stub extends EnvironmentStub>(
      */
     setSourceSecret: (input: {
       readonly initial?: boolean;
+      readonly reservationVersion?: number;
       readonly source: string;
       readonly secret: SigningSecret;
       readonly keepPreviousSeconds: number;

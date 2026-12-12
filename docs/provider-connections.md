@@ -23,6 +23,23 @@ stacks and need no account, hosted service or real credentials.
   [Refresh the event catalogue](../scripts/connections/README.md#sdk-updates)
   when updating the SDKs.
 
+## Recover an interrupted registration
+
+Durablehooks reserves a protected source before contacting the provider. It
+saves the signing key only if routing still has that version and nobody has
+installed a key for the source. This includes changes to unrelated routes.
+An interrupted setup can leave a webhook at the provider. Check there first
+to avoid creating a duplicate.
+
+1. Disable the hook. Check the source, destination and sender against the
+   approved connection before restoring routing.
+2. If the original key is available, set it on the source and recheck held
+   requests. Otherwise reset the key at the provider and set the same new
+   key in Durablehooks. Re-enable the hook and verify a fresh event.
+3. A new key cannot verify deliveries signed with the lost key. Use the
+   provider’s delivery history to redeliver those events with the new key.
+   If redelivery is unavailable, reconcile them against the provider’s records.
+
 ## Provision the hosted clients
 
 The [connections stack](../bootstrap/connections.run.ts) uses the existing
