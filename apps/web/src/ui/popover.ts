@@ -31,7 +31,7 @@ const popup =
 /**
  * Places the popup beside its trigger. Put it in the portal, and a
  * `PopoverPopup` inside it:
- * `popover.portal(h.dialog)?.children(PopoverPositioner(h, popover).children(PopoverPopup(h, popover)...))`.
+ * `popover.portal(h.div)?.children(PopoverPositioner(h, popover).children(PopoverPopup(h, popover)...))`.
  */
 export const PopoverPositioner = <Msg>(
   h: Html.H<Msg>,

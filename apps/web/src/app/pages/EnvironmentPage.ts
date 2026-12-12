@@ -53,9 +53,10 @@
  * A stack with sign-in off has one environment and no accounts, so there
  * it shows the environment the address names, and looks nothing up.
  */
+import type { Addresses } from "@durablehooks/api/Api";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
+import { Command, Component, Router, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Duration, Effect, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -79,6 +80,8 @@ import { Viewer } from "../domain/Viewer.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
+import { ListRequests } from "../queries/ListRequests.ts";
+import { GetRouting } from "../queries/GetRouting.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
 import { requestOwn } from "../queries/GetTimeline.ts";
 import { ListDeliveries } from "../queries/ListDeliveries.ts";
@@ -318,6 +321,21 @@ const toMessage = (signal: Signal): EnvironmentPageMessage => {
   }
 };
 
+/** The page and its prefetch use the same ingest address. */
+const addressOf = (
+  environmentId: EnvironmentId.EnvironmentId,
+  here: ReturnType<typeof find>,
+  addresses: AsyncResult.AsyncResult<Addresses, unknown>,
+) => {
+  const address =
+    here?.environment.slug ??
+    (environmentId === EnvironmentId.local ? "local" : environmentId);
+  const origin = AsyncResult.isSuccess(addresses) ? addresses.value.ingest : "";
+  return { address, ingest: `${origin}/in/${address}` };
+};
+
+const lists = AppRoute.subset(["Requests", "Deliveries"]);
+
 export const EnvironmentPageNoDeps = Html.component({
   name: "EnvironmentPage",
   props: Schema.Struct({
@@ -352,7 +370,7 @@ export const EnvironmentPageNoDeps = Html.component({
   }),
   queries: {
     // Where ingest is served, which begins every address shown here.
-    addresses: { query: GetAddresses, args: () => ({}) },
+    addresses: { query: GetAddresses, args: (_) => ({}) },
     places: {
       query: ListPlaces,
       args: ({ props }) => (props.viewer._tag === "SignedIn" ? {} : undefined),
@@ -389,7 +407,10 @@ export const EnvironmentPageNoDeps = Html.component({
         model.open
           ? deliveredArgs(props.route.params.environmentId)
           : undefined,
-      onChange: () => EnvironmentPageMessage.ChangedDelivered(),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) && result.value.items.length > 0
+          ? EnvironmentPageMessage.ChangedDelivered()
+          : undefined,
     },
   },
 }).make({
@@ -400,13 +421,7 @@ export const EnvironmentPageNoDeps = Html.component({
     setUp: false,
   }),
   update: {
-    ChangedDelivered: ($) => {
-      const { delivered } = $.queries;
-      return AsyncResult.isSuccess(delivered) &&
-        delivered.value.items.length > 0
-        ? $.evolve({ setUp: true })
-        : $.model;
-    },
+    ChangedDelivered: ($) => $.evolve({ setUp: true }),
     ChangedFreshness: ($, { freshness }) => $.evolve({ freshness }),
     ClearedToRead: ($) => {
       if (!$.model.open) {
@@ -471,11 +486,40 @@ export const EnvironmentPageNoDeps = Html.component({
     // and the window `AwaitFirstReads` gives them with it, however long
     // the addresses took. Said once per opening.
     const drawn = model.open && !AsyncResult.isInitial(queries.addresses);
-    const shown =
-      props.viewer._tag !== "SignedIn" ||
-      (AsyncResult.isSuccess(queries.places) &&
-        find(queries.places.value, environmentId) !== undefined);
+    const local = props.viewer._tag !== "SignedIn";
+    const here =
+      !local && AsyncResult.isSuccess(queries.places)
+        ? find(queries.places.value, environmentId)
+        : undefined;
+    const shown = local || here !== undefined;
+    const list = {
+      now: props.now,
+      ingest: addressOf(environmentId, here, queries.addresses).ingest,
+      local,
+      freshness: model.freshness,
+      workspaceId: here?.place.workspace.id ?? null,
+    };
     return [
+      // Hover, keyboard focus or touch may warm an ordinary list only in
+      // the environment whose stream has already cleared it to read.
+      // Opening a payload, searching bodies and projecting fields wait
+      // for actual navigation.
+      drawn &&
+        shown &&
+        Router.prefetch(lists, {
+          Requests: (route) =>
+            route.params.environmentId === environmentId &&
+            route.search.request === undefined &&
+            route.search.q === undefined &&
+            route.search.columns === undefined
+              ? [Router.page(RequestsPage, { ...list, route })]
+              : [],
+          Deliveries: (route) =>
+            route.params.environmentId === environmentId &&
+            route.search.request === undefined
+              ? [Router.page(DeliveriesPage, { ...list, route })]
+              : [],
+        }),
       shown &&
         Subscription.make("watch", environmentId, (id) =>
           Stream.unwrap(
@@ -506,18 +550,11 @@ export const EnvironmentPageNoDeps = Html.component({
     const liveIssues = AsyncResult.isSuccess(h.queries.issues)
       ? Issues.badgeText(h.queries.issues.value.live)
       : undefined;
-    // What a sender posts to: the environment's slug when it has one, and
-    // on a stack with sign-in off, `local` or the identifier itself.
-    const address = local
-      ? environmentId === EnvironmentId.local
-        ? "local"
-        : environmentId
-      : (here?.environment.slug ?? environmentId);
-    // An API that could not say where ingest is leaves the path alone.
-    const origin = AsyncResult.isSuccess(h.queries.addresses)
-      ? h.queries.addresses.value.ingest
-      : "";
-    const ingest = `${origin}/in/${address}`;
+    const { address, ingest } = addressOf(
+      environmentId,
+      here,
+      h.queries.addresses,
+    );
     // What the Overview needs to say how to connect a machine, when this
     // is the person's own local environment: every one, with sign-in off.
     const api = AsyncResult.isSuccess(h.queries.addresses)
@@ -595,10 +632,24 @@ export const EnvironmentPageNoDeps = Html.component({
     // with sign-in off does not have.
     const workspaceId = here?.place.workspace.id ?? null;
 
+    const pending = () =>
+      Page(h, { width: "full" }).children(
+        Loading(h, {
+          shape:
+            route._tag === "Overview"
+              ? "overview"
+              : route._tag === "Requests" ||
+                  route._tag === "Deliveries" ||
+                  route._tag === "Issues"
+                ? "table"
+                : "detail",
+        }),
+      );
+
     const screen = () => {
       // Held until the watcher says the screens may read.
       if (!model.open) {
-        return Page(h, { width: "full" }).children(Loading(h));
+        return pending();
       }
       // Keyed by the address without its search, so another request or tab
       // is a fresh screen and a new filter updates the one that is there.
@@ -734,12 +785,11 @@ export const EnvironmentPageNoDeps = Html.component({
         // Every screen shows an address to post to: it waits for the API
         // to say where ingest is, so none is shown without its host.
         content: AsyncResult.isInitial(h.queries.addresses)
-          ? Page(h, { width: "full" }).children(Loading(h))
+          ? pending()
           : local
             ? screen()
             : AsyncResult.match(h.queries.places, {
-                onInitial: () =>
-                  Page(h, { width: "full" }).children(Loading(h)),
+                onInitial: pending,
                 onFailure: (failed) =>
                   Page(h, { width: "full" }).children(
                     Problem(h, failureOf(failed)),
@@ -773,6 +823,8 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
   Component.provide([
     GetAddresses.layer,
     ListPlaces.layer,
+    ListRequests.layer,
+    GetRouting.layer,
     CountDeliveries.layer,
     ListIssues.layer,
     ListDeliveries.layer,

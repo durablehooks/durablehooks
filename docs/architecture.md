@@ -594,6 +594,15 @@ Analytics.ts the switch for the dashboard's product analytics and errors
            `DURABLEHOOKS_POSTHOG_KEY` is set
 ```
 
+The web Worker renders one opening screen per isolate. It gives the public
+sign-in settings up to 100 ms over the API binding, using a fresh request
+without the visitor's URL or credentials. Effect UI hydrates that screen and
+its successful query in the browser. A slow or failed read leaves the
+browser to fetch the settings. The viewer, stack addresses and tenant data
+stay in the browser. The dashboard starts the address read once `whoami`
+succeeds. Only after the environment watcher clears the screen to read
+can link focus, hover or touch prefetch its Requests or Deliveries list.
+
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
 folders that follow the address; `queries/` the reads, one `Query` each;
 `services/` the things it talks to (the API client, the sign-in

@@ -7,6 +7,10 @@
  * from this package's source and served before this Worker runs. The
  * stylesheet is the public site's too: `Head.ts` holds what both load.
  */
+import { HtmlServer } from "@effect/ui/html";
+import { Effect, Exit } from "effect";
+import { launch } from "../app/Launch.ts";
+import { Opening } from "#ui/opening";
 import * as DevTools from "../DevTools.ts";
 import * as Head from "../Head.ts";
 import * as Security from "./Security.ts";
@@ -60,19 +64,44 @@ const headersFor = (policy: string): Readonly<Record<string, string>> => ({
   "cache-control": "no-store",
 });
 
-const document = `<!doctype html>
+/** Render without a URL or a viewer. The browser reads anything the
+ * Worker could not finish within the first paint budget. */
+export const render = HtmlServer.renderToHtml(
+  launch(Opening),
+  {},
+  {
+    budget: "100 millis",
+    static: true,
+  },
+).pipe(
+  Effect.map((page) => {
+    if (page.failures.length > 0 || page.model === undefined) {
+      throw new Error("The dashboard shell did not render.");
+    }
+    // A failed read must not be replayed to everyone for the lifetime of
+    // this isolate. Leave it to the browser, like a missed deadline.
+    return document(
+      page.model === "unavailable" ? { ...page, state: {} } : page,
+    );
+  }),
+);
+
+const document = (page?: HtmlServer.Rendered<unknown>) => `<!doctype html>
 <html lang="en">
   <head>
     ${Head.tags}
     <title>Durablehooks</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">${page?.html ?? ""}</div>${page === undefined ? "" : `<script type="application/json" id="dashboard-state">${HtmlServer.serializeState(page.state)}</script>`}
     <noscript>The Durablehooks dashboard needs JavaScript.</noscript>
     <script type="module" src="${Head.script}"></script>
   </body>
 </html>
 `;
+
+export const matches = (path: string) =>
+  path === "/app" || path.startsWith("/app/");
 
 export interface AppShell {
   /** The reply to a request under `/app`, or `null` for any other path. */
@@ -83,15 +112,17 @@ export interface AppShell {
 }
 
 /**
- * The shell. It is the same for every stack: where webhooks are sent, the
- * dashboard asks the API (`GetAddresses`).
+ * One document per deployment. The browser asks the API for the stack's
+ * addresses (`GetAddresses`) once it knows who is looking.
  */
 export const make = (
   options: {
     /** Whether the dashboard was built with the devtools. Off unless set. */
     readonly devtools?: boolean;
+    readonly html?: string;
   } = {},
 ): AppShell => {
+  const html = options.html ?? document();
   const headers = headersFor(
     options.devtools === true
       ? devToolsContentSecurityPolicy
@@ -99,7 +130,7 @@ export const make = (
   );
   return {
     respond: ({ method, path }) => {
-      if (path !== "/app" && !path.startsWith("/app/")) {
+      if (!matches(path)) {
         return null;
       }
       if (method !== "GET" && method !== "HEAD") {
@@ -116,8 +147,28 @@ export const make = (
       return {
         status: 200,
         headers,
-        body: method === "HEAD" ? null : document,
+        body: method === "HEAD" ? null : html,
       };
     },
   };
 };
+
+/**
+ * Share a successful render for the lifetime of the isolate. Recover outside
+ * the cache so a defect serves the browser-only shell for this request and
+ * the next request can try rendering again.
+ */
+export const cached = (rendered: Effect.Effect<AppShell>, fallback: AppShell) =>
+  Effect.gen(function* () {
+    const read = yield* Effect.cachedWithTTL(rendered, (exit) =>
+      Exit.isSuccess(exit) ? "Infinity" : 0,
+    );
+    return read.pipe(
+      Effect.catchDefect(() =>
+        Effect.as(
+          Effect.logError("Dashboard render failed, using browser rendering"),
+          fallback,
+        ),
+      ),
+    );
+  });

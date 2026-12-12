@@ -89,11 +89,17 @@ export const FindPageNoDeps = Html.component({
   queries: {
     found: {
       query: FindInDirectory,
+      dropPrevious: true,
       args: ({ props }) => {
         const q = askable(props.route.search.q);
         return q === null ? undefined : { q };
       },
-      onChange: () => FindPageMessage.ChangedHits(),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) &&
+        !result.waiting &&
+        result.value.hits.length === 1
+          ? FindPageMessage.ChangedHits()
+          : undefined,
     },
   },
 }).make({
@@ -260,7 +266,7 @@ export const FindPageNoDeps = Html.component({
         return TableFrame(h).children(State(h, { title: "Nothing to find" }));
       }
       return AsyncResult.match(h.queries.found, {
-        onInitial: () => TableFrame(h).children(Loading(h)),
+        onInitial: () => TableFrame(h).children(Loading(h, { shape: "table" })),
         onFailure: (failed) =>
           TableFrame(h).children(Problem(h, failureOf(failed))),
         onSuccess: ({ value }) =>

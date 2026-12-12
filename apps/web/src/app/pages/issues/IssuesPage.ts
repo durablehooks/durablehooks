@@ -257,6 +257,7 @@ export const IssuesPageNoDeps = Html.component({
     },
     issue: {
       query: GetIssue,
+      dropPrevious: true,
       args: ({ props }) =>
         props.route.search.issue === undefined
           ? undefined
@@ -493,9 +494,9 @@ export const IssuesPageNoDeps = Html.component({
         }),
         FilterActions(h).children(SplitKeys(h, { key: "keys" })),
       ),
-      TableFrame(h).children(
+      TableFrame(h, { busy: h.queries.page.waiting }).children(
         AsyncResult.match(h.queries.page, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value: page }) =>
             page.items.length === 0
@@ -707,7 +708,7 @@ export const IssuesPageNoDeps = Html.component({
         ),
         SplitPanelBody(h).children(
           AsyncResult.match(h.queries.issue, {
-            onInitial: () => Loading(h),
+            onInitial: () => Loading(h, { shape: "detail" }),
             onFailure: (failed) => Problem(h, failureOf(failed)),
             onSuccess: ({ value }) => details(value),
           }),

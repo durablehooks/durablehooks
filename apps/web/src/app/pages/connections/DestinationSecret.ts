@@ -357,7 +357,7 @@ export const DestinationSecretNoDeps = Html.component({
           },
           view: (alertDialog) =>
             h.div.children(
-              alertDialog.portal(h.dialog)?.children(
+              alertDialog.portal(h.div)?.children(
                 AlertDialogBackdrop(h, alertDialog, {
                   class: cn("data-[ending-style]:transition-none"),
                 }),

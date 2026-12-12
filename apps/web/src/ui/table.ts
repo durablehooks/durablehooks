@@ -28,8 +28,13 @@ const hidden = {
 } as const;
 
 /** The bordered box around a table and what it shows in the table's place. */
-export const TableFrame = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
-  h.div.class(cn("overflow-hidden rounded-lg border bg-card", options.class));
+export const TableFrame = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & { readonly busy?: boolean } = {},
+) =>
+  h.div
+    .class(cn("overflow-hidden rounded-lg border bg-card", options.class))
+    .attr("aria-busy", options.busy ? "true" : undefined);
 
 export const Table = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.table.class(cn("w-full border-collapse", options.class));

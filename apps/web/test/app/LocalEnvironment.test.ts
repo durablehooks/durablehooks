@@ -620,14 +620,17 @@ describe("the Overview of a local environment", () => {
     Locator.tag("pre"),
   );
 
-  it.effect("waits for presence before it says anything of the machine", () =>
-    Effect.gen(function* () {
-      const s = yield* open(hosted);
-      s.loaded("activity", empty);
-      s.expect(Locator.attr("data-slot", "loading")).toExist();
-      s.expect(getStarted).toBeAbsent();
-      s.keepPending("presence").keepPending("routing");
-    }),
+  it.effect(
+    "shows activity while it waits to say anything about the machine",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(hosted);
+        s.loaded("activity", empty);
+        s.expect(Locator.text("Requests received")).toExist();
+        s.expect(reconnect).toBeAbsent();
+        s.expect(getStarted).toExist();
+        s.keepPending("presence").keepPending("routing");
+      }),
   );
 
   it.effect(
@@ -734,8 +737,7 @@ describe("the Overview of a local environment", () => {
         s.expect(reconnect).toBeAbsent();
         s.expect(Locator.text("Requests received")).toExist();
 
-        // Before routing answers, neither the panel nor the screen: the
-        // panel would flash for routing that does not need it.
+        // Routing can hold back the panel, but the activity is ready.
         const before = yield* open({
           ...hosted,
           machine: mine({ machine }).machine,
@@ -744,8 +746,8 @@ describe("the Overview of a local environment", () => {
           .loaded("activity", activity())
           .loaded("presence", presence(null));
         before.expect(reconnect).toBeAbsent();
-        before.expect(Locator.text("Requests received")).toBeAbsent();
-        before.expect(Locator.attr("data-slot", "loading")).toExist();
+        before.expect(Locator.text("Requests received")).toExist();
+        before.expect(Locator.attr("data-slot", "loading")).toBeAbsent();
         before.keepPending("routing");
       }),
   );

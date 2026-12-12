@@ -297,6 +297,7 @@ export const DeliveriesPageNoDeps = Html.component({
     // bulk replay would replay.
     failed: {
       query: CountDeliveries,
+      dropPrevious: true,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         status: "failed" as const,
@@ -307,6 +308,7 @@ export const DeliveriesPageNoDeps = Html.component({
     // The count beside "Pending", narrowed the same way.
     pending: {
       query: CountDeliveries,
+      dropPrevious: true,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         status: "pending" as const,
@@ -601,7 +603,7 @@ export const DeliveriesPageNoDeps = Html.component({
       },
       view: (alertDialog) =>
         h.div.children(
-          alertDialog.portal(h.dialog)?.children(
+          alertDialog.portal(h.div)?.children(
             AlertDialogBackdrop(h, alertDialog, {
               class: cn("data-[ending-style]:transition-none"),
             }),
@@ -730,9 +732,9 @@ export const DeliveriesPageNoDeps = Html.component({
           }),
         ),
       ),
-      TableFrame(h).children(
+      TableFrame(h, { busy: h.queries.page.waiting }).children(
         AsyncResult.match(h.queries.page, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value: page }) =>
             page.items.length === 0

@@ -291,7 +291,7 @@ export const KeysSectionNoDeps = Html.component({
       FormProblem(h, model.keyError),
       TableFrame(h).children(
         AsyncResult.match(h.queries.keys, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.length === 0
@@ -324,7 +324,7 @@ export const KeysSectionNoDeps = Html.component({
         },
         view: (alertDialog) =>
           h.div.children(
-            alertDialog.portal(h.dialog)?.children(
+            alertDialog.portal(h.div)?.children(
               AlertDialogBackdrop(h, alertDialog, {
                 class: cn("data-[ending-style]:transition-none"),
               }),

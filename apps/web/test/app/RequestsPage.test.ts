@@ -96,6 +96,7 @@ describe("RequestsPage", () => {
     Effect.gen(function* () {
       const s = yield* open();
       s.expect(Locator.text("Loading…")).toExist();
+      s.expect(Locator.attr("data-slot", "skeleton-row")).toExist();
 
       s.loaded("routing", routing).loaded("page", {
         items: [
@@ -121,6 +122,7 @@ describe("RequestsPage", () => {
         next: null,
       });
 
+      s.expect(Locator.attr("data-slot", "skeleton-row")).toBeAbsent();
       s.expect(HtmlLocator.role("row")).toHaveCount(5);
       s.expect(Locator.text("2 of 2 delivered")).toExist();
       s.expect(Locator.text("1 of 1 failed")).toExist();

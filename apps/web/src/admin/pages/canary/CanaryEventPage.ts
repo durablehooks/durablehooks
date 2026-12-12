@@ -106,7 +106,7 @@ export const CanaryEventPageNoDeps = Html.component({
   message: CanaryEventPageMessage,
   events: CanaryEventPageEvents,
   queries: {
-    report: { query: GetCanary, args: () => ({}) },
+    report: { query: GetCanary, args: (_) => ({}) },
     event: {
       query: GetCanaryEvent,
       args: ({ props }) => ({ eventId: props.route.params.eventId }),
@@ -412,7 +412,7 @@ export const CanaryEventPageNoDeps = Html.component({
       report === null
         ? [crumbs(), NoCanary(h)]
         : AsyncResult.match(h.queries.event, {
-            onInitial: () => [crumbs(), Loading(h)],
+            onInitial: () => [crumbs(), Loading(h, { shape: "detail" })],
             onFailure: (failed) => {
               const failure = failureOf(failed);
               return [

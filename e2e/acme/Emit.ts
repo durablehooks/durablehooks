@@ -7,7 +7,12 @@
  * a provider would.
  */
 import { Effect, Schedule, Schema } from "effect";
-import { HttpClient, HttpClientRequest, type HttpMethod } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpMethod,
+} from "effect/http";
 import type { Webhook } from "./Providers.ts";
 import type { Answer, Emit, Emitted } from "./Wire.ts";
 
@@ -86,6 +91,9 @@ const sendOnce = (method: string, url: string, webhook: Webhook) =>
       })),
     ),
     Effect.catch((error) => Effect.succeed<Answer>({ error: error.message })),
+    // Bun can reuse a socket just as local ingest closes it after 15s idle.
+    // Start fresh because retrying a reset POST could store it twice.
+    Effect.provideService(FetchHttpClient.RequestInit, { keepalive: false }),
     // A provider sends no trace headers of Acme's: what arrives is only what
     // the webhook carries.
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),

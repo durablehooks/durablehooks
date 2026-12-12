@@ -454,7 +454,7 @@ export const InvitationsSectionNoDeps = Html.component({
         SectionHeader(h, { title: "Pending invitations" }),
         TableFrame(h).children(
           AsyncResult.match(h.queries.pending, {
-            onInitial: () => Loading(h),
+            onInitial: () => Loading(h, { shape: "table" }),
             onFailure: (failed) => Problem(h, failureOf(failed)),
             onSuccess: ({ value }) =>
               value.length === 0
@@ -501,7 +501,7 @@ export const InvitationsSectionNoDeps = Html.component({
         },
         view: (alertDialog) =>
           h.div.children(
-            alertDialog.portal(h.dialog)?.children(
+            alertDialog.portal(h.div)?.children(
               AlertDialogBackdrop(h, alertDialog, {
                 class: cn("data-[ending-style]:transition-none"),
               }),

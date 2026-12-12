@@ -31,6 +31,8 @@ import * as Alchemy from "alchemy";
 import { Config, Effect, Option } from "effect";
 import {
   Headers,
+  HttpClient,
+  HttpClientError,
   HttpClientRequest,
   HttpMethod,
   HttpServerRequest,
@@ -166,10 +168,36 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
     // here, where the Worker is set up, so the deploy binds them.
     const analyticsKey = yield* Analytics.key;
     const analytics = Option.as(analyticsKey, yield* Analytics.host);
-    const shell = AppShell.make({
-      // Matches the bundle `alchemy.run.ts` built with the same switch.
-      devtools: yield* DevTools.enabled,
-    });
+    const devtools = yield* DevTools.enabled;
+    // Only the public sign-in options, through a fresh request on the
+    // binding. Never forward a visitor's headers, path or search here.
+    const publicApi = HttpClient.makeWith<
+      never,
+      never,
+      HttpClientError.HttpClientError,
+      never
+    >(
+      (request) =>
+        request.pipe(
+          Effect.flatMap(api),
+          Effect.mapError(
+            (reason) => new HttpClientError.HttpClientError({ reason }),
+          ),
+          Effect.provide(Alchemy.RuntimeContext.phantom),
+        ),
+      (request) =>
+        Effect.succeed(
+          HttpClientRequest.prependUrl(request, "https://api.internal"),
+        ),
+    );
+    const fallback = AppShell.make({ devtools });
+    const dashboard = yield* AppShell.cached(
+      AppShell.render.pipe(
+        Effect.provideService(HttpClient.HttpClient, publicApi),
+        Effect.map((html) => AppShell.make({ devtools, html })),
+      ),
+      fallback,
+    );
     // This Worker's own address, which Alchemy binds into it, as the API
     // Worker reads its own: the sitemap's addresses are whole. While the
     // stack is planned there is none.
@@ -245,13 +273,23 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
           });
         }
 
+        const shell =
+          request.method === "GET" && AppShell.matches(url.pathname)
+            ? yield* dashboard
+            : fallback;
+        const app = shell.respond({
+          method: request.method,
+          path: url.pathname,
+        });
+        if (app !== null) {
+          return toResponse(app);
+        }
         return toResponse(
-          shell.respond({ method: request.method, path: url.pathname }) ??
-            (yield* site).respond({
-              method: request.method,
-              path: url.pathname,
-              ifNoneMatch: request.headers["if-none-match"],
-            }),
+          (yield* site).respond({
+            method: request.method,
+            path: url.pathname,
+            ifNoneMatch: request.headers["if-none-match"],
+          }),
         );
       }).pipe(
         // The API Worker could not be reached, or the request could not be

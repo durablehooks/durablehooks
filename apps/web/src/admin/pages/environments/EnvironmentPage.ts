@@ -393,6 +393,7 @@ export const EnvironmentPageNoDeps = Html.component({
     },
     usage: {
       query: GetEnvironmentUsage,
+      dropPrevious: true,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         window: usageWindow,
@@ -406,6 +407,7 @@ export const EnvironmentPageNoDeps = Html.component({
     },
     deliveries: {
       query: ListEnvironmentDeliveries,
+      dropPrevious: true,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         status: props.route.search.status,
@@ -1052,7 +1054,8 @@ export const EnvironmentPageNoDeps = Html.component({
         .children(
           SectionHeader(h, { title: "Verification" }),
           AsyncResult.match(h.queries.sources, {
-            onInitial: () => TableFrame(h).children(Loading(h)),
+            onInitial: () =>
+              TableFrame(h).children(Loading(h, { shape: "table" })),
             onFailure: (failed) =>
               TableFrame(h).children(
                 Problem(
@@ -1142,7 +1145,8 @@ export const EnvironmentPageNoDeps = Html.component({
         .children(
           SectionHeader(h, { title: "Usage" }),
           AsyncResult.match(h.queries.usage, {
-            onInitial: () => TableFrame(h).children(Loading(h)),
+            onInitial: () =>
+              TableFrame(h).children(Loading(h, { shape: "table" })),
             onFailure: (failed) => {
               const failure = failureOf(failed);
               return TableFrame(h).children(
@@ -1243,7 +1247,7 @@ export const EnvironmentPageNoDeps = Html.component({
           ),
           TableFrame(h).children(
             AsyncResult.match(h.queries.deliveries, {
-              onInitial: () => Loading(h),
+              onInitial: () => Loading(h, { shape: "table" }),
               onFailure: (failed) => Problem(h, failureOf(failed)),
               onSuccess: ({ value: page }) =>
                 page.items.length === 0
@@ -1598,7 +1602,10 @@ export const EnvironmentPageNoDeps = Html.component({
 
     return Page(h, { width: "full" }).children(
       AsyncResult.match(h.queries.environment, {
-        onInitial: () => [crumbs(null, "Environment"), Loading(h)],
+        onInitial: () => [
+          crumbs(null, "Environment"),
+          Loading(h, { shape: "detail" }),
+        ],
         onFailure: (failed) => {
           const failure = failureOf(failed);
           if (failure?.reason !== "not-found") {

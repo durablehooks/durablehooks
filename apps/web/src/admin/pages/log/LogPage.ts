@@ -89,7 +89,7 @@ export const LogPageNoDeps = Html.component({
         };
       },
     },
-    operators: { query: ListOperators, args: () => ({}) },
+    operators: { query: ListOperators, args: (_) => ({}) },
   },
 }).make({
   init: () => ({}),
@@ -322,9 +322,9 @@ export const LogPageNoDeps = Html.component({
         }),
         target !== null && targetChip(target),
       ),
-      TableFrame(h).children(
+      TableFrame(h, { busy: h.queries.page.waiting }).children(
         AsyncResult.match(h.queries.page, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value: page }) =>
             page.items.length === 0

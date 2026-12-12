@@ -16,6 +16,7 @@ import {
 import { Html, HtmlHead } from "@effect/ui/html";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { Opening } from "#ui/opening";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
 import { Button } from "#ui/button";
@@ -79,7 +80,7 @@ export const AppNoDeps = Html.component({
   }),
   message: AppMessage,
   restore: false,
-  queries: { viewer: { query: GetViewer, args: () => ({}) } },
+  queries: { viewer: { query: GetViewer, args: (_) => ({}) } },
 }).make({
   init: ($) => ({
     route: $.props.route,
@@ -111,11 +112,9 @@ export const AppNoDeps = Html.component({
   ],
   view: (h, model) => {
     const { route, now } = model;
-    const blank = () =>
-      h.div.class(cn("min-h-screen bg-background")).attr("aria-busy", "true");
 
     return AsyncResult.match(h.queries.viewer, {
-      onInitial: blank,
+      onInitial: () => Opening(h),
       onFailure: () =>
         Centered(h).children(
           CenteredMark(h),

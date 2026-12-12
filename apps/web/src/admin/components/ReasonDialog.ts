@@ -117,7 +117,7 @@ export const ReasonDialog = <Msg>(
           .class(buttonVariants({ variant: "outline" })),
       );
       return h.div.children(
-        alertDialog.portal(h.dialog)?.children(
+        alertDialog.portal(h.div)?.children(
           // The question is asked of the thing in the screen's Model. Once
           // it is answered there is nothing to name, so the dialog goes at
           // once instead of fading out with another title.
