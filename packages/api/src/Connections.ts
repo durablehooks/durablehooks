@@ -10,6 +10,14 @@
  * Whether this deployment sends to the URL is the API Worker's to check,
  * as at apply (`DestinationAddress.refusal`), since only it is given the
  * setting.
+ *
+ * `verify` names a signing preset to enforce on a source this connection
+ * adds, so a custom sender's route is never open before it is checked:
+ * until the source's secret is set, what it sends is held. It is only ever
+ * a preset's bare name, which is enforce mode, so connecting cannot add
+ * report mode or settings. A preset no one has is refused with
+ * `InvalidVerify`, as routing applied whole is. Provider setup reads only
+ * `ConnectTarget`: its preset is the provider's, never the caller's.
  */
 import { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import type { ConnectRequest } from "@durablehooks/routing/domain/Connect";
@@ -19,6 +27,11 @@ import {
   SourceName,
 } from "@durablehooks/routing/domain/Names";
 import { DestinationUrl } from "@durablehooks/routing/domain/RoutingDefinition";
+import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
+import {
+  PresetName,
+  presetNames,
+} from "@durablehooks/signatures/domain/Presets";
 import { Option, Result, Schema } from "effect";
 
 /** A source or destination named with what is not a name. */
@@ -30,8 +43,8 @@ export class InvalidConnection extends Schema.TaggedError<InvalidConnection>()(
   },
 ) {}
 
-/** What the endpoint takes. */
-export const ConnectPayload = Schema.Struct({
+/** Where a connection goes: what both connecting and provider setup take. */
+export const ConnectTarget = Schema.Struct({
   /** The source whose webhooks to send: `/in/<environment>/<source>`. */
   source: Schema.String,
   /** The destination to send them to, by name. */
@@ -44,11 +57,29 @@ export const ConnectPayload = Schema.Struct({
   /** For a destination added: a machine running `dh listen` sends to it. */
   via: Schema.optionalKey(Schema.Literal("listen")),
 });
+export type ConnectTarget = typeof ConnectTarget.Type;
+
+/** What the endpoint takes. */
+export const ConnectPayload = Schema.Struct({
+  ...ConnectTarget.fields,
+  /**
+   * A signing preset (`PresetName`) the source must be signed with, for a
+   * source this adds or one that already enforces it. Plain, so a name no
+   * preset has is answered with the presets there are.
+   */
+  verify: Schema.optionalKey(Schema.String),
+});
 export type ConnectPayload = typeof ConnectPayload.Type;
+
+/** A connection read: the request routing takes, its preset known. */
+export type Connect = Omit<ConnectRequest, "verify" | "exclusive"> & {
+  readonly verify?: PresetName;
+};
 
 const decodeSource = Schema.decodeUnknownOption(SourceName);
 const decodeDestination = Schema.decodeUnknownOption(DestinationName);
 const decodeUrl = Schema.decodeUnknownOption(DestinationUrl);
+const decodePreset = Schema.decodeUnknownOption(PresetName);
 
 const notAName = (field: "source" | "destination", given: string) =>
   new InvalidConnection({
@@ -56,9 +87,13 @@ const notAName = (field: "source" | "destination", given: string) =>
     message: `${JSON.stringify(given)} is not a ${field} name. Use ${nameRule}.`,
   });
 
-/** The connection asked for, read; or the first thing in it refused. */
-export const read = (
-  payload: ConnectPayload,
+/**
+ * Where a connection goes, read; or the first thing in it refused. Only
+ * the target's own fields are taken, so provider setup never carries a
+ * caller's `verify` on.
+ */
+export const readTarget = (
+  payload: ConnectTarget,
 ): Result.Result<
   Omit<ConnectRequest, "verify" | "exclusive">,
   InvalidConnection | InvalidDestination
@@ -71,12 +106,13 @@ export const read = (
   if (Option.isNone(destination)) {
     return Result.fail(notAName("destination", payload.destination));
   }
+  const taken = {
+    source: source.value,
+    destination: destination.value,
+    ...(payload.via === undefined ? {} : { via: payload.via }),
+  };
   if (payload.url === undefined) {
-    return Result.succeed({
-      source: source.value,
-      destination: destination.value,
-      ...(payload.via === undefined ? {} : { via: payload.via }),
-    });
+    return Result.succeed(taken);
   }
   const url = decodeUrl(payload.url);
   if (Option.isNone(url)) {
@@ -89,10 +125,27 @@ export const read = (
       }),
     );
   }
-  return Result.succeed({
-    source: source.value,
-    destination: destination.value,
-    url: url.value,
-    ...(payload.via === undefined ? {} : { via: payload.via }),
-  });
+  return Result.succeed({ ...taken, url: url.value });
 };
+
+/** The connection asked for, read; or the first thing in it refused. */
+export const read = (
+  payload: ConnectPayload,
+): Result.Result<
+  Connect,
+  InvalidConnection | InvalidDestination | InvalidVerify
+> =>
+  Result.flatMap(readTarget(payload), (target) => {
+    if (payload.verify === undefined) {
+      return Result.succeed(target);
+    }
+    const verify = decodePreset(payload.verify);
+    return Option.isNone(verify)
+      ? Result.fail(
+          new InvalidVerify({
+            source: target.source,
+            message: `${JSON.stringify(payload.verify)} is not a signing preset. Use one of ${presetNames.join(", ")}.`,
+          }),
+        )
+      : Result.succeed({ ...target, verify: verify.value });
+  });

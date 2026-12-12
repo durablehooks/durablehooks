@@ -73,7 +73,10 @@ import * as OAuth from "./ProviderOAuth.ts";
 import { connect as previewConnection } from "@durablehooks/routing/domain/Connect";
 import * as ProviderHooks from "./ProviderHooks.ts";
 import * as Connections from "@durablehooks/api/Connections";
-import type { ConnectPayload } from "@durablehooks/api/Connections";
+import type {
+  ConnectPayload,
+  ConnectTarget,
+} from "@durablehooks/api/Connections";
 import * as RequestFields from "@durablehooks/api/RequestFields";
 import * as RequestSearch from "@durablehooks/api/RequestSearch";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
@@ -96,6 +99,7 @@ import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
+import type { DestinationName } from "@durablehooks/routing/domain/Names";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
@@ -920,25 +924,41 @@ export default ApiWorker.make(
         // A connection's names and URL are read once the caller may reach
         // the environment (`Connections.read`), and its URL held to the
         // same rule as at apply, unless a machine sends to it.
+        const addressed = <
+          A extends {
+            readonly destination: DestinationName;
+            readonly url?: string;
+            readonly via?: "listen";
+          },
+        >(
+          read: A,
+        ) =>
+          destinations === "public" &&
+          read.via !== "listen" &&
+          read.url !== undefined
+            ? Option.match(DestinationAddress.refusal(read.url), {
+                onSome: (found) =>
+                  Effect.fail(
+                    new InvalidDestination({
+                      destination: read.destination,
+                      field: "url",
+                      message: found.message,
+                    }),
+                  ),
+                onNone: () => Effect.succeed(read),
+              })
+            : Effect.succeed(read);
         const connection = (payload: ConnectPayload) =>
           Effect.flatMap(
             Effect.fromResult(Connections.read(payload)),
-            (read) =>
-              destinations === "public" &&
-              read.via !== "listen" &&
-              read.url !== undefined
-                ? Option.match(DestinationAddress.refusal(read.url), {
-                    onSome: (found) =>
-                      Effect.fail(
-                        new InvalidDestination({
-                          destination: read.destination,
-                          field: "url",
-                          message: found.message,
-                        }),
-                      ),
-                    onNone: () => Effect.succeed(read),
-                  })
-                : Effect.succeed(read),
+            addressed,
+          );
+        // Provider setup reads only where it goes: its preset is the
+        // provider's (`ProviderHooks.setup`), never a `verify` sent along.
+        const target = (payload: ConnectTarget) =>
+          Effect.flatMap(
+            Effect.fromResult(Connections.readTarget(payload)),
+            addressed,
           );
         const create = (
           params: { environmentId: EnvironmentId },
@@ -951,7 +971,7 @@ export default ApiWorker.make(
           onEnvironment(params, (object) =>
             Effect.gen(function* () {
               const who = yield* caller;
-              const read = yield* connection(payload);
+              const read = yield* target(payload);
               const issue = Providers.problem(payload);
               if (issue)
                 return yield* new Providers.SetupError({ message: issue });
@@ -1028,7 +1048,7 @@ export default ApiWorker.make(
             .handle("authorize", ({ params, payload }) =>
               onEnvironment(params, (object) =>
                 Effect.gen(function* () {
-                  const read = yield* connection(payload);
+                  const read = yield* target(payload);
                   const issue = Providers.problem(payload, true);
                   if (issue)
                     return yield* new Providers.SetupError({ message: issue });

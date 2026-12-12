@@ -979,6 +979,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
         error: [
           SourceExists.pipe(HttpApiSchema.status(409)),
           InvalidConnection.pipe(HttpApiSchema.status(400)),
+          InvalidVerify.pipe(HttpApiSchema.status(400)),
           InvalidDestination.pipe(HttpApiSchema.status(400)),
           DestinationNotFound.pipe(HttpApiSchema.status(404)),
           DestinationExists.pipe(HttpApiSchema.status(409)),
@@ -987,7 +988,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
       },
     ).annotateMerge(
       summary(
-        "Send a source's webhooks to a destination, adding the destination when it is new, without replacing routing. A destination already there is never changed",
+        "Send a source's webhooks to a destination, adding the destination when it is new, without replacing routing. A destination already there is never changed. With verify, a new source enforces that signing preset and holds its webhooks until its secret is set; a source already there must enforce the same preset",
       ),
     ),
   )

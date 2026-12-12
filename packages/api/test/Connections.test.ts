@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Result } from "effect";
-import { read } from "../src/Connections.ts";
+import { read, readTarget } from "../src/Connections.ts";
 
 /** What was read, as plain values. */
 const taken = (result: ReturnType<typeof read>): unknown => ({
@@ -71,5 +71,47 @@ describe("Connections.read", () => {
           "Not an http or https URL. Give the whole address, such as https://example.com/webhooks.",
       });
     }
+  });
+
+  test("takes a signing preset to enforce, by its name", () => {
+    expect(
+      taken(
+        read({
+          source: "orders",
+          destination: "app",
+          url: "https://app.example.com/webhooks",
+          verify: "shopify",
+        }),
+      ),
+    ).toEqual({
+      source: "orders",
+      destination: "app",
+      url: "https://app.example.com/webhooks",
+      verify: "shopify",
+    });
+  });
+
+  test("refuses a preset no one has, or a form other than a bare name, saying which there are", () => {
+    for (const verify of ["strip", "", "Stripe", '{"as":"stripe"}']) {
+      expect(
+        refusal(read({ source: "orders", destination: "app", verify })),
+      ).toMatchObject({
+        _tag: "InvalidVerify",
+        source: "orders",
+        message: `${JSON.stringify(verify)} is not a signing preset. Use one of stripe, github, shopify, standard-webhooks, svix, gitlab, polar.`,
+      });
+    }
+  });
+
+  test("where a connection goes is read without any verify sent along", () => {
+    const payload = {
+      source: "sales",
+      destination: "app",
+      verify: "stripe",
+    };
+    expect(taken(readTarget(payload))).toEqual({
+      source: "sales",
+      destination: "app",
+    });
   });
 });

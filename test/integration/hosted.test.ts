@@ -30,6 +30,7 @@ import {
   beforeAll as beforeAllBun,
   expect,
 } from "bun:test";
+import { createHmac } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,6 +40,8 @@ import { Api } from "@durablehooks/api/Api";
 import { type Down, Outcome, Take, UpFrame } from "@durablehooks/api/Relay";
 import { principalHeader } from "@durablehooks/environment/PrincipalHeader";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import {
   DestinationName,
   SourceName,
@@ -648,6 +651,212 @@ test(
       ["stripe", "app"],
       ["github", "app"],
     ]);
+  }),
+  timeout,
+);
+
+test(
+  "a key connects a custom source with a signing preset: held until its secret is set, then only correctly signed webhooks reach the app",
+  Effect.gen(function* () {
+    const { apiUrl, ingestUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Verified" },
+    });
+    const [mine, other] = yield* Effect.all(
+      ["production", "staging"].map((name) =>
+        owner.environments.create({
+          params: { workspaceId: workspace.id },
+          payload: { name },
+        }),
+      ),
+    );
+    if (mine === undefined || other === undefined) {
+      return yield* Effect.die(new Error("environments were not created"));
+    }
+    const [ownKey, otherKey] = yield* Effect.all(
+      [mine, other].map((environment) =>
+        owner.keys.issue({
+          params: { environmentId: environment.id },
+          payload: { name: "ci" },
+        }),
+      ),
+    );
+    if (ownKey === undefined || otherKey === undefined) {
+      return yield* Effect.die(new Error("keys were not issued"));
+    }
+    const arrived: Array<{ path: string; body: string }> = [];
+    const app = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        arrived.push({
+          path: new URL(request.url).pathname,
+          body: await request.text(),
+        });
+        return new Response("ok");
+      },
+    });
+    const url = `http://localhost:${app.port}/hooks`;
+    const environmentId = mine.id;
+    const program = yield* apiAs(apiUrl, ownKey.secret);
+    const tag = <A, E extends { readonly _tag: string }>(
+      call: Effect.Effect<A, E>,
+    ) => Effect.map(Effect.flip(call), (error) => error._tag);
+    const version = Effect.map(
+      owner.routing.get({ params: { environmentId } }),
+      (routing) => routing.version,
+    );
+
+    yield* Effect.gen(function* () {
+      // Another environment's key is refused before anything changes.
+      const refused = yield* tag(
+        (yield* apiAs(apiUrl, otherKey.secret)).routing.connect({
+          params: { environmentId },
+          payload: {
+            source: "billing",
+            destination: "app",
+            url,
+            verify: "stripe",
+          },
+        }),
+      );
+      expect(refused).toBe("Forbidden");
+      expect(yield* version).toBe(0);
+
+      // The environment's own key connects: the route and its preset are
+      // one write. A preset no one has is refused, naming the presets.
+      const unknown = yield* Effect.flip(
+        program.routing.connect({
+          params: { environmentId },
+          payload: {
+            source: "billing",
+            destination: "app",
+            url,
+            verify: "strip",
+          },
+        }),
+      );
+      expect(unknown).toMatchObject({
+        _tag: "InvalidVerify",
+        source: "billing",
+      });
+      expect(yield* version).toBe(0);
+      const connected = yield* program.routing.connect({
+        params: { environmentId },
+        payload: {
+          source: "billing",
+          destination: "app",
+          url,
+          verify: "stripe",
+        },
+      });
+      expect(connected.version).toBe(1);
+      expect(connected.definition.verifyOf(SourceName.make("billing"))).toBe(
+        "stripe",
+      );
+
+      // A source routed without a check, or with another preset, is
+      // never given or changed to one by connecting: both are refused, and
+      // routing stays as it was.
+      yield* program.routing.connect({
+        params: { environmentId },
+        payload: { source: "open", destination: "app" },
+      });
+      for (const [source, verify] of [
+        ["open", "stripe"],
+        ["billing", "github"],
+      ] as const) {
+        expect(
+          yield* tag(
+            program.routing.connect({
+              params: { environmentId },
+              payload: { source, destination: "app", verify },
+            }),
+          ),
+        ).toBe("SourceExists");
+      }
+      const routing = yield* owner.routing.get({ params: { environmentId } });
+      expect(routing.version).toBe(2);
+      expect(routing.definition.verifyOf(SourceName.make("open"))).toBe(
+        undefined,
+      );
+      expect(routing.definition.verifyOf(SourceName.make("billing"))).toBe(
+        "stripe",
+      );
+
+      const secret = "whsec_connected_by_ci_4242";
+      const body = '{"id":"evt_1","type":"invoice.paid"}';
+      const signed = (key: string, at: number) =>
+        `t=${at},v1=${createHmac("sha256", key).update(`${at}.${body}`).digest("hex")}`;
+      const now = Math.floor(
+        DateTime.toEpochMillis(yield* DateTime.now) / 1000,
+      );
+      const send = (signature: string) =>
+        HttpClient.execute(
+          HttpClientRequest.post(`${ingestUrl}/in/${mine.slug}/billing`).pipe(
+            HttpClientRequest.setHeader("stripe-signature", signature),
+            HttpClientRequest.bodyText(body, "application/json"),
+          ),
+        ).pipe(
+          Effect.flatMap((response) =>
+            Effect.map(response.json, (answer) => ({
+              status: response.status,
+              answer: answer as {
+                readonly id: string;
+                readonly deliveries?: ReadonlyArray<string>;
+              },
+            })),
+          ),
+        );
+      const read = (id: string) =>
+        program.requests.get({
+          params: { environmentId, requestId: RequestId.make(id) },
+        });
+
+      // Before the source has a secret, even a correctly signed webhook
+      // is held, and nothing reaches the app.
+      const early = yield* send(signed(secret, now));
+      expect(early.status).toBe(401);
+      expect(early.answer.deliveries).toBeUndefined();
+      const held = yield* read(early.answer.id);
+      expect(held.held).toBe(true);
+      expect(held.verification).toMatchObject({
+        status: "failed",
+        reason: "NoSecret",
+        scheme: "stripe",
+      });
+
+      // Set by the key, without the secret ever being answered back.
+      const set = yield* program.secrets.setSource({
+        params: { environmentId, source: SourceName.make("billing") },
+        payload: { secret: Redacted.make(secret) },
+      });
+      expect(set.lastFour).toBe("4242");
+      expect(JSON.stringify(set)).not.toContain(secret);
+
+      // Now a correctly signed webhook is delivered to the app, and one
+      // signed with another key is held.
+      const good = yield* send(signed(secret, now));
+      expect(good.status).toBe(200);
+      const [deliveryId] = good.answer.deliveries ?? [];
+      if (deliveryId === undefined) throw new Error("no delivery was created");
+      const delivered = yield* Stack.settled(
+        program,
+        environmentId,
+        DeliveryId.make(deliveryId),
+      );
+      expect(delivered.delivery.status).toBe("delivered");
+      expect(arrived).toEqual([{ path: "/hooks", body }]);
+
+      const forged = yield* send(signed("whsec_someone_else_0000", now));
+      expect(forged.status).toBe(401);
+      expect(forged.answer.deliveries).toBeUndefined();
+      expect((yield* read(forged.answer.id)).verification).toMatchObject({
+        status: "failed",
+        reason: "NoMatch",
+      });
+      expect(arrived).toHaveLength(1);
+    }).pipe(Effect.ensuring(Effect.promise(() => app.stop(true))));
   }),
   timeout,
 );

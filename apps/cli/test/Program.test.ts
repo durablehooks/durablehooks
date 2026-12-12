@@ -53,6 +53,10 @@ const listed: Array<Record<string, string>> = [];
 const changes: Array<string> = [];
 /** Every request to open a relay's socket. */
 const upgrades: Array<string> = [];
+/** Each connection the stand-in was asked to make, as sent. */
+const connected: Array<unknown> = [];
+/** Where the stand-in says ingest is served; nowhere unless a test sets it. */
+let ingest: string | undefined;
 
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "dh-program-"));
@@ -103,10 +107,13 @@ beforeAll(async () => {
           expiresInSeconds: 600,
         });
       }
+      if (path === "/v1/addresses" && ingest !== undefined)
+        return Response.json({ ingest });
       if (
         path === `/v1/environments/${environment}/routing/connections` &&
         request.method === "POST"
-      )
+      ) {
+        connected.push(await request.json());
         return Response.json({
           version: 1,
           appliedAt: null,
@@ -115,6 +122,7 @@ beforeAll(async () => {
             connections: [{ source: "incoming", destination: "app" }],
           },
         });
+      }
       if (path === `/v1/environments/${environment}/requests`) {
         listed.push(Object.fromEntries(url.searchParams));
         return Response.json({ items: [], next: null });
@@ -240,6 +248,118 @@ describe("dh, run as a person runs it", () => {
     expect(result.stdout).toBe("");
     expect(changes.length).toBe(before);
   });
+  test("custom connection with --verify asks for the preset and says webhooks are held until there is a secret", async () => {
+    ingest = "https://in.example.test";
+    try {
+      const before = connected.length;
+      const result = await run([
+        "connect",
+        "custom",
+        "--source",
+        "billing",
+        "--verify",
+        "stripe",
+        "--url",
+        "https://example.test",
+        "--local",
+      ]);
+      expect(result.code).toBe(0);
+      expect(connected.slice(before)).toEqual([
+        {
+          source: "billing",
+          destination: "app",
+          url: "https://example.test",
+          verify: "stripe",
+        },
+      ]);
+      expect(result.stdout).toContain(
+        `Webhook URL: https://in.example.test/in/${environment}/billing`,
+      );
+      expect(result.stdout).toContain(
+        "Webhooks without a valid stripe signature are held, as all are until the source has a secret.",
+      );
+      expect(result.stdout).toContain("dh secrets set billing");
+      expect(result.stdout).not.toContain("No provider signature check");
+
+      const json = await run([
+        "connect",
+        "custom",
+        "--source",
+        "billing",
+        "--verify",
+        "stripe",
+        "--local",
+        "--json",
+      ]);
+      expect(json.code).toBe(0);
+      expect(JSON.parse(json.stdout)).toEqual({
+        endpoint: `https://in.example.test/in/${environment}/billing`,
+        version: 1,
+        verify: "stripe",
+      });
+    } finally {
+      ingest = undefined;
+    }
+  });
+  test("custom connection without --verify asks for none and says nothing checks the sender", async () => {
+    ingest = "https://in.example.test";
+    try {
+      const before = connected.length;
+      const result = await run([
+        "connect",
+        "custom",
+        "--source",
+        "open",
+        "--url",
+        "https://example.test",
+        "--local",
+      ]);
+      expect(result.code).toBe(0);
+      expect(connected.slice(before)).toEqual([
+        { source: "open", destination: "app", url: "https://example.test" },
+      ]);
+      expect(result.stdout).toContain(
+        "No provider signature check configured by this command.",
+      );
+    } finally {
+      ingest = undefined;
+    }
+  });
+  test("a preset no one has, or --verify on a provider, is refused before anything is sent", async () => {
+    ingest = "https://in.example.test";
+    try {
+      const before = changes.length;
+      const unknown = await run([
+        "connect",
+        "custom",
+        "--source",
+        "billing",
+        "--verify",
+        "strip",
+        "--url",
+        "https://example.test",
+        "--local",
+      ]);
+      const provider = await run([
+        "connect",
+        "github",
+        "--repo",
+        "example/demo",
+        "--verify",
+        "stripe",
+        "--local",
+      ]);
+      expect(unknown.code).toBe(1);
+      expect(unknown.stdout + unknown.stderr).toContain("stripe");
+      expect(unknown.stderr).not.toMatch(stackFrame);
+      expect(provider.code).toBe(1);
+      expect(provider.stderr).toContain("--verify is for dh connect custom.");
+      expect(provider.stderr).not.toMatch(stackFrame);
+      expect(changes.length).toBe(before);
+    } finally {
+      ingest = undefined;
+    }
+  });
   test("an identifier that names nothing exits non-zero with a plain message", async () => {
     const cases = [
       [
@@ -333,6 +453,7 @@ describe("dh, run as a person runs it", () => {
         "a whole number of seconds from 1 to 30",
       ],
     ] as const;
+    const before = changes.length;
     for (const [file, says] of broken) {
       const refused = await run([
         "--local",
@@ -348,7 +469,7 @@ describe("dh, run as a person runs it", () => {
       expect(refused.stderr).toContain(says);
       expect(refused.stderr).not.toContain("    at ");
     }
-    expect(changes).toEqual([]);
+    expect(changes.slice(before)).toEqual([]);
   });
 
   test("dh listen on an environment that is not the caller's is refused, and never listens", async () => {
@@ -547,6 +668,27 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
         },
       },
       {
+        id: 11,
+        method: "tools/call",
+        params: {
+          name: "connect_custom",
+          arguments: {
+            source: "billing",
+            destination: "app",
+            url: "https://example.test",
+            verify: "stripe",
+          },
+        },
+      },
+      {
+        id: 12,
+        method: "tools/call",
+        params: {
+          name: "connect_custom",
+          arguments: { source: "billing", destination: "app", verify: "strip" },
+        },
+      },
+      {
         id: 9,
         method: "tools/call",
         params: { name: "list_deliveries", arguments: {} },
@@ -621,6 +763,26 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
   expect(messages.find((m) => m.id === 6)?.result).toMatchObject({
     structuredContent: { environmentId: environment, version: 1 },
   });
+  expect(messages.find((m) => m.id === 11)?.result).toMatchObject({
+    structuredContent: {
+      environmentId: environment,
+      version: 1,
+      verify: "stripe",
+      next: "If billing has no secret yet, its webhooks are held until one is set: run dh secrets set billing in a terminal. Never paste a signing secret into chat.",
+    },
+  });
+  // A preset no one has is refused by the tool's own schema, naming them.
+  expect(
+    JSON.stringify(
+      (messages.find((m) => m.id === 12) as { error?: unknown } | undefined)
+        ?.error,
+    ),
+  ).toContain("standard-webhooks");
+  const schemaOf = (name: string) =>
+    JSON.stringify(tools?.find((t) => t.name === name)?.inputSchema);
+  expect(schemaOf("connect_custom")).toContain('"verify"');
+  expect(schemaOf("connect_custom")).toContain('"standard-webhooks"');
+  expect(schemaOf("connect_provider")).not.toContain('"verify"');
   expect(new Set(messages.map((m) => m.id)).size).toBe(messages.length);
   const summary = { deliveryId: listedId, requestId, attempts: 1 };
   expect(messages.find((m) => m.id === 9)?.result).toMatchObject({
@@ -630,8 +792,12 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     structuredContent: summary,
   });
   expect(stdout).not.toContain("https://example.test/webhooks");
-  expect(stderr.trim()).toBe(
-    `→ ${environment} at http://localhost:${api.port}`,
+  // One line for each change: the two connections made.
+  expect(stderr.trim().split("\n")).toEqual(
+    Array.from(
+      { length: 2 },
+      () => `→ ${environment} at http://localhost:${api.port}`,
+    ),
   );
   expect(messages.find((m) => m.id === 4)?.result.isError).toBe(true);
   expect(messages.find((m) => m.id === 5)?.result).toMatchObject({

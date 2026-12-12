@@ -1,4 +1,12 @@
-/** Provider setup for people and MCP. Credentials never come from flags or tool input. */
+/**
+ * Provider setup for people and MCP. Credentials never come from flags or
+ * tool input.
+ *
+ * `dh connect custom --verify <preset>` enforces that preset on a new
+ * source in the same write as its route, so nothing reaches the app
+ * unchecked: until `dh secrets set` gives the source its secret, what it
+ * is sent is held. Providers take no `--verify`: their preset is their own.
+ */
 import {
   Approval,
   Catalogue,
@@ -8,6 +16,7 @@ import {
   problem,
   Setup,
 } from "@durablehooks/api/Providers";
+import * as Presets from "@durablehooks/signatures/domain/Presets";
 import * as Ingest from "../Ingest.ts";
 import { Config, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
@@ -106,6 +115,14 @@ export const connect = Command.make(
       Flag.withDescription("Deliver through dh listen"),
       Flag.withDefault(false),
     ),
+    verify: Flag.Literals("verify", Presets.presetNames).pipe(
+      Flag.withDescription(
+        "Custom only: hold webhooks unless signed with this preset (" +
+          Presets.presetNames.join(", ") +
+          ")",
+      ),
+      Flag.optional,
+    ),
     events: Flag.String("event").pipe(
       Flag.withDescription("Webhook event to subscribe to, repeatable"),
       Flag.atLeast(0),
@@ -137,6 +154,7 @@ export const connect = Command.make(
     destination,
     url,
     listen,
+    verify,
     events,
     repository,
     mode,
@@ -160,7 +178,7 @@ export const connect = Command.make(
       )
         return yield* new SetupError({
           message:
-            "Use dh connect custom --source <name> --url <url> without provider flags.",
+            "Use dh connect custom --source <name> --url <url> [--verify <preset>] without provider flags.",
         });
       const origin = yield* Ingest.originOf(api);
       const address = yield* Ingest.addressOf(
@@ -175,21 +193,43 @@ export const connect = Command.make(
           destination,
           ...(Option.isSome(url) ? { url: url.value } : {}),
           ...(listen ? { via: "listen" } : {}),
+          ...(Option.isSome(verify) ? { verify: verify.value } : {}),
         },
       });
       yield* actedOnEnvironment(environmentId);
       return yield* show(
-        Schema.Struct({ endpoint: Schema.String, version: Schema.Number }),
+        Schema.Struct({
+          endpoint: Schema.String,
+          version: Schema.Number,
+          verify: Schema.optionalKey(Presets.PresetName),
+        }),
         {
           endpoint: origin + "/in/" + address + "/" + source.value,
           version: result.version,
+          ...(Option.isSome(verify) ? { verify: verify.value } : {}),
         },
         (r) =>
           "Webhook URL: " +
           r.endpoint +
-          "\nNo provider signature check configured by this command.",
+          "\n" +
+          (r.verify === undefined
+            ? "No provider signature check configured by this command."
+            : "Webhooks without a valid " +
+              r.verify +
+              " signature are held, as all are until the source has a secret.\nIf it has none, set it with dh secrets set " +
+              source.value +
+              ", then check with dh trigger " +
+              source.value +
+              " --list."),
       );
     }
+    if (Option.isSome(verify))
+      return yield* new SetupError({
+        message:
+          "--verify is for dh connect custom. " +
+          provider +
+          " setup always verifies with its own preset.",
+      });
     const payload = yield* setupInput(
       {
         provider,

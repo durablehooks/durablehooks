@@ -1,6 +1,6 @@
 /** A stdio server bound to one dh environment. Only expose setup and delivery
  * summaries. In particular, never offer raw requests, responses, keys or tokens. */
-import { ConnectPayload } from "@durablehooks/api/Connections";
+import { ConnectTarget } from "@durablehooks/api/Connections";
 import {
   Approval,
   Intent,
@@ -14,6 +14,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import { SourceName } from "@durablehooks/routing/domain/Names";
+import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import {
   Console,
   Effect,
@@ -121,7 +122,7 @@ const tools = Toolkit.make(
     description:
       "Use authorize_provider for browser sign-in. For manual or unattended setup create a verified source. Omit url for an existing destination. By default return manual setup steps. With explicit approval register=true creates a remote webhook using a preconfigured provider token. Supply repository (owner/repo) for GitHub or sandbox (true or false) for Polar. Never ask for credentials in chat.",
     parameters: Schema.Struct({
-      ...ConnectPayload.fields,
+      ...ConnectTarget.fields,
       provider: Setup.fields.provider,
       repository: Setup.fields.repository,
       sandbox: Setup.fields.sandbox,
@@ -134,10 +135,15 @@ const tools = Toolkit.make(
     success: Schema.Struct({
       environmentId: EnvironmentId,
       version: Schema.Number,
+      verify: Schema.optionalKey(PresetName),
+      next: Schema.optionalKey(Schema.String),
     }),
     description:
-      "Route a source to a new URL or existing destination. Verify sender authentication before connecting. This tool cannot configure it. Use connect_provider for Polar or GitHub.",
-    parameters: ConnectPayload,
+      "Route a source to a new URL or existing destination. Give verify, the sender's signing preset, to hold webhooks unless they carry a valid signature; a new source is held entirely until its secret is set. A source already routed must already enforce that preset, or this is refused. Without verify nothing checks the sender. Use connect_provider for Polar or GitHub. Never ask for a signing secret in chat.",
+    parameters: Schema.Struct({
+      ...ConnectTarget.fields,
+      verify: Schema.optionalKey(PresetName),
+    }),
   }),
   Tool.make("test_connection", {
     failure: Schema.String,
@@ -325,7 +331,21 @@ export const mcp = Command.make(
       connect_custom: (payload) =>
         api.routing.connect({ params, payload }).pipe(
           Effect.tap(() => changed),
-          Effect.map((r) => ({ environmentId, version: r.version })),
+          Effect.map((r) => ({
+            environmentId,
+            version: r.version,
+            ...(payload.verify === undefined
+              ? {}
+              : {
+                  verify: payload.verify,
+                  next:
+                    "If " +
+                    payload.source +
+                    " has no secret yet, its webhooks are held until one is set: run dh secrets set " +
+                    payload.source +
+                    " in a terminal. Never paste a signing secret into chat.",
+                }),
+          })),
           Effect.mapError(safeError),
         ),
       test_connection: ({ source, event }) =>

@@ -1,6 +1,6 @@
 /** Public connection catalogue and setup contract shared by the dashboard, dh and MCP. */
 import { Schema } from "effect";
-import { ConnectPayload } from "./Connections.ts";
+import { ConnectTarget } from "./Connections.ts";
 import data from "./catalogue.json" with { type: "json" };
 
 export const Provider = Schema.Literals(["polar", "github"]);
@@ -93,7 +93,8 @@ export const catalogue = Provider.literals.map((name) => ({
 }));
 
 export const Intent = Schema.Struct({
-  ...ConnectPayload.fields,
+  // Not `verify`: a provider's preset is its own, never the caller's.
+  ...ConnectTarget.fields,
   provider: Provider,
   repository: Schema.optionalKey(Schema.String),
   sandbox: Schema.optionalKey(Schema.Boolean),
