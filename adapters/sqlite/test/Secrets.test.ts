@@ -23,7 +23,7 @@ import { asc, eq } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Redacted, Ref, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
-import { changeLog, secrets as secretsTable } from "../src/schema.ts";
+import { changeLog, routing, secrets as secretsTable } from "../src/schema.ts";
 import {
   cipherOn,
   environmentId,
@@ -95,6 +95,60 @@ const contains = (haystack: Uint8Array, needle: Uint8Array) =>
   Buffer.from(haystack).includes(Buffer.from(needle));
 
 describe("Secrets", () => {
+  it.effect(
+    "replacing routing during encryption cannot install the retired reservation's secret",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* Database;
+        yield* db.insert(routing).values({
+          id: 1,
+          version: 1,
+          appliedAt: start,
+          definition: { destinations: {}, connections: [] },
+        });
+        const replacing = Layer.effect(
+          Cipher,
+          Effect.map(Cipher, (cipher) =>
+            Cipher.of({
+              ...cipher,
+              encrypt: (address, secret) =>
+                cipher
+                  .encrypt(address, secret)
+                  .pipe(
+                    Effect.tap(() =>
+                      db
+                        .update(routing)
+                        .set({ version: 2 })
+                        .where(eq(routing.id, 1))
+                        .pipe(Effect.orDie),
+                    ),
+                  ),
+            }),
+          ),
+        ).pipe(Layer.provide(cipherOn({ versions: [1], sealing: 1 })));
+        const install = Effect.flatMap(Secrets, (secrets) =>
+          secrets.setSource({
+            environmentId,
+            name: "stripe",
+            secret: SigningSecret.make(stripe),
+            keepPreviousSeconds: 0,
+            setBy: "test",
+            initial: true,
+            reservationVersion: 1,
+          }),
+        );
+        const failure = yield* install.pipe(
+          Effect.provide(
+            Layer.fresh(Secrets.layer).pipe(Layer.provide(replacing)),
+          ),
+          Effect.flip,
+        );
+        expect(failure._tag).toBe("InvalidSecret");
+        expect(yield* stripeInForce).toEqual([]);
+        expect(yield* logged).toEqual([]);
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
   it.effect("a source's secret is set, and shown only by its last four", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(start);

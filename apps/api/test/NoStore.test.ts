@@ -40,6 +40,11 @@ const app = HttpRouter.toWebHandler(
       HttpServerResponse.text("[]"),
     ),
     HttpRouter.add(
+      "*",
+      "/v1/environments/:id/routing/providers",
+      HttpServerResponse.text("{}"),
+    ),
+    HttpRouter.add(
       "POST",
       "/v1/environments/:id/routing/authorize",
       HttpServerResponse.text("{}"),
@@ -66,6 +71,8 @@ const send = (method: string, path: string) =>
 describe("NoStore", () => {
   test("an answer under a secret's path is not stored, whatever it is", async () => {
     for (const [method, path] of [
+      ["GET", "/v1/environments/env_1/routing/providers"],
+      ["POST", "/v1/environments/env_1/routing/providers"],
       ["POST", "/v1/environments/env_1/routing/authorize"],
       ["GET", "/v1/connections/oauth/github/start?ticket=example"],
       ["GET", "/v1/connections/oauth/polar/callback?code=example"],

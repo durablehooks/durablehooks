@@ -1055,12 +1055,9 @@ export default ApiWorker.make(
                   return yield* OAuth.approval(
                     client,
                     params.environmentId,
-                    {
-                      ...payload,
-                      url: destination.url,
-                      ...(destination.via ? { via: destination.via } : {}),
-                    },
+                    payload,
                     yield* caller,
+                    destination,
                   );
                 }),
               ),
@@ -1085,14 +1082,13 @@ export default ApiWorker.make(
                 const client = clientFor(params.app);
                 if (!client)
                   return OAuth.failure("This provider is unavailable.");
-                const { environmentId, input, grant } = yield* OAuth.callback(
-                  client,
-                  yield* caller,
-                );
+                const { environmentId, input, grant, state } =
+                  yield* OAuth.callback(client, yield* caller);
                 const base = webOrigin + "/app/env/" + environmentId;
                 if (!grant)
                   return OAuth.finish(
                     client,
+                    state,
                     base + "/connections?approval=cancelled",
                   );
                 return yield* create({ environmentId }, input, {
@@ -1102,6 +1098,7 @@ export default ApiWorker.make(
                   Effect.map((result) =>
                     OAuth.finish(
                       client,
+                      state,
                       base + "/sources/" + result.source + "#test-event",
                     ),
                   ),
@@ -1109,6 +1106,7 @@ export default ApiWorker.make(
                     Effect.succeed(
                       OAuth.refused(
                         client,
+                        state,
                         error._tag === "SetupError" ||
                           error._tag === "SourceExists"
                           ? error.message

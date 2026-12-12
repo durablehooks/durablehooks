@@ -45,7 +45,7 @@ import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
-import { changeLog, secrets } from "./schema.ts";
+import { changeLog, routing, secrets } from "./schema.ts";
 
 const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(SecretEvent));
 
@@ -175,6 +175,16 @@ export const layer = Layer.effect(
       });
       return yield* db.transaction((tx) =>
         Effect.gen(function* () {
+          // Provider registration and encryption both yield. Check the
+          // reservation here so even a replacement with the same name
+          // and preset cannot inherit the old hook's signing key.
+          if (change.reservationVersion !== undefined) {
+            const [current] = yield* tx
+              .select({ version: routing.version })
+              .from(routing)
+              .where(eq(routing.id, 1));
+            if (current?.version !== change.reservationVersion) return false;
+          }
           const [latest] = yield* decodeLatest(
             yield* latestQuery(tx, kind, name),
           );

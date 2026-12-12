@@ -27,7 +27,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 const failed = () =>
   new SetupError({
     message:
-      "Registration could not be confirmed. The protected route was saved. Check the provider before adding a webhook manually, then set its secret on the source.",
+      "Registration could not be confirmed. Check the provider and routing before retrying. If a hook exists, verify its destination and set its secret manually. Request redelivery for events signed with a lost key.",
   });
 
 const register = Effect.fn("ProviderHooks.register")(
@@ -150,7 +150,7 @@ export const setup = Effect.fn("ProviderHooks.setup")(function* <R>(
 
   // Commit enforcement before giving the provider its address. Early
   // events are held and can be checked again after the key is saved.
-  yield* object.connectDestination({
+  const reserved = yield* object.connectDestination({
     ...read,
     verify: provider,
     exclusive: token !== undefined,
@@ -165,13 +165,14 @@ export const setup = Effect.fn("ProviderHooks.setup")(function* <R>(
         keepPreviousSeconds: 0,
         setBy: by,
         initial: true,
+        reservationVersion: reserved.version,
       })
       .pipe(
         Effect.mapError(
           () =>
             new SetupError({
               message:
-                "Webhook created but the secret could not be saved. Check the source, reset the secret at the provider and set it manually.",
+                "Webhook created but setup could not finish. Disable the hook and check routing and secrets. After restoring verification, request redelivery for events signed with a lost key.",
             }),
         ),
       );

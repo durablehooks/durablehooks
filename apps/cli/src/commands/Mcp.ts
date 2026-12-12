@@ -12,11 +12,26 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import { SourceName } from "@durablehooks/routing/domain/Names";
-import { Effect, Layer, Logger, Option, Predicate, Schema } from "effect";
+import {
+  Console,
+  Effect,
+  Layer,
+  Logger,
+  Option,
+  Predicate,
+  Schema,
+} from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import { Command } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
-import { client, environment, sessionEnded, target } from "../Dh.ts";
+import {
+  clientFor,
+  environmentOf,
+  sessionEnded,
+  target,
+  tokenOf,
+  whereLine,
+} from "../Dh.ts";
 import { version } from "../Version.ts";
 import { setupInput } from "./Connections.ts";
 
@@ -133,9 +148,11 @@ export const mcp = Command.make(
   "mcp",
   {},
   Effect.fn(function* () {
-    const api = yield* client;
-    const environmentId = yield* environment;
-    const apiUrl = (yield* target).api.url;
+    const where = yield* target;
+    const apiUrl = where.api.url;
+    const api = yield* clientFor(apiUrl, tokenOf(where.credential));
+    const environmentId = yield* environmentOf(where);
+    const changed = Console.error(whereLine(apiUrl, environmentId));
     const params = { environmentId };
     const sources = api.sources.list({ params });
     const handlers = tools.toLayer({
@@ -169,6 +186,7 @@ export const mcp = Command.make(
       connect_provider: ({ register, ...input }) =>
         setupInput(input, register === true, apiUrl).pipe(
           Effect.flatMap((payload) => api.routing.setup({ params, payload })),
+          Effect.tap(() => changed),
           Effect.map((r) => ({
             ...r,
             ...(r.registered
@@ -184,6 +202,7 @@ export const mcp = Command.make(
         ),
       connect_custom: (payload) =>
         api.routing.connect({ params, payload }).pipe(
+          Effect.tap(() => changed),
           Effect.map((r) => ({ environmentId, version: r.version })),
           Effect.mapError(safeError),
         ),
@@ -209,6 +228,7 @@ export const mcp = Command.make(
               payload: { body, headers, fault: undefined },
             })
             .pipe(Effect.mapError(safeError));
+          yield* changed;
           return {
             id: r.id,
             held: r.held,

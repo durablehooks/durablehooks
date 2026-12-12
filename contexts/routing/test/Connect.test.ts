@@ -178,6 +178,33 @@ describe("Added", () => {
     connection: connection("hello", "billing"),
   });
 
+  test("provider verification survives equivalent config forms but cannot silently change", () => {
+    const name = request({ source: "sales", destination: "billing" }).source;
+    const verification = { name, verify: "polar" };
+    const protectedSource = Added.including(Added.Added.none, { verification });
+    const missing = (verify: unknown) =>
+      Added.leftOut(
+        protectedSource,
+        decode({
+          destinations: {},
+          connections: [],
+          sources: { sales: { verify } },
+        }),
+      ).sources;
+    expect(missing("polar")).toEqual([]);
+    expect(missing({ as: "polar" })).toEqual([]);
+    expect(missing({ as: "polar", mode: "enforce" })).toEqual([]);
+    for (const value of [
+      "github",
+      { as: "polar", mode: "report" },
+      { as: "polar", toleranceSeconds: 1 },
+    ])
+      expect(missing(value)).toEqual([verification]);
+    expect(
+      Added.leftOut(protectedSource, RoutingDefinition.empty).sources,
+    ).toEqual([verification]);
+  });
+
   test("including appends what is new, once", () => {
     const again = Added.including(added, {
       destination: definition.connections[0]!.destination,

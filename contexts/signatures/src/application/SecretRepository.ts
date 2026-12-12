@@ -49,6 +49,8 @@ export interface SecretChange {
   readonly at: DateTime.Utc;
   /** `latestVersion` as read; the write is refused if it has moved. */
   readonly expectedVersion: number;
+  /** Provider setup may install its first key only on the routing it reserved. */
+  readonly reservationVersion?: number;
   /** The new current secret, at `expectedVersion + 1`. */
   readonly add: StoredSecret;
   /**
