@@ -94,7 +94,7 @@ import { PeopleRepository } from "@durablehooks/tenancy/application/PeopleReposi
 import { WorkspaceDirectoryRepository } from "@durablehooks/tenancy/application/WorkspaceDirectoryRepository";
 import { UsageReads } from "@durablehooks/usage/application/UsageReads";
 import { Duration, Effect, Layer, Stream } from "effect";
-import { SecureRandom } from "effect/crypto";
+import { Digest, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import * as ControlPlane from "./ControlPlane.ts";
 import * as DirectoryFacts from "./DirectoryFacts.ts";
@@ -170,6 +170,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
     );
 
     const announcer = Announcer.layer(notices.send).pipe(
+      Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
       Layer.provide(Layer.succeed(ChannelChoices, choices)),
       Layer.provide(
         SlackApi.layer(slack).pipe(Layer.provide(FetchHttpClient.layer)),
@@ -213,6 +214,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
       announce: (notice) =>
         notice._tag === "RetireDeploy"
           ? Threads.resumeRetirement(notice).pipe(
+              Effect.provide(Digest.layerWebCrypto),
               Effect.provideContext(services),
             )
           : Effect.flatMap(Announcer, (announcer) =>

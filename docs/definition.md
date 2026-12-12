@@ -272,8 +272,9 @@ edge).
   reply in; a new error starts one that its hourly roll-up replies in.
   The notifier keeps each thread's first message by key for 30 days in
   the control database (`notice_threads`, docs/notices.md, "Threads").
-  Pending edits to old deploy messages survive this purge. Their retries
-  never resend the deployment outcome.
+  Pending edits to old deploy messages survive this purge and a missing
+  Slack token. A newer start cannot redirect an edit. Its retries never
+  resend the deployment outcome.
 
 - The notifier also checks the service on cron triggers of its own:
   every five minutes, whether the operators' list can be read and the

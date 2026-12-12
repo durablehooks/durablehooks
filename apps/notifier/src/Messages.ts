@@ -19,8 +19,8 @@
  *
  * A batch (`makeBatch`) takes the errors the tail handler saw together,
  * and every other notice one at a time, as above. Once Slack has asked to
- * be left alone for a while (a 429 with `Retry-After`), the rest of the
- * batch is handed back unasked, after at least that long: Slack would
+ * be left alone for a while (a 429 with `Retry-After`), the remaining Slack
+ * posts are handed back unasked, after at least that long: Slack would
  * answer each the same, and each answer would spend one of its tries.
  *
  * The numbers. Slack's Web API is down, or limiting a channel,
@@ -148,7 +148,8 @@ const noticeOf = (message: Message) =>
     ).pipe(
       Effect.annotateLogs({
         "durablehooks.notice.message": message.id,
-        "durablehooks.notice.reason": decoded.failure.message,
+        // Schema diagnostics may include the raw message or a cleanup ticket.
+        "durablehooks.notice.reason": "Invalid notice payload",
       }),
     );
     message.ack();
@@ -204,7 +205,7 @@ const heldBack = "held back while Slack asks to wait,";
  * when it fails, so the batch's next delivery says it.
  *
  * Once a notice's post is answered with a 429 and `Retry-After`, every
- * message after it in the batch, the errors included, is handed back
+ * subsequent Slack post in the batch, the errors included, is handed back
  * without asking Slack, after at least as long as it asked (`failed`, with
  * that answer): asked now, each would be refused the same and spend a try.
  * A message not a notice is still dropped at once.
@@ -228,6 +229,12 @@ export const makeBatch = <E, F>(options: {
       const decoded = decodeNotice(message.body);
       if (Result.isSuccess(decoded) && decoded.success._tag === "ErrorsSeen") {
         errors.push({ message, notice: decoded.success });
+      } else if (
+        Result.isSuccess(decoded) &&
+        decoded.success._tag === "RetireDeploy"
+      ) {
+        // This only touches D1. Preserve any wait for subsequent Slack posts.
+        yield* handle(message);
       } else if (waiting === null) {
         waiting = yield* handle(message);
       } else if (Result.isSuccess(decoded)) {

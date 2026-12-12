@@ -465,6 +465,11 @@ tests set. The API, ingest and admin Workers all read that switch.
   finished answers (`CachedChannelChoices.ts`), and reads it past the
   cache for deploys and the notice of a choice.
   Nothing is posted while nothing is chosen.
+  For a deploy that changes channels, the notifier alone prepares the
+  neutral edit of the original message. A cleanup request on the shared
+  queue can only activate a prepared edit with a random one-use ticket.
+  The notifier sends that ticket only after Slack accepts the outcome.
+  The control database stores its SHA-256 hash.
 - **Secrets.** An environment's secrets are a source's (the provider's,
   which its webhooks are checked with) and a destination's (ours, which
   every delivery to it is signed with). Whoever may reach the environment

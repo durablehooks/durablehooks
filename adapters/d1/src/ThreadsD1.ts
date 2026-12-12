@@ -17,9 +17,9 @@
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import {
   type Thread,
-  retirementKey,
   Threads,
 } from "@durablehooks/notices/application/Threads";
+import type { StagedKey } from "@durablehooks/notices/domain/RetireDeploy";
 import { SlackMessage } from "@durablehooks/notices/domain/SlackMessage";
 import { SlackRef } from "@durablehooks/notices/domain/SlackRef";
 import { and, eq, lt, sql } from "drizzle-orm";
@@ -145,14 +145,29 @@ export const layer = Layer.effect(
     const pointsTo = (ref: SlackRef) =>
       and(eq(noticeThreads.channel, ref.channel), eq(noticeThreads.ts, ref.ts));
     const retire = Effect.fn("Threads.retire")(function* (
-      key: string,
-      ref: SlackRef,
+      stagedKey: StagedKey,
     ) {
-      yield* db
-        .update(noticeThreads)
-        .set({ key: retirementKey(ref) })
-        .where(and(eq(noticeThreads.key, key), pointsTo(ref)));
+      // Duplicate deliveries for the same start share a single pending edit.
+      yield* db.run(sql`
+        UPDATE OR REPLACE notice_threads
+        SET key = 'retire:' || channel || ':' || ts
+        WHERE key = ${stagedKey}
+      `);
     }, failAs("Threads.retire"));
+
+    const completeRetirement = Effect.fn("Threads.completeRetirement")(
+      function* (ref: SlackRef) {
+        yield* db.delete(noticeThreads).where(
+          and(
+            pointsTo(ref),
+            sql`(${noticeThreads.key} GLOB 'deploy:*'
+          OR ${noticeThreads.key} GLOB 'retire:*'
+          OR ${noticeThreads.key} GLOB 'stage-deploy:*')`,
+          ),
+        );
+      },
+      failAs("Threads.completeRetirement"),
+    );
 
     const retiring = Effect.gen(function* () {
       const rows = yield* decodeRows(
@@ -202,6 +217,7 @@ export const layer = Layer.effect(
       open,
       note,
       retire,
+      completeRetirement,
       retiring,
       forget,
       forgetOpenedBefore,

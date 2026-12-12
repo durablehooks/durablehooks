@@ -9,14 +9,12 @@
  * workspaces'), and every key of one message carries the same notes.
  *
  * Each method is one statement: the control database holds no
- * transaction. What is kept here only makes notices read better: the
- * announcer passes over any failure of it, and a thread that is not found
- * is a message of its own.
+ * transaction. Deploy outcomes require a successful lookup and, when the
+ * channel changes, a snapshot of the old start before posting.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, Effect, Layer, Option } from "effect";
-import type { RetireDeploy } from "../domain/RetireDeploy.ts";
-import { deployKey } from "../domain/Threading.ts";
+import type { RetireDeploy, StagedKey } from "../domain/RetireDeploy.ts";
 import type { SlackMessage } from "../domain/SlackMessage.ts";
 import type { SlackRef } from "../domain/SlackRef.ts";
 
@@ -70,9 +68,10 @@ export class Threads extends Context.Service<
       line: string,
     ) => Effect.Effect<Option.Option<ReadonlyArray<string>>, PersistenceError>;
 
-    /** Move this exact start out of the active thread index for a neutral edit. */
-    readonly retire: (
-      key: string,
+    /** Activate the staged edit once. Unknown or consumed tickets do nothing. */
+    readonly retire: (key: StagedKey) => Effect.Effect<void, PersistenceError>;
+    /** Forget only deploy keys still pointing at the edited start. */
+    readonly completeRetirement: (
       ref: SlackRef,
     ) => Effect.Effect<void, PersistenceError>;
     /** A bounded batch of uncompleted edits. */
@@ -94,11 +93,12 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<void, PersistenceError>;
   }
 >()("@durablehooks/notices/application/Threads") {
-  /** Both immediate and deferred moves check the run attempt and exact message. */
+  /** Immediate and deferred moves consume the same ticket. */
   static readonly resumeRetirement = (job: RetireDeploy) =>
-    Effect.flatMap(Threads, (threads) =>
-      threads.retire(deployKey(job.runId), job.ref),
-    );
+    Effect.gen(function* () {
+      const threads = yield* Threads;
+      yield* threads.retire(yield* job.stagedKey);
+    });
 
   /** Keeps nothing: every notice is a message of its own. */
   static readonly none = Layer.succeed(
@@ -109,6 +109,7 @@ export class Threads extends Context.Service<
       open: () => Effect.void,
       note: () => Effect.succeed(Option.none()),
       retire: () => Effect.void,
+      completeRetirement: () => Effect.void,
       retiring: Effect.succeed([]),
       forget: () => Effect.void,
       forgetOpenedBefore: () => Effect.void,

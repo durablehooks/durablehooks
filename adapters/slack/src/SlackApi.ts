@@ -326,6 +326,7 @@ const posting = (settings: Settings) =>
       message: SlackMessage,
     ) {
       yield* call("chat.update", { json: updateBody(ref, message) });
+      return "Updated" as const;
     });
 
     return Slack.of({ post, update });
@@ -343,7 +344,7 @@ const disabled = Slack.of({
       }),
       Effect.as(Option.none()),
     ),
-  update: () => Effect.void,
+  update: () => Effect.succeed("Skipped" as const),
 });
 
 /**

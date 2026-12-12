@@ -81,16 +81,31 @@ export const make = Effect.gen(function* () {
         }
         return [after, next] as const;
       }).pipe(guard("note")),
-    retire: (key, ref) =>
+    retire: (stagedKey) =>
       Ref.update(rows, (all) => {
         const next = new Map(all);
-        const row = next.get(key);
-        if (row?.ref.channel === ref.channel && row.ref.ts === ref.ts) {
-          next.delete(key);
-          next.set(retirementKey(ref), row);
+        const row = next.get(stagedKey);
+        if (row !== undefined) {
+          next.delete(stagedKey);
+          next.set(retirementKey(row.ref), row);
         }
         return next;
       }).pipe(guard("retire")),
+    completeRetirement: (ref) =>
+      Ref.update(rows, (all) => {
+        const next = new Map(all);
+        for (const [key, row] of all) {
+          if (
+            row.ref.channel === ref.channel &&
+            row.ref.ts === ref.ts &&
+            ["deploy:", "retire:", "stage-deploy:"].some((prefix) =>
+              key.startsWith(prefix),
+            )
+          )
+            next.delete(key);
+        }
+        return next;
+      }).pipe(guard("completeRetirement")),
     retiring: Ref.get(rows).pipe(
       Effect.map((all) =>
         [...all]

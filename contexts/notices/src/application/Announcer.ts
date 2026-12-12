@@ -37,6 +37,7 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Clock, Context, DateTime, Effect, Layer, Option } from "effect";
+import type { Digest, SecureRandom } from "effect/crypto";
 import { Facts } from "../domain/Facts.ts";
 import { channelOf, type Notice } from "../domain/Notice.ts";
 import { RetireDeploy } from "../domain/RetireDeploy.ts";
@@ -50,7 +51,7 @@ import {
 import { ChannelChoices } from "./ChannelChoices.ts";
 import { NoticeFacts } from "./NoticeFacts.ts";
 import { Slack, type SlackUnavailable } from "./Slack.ts";
-import { type Thread, Threads, retirementKey } from "./Threads.ts";
+import { type Thread, Threads } from "./Threads.ts";
 
 export class Announcer extends Context.Service<
   Announcer,
@@ -66,6 +67,9 @@ export class Announcer extends Context.Service<
       Announcer,
       Effect.gen(function* () {
         const slack = yield* Slack;
+        const crypto = yield* Effect.context<
+          SecureRandom.SecureRandom | Digest.Digest
+        >();
         const lookups = yield* NoticeFacts;
         const threads = yield* Threads;
         const choices = yield* ChannelChoices;
@@ -88,8 +92,8 @@ export class Announcer extends Context.Service<
         // A pending key survives a failed edit or delete. Retrying it can
         // only edit the original message and never posts another outcome.
         const finish = Effect.fn("Announcer.finishRetirement")(
-          function* ({ ref, message }: Thread, originalKey?: string) {
-            yield* slack
+          function* ({ ref, message }: Thread) {
+            const result = yield* slack
               .update(ref, deployTrackingEnded(message))
               .pipe(
                 Effect.catchTag("SlackRejected", (error) =>
@@ -100,15 +104,11 @@ export class Announcer extends Context.Service<
                       "durablehooks.slack.reason",
                       error.reason,
                     ),
+                    Effect.as("Refused" as const),
                   ),
                 ),
               );
-            // If moving the key failed, also try the original pointer.
-            const pending = retirementKey(ref);
-            yield* threads.forget(
-              originalKey === undefined ? [pending] : [pending, originalKey],
-              ref,
-            );
+            if (result !== "Skipped") yield* threads.completeRetirement(ref);
           },
           Effect.catchCause((cause) =>
             Effect.logWarning("A deploy edit is still pending", cause),
@@ -186,6 +186,42 @@ export class Announcer extends Context.Service<
             Option.isSome(thread),
           );
 
+          // Store an inert snapshot before posting. A new start can replace
+          // the live pointer at any time, including while Slack responds.
+          const cleanup =
+            notice._tag === "DeployEnded" &&
+            Option.isSome(found) &&
+            found.value.ref.channel !== here
+              ? {
+                  ...(yield* RetireDeploy.issue.pipe(
+                    Effect.provideContext(crypto),
+                  )),
+                  thread: {
+                    ref: found.value.ref,
+                    message: deployTrackingEnded(found.value.message),
+                    notes: [],
+                  },
+                }
+              : null;
+          if (cleanup !== null) {
+            yield* threads.open({
+              keys: [cleanup.stagedKey],
+              ...cleanup.thread,
+              at: yield* DateTime.now,
+            });
+          }
+          const discard =
+            cleanup === null
+              ? Effect.void
+              : threads
+                  .forget([cleanup.stagedKey], cleanup.thread.ref)
+                  .pipe(
+                    Effect.catchCause(() =>
+                      Effect.logWarning(
+                        "An unused deploy snapshot will expire with ordinary threads",
+                      ),
+                    ),
+                  );
           const message = messageOf(notice, facts);
           const posted =
             here === null
@@ -215,42 +251,26 @@ export class Announcer extends Context.Service<
                         Effect.as(Option.none()),
                       ),
                     ),
+                    Effect.onError(() => discard),
                   );
           // Off deliberately closes a former start. A refused or skipped
           // post to a configured channel leaves the association intact.
-          if (here !== null && Option.isNone(posted)) return;
+          if (here !== null && Option.isNone(posted)) return yield* discard;
           // The current audience gets the outcome first. Never replay it
           // to retry an edit or deletion in an earlier channel.
-          if (
-            notice._tag === "DeployEnded" &&
-            key !== null &&
-            Option.isSome(found) &&
-            found.value.ref.channel !== here
-          ) {
-            const old = found.value;
-            // With delivery off, a database failure can safely retry the
-            // queue message. After posting, only the edit may be retried.
-            const move = threads.retire(key, old.ref);
+          if (cleanup !== null) {
+            const move = threads.retire(cleanup.stagedKey);
             yield* here === null
-              ? move
+              ? move.pipe(Effect.onError(() => discard))
               : move.pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning(
                       "Could not persist the deploy edit. Queuing only the cleanup.",
                       cause,
-                    ).pipe(
-                      Effect.andThen(
-                        defer(
-                          new RetireDeploy({
-                            runId: notice.runId,
-                            ref: old.ref,
-                          }),
-                        ),
-                      ),
-                    ),
+                    ).pipe(Effect.andThen(defer(cleanup.job))),
                   ),
                 );
-            yield* finish(old, key);
+            yield* finish(cleanup.thread);
           }
           if (Option.isNone(posted)) {
             return;
@@ -296,6 +316,7 @@ export class Announcer extends Context.Service<
             yield* slack
               .update(ref, withNotes(first, after))
               .pipe(
+                Effect.asVoid,
                 passOver(
                   "the first message of a thread could not be edited",
                   notice,

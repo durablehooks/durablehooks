@@ -8,12 +8,11 @@
 import { describe, expect, test } from "bun:test";
 import { SlackUnavailable } from "@durablehooks/notices/application/Slack";
 import { RetireDeploy } from "@durablehooks/notices/domain/RetireDeploy";
-import { SlackRef } from "@durablehooks/notices/domain/SlackRef";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import { SignedUp } from "@durablehooks/notices/domain/Notice";
 import { NoticeMessage } from "@durablehooks/notices-queue/NoticeQueueResource";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Redacted, Schema } from "effect";
 import * as Messages from "../src/Messages.ts";
 
 const notice = (email: string) =>
@@ -44,6 +43,47 @@ const busy = (retryAfterSeconds: number | null) =>
   new SlackUnavailable({ status: 429, retryAfterSeconds, reason: "busy" });
 
 describe("Messages", () => {
+  it.effect("a raw run ID and Slack reference cannot authorize a cleanup", () =>
+    Effect.gen(function* () {
+      const raw = message({
+        _tag: "RetireDeploy",
+        runId: "42:2",
+        ref: { channel: "C0GROWTH01", ts: "1764504271.000001" },
+      });
+      const calls: Array<string> = [];
+      yield* Messages.make({
+        announce: (job) =>
+          Effect.sync(() => {
+            calls.push(job._tag);
+          }),
+      })(raw.value);
+      expect(calls).toEqual([]);
+      expect(raw.settled).toEqual(["ack"]);
+    }),
+  );
+  it.effect(
+    "a database cleanup runs during a Slack wait without lifting the wait",
+    () =>
+      Effect.gen(function* () {
+        const job = new RetireDeploy({ ticket: Redacted.make("A".repeat(43)) });
+        const first = message(encode(notice("one@example.test")));
+        const cleanup = message(encode(job), Messages.maxRetries + 1);
+        const last = message(encode(notice("two@example.test")));
+        const calls: Array<string> = [];
+        const handle = Messages.makeBatch({
+          announce: (value) =>
+            Effect.gen(function* () {
+              calls.push(value._tag);
+              if (value._tag !== "RetireDeploy") return yield* busy(120);
+            }),
+          seen: () => Effect.void,
+        });
+        yield* handle([first.value, cleanup.value, last.value]);
+        expect(calls).toEqual(["SignedUp", "RetireDeploy"]);
+        expect(cleanup.settled).toEqual(["ack"]);
+        expect(last.settled).toEqual(["retry in 120s"]);
+      }),
+  );
   it.effect(
     "a cleanup request survives the queue and retries without carrying a result",
     () =>
@@ -55,15 +95,13 @@ describe("Messages", () => {
           }),
         );
         const job = new RetireDeploy({
-          runId: "42:2",
-          ref: new SlackRef({ channel: "C0GROWTH01", ts: "1764504271.000001" }),
+          ticket: Redacted.make("A".repeat(43)),
         });
         yield* queue.send(job);
         expect(sent).toEqual([
           {
             _tag: "RetireDeploy",
-            runId: "42:2",
-            ref: { channel: "C0GROWTH01", ts: "1764504271.000001" },
+            ticket: "A".repeat(43),
           },
         ]);
         const first = message(sent[0]);

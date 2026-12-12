@@ -270,7 +270,7 @@ describe("SlackApi", () => {
         slack.update(ref, message),
       );
 
-      expect(Result.isSuccess(result)).toBe(true);
+      expect(result).toEqual(Result.succeed("Updated"));
       expect(seen.map((call) => call.path)).toEqual(["/api/chat.update"]);
       expect(seen[0]?.headers["authorization"]).toBe(`Bearer ${token}`);
       // `parse` again, since chat.update goes back to Slack's default
@@ -498,7 +498,7 @@ describe("SlackApi", () => {
         );
 
         expect(posted).toEqual(Result.succeed(Option.none()));
-        expect(Result.isSuccess(edited)).toBe(true);
+        expect(edited).toEqual(Result.succeed("Skipped"));
         expect(seen).toEqual([]);
       }),
   );

@@ -104,9 +104,9 @@ JSON form (`Schema.toCodecJson(Notice)`).
   hours): ten retries, about an hour and a quarter in all. Then it
   is logged as an error and dropped. There is no dead-letter queue: a
   notice that late is not worth keeping. Once a post in a batch is
-  answered with a 429 and `Retry-After`, the rest of the batch, its
-  errors included, is handed back without asking Slack, after at least
-  that long: asked now, each would be refused the same and spend a try.
+  answered with a 429 and `Retry-After`, the remaining Slack posts,
+  including error reports, wait at least that long. Database cleanup
+  requests in the same batch continue without calling Slack.
 - **Dropping.** A message that is not a notice is logged as an error and
   acknowledged. So is a post Slack refused for good (any other code of
   an `ok: false` answer, such as `invalid_auth`, `token_revoked`,
@@ -1046,21 +1046,25 @@ on the notices queue, which the notifier posts like any other:
   (`bootstrap/src/CiDeployToken.ts`).
 
 Both notices bypass the channel cache. If the destination changes during
-a run, the notifier posts the outcome to the current channel if enabled.
-It then moves the old thread to a pending key for that Slack channel and
-message timestamp. The edit keeps the original run link and says tracking
-ended there. The five-minute job retries pending edits in batches of ten
-without repeating the outcome. If Slack refuses the result in a configured
-channel, the notifier leaves the original thread intact. Turning Deploys
-off still closes an existing start without posting the result.
+a run, the notifier saves a neutral edit for the original Slack message
+before posting the outcome to the current channel. If the lookup or save
+fails, the queue retries before anything is posted. The edit keeps the
+original run link and says tracking ended there. It stays inactive until
+Slack accepts the result or the operator has turned Deploys off. A skipped
+or refused post leaves the original thread intact.
 
-If the move fails after delivery, the notifier queues a `RetireDeploy`
-request containing only the run attempt and the old Slack message
-reference. It also tries the edit immediately. The request retries the
-database move under the queue's usual limits. Both moving and removing a
-deploy thread check the Slack message identity, so a late request cannot
-touch a replacement. If the queue also refuses this request and the
-immediate edit fails, the old start can remain open.
+The notifier activates the edit in D1 and tries it immediately. If
+activation fails after delivery, it queues a `RetireDeploy` request with
+a one-use ticket. D1 holds only the ticket's hash and the staged edit.
+The request can activate that edit even if a newer start has replaced
+the original. Unknown and spent tickets do nothing. Inactive snapshots
+expire with ordinary threads. If both activation and queue recovery
+fail and the immediate edit fails too, the old start can remain open.
+
+The five-minute job retries pending edits in batches of ten without
+repeating the outcome. A missing bot token leaves the edit pending.
+After an edit succeeds or Slack permanently refuses it, cleanup removes
+only deploy records for that exact channel and message timestamp.
 
 Each step finds the queue by its name with Cloudflare's API
 (`GET /accounts/<account>/queues`) and sends with

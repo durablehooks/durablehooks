@@ -20,6 +20,7 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect, Exit, Layer, Option, Ref } from "effect";
+import { Digest, SecureRandom } from "effect/crypto";
 import { Announcer } from "../src/application/Announcer.ts";
 import { ChannelChoices } from "../src/application/ChannelChoices.ts";
 import { NoticeFacts } from "../src/application/NoticeFacts.ts";
@@ -151,6 +152,7 @@ const setup = Effect.fnUntraced(function* (
       SlackUnavailable | SlackRejected
     >;
     readonly update?: Effect.Effect<void, SlackUnavailable | SlackRejected>;
+    readonly enabled?: Effect.Effect<boolean>;
     readonly facts?: Effect.Effect<Facts, PersistenceError>;
   } = {},
 ) {
@@ -206,16 +208,23 @@ const setup = Effect.fnUntraced(function* (
     update: (ref, message) =>
       Ref.update(updated, (all) => [...all, { ref, message }]).pipe(
         Effect.andThen(options.update ?? Effect.void),
+        Effect.andThen(options.enabled ?? Effect.succeed(true)),
+        Effect.map((enabled) =>
+          enabled ? ("Updated" as const) : ("Skipped" as const),
+        ),
       ),
   });
 
   const layer = Announcer.layer((job) =>
     Effect.sync(() => {
       deferred.push(
-        Threads.resumeRetirement(job).pipe(Effect.provide(threads.layer)),
+        Threads.resumeRetirement(job).pipe(
+          Effect.provide([threads.layer, Digest.layerWebCrypto]),
+        ),
       );
     }),
   ).pipe(
+    Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
     Layer.provide(Layer.succeed(Slack, slack)),
     Layer.provide(
       Layer.succeed(
@@ -431,6 +440,20 @@ describe("Announcer.announce", () => {
       }),
   );
 
+  it.effect("a snapshot failure retries before posting the result", () =>
+    Effect.gen(function* () {
+      const { threads, announce, end, posted, updated } = yield* crossing();
+      yield* Ref.set(threads.failing, new Set(["open"] as const));
+      expect(Exit.isFailure(yield* announce(end))).toBe(true);
+      expect(yield* Ref.get(posted)).toHaveLength(1);
+      expect(yield* Ref.get(updated)).toHaveLength(0);
+      yield* Ref.set(threads.failing, new Set());
+      expect(yield* announce(end)).toEqual(Exit.void);
+      expect(yield* Ref.get(posted)).toHaveLength(2);
+      expect(yield* Ref.get(updated)).toHaveLength(1);
+    }),
+  );
+
   it.effect(
     "a permanently refused result keeps the original association and sends nothing there",
     () =>
@@ -460,6 +483,9 @@ describe("Announcer.announce", () => {
         expect(
           Option.getOrThrow(yield* threads.service.find("deploy:42")).ref,
         ).toEqual(original);
+        expect([...(yield* Ref.get(threads.rows)).keys()]).toEqual([
+          "deploy:42",
+        ]);
       }),
   );
 
@@ -495,6 +521,69 @@ describe("Announcer.announce", () => {
         expect(yield* Ref.get(posted)).toHaveLength(2);
         expect(yield* Ref.get(updated)).toHaveLength(2);
         expect((yield* Ref.get(threads.rows)).size).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "a disabled Slack adapter leaves pending edits until the token is restored",
+    () =>
+      Effect.gen(function* () {
+        const enabled = yield* Ref.make(false);
+        const { announce, end, threads, retry, posted } = yield* crossing({
+          enabled: Ref.get(enabled),
+        });
+        yield* announce(end);
+        yield* retry;
+        expect(yield* threads.service.retiring).toHaveLength(1);
+        yield* Ref.set(enabled, true);
+        yield* retry;
+        expect(yield* threads.service.retiring).toHaveLength(0);
+        expect(yield* Ref.get(posted)).toHaveLength(2);
+      }),
+  );
+
+  it.effect(
+    "a delayed cleanup still edits the original when another start replaced it",
+    () =>
+      Effect.gen(function* () {
+        const down = yield* Ref.make(true);
+        const { announce, end, threads, posted, updated, retry, deferred } =
+          yield* crossing({
+            update: Effect.flatMap(Ref.get(down), (failed) =>
+              failed
+                ? Effect.fail(
+                    new SlackUnavailable({
+                      status: 503,
+                      reason: "down",
+                      retryAfterSeconds: null,
+                    }),
+                  )
+                : Effect.void,
+            ),
+          });
+        yield* Ref.set(threads.failing, new Set(["retire"] as const));
+        yield* announce(end);
+        expect(deferred).toHaveLength(1);
+        yield* Ref.set(threads.failing, new Set());
+        yield* announce(new DeployStarted(run));
+        const posts = yield* Ref.get(posted);
+        yield* Ref.set(down, false);
+        for (const job of deferred) yield* job;
+        yield* retry;
+        for (const job of deferred) yield* job;
+        yield* retry;
+        const original = Option.getOrThrow(Option.fromNullishOr(posts[0])).ref;
+        const replacement = Option.getOrThrow(
+          Option.fromNullishOr(posts[2]),
+        ).ref;
+        expect((yield* Ref.get(updated)).map((edit) => edit.ref)).toEqual([
+          original,
+          original,
+        ]);
+        expect(
+          Option.getOrThrow(yield* threads.service.find("deploy:42")).ref,
+        ).toEqual(replacement);
+        expect(yield* Ref.get(posted)).toHaveLength(3);
       }),
   );
 
@@ -558,7 +647,10 @@ describe("Announcer.announce", () => {
           deploys: new ChosenChannel({ id: "C0DEPLOY01", name: "dplo" }),
         });
         yield* Ref.set(choice, Effect.succeed(Option.some(next)));
-        yield* Ref.set(threads.failing, new Set(["forget"] as const));
+        yield* Ref.set(
+          threads.failing,
+          new Set(["completeRetirement"] as const),
+        );
         expect(
           yield* announce(
             new DeployEnded({ ...run, outcome: "failed", hint: null }),

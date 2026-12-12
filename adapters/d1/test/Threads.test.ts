@@ -13,25 +13,28 @@
  * - Lists of keys longer than a statement may bind are one statement.
  */
 import { describe, expect } from "bun:test";
-import {
-  Threads,
-  retirementKey,
-} from "@durablehooks/notices/application/Threads";
+import { Threads } from "@durablehooks/notices/application/Threads";
 import {
   Context,
   Section,
   SlackMessage,
 } from "@durablehooks/notices/domain/SlackMessage";
+import { RetireDeploy } from "@durablehooks/notices/domain/RetireDeploy";
 import { SlackRef } from "@durablehooks/notices/domain/SlackRef";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect, Layer, Option } from "effect";
+import { DateTime, Effect, Layer, Option, Redacted } from "effect";
+import { Digest } from "effect/crypto";
 import * as ThreadsD1 from "../src/ThreadsD1.ts";
 import { TestDatabase } from "./support.ts";
 
-const layer = ThreadsD1.layer.pipe(Layer.provide(TestDatabase));
+const layer = Layer.merge(
+  Digest.layerWebCrypto,
+  ThreadsD1.layer.pipe(Layer.provide(TestDatabase)),
+);
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
+const job = new RetireDeploy({ ticket: Redacted.make("A".repeat(43)) });
 const signUp = new SlackRef({ channel: "C0GROWTH01", ts: "1764504271.000100" });
 const other = new SlackRef({ channel: "C0GROWTH01", ts: "1764504999.000200" });
 
@@ -68,7 +71,7 @@ describe("ThreadsD1", () => {
         };
         yield* threads.open({ ...start, ref: signUp });
         yield* threads.open({ ...start, ref: other });
-        yield* threads.retire("deploy:42:2", signUp);
+        yield* threads.retire(yield* job.stagedKey);
         expect(yield* threads.retiring).toEqual([]);
         yield* threads.forget(keys, signUp);
         expect(
@@ -91,13 +94,28 @@ describe("ThreadsD1", () => {
           at: at("2026-12-01T10:00:00Z"),
         };
         yield* threads.open({ ...start, ref: signUp });
-        yield* threads.retire(key, signUp);
+        yield* threads.open({
+          ...start,
+          keys: [yield* job.stagedKey],
+          ref: signUp,
+        });
+        yield* threads.retire(
+          yield* new RetireDeploy({ ticket: Redacted.make("B".repeat(43)) })
+            .stagedKey,
+        );
+        expect(yield* threads.retiring).toEqual([]);
+        yield* threads.open({
+          ...start,
+          ref: other,
+          at: at("2027-01-04T12:00:00Z"),
+        });
+        yield* threads.retire(yield* job.stagedKey);
         yield* threads.forgetOpenedBefore(at("2027-01-03T12:00:00Z"));
-        yield* threads.open({ ...start, ref: other });
         expect(yield* threads.retiring).toEqual([
           { ref: signUp, message, notes: [] },
         ]);
-        yield* threads.forget([retirementKey(signUp)], signUp);
+        yield* threads.completeRetirement(signUp);
+        yield* threads.retire(yield* job.stagedKey);
         expect(yield* threads.retiring).toEqual([]);
         expect(Option.getOrThrow(yield* threads.find(key)).ref).toEqual(other);
       }).pipe(Effect.provide(layer)),
