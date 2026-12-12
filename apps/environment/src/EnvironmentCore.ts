@@ -1662,7 +1662,13 @@ export const make = (options: Options) =>
           Effect.gen(function* () {
             const told = yield* decodeTerms(terms);
             if (told !== undefined)
-              yield* limiting.tell(limitsOf(told), told.decidedAt);
+              yield* limiting.tell(
+                limitsOf(told),
+                told.decidedAt,
+                told.revision === undefined || told.periodStart === undefined
+                  ? {}
+                  : { revision: told.revision, periodStart: told.periodStart },
+              );
           }),
         ),
       settleUsage: (hours: unknown, terms?: unknown) =>
@@ -1671,7 +1677,13 @@ export const make = (options: Options) =>
             const settled = yield* decodeSettledHours(hours);
             const told = yield* decodeTerms(terms);
             if (told !== undefined) {
-              yield* limiting.tell(limitsOf(told), told.decidedAt);
+              yield* limiting.tell(
+                limitsOf(told),
+                told.decidedAt,
+                told.revision === undefined || told.periodStart === undefined
+                  ? {}
+                  : { revision: told.revision, periodStart: told.periodStart },
+              );
             }
             yield* metering.settle(settled);
           }),

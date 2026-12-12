@@ -135,6 +135,11 @@ export const WorkspacePageNoDeps = Html.component({
       AsyncResult.isSuccess(h.queries.usage) && !h.queries.usage.waiting
         ? h.queries.usage.value
         : undefined;
+    const billing =
+      AsyncResult.isSuccess(h.queries.usage) &&
+      h.queries.usage.value.workspaceId === route.params.workspaceId
+        ? h.queries.usage.value.billing
+        : undefined;
     const usageOf = new Map<string, OperatorWorkspaceEnvironmentUsage>(
       (usage?.environments ?? []).map((each) => [each.environmentId, each]),
     );
@@ -398,12 +403,12 @@ export const WorkspacePageNoDeps = Html.component({
               title: workspace.name,
               meta: `Created ${Format.day(workspace.createdAt)}`,
             }),
-            usage?.billing &&
+            billing &&
               PlanGrant(h, {
                 key: route.params.workspaceId,
                 props: {
                   workspaceId: route.params.workspaceId,
-                  billing: usage.billing,
+                  billing,
                 },
               }),
             usageSection(),

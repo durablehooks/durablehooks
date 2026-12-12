@@ -1,6 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { jurisdiction } from "./Jurisdiction.ts";
-/** A wake-up carries only a workspace id. D1 holds all outstanding work. */
+/** A workspace ID wakes one account. A cursor continues a scheduled sweep. */
 export const BillingQueue = Cloudflare.Queues.Queue("BillingEu", {
   jurisdiction,
 });

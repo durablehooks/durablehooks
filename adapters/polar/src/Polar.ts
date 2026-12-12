@@ -232,7 +232,10 @@ export const make = (
           "&limit=100",
       );
       const live = rows.items.filter(
-        (x) => x.status !== "canceled" && x.status !== "incomplete_expired",
+        (x) =>
+          x.status !== "unpaid" &&
+          x.status !== "canceled" &&
+          x.status !== "incomplete_expired",
       );
       if (live.length > 1 || rows.pagination.max_page > 1)
         return yield* failure("multiple subscriptions");

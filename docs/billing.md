@@ -225,9 +225,9 @@ The Worker reads the customer's current subscriptions, checks the workspace
 and product IDs, and saves over the revision it read. Duplicate and late
 events cannot roll a subscription back. A failed push to an object leaves
 the revision pending. A five-minute cron picks up pending work, expired
-grants and grace periods, and workspaces due for their hourly check. It
-schedules up to 50 per tick. Watch the age of the last check in the control
-plane and increase capacity before 600 workspaces.
+grants and grace periods, and workspaces due for their hourly check. Each page
+queues up to 50 workspaces and a continuation with the same cutoff and the
+last workspace ID. Watch the age of the last check in the control plane.
 
 Upgrade to Scale invoices the prorated difference immediately. Pro starts
 at renewal on a downgrade. Past due keeps paid terms. When the subscription

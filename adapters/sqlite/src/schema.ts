@@ -183,6 +183,7 @@ export const pause = sqliteTable("pause", {
  * history as the deployment says. Each column is `NULL` for "none".
  */
 export const limits = sqliteTable("limits", {
+  decision: text("decision"),
   /** Always 1. */
   id: integer("id").primaryKey(),
   /** Every sender's webhook is refused until then. Milliseconds. */

@@ -13,6 +13,9 @@ import { Mac, SecureRandom } from "effect/crypto";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 const scheme = Presets.resolve("standard-webhooks");
+const envelope = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ type: Schema.String })),
+);
 const event = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -75,9 +78,12 @@ export const route = <E>(
         !(yield* verified(secret, request.headers, body))
       )
         return answer(403);
-      const decoded = event(new TextDecoder().decode(body));
+      const text = new TextDecoder().decode(body);
+      const header = envelope(text);
+      if (Option.isNone(header)) return answer(400);
+      if (!header.value.type.startsWith("subscription.")) return answer(202);
+      const decoded = event(text);
       if (Option.isNone(decoded)) return answer(400);
-      if (!decoded.value.type.startsWith("subscription.")) return answer(202);
       const customer = decoded.value.data.customer;
       if (customer.organization_id !== organization) return answer(403);
       yield* accept(

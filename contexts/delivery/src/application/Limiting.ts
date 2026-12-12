@@ -5,25 +5,15 @@
  * `Requests.receive` refusing by the intake and `Pruning` keeping history
  * as long as `RetentionPolicy` says, which reads them.
  *
- * Told the same as it keeps, it writes nothing: an environment is told
- * after every report. Told otherwise, it keeps the new ones and asks
- * pruning to look again at once, so a shorter history is pruned without
- * waiting for a wake-up asked for under the longer one. A save whose
- * pruning could not be asked for is asked again by the next telling, the
- * same, another or a stale one, rather than taken as done.
- *
- * Limits come with when they were decided (the moment the meter read
- * what the workspace used), and two settles may arrive out of that order:
- * limits decided before the newest this instance was told are passed over,
- * so an older read never undoes a newer one. A new period's limits are
- * decided later, so they are never passed over. Only this instance
- * remembers the newest: two settles of one environment are answered by
- * the one instance alive while both are under way.
+ * Keep the decision with the limits across eviction. Within one plan revision
+ * and period, usage only increases. A stale snapshot therefore cannot clear
+ * a refusal, even if the read began later. A new revision can release it.
+ * Only changes to the limits ask pruning to run again.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Ref } from "effect";
-import type { Limits } from "../domain/Limits.ts";
-import { LimitsRepository } from "./LimitsRepository.ts";
+import { Intake, Limits } from "../domain/Limits.ts";
+import { type Decision, LimitsRepository } from "./LimitsRepository.ts";
 import { Pruning } from "./Pruning.ts";
 
 export class Limiting extends Context.Service<
@@ -36,6 +26,7 @@ export class Limiting extends Context.Service<
     readonly tell: (
       limits: Limits,
       decidedAt: DateTime.Utc,
+      scope?: Omit<Decision, "at">,
     ) => Effect.Effect<void, PersistenceError>;
 
     /** The limits last told, or `Limits.none`. */
@@ -47,24 +38,54 @@ export class Limiting extends Context.Service<
     Effect.gen(function* () {
       const repository = yield* LimitsRepository;
       const pruning = yield* Pruning;
-      /** When the newest limits told to this instance were decided. */
-      const newest = yield* Ref.make<DateTime.Utc | null>(null);
       /** Limits were saved and pruning has not yet been asked to look. */
       const unscheduled = yield* Ref.make(false);
 
       const tell = Effect.fn("Limiting.tell")(function* (
-        limits: Limits,
+        incoming: Limits,
         decidedAt: DateTime.Utc,
+        scope: Omit<Decision, "at"> = {},
       ) {
-        const seen = yield* Ref.get(newest);
-        if (seen !== null && DateTime.isLessThan(decidedAt, seen)) {
+        const prior = yield* repository.decision;
+        const current = yield* repository.current;
+        const next: Decision = {
+          ...scope,
+          at: DateTime.toEpochMillis(decidedAt),
+        };
+        const order =
+          prior === null
+            ? 1
+            : next.revision !== undefined && prior.revision !== undefined
+              ? next.revision - prior.revision ||
+                (next.periodStart ?? 0) - (prior.periodStart ?? 0)
+              : next.at - prior.at;
+        if (order < 0) {
           yield* Effect.annotateCurrentSpan("durablehooks.limits.stale", true);
         } else {
-          yield* Ref.set(newest, decidedAt);
-          const current = yield* repository.current;
-          if (!current.sameAs(limits)) {
-            yield* repository.save(limits);
-            yield* Ref.set(unscheduled, true);
+          const merge =
+            order === 0 && next.revision !== undefined && prior !== null;
+          const limits = merge
+            ? new Limits({
+                historyDays:
+                  next.at < prior.at
+                    ? current.historyDays
+                    : incoming.historyDays,
+                intake: new Intake({
+                  refuseUntil:
+                    incoming.intake.refuseUntil ?? current.intake.refuseUntil,
+                  refuseHeldUntil:
+                    incoming.intake.refuseHeldUntil ??
+                    current.intake.refuseHeldUntil,
+                }),
+              })
+            : incoming;
+          const changed = !current.sameAs(limits);
+          if (changed || !prior || order > 0 || next.at > prior.at) {
+            yield* repository.save(
+              limits,
+              merge && next.at < prior.at ? prior : next,
+            );
+            if (changed) yield* Ref.set(unscheduled, true);
           }
         }
         // Asked even of a stale telling: its settle confirms the hours all

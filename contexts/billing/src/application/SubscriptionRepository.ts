@@ -4,6 +4,7 @@ import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Details } from "../domain/Subscription.ts";
 import { PlanName } from "../domain/Plan.ts";
 
+export const sweepSize = 50;
 export const Account = Schema.Struct({
   workspace: Schema.String,
   plan: PlanName,
@@ -36,7 +37,7 @@ export class SubscriptionRepository extends Context.Service<
       workspace: string,
       now: number,
     ) => Read<boolean>;
-    readonly due: (at: number) => Read<readonly string[]>;
+    readonly due: (at: number, after?: string) => Read<readonly string[]>;
     readonly finish: (workspace: string, through: number) => Read<void>;
   }
 >()("@durablehooks/billing/SubscriptionRepository") {}

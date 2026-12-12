@@ -1,3 +1,4 @@
+import { sweepSize } from "@durablehooks/billing/application/SubscriptionRepository";
 /** D1 retains work across queue failures. The scheduled sweep also catches
  * a missed webhook, an idle grant expiring or a late usage report. */
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -23,7 +24,7 @@ import { Terms } from "@durablehooks/environment/Terms";
 import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as Polar from "@durablehooks/polar/Polar";
-import { Clock, Duration, Effect, Option, Stream } from "effect";
+import { Clock, Duration, Effect, Option, Schema, Stream } from "effect";
 
 export default class BillingWorker extends Cloudflare.Worker<BillingWorker>()(
   "Billing",
@@ -67,10 +68,26 @@ export default class BillingWorker extends Cloudflare.Worker<BillingWorker>()(
           }),
         ),
       ),
-      tell: (id, terms, decidedAt) =>
+      tell: (id, terms, decidedAt, scope) =>
         Client.make(objects, id)
-          .applyTerms(new Terms({ ...terms, decidedAt }))
+          .applyTerms(new Terms({ ...terms, decidedAt, ...scope }))
           .pipe(Effect.catchTag("EnvironmentGone", () => Effect.void)),
+    });
+    const page = Schema.is(
+      Schema.Struct({ at: Schema.Int, after: Schema.String }),
+    );
+    const sweep = Effect.fn("Billing.sweep")(function* (
+      at: number,
+      after = "",
+    ) {
+      const ids = yield* repo.due(at, after);
+      yield* Effect.forEach(ids, (id) => sender.send(id), {
+        concurrency: 5,
+        discard: true,
+      });
+      const last = ids.at(-1);
+      if (last && ids.length === sweepSize)
+        yield* sender.send({ at, after: last });
     });
     yield* Cloudflare.Queues.consumeQueueMessages(
       queue,
@@ -78,9 +95,12 @@ export default class BillingWorker extends Cloudflare.Worker<BillingWorker>()(
       (messages) =>
         Stream.runForEach(messages, (message) => {
           const id = message.body;
-          if (!enabled || typeof id !== "string")
+          if (!enabled || (typeof id !== "string" && !page(id)))
             return Effect.sync(() => message.ack());
-          return run(id).pipe(
+          return Effect.gen(function* () {
+            if (typeof id === "string") yield* run(id);
+            else yield* sweep(id.at, id.after);
+          }).pipe(
             Effect.matchCauseEffect({
               onSuccess: () => Effect.sync(() => message.ack()),
               onFailure: () =>
@@ -104,13 +124,8 @@ export default class BillingWorker extends Cloudflare.Worker<BillingWorker>()(
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       !enabled
         ? Effect.void
-        : Effect.gen(function* () {
-            const ids = yield* repo.due(yield* Clock.currentTimeMillis);
-            yield* Effect.forEach(ids, (id) => sender.send(id), {
-              concurrency: 5,
-              discard: true,
-            });
-          }).pipe(
+        : Clock.currentTimeMillis.pipe(
+            Effect.flatMap((at) => sweep(at)),
             Effect.catchCause(() => Effect.logError("Billing sweep failed")),
           ),
     );

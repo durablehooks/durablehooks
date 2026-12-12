@@ -1,7 +1,10 @@
 import { BillingConflict } from "@durablehooks/api/Billing";
 import type { PaymentProvider } from "@durablehooks/billing/application/PaymentProvider";
 import type { SubscriptionRepository } from "@durablehooks/billing/application/SubscriptionRepository";
-import type { Paid } from "@durablehooks/billing/domain/Subscription";
+import {
+  reconcile,
+  type Paid,
+} from "@durablehooks/billing/domain/Subscription";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { Clock, Effect } from "effect";
@@ -39,9 +42,22 @@ export const make = (
       function* (id: string, principal: Principal, plan: Paid) {
         const { person, account, polar, web } = yield* owner(id, principal);
         const now = yield* Clock.currentTimeMillis;
-        const d = account.details;
+        const d = reconcile(account.details, account.details.subscription, now);
         if (d.subscription || d.grant || d.checkoutUntil > now)
           return yield* conflict("A plan or checkout is already in progress.");
+        // Claim the payer before creating a team. A lost provider response
+        // must leave retries with the owner whose membership was created.
+        let claimed = account;
+        if (!d.payer) {
+          if (!(yield* repo.save(account, { ...d, payer: person.userId }, now)))
+            return yield* conflict("Billing changed. Refresh Usage.");
+          claimed = yield* repo.read(id);
+          if (
+            claimed.revision !== account.revision + 1 ||
+            claimed.details.payer !== person.userId
+          )
+            return yield* conflict("Billing changed. Refresh Usage.");
+        }
         const customer =
           d.customer ??
           (yield* polar.customer(id, person.email, person.userId));
@@ -53,7 +69,7 @@ export const make = (
         // a usable link. Polar sessions expire after 24 hours.
         if (
           !(yield* repo.save(
-            account,
+            claimed,
             {
               ...d,
               customer,

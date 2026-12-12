@@ -36,6 +36,7 @@ export const collect = <E, R>(options: {
     environment: EnvironmentId,
     terms: Terms,
     at: DateTime.Utc,
+    scope: { revision: number; periodStart: number },
   ) => Effect.Effect<void, E, R>;
 }) =>
   Effect.fn("Collection.run")(function* (workspace: string) {
@@ -68,7 +69,11 @@ export const collect = <E, R>(options: {
       const terms = Terms.of(plan, window, used);
       yield* Effect.forEach(
         yield* repo.environments(workspace),
-        (id) => options.tell(id, terms, decidedAt),
+        (id) =>
+          options.tell(id, terms, decidedAt, {
+            revision: account.revision,
+            periodStart: DateTime.toEpochMillis(window.start),
+          }),
         { concurrency: 5, discard: true },
       );
       yield* repo.pushed(account);

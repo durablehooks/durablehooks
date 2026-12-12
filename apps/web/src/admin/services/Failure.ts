@@ -51,6 +51,7 @@ const notFound = new Set([
 ]);
 
 const conflicts = new Set([
+  "BillingConflict",
   "OperatorAccount",
   "EnvironmentSlugMismatch",
   /** Channels cannot be chosen with no Slack app's token. */

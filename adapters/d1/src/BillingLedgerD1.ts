@@ -66,12 +66,12 @@ export const make = (db: UsageDatabase["Service"]): BillingLedger["Service"] =>
         .run(
           sql`INSERT OR IGNORE INTO billing_exports(id,workspace_id,start,plan,quantity)
  SELECT ${prefix}||reserved,${p.workspace},${p.start},${p.plan},chargeable-reserved FROM
- (SELECT max(0,${used}-allowance) chargeable,(SELECT coalesce(sum(quantity),0) FROM billing_exports WHERE workspace_id=${p.workspace} AND start=${p.start}) reserved FROM billing_periods WHERE workspace_id=${p.workspace} AND start=${p.start} AND plan=${p.plan}) WHERE chargeable>reserved`,
+ (SELECT max(0,${used}-allowance) chargeable,(SELECT coalesce(sum(quantity),0) FROM billing_exports WHERE workspace_id=${p.workspace} AND start=${p.start}) reserved FROM billing_periods WHERE workspace_id=${p.workspace} AND start=${p.start} AND end=${p.end} AND subscription_id=${p.subscription} AND plan=${p.plan}) WHERE chargeable>reserved`,
         )
         .pipe(
           Effect.andThen(
             db.run(
-              sql`UPDATE billing_periods SET checked=${now},closed=CASE WHEN end<=${now - 3 * 3600000} THEN coalesce(closed,${used}) ELSE NULL END WHERE workspace_id=${p.workspace} AND start=${p.start} AND closed IS NULL`,
+              sql`UPDATE billing_periods SET checked=${now},closed=CASE WHEN end<=${now - 3 * 3600000} THEN coalesce(closed,${used}) ELSE NULL END WHERE workspace_id=${p.workspace} AND start=${p.start} AND subscription_id=${p.subscription} AND end=${p.end} AND closed IS NULL`,
             ),
           ),
           Effect.asVoid,

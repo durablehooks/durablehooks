@@ -1,5 +1,6 @@
 import {
   Account,
+  sweepSize,
   SubscriptionRepository,
 } from "@durablehooks/billing/application/SubscriptionRepository";
 import { Catalog, PlanName } from "@durablehooks/billing/domain/Plan";
@@ -102,21 +103,21 @@ export const make = (
           Effect.map((rows) => rows.length === 1),
           failAs("Subscriptions.receive"),
         ),
-    due: (at) =>
+    due: (at, after = "") =>
       db
         .all(
           sql`SELECT workspace FROM (
  SELECT workspace_id workspace, min(received) due FROM billing_receipts WHERE done=0 GROUP BY workspace_id
  UNION ALL SELECT workspace_id workspace,checked due FROM workspace_plans WHERE pending=1 OR checked<=${at - 3600000} OR json_extract(details,'$.grant.until')<=${at} OR json_extract(details,'$.grace.until')<=${at}
  UNION ALL SELECT id workspace,0 due FROM "organization" WHERE NOT EXISTS (SELECT 1 FROM workspace_plans WHERE workspace_id="organization".id)
- ) JOIN "organization" o ON o.id=workspace GROUP BY workspace ORDER BY coalesce((SELECT lease FROM workspace_plans WHERE workspace_id=workspace),0),min(due),workspace LIMIT 50`,
+ ) JOIN "organization" o ON o.id=workspace WHERE workspace>${after} AND NOT EXISTS (SELECT 1 FROM workspace_plans p WHERE p.workspace_id=workspace AND p.lease>=${at}) GROUP BY workspace ORDER BY workspace LIMIT ${sweepSize}`,
         )
         .pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Workspace))),
           Effect.map((rows) => rows.map((r) => r.workspace)),
           Effect.tap((ids) =>
             db.run(
-              sql`UPDATE workspace_plans SET lease=${at} WHERE workspace_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+              sql`UPDATE workspace_plans SET lease=max(lease,${at}) WHERE workspace_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
             ),
           ),
           failAs("Subscriptions.due"),

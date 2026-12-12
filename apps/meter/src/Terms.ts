@@ -43,8 +43,10 @@ import { DateTime, Effect } from "effect";
 export const forEnvironment = (
   terms: BillingTerms,
   decidedAt: DateTime.Utc,
+  scope?: { revision: number; periodStart: number },
 ): EnvironmentTerms =>
   new EnvironmentTerms({
+    ...scope,
     historyDays: terms.historyDays,
     refuseUntil: terms.refuseUntil,
     refuseHeldUntil: terms.refuseHeldUntil,
@@ -120,13 +122,14 @@ export const make = <EO, RO, EW, RW, EP, RP>(options: {
         : yield* options.plansOf(workspaceIds);
     const accounts = new Map(
       (options.accounts ? yield* options.accounts(workspaceIds) : []).map(
-        (a) => [a.workspace, a.details],
+        (a) => [a.workspace, a],
       ),
     );
     const now = DateTime.toEpochMillis(decidedAt);
     const byWorkspace = new Map<WorkspaceRef, EnvironmentTerms>();
     for (const workspaceId of workspaceIds) {
-      const details = accounts.get(workspaceId);
+      const account = accounts.get(workspaceId);
+      const details = account?.details;
       const plan =
         details && options.catalog
           ? Sub.effective(details, options.catalog, now)
@@ -150,6 +153,12 @@ export const make = <EO, RO, EW, RW, EP, RP>(options: {
         forEnvironment(
           BillingTerms.of(plan, actual, usageOf(totals)),
           decidedAt,
+          options.accounts
+            ? {
+                revision: account?.revision ?? -1,
+                periodStart: DateTime.toEpochMillis(actual.start),
+              }
+            : undefined,
         ),
       );
     }

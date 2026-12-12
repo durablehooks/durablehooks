@@ -113,7 +113,11 @@ export const make = (options: {
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const account = yield* options.subscriptions.read(workspaceId);
-    const details = account.details;
+    const details = Subscription.reconcile(
+      account.details,
+      account.details.subscription,
+      now,
+    );
     const period = Subscription.period(details, now);
     const plan =
       account.revision < 0

@@ -29,6 +29,8 @@ export class Terms extends Schema.Class<Terms>(
   refuseHeldUntil: Schema.NullOr(Schema.DateTimeUtc),
   /** When what they rest on was read: the newest decided wins. */
   decidedAt: Schema.DateTimeUtc,
+  revision: Schema.optionalKey(Schema.Int),
+  periodStart: Schema.optionalKey(Schema.Int),
 }) {
   /** Refuse nothing, keep as the deployment does, decided at `decidedAt`. */
   static none(decidedAt: DateTime.Utc): Terms {
