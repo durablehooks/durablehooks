@@ -61,6 +61,7 @@ import * as Failure from "../../services/Failure.ts";
 import { sampleBody } from "../sources/TestEventSection.ts";
 import { ProviderSetup } from "../connections/ProviderForm.ts";
 import { ProviderPicker, setupLink } from "./ProviderPicker.ts";
+import { SetupReplay } from "./SetupReplay.ts";
 import { SetupTarget } from "./SetupTarget.ts";
 
 const automaticProvider = Schema.is(Provider);
@@ -541,6 +542,17 @@ export const SetupPageNoDeps = Html.component({
               ),
             )
             .children("Open timeline"),
+          !held &&
+            delivery.status === "failed" &&
+            SetupReplay(h, {
+              key: delivery.id,
+              props: {
+                environmentId,
+                deliveryId: delivery.id,
+                requestId: delivery.requestId,
+                destination: delivery.destination,
+              },
+            }),
         );
 
     const destinations = Setup.destinationsOf(routing);
@@ -805,7 +817,9 @@ export const SetupPageNoDeps = Html.component({
       .class(cn("mt-1 flex flex-col gap-1.5 text-sm"))
       .children(
         link(
-          "Verify signatures",
+          newest?.verification?.status === "verified"
+            ? "View source"
+            : "Verify signatures",
           href(
             AppRoute.Source({
               params: { environmentId, source: connected?.source ?? source },
@@ -844,6 +858,11 @@ export const SetupPageNoDeps = Html.component({
       chosen === undefined &&
       !other;
     const target =
+      (newest === undefined ||
+        connected === undefined ||
+        chosen !== undefined ||
+        other ||
+        model.reopened === "connect") &&
       h.props.localWorkspace !== undefined &&
       SetupTarget(h, {
         props: {

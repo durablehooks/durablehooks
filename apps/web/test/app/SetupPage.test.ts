@@ -34,6 +34,12 @@ import {
   SetupPageMessage,
   SetupPageNoDeps,
 } from "../../src/app/pages/setup/SetupPage.ts";
+import {
+  SetupReplay,
+  SetupReplayNoDeps,
+  ReplayMessage,
+  RetryDelivery,
+} from "../../src/app/pages/setup/SetupReplay.ts";
 import { catalogue } from "@durablehooks/api/Providers";
 import { ProviderForm } from "../../src/app/pages/connections/ProviderForm.ts";
 import { AppRoute } from "../../src/app/routes.ts";
@@ -677,6 +683,65 @@ describe("sending the first webhook", () => {
         s.expect(
           HtmlLocator.role("button", { name: "Send another" }),
         ).toBeAbsent();
+      }),
+  );
+});
+
+describe("fixing a failed first delivery", () => {
+  const failed = delivery(1, {
+    source: "hello",
+    destination: "app",
+    status: "failed",
+    responseStatus: 503,
+  });
+  const details = {
+    environmentId,
+    requestId: failed.requestId,
+    deliveryId: failed.id,
+  };
+  const replay = HtmlLocator.role("button", { name: "Replay delivery" });
+  const confirm = HtmlLocator.role("button", { name: "Confirm replay" });
+  it.effect(
+    "only offers the failed delivery that belongs to the request on screen",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({
+          newest: page(hello()),
+          latest: page(failed),
+          routing: connected,
+        });
+        const found = Scene.children(s.view, SetupReplay);
+        expect(found.map((child) => child.props)).toEqual([
+          { ...details, destination: "app" },
+        ]);
+        expect(found[0]?.key).toBe(failed.id);
+        s.loaded("newest", page(request(2, { source: "hello" })));
+        expect(Scene.children(s.view, SetupReplay)).toHaveLength(0);
+        s.loaded("newest", page(hello())).loaded("latest", page(delivered));
+        expect(Scene.children(s.view, SetupReplay)).toHaveLength(0);
+      }),
+  );
+  it.effect(
+    "confirms a single delivery, supports cancel and explains a failed replay",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SetupReplayNoDeps, {
+          ...details,
+          destination: "app",
+        });
+        s.click(replay).expectNone();
+        s.expect(confirm).toExist();
+        s.click(HtmlLocator.role("button", { name: "Cancel" })).expectNone();
+        s.expect(confirm).toBeAbsent();
+        s.click(replay);
+        s.click(confirm).expectExact(RetryDelivery);
+        expect(s.pending[0]?.command.args).toEqual(details);
+        s.resolve(
+          RetryDelivery,
+          ReplayMessage.Failed({ message: "Already retrying." }),
+        );
+        s.expect(HtmlLocator.role("alert")).toHaveText("Already retrying.");
+        s.expect(replay).toExist();
       }),
   );
 });
