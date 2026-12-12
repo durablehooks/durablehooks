@@ -102,7 +102,7 @@ export const ColumnsControl = Html.component({
                   .children(String(chosen.length)),
               ],
             ),
-          popover.portal(h.dialog)?.children(
+          popover.portal(h.div)?.children(
             PopoverPositioner(h, popover).children(
               PopoverPopup(h, popover).children(
                 PopoverTitle(h, popover).children("Columns from the body"),

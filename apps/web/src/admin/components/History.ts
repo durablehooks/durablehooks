@@ -113,7 +113,7 @@ export const History = <M>(
       }),
       TableFrame(h).children(
         AsyncResult.match(options.result, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value: page }) =>
             page.items.length === 0

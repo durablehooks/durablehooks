@@ -429,7 +429,9 @@ test(
     // The dashboard's one document, under a policy built without the
     // devtools, as every stack but `bun run dev` is.
     expect(page.status).toBe(200);
-    expect(html).toContain('<div id="app"></div>');
+    expect(html).toContain('<div id="app">');
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain('id="dashboard-state"');
     expect(page.headers["content-security-policy"]).not.toContain("127.0.0.1");
     // What the build put in `dist/`, served as static assets.
     expect(script.headers["content-type"]).toContain("javascript");

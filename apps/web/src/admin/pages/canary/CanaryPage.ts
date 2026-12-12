@@ -229,7 +229,7 @@ export const CanaryPageNoDeps = Html.component({
   }),
   message: CanaryPageMessage,
   queries: {
-    report: { query: GetCanary, args: () => ({}) },
+    report: { query: GetCanary, args: (_) => ({}) },
     // Asked for only once there is a canary to ask.
     events: {
       query: ListCanaryEvents,
@@ -767,9 +767,9 @@ export const CanaryPageNoDeps = Html.component({
           }),
           FilterActions(h).children(SplitKeys(h, { key: "keys" })),
         ),
-        TableFrame(h).children(
+        TableFrame(h, { busy: h.queries.events.waiting }).children(
           AsyncResult.match(h.queries.events, {
-            onInitial: () => Loading(h),
+            onInitial: () => Loading(h, { shape: "table" }),
             onFailure: (failed) =>
               Problem(h, failureOf(failed), CanaryPageMessage.ClickedRetry()),
             onSuccess: ({ value: page }) =>
@@ -823,7 +823,7 @@ export const CanaryPageNoDeps = Html.component({
       }),
       runOutcome("round"),
       AsyncResult.match(h.queries.report, {
-        onInitial: () => TableFrame(h).children(Loading(h)),
+        onInitial: () => TableFrame(h).children(Loading(h, { shape: "table" })),
         onFailure: (failed) =>
           TableFrame(h).children(
             Problem(h, failureOf(failed), CanaryPageMessage.ClickedRetry()),

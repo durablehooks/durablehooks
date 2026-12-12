@@ -10,9 +10,7 @@ import { Api } from "@durablehooks/api/Api";
 import { Context, Effect, Layer } from "effect";
 import { HttpApiClient } from "effect/http-api";
 
-const make = Effect.suspend(() =>
-  HttpApiClient.make(Api, { baseUrl: globalThis.location.origin }),
-);
+const make = HttpApiClient.make(Api);
 
 export class DashboardApi extends Context.Service<
   DashboardApi,

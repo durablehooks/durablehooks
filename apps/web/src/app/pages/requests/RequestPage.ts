@@ -1550,7 +1550,7 @@ export const RequestPageNoDeps = Html.component({
       },
       view: (alertDialog) =>
         h.div.children(
-          alertDialog.portal(h.dialog)?.children(
+          alertDialog.portal(h.div)?.children(
             AlertDialogBackdrop(h, alertDialog, {
               class: cn("data-[ending-style]:transition-none"),
             }),
@@ -1590,7 +1590,7 @@ export const RequestPageNoDeps = Html.component({
     });
 
     const content = AsyncResult.match(h.queries.request, {
-      onInitial: () => Loading(h),
+      onInitial: () => Loading(h, { shape: "detail" }),
       onFailure: (failed) => Problem(h, failureOf(failed)),
       onSuccess: ({ value: request }) => loaded(request),
     });

@@ -144,7 +144,7 @@ export const SaveViewControlNoDeps = Html.component({
                   : undefined,
               })
               .children(Icons.Bookmark(h, 13), "Save view"),
-            popover.portal(h.dialog)?.children(
+            popover.portal(h.div)?.children(
               PopoverPositioner(h, popover).children(
                 PopoverPopup(h, popover).children(
                   PopoverTitle(h, popover).children("Save this view"),

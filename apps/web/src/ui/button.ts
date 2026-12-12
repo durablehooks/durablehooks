@@ -18,7 +18,7 @@ const base =
   "text-[13px] leading-none font-medium whitespace-nowrap no-underline select-none " +
   "transition-[background-color,border-color,color,opacity,scale] duration-150 active:scale-97 motion-reduce:scale-100! " +
   "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 data-[disabled]:active:scale-100 [&_svg]:size-[15px] [&_svg]:shrink-0 " +
-  "data-[loading]:before:size-3 data-[loading]:before:animate-spin data-[loading]:before:rounded-full " +
+  "data-[loading]:before:size-3 motion-safe:data-[loading]:before:animate-spin data-[loading]:before:rounded-full " +
   "data-[loading]:before:border-2 data-[loading]:before:border-current data-[loading]:before:border-r-transparent";
 
 const variants = {
@@ -88,4 +88,5 @@ export const Button = <Msg, R = never>(
         : options.props,
   })
     .class(buttonVariants(options))
+    .attr("aria-busy", options.loading === true ? "true" : undefined)
     .attr("data-loading", options.loading === true ? "" : undefined);

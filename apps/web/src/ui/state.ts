@@ -13,15 +13,98 @@ interface ClassOption {
 
 const frame = "px-5 py-9 text-center text-muted-foreground";
 
-/** Shown while content is on its way. */
+/** Reserve the shape of the missing content without adding focus targets. */
+export type LoadingShape = "section" | "table" | "overview" | "detail" | "form";
+
 export const Loading = <Msg>(
   h: Html.H<Msg>,
-  options: ClassOption & { readonly label?: string | undefined } = {},
-) =>
-  h.div
+  options: ClassOption & {
+    readonly label?: string;
+    readonly shape?: LoadingShape;
+  } = {},
+) => {
+  const line = (width: string) =>
+    h.span.class(cn("block h-3 rounded bg-border/70", width));
+  const rows = () =>
+    Array.from({ length: 5 }, (_, index) =>
+      h.div
+        .key(String(index))
+        .attr("data-slot", "skeleton-row")
+        .class(cn("flex h-11 items-center gap-6 border-t px-4"))
+        .children(
+          line(index % 2 === 0 ? "w-1/3" : "w-1/4"),
+          line("ml-auto w-1/6 max-sm:hidden"),
+          line("w-1/5"),
+        ),
+    );
+  const section = () =>
+    h.div
+      .class(cn("space-y-3 p-4"))
+      .children(line("w-1/3"), line("w-3/4"), line("w-1/2"));
+  const content = () => {
+    switch (options.shape) {
+      case "table":
+        return h.div.children(
+          h.div
+            .class(cn("flex h-9 items-center bg-muted px-4"))
+            .children(line("w-20")),
+          rows(),
+        );
+      case "overview":
+        return h.div
+          .class(cn("space-y-4"))
+          .children(
+            h.div
+              .class(
+                cn(
+                  "grid grid-cols-4 gap-px overflow-hidden rounded-lg border bg-border max-md:grid-cols-2",
+                ),
+              )
+              .children(
+                Array.from({ length: 4 }, (_, index) =>
+                  h.div
+                    .key(String(index))
+                    .class(cn("space-y-2 bg-card p-4"))
+                    .children(line("w-2/3"), line("h-6 w-1/3"), line("w-1/2")),
+                ),
+              ),
+            h.div
+              .class(cn("h-56 rounded-lg border bg-card p-4"))
+              .children(line("w-24"), line("mt-6 h-36 w-full bg-muted")),
+          );
+      case "detail":
+        return h.div
+          .class(cn("space-y-4"))
+          .children(
+            line("h-6 w-1/3"),
+            h.div
+              .class(cn("rounded-lg border bg-card"))
+              .children(section(), rows()),
+          );
+      case "form":
+        return h.div
+          .class(cn("mx-auto w-full max-w-85 space-y-4"))
+          .children(
+            line("mx-auto h-6 w-1/2"),
+            line("h-10"),
+            line("h-10"),
+            line("h-10"),
+          );
+      default:
+        return section();
+    }
+  };
+  return h.div
     .attrs({ "aria-busy": "true", "data-slot": "loading" })
-    .class(cn(frame, options.class))
-    .children(options.label ?? "Loading…");
+    .class(cn(options.class))
+    .children(
+      h.span.class(cn("sr-only")).children(options.label ?? "Loading…"),
+      h.div
+        .attr("aria-hidden", "true")
+        .class(cn("motion-safe:animate-skeleton"))
+        .children(content()),
+    );
+};
 
 /**
  * Nothing to show, or a failure. `alert: true` announces it to a screen

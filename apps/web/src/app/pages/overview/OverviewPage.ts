@@ -188,6 +188,7 @@ export const OverviewPageNoDeps = Html.component({
   queries: {
     activity: {
       query: GetActivity,
+      dropPrevious: true,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         window: props.route.search.window,
@@ -956,7 +957,7 @@ export const OverviewPageNoDeps = Html.component({
         ],
       }),
       AsyncResult.match(h.queries.activity, {
-        onInitial: () => Loading(h),
+        onInitial: () => Loading(h, { shape: "overview" }),
         onFailure: (failed) => Problem(h, failureOf(failed)),
         onSuccess: ({ value: activity }) => {
           const empty =
@@ -967,13 +968,12 @@ export const OverviewPageNoDeps = Html.component({
             return ordinary(activity, empty);
           }
           // Who is listening, and whether routing calls for a machine,
-          // once both have answered: until then nothing is said, rather
-          // than a panel routing does not need, for a moment.
+          // once both have answered. Only the reconnect panel needs them.
           if (
             AsyncResult.isInitial(h.queries.presence) ||
             AsyncResult.isInitial(h.queries.routing)
           ) {
-            return Loading(h);
+            return ordinary(activity, empty);
           }
           const connection = Local.connectionOf(
             local.machine,

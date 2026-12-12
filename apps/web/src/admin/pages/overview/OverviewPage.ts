@@ -106,10 +106,11 @@ export const OverviewPageNoDeps = Html.component({
   queries: {
     overview: {
       query: GetUsageOverview,
+      dropPrevious: true,
       args: ({ props }) => ({ window: props.route.search.window }),
     },
     // What the canary says, for what needs attention only.
-    canary: { query: GetCanary, args: () => ({}) },
+    canary: { query: GetCanary, args: (_) => ({}) },
   },
 }).make({
   init: () => ({}),
@@ -386,7 +387,7 @@ export const OverviewPageNoDeps = Html.component({
       }),
       attention(),
       AsyncResult.match(h.queries.overview, {
-        onInitial: () => Loading(h),
+        onInitial: () => Loading(h, { shape: "overview" }),
         onFailure: (failed) =>
           TableFrame(h).children(
             Problem(h, failureOf(failed), OverviewPageMessage.ClickedRetry()),

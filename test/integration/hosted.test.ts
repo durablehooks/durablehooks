@@ -1003,7 +1003,10 @@ test(
     expect(policy).toContain("script-src 'self'");
     expect(policy).toContain("connect-src 'self'");
     expect(policy).toContain("form-action 'self'");
-    expect(yield* page.text).toContain('<div id="app"></div>');
+    const html = yield* page.text;
+    expect(html).toContain('<div id="app">');
+    expect(html).toContain('id="dashboard-state"');
+    expect(html).not.toContain("ABCD-EFGH");
   }),
   timeout,
 );

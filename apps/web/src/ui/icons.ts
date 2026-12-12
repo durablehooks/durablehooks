@@ -13,7 +13,7 @@ const frame = (size: number, viewBox = "0 0 16 16", width = size) => ({
   stroke: "currentColor",
   "stroke-linecap": "round",
   "stroke-linejoin": "round",
-  "aria-hidden": "true",
+  "aria-hidden": "true" as const,
 });
 
 /** Up and down chevrons: this opens a list to choose from. */

@@ -162,7 +162,7 @@ export const SecretsKeyPageNoDeps = Html.component({
   // A pass in flight is not running after Back: start from nothing.
   restore: false,
   queries: {
-    keys: { query: GetSecretsKeys, args: () => ({}) },
+    keys: { query: GetSecretsKeys, args: (_) => ({}) },
   },
 }).make({
   init: () => ({ asking: false, error: null, pass: null }),
@@ -470,7 +470,8 @@ export const SecretsKeyPageNoDeps = Html.component({
         .children(
           SectionHeader(h, { title: "Keys in use" }),
           AsyncResult.match(keys, {
-            onInitial: () => TableFrame(h).children(Loading(h)),
+            onInitial: () =>
+              TableFrame(h).children(Loading(h, { shape: "table" })),
             onFailure: (failed) =>
               TableFrame(h).children(
                 Problem(

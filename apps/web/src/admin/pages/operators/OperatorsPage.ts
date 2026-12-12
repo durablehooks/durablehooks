@@ -53,7 +53,7 @@ export const OperatorsPageNoDeps = Html.component({
   model: Schema.Struct({}),
   message: Schema.Never,
   queries: {
-    operators: { query: ListOperators, args: () => ({}) },
+    operators: { query: ListOperators, args: (_) => ({}) },
   },
 }).make({
   init: () => ({}),
@@ -138,7 +138,7 @@ export const OperatorsPageNoDeps = Html.component({
       }),
       TableFrame(h).children(
         AsyncResult.match(h.queries.operators, {
-          onInitial: () => Loading(h),
+          onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.length === 0
