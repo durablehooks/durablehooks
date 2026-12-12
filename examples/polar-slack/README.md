@@ -5,6 +5,20 @@ sends one of five fixed messages and stores successful message IDs in
 SQLite. It never reads or changes Durablehooks billing state. The existing
 billing webhook stays in place.
 
+## Run a sandbox in one terminal
+
+From a checkout with dependencies installed, use the repository’s Bun version. No global CLI install is needed.
+
+```sh
+bun examples/polar-slack/sandbox.js
+```
+
+The demo starts the handler on an available loopback port and uses `dh`
+to send a signed event. The simulated Slack endpoint fails once. Watch the
+same delivery recover on replay, then prove that a duplicate and a tampered
+request create no more messages. The demo uses an isolated temporary
+project and removes it on exit. It needs no account or provider credentials.
+
 ## Try it offline
 
 From this folder, with the new CLI on your path, run

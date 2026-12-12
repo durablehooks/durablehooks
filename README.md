@@ -16,6 +16,19 @@ when it was sent on.
 
 **[durablehooks.com](https://durablehooks.com)** · [Docs](https://durablehooks.com/docs) · [Quickstart](https://durablehooks.com/docs/quickstart)
 
+## Try a failed delivery
+
+From this checkout with [the pinned Bun version](package.json), run
+
+```sh
+bun install --filter durablehooks --frozen-lockfile --ignore-scripts
+bun examples/polar-slack/sandbox.js
+```
+
+Watch a signed [Polar subscription](examples/polar-slack/README.md) reach a
+handler, fail during a simulated Slack outage and succeed on replay. Another
+replay produces no second notification. No account or provider keys are needed.
+
 ## Try the CLI
 
 Use Node.js 22.18 or later and the Bun build pinned in
@@ -41,7 +54,7 @@ dh dev --stop
 ```
 
 No handler yet? [Run the disposable test server](https://durablehooks.com/docs/local-development)
-or try [Polar to Slack](examples/polar-slack/README.md) in preview mode.
+to reproduce a failure from your terminal.
 [PostHog](examples/posthog/README.md) shows how to use your own event
 shape. Agents can use [the skill](skills/durablehooks/SKILL.md) or
 `dh mcp --dev` in the same working directory.
