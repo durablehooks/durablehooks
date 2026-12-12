@@ -384,6 +384,52 @@ export const failedToBilling = (): Timeline => {
   });
 };
 
+/** When Sam replayed billing's failed delivery, once the handler was fixed. */
+export const billingReplayedAt = 20 * M;
+
+/**
+ * `failedToBilling` after its person came back: billing's handler fixed,
+ * Sam replayed the failed delivery and it answered 200. What failed is
+ * still on the lane, before the replay that delivered it.
+ */
+export const billingReplayed = (): Timeline => {
+  const lanes = [
+    lane(1, "api-prod", "delivered", [attempt(1, 1, 41, 84, 200)]),
+    lane(2, "billing", "delivered", [
+      attempt(2, 1, 44, 312, 500),
+      retry(356, 30_356),
+      attempt(2, 2, 30_356, 280, 500),
+      retry(30_636, 5 * M),
+      attempt(2, 3, 5 * M, 301, 500),
+      { _tag: "Ended", at: at(5 * M + 301), reason: "attempts", attempts: 3 },
+      { _tag: "Replayed", at: at(billingReplayedAt), by: sam },
+      attempt(2, 4, billingReplayedAt + 20, 96, 200),
+    ]),
+  ];
+  return new Timeline({
+    request: request(),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      {
+        _tag: "Verify",
+        state: "done",
+        checks: [arrivalCheck(verdict(passed()))],
+        why: null,
+      },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "done",
+        delivered: 2,
+        failed: 0,
+        pending: 0,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
 /**
  * Deliveries a machine sends: one it took after four minutes, and one
  * still waiting for a machine to take it.
@@ -577,6 +623,25 @@ export const billingAnswered = (
       }),
     }),
     sent,
+  });
+
+/** Billing's replay whole: the 200 its fixed handler answered. */
+export const billingReplayAnswered = () =>
+  new AttemptDetail({
+    attempt: new Attempt({
+      id: attemptId(2, 4),
+      deliveryId: deliveryId(2),
+      number: 4,
+      url: urls[2] ?? null,
+      startedAt: at(billingReplayedAt + 20),
+      durationMillis: 96,
+      outcome: new Responded({
+        status: 200,
+        contentType: "application/json",
+        bodyExcerpt: bytes('{"received":true}'),
+      }),
+    }),
+    sent: sentVerified,
   });
 
 /** One of the deploys' timeouts whole. */

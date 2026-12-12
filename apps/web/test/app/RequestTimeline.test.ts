@@ -29,6 +29,8 @@ import {
   at,
   attemptId,
   billingAnswered,
+  billingReplayAnswered,
+  billingReplayed,
   cancelled,
   checkedTimeline,
   failedThenReplayed,
@@ -255,7 +257,9 @@ describe("the timeline's states", () => {
     "failed, then replayed: a run of timeouts drawn as one bar, the last apart",
     () =>
       Effect.gen(function* () {
-        const s = yield* open(failedThenReplayed());
+        const s = yield* open(failedThenReplayed(), {
+          search: { attempt: attemptId(5, 6) },
+        });
         s.loaded("attempt", timedOut(6));
 
         s.expect(
@@ -349,6 +353,79 @@ describe("the timeline's states", () => {
         s.expect(
           onAxis(Locator.text("waiting for your machine · 6 m")),
         ).toExist();
+      }),
+  );
+});
+
+describe("returning after a replay that delivered", () => {
+  // Billing answered 500 until its retries ran out; its handler was fixed
+  // and Sam replayed it, and it answered 200. Opened with nothing in the
+  // address, the page says where it stands now.
+  it.effect(
+    "opens on the replay's 200, with what failed and who replayed still on the lane",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(billingReplayed(), { workspace: workspaceId });
+        s.loaded("members", members).loaded("attempt", billingReplayAnswered());
+
+        s.expect(
+          onAxis(
+            HtmlLocator.role("button", {
+              name: "Attempt 4: 200, 96 milliseconds",
+            }),
+          ),
+        ).toHaveAttribute("aria-pressed", "true");
+        s.expect(attemptCard).toHaveAttribute("data-attempt", attemptId(2, 4));
+        s.expect(attemptCard).toHaveText(/^Attempt 4 of 4 to billing/);
+        s.expect(laneWord("billing")).toHaveText("Delivered");
+        // What changed and why, without choosing anything: the failures
+        // before it, where they ran out, and who replayed it.
+        s.expect(
+          onAxis(
+            HtmlLocator.role("button", {
+              name: /^Attempt 3: 500, 301 milliseconds/,
+            }),
+          ),
+        ).toHaveAttribute("aria-pressed", "false");
+        s.expect(onAxis(Locator.text("Replayed by Sam Rivera"))).toExist();
+      }),
+  );
+
+  it.effect(
+    "reads the replay's attempt, and a link to a failure still opens on it",
+    () =>
+      Effect.gen(function* () {
+        const attemptArgs = (story: {
+          readonly queryInfo: ReadonlyArray<{
+            readonly name: string;
+            readonly args: unknown;
+          }>;
+        }) => story.queryInfo.find((query) => query.name === "attempt")?.args;
+
+        const opened = yield* Story.make(RequestPageNoDeps, props());
+        opened
+          .loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", billingReplayed());
+        expect(attemptArgs(opened)).toEqual({
+          environmentId,
+          deliveryId: deliveryId(2),
+          attemptId: attemptId(2, 4),
+        });
+        opened.loaded("attempt", billingReplayAnswered());
+
+        const linked = yield* Story.make(
+          RequestPageNoDeps,
+          props({ attempt: attemptId(2, 3) }),
+        );
+        linked
+          .loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", billingReplayed());
+        expect(attemptArgs(linked)).toEqual({
+          environmentId,
+          deliveryId: deliveryId(2),
+          attemptId: attemptId(2, 3),
+        });
+        linked.loaded("attempt", billingAnswered());
       }),
   );
 });

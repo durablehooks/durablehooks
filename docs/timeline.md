@@ -62,9 +62,11 @@ state in a word on its row, why in its detail.
    (`?step=verify`, `?step=route`, `?attempt=att_...`), so it can be
    linked to; choosing replaces the address rather than adding to the
    history, so Back leaves the page. Nothing chosen opens on the first
-   thing that went wrong (a check that failed, a source routed nowhere,
-   then the last failed attempt of the first lane that has one), or else
-   on the last attempt.
+   thing that is wrong (a check that failed, a source routed nowhere,
+   then the last attempt of the first lane whose last attempt failed), or
+   else on the last attempt. A lane replayed and delivered since it
+   failed is not wrong: it opens on the attempt that delivered it, its
+   failures and the replay's mark still on the lane before it.
 4. **Body and Headers,** as they arrived.
 
 ### The stages

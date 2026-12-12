@@ -215,8 +215,11 @@ Choose a stage's row or an attempt's bar on the timeline, and its
 detail opens below. On a request's own page the address says what is
 chosen, so a link to it opens on the same thing; beside the list, **Open
 on its own page** opens on what you chose. With nothing chosen, a request
-opens on the first thing that went wrong (a check that failed, a source
-routed nowhere, an attempt that failed), or else on the last attempt.
+opens on the first thing that is wrong (a check that failed, a source
+routed nowhere, a delivery whose last attempt failed), or else on the last
+attempt. A delivery you replayed and that was delivered opens on the
+attempt that delivered it, with the attempts that failed before it and
+who replayed it still on its lane.
 
 **An attempt** shows where it was sent, when it started and how long it
 took, and then:

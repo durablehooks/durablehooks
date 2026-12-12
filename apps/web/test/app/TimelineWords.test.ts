@@ -5,11 +5,15 @@
  * described and never its value, and what is chosen by default.
  */
 import { describe, expect, test } from "bun:test";
+import { Timeline } from "@durablehooks/api/Timeline";
 import { DateTime } from "effect";
 import * as Words from "../../src/app/domain/Timeline.ts";
 import { now } from "./fixtures.ts";
 import {
+  at,
   attemptId,
+  billingReplayed,
+  billingReplayedAt,
   cancelled,
   failedThenReplayed,
   heldThenReleased,
@@ -330,9 +334,14 @@ describe("what is chosen", () => {
       _tag: "Attempt",
       attemptId: attemptId(2, 2),
     });
+    // Replayed and delivered: what it came to now, not what failed before.
     expect(Words.defaultChoice(failedThenReplayed())).toEqual({
       _tag: "Attempt",
-      attemptId: attemptId(5, 6),
+      attemptId: attemptId(5, 7),
+    });
+    expect(Words.defaultChoice(billingReplayed())).toEqual({
+      _tag: "Attempt",
+      attemptId: attemptId(2, 4),
     });
     expect(Words.defaultChoice(machine())).toEqual({
       _tag: "Attempt",
@@ -340,7 +349,49 @@ describe("what is chosen", () => {
     });
   });
 
+  test("a replay that failed again opens on that failure", () => {
+    const replayed = billingReplayed();
+    const [apiProd, billing] = replayed.lanes;
+    const delivered = billing?.steps.at(-1);
+    if (apiProd === undefined || billing === undefined) {
+      throw new Error("billingReplayed has two lanes");
+    }
+    if (delivered?._tag !== "Attempt") {
+      throw new Error("billing ends on its replay's attempt");
+    }
+    const failedAgain = {
+      ...delivered,
+      attemptId: attemptId(2, 6),
+      number: 6,
+      startedAt: at(billingReplayedAt + 60_000),
+      status: 500,
+    };
+    const timeline = new Timeline({
+      ...replayed,
+      lanes: [
+        apiProd,
+        {
+          ...billing,
+          status: "failed",
+          steps: [
+            ...billing.steps,
+            { _tag: "Replayed", at: at(billingReplayedAt + 59_000), by: null },
+            failedAgain,
+          ],
+        },
+      ],
+    });
+    expect(Words.defaultChoice(timeline)).toEqual({
+      _tag: "Attempt",
+      attemptId: attemptId(2, 6),
+    });
+  });
+
   test("the address's choice, unless it names an attempt this request lacks", () => {
+    // A link to what failed before a replay still opens on it.
+    expect(
+      Words.choiceOf(billingReplayed(), { attempt: attemptId(2, 3) }),
+    ).toEqual({ _tag: "Attempt", attemptId: attemptId(2, 3) });
     expect(Words.choiceOf(retrying(), { step: "route" })).toEqual({
       _tag: "Step",
       step: "route",

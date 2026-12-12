@@ -693,9 +693,11 @@ export type Choice =
 
 /**
  * What is shown when the address chooses nothing: the first thing that
- * went wrong (a check that failed, a source routed nowhere, then the last
- * failed attempt of the first lane that has one), or else the last
- * attempt; with no attempt, Verify where it checked, and Route.
+ * is wrong (a check that failed, a source routed nowhere, then the last
+ * attempt of the first lane whose last attempt failed), or else the last
+ * attempt; with no attempt, Verify where it checked, and Route. A lane
+ * replayed and delivered since it failed is not wrong: it opens on the
+ * attempt that delivered it, its failures still on the lane before it.
  */
 export const defaultChoice = (timeline: Timeline): Choice => {
   const verify = verifyOf(timeline);
@@ -707,11 +709,9 @@ export const defaultChoice = (timeline: Timeline): Choice => {
     return { _tag: "Step", step: "route" };
   }
   for (const lane of timeline.lanes) {
-    const lastFailed = [...attemptsOf(lane)]
-      .reverse()
-      .find((attempt) => !succeeded(attempt));
-    if (lastFailed !== undefined) {
-      return { _tag: "Attempt", attemptId: lastFailed.attemptId };
+    const last = attemptsOf(lane).at(-1);
+    if (last !== undefined && !succeeded(last)) {
+      return { _tag: "Attempt", attemptId: last.attemptId };
     }
   }
   const latest = timeline.lanes
