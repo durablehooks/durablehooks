@@ -20,6 +20,7 @@ describe("SlackSettingsView", () => {
     expect(String(SlackSettingsView.choiceAction)).toBe("slack.channels");
     expect(
       SlackSettingsView.choiceTarget({
+        revision: 7,
         growth,
         alerts,
         usage: null,
@@ -28,10 +29,11 @@ describe("SlackSettingsView", () => {
     ).toEqual({
       kind: "slack",
       id: "channels",
-      label: "#growth, alerts to #alerts, usage there too, deploys off",
+      label: "v7 #growth, alerts to #alerts, usage there too, deploys off",
     });
     expect(
       SlackSettingsView.choiceTarget({
+        revision: 7,
         growth,
         alerts: null,
         usage: null,

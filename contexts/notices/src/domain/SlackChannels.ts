@@ -42,6 +42,7 @@ export class ChosenChannel extends Schema.Class<ChosenChannel>(
 export class ChannelChoice extends Schema.Class<ChannelChoice>(
   "@durablehooks/notices/ChannelChoice",
 )({
+  revision: Schema.Int,
   growth: ChosenChannel,
   /** Alerts' own channel, or null: then alerts go to the growth channel. */
   alerts: Schema.NullOr(ChosenChannel),
@@ -126,12 +127,12 @@ export interface Refusal {
   readonly name: string | null;
 }
 
-/** The default is required. Other destinations may be left unset. */
+/** Submit all four destinations. Use null to clear an optional route. */
 export interface Asked {
   readonly growth: string;
   readonly alerts: string | null;
-  readonly usage?: string | null;
-  readonly deploys?: string | null;
+  readonly usage: string | null;
+  readonly deploys: string | null;
 }
 
 /**
@@ -165,8 +166,9 @@ export const check = (
   };
   const growth = take("growth", asked.growth);
   const alerts = asked.alerts === null ? null : take("alerts", asked.alerts);
-  const usage = asked.usage == null ? null : take("usage", asked.usage);
-  const deploys = asked.deploys == null ? null : take("deploys", asked.deploys);
+  const usage = asked.usage === null ? null : take("usage", asked.usage);
+  const deploys =
+    asked.deploys === null ? null : take("deploys", asked.deploys);
   return growth === null || refusals.length > 0
     ? { _tag: "Refused", refusals }
     : { _tag: "Chosen", growth, alerts, usage, deploys };
@@ -188,9 +190,11 @@ const maxLabel = 128;
  * What the operator log keeps as the choice's target's label: the names
  * chosen, cut to what the log keeps.
  */
-export const choiceLabel = (choice: Destinations): string => {
+export const choiceLabel = (
+  choice: Destinations & { readonly revision: number },
+): string => {
   const label = [
-    `#${choice.growth.name}`,
+    `v${choice.revision} #${choice.growth.name}`,
     choice.alerts === null
       ? "alerts there too"
       : `alerts to #${choice.alerts.name}`,

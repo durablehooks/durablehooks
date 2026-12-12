@@ -58,7 +58,13 @@ export const make = (
     });
 
     const choose = (choice: ChannelChoice) =>
-      underlying.choose(choice).pipe(Effect.andThen(keep(Option.some(choice))));
+      underlying
+        .choose(choice)
+        .pipe(
+          Effect.tap((saved) =>
+            saved ? keep(Option.some(choice)) : Effect.void,
+          ),
+        );
 
     return ChannelChoices.of({ read, readNow, choose });
   });

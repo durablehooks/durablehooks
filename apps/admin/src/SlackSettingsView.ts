@@ -41,7 +41,9 @@ export const choiceAction = ActionName.make(chooseAction);
  * whatever was chosen, so the Log narrowed to it is every choice; its
  * label the names chosen.
  */
-export const choiceTarget = (choice: Destinations): Target => ({
+export const choiceTarget = (
+  choice: Destinations & Pick<ChannelChoice, "revision">,
+): Target => ({
   kind: "slack",
   id: "channels",
   label: choiceLabel(choice),
@@ -84,6 +86,7 @@ export const listed = (listing: ChannelListing) => ({
 /** A choice, field by field. */
 export const choice = (chosen: ChannelChoice): OperatorSlackChoice =>
   new OperatorSlackChoice({
+    revision: chosen.revision,
     growth: chosen.growth,
     alerts: chosen.alerts,
     usage: chosen.usage,

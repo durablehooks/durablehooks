@@ -376,7 +376,7 @@ adapters/      implementations of the contexts' ports
                  checks' rows, `CooldownRepositoryD1.ts`, and the errors'
                  rows, `ErrorCooldownsD1.ts`; its `notice_threads`, the
                  threads it keeps in Slack, `ThreadsD1.ts`; and
-                 `notice_channels`, the Slack channels operators chose,
+                 `notice_channels`, the Slack channels saved at each revision,
                  `ChannelChoicesD1.ts`, which the notifier reads through
                  `CachedChannelChoices.ts`), each workspace's plan
                  (`workspace_plans`, `WorkspacePlanRepositoryD1.ts`; no

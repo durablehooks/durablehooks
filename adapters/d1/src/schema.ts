@@ -278,26 +278,31 @@ export const noticeThreads = sqliteTable(
 
 /**
  * The Slack channels an operator chose for notices (`ChannelChoicesD1.ts`):
- * one row, keyed `slack`, replaced whole by each choice. Each channel by
+ * one row per revision, the latest one in force. Each channel by
  * its ID and name when chosen. Existing rows keep usage and alerts on
  * their original channels and have no deploy destination.
  */
-export const noticeChannels = sqliteTable("notice_channels", {
-  /** Always `slack`: the one row. */
-  key: text("key").primaryKey(),
-  growthId: text("growth_id").notNull(),
-  growthName: text("growth_name").notNull(),
-  alertsId: text("alerts_id"),
-  alertsName: text("alerts_name"),
-  usageId: text("usage_id"),
-  usageName: text("usage_name"),
-  deploysId: text("deploys_id"),
-  deploysName: text("deploys_name"),
-  /** When it was chosen, in milliseconds since the Unix epoch. */
-  chosenAt: integer("chosen_at").notNull(),
-  /** The address of the operator who chose it. */
-  chosenBy: text("chosen_by").notNull(),
-});
+export const noticeChannels = sqliteTable(
+  "notice_channels",
+  {
+    /** The original row keeps its key, slack. New keys include the revision. */
+    key: text("key").primaryKey(),
+    revision: integer("revision").notNull().default(1),
+    growthId: text("growth_id").notNull(),
+    growthName: text("growth_name").notNull(),
+    alertsId: text("alerts_id"),
+    alertsName: text("alerts_name"),
+    usageId: text("usage_id"),
+    usageName: text("usage_name"),
+    deploysId: text("deploys_id"),
+    deploysName: text("deploys_name"),
+    /** When it was chosen, in milliseconds since the Unix epoch. */
+    chosenAt: integer("chosen_at").notNull(),
+    /** The address of the operator who chose it. */
+    chosenBy: text("chosen_by").notNull(),
+  },
+  (table) => [uniqueIndex("notice_channels_revision").on(table.revision)],
+);
 
 /**
  * Saved views (`SavedViewRepositoryD1.ts`): a person's name for one of an

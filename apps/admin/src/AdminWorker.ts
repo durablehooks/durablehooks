@@ -124,6 +124,7 @@ import {
   OperatorSignInMethods,
   OperatorSlackSettings,
   SlackChannelRefused,
+  SlackChannelsChanged,
   SlackNotSet,
   SlackUnreachable,
   overviewDeadLetters,
@@ -1249,6 +1250,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                   });
                 }
                 const chosen = new ChannelChoice({
+                  revision: payload.expectedRevision + 1,
                   growth: checked.growth,
                   alerts: checked.alerts,
                   usage: checked.usage,
@@ -1263,7 +1265,18 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                     target: SlackSettingsView.choiceTarget(chosen),
                     reason: payload.reason,
                   },
-                  channelChoices.choose(chosen),
+                  channelChoices.choose(chosen).pipe(
+                    Effect.flatMap((saved) =>
+                      saved
+                        ? Effect.void
+                        : Effect.fail(
+                            new SlackChannelsChanged({
+                              message:
+                                "Slack channels changed while you were editing. Review the latest channels and choose again.",
+                            }),
+                          ),
+                    ),
+                  ),
                 );
                 return SlackSettingsView.choice(chosen);
               }),

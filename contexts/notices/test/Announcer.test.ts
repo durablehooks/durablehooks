@@ -50,6 +50,16 @@ import * as MemoryThreads from "./MemoryThreads.ts";
 
 const at = DateTime.makeUnsafe("2026-11-30T12:04:31.250Z");
 
+const run = {
+  stage: "prod",
+  runId: "42",
+  runUrl: "https://github.com/durablehooks/durablehooks/actions/runs/42",
+  commit: "3f9c2a1",
+  subject: "Fix the pager",
+  actor: "ada",
+  at,
+};
+
 const signedUp = new SignedUp({
   userId: "usr_1",
   email: "ada@example.com",
@@ -107,6 +117,7 @@ const canaryBack = new Recovered({
 /** The channels chosen, alerts apart. */
 const chosen = (growth = "C0GROWTH01", alerts: string | null = "C0ALERTS01") =>
   new ChannelChoice({
+    revision: 1,
     growth: new ChosenChannel({ id: growth, name: "growth" }),
     usage: null,
     deploys: null,
@@ -168,7 +179,7 @@ const setup = Effect.fnUntraced(function* (
       }),
     ),
     readNow,
-    choose: () => Effect.void,
+    choose: () => Effect.succeed(true),
   });
   const slack = Slack.of({
     post: (channel, message, postOptions) =>
@@ -306,16 +317,6 @@ describe("Announcer.announce", () => {
     () =>
       Effect.gen(function* () {
         const { announce, posted, updated } = yield* setup();
-        const run = {
-          stage: "prod",
-          runId: "42",
-          runUrl:
-            "https://github.com/durablehooks/durablehooks/actions/runs/42",
-          commit: "3f9c2a1",
-          subject: "Fix the pager",
-          actor: "ada",
-          at,
-        };
         expect(yield* announce(new DeployStarted(run))).toEqual(Exit.void);
         expect(
           yield* announce(
@@ -327,6 +328,83 @@ describe("Announcer.announce", () => {
           "C0GROWTH01",
         ]);
         expect(yield* Ref.get(updated)).toEqual([]);
+      }),
+  );
+
+  for (const deploys of [
+    null,
+    new ChosenChannel({ id: "C0DEPLOY01", name: "dplo" }),
+  ]) {
+    it.effect(
+      `retires the start without disclosing the outcome when deploys move to ${deploys?.name ?? "off"}`,
+      () =>
+        Effect.gen(function* () {
+          const { announce, posted, updated, threads, choice, kept } =
+            yield* setup();
+          const old = new ChannelChoice({
+            ...chosen(),
+            deploys: chosen().growth,
+          });
+          yield* Ref.set(choice, Effect.succeed(Option.some(old)));
+          yield* Ref.set(kept, Option.some(Option.some(old)));
+          yield* announce(new DeployStarted(run));
+          expect((yield* Ref.get(threads.rows)).has("deploy:42")).toBe(true);
+          yield* Ref.set(
+            choice,
+            Effect.succeed(
+              Option.some(new ChannelChoice({ ...chosen(), deploys })),
+            ),
+          );
+          expect(
+            yield* announce(
+              new DeployEnded({ ...run, outcome: "failed", hint: null }),
+            ),
+          ).toEqual(Exit.void);
+          const posts = yield* Ref.get(posted);
+          expect(posts.map((post) => post.channel)).toEqual(
+            deploys === null ? [old.growth.id] : [old.growth.id, deploys.id],
+          );
+          expect(posts[1]?.options?.thread).toBeUndefined();
+          const edits = yield* Ref.get(updated);
+          expect(edits).toHaveLength(1);
+          expect(edits[0]?.ref).toEqual(posts[0]?.ref);
+          expect(edits[0]?.message.text).toContain("Tracking ended");
+          expect(JSON.stringify(edits)).toContain(run.runUrl);
+          expect(JSON.stringify(edits)).not.toMatch(/failed|Deploying|dplo/);
+          expect((yield* Ref.get(threads.rows)).size).toBe(0);
+        }),
+    );
+  }
+
+  it.effect(
+    "a temporary failure retiring a deploy retries before posting the outcome",
+    () =>
+      Effect.gen(function* () {
+        const busy = new SlackUnavailable({
+          status: 503,
+          retryAfterSeconds: null,
+          reason: "down",
+        });
+        const { announce, posted, choice, threads } = yield* setup({
+          update: Effect.fail(busy),
+        });
+        const old = new ChannelChoice({
+          ...chosen(),
+          deploys: chosen().growth,
+        });
+        yield* Ref.set(choice, Effect.succeed(Option.some(old)));
+        yield* announce(new DeployStarted(run));
+        const next = new ChannelChoice({
+          ...chosen(),
+          deploys: new ChosenChannel({ id: "C0DEPLOY01", name: "dplo" }),
+        });
+        yield* Ref.set(choice, Effect.succeed(Option.some(next)));
+        const exit = yield* announce(
+          new DeployEnded({ ...run, outcome: "failed", hint: null }),
+        );
+        expect(Exit.findErrorOption(exit)).toEqual(Option.some(busy));
+        expect(yield* Ref.get(posted)).toHaveLength(1);
+        expect((yield* Ref.get(threads.rows)).has("deploy:42")).toBe(true);
       }),
   );
 

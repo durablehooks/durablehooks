@@ -84,6 +84,7 @@ const settings = (
   });
 
 const choice = new OperatorSlackChoice({
+  revision: 1,
   growth: { id: growth.id, name: growth.name },
   alerts: null,
   usage: null,
@@ -467,6 +468,7 @@ describe("SettingsPage: choosing the channels", () => {
           alerts: alerts.id,
           usage: "C0USAGE001",
           deploys: "C0DEPLOY01",
+          expectedRevision: 0,
           reason: "Launch",
         });
         expect(story.pending[0]?.command.invalidates).toEqual([
@@ -478,6 +480,7 @@ describe("SettingsPage: choosing the channels", () => {
           ChooseSlack,
           SettingsPageMessage.SucceededChooseSlack({
             choice: new OperatorSlackChoice({
+              revision: 1,
               growth: { id: growth.id, name: growth.name },
               alerts: { id: alerts.id, name: alerts.name },
               usage: { id: "C0USAGE001", name: "usage" },
@@ -496,9 +499,49 @@ describe("SettingsPage: choosing the channels", () => {
           alerts: null,
           usage: null,
           deploys: null,
+          editingRevision: null,
           asking: false,
           error: null,
           refused: null,
+        });
+      }),
+  );
+
+  it.effect(
+    "a refresh during editing cannot silently rebase a stale choice",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(SettingsPageNoDeps, props);
+        story.loaded("settings", settings({ choice }));
+        story.loaded("history", none);
+        story.send(
+          SettingsPageMessage.PickedChannel({
+            channel: "deploys",
+            value: alerts.id,
+          }),
+        );
+        const latest = settings({
+          choice: new OperatorSlackChoice({ ...choice, revision: 2 }),
+        });
+        story.loaded("settings", latest);
+        story
+          .send(SettingsPageMessage.ClickedSave())
+          .send(SettingsPageMessage.SubmittedSaveForm({ reason: "Launch" }))
+          .expectExact(ChooseSlack);
+        expect(story.pending[0]?.command.args).toMatchObject({
+          expectedRevision: 1,
+        });
+        story.resolve(
+          ChooseSlack,
+          SettingsPageMessage.StaleSlackChoice({ message: "Choose again." }),
+        );
+        story.loaded("settings", latest);
+        story.loaded("history", none);
+        expect(story.model).toMatchObject({
+          editingRevision: null,
+          deploys: null,
+          asking: false,
+          refused: { message: "Choose again." },
         });
       }),
   );
@@ -523,6 +566,7 @@ describe("SettingsPage: choosing the channels", () => {
         alerts: null,
         usage: null,
         deploys: null,
+        expectedRevision: 0,
         reason: "Launch",
       });
       story.resolve(

@@ -428,6 +428,7 @@ const operatorSignedIn = (email: string) =>
 const choose = (
   cookie: string,
   choice: {
+    readonly expectedRevision?: number;
     readonly growth: string;
     readonly alerts: string | null;
     readonly usage?: string | null;
@@ -438,7 +439,13 @@ const choose = (
   toAdmin("/v1/settings/slack", {
     cookie,
     method: "PUT",
-    json: { ...choice, reason },
+    json: {
+      expectedRevision: 0,
+      usage: null,
+      deploys: null,
+      ...choice,
+      reason,
+    },
   });
 
 /** Waits for the notifier to say it posted nothing, as often as `times`. */
@@ -476,6 +483,7 @@ const SlackSettings = Schema.Struct({
   }),
   choice: Schema.NullOr(
     Schema.Struct({
+      revision: Schema.Int,
       usage: Schema.NullOr(
         Schema.Struct({ id: Schema.String, name: Schema.String }),
       ),
@@ -583,6 +591,7 @@ test(
     const after = decodeSettings(
       (yield* toAdmin("/v1/settings/slack", { cookie })).text,
     );
+    expect(after.choice?.revision).toBe(1);
     expect(after.choice?.growth.id).toBe(growthChannel);
     expect(after.choice?.usage).toEqual({ id: usageChannel, name: "usage" });
     expect(after.choice?.deploys).toEqual({ id: deploysChannel, name: "dplo" });
@@ -603,7 +612,7 @@ test(
           kind: "slack",
           id: "channels",
           label:
-            "#growth, alerts to #alerts, usage to #usage, deploys to #dplo",
+            "v1 #growth, alerts to #alerts, usage to #usage, deploys to #dplo",
         },
       ],
     ]);
@@ -611,7 +620,7 @@ test(
     const [audit] = postsAbout("Choose the Slack channels");
     expect([audit?.channel, audit?.text]).toEqual([
       growthChannel,
-      "Operator action succeeded: Choose the Slack channels (#growth, alerts to #alerts, usage to #usage, deploys to #dplo), by chooser@example.test",
+      "Operator action succeeded: Choose the Slack channels (v1 #growth, alerts to #alerts, usage to #usage, deploys to #dplo), by chooser@example.test",
     ]);
     expect(blocksOf(audit?.body ?? "{}")[1]?.text?.text).toBe(
       ">set up &lt;!channel&gt; notices",
@@ -1411,16 +1420,46 @@ test(
   Effect.gen(function* () {
     const cookie = yield* operatorSignedIn("chooser@example.test");
     const chosen = yield* choose(cookie, {
+      expectedRevision: 1,
       growth: launchesChannel,
       alerts: null,
     });
     expect(chosen.status).toBe(200);
 
     const [audit] = yield* callsWhere("the change's notice", (post) =>
-      post.text.includes("Choose the Slack channels (#launches"),
+      post.text.includes("Choose the Slack channels (v2 #launches"),
     );
     expect(audit?.channel).toBe(launchesChannel);
 
+    const stale = yield* choose(cookie, {
+      expectedRevision: 1,
+      growth: growthChannel,
+      alerts: null,
+      deploys: deploysChannel,
+    });
+    expect(stale.status).toBe(409);
+    expect(JSON.parse(stale.text)).toMatchObject({
+      _tag: "SlackChannelsChanged",
+    });
+    const partial = yield* toAdmin("/v1/settings/slack", {
+      cookie,
+      method: "PUT",
+      json: {
+        expectedRevision: 2,
+        growth: growthChannel,
+        alerts: null,
+        reason: "old form",
+      },
+    });
+    expect(partial.status).toBe(400);
+    const latest = decodeSettings(
+      (yield* toAdmin("/v1/settings/slack", { cookie })).text,
+    );
+    expect(latest.choice).toMatchObject({
+      revision: 2,
+      growth: { id: launchesChannel },
+      deploys: null,
+    });
     // A sign-up after it goes to the new channel, once the notifier has
     // read the choice again: within its 30 seconds.
     yield* signUp("lovelace@example.test", "Ada Lovelace");

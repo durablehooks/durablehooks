@@ -252,7 +252,10 @@ edge).
   machine in each environment, and the daily digest. Alerts cover checks
   that found something wrong and Worker errors. Usage and alerts each
   use the default channel unless given their own. Deploy notices are off
-  until an operator chooses a channel for them. Producers never
+  until an operator chooses a channel for them. Each save records all four
+  routes as a revision and rejects edits based on an older choice. If a
+  deploy changes channels mid-run, the old start links to the run and
+  only the current channel receives the outcome. Producers never
   call Slack, so a request never waits on it and objects still make no
   outgoing calls; only the notifier posts with the Slack app's token (the
   admin Worker holds it too, only to list the channels operators choose

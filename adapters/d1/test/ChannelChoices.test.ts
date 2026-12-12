@@ -24,9 +24,11 @@ import { DateTime, Duration, Effect, Exit, Layer, Option, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import * as CachedChannelChoices from "../src/CachedChannelChoices.ts";
 import * as ChannelChoicesD1 from "../src/ChannelChoicesD1.ts";
+import { ControlDatabase } from "../src/ControlDatabase.ts";
+import { noticeChannels } from "../src/schema.ts";
 import { TestDatabase } from "./support.ts";
 
-const layer = ChannelChoicesD1.layer.pipe(Layer.provide(TestDatabase));
+const layer = ChannelChoicesD1.layer.pipe(Layer.provideMerge(TestDatabase));
 
 const choice = (
   growth: string,
@@ -34,6 +36,7 @@ const choice = (
   at = "2026-12-01T12:00:00Z",
 ) =>
   new ChannelChoice({
+    revision: 1,
     growth: new ChosenChannel({ id: growth, name: "growth" }),
     alerts:
       alerts === null
@@ -64,11 +67,80 @@ describe("ChannelChoicesD1", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "only the next revision wins, and the exact earlier destinations survive",
+    () =>
+      Effect.gen(function* () {
+        const choices = yield* ChannelChoices;
+        const db = yield* ControlDatabase;
+        const first = choice("C0GROWTH01", "G0ALERTS01");
+        const second = new ChannelChoice({
+          ...choice("C0GROWTH02", null),
+          revision: 2,
+        });
+        expect(yield* choices.choose(second)).toBe(false);
+        expect(yield* choices.choose(first)).toBe(true);
+        expect(yield* choices.choose(second)).toBe(true);
+        expect(
+          yield* choices.choose(new ChannelChoice({ ...first, revision: 2 })),
+        ).toBe(false);
+        expect(yield* choices.readNow).toEqual(Option.some(second));
+        const rows = yield* db
+          .select()
+          .from(noticeChannels)
+          .orderBy(noticeChannels.revision);
+        expect(rows).toMatchObject([
+          {
+            revision: 1,
+            usageId: "C0USAGE001",
+            deploysId: "C0DEPLOY01",
+            deploysName: "dplo",
+          },
+          { revision: 2, usageId: null, deploysId: null },
+        ]);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "the original two-channel row is revision one with deploys off",
+    () =>
+      Effect.gen(function* () {
+        const choices = yield* ChannelChoices;
+        const db = yield* ControlDatabase;
+        yield* db.insert(noticeChannels).values({
+          key: "slack",
+          growthId: "C0GROWTH01",
+          growthName: "growth",
+          alertsId: "G0ALERTS01",
+          alertsName: "alerts",
+          chosenAt: 0,
+          chosenBy: "operator@example.test",
+        });
+        const existing = yield* choices.readNow;
+        expect(Option.getOrThrow(existing)).toMatchObject({
+          revision: 1,
+          growth: { id: "C0GROWTH01" },
+          alerts: { id: "G0ALERTS01" },
+          usage: null,
+          deploys: null,
+        });
+        const next = new ChannelChoice({
+          ...choice("C0GROWTH01", "G0ALERTS01"),
+          revision: 2,
+        });
+        expect(yield* choices.choose(next)).toBe(true);
+        expect(yield* choices.readNow).toEqual(Option.some(next));
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("a second choice replaces the first, alerts' channel and all", () =>
     Effect.gen(function* () {
       const choices = yield* ChannelChoices;
       yield* choices.choose(choice("C0GROWTH01", "G0ALERTS01"));
-      const together = choice("C0GROWTH02", null, "2026-12-01T13:00:00Z");
+      const together = new ChannelChoice({
+        ...choice("C0GROWTH02", null, "2026-12-01T13:00:00Z"),
+        revision: 2,
+      });
       yield* choices.choose(together);
 
       expect(yield* choices.read).toEqual(Option.some(together));
@@ -95,7 +167,8 @@ const cached = Effect.gen(function* () {
     ChannelChoices.of({
       read: readStored,
       readNow: readStored,
-      choose: (each) => Ref.set(stored, Option.some(each)),
+      choose: (each) =>
+        Ref.set(stored, Option.some(each)).pipe(Effect.as(true)),
     }),
   );
   return { choices, stored, reads, failing };

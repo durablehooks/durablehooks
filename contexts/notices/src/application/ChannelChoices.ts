@@ -30,9 +30,9 @@ export class ChannelChoices extends Context.Service<
       Option.Option<ChannelChoice>,
       PersistenceError
     >;
-    /** Keeps this choice in place of any before it. */
+    /** Appends the next revision. False if the editor needs to reload. */
     readonly choose: (
       choice: ChannelChoice,
-    ) => Effect.Effect<void, PersistenceError>;
+    ) => Effect.Effect<boolean, PersistenceError>;
   }
 >()("@durablehooks/notices/application/ChannelChoices") {}

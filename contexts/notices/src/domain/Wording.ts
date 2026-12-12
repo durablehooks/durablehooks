@@ -982,6 +982,18 @@ const deployStarted = (notice: DeployStarted): SlackMessage =>
     when(notice.at),
   ]);
 
+/** Keep only the original run link and time when the audience changed. */
+export const deployTrackingEnded = (start: SlackMessage): SlackMessage => {
+  const text = "Tracking ended in this channel. See the run for the result.";
+  return new SlackMessage({
+    text,
+    blocks: [
+      new Section({ text }),
+      ...start.blocks.filter((block) => block._tag === "Context"),
+    ],
+  });
+};
+
 const deployEnded = (notice: DeployEnded): SlackMessage => {
   const line = `${escape(notice.stage)} ${deployWords[notice.outcome]}: ${deployCommit(notice)}`;
   const hint =

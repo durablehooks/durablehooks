@@ -126,8 +126,8 @@ Operators choose four destinations in Settings.
 Usage and Alerts each use Default unless given their own channel. Deploys
 is off until explicitly set. Existing choices keep their original Default
 and Alerts channels. The notifier acknowledges unrouted deploys without
-posting them or looking up an old thread. Choosing a destination later
-does not replay them.
+posting them. An outcome still closes a start posted before a change.
+Choosing a destination later does not replay missed notices.
 
 The notifier posts as a Slack app, through Slack's Web API
 (`adapters/slack/src/SlackApi.ts`): `chat.postMessage` for a message, and
@@ -171,8 +171,11 @@ read scopes is with `missing_scope`), the channels it can see (public and
 private, not archived, by name, each with whether the app is in it; at
 most a thousand, five pages of 200, and it says when there were more), and
 the choice. `PUT /v1/settings/slack` takes the default channel's ID in
-`growth`, IDs or null for `alerts`, `usage` and `deploys`, and a reason.
-An older request omitting `usage` and `deploys` selects their defaults. It asks Slack for the channels again first, and refuses (400,
+`growth`, IDs or null for `alerts`, `usage` and `deploys`, a reason, and
+`expectedRevision` from the choice shown when editing began (zero for
+the first save). A form missing any field must be reloaded. A stale save
+returns 409 so the operator can review the new routes before trying again.
+The Worker asks Slack for the channels again first, and refuses (400,
 saying which and why) one Slack does not list (it does not exist, is
 archived, or is private without the app in it) or one the app is not in:
 invite the app there first. Then it writes the choice inside the operator
@@ -180,9 +183,11 @@ log, as `slack.channels`, so the operator audit tells it (below).
 
 The choice is the service's own setting, so it is kept in the control
 database, `notice_channels` (`adapters/d1/src/ChannelChoicesD1.ts`): one
-row, each channel by its ID (which stays the same when the channel is
-renamed) and its name when chosen, when it was chosen and by whom. The
-notifier reads it through a cache that keeps a finished answer for 30
+row per revision, keeping channel IDs and names, time and operator.
+A single statement appends only the next revision. The latest row is
+in force. The revision in each successful log entry identifies the full
+record even if the channel names in the label were cut short. The
+notifier normally reads it through a cache that keeps a finished answer for 30
 seconds (`CachedChannelChoices.ts`), so a change is used within half a
 minute. With nothing chosen, nothing is posted: the notifier logs, at
 info level, that no channels are chosen, and acknowledges the notice. A
@@ -436,7 +441,7 @@ thing the directory no longer has (an environment just deleted) is named
 by the log's label or identifier. A sign-up address is its own name, and
 a run of the canary (`canary.run`) the scenarios it asked for, or "every
 scenario", and a choice of Slack's channels (`slack.channels`) the names
-the log kept ("#growth, alerts to #alerts, usage to #usage, deploys to #dplo"). Re-encrypting every environment's secrets under the sealing
+the log kept ("v1 #growth, alerts to #alerts, usage to #usage, deploys to #dplo"). Re-encrypting every environment's secrets under the sealing
 key (`secrets-key.reseal`) names no target, and the log records it a
 page of the walk at a time, so a walk is told once per page, each with
 the same reason. And
@@ -1008,6 +1013,12 @@ on the notices queue, which the notifier posts like any other:
   carries the hint `cloudflare-refused`, and the message says CI's token
   may lack a permission and the bootstrap may need running
   (`bootstrap/src/CiDeployToken.ts`).
+
+Both notices bypass the channel cache. If the destination changes during
+a run, the notifier edits the original start to say tracking ended there,
+keeps its existing run link and forgets the thread. It posts the outcome
+separately in the new channel, if enabled. A temporary failure to close
+the old message retries before the new post.
 
 Each step finds the queue by its name with Cloudflare's API
 (`GET /accounts/<account>/queues`) and sends with

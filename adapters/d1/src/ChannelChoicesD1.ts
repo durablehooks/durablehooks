@@ -1,13 +1,13 @@
 /**
  * `ChannelChoices` on the control database: the `notice_channels` table,
- * one row keyed `slack`, the Slack channels an operator chose for notices.
+ * one row per saved choice, including the original row keyed `slack`.
  * The admin Worker writes it; the notifier reads it, through a cache of
  * its own (`CachedChannelChoices.ts`).
  *
- * Each method is one statement, since D1 holds no transaction: a choice is
- * an upsert of the whole row, so two operators choosing at once leave one
- * choice whole, never half of each. `readNow` and `read` are the same here:
- * this adapter keeps nothing.
+ * Append only if the submitted revision immediately follows the current
+ * one. SQLite evaluates the guard and the insert in one statement, so
+ * concurrent editors cannot both win. The revision in the operator log
+ * identifies the full set of destinations even when its label is cut.
  */
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { ChannelChoices } from "@durablehooks/notices/application/ChannelChoices";
@@ -15,15 +15,13 @@ import {
   ChannelChoice,
   ChosenChannel,
 } from "@durablehooks/notices/domain/SlackChannels";
-import { eq } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { noticeChannels } from "./schema.ts";
 
-/** The one row's key. */
-const key = "slack";
-
 const Row = Schema.Struct({
+  revision: Schema.Int,
   growthId: Schema.String,
   growthName: Schema.String,
   alertsId: Schema.NullOr(Schema.String),
@@ -42,6 +40,7 @@ const destination = (id: string | null, name: string | null) =>
 
 const choiceOf = (row: typeof Row.Type): ChannelChoice =>
   new ChannelChoice({
+    revision: row.revision,
     growth: new ChosenChannel({ id: row.growthId, name: row.growthName }),
     alerts: destination(row.alertsId, row.alertsName),
     usage: destination(row.usageId, row.usageName),
@@ -59,6 +58,7 @@ export const layer = Layer.effect(
       const rows = yield* decodeRows(
         yield* db
           .select({
+            revision: noticeChannels.revision,
             growthId: noticeChannels.growthId,
             growthName: noticeChannels.growthName,
             alertsId: noticeChannels.alertsId,
@@ -71,7 +71,8 @@ export const layer = Layer.effect(
             chosenBy: noticeChannels.chosenBy,
           })
           .from(noticeChannels)
-          .where(eq(noticeChannels.key, key)),
+          .orderBy(desc(noticeChannels.revision))
+          .limit(1),
       );
       return Option.map(Option.fromNullishOr(rows[0]), choiceOf);
     }).pipe(
@@ -82,22 +83,21 @@ export const layer = Layer.effect(
     const choose = Effect.fn("ChannelChoices.choose")(function* (
       choice: ChannelChoice,
     ) {
-      const row = {
-        growthId: choice.growth.id,
-        growthName: choice.growth.name,
-        alertsId: choice.alerts?.id ?? null,
-        alertsName: choice.alerts?.name ?? null,
-        usageId: choice.usage?.id ?? null,
-        usageName: choice.usage?.name ?? null,
-        deploysId: choice.deploys?.id ?? null,
-        deploysName: choice.deploys?.name ?? null,
-        chosenAt: DateTime.toEpochMillis(choice.at),
-        chosenBy: choice.by,
-      };
-      yield* db
-        .insert(noticeChannels)
-        .values({ key, ...row })
-        .onConflictDoUpdate({ target: noticeChannels.key, set: row });
+      const rows = yield* db.all(sql`
+        INSERT INTO notice_channels (
+          key, revision, growth_id, growth_name, alerts_id, alerts_name,
+          usage_id, usage_name, deploys_id, deploys_name, chosen_at, chosen_by
+        )
+        SELECT ${"slack:" + choice.revision}, ${choice.revision},
+          ${choice.growth.id}, ${choice.growth.name},
+          ${choice.alerts?.id ?? null}, ${choice.alerts?.name ?? null},
+          ${choice.usage?.id ?? null}, ${choice.usage?.name ?? null},
+          ${choice.deploys?.id ?? null}, ${choice.deploys?.name ?? null},
+          ${DateTime.toEpochMillis(choice.at)}, ${choice.by}
+        WHERE ${choice.revision} = (SELECT coalesce(max(revision), 0) + 1 FROM notice_channels)
+        RETURNING revision
+      `);
+      return rows.length === 1;
     }, failAs("ChannelChoices.choose"));
 
     return ChannelChoices.of({ read, readNow: read, choose });

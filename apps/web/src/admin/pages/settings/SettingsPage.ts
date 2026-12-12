@@ -91,6 +91,7 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({
   ClickedSave: {},
   CancelledSave: {},
   SubmittedSaveForm: { reason: Schema.optional(Schema.String) },
+  StaleSlackChoice: { message: Schema.String },
   SucceededChooseSlack: { choice: OperatorSlackChoice },
   /** `refusals` holds the channels refused, when that was why. */
   FailedChooseSlack: {
@@ -108,6 +109,7 @@ export class ChooseSlack extends Command.Service<ChooseSlack>()(
   "settings/ChooseSlack",
   {
     args: {
+      expectedRevision: Schema.Int,
       growth: Schema.String,
       alerts: Schema.NullOr(Schema.String),
       usage: Schema.NullOr(Schema.String),
@@ -127,15 +129,19 @@ export class ChooseSlack extends Command.Service<ChooseSlack>()(
             onSuccess: (choice) =>
               SettingsPageMessage.SucceededChooseSlack({ choice }),
             onFailure: (error) =>
-              Predicate.isTagged(error, "SlackChannelRefused")
-                ? SettingsPageMessage.FailedChooseSlack({
+              Predicate.isTagged(error, "SlackChannelsChanged")
+                ? SettingsPageMessage.StaleSlackChoice({
                     message: error.message,
-                    refusals: error.refusals,
                   })
-                : SettingsPageMessage.FailedChooseSlack({
-                    message: Failure.from(error).message,
-                    refusals: [],
-                  }),
+                : Predicate.isTagged(error, "SlackChannelRefused")
+                  ? SettingsPageMessage.FailedChooseSlack({
+                      message: error.message,
+                      refusals: error.refusals,
+                    })
+                  : SettingsPageMessage.FailedChooseSlack({
+                      message: Failure.from(error).message,
+                      refusals: [],
+                    }),
           }),
         );
     }),
@@ -173,6 +179,8 @@ export const SettingsPageNoDeps = Html.component({
   name: "SettingsPage",
   props: Schema.Struct({ now: Schema.DateTimeUtc }),
   model: Schema.Struct({
+    /** Pin the revision on the first edit, even if the query refreshes. */
+    editingRevision: Schema.NullOr(Schema.Int),
     /** The growth channel picked; `null` while it is as chosen. */
     growth: Schema.NullOr(Schema.String),
     /** The alerts channel picked, or `same`; `null` while it is as chosen. */
@@ -204,13 +212,22 @@ export const SettingsPageNoDeps = Html.component({
 }).make({
   init: () => ({
     ...noPicks,
+    editingRevision: null,
     asking: false,
     error: null,
     refused: null,
   }),
   update: {
-    PickedChannel: ($, { channel, value }) =>
-      $.evolve({ [channel]: value, refused: null }),
+    PickedChannel: ($, { channel, value }) => {
+      const settings = $.queries.settings;
+      if (!AsyncResult.isSuccess(settings)) return $.model;
+      return $.evolve({
+        [channel]: value,
+        refused: null,
+        editingRevision:
+          $.model.editingRevision ?? settings.value.choice?.revision ?? 0,
+      });
+    },
     ClickedSave: ($) => $.evolve({ asking: true, error: null }),
     CancelledSave: ($) => $.evolve({ asking: false, error: null }),
     SubmittedSaveForm: ($, { reason }) => {
@@ -229,17 +246,29 @@ export const SettingsPageNoDeps = Html.component({
         return $.evolve({ error: "Pick a default channel first." });
       }
       return $.evolve({ error: null }).run(
-        ChooseSlack.make({ ...request, reason }).pipe(
-          Command.afterRefetch("10 seconds"),
-        ),
+        ChooseSlack.make({
+          ...request,
+          reason,
+          expectedRevision:
+            $.model.editingRevision ?? settings.value.choice?.revision ?? 0,
+        }).pipe(Command.afterRefetch("10 seconds")),
       );
     },
     SucceededChooseSlack: ($) =>
       $.evolve({
         ...noPicks,
+        editingRevision: null,
         asking: false,
         error: null,
         refused: null,
+      }),
+    StaleSlackChoice: ($, { message }) =>
+      $.evolve({
+        ...noPicks,
+        editingRevision: null,
+        asking: false,
+        error: null,
+        refused: { message, refusals: [] },
       }),
     FailedChooseSlack: ($, { message, refusals }) =>
       refusals.length > 0
