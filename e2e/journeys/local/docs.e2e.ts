@@ -76,7 +76,7 @@ test("the home page leads to a local test or a copyable agent prompt without sig
 }) => {
   await app.open("/");
   await expect(
-    screen.getByRole("heading", "Webhooks you can replay."),
+    screen.getByRole("heading", "The webhook platform for developers."),
   ).toBeVisible();
   expect(
     await browser.evaluate(
@@ -88,6 +88,14 @@ test("the home page leads to a local test or a copyable agent prompt without sig
   await expect(
     screen.getByRole("heading", "Try a failed delivery"),
   ).toBeVisible();
+  expect(
+    await browser.evaluate(
+      () =>
+        document
+          .querySelector("[data-docs-code] pre code")
+          ?.textContent?.trim() ?? null,
+    ),
+  ).toBe("dh demo");
   await app.open("/");
   await screen.getByRole("link", "Set up with an agent").tap();
   await expect(browser).toHaveURL(

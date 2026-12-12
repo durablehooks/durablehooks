@@ -43,9 +43,18 @@ With `--json`, each prints one object:
 ## Install the CLI
 
 The development CLI is available from [source](https://github.com/durablehooks/durablehooks#try-the-cli).
-Follow the installation steps there, then run `dh dev --help` to check your version.
+Follow the installation steps there, then run `dh demo` to try a delivery.
 
-[Try a failed delivery and replay it](/docs/local-development).
+`dh demo` starts a temporary local handler, delivers a signed Polar event,
+replays it after a failure and checks duplicate and tampered requests. The
+handler uses a temporary directory and closes after the checks. It needs
+no account and leaves your project's `dh dev` session alone.
+
+`dh demo --json` returns `ok`, the source, event, temporary handler URL,
+steps, notifications and suggested commands. Each step has a delivery ID,
+HTTP status and handler outcome. The demo removes its history when it ends,
+so these IDs can't be used with `dh inspect`. A failed check exits with 1.
+[Try it with your own app](/docs/local-development#test-a-handler-without-an-account).
 
 ## Development and delivery results
 

@@ -10,10 +10,7 @@
 import { Head } from "@effect/ui";
 import { Html, HtmlHead } from "@effect/ui/html";
 import { Schema } from "effect";
-import { hero, deliver, homeHead, receive } from "../Content.ts";
-import { cn } from "#lib/cn";
-import { Icon } from "../components/Icon.ts";
-import { Wrap } from "../components/Layout.ts";
+import { deliver, homeHead, receive } from "../Content.ts";
 import { LogoSprite } from "../components/Logo.ts";
 import { SiteFrame } from "../components/SiteFrame.ts";
 import { Links } from "../Links.ts";
@@ -44,29 +41,6 @@ export const HomePage = Html.component({
       children: [
         LogoSprite(h),
         Hero(h, { links }),
-        Wrap(h, { class: cn("grid gap-6 pb-12 md:grid-cols-3") }).children(
-          hero.proof.map((item) =>
-            h.a
-              .key(item.link)
-              .attr("href", links[item.link])
-              .class(
-                cn(
-                  "flex items-start gap-3 text-sm text-muted-foreground hover:text-foreground",
-                ),
-              )
-              .children(
-                Icon(h, item.icon, 19).class(cn("mt-0.5 shrink-0")),
-                h.span.children(
-                  h.strong
-                    .class(
-                      cn("mb-1 block text-base font-semibold text-foreground"),
-                    )
-                    .children(item.title),
-                  item.body,
-                ),
-              ),
-          ),
-        ),
         Tools(h, { links }),
         Providers(h),
         Features(h, { links, band: receive }),

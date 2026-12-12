@@ -37,7 +37,8 @@
  * package npm would install (`scripts/BuildPackage.ts`).
  *
  * Before the command, a release says on stderr when a newer one is on npm,
- * at most once a day (`UpdateCheck.ts`).
+ * at most once a day (`UpdateCheck.ts`), except before `dh demo`, which
+ * touches nothing outside its temporary directory (`Demo.ts`).
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import * as BunSocket from "@effect/platform-bun/BunSocket";
@@ -56,6 +57,7 @@ import {
   fixtures,
 } from "./commands/Development.ts";
 import { invitations, usage, billing } from "./commands/Account.ts";
+import { demo } from "./commands/Demo.ts";
 import { views } from "./commands/Views.ts";
 import { timeline, attempt } from "./commands/Timeline.ts";
 import { activity } from "./commands/Activity.ts";
@@ -81,6 +83,7 @@ import { verify } from "./commands/Verify.ts";
 import { whoami } from "./commands/Whoami.ts";
 import { workspaces } from "./commands/Workspaces.ts";
 import { dh } from "./Dh.ts";
+import * as Demo from "./Demo.ts";
 import * as Failures from "./Failures.ts";
 import * as Stopping from "./Stopping.ts";
 import * as UpdateCheck from "./UpdateCheck.ts";
@@ -104,8 +107,16 @@ const platform =
         runMain: NodeRuntime.runMain,
       };
 
+/** The update check beside the command, but not beside `dh demo`, which
+ * keeps to its own temporary directory and loopback. */
+const checkingUpdates = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  Demo.requested(process.argv.slice(2))
+    ? command
+    : UpdateCheck.alongside(command);
+
 dh.pipe(
   Command.withSubcommands([
+    demo,
     send,
     trigger,
     dev,
@@ -146,7 +157,7 @@ dh.pipe(
   ]),
   Command.run({ version: Version.version }),
   Failures.handled,
-  UpdateCheck.alongside,
+  checkingUpdates,
   Effect.provide(FetchHttpClient.layer),
   Effect.provide(platform.layer),
   platform.runMain({ teardown: Stopping.teardown }),

@@ -9,10 +9,9 @@
 
 **Test webhooks locally. Keep them moving in production.**
 
-Durablehooks receives the webhooks other services send you, stores every
-one, checks the provider's signature, and delivers it to your app, retrying
-when it fails. You can see each webhook as it arrived and what happened
-when it was sent on.
+Build and test on localhost with the open-source CLI, in your terminal or
+with a coding agent. Take the same handler to production with managed
+delivery, or [run the open-source stack yourself](SELFHOST.md).
 
 **[durablehooks.com](https://durablehooks.com)** · [Docs](https://durablehooks.com/docs) · [Quickstart](https://durablehooks.com/docs/quickstart)
 
@@ -43,22 +42,30 @@ It uses the project's pinned Bun to build just the CLI, then installs
   npm exec --yes --package="$(node -p 'require("./package.json").packageManager')" -- sh -c 'bun install --filter durablehooks --frozen-lockfile --ignore-scripts && bun run build:dh'
   npm install --global ./apps/cli/dist-npm --install-links
 )
-dh dev --help
+dh demo
 ```
 
-In the same shell, point it at a running handler. For a signed source,
-configure your app with the development key file printed by `dh dev`.
+The demo starts a temporary app, replays a signed event after a 503 and
+checks duplicate and tampered requests. It leaves your project untouched.
+
+To try your own app, point the CLI at its webhook handler from the project
+directory. Adjust the port and path to match your app.
 
 ```bash
 dh dev stripe --to localhost:3000/billing
+```
+
+Run the `export STRIPE_WEBHOOK_SECRET=…` line it prints, then start your
+app in that shell. In a second terminal in the same project, run
+
+```bash
 dh trigger stripe invoice.paid --dev
 dh replay latest
 dh inspect latest --json
 dh dev --stop
 ```
 
-No handler yet? [Run the disposable test server](https://durablehooks.com/docs/local-development)
-to reproduce a failure from your terminal.
+[Local development](https://durablehooks.com/docs/local-development) covers signatures, failure cases and replay.
 [PostHog](examples/posthog/README.md) shows how to use your own event
 shape. Agents can use [the skill](skills/durablehooks/SKILL.md) or
 `dh mcp --dev` in the same working directory.

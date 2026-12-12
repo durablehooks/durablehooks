@@ -135,25 +135,31 @@ export const prepare = Effect.fn("Development.prepare")(function* (
   const { folder: dir } = yield* here;
   const signingKeyFile = preset === null ? null : keyFile(dir, source);
   yield* io(() => mkdir(dir, { recursive: true, mode: 0o700 }));
-  if (
-    signingKeyFile &&
-    (yield* io(() => readOptional(signingKeyFile))) === undefined
-  ) {
+  if (signingKeyFile) yield* signingKey(dir, source);
+  yield* io(() => PrivateFile.replaceJson(join(dir, "session.json"), session));
+  return { ...session, signingKeyFile };
+});
+/** The source's development key in this history folder, made the first time.
+ * Concurrent commands agree on one key because only one create can succeed. */
+export const signingKey = Effect.fn("Development.signingKey")(function* (
+  dir: string,
+  source: string,
+) {
+  const file = keyFile(dir, source);
+  if ((yield* io(() => readOptional(file))) === undefined) {
     const secret = yield* SigningSecret.generate().pipe(
       Effect.provide(SecureRandom.layerWebCrypto),
       Effect.orDie,
     );
     yield* io(async () => {
       try {
-        await PrivateFile.create(signingKeyFile, Redacted.value(secret));
+        await PrivateFile.create(file, Redacted.value(secret));
       } catch (error) {
         if (!PrivateFile.hasCode(error, "EEXIST")) throw error;
       }
     });
   }
-  if (signingKeyFile) yield* readKey(signingKeyFile);
-  yield* io(() => PrivateFile.replaceJson(join(dir, "session.json"), session));
-  return { ...session, signingKeyFile };
+  return yield* readKey(file);
 });
 const entries = async (dir: string) => {
   const files = (await readdir(dir)).filter(

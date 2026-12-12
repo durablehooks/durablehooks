@@ -5,35 +5,26 @@ description: Simulate webhooks offline, then deliver real events to your app thr
 
 ## Try a failed delivery
 
-You need Node.js 22.18 or later and the [development CLI](/docs/cli#install-the-cli).
-No account, public URL or provider key is required. If you already have a
-handler, [use it directly](#test-a-handler-without-an-account).
-
-In an empty directory, run this disposable test server. It rejects the first
-request with 503 and accepts the next with 200. It only listens on your machine.
+[Install the CLI](/docs/cli#install-the-cli) with Node.js 22.18 or later, then run
 
 ```bash
-node -e 'let fail = true; require("node:http").createServer((req, res) => { req.resume(); res.writeHead(fail ? 503 : 200).end(); fail = false }).listen(3000, "127.0.0.1")'
+dh demo
 ```
 
-In a second terminal in the same directory, point the CLI at the server.
+A temporary app on your machine receives a signed Polar subscription event.
+You don't need a public URL, an account or a provider key.
 
-```bash
-dh dev stripe --to localhost:3000/billing
-dh trigger stripe invoice.paid --dev
-```
+| Response | What happened                                                           |
+| -------- | ----------------------------------------------------------------------- |
+| 503      | The app was unavailable. The CLI saved the event.                       |
+| 204      | The app recovered. Replaying the event sent one notification.           |
+| 204      | A second replay had the same webhook ID. The app ignored the duplicate. |
+| 401      | The app rejected a request with a changed body.                         |
 
-The 503 and exit code 1 are expected. Replay the invoice and inspect both attempts.
-
-```bash
-dh replay latest
-dh inspect latest --json
-dh dev --stop
-```
-
-Look for the same delivery ID, a 503 followed by a 200 and `"ok": true`.
-Stop the test server with Ctrl-C. The sample accepts any request. Your
-real handler should verify the signature before it changes anything.
+The demo uses its own development key and history and removes them when it
+finishes. Run `dh demo --json` to check the results from a script.
+[Try your own handler](#test-a-handler-without-an-account) or
+[use a coding agent](#with-a-coding-agent).
 
 ## With a coding agent
 
@@ -57,14 +48,20 @@ for the available tools.
 
 ## Test a handler without an account
 
-Start your app, then work in one project directory. Choose the address of
-your own HTTP handler. You can run the first two commands before the
-handler exists.
+From your project directory, choose an event and point the CLI at your
+handler. Adjust the port and path to match your app.
 
 ```bash
 dh events polar
 dh example polar subscription.active
-dh dev polar --to localhost:3000/polar
+dh dev polar --to localhost:3000/webhooks
+```
+
+Run the `export DURABLEHOOKS_SIGNING_SECRET=…` line that `dh dev` prints.
+Start your app in that shell and use this variable to verify the request.
+From a second terminal in the same project, run
+
+```bash
 dh trigger polar subscription.active --dev --json
 dh inspect latest
 dh replay latest
@@ -72,8 +69,10 @@ dh scenario polar subscription-lifecycle
 ```
 
 `dh dev` remembers one loopback HTTP target for this working directory
-and exits. Subdirectories inherit the nearest active session, including its fixtures. Run `dh dev` again to see the current target. With `dh trigger --dev`, a missing session fails before any API call. Use it in scripts and agent prompts. Setup prints the path to a private development key for a signing
-preset. Give that key to your handler through your local secret configuration.
+and exits. Subdirectories inherit the nearest active session and its fixtures.
+Run `dh dev` again to see the current target. Use `dh trigger --dev` in scripts
+and agent prompts so a missing session fails before any API call.
+
 You can name the source after its role. For example, `dh dev billing --as polar --to localhost:3000/polar`
 makes Polar examples available through `dh events billing`, `dh trigger billing subscription.active --dev`
 and `dh scenario billing subscription-lifecycle`. Your own files still live under
@@ -134,7 +133,7 @@ with `--dev`. Other managed commands keep their usual API target.
 
 ## Receive real webhooks
 
-Managed access is by invitation. With access, sign in and create or open your
+[Sign in or create an account](/app/sign-up), then open your
 [local environment](/docs/local-development#your-local-environment).
 For [Polar or GitHub](/docs/cli#provider-connections), use the built-in setup.
 For a custom sender, authenticate the sender **before** connecting your app.

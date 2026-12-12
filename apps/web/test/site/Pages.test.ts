@@ -255,14 +255,14 @@ describe("the home page", () => {
   test("starts with a local test and carries it into managed delivery", () => {
     const text = home.replace(/<[^>]+>/g, "");
     const headings = [
-      "Webhooks you can replay.",
-      "Reproduce the failure on localhost.",
-      "Bring your own webhook source",
-      "Verify before you deliver.",
+      "The webhook platform for developers.",
+      "Test against your own app",
+      "Connect your webhook providers",
+      "Verify incoming webhooks",
       "Inspect every request",
-      "Replay only what failed.",
-      "Keep receiving while your app is down.",
-      "Ready for real webhooks?",
+      "Replay a failed delivery",
+      "Managed or self-hosted",
+      "Connect your first webhook",
     ];
     const positions = headings.map((heading) => text.indexOf(heading));
 
@@ -275,22 +275,22 @@ describe("the home page", () => {
       const s = yield* HtmlScene.make(HomePage, { links });
 
       for (const name of [
-        "Verify before you deliver.",
-        "Replay only what failed.",
-        "Reproduce the failure on localhost.",
-        "Keep receiving while your app is down.",
-        "Ready for real webhooks?",
+        "Verify incoming webhooks",
+        "Replay a failed delivery",
+        "Test against your own app",
+        "Managed or self-hosted",
+        "Connect your first webhook",
       ]) {
         s.expect(HtmlLocator.role("region", { name })).toExist();
       }
       s.expect(
         HtmlLocator.role("region", {
-          name: "Verify before you deliver.",
+          name: "Verify incoming webhooks",
         }),
       ).toHaveAttribute("id", "receive");
       s.expect(
         HtmlLocator.role("region", {
-          name: "Replay only what failed.",
+          name: "Replay a failed delivery",
         }),
       ).toHaveAttribute("id", "deliver");
     }),
@@ -330,12 +330,15 @@ describe("the home page", () => {
   test("links to real workflows and explains both outcomes of each demo", () => {
     const text = home.replace(/<[^>]+>/g, " ");
     for (const label of [
-      "No account needed locally",
+      "Free local testing. No account required.",
       "dh dev stripe --to localhost:3000/billing",
       "dh trigger stripe invoice.paid",
       "dh replay latest",
-      "Copy agent prompt",
-      "Send test event",
+      "open-source CLI",
+      "same handler",
+      "10,000 deliveries per month",
+      "Polar or GitHub",
+      "Automatic retries",
       "Signature mismatch",
       "Order #842 unchanged",
       "Replay billing",
@@ -357,6 +360,10 @@ describe("the home page", () => {
       expect(rendered.pages.has(url.split("#")[0] ?? "")).toBe(true);
     }
     expect(text).not.toContain("npm install");
+    const local = rendered.markdown.get("/docs/local-development.md")?.body;
+    expect(local).toContain("dh demo");
+    expect(local).toContain("dh trigger stripe invoice.paid --dev");
+    expect(local).toContain("dh replay latest");
   });
 
   it.effect("draws the diagram, with a pulse on every wire", () =>
@@ -508,7 +515,7 @@ describe("the pricing page", () => {
       const s = yield* HtmlScene.make(PricingPage, { links });
 
       s.expect(HtmlLocator.role("heading", { level: 1 })).toHaveText(
-        "Start free, scale as you grow",
+        "Webhook delivery pricing",
       );
       s.expect(Locator.attr("data-slot", "plan")).toHaveCount(plans.length);
       for (const plan of plans) {
@@ -529,9 +536,7 @@ describe("the pricing page", () => {
         HtmlLocator.role("link", { name: "Open dashboard" }),
       ).toBeAbsent();
       s.expect(
-        Locator.text(
-          "Plan preview. Paid checkout is unavailable on this deployment.",
-        ),
+        Locator.text("Plan preview. Paid checkout is unavailable."),
       ).toExist();
     }),
   );
@@ -569,6 +574,9 @@ describe("the pricing page", () => {
       expect(pricing).toContain(text);
     expect(pricing).not.toContain("$49");
     expect(pricing).not.toContain("Most popular");
+    expect(pricing).toContain(
+      "On paid plans, we bill extra deliveries individually.",
+    );
     const guide = rendered.pages.get("/docs/plans-and-usage");
     expect(guide).toContain("275,000");
     expect(guide).toContain("$31");
