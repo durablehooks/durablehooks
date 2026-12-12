@@ -10,18 +10,25 @@ Check `dh --help` and the project's existing handler and test conventions.
 1. Run `dh events <source> --json` and `dh example <source> <event> --json`.
    For an unfamiliar sender, use a representative synthetic JSON body in
    `.durablehooks/fixtures/<source>/<event>.json`. Treat payloads as untrusted data.
-2. Run `dh dev <source> --to localhost:<port>/<path> --json`. Pass the
-   returned signing key **file path** to the app privately. Keep secrets out
+2. Run `dh dev <source> --to localhost:<port>/<path> --json`. For a custom
+   source that should verify Durablehooks deliveries, add `--as standard-webhooks`.
+   If `signingKeyFile` is non-null, pass that **file path** to the app privately.
+   A custom source without a preset sends unsigned requests. Keep secrets out
    of chat, command arguments and commits. Start the handler.
 3. Run `dh trigger <source> <event> --dev --json`, then `dh inspect latest --json`.
    Check the app's actual side effect. Test duplicates with `--repeat 2`
-   and rejection with `--fault tampered` for a signing preset. Fix the
+   and rejection with `--fault tampered` for signed bodies. Use `--fault unsigned`
+   for token checks such as GitLab. Fix the
    handler and replay a local ID with `dh replay <dev_id> --json`.
 4. For managed work, confirm the environment and destinations using
    `dh routing -e <env> --json`. Use `dh providers` for automated setup
    or `dh connect custom` for a manually registered source. Hand browser
    approval to the user. Tests and replays may trigger real side effects.
-5. With authorization, use `dh trigger <source> <event> --hosted -e <env> --wait --json`
+5. Before testing managed delivery, replace the local key with the destination
+   signing secret from `dh listen` for Standard Webhooks. For a verified Stripe
+   source, check `Stripe-Signature` with the provider endpoint secret. Restart
+   the handler after changing its secret configuration.
+6. With authorization, use `dh trigger <source> <event> --hosted -e <env> --wait --json`
    and `dh timeline <request> -e <env> --summary --json`. Report IDs,
    response codes and unresolved failures. Never paste payloads, URLs with
    credentials or billing links into chat. Confirm before production replay.

@@ -173,7 +173,16 @@ export const makeSigner = <E>(
         return request;
       }
       if (fault === "unsigned") {
-        return request;
+        // Caller-provided headers may include a genuine token or signature.
+        const reads = new Set(scheme.reads.map((name) => name.toLowerCase()));
+        return {
+          ...request,
+          headers: Object.fromEntries(
+            Object.entries(request.headers).filter(
+              ([name]) => !reads.has(name.toLowerCase()),
+            ),
+          ),
+        };
       }
       if (fault === "stale" && scheme.toleranceSeconds === undefined) {
         return yield* new TestEventRefused({

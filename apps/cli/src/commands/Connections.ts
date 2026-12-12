@@ -162,7 +162,8 @@ export const connect = Command.make(
           message:
             "Use dh connect custom --source <name> --url <url> without provider flags.",
         });
-      const base = yield* Ingest.baseOfEnvironment(
+      const origin = yield* Ingest.originOf(api);
+      const address = yield* Ingest.addressOf(
         api,
         environmentId,
         (yield* target).api.local,
@@ -179,7 +180,10 @@ export const connect = Command.make(
       yield* actedOnEnvironment(environmentId);
       return yield* show(
         Schema.Struct({ endpoint: Schema.String, version: Schema.Number }),
-        { endpoint: base + "/" + source.value, version: result.version },
+        {
+          endpoint: origin + "/in/" + address + "/" + source.value,
+          version: result.version,
+        },
         (r) =>
           "Webhook URL: " +
           r.endpoint +

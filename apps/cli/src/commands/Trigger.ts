@@ -138,9 +138,10 @@ export const trigger = Command.make(
     const flags = yield* dh;
     if ((flags.local && hosted) || (dev && (hosted || flags.local)))
       return yield* problem("Choose one of --dev, --local or --hosted.");
-    const session =
+    const active =
       flags.local || hosted ? undefined : yield* dev ? Dev.required : current;
-    if (session) {
+    if (active) {
+      const { session } = active;
       if (wait)
         return yield* problem(
           "Local tests already wait for the handler. Omit --wait.",
@@ -166,15 +167,19 @@ export const trigger = Command.make(
           )
         : undefined;
       return yield* report(
-        yield* Dev.send({
-          source: chosen,
-          event: Option.getOrUndefined(event),
-          headers: added,
-          data: body,
-          repeat,
-          seed: Option.getOrUndefined(seed),
-          fault: Option.getOrUndefined(fault),
-        }),
+        yield* Dev.send(
+          {
+            source: chosen,
+            event: Option.getOrUndefined(event),
+            headers: added,
+            data: body,
+            repeat,
+            seed: Option.getOrUndefined(seed),
+            fault: Option.getOrUndefined(fault),
+          },
+          active,
+        ),
+        session.to,
       );
     }
     if (repeat !== 1 || Option.isSome(seed))

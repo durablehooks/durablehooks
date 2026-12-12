@@ -1,0 +1,209 @@
+/** Exercise the CLI across process boundaries, including concurrent replay
+ * and worktree changes between attempts. All traffic stays on loopback. */
+import { expect, test } from "bun:test";
+import {
+  mkdtemp,
+  mkdir,
+  rm,
+  writeFile,
+  readFile,
+  symlink,
+} from "node:fs/promises";
+import { join, resolve, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { Schema } from "effect";
+import { Summary } from "../src/Development.ts";
+
+const summary = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
+const fixture = async (
+  response: (req: Request, index: number) => Response | Promise<Response>,
+) => {
+  const root = await mkdtemp(join(tmpdir(), "dh-sandbox-"));
+  const seen: Headers[] = [];
+  const listener = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      seen.push(new Headers(req.headers));
+      return response(req, seen.length);
+    },
+  });
+  const to = listener.url.origin + "/handler";
+  const run = async (...args: string[]) => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        resolve(import.meta.dir, "../src/main.ts"),
+        ...args,
+        "--json",
+      ],
+      {
+        cwd: root,
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          HTTP_PROXY: "http://127.0.0.1:1",
+          ALL_PROXY: "http://127.0.0.1:1",
+          NO_PROXY: "",
+          DURABLEHOOKS_CONFIG_DIR: join(root, "private"),
+          DURABLEHOOKS_HOSTED_API_URL: "http://127.0.0.1:1",
+          DURABLEHOOKS_NO_UPDATE_CHECK: "1",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [code, out, err] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    return { code, out, err };
+  };
+  const setup = async (source: string) => {
+    const result = await run("dev", source, "--to", to);
+    expect(result.code, result.err).toBe(0);
+    return Schema.decodeUnknownSync(
+      Schema.fromJsonString(
+        Schema.Struct({ signingKeyFile: Schema.NullOr(Schema.String) }),
+      ),
+    )(result.out).signingKeyFile;
+  };
+  return {
+    root,
+    run,
+    setup,
+    to,
+    seen,
+    async [Symbol.asyncDispose]() {
+      await listener.stop(true);
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+};
+
+test("an unsigned GitLab test drops a supplied token and keeps ordinary headers", async () => {
+  await using app = await fixture(() => new Response());
+  await app.setup("gitlab");
+  const sent = await app.run(
+    "trigger",
+    "--dev",
+    "--data",
+    "{}",
+    "--fault",
+    "unsigned",
+    "-H",
+    "X-Gitlab-Token: test",
+    "-H",
+    "x-project: sample",
+  );
+  expect(sent.code, sent.err).toBe(0);
+  expect(app.seen[0]?.get("x-project")).toBe("sample");
+  expect(app.seen[0]?.has("x-gitlab-token")).toBe(false);
+});
+test("a failed copy fails the batch, and replay starts a new result", async () => {
+  await using app = await fixture(
+    (_, n) => new Response(null, { status: n === 1 ? 503 : 204 }),
+  );
+  await app.setup("polar");
+  const sent = await app.run(
+    "trigger",
+    "--dev",
+    "--data",
+    "{}",
+    "--repeat",
+    "2",
+  );
+  expect(sent.code).toBe(1);
+  expect(summary(sent.out).ok).toBe(false);
+  expect(app.seen[0]?.get("webhook-id")).toBeTruthy();
+  expect(app.seen[0]?.get("webhook-id")).toBe(app.seen[1]?.get("webhook-id"));
+  expect(sent.err).toContain(app.to);
+  const replay = await app.run("replay", "latest");
+  expect(replay.code, replay.err).toBe(0);
+  expect(replay.err).toContain(app.to);
+  expect(summary(replay.out).attempts.map((a) => a.status)).toEqual([
+    503, 204, 204,
+  ]);
+});
+test("equivalent handler URLs reuse history but another path cannot replay it", async () => {
+  await using app = await fixture(() => new Response());
+  await app.setup("demo");
+  await app.run("trigger", "--dev", "--data", "{}");
+  await app.run(
+    "dev",
+    "demo",
+    "--to",
+    app.to.replace("/handler", "/a/../handler"),
+  );
+  expect((await app.run("inspect", "latest")).code).toBe(0);
+  await app.run("dev", "demo", "--to", app.to + "/another");
+  expect((await app.run("replay", "latest")).code).toBe(1);
+});
+test("a truncated key cannot be used or replaced silently", async () => {
+  await using app = await fixture(() => new Response());
+  const file = await app.setup("stripe");
+  if (!file) throw new Error("No key");
+  await writeFile(file, "whsec_abc");
+  expect((await app.run("dev", "stripe", "--to", app.to)).code).toBe(1);
+  expect((await app.run("dev")).code).toBe(1);
+  expect((await app.run("trigger", "--dev", "--data", "{}")).code).toBe(1);
+  expect(await readFile(file, "utf8")).toBe("whsec_abc");
+  expect(app.seen).toHaveLength(0);
+});
+test("check every scenario fixture before the first POST and skip non-files in discovery", async () => {
+  await using app = await fixture(() => new Response());
+  await app.setup("demo");
+  const dir = join(app.root, ".durablehooks/fixtures/demo");
+  const file = join(app.root, ".durablehooks/scenarios/demo/run.json");
+  await mkdir(dir, { recursive: true });
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(join(dir, "good.json"), "{}");
+  await mkdir(join(dir, "directory.json"));
+  await symlink(join(dir, "good.json"), join(dir, "symlink.json"));
+  await writeFile(file, '["good","missing"]');
+  expect((await app.run("scenario", "demo", "run")).code).toBe(1);
+  expect(app.seen).toHaveLength(0);
+  const list = await app.run("events", "demo");
+  expect(list.out).not.toContain("directory");
+  expect(list.out).not.toContain("symlink");
+});
+test("two overlapping replays keep both results", async () => {
+  const both = Promise.withResolvers<void>();
+  await using app = await fixture(async (_, n) => {
+    if (n === 3) both.resolve();
+    if (n === 2) await both.promise;
+    return new Response(null, { status: 200 + n });
+  });
+  await app.setup("demo");
+  const id = summary(
+    (await app.run("trigger", "--dev", "--data", "{}")).out,
+  ).id;
+  const results = await Promise.all([
+    app.run("replay", id),
+    app.run("replay", id),
+  ]);
+  expect(results.map((r) => r.code)).toEqual([0, 0]);
+  expect(
+    summary((await app.run("inspect", id)).out)
+      .attempts.map((a) => a.status)
+      .sort(),
+  ).toEqual([201, 202, 203]);
+}, 15000);
+
+test("a later signing failure preserves the completed scenario delivery", async () => {
+  let file: string | null = null;
+  await using app = await fixture(async () => {
+    if (file) await rm(file);
+    return new Response(null, { status: 204 });
+  });
+  file = await app.setup("polar");
+  const result = await app.run("scenario", "polar", "subscription-lifecycle");
+  expect(result.code).toBe(1);
+  expect(result.err).toContain(app.to);
+  const rows = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Array(Summary)),
+  )(result.out);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.attempts[0]?.status).toBe(204);
+  expect(app.seen).toHaveLength(1);
+});

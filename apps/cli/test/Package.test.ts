@@ -194,6 +194,9 @@ describe.skipIf(skipped)("the package npm would install", () => {
   test("the local MCP server delivers a signed Stripe invoice and returns only the result", async () => {
     const env = {
       DURABLEHOOKS_HOSTED_API_URL: nowhere,
+      HTTP_PROXY: nowhere,
+      NO_PROXY: "",
+      NODE_USE_ENV_PROXY: "1",
       DURABLEHOOKS_NO_UPDATE_CHECK: "1",
     };
     let signature: string | null = null;

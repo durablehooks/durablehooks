@@ -76,13 +76,15 @@ export const Session = Schema.Struct({
 export type Session = typeof Session.Type;
 
 export const current = Effect.gen(function* () {
-  const { raw } = yield* nearest;
+  const { raw, folder, root } = yield* nearest;
   if (raw === undefined) return undefined;
-  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Session))(
-    raw,
-  ).pipe(
+  const session = yield* Schema.decodeUnknownEffect(
+    Schema.fromJsonString(Session),
+  )(raw).pipe(
     Effect.mapError(() =>
       problem("Invalid development session. Run dh dev again."),
     ),
   );
+  return { folder, root, session };
 });
+export type Active = NonNullable<Effect.Success<typeof current>>;

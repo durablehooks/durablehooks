@@ -89,8 +89,11 @@ export const connect = (
   if (existing === undefined && request.url === undefined) {
     return Result.fail(new DestinationNotFound({ name }));
   }
-  if (existing !== undefined && request.url !== undefined) {
-    if (existing.url !== request.url) {
+  if (
+    existing !== undefined &&
+    (request.url !== undefined || request.via !== undefined)
+  ) {
+    if (request.url !== undefined && existing.url !== request.url) {
       return Result.fail(
         new DestinationExists({
           name,

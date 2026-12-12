@@ -43,20 +43,7 @@ With `--json`, each prints one object:
 ## Install the CLI
 
 The development CLI is available from [source](https://github.com/durablehooks/durablehooks#try-the-cli).
-With Node.js 22.18 or later, npm and Git, paste this block into a POSIX shell.
-It uses the project's pinned Bun to build just the CLI, then installs
-`dh` globally. No cloud credentials or local stack are needed.
-
-```bash
-(
-  set -e
-  cd "$(mktemp -d)"
-  git clone --depth 1 https://github.com/durablehooks/durablehooks.git .
-  npm exec --yes --package="$(node -p 'require("./package.json").packageManager')" -- sh -c 'bun install --filter durablehooks --frozen-lockfile --ignore-scripts && bun run build:dh'
-  npm install --global ./apps/cli/dist-npm --install-links
-)
-dh dev --help
-```
+Follow the installation steps there, then run `dh dev --help` to check your version.
 
 [Try a failed delivery and replay it](/docs/local-development).
 
@@ -241,6 +228,12 @@ durations and the count of any omitted attempts, without URLs, headers
 or payloads. Managed replay requires starting the server with
 `dh mcp --allow-replay` and confirming the action in `replay_delivery`.
 A replay can repeat external side effects.
+
+Each flag grants the connected client that capability for the server's
+lifetime. The client supplies `confirmed: true` itself. Anyone who needs to
+approve each action separately should leave these flags off, check the
+current routing and run individual commands in their terminal. Routes can
+change between review and dispatch.
 
 ## Sending a test webhook
 

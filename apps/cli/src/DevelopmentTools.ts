@@ -42,7 +42,10 @@ const tools = Toolkit.make(
   Tool.make("run_scenario", {
     parameters: Schema.Struct({ source, name: Project.Name }),
     description: "Run a scenario at the local handler",
-    success: Schema.Struct({ results: Schema.Array(Dev.Summary) }),
+    success: Schema.Struct({
+      results: Schema.Array(Dev.Summary),
+      error: Schema.optional(Schema.String),
+    }),
     failure: Schema.String,
   }),
   Tool.make("get_delivery", {
@@ -79,7 +82,6 @@ const handlers = tools.toLayer({
   run_scenario: ({ source, name }) =>
     Dev.runScenario(source, name).pipe(
       Effect.provide(Path.layer),
-      Effect.map((results) => ({ results })),
       Effect.mapError((e) => e.message),
     ),
   get_delivery: ({ id }) =>

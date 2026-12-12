@@ -14,6 +14,7 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { DateTime, Schema } from "effect";
+import { afterAttempt } from "../src/DeliveryResult.ts";
 import * as DeliveryFormat from "../src/DeliveryFormat.ts";
 
 const at = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
@@ -72,6 +73,22 @@ const attempt = (outcome: Attempt["outcome"]) =>
     outcome,
   });
 
+test("replay cancelled before dispatch does not report the previous 200", () => {
+  const cancelled = delivery({
+    status: "cancelled",
+    attemptCount: 1,
+    responseStatus: 200,
+    lastOutcome: "Responded",
+    lastDurationMillis: 50,
+  });
+  expect(afterAttempt(cancelled, 1)).toMatchObject({
+    status: "cancelled",
+    responseStatus: null,
+    durationMs: null,
+    outcome: null,
+  });
+  expect(afterAttempt(cancelled, 0)?.responseStatus).toBe(200);
+});
 describe("DeliveryFormat", () => {
   test("a summary line has the identifier, time, status, response and destination", () => {
     expect(

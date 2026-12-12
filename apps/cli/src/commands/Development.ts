@@ -42,8 +42,9 @@ const describe = (r: Dev.Summary) =>
   ].join("\n");
 export const report = Effect.fn("Development.report")(function* (
   r: Dev.Summary,
+  to: string,
 ) {
-  yield* target;
+  yield* Console.error("Local simulation → " + new URL(to).href);
   yield* show(Dev.Summary, r, describe);
   if (!r.ok) process.exitCode = 1;
 });
@@ -189,7 +190,8 @@ export const replay = Command.make(
   "replay",
   { delivery },
   Effect.fn(function* ({ delivery }) {
-    yield* report(yield* Dev.replay(delivery));
+    const active = yield* Dev.required;
+    yield* report(yield* Dev.replay(delivery, active), active.session.to);
   }),
 ).pipe(
   Command.withDescription("Resend a local delivery to its original handler"),
@@ -198,11 +200,19 @@ export const scenario = Command.make(
   "scenario",
   { source, name },
   Effect.fn(function* ({ source, name }) {
-    const rows = yield* Dev.runScenario(source, name);
-    yield* target;
+    const active = yield* Dev.required;
+    const { results: rows, error } = yield* Dev.runScenario(
+      source,
+      name,
+      active,
+    );
+    yield* Console.error(
+      "Local simulation → " + new URL(active.session.to).href,
+    );
     yield* show(Schema.Array(Dev.Summary), rows, (results) =>
       results.map(describe).join("\n\n"),
     );
+    if (error !== undefined) return yield* problem(error);
     if (rows.some((r) => !r.ok)) process.exitCode = 1;
   }),
 ).pipe(

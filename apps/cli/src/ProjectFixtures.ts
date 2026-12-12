@@ -1,20 +1,14 @@
 /** Worktree fixtures are data only. An unfamiliar source can exercise the same
  * local delivery loop as a bundled provider without importing project code. */
 import { createHash, randomBytes } from "node:crypto";
-import {
-  readFile,
-  readdir,
-  mkdir,
-  writeFile,
-  realpath,
-  stat,
-} from "node:fs/promises";
+import { readFile, readdir, mkdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import * as Fresh from "@durablehooks/fixtures/Fresh";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { DateTime, Effect, Option, Schema } from "effect";
-import { nearest, current } from "./DevelopmentProject.ts";
+import * as PrivateFile from "./PrivateFile.ts";
+import { nearest, current, type Active } from "./DevelopmentProject.ts";
 import { problem } from "./CommandResult.ts";
 // Provider topics such as orders/paid are external identifiers. Only project
 // filenames need the narrower grammar, enforced again at the I/O boundary.
@@ -36,8 +30,10 @@ export const json = Schema.fromJsonString(Schema.Json);
 // Only the active source inherits its signing preset's bundled examples.
 // Files and scenarios still belong to the project's own source name.
 const providerFor = (source: string) =>
-  Effect.map(current, (session) =>
-    session?.source === source ? (session.preset ?? source) : source,
+  Effect.map(current, (active) =>
+    active?.session.source === source
+      ? (active.session.preset ?? source)
+      : source,
   );
 const projectHome = Effect.map(nearest, ({ root }) =>
   join(root, ".durablehooks"),
@@ -46,10 +42,11 @@ const read = Effect.fn("ProjectFixtures.read")(function* (
   folder: string,
   source: string,
   name: string,
+  active?: Active,
 ) {
   if (!Schema.is(SourceName)(source) || !Schema.is(Name)(name))
     return yield* problem("Invalid source or fixture name.");
-  const home = yield* projectHome;
+  const home = active ? join(active.root, ".durablehooks") : yield* projectHome;
   return yield* Effect.tryPromise({
     try: async () => {
       const file = join(home, folder, source, name + ".json");
@@ -82,7 +79,12 @@ export const list = Effect.fn("ProjectFixtures.list")(function* (
   if (!Schema.is(SourceName)(source)) return yield* problem("Invalid source.");
   const dir = join(yield* projectHome, "fixtures", source);
   const files = yield* Effect.tryPromise({
-    try: async () => ((await realpath(dir)) === dir ? readdir(dir) : []),
+    try: async () =>
+      (await realpath(dir)) === dir
+        ? (await readdir(dir, { withFileTypes: true }))
+            .filter((f) => f.isFile())
+            .map((f) => f.name)
+        : [],
     catch: () => problem("Cannot read fixtures."),
   }).pipe(Effect.orElseSucceed(() => [] as string[]));
   const builtin = Fixtures.forProvider(yield* providerFor(source)).map(
@@ -102,8 +104,12 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
   source: string,
   event: string,
   seed?: string,
+  active?: Active,
 ) {
-  const fixture = Fixtures.find(yield* providerFor(source), event);
+  const fixture = Fixtures.find(
+    active ? (active.session.preset ?? source) : yield* providerFor(source),
+    event,
+  );
   if (Option.isSome(fixture)) {
     const bytes =
       seed === undefined
@@ -117,7 +123,7 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
           );
     return fixture.value.build(Fresh.make(yield* DateTime.now, bytes));
   }
-  const body = yield* read("fixtures", source, event);
+  const body = yield* read("fixtures", source, event, active);
   if (Option.isNone(Schema.decodeUnknownOption(json)(body)))
     return yield* problem("Project fixtures must contain valid JSON.");
   return { body, headers: { "content-type": "application/json" } };
@@ -125,9 +131,12 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
 export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
   source: string,
   name: string,
+  active?: Active,
 ) {
   if (
-    (yield* providerFor(source)) === "polar" &&
+    (active
+      ? (active.session.preset ?? source)
+      : yield* providerFor(source)) === "polar" &&
     name === "subscription-lifecycle"
   )
     return [
@@ -138,7 +147,7 @@ export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
       "subscription.revoked",
     ];
   return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Events))(
-    yield* read("scenarios", source, name),
+    yield* read("scenarios", source, name, active),
   ).pipe(
     Effect.mapError(() =>
       problem("A scenario is a JSON array of 1–30 event names."),
@@ -176,7 +185,6 @@ export const save = Effect.fn("ProjectFixtures.save")(function* (
             : typeof value === "number"
               ? 0
               : value,
-    2,
   );
   if (Buffer.byteLength(content) + 1 > 5242880)
     return yield* problem("Saved fixture would exceed 5 MiB.");
@@ -187,7 +195,7 @@ export const save = Effect.fn("ProjectFixtures.save")(function* (
         await mkdir(segment, { recursive: true, mode: 0o700 });
         if ((await realpath(segment)) !== segment) throw new Error();
       }
-      await writeFile(file, content + "\n", { flag: "wx", mode: 0o600 });
+      await PrivateFile.create(file, content + "\n");
     },
     catch: () =>
       problem(

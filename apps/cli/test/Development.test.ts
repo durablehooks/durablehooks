@@ -134,7 +134,13 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
     await writeFile(join(folder, "paid.json"), '{"amount":12}');
     const sub = join(other, "sub");
     await mkdir(sub);
-    await ok(sub, "trigger", "books", "paid", "--repeat", "2");
+    const repeated = decode(
+      await ok(sub, "trigger", "books", "paid", "--repeat", "2"),
+    );
+    expect(repeated.attempts).toHaveLength(2);
+    expect(decode(await ok(sub, "inspect", repeated.id)).attempts).toEqual(
+      repeated.attempts,
+    );
     expect(seen.at(-1)?.body).toBe('{"amount":12}');
     expect(seen.at(-1)?.body).toBe(seen.at(-2)?.body);
     expect(String(decode(await ok(other, "inspect", "latest")).source)).toBe(
@@ -144,9 +150,9 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
       "polar",
     );
     await ok(sub, "fixtures", "save", "latest", "--name", "copy");
-    expect(await readFile(join(folder, "copy.json"), "utf8")).toContain(
-      '"amount": 0',
-    );
+    expect(
+      JSON.parse(await readFile(join(folder, "copy.json"), "utf8")),
+    ).toEqual({ amount: 0 });
     expect(
       (
         await run(

@@ -31,14 +31,18 @@ replay produces no second notification. No account or provider keys are needed.
 
 ## Try the CLI
 
-Use Node.js 22.18 or later and the Bun build pinned in
-[package.json](package.json). From this checkout, build the CLI locally
-and install the resulting package. No account or Cloudflare stack is needed.
+With Node.js 22.18 or later, npm and Git, paste this block into a POSIX shell.
+It uses the project's pinned Bun to build just the CLI, then installs
+`dh` globally. No cloud credentials or local stack are needed.
 
 ```bash
-bun install --frozen-lockfile
-bun run build:dh
-npm install --global ./apps/cli/dist-npm --install-links
+(
+  set -e
+  cd "$(mktemp -d)"
+  git clone --depth 1 https://github.com/durablehooks/durablehooks.git .
+  npm exec --yes --package="$(node -p 'require("./package.json").packageManager')" -- sh -c 'bun install --filter durablehooks --frozen-lockfile --ignore-scripts && bun run build:dh'
+  npm install --global ./apps/cli/dist-npm --install-links
+)
 dh dev --help
 ```
 

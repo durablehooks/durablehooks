@@ -87,10 +87,13 @@ or a connection failure exits 1. The JSON result includes a `dev_` ID and
 attempts, with no payload, headers or response body. To see the original
 local body privately, run `dh inspect latest --body`. Replay sends the
 original payload again with a fresh signature to the same handler. Use
-`--repeat 2` to test duplicates (up to 20). Use `--seed` to repeat generated
+`--repeat 2` to test duplicates (up to 20). All copies share a delivery ID.
+The command exits 1 if any copy fails. A later replay reports its own result.
+Use `--seed` to repeat generated
 resource identifiers with current timestamps. Try `--fault tampered`,
 `stale`, `unsigned` or `wrong-secret` to check your handler rejects bad
-signatures. Stale requires a scheme that signs time.
+signatures. Stale requires a scheme that signs time. For a token check such
+as GitLab, use `--fault unsigned`. Editing the body leaves the token valid.
 
 For a sender without a built-in example, send its body directly.
 
@@ -106,8 +109,10 @@ Here `--reviewed` keeps the synthetic event name so the handler can route it. Th
 booleans and structure can still be sensitive. Use `--reviewed` only with
 safe values. A project scenario is an array of fixture names such as
 `["signup","activated"]` in `.durablehooks/scenarios/analytics/onboarding.json`.
-Run it with `dh scenario analytics onboarding`. A scenario sends each event
-in order and reports each response. Real deliveries can arrive out of order.
+Run it with `dh scenario analytics onboarding`. The CLI checks every fixture before
+sending the first event. It sends events in order and reports each
+response. If a later send cannot start, the results already recorded are
+still returned. Real deliveries can arrive out of order.
 
 The local history keeps up to 100 deliveries per directory with the last
 50 attempts each. Original bodies and supplied headers are stored on disk

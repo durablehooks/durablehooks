@@ -181,6 +181,22 @@ const run = async (
 };
 
 describe("dh, run as a person runs it", () => {
+  test("custom connection refuses to mutate routing without the public ingress origin", async () => {
+    const before = changes.length;
+    const result = await run([
+      "connect",
+      "custom",
+      "--source",
+      "analytics",
+      "--url",
+      "https://example.test",
+      "--local",
+      "--json",
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(changes.length).toBe(before);
+  });
   test("an identifier that names nothing exits non-zero with a plain message", async () => {
     const cases = [
       [

@@ -23,6 +23,18 @@ export const describe = (d: Delivery) => ({
   durationMs: d.lastDurationMillis,
   outcome: d.lastOutcome,
 });
+// A cancellation can settle a replay before dispatch. Only report a
+// response if a new attempt has happened since the replay was requested.
+export const afterAttempt = (delivery: Delivery, after: number) => {
+  if (delivery.attemptCount > after) return describe(delivery);
+  if (delivery.status === "pending") return undefined;
+  return {
+    ...describe(delivery),
+    responseStatus: null,
+    durationMs: null,
+    outcome: null,
+  };
+};
 export const wait = Effect.fn("DeliveryResult.wait")(function* (
   api: ApiClient,
   environmentId: EnvironmentId,
@@ -33,8 +45,8 @@ export const wait = Effect.fn("DeliveryResult.wait")(function* (
   return yield* Effect.gen(function* () {
     while (true) {
       const { delivery } = yield* read;
-      if (delivery.attemptCount > after || delivery.status !== "pending")
-        return describe(delivery);
+      const result = afterAttempt(delivery, after);
+      if (result) return result;
       yield* Effect.sleep("250 millis");
     }
   }).pipe(
