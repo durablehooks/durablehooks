@@ -4,18 +4,16 @@
  * feature tile has one under its text.
  *
  * The lines are data (`Line` and `Part` in `Content.ts`), drawn with the
- * component library's own dot, badge and button, so a picture of the
+ * component library's own dot and badge, so a picture of the
  * product looks like the product.
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
-import { buttonVariants } from "#ui/button";
 import * as Icons from "#ui/icons";
 import { Dot, type Tone } from "#ui/status";
 import type { DotState, Line, Part } from "../Content.ts";
 import { Emblem } from "./Emblem.ts";
-import { Icon } from "./Icon.ts";
 
 const dotTones: Readonly<Record<DotState, Tone>> = {
   delivered: "success",
@@ -23,29 +21,6 @@ const dotTones: Readonly<Record<DotState, Tone>> = {
   failed: "destructive",
   none: "none",
 };
-
-/** How long each bar of the trace is, and where it starts. */
-const bars = {
-  1: "w-4.5",
-  2: "ml-4.5 w-9",
-  3: "ml-10.5 w-24",
-} as const;
-
-/**
- * Something that looks like a button and is not one: it is part of a
- * picture, so it is a `span`, which nothing can focus or press.
- */
-export const PictureButton = <M>(
-  h: Html.H<M>,
-  options: { readonly primary?: boolean | undefined } = {},
-) =>
-  h.span.class(
-    buttonVariants({
-      variant: options.primary === true ? "default" : "outline",
-      size: "sm",
-      class: cn("pointer-events-none h-6 px-2"),
-    }),
-  );
 
 const PreviewPart = <M>(h: Html.H<M>, part: Part) => {
   switch (part._) {
@@ -71,22 +46,6 @@ const PreviewPart = <M>(h: Html.H<M>, part: Part) => {
       return Icons.ShortArrow(h).class(cn("shrink-0 text-input"));
     case "spacer":
       return h.span.class(cn("flex-1"));
-    case "button":
-      return PictureButton(h, { primary: part.primary }).children(
-        part.icon !== undefined && Icon(h, part.icon, 12),
-        part.text,
-      );
-    case "label":
-      return h.span
-        .class(cn("w-14.5 shrink-0 text-muted-foreground"))
-        .children(part.text);
-    case "bar":
-      return h.span.class(
-        cn(
-          "block h-1.5 shrink-0 rounded-full bg-faint-foreground",
-          bars[part.step],
-        ),
-      );
     case "marks":
       return h.span
         .class(cn("inline-flex items-center gap-2"))

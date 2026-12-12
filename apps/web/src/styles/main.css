@@ -201,7 +201,7 @@
    * A pulse along a wire: a short dash that travels the length of a path
    * whose `stroke-dasharray` and `stroke-dashoffset` are set as attributes.
    */
-  --animate-flow: flow 3.6s linear infinite;
+  --animate-flow: flow 2.4s linear infinite;
 
   @keyframes flow {
     to {
@@ -276,12 +276,12 @@
   background:
     radial-gradient(
       560px 320px at 20% 0,
-      color-mix(in srgb, var(--inbound-from) 15%, transparent),
+      color-mix(in srgb, var(--inbound-from) 6%, transparent),
       transparent 70%
     ),
     radial-gradient(
       560px 320px at 80% 0,
-      color-mix(in srgb, var(--outbound-to) 13%, transparent),
+      color-mix(in srgb, var(--outbound-from) 7%, transparent),
       transparent 70%
     ),
     var(--background);
@@ -375,6 +375,51 @@
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
     }
+  }
+}
+
+/* Align the header with the wide diagram on larger screens. */
+@utility suite-header {
+  @media (width >= 1080px) {
+    padding-inline: max(28px, (100% - 1224px) / 2);
+  }
+}
+/* The shared hub stays readable even when the paths shrink to phone width. */
+@utility suite-width {
+  max-width: 1280px;
+}
+@utility suite-title {
+  font-size: clamp(3rem, 7.2vw, 6.5rem);
+  line-height: 1.04;
+  letter-spacing: -0.075em;
+  @media (width < 560px) {
+    font-size: clamp(2.8rem, 14vw, 4rem);
+  }
+}
+@utility suite-chip {
+  width: clamp(8rem, 15vw, 12.5rem);
+  @media (width < 560px) {
+    width: clamp(5.25rem, 25vw, 7rem);
+    & svg {
+      width: 13px;
+    }
+  }
+}
+@utility suite-reverse {
+  animation-direction: reverse;
+}
+@utility suite-map {
+  &:has(.suite-motion[open]) [data-slot="flow"] {
+    animation-play-state: paused;
+  }
+}
+@utility suite-motion {
+  & summary::-webkit-details-marker {
+    display: none;
+  }
+  &[open] summary > span:first-child,
+  &:not([open]) summary > span:last-child {
+    display: none;
   }
 }
 

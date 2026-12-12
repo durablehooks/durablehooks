@@ -133,108 +133,92 @@ export const startFree: Action = { label: "Start for free", link: "signUp" };
 /** What starting costs, under each invitation to start. */
 export const startFreeNote = "Free to start. No credit card required.";
 
-/**
- * The top of the home page. The headline's two verbs are each filled with
- * their direction's gradient: blue for what arrives, orange for what is
- * delivered on to your app.
- */
+/** The diagram shows both sides of the same delivery. */
 export const hero = {
-  headline: {
-    receive: "Receive",
-    between: " and ",
-    deliver: "deliver",
-    after: " webhooks, reliably",
-  },
-  lede: tagline,
+  headline: "Webhooks, ",
+  accent: "handled.",
+  lede: "Receive, deliver and debug webhooks in one place.",
+  scope: "From localhost to production.",
   start: startFree,
-  docs: { label: "Read docs", link: "docs" } satisfies Action,
-  note: startFreeNote,
+  setup: { label: "Set up with an agent", link: "setup" },
+  note: "10,000 webhooks free each month · No credit card required",
+  shortcuts: [
+    { icon: "ChartGantt", label: "Trace deliveries", link: "inspect" },
+    { icon: "Replay", label: "Replay failures", link: "deliver" },
+    { icon: "Terminal", label: "Test locally", link: "local" },
+  ],
+  proof: [
+    {
+      icon: "Globe",
+      title: "Stored before the 2xx",
+      body: "Accept webhooks while your app is down.",
+      link: "receiving",
+    },
+    {
+      icon: "ShieldCheck",
+      title: "Signature checks",
+      body: "Block forged events before they reach your app.",
+      link: "verification",
+    },
+    {
+      icon: "Refresh",
+      title: "Automatic retries",
+      body: "Nine retries by default for your API.",
+      link: "retries",
+    },
+  ],
 } as const;
+
+export const setupMethods = [
+  {
+    title: "Coding agent",
+    steps: [
+      "Open Get started and choose Copy agent prompt.",
+      "Paste it into your coding agent to add a signed webhook route.",
+      "Send a test event and connect the route. Set the signing secret in your app’s environment, then replay the event to check the response.",
+    ],
+    link: "quickstart",
+    action: "Read the quickstart",
+  },
+  {
+    title: "Dashboard",
+    steps: [
+      "In Get started, choose Test event, then Send test event.",
+      "Enter your public URL and choose Connect.",
+      "Open the timeline to see your app’s response.",
+    ],
+    link: "quickstart",
+    action: "Follow the dashboard steps",
+  },
+  {
+    title: "Terminal",
+    steps: [
+      "Choose curl in Get started.",
+      "Copy the command and run it in your terminal.",
+      "Open the request in the dashboard to inspect the JSON and headers.",
+    ],
+    link: "receiving",
+    action: "See how to post a webhook",
+  },
+] as const;
 
 /** The heading over the row of providers' logos. */
 export const providersHeading = "Works with every provider";
 
-/**
- * One piece of a code sample: plain text, or text drawn as a string, a
- * number or punctuation, or a run of a command's output, drawn fainter.
- */
-export type CodePart =
-  | string
-  | { readonly _: "string"; readonly text: string }
-  | { readonly _: "number"; readonly text: string }
-  | { readonly _: "punctuation"; readonly text: string }
-  | { readonly _: "output"; readonly parts: ReadonlyArray<CodePart> };
-
-export interface ToolCard {
-  readonly icon: IconName;
-  readonly title: string;
-  readonly body: string;
-  readonly more: Action;
-  readonly code: ReadonlyArray<CodePart>;
-}
-
-const str = (value: string): CodePart => ({ _: "string", text: value });
-const punctuation = (value: string): CodePart => ({
-  _: "punctuation",
-  text: value,
-});
-const output = (...parts: ReadonlyArray<CodePart>): CodePart => ({
-  _: "output",
-  parts,
-});
-
-/** "Tools for the way you work": each card, and what using it looks like. */
+/** An example in a local environment already connected to a Stripe source. */
 export const tools = {
-  heading: "Tools for the way you work",
-  lede: "Test locally, keep routing in your repo, script the rest.",
-  cards: [
-    {
-      icon: "Terminal",
-      title: "CLI",
-      body: "Deliver to localhost, and send test events.",
-      more: { label: "Install the CLI", link: "cli" },
-      // What a person runs: their local environment by its slug, a machine
-      // listening for its `via: "listen"` destinations, and a test event.
-      code: [
-        punctuation("$"),
-        " dh use k3x9m2pq7wzt\n",
-        punctuation("$"),
-        " dh listen\n",
-        punctuation("$"),
-        " dh trigger stripe invoice.paid",
-      ],
-    },
-    {
-      icon: "FileCode",
-      title: "Config as code",
-      body: "Routing in one TypeScript file, applied from CI.",
-      more: { label: "See the config", link: "config" },
-      // Broken after each source, so the longest line fits the card.
-      code: [
-        "connections: [\n  { source: ",
-        str('"stripe"'),
-        ",\n    destination: ",
-        str('"api"'),
-        " },\n  { source: ",
-        str('"github"'),
-        ",\n    destination: ",
-        str('"deploy"'),
-        " },\n]",
-      ],
-    },
-    {
-      icon: "Braces",
-      title: "API",
-      body: "An environment's webhooks, routing, issues and secrets, with an API key.",
-      more: { label: "Use an API key", link: "apiKeys" },
-      // A search of the environment's requests, broken so it fits the card.
-      code: [
-        punctuation("GET"),
-        " /v1/environments/\n  env_01JD…/requests\n  ?q=",
-        str("data.object.customer:cus_8x2f"),
-      ],
-    },
-  ] satisfies ReadonlyArray<ToolCard>,
+  heading: "Stripe webhooks on localhost.",
+  lede: "Test your payment handler before you deploy. Forward live events to your laptop or trigger a test event.",
+  more: { label: "Set up local forwarding", link: "localDocs" },
+  resources: [
+    { label: "Routing as code", link: "config" },
+    { label: "API keys", link: "apiKeys" },
+    { label: "CLI reference", link: "cli" },
+  ],
+  command: "$ dh listen",
+  event: "stripe · invoice.paid",
+  route: "POST /billing",
+  response: "200 OK · 84 ms",
 } as const;
 
 /** One reason Durablehooks is safe to depend on, under its brand's logo. */
@@ -275,7 +259,7 @@ export const production = {
 
 /** The last band of the home page: one more invitation to start. */
 export const closing = {
-  heading: "Get your first webhook through in minutes",
+  heading: "Receive your first webhook.",
   note: startFreeNote,
   start: startFree,
   pricing: { label: "View pricing", link: "pricing" } satisfies Action,
@@ -339,14 +323,6 @@ export type Part =
   | { readonly _: "dot"; readonly state: DotState }
   | { readonly _: "arrow" }
   | { readonly _: "spacer" }
-  | {
-      readonly _: "button";
-      readonly text: string;
-      readonly primary: boolean;
-      readonly icon?: IconName;
-    }
-  | { readonly _: "label"; readonly text: string }
-  | { readonly _: "bar"; readonly step: 1 | 2 | 3 }
   | { readonly _: "marks"; readonly marks: ReadonlyArray<Mark> };
 
 export interface Line {
@@ -403,8 +379,8 @@ export const receive: FeatureBand = {
   id: "receive",
   direction: "in",
   kicker: { icon: "ArrowDownLeft", text: "Receive" },
-  heading: "Receive webhooks from any provider",
-  lede: "Give each provider a Durablehooks URL. Every webhook is stored, then delivered to your app.",
+  heading: "Stop forged webhooks.",
+  lede: "Turn on signature checks for Stripe, GitHub or Shopify. Hold invalid requests for review before they can change an order.",
   tiles: [
     {
       icon: "Split",
@@ -414,21 +390,6 @@ export const receive: FeatureBand = {
         line(bold("stripe"), arrow, clip("api.acme.dev")),
         line(bold("stripe"), arrow, clip("audit.acme.dev")),
         line(bold("github"), arrow, clip("deploy.acme.dev")),
-      ),
-    },
-    {
-      icon: "ShieldCheck",
-      title: "Verify signatures",
-      body: "Built in for Stripe, GitHub, GitLab, Shopify, Svix and Standard Webhooks.",
-      preview: lines(
-        line(clip("stripe-signature")),
-        line(clip("t=1795813200,v1=5257a869e7ec…")),
-        line(
-          dot("delivered"),
-          bold("Verified"),
-          spacer,
-          faint("a forged one gets a 401"),
-        ),
       ),
     },
     {
@@ -451,6 +412,12 @@ export const receive: FeatureBand = {
         ),
       ),
     },
+    {
+      icon: "ScanSearch",
+      title: "Inspect every request",
+      body: "Payload, headers, response and timing, live.",
+      preview: { _: "live" },
+    },
   ],
 };
 
@@ -458,8 +425,8 @@ export const deliver: FeatureBand = {
   id: "deliver",
   direction: "out",
   kicker: { icon: "ArrowUpRight", text: "Deliver" },
-  heading: "Reliability you don't have to build",
-  lede: "Deliveries to your app are signed, retried and traced.",
+  heading: "Replay only what failed.",
+  lede: "Billing went down, but the audit log got the event. After the fix, replay billing without writing to the log twice.",
   tiles: [
     {
       icon: "Refresh",
@@ -492,33 +459,6 @@ export const deliver: FeatureBand = {
       ),
     },
     {
-      icon: "History",
-      title: "Replay any webhook",
-      body: "One at a time or in bulk, from the dashboard or the API.",
-      preview: lines(
-        line(
-          dot("failed"),
-          bold("37 failed"),
-          clip("in the last hour", false),
-          spacer,
-          {
-            _: "button",
-            text: "Replay all",
-            primary: true,
-            icon: "Replay",
-          },
-        ),
-        line(clip("dlv_01M8E3F2"), bold("api"), spacer, faint("503", true)),
-        line(clip("dlv_01M8E3D9"), bold("api"), spacer, faint("503", true)),
-      ),
-    },
-    {
-      icon: "ScanSearch",
-      title: "Inspect every request",
-      body: "Payload, headers, response and timing, live.",
-      preview: { _: "live" },
-    },
-    {
       icon: "Signature",
       title: "Signed deliveries",
       body: "A secret per destination, so your app knows it came from us.",
@@ -546,31 +486,6 @@ export const deliver: FeatureBand = {
         ),
         line(clip("37 deliveries · 52 failed attempts", false)),
         line(faint("Sent to"), { _: "marks", marks: alertChannels }),
-      ),
-    },
-    {
-      icon: "ChartGantt",
-      title: "Trace every delivery",
-      body: "Follow one webhook from arrival to response.",
-      preview: lines(
-        line(
-          { _: "label", text: "Received" },
-          { _: "bar", step: 1 },
-          spacer,
-          faint("4 ms", true),
-        ),
-        line(
-          { _: "label", text: "Queued" },
-          { _: "bar", step: 2 },
-          spacer,
-          faint("11 ms", true),
-        ),
-        line(
-          { _: "label", text: "Delivered" },
-          { _: "bar", step: 3 },
-          spacer,
-          faint("142 ms", true),
-        ),
       ),
     },
   ],

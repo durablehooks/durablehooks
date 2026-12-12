@@ -22,7 +22,7 @@ export const llmsTxtPath = "/llms.txt";
 export const llmsFullTxtPath = "/llms-full.txt";
 
 /** The headline, as one line of text. */
-const headline = `${hero.headline.receive}${hero.headline.between}${hero.headline.deliver}${hero.headline.after}`;
+const headline = `${hero.headline}${hero.accent}`;
 
 /** The site's `llms.txt`, its links whole on `origin` when it is known. */
 export const llmsTxt = (manifest: Manifest, origin = ""): string =>
@@ -33,7 +33,7 @@ export const llmsTxt = (manifest: Manifest, origin = ""): string =>
     "",
     "## Site",
     "",
-    `- [Home](${origin}/): ${headline}.`,
+    `- [Home](${origin}/): ${headline}`,
     `- [Pricing](${origin}/pricing): ${pricingHead.description}`,
     `- [Every docs page in one file](${origin}${llmsFullTxtPath}): ${manifest.title}, as Markdown.`,
     "",

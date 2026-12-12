@@ -1,0 +1,2667 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!--
+  Open this file directly in a browser. The two controls above the site compare
+  hero treatments. Both use the same simulated deliveries and customer portal.
+  This is a design study. Product availability, CLI installation and pricing
+  are illustrative. The site navigation points to the public site and GitHub.
+-->
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Durablehooks — Webhooks, handled.</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      #page {
+        font:
+          16px/1.48 -apple-system,
+          BlinkMacSystemFont,
+          "Helvetica Neue",
+          Arial,
+          sans-serif;
+        letter-spacing: -0.02em;
+        color: #18181b;
+        background: white;
+        overflow: hidden;
+        --line: #e9e9ef;
+        --grey: #595963;
+      }
+      h1,
+      h2,
+      p,
+      pre {
+        margin: 0;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      button {
+        cursor: pointer;
+        background: none;
+        color: inherit;
+        font: inherit;
+        border: none;
+        padding: 0;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #6f61e3;
+        outline-offset: 3px;
+      }
+      header,
+      footer,
+      .brand,
+      nav,
+      .ctas,
+      .top,
+      .receipt,
+      .item,
+      .save,
+      label,
+      .own > div {
+        display: flex;
+        align-items: center;
+      }
+      header,
+      footer {
+        height: 70px;
+        padding: 0 max(5%, (100% - 1190px)/2);
+        gap: 26px;
+        font-size: 14px;
+        color: #55555e;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        color: #141417;
+        letter-spacing: -0.045em;
+        font-size: 19px;
+        gap: 9px;
+      }
+      .brand i {
+        display: grid;
+        place-items: center;
+        background: #18181b;
+        border-radius: 7px;
+        color: white;
+        width: 29px;
+        height: 29px;
+      }
+      .brand svg {
+        width: 19px;
+        height: 19px;
+      }
+      nav {
+        gap: 26px;
+        margin-left: 18px;
+      }
+      .signin,
+      footer .brand {
+        margin-left: auto;
+      }
+      header details {
+        display: none;
+      }
+      .dark,
+      .light,
+      .save button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: #18181b;
+        color: white;
+        padding: 0 22px;
+        height: 46px;
+        border-radius: 8px;
+        font-size: 16px;
+        font-weight: 550;
+        letter-spacing: -0.02em;
+      }
+      .light {
+        background: white;
+        box-shadow: 0 0 0 1px #dadadf inset;
+        color: #18181b;
+      }
+      .dark:hover,
+      .save button:hover {
+        background: #38383e;
+        text-decoration: none;
+      }
+      .light:hover {
+        background: #f8f8fa;
+        text-decoration: none;
+      }
+      header .dark {
+        height: 35px;
+        font-size: 14px;
+        padding: 0 15px;
+      }
+      .hero,
+      .own {
+        text-align: center;
+        position: relative;
+        isolation: isolate;
+        background:
+          radial-gradient(ellipse at 14% -10%, #dcecff, transparent 40%),
+          radial-gradient(ellipse at 86% -10%, #ffdfec, transparent 40%);
+        padding: clamp(58px, 7vw, 105px) 20px 46px;
+      }
+      .hero:before,
+      .own:before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background: radial-gradient(#7d78a647 0.9px, transparent 1px)
+          center/20px 20px;
+        mask-image: linear-gradient(black, transparent 93%);
+      }
+      h1 {
+        font-weight: 670;
+        font-size: clamp(52px, 7.35vw, 106px);
+        line-height: 1.06;
+        letter-spacing: -0.078em;
+      }
+      h1 span {
+        background: linear-gradient(
+          105deg,
+          #3585ff 5%,
+          #7941ee 36%,
+          #ea3088 69%,
+          #ff6d2d
+        );
+        color: transparent;
+        background-clip: text;
+        padding-right: 0.055em;
+      }
+      .hero p,
+      .own p {
+        font-size: clamp(17px, 1.55vw, 22px);
+        line-height: 1.48;
+        color: var(--grey);
+        margin: 20px auto 0;
+        text-wrap: balance;
+      }
+      .ctas {
+        justify-content: center;
+        gap: 12px;
+        margin-top: 28px;
+      }
+      .hero small {
+        display: block;
+        color: #676771;
+        margin-top: 13px;
+      }
+      .Stripe,
+      .top svg {
+        color: #635bff;
+      }
+      .Shopify {
+        color: #81ae38;
+      }
+      section {
+        display: grid;
+        grid-template-columns: 41% 51%;
+        gap: 8%;
+        align-items: center;
+        width: 90%;
+        max-width: 1110px;
+        margin: auto;
+        padding: clamp(56px, 7vw, 104px) 0;
+        border-bottom: 1px solid var(--line);
+        --accent: #534adb;
+        --wash: #e1eaff;
+      }
+      section:nth-of-type(even) {
+        grid-template-columns: 51% 41%;
+      }
+      section:nth-of-type(even) .copy {
+        order: 2;
+      }
+      #send {
+        --accent: #c9431b;
+        --wash: #ffe3cf;
+      }
+      #observe {
+        --accent: #b12772;
+        --wash: #fbe1f1;
+      }
+      #develop {
+        --accent: #7043cc;
+        --wash: #e9e2ff;
+        border: none;
+      }
+      .label {
+        font-weight: 600;
+        color: var(--accent);
+        font-size: 15px;
+        margin-bottom: 14px;
+      }
+      h2 {
+        font-size: clamp(34px, 3.7vw, 54px);
+        letter-spacing: -0.061em;
+        font-weight: 640;
+        line-height: 1.06;
+        text-wrap: balance;
+      }
+      .copy p {
+        margin: 18px 0 0;
+        color: var(--grey);
+        font-size: clamp(17px, 1.45vw, 21px);
+        text-wrap: pretty;
+      }
+      .more {
+        display: inline-block;
+        margin-top: 22px;
+        font-weight: 550;
+        font-size: 15px;
+      }
+      .art {
+        position: relative;
+        isolation: isolate;
+        padding: 0 4%;
+      }
+      .art:before {
+        content: "";
+        position: absolute;
+        inset: -15% -6%;
+        background: radial-gradient(
+          ellipse closest-side,
+          var(--wash) 35%,
+          transparent 100%
+        );
+        z-index: -1;
+      }
+      .window {
+        background: white;
+        box-shadow:
+          0 14px 34px #2020380b,
+          0 3px 8px #20203806;
+        border-radius: 14px;
+        border: 1px solid #dfdfe7;
+        overflow: hidden;
+        font-size: 15px;
+      }
+      .top,
+      .receipt,
+      .item {
+        padding: 0 21px;
+        gap: 10px;
+        height: 54px;
+      }
+      .top {
+        border-bottom: 1px solid var(--line);
+      }
+      .top span,
+      .item time,
+      .receipt span {
+        margin-left: auto;
+        color: #646470;
+        font-size: 13px;
+      }
+      .item time,
+      code,
+      .url,
+      label,
+      pre,
+      .span,
+      .attr {
+        font:
+          13px/1.55 Menlo,
+          monospace;
+        letter-spacing: -0.03em;
+      }
+      .item {
+        height: 48px;
+      }
+      .item i,
+      .receipt span,
+      .item code {
+        font-style: normal;
+        color: #08784e;
+        background: #e5faef;
+        border-radius: 5px;
+        padding: 2px 6px;
+        font-size: 12px;
+        font-weight: 550;
+      }
+      .item i {
+        display: grid;
+        place-items: center;
+        width: 21px;
+        height: 21px;
+        border-radius: 50%;
+        position: relative;
+      }
+      .red i,
+      .red code {
+        color: #c03240;
+        background: #ffeeef;
+      }
+      .item + .item i:before {
+        content: "";
+        height: 25px;
+        border-left: 1px dashed #c8c8d0;
+        position: absolute;
+        bottom: calc(100% + 1px);
+      }
+      .receipt {
+        border-top: 1px solid var(--line);
+        background: #fcfcfd;
+      }
+      .form {
+        padding: 15px 21px;
+      }
+      .form small {
+        display: block;
+        color: #55555c;
+        margin-bottom: 5px;
+      }
+      .url {
+        border: 1px solid #dddde4;
+        border-radius: 6px;
+        padding: 7px 10px;
+        margin-bottom: 14px;
+      }
+      label {
+        gap: 8px;
+        margin: 6px 0;
+        cursor: pointer;
+      }
+      input {
+        accent-color: #18181b;
+        margin: 0;
+        width: 15px;
+        height: 15px;
+      }
+      .save {
+        gap: 13px;
+        font-size: 12px;
+        margin-top: 15px;
+        color: #666673;
+      }
+      .save button {
+        height: 33px;
+        font-size: 13px;
+        padding: 0 14px;
+        border-radius: 6px;
+      }
+      .save button:disabled {
+        opacity: 0.5;
+      }
+      .scale {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        color: #686875;
+        padding: 9px 72px 4px 39%;
+      }
+      .span {
+        display: grid;
+        width: 100%;
+        grid-template-columns: 38% 1fr 53px;
+        text-align: left;
+        padding: 0 17px;
+        height: 33px;
+        align-items: center;
+      }
+      .span i {
+        height: 100%;
+        background: repeating-linear-gradient(
+          90deg,
+          #eeeef4 0 1px,
+          transparent 1px 50%
+        );
+        border-right: 1px solid #eeeef4;
+        position: relative;
+      }
+      .span i b {
+        position: absolute;
+        height: 10px;
+        top: calc(50% - 5px);
+        border-radius: 3px;
+        background: var(--c);
+      }
+      .span time {
+        text-align: right;
+      }
+      .span[aria-pressed="true"],
+      .span:hover {
+        background: #f7f7fc;
+        box-shadow: inset 3px 0 var(--c);
+      }
+      .attr {
+        border-top: 1px solid var(--line);
+        padding: 12px 17px;
+        color: #565665;
+      }
+      .terminal {
+        color: #f6f5ff;
+        background: #191923;
+        border: none;
+      }
+      .terminal .top {
+        height: 44px;
+        background: #232330;
+        border-color: #353543;
+        gap: 6px;
+      }
+      .terminal .top span {
+        color: #c2c1d3;
+      }
+      .terminal .top i {
+        width: 9px;
+        height: 9px;
+        background: #585866;
+        border-radius: 50%;
+      }
+      pre {
+        padding: 22px;
+        font-size: 15px;
+        line-height: 1.9;
+      }
+      pre em {
+        color: #c2a3ff;
+        font-style: normal;
+      }
+      pre strong {
+        color: #80e2b8;
+        font-weight: 500;
+      }
+      pre b {
+        display: inline-block;
+        width: 7px;
+        height: 15px;
+        background: #c2a3ff;
+        vertical-align: middle;
+      }
+      .own {
+        padding: 80px 20px;
+        border-top: 1px solid var(--line);
+        background:
+          radial-gradient(ellipse at 15% 110%, #dcecff, transparent 55%),
+          radial-gradient(ellipse at 90% 115%, #ffe2ee, transparent 55%);
+      }
+      .own > div {
+        justify-content: center;
+        gap: 14px;
+      }
+      .own svg {
+        width: 31px;
+        height: 31px;
+        margin-bottom: 19px;
+      }
+      .own svg + svg {
+        color: #f5841f;
+      }
+      .own p {
+        font-size: 18px;
+      }
+      footer {
+        border-top: 1px solid var(--line);
+      }
+      footer .brand {
+        margin: 0 auto 0 0;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .play .last,
+        .play .receipt span,
+        .play pre {
+          animation: appear 0.45s ease-out both;
+        }
+        .play .last {
+          animation-delay: 0.32s;
+        }
+        .play .receipt span {
+          animation-delay: 0.73s;
+        }
+        .play pre b {
+          animation: blink 1s steps(1) infinite;
+        }
+        .play .span i b {
+          animation: grow 0.65s ease-out;
+          transform-origin: left;
+        }
+        .play .form label {
+          animation: appear 0.3s both;
+        }
+        .play label:nth-of-type(2) {
+          animation-delay: 0.12s;
+        }
+        .play label:nth-of-type(3) {
+          animation-delay: 0.24s;
+        }
+      }
+      @keyframes blink {
+        50% {
+          opacity: 0;
+        }
+      }
+      @keyframes grow {
+        from {
+          transform: scaleX(0);
+        }
+      }
+      @keyframes appear {
+        from {
+          opacity: 0;
+          transform: translateY(4px);
+        }
+      }
+      @media (max-width: 940px) {
+        header,
+        footer {
+          height: 56px;
+          padding: 0 4%;
+          gap: 18px;
+          font-size: 13px;
+        }
+        nav {
+          margin: 0;
+          gap: 16px;
+        }
+        .brand {
+          font-size: 16px;
+          gap: 7px;
+        }
+        .brand i {
+          width: 24px;
+          height: 24px;
+        }
+        .hero {
+          padding: 48px 15px 28px;
+        }
+        .hero p {
+          font-size: 16px;
+          margin-top: 14px;
+        }
+        .ctas {
+          margin-top: 20px;
+        }
+        .dark,
+        .light {
+          height: 40px;
+          font-size: 14px;
+          padding: 0 17px;
+        }
+        .hero small {
+          font-size: 12px;
+          margin-top: 10px;
+        }
+        section {
+          padding: 37px 0;
+          width: 91%;
+          grid-template-columns: 40% 54%;
+          gap: 6%;
+        }
+        section:nth-of-type(even) {
+          grid-template-columns: 54% 40%;
+        }
+        .art {
+          padding: 0;
+        }
+        .label,
+        .more {
+          font-size: 13px;
+        }
+        .label {
+          margin-bottom: 9px;
+        }
+        .copy p {
+          font-size: 15px;
+          margin-top: 12px;
+        }
+        .more {
+          margin-top: 14px;
+        }
+        h2 {
+          font-size: 31px;
+        }
+        .window {
+          font-size: 13px;
+          border-radius: 11px;
+        }
+        .top,
+        .receipt,
+        .item {
+          padding: 0 14px;
+          height: 40px;
+          gap: 7px;
+        }
+        .item {
+          height: 38px;
+        }
+        .item + .item i:before {
+          height: 15px;
+        }
+        .top span,
+        .item time,
+        .receipt span,
+        .span,
+        .attr,
+        .url,
+        label,
+        .save {
+          font-size: 11px;
+        }
+        .form {
+          padding: 10px 14px;
+        }
+        .url {
+          padding: 5px 8px;
+          margin-bottom: 8px;
+        }
+        .save {
+          margin-top: 8px;
+        }
+        .save button {
+          font-size: 12px;
+          height: 28px;
+        }
+        .span {
+          padding: 0 10px;
+          height: 26px;
+          grid-template-columns: 38% 1fr 43px;
+        }
+        .scale {
+          padding: 5px 52px 2px 39%;
+        }
+        .attr {
+          padding: 9px 10px;
+        }
+        pre {
+          font-size: 13px;
+          padding: 16px;
+          line-height: 1.65;
+        }
+        .own {
+          padding: 41px 17px;
+        }
+        .own p {
+          font-size: 15px;
+          margin-top: 11px;
+        }
+        .own svg {
+          width: 25px;
+          height: 25px;
+          margin-bottom: 11px;
+        }
+      }
+      @media (max-width: 660px) {
+        header > nav,
+        .signin {
+          display: none;
+        }
+        header .dark {
+          margin-left: auto;
+        }
+        header details {
+          display: block;
+          position: relative;
+          z-index: 5;
+        }
+        summary {
+          cursor: pointer;
+          list-style: none;
+          font-size: 20px;
+        }
+        summary::-webkit-details-marker {
+          display: none;
+        }
+        details nav {
+          position: absolute;
+          top: 38px;
+          right: 0;
+          display: grid;
+          background: white;
+          border: 1px solid #ddd;
+          border-radius: 10px;
+          padding: 18px 26px;
+          min-width: 145px;
+          box-shadow: 0 10px 24px #18182512;
+        }
+        .hero {
+          padding: 46px 17px 25px;
+        }
+        h1 {
+          font-size: clamp(51px, 13vw, 66px);
+          line-height: 0.99;
+          text-wrap: balance;
+        }
+        .hero p {
+          font-size: 16px;
+          max-width: 380px;
+          margin-top: 18px;
+        }
+        .hero p br {
+          display: none;
+        }
+        section,
+        section:nth-of-type(even) {
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 24px;
+          max-width: 436px;
+          width: 88%;
+          padding: 39px 0;
+        }
+        section:nth-of-type(even) .copy {
+          order: 0;
+        }
+        .copy p {
+          font-size: 16px;
+        }
+        .own p {
+          max-width: 335px;
+        }
+        .own h2 {
+          font-size: 33px;
+        }
+        .own .ctas {
+          gap: 8px;
+        }
+        footer {
+          gap: 10px;
+          font-size: 12px;
+        }
+        footer .brand {
+          font-size: 14px;
+        }
+        .span {
+          font-size: clamp(10px, 3vw, 12px);
+        }
+      }
+      @media (max-width: 365px) {
+        header,
+        footer {
+          gap: 8px;
+        }
+        .brand {
+          font-size: 14px;
+        }
+        .dark,
+        .light,
+        header .dark {
+          font-size: 13px;
+          padding-inline: 12px;
+        }
+        .top,
+        .receipt,
+        .item {
+          padding-inline: 9px;
+        }
+        .item time {
+          font-size: 10px;
+        }
+        .item {
+          gap: 4px;
+          font-size: 12px;
+        }
+        footer .brand i {
+          display: none;
+        }
+      }
+      #page {
+        color-scheme: light;
+      }
+      h1 {
+        letter-spacing: -0.069em;
+        word-spacing: 0.035em;
+      }
+      .play .last,
+      .play .receipt span {
+        animation-name: lightup;
+      }
+      @keyframes lightup {
+        from {
+          opacity: 0.55;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      .art:before {
+        inset: -12% 0;
+      }
+      .hero h1 span {
+        padding-left: 0.035em;
+      }
+      .hero {
+        background:
+          radial-gradient(ellipse at 21% -10%, #eaf2ff, transparent 44%),
+          radial-gradient(ellipse at 82% -18%, #f5ebff, transparent 52%);
+        padding-top: clamp(50px, 6vw, 88px);
+      }
+      .hero:before {
+        opacity: 0.64;
+      }
+      .hero h1 span {
+        background-image: linear-gradient(109deg, #3079fb, #6741df 80%);
+      }
+      .hero p {
+        font-size: clamp(18px, 1.7vw, 24px);
+        letter-spacing: -0.028em;
+        line-height: 1.38;
+      }
+      .proof {
+        border-block: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        padding: 29px max(4%, (100% - 1150px)/2);
+        gap: 25px;
+      }
+      .proof a {
+        display: flex;
+        gap: 13px;
+        align-items: flex-start;
+        justify-content: center;
+      }
+      .proof a:hover {
+        text-decoration: none;
+      }
+      .proof a:hover b {
+        text-decoration: underline;
+      }
+      .proof svg {
+        width: 22px;
+        height: 22px;
+        color: #534fc5;
+        flex-shrink: 0;
+      }
+      .proof b {
+        font-weight: 600;
+        letter-spacing: -0.026em;
+      }
+      .proof small {
+        display: block;
+        font-size: 14px;
+        color: var(--grey);
+        margin-top: 3px;
+      }
+      .switch,
+      .modes {
+        display: flex;
+        gap: 4px;
+        padding: 4px;
+        background: #f3f3f7;
+        border-radius: 9px;
+      }
+      .switch {
+        margin: 15px 18px 6px;
+      }
+      .switch button,
+      .modes button {
+        border-radius: 6px;
+        padding: 7px 12px;
+        font-size: 13px;
+        font-weight: 540;
+        color: #595961;
+        flex: 1;
+      }
+      .switch [aria-pressed="true"],
+      .modes [aria-pressed="true"] {
+        background: white;
+        color: #141419;
+        box-shadow: 0 1px 4px #2424311b;
+      }
+      .explain {
+        height: 96px;
+        padding: 14px 22px;
+        color: var(--grey);
+      }
+      .receipt .held {
+        color: #993828;
+        background: #fff0ef;
+      }
+      .again {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border-top: 1px solid var(--line);
+        padding: 13px 17px;
+        color: #555562;
+        font-size: 13px;
+      }
+      .again button {
+        padding: 7px 12px;
+        background: #18181b;
+        color: white;
+        border-radius: 6px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .again button:disabled {
+        opacity: 0.65;
+      }
+      .trace .span {
+        height: 38px;
+      }
+      .trace .span span {
+        font-family: -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+        font-size: 14px;
+      }
+      .attr {
+        color: #41414c;
+      }
+      .trace .span[aria-pressed="true"] {
+        background: #f6f6fc;
+      }
+      .trace .scale {
+        padding-left: 39%;
+      }
+      #setup {
+        padding: 74px 20px 85px;
+        text-align: center;
+        background: #f9f9fc;
+        border-top: 1px solid var(--line);
+      }
+      #setup h2,
+      .own h2 {
+        font-size: clamp(31px, 3.1vw, 47px);
+      }
+      .modes {
+        max-width: 390px;
+        background: #ebebf2;
+        margin: 27px auto 18px;
+      }
+      .modes button {
+        white-space: nowrap;
+      }
+      .quick {
+        max-width: 650px;
+        text-align: left;
+        margin: auto;
+        box-shadow: 0 8px 30px #20203808;
+      }
+      .method {
+        padding: 26px 30px;
+      }
+      .method b {
+        font-size: 19px;
+        letter-spacing: -0.036em;
+      }
+      .method p {
+        color: var(--grey);
+        line-height: 1.55;
+        margin: 10px 0 20px;
+        font-size: 16px;
+        overflow-wrap: anywhere;
+      }
+      .method pre {
+        padding: 11px 15px;
+        background: #f6f6fa;
+        color: #343445;
+        white-space: pre-wrap;
+        margin-bottom: 15px;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .method .dark {
+        height: 38px;
+        font-size: 14px;
+        padding-inline: 16px;
+      }
+      .own {
+        background: radial-gradient(
+          ellipse at 50% 122%,
+          #e5edff,
+          transparent 60%
+        );
+      }
+      .own h2 {
+        max-width: 700px;
+        margin: auto;
+      }
+      .own p {
+        font-size: 17px;
+      }
+      #develop .copy h2 {
+        max-width: 440px;
+      }
+      @media (max-width: 940px) {
+        .proof {
+          padding: 22px 4%;
+          gap: 18px;
+        }
+        .proof a {
+          gap: 8px;
+        }
+        .proof svg {
+          width: 17px;
+          height: 17px;
+          margin-top: 2px;
+        }
+        .proof b {
+          font-size: 13px;
+        }
+        .proof small {
+          font-size: 12px;
+        }
+        .proof a div {
+          line-height: 1.35;
+        }
+        .explain {
+          height: 76px;
+          padding: 12px 15px;
+        }
+        .switch {
+          margin: 12px 12px 5px;
+        }
+        .switch button {
+          font-size: 12px;
+          padding: 5px;
+        }
+        .again {
+          padding: 10px;
+          font-size: 11px;
+        }
+        .again button {
+          font-size: 11px;
+          padding: 6px 9px;
+        }
+        .trace .span {
+          height: 30px;
+        }
+        .trace .span span {
+          font-size: 12px;
+        }
+        #setup {
+          padding: 40px 18px;
+        }
+        .method {
+          padding: 18px 21px;
+        }
+        .method p {
+          font-size: 14px;
+          margin: 8px 0 14px;
+        }
+        .method b {
+          font-size: 16px;
+        }
+        .quick {
+          max-width: 560px;
+        }
+        .modes {
+          margin: 18px auto 13px;
+        }
+        .own p {
+          font-size: 15px;
+        }
+      }
+      @media (max-width: 660px) {
+        .proof {
+          grid-template-columns: 1fr;
+          padding: 24px 7%;
+          gap: 18px;
+        }
+        .proof a {
+          justify-content: flex-start;
+          gap: 12px;
+        }
+        .proof svg {
+          width: 21px;
+          height: 21px;
+        }
+        .proof b {
+          font-size: 15px;
+        }
+        .proof small {
+          font-size: 13px;
+        }
+        .modes button {
+          font-size: 12px;
+          padding: 7px 4px;
+        }
+        .hero p {
+          font-size: 17px;
+        }
+        .hero p br {
+          display: inline;
+        }
+        .hero p {
+          max-width: 336px;
+        }
+        .method {
+          padding: 17px;
+        }
+        .own h2 {
+          max-width: 395px;
+        }
+        .hero h1 {
+          max-width: 345px;
+          margin: auto;
+        }
+        .trace .span span {
+          font-size: 11px;
+        }
+        .again span {
+          flex: 1;
+        }
+        .method pre {
+          font-size: 11px;
+        }
+      }
+      .method .sample {
+        overflow-wrap: anywhere;
+      }
+      .proof a {
+        justify-content: flex-start;
+      }
+      @media (max-width: 390px) {
+        .hero .ctas {
+          gap: 7px;
+        }
+        .hero .ctas a {
+          padding-inline: 12px;
+          font-size: 13px;
+        }
+      }
+      .gh {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .gh svg {
+        width: 16px;
+      }
+      .hero {
+        background:
+          radial-gradient(ellipse at 21% -15%, #e0eeff, transparent 48%),
+          radial-gradient(ellipse at 83% -18%, #ffeadf, transparent 47%);
+        padding-top: clamp(52px, 5.75vw, 89px);
+        padding-bottom: 40px;
+      }
+      .hero h1 span {
+        background-image: linear-gradient(
+          106deg,
+          #3b78fe 6%,
+          #7345eb 38%,
+          #ee4972 73%,
+          #fe7028
+        );
+      }
+      .hero p {
+        font-size: clamp(16px, 1.48vw, 21px);
+        line-height: 1.48;
+        max-width: 740px;
+      }
+      .free {
+        color: #676774;
+        font-size: 14px;
+        margin-top: 13px;
+      }
+      .Stripe svg {
+        color: #635bff;
+      }
+      .Shopify svg {
+        color: #82aa3d;
+      }
+      @keyframes travel {
+        from {
+          stroke-dashoffset: 7;
+        }
+        to {
+          stroke-dashoffset: -105;
+        }
+      }
+      .motion {
+        display: block;
+        margin: 1px auto 0;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        font: 12px system-ui;
+        color: #666675;
+        border: 1px solid #dedee8;
+        background: white;
+      }
+      .steps,
+      .promptbar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .steps {
+        counter-reset: step;
+        margin: 15px 0;
+        gap: 19px;
+        font-size: 14px;
+      }
+      .steps span:before {
+        counter-increment: step;
+        content: counter(step);
+        display: inline-block;
+        color: #5646c5;
+        background: #eeebff;
+        width: 20px;
+        line-height: 20px;
+        border-radius: 50%;
+        font-size: 12px;
+        text-align: center;
+        margin-right: 6px;
+      }
+      .method p.sample {
+        border-left: 2px solid #c9c6ec;
+        padding: 3px 0 3px 15px;
+        font-size: 14px;
+        color: #565661;
+      }
+      .promptbar small {
+        color: #696974;
+      }
+      .later {
+        font-size: 11px;
+        padding: 7px 16px 0;
+        color: #777785;
+        border-top: 1px dashed #dadbe6;
+      }
+      .replayed {
+        animation: appear 0.22s ease-out;
+      }
+      .trace .span span {
+        white-space: nowrap;
+      }
+      .trace .span.replayed i {
+        background: none;
+        border: 0;
+      }
+      .trace .span.replayed i:before {
+        content: "↳";
+        position: absolute;
+        top: 20%;
+        left: 10%;
+        color: #999;
+      }
+      .trace .attr {
+        min-height: 40px;
+      }
+      .trace .span.replayed i b {
+        left: 35%;
+        width: 54%;
+      }
+      .again button {
+        white-space: nowrap;
+      }
+      @media (max-width: 940px) {
+        .hero {
+          padding-block: 44px 22px;
+        }
+        .free {
+          font-size: 12px;
+        }
+        .steps {
+          font-size: 12px;
+          gap: 12px;
+        }
+        .method p.sample {
+          font-size: 13px;
+        }
+        .gh {
+          font-size: 0;
+          gap: 0;
+        }
+        .gh svg {
+          width: 19px;
+        }
+        .motion {
+          margin-top: 0;
+        }
+      }
+      @media (max-width: 660px) {
+        .hero p br {
+          display: none;
+        }
+        .hero p {
+          font-size: 16px;
+          max-width: 385px;
+        }
+        .free {
+          font-size: 12px;
+          text-wrap: balance;
+        }
+        .steps {
+          display: grid;
+          gap: 7px;
+        }
+        .promptbar {
+          gap: 7px;
+        }
+        .hero h1 {
+          max-width: 365px;
+        }
+        .method .sample {
+          white-space: pre-wrap;
+        }
+        .trace .span span {
+          font-size: 11px;
+        }
+      }
+      @media (max-width: 365px) {
+        .again button {
+          font-size: 10px;
+          padding-inline: 6px;
+        }
+        .hero .ctas a {
+          font-size: 12px;
+          padding-inline: 10px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .replayed {
+          animation: none;
+        }
+        .motion {
+          display: none;
+        }
+      }
+      .hero p {
+        max-width: 750px;
+        text-wrap: balance;
+      }
+      .hero p br {
+        display: none;
+      }
+      .hero h1 {
+        word-spacing: 0.045em;
+      }
+      .motion {
+        margin-top: 4px;
+      }
+      .trace .span.replayed {
+        background: #f1faf6;
+      }
+      .trace .span.replayed i:before {
+        display: none;
+      }
+      .trace .span.replayed i {
+        background: repeating-linear-gradient(
+          to right,
+          #e2e9e8 0 1px,
+          transparent 1px 50%
+        );
+      }
+      .trace .span.replayed i b {
+        left: 0;
+      }
+      @media (max-width: 660px) {
+        .hero p {
+          max-width: 355px;
+        }
+        .free {
+          max-width: 265px;
+          margin-inline: auto;
+        }
+        .hero .ctas {
+          margin-top: 18px;
+        }
+        .motion {
+          margin-top: 7px;
+        }
+      }
+      .play .form label,
+      .play .last,
+      .play .receipt span {
+        animation: none;
+      }
+      .hero p {
+        max-width: 620px;
+      }
+      #compare {
+        display: flex;
+        gap: 4px;
+        max-width: 1230px;
+        margin: 0 auto 10px;
+        font: 13px system-ui;
+      }
+      #compare button {
+        padding: 7px 13px;
+        border-radius: 7px;
+      }
+      #compare button[aria-pressed="true"] {
+        background: var(--primary, #19191b);
+        color: var(--primary-foreground, #fff);
+      }
+      .hero {
+        padding: clamp(49px, 5.3vw, 82px) 4% 44px;
+        background:
+          radial-gradient(ellipse 50% 40% at 18% -15%, #f0f6ff, transparent),
+          radial-gradient(ellipse 50% 40% at 82% -15%, #fff3e9, transparent);
+      }
+      .hero:before {
+        opacity: 0.4;
+        mask-image: radial-gradient(ellipse at 50% 0, black, transparent 69%);
+      }
+      .hero p br {
+        display: initial;
+      }
+      .hero p {
+        font-size: clamp(17px, 1.5vw, 22px);
+        max-width: 660px;
+        margin-top: 16px;
+        line-height: 1.42;
+      }
+      .hero h1 {
+        font-size: clamp(54px, 7.3vw, 103px);
+      }
+      .wide {
+        max-width: 1230px;
+        margin: clamp(34px, 3.2vw, 50px) auto 0;
+        border: 1px solid #dedfe8;
+        border-radius: 21px;
+        box-shadow: 0 7px 23px #20203806;
+        background: white;
+        overflow: hidden;
+        --top: 74px;
+        --bottom: 36px;
+        --h: 180px;
+        --sz: 100px;
+      }
+      .duo {
+        position: relative;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .half {
+        position: relative;
+        padding: var(--top) 0 var(--bottom);
+        isolation: isolate;
+        --ink: #345bcd;
+        --wire: #577cfb;
+        --mist: #eaf1ff;
+        --edge: #f6f9ff;
+        --tint: #afc6ff;
+        background: linear-gradient(110deg, var(--edge), var(--mist));
+      }
+      .half.warm {
+        --ink: #c8501d;
+        --wire: #f57b36;
+        --mist: #fff0e8;
+        --edge: #fff9f5;
+        --tint: #ffc9ae;
+        background: linear-gradient(110deg, var(--mist), var(--edge));
+      }
+      .half:before {
+        position: absolute;
+        content: "";
+        inset: 0;
+        background: radial-gradient(var(--wire) 0.8px, transparent 1px) 50%
+          50%/17px 17px;
+        opacity: 0.16;
+        z-index: -1;
+      }
+      .cool:after {
+        position: absolute;
+        content: "";
+        right: 0;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: #17173418;
+        z-index: 1;
+      }
+      .half > a {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 26px;
+        width: fit-content;
+        margin: auto;
+        font-size: 19px;
+        letter-spacing: -0.04em;
+        color: var(--ink);
+        font-weight: 650;
+      }
+      .half > a span {
+        font-weight: 500;
+        color: #393a48;
+      }
+      .flowrow {
+        height: var(--h);
+        display: grid;
+        align-items: center;
+        grid-template-columns: 35% 65%;
+        margin-left: 8%;
+      }
+      .warm .flowrow {
+        grid-template-columns: 65% 35%;
+        margin: 0 8% 0 0;
+      }
+      .sources {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        height: var(--h);
+        padding: calc(var(--h) * 0.1333 - 21px) 0;
+      }
+      .endpoint {
+        display: flex;
+        align-items: center;
+        height: 42px;
+        gap: 11px;
+        padding: 0 16px;
+        border: 1px solid #171a3a20;
+        box-shadow: 0 2px 3px #27274904;
+        border-radius: 25px;
+        background: #fff;
+        color: #252631;
+        font-size: 15px;
+        font-weight: 550;
+      }
+      .endpoint i {
+        display: grid;
+        place-items: center;
+        font: 600 12px system-ui;
+        width: 21px;
+        height: 21px;
+        border-radius: 6px;
+        background: #ffefe3;
+        color: #c84c18;
+      }
+      .Orbit i {
+        background: #eeeaff;
+        color: #6551c0;
+      }
+      .Forma i {
+        background: #e0f7ef;
+        color: #157960;
+      }
+      .channel {
+        position: relative;
+        height: var(--h);
+      }
+      .lines {
+        stroke: var(--wire);
+        stroke-width: 1.45;
+        width: 100%;
+        height: 100%;
+        fill: none;
+        display: block;
+      }
+      .lines path {
+        stroke-opacity: 0.48;
+        vector-effect: non-scaling-stroke;
+      }
+      .lines .pulse {
+        stroke-opacity: 1;
+        stroke-width: 3;
+        stroke-linecap: round;
+        stroke-dasharray: 5 110;
+        animation: travel 2.9s linear infinite;
+        animation-delay: calc(var(--n) * -0.95s);
+      }
+      .paused .pulse {
+        animation-play-state: paused;
+      }
+      .gateway,
+      .appnode {
+        position: absolute;
+        top: 50%;
+        left: 58%;
+        transform: translate(-50%, -50%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: white;
+        border: 1px solid var(--tint);
+        color: var(--ink);
+        width: 44px;
+        height: 44px;
+        border-radius: 13px;
+        box-shadow:
+          0 4px 12px #2526420c,
+          0 0 18px var(--mist);
+      }
+      .gateway svg {
+        width: 24px;
+        height: 24px;
+      }
+      .warm .gateway {
+        left: 42%;
+      }
+      .appnode {
+        left: 50%;
+        top: calc(var(--top) + var(--h) * 0.5);
+        z-index: 2;
+        width: var(--sz);
+        height: var(--sz);
+        flex-direction: column;
+        gap: 7px;
+        background: #19191e;
+        color: #fff;
+        border: 1px solid #31313e;
+        border-radius: 24px;
+        box-shadow:
+          0 0 0 6px #ffffffda,
+          0 10px 25px #19173422,
+          -8px 0 30px #7191ed45,
+          8px 0 30px #f3aa8645;
+      }
+      .appnode svg {
+        width: 31px;
+        height: 31px;
+      }
+      .appnode b {
+        font-size: 15px;
+        font-weight: 550;
+      }
+      .suitefoot {
+        border-top: 1px solid #17173515;
+        display: flex;
+        gap: 8%;
+        position: relative;
+        align-items: center;
+        justify-content: center;
+        padding: 18px 46px;
+      }
+      .suitefoot a {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 14px;
+        font-weight: 500;
+        color: #393946;
+        white-space: nowrap;
+      }
+      .suitefoot svg {
+        width: 17px;
+        height: 17px;
+        color: #69697e;
+      }
+      .suitefoot .motion {
+        margin: 0;
+        position: absolute;
+        right: 15px;
+        top: 50%;
+        transform: translateY(-50%);
+      }
+      .bordered .half {
+        background: white;
+      }
+      .bordered .half:before {
+        opacity: 0.12;
+      }
+      .bordered .half > a {
+        border: 1px solid var(--tint);
+        border-radius: 30px;
+        background: var(--edge);
+        padding: 5px 13px;
+        font-size: 15px;
+        top: 22px;
+      }
+      .bordered .suitefoot {
+        background: #fafafc;
+      }
+      .bordered .cool:after {
+        background: #dfdfe9;
+      }
+      .bordered .wide {
+        box-shadow: 0 4px 20px #19193409;
+      }
+      @media (max-width: 940px) {
+        .hero {
+          padding: 44px 3% 30px;
+        }
+        .hero h1 {
+          font-size: 7.55vw;
+        }
+        .wide {
+          --h: 154px;
+          --top: 60px;
+          --bottom: 25px;
+          --sz: 78px;
+          border-radius: 16px;
+        }
+        .half > a {
+          top: 20px;
+          font-size: 16px;
+        }
+        .bordered .half > a {
+          top: 16px;
+          font-size: 14px;
+        }
+        .endpoint {
+          padding: 0 10px;
+          font-size: 13px;
+          gap: 7px;
+          height: 36px;
+        }
+        .endpoint svg,
+        .endpoint i {
+          width: 17px;
+          height: 17px;
+        }
+        .sources {
+          padding: calc(var(--h) * 0.1333 - 18px) 0;
+        }
+        .flowrow {
+          margin-left: 6%;
+        }
+        .warm .flowrow {
+          margin-right: 6%;
+        }
+        .gateway {
+          width: 35px;
+          height: 35px;
+          border-radius: 10px;
+        }
+        .gateway svg {
+          width: 20px;
+          height: 20px;
+        }
+        .appnode {
+          border-radius: 18px;
+          gap: 4px;
+        }
+        .appnode svg {
+          width: 26px;
+          height: 26px;
+        }
+        .appnode b {
+          font-size: 13px;
+        }
+        .suitefoot {
+          padding: 14px 31px;
+          gap: 6%;
+        }
+        .suitefoot a {
+          font-size: 12px;
+          gap: 5px;
+        }
+        .suitefoot .motion {
+          right: 10px;
+        }
+        .suitefoot svg {
+          width: 15px;
+        }
+      }
+      @media (max-width: 660px) {
+        .hero {
+          padding: 42px 12px 25px;
+        }
+        .hero h1 {
+          font-size: clamp(49px, 13vw, 62px);
+        }
+        .hero p {
+          font-size: 16px;
+          max-width: 330px;
+        }
+        .wide {
+          margin-top: 28px;
+          --top: 65px;
+          --h: 145px;
+          --bottom: 18px;
+          --sz: 62px;
+        }
+        .half > a,
+        .bordered .half > a {
+          font-size: 15px;
+          top: 16px;
+          line-height: 1.28;
+        }
+        .half > a span {
+          display: block;
+          font-size: 12px;
+        }
+        .bordered .half > a {
+          padding: 3px 10px;
+          font-size: 13px;
+          top: 12px;
+        }
+        .flowrow {
+          margin-left: 7%;
+          grid-template-columns: 48% 52%;
+        }
+        .warm .flowrow {
+          grid-template-columns: 52% 48%;
+          margin-right: 7%;
+        }
+        .endpoint {
+          padding: 0 5px;
+          justify-content: center;
+          height: 31px;
+          gap: 4px;
+          font-size: 11px;
+        }
+        .endpoint i,
+        .endpoint svg {
+          width: 14px;
+          height: 14px;
+          font-size: 9px;
+          flex-shrink: 0;
+        }
+        .gateway {
+          display: none;
+        }
+        .appnode {
+          border-radius: 14px;
+          box-shadow:
+            0 0 0 4px #fff,
+            0 6px 16px #21193525;
+        }
+        .appnode b {
+          font-size: 11px;
+        }
+        .appnode svg {
+          width: 20px;
+          height: 20px;
+        }
+        .sources {
+          padding: calc(var(--h) * 0.1333 - 15.5px) 0;
+        }
+        .lines .pulse {
+          stroke-width: 2.6;
+          stroke-dasharray: 9 108;
+        }
+        .suitefoot {
+          padding: 12px 28px 12px 4px;
+          gap: 0;
+          justify-content: space-around;
+        }
+        .suitefoot a {
+          font-size: 11px;
+          flex-direction: column;
+          gap: 3px;
+        }
+        .suitefoot .motion {
+          right: 5px;
+          width: 22px;
+          height: 22px;
+          border: none;
+        }
+        .free {
+          font-size: 12px;
+        }
+        .lines {
+          stroke-width: 1.1;
+        }
+      }
+      @media (max-width: 360px) {
+        .endpoint {
+          font-size: 10px;
+          gap: 2px;
+        }
+        .endpoint svg,
+        .endpoint i {
+          width: 12px;
+          height: 12px;
+        }
+        .suitefoot a {
+          font-size: 10px;
+        }
+        .appnode b {
+          font-size: 10px;
+        }
+        .wide {
+          --sz: 55px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .lines .pulse {
+          animation: none;
+          display: none;
+        }
+      }
+      @media (max-width: 660px) {
+        .hero .free {
+          font-size: 0;
+        }
+        .hero .free:before {
+          content: "10,000 deliveries free each month";
+          font-size: 12px;
+          display: block;
+        }
+        .hero .free:after {
+          content: "No credit card required";
+          display: block;
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg style="position: absolute; width: 0; height: 0" aria-hidden="true">
+      <symbol id="logo-stripe" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          d="M13.976 9.15c-2.172-.806-3.356-1.426-3.356-2.409 0-.831.683-1.305 1.901-1.305 2.227 0 4.515.858 6.09 1.631l.89-5.494C18.252.975 15.697 0 12.165 0 9.667 0 7.589.654 6.104 1.872 4.56 3.147 3.757 4.992 3.757 7.218c0 4.039 2.467 5.76 6.476 7.219 2.585.92 3.445 1.574 3.445 2.583 0 .98-.84 1.545-2.354 1.545-1.875 0-4.965-.921-6.99-2.109l-.9 5.555C5.175 22.99 8.385 24 11.714 24c2.641 0 4.843-.624 6.328-1.813 1.664-1.305 2.525-3.236 2.525-5.732 0-4.128-2.524-5.851-6.594-7.305h.003z"
+        ></path>
+      </symbol>
+      <symbol id="logo-github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+        ></path>
+      </symbol>
+      <symbol id="logo-shopify" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          d="M15.337 23.979l7.216-1.561s-2.604-17.613-2.625-17.73c-.018-.116-.114-.192-.211-.192s-1.929-.136-1.929-.136-1.275-1.274-1.439-1.411c-.045-.037-.075-.057-.121-.074l-.914 21.104h.023zM11.71 11.305s-.81-.424-1.774-.424c-1.447 0-1.504.906-1.504 1.141 0 1.232 3.24 1.715 3.24 4.629 0 2.295-1.44 3.76-3.406 3.76-2.354 0-3.54-1.465-3.54-1.465l.646-2.086s1.245 1.066 2.28 1.066c.675 0 .975-.545.975-.932 0-1.619-2.654-1.694-2.654-4.359-.034-2.237 1.571-4.416 4.827-4.416 1.257 0 1.875.361 1.875.361l-.945 2.715-.02.01zM11.17.83c.136 0 .271.038.405.135-.984.465-2.064 1.639-2.508 3.992-.656.213-1.293.405-1.889.578C7.697 3.75 8.951.84 11.17.84V.83zm1.235 2.949v.135c-.754.232-1.583.484-2.394.736.466-1.777 1.333-2.645 2.085-2.971.193.501.309 1.176.309 2.1zm.539-2.234c.694.074 1.141.867 1.429 1.755-.349.114-.735.231-1.158.366v-.252c0-.752-.096-1.371-.271-1.871v.002zm2.992 1.289c-.02 0-.06.021-.078.021s-.289.075-.714.21c-.423-1.233-1.176-2.37-2.508-2.37h-.115C12.135.209 11.669 0 11.265 0 8.159 0 6.675 3.877 6.21 5.846c-1.194.365-2.063.636-2.16.674-.675.213-.694.232-.772.87-.075.462-1.83 14.063-1.83 14.063L15.009 24l.927-21.166z"
+        ></path>
+      </symbol>
+      <symbol id="logo-cloudflare" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          d="M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727"
+        ></path>
+      </symbol>
+    </svg>
+    <div id="compare" role="group" aria-label="Hero treatment">
+      <button aria-pressed="true">Colour split</button
+      ><button aria-pressed="false">Border split</button>
+    </div>
+    <div id="page">
+      <header>
+        <a href="#page"
+          ><b class="brand"
+            ><i
+              ><svg
+                width="15"
+                height="15"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                stroke-width="1.8"
+              >
+                <path d="M6 3.2v6.3a3 3 0 0 0 6 0V8.2"></path>
+                <circle
+                  cx="6"
+                  cy="3.2"
+                  r="0.6"
+                  fill="currentColor"
+                ></circle></svg></i
+            >Durablehooks</b
+          ></a
+        >
+        <nav>
+          <a href="#receive">Product</a
+          ><a href="https://durablehooks.com/pricing">Pricing</a
+          ><a href="https://durablehooks.com/docs">Docs</a
+          ><a
+            href="https://github.com/durablehooks/durablehooks"
+            class="gh"
+            aria-label="Open source on GitHub, Apache 2.0"
+            ><svg width="20" height="20"><use href="#logo-github" /></svg> Open
+            source · Apache 2.0</a
+          >
+        </nav>
+        <a class="signin" href="https://durablehooks.com/app/sign-in">Sign in</a
+        ><a class="dark" href="https://durablehooks.com/app/sign-up"
+          >Start for free</a
+        >
+        <details>
+          <summary aria-label="Navigation">☰</summary>
+          <nav>
+            <a href="#receive">Product</a
+            ><a href="https://durablehooks.com/pricing">Pricing</a
+            ><a href="https://durablehooks.com/docs">Docs</a
+            ><a href="https://github.com/durablehooks/durablehooks">GitHub</a
+            ><a href="https://durablehooks.com/app/sign-in">Sign in</a>
+          </nav>
+        </details>
+      </header>
+      <main>
+        <div class="hero">
+          <h1>Webhooks, <span>handled.</span></h1>
+          <p>
+            Send, receive and debug webhooks in one place.<br />From localhost
+            to production.
+          </p>
+          <div class="ctas">
+            <a class="dark" href="https://durablehooks.com/app/sign-up"
+              >Start for free</a
+            ><a class="light" href="#setup" id="agent-link"
+              >Set up with an agent</a
+            >
+          </div>
+          <div class="free">
+            10,000 deliveries free each month · No credit card required
+          </div>
+          <div
+            class="wide"
+            role="group"
+            aria-label="Providers send webhooks to your app. Your app sends webhooks to customers."
+          >
+            <div class="duo">
+              <div class="half cool">
+                <a href="#receive">Receive <span>from providers</span></a>
+                <div class="flowrow">
+                  <div class="sources">
+                    <div class="endpoint Stripe">
+                      <svg width="20" height="20">
+                        <use href="#logo-stripe" /></svg
+                      ><span>Stripe</span>
+                    </div>
+                    <div class="endpoint GitHub">
+                      <svg width="20" height="20">
+                        <use href="#logo-github" /></svg
+                      ><span>GitHub</span>
+                    </div>
+                    <div class="endpoint Shopify">
+                      <svg width="20" height="20">
+                        <use href="#logo-shopify" /></svg
+                      ><span>Shopify</span>
+                    </div>
+                  </div>
+                  <div class="channel">
+                    <svg
+                      class="lines"
+                      viewBox="0 0 360 180"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <path d="M0 24 C125 24 132 90 238 90 H360" />
+                      <path
+                        class="pulse"
+                        d="M0 24 C125 24 132 90 238 90 H360"
+                        pathLength="100"
+                        style="--n: 0"
+                      />
+                      <path d="M0 90 C125 90 132 90 238 90 H360" />
+                      <path
+                        class="pulse"
+                        d="M0 90 C125 90 132 90 238 90 H360"
+                        pathLength="100"
+                        style="--n: 1"
+                      />
+                      <path d="M0 156 C125 156 132 90 238 90 H360" />
+                      <path
+                        class="pulse"
+                        d="M0 156 C125 156 132 90 238 90 H360"
+                        pathLength="100"
+                        style="--n: 2"
+                      /></svg
+                    ><i class="gateway"
+                      ><svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                        stroke-width="1.8"
+                      >
+                        <path d="M6 3.2v6.3a3 3 0 0 0 6 0V8.2"></path>
+                        <circle
+                          cx="6"
+                          cy="3.2"
+                          r="0.6"
+                          fill="currentColor"
+                        ></circle></svg
+                    ></i>
+                  </div>
+                </div>
+              </div>
+              <div class="half warm">
+                <a href="#send">Send <span>to customers</span></a>
+                <div class="flowrow">
+                  <div class="channel">
+                    <svg
+                      class="lines"
+                      viewBox="0 0 360 180"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <path d="M0 90 H122 C228 90 235 24 360 24" />
+                      <path
+                        class="pulse"
+                        d="M0 90 H122 C228 90 235 24 360 24"
+                        pathLength="100"
+                        style="--n: 1"
+                      />
+                      <path d="M0 90 H122 C228 90 235 90 360 90" />
+                      <path
+                        class="pulse"
+                        d="M0 90 H122 C228 90 235 90 360 90"
+                        pathLength="100"
+                        style="--n: 2"
+                      />
+                      <path d="M0 90 H122 C228 90 235 156 360 156" />
+                      <path
+                        class="pulse"
+                        d="M0 90 H122 C228 90 235 156 360 156"
+                        pathLength="100"
+                        style="--n: 3"
+                      /></svg
+                    ><i class="gateway"
+                      ><svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                        stroke-width="1.8"
+                      >
+                        <path d="M6 3.2v6.3a3 3 0 0 0 6 0V8.2"></path>
+                        <circle
+                          cx="6"
+                          cy="3.2"
+                          r="0.6"
+                          fill="currentColor"
+                        ></circle></svg
+                    ></i>
+                  </div>
+                  <div class="sources">
+                    <div class="endpoint Acme"><i>A</i><span>Acme</span></div>
+                    <div class="endpoint Orbit"><i>O</i><span>Orbit</span></div>
+                    <div class="endpoint Forma"><i>F</i><span>Forma</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="appnode">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1M8 12l-2 2 2 2M16 12l2 2-2 2"
+                  /></svg
+                ><b>Your app</b>
+              </div>
+            </div>
+            <div class="suitefoot">
+              <a href="#observe"
+                ><svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M2 12h5l3-9 4 18 3-9h5" /></svg
+                >Trace deliveries</a
+              ><a href="#observe"
+                ><svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M3 4v7h7M3 11a9 9 0 1 1 2 7" /></svg
+                >Replay failures</a
+              ><a href="#develop"
+                ><svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 6l6 6-6 6M13 18h8" /></svg
+                >Test locally</a
+              ><button
+                class="motion"
+                aria-label="Pause animation"
+                title="Pause animation"
+              >
+                Ⅱ
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="proof">
+          <a href="https://durablehooks.com/docs/receiving"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M4 5c0-4 16-4 16 0s-16 4-16 0v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"
+              />
+            </svg>
+            <div>
+              <b>Durable storage</b
+              ><small>Saved before we acknowledge receipt.</small>
+            </div></a
+          ><a href="https://durablehooks.com/docs/verifying-signatures"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM8 11l3 3 5-5" />
+            </svg>
+            <div>
+              <b>Signature verification</b
+              ><small>Verify Stripe, GitHub, Shopify and more.</small>
+            </div></a
+          ><a href="https://durablehooks.com/docs/deliveries#retries"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M3 5v6h6M3 11a9 9 0 1 1 2 7" />
+            </svg>
+            <div>
+              <b>Up to 10 attempts</b
+              ><small>Over about a day by default.</small>
+            </div></a
+          >
+        </div>
+        <section id="receive">
+          <div class="copy">
+            <div class="label">Receive webhooks</div>
+            <h2>Verify first.<br />Retry automatically.</h2>
+            <p>
+              Hold invalid webhooks for review. Deliver verified events even
+              after an outage.
+            </p>
+            <a
+              class="more"
+              href="https://durablehooks.com/docs/verifying-signatures"
+              >Signature verification ↗</a
+            >
+          </div>
+          <div class="art">
+            <div class="window in">
+              <div class="top">
+                <svg width="20" height="20"><use href="#logo-stripe" /></svg
+                ><b>invoice.paid</b><span>Stripe</span>
+              </div>
+              <div class="switch" aria-label="Sample Stripe signature">
+                <button aria-pressed="true">Valid signature</button
+                ><button aria-pressed="false">Invalid signature</button>
+              </div>
+              <div id="delivery" aria-live="polite">
+                <div class="item">
+                  <i>✓</i>Signature verified<time>14:02:00</time>
+                </div>
+                <div class="item red">
+                  <i>×</i>Store offline <code>503</code><time>14:02:01</time>
+                </div>
+                <div class="item last">
+                  <i>✓</i>Retry delivered <code>200</code><time>14:02:31</time>
+                </div>
+                <div class="receipt">
+                  <b>Order #842</b>　$49.00<span>Paid</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section id="send">
+          <div class="copy">
+            <div class="label">Send webhooks</div>
+            <h2>Add webhooks to your product.</h2>
+            <p>
+              Let customers choose their events and endpoints. Get signed
+              deliveries, retries and logs for each customer.
+            </p>
+          </div>
+          <div class="art">
+            <div class="window out">
+              <div class="top">
+                <b>Acme’s webhooks</b><span>Customer portal</span>
+              </div>
+              <div class="form">
+                <small>Endpoint URL</small>
+                <div class="url">https://acme.com/hooks</div>
+                <small>Send me updates when</small
+                ><label><input type="checkbox" />order.created</label
+                ><label><input type="checkbox" checked />order.shipped</label
+                ><label><input type="checkbox" checked />order.refunded</label>
+                <div class="save">
+                  <button>Save changes</button
+                  ><span aria-live="polite">2 events selected</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section id="observe">
+          <div class="copy">
+            <div class="label">Observability</div>
+            <h2>Replay only what failed.</h2>
+            <p>
+              See the response from each destination. Replay the billing event
+              without writing to the audit log twice.
+            </p>
+            <a class="more" href="https://durablehooks.com/docs/inspecting"
+              >Explore delivery history ↗</a
+            >
+          </div>
+          <div class="art">
+            <div class="window trace">
+              <div class="top">
+                <b>Delivery timeline</b><span>invoice.paid</span>
+              </div>
+              <div class="scale">
+                <span>0</span><span>50</span><span>100 ms</span>
+              </div>
+              <button
+                class="span"
+                data-info="invoice.paid · Signature verified"
+                aria-pressed="false"
+                style="--c: #595beb"
+              >
+                <span>Received</span><i><b style="left: 0%; width: 22%"></b></i
+                ><time>22 ms</time></button
+              ><button
+                class="span"
+                data-info="503 · Billing API unavailable"
+                aria-pressed="true"
+                style="--c: #e44d57"
+              >
+                <span>Billing API</span
+                ><i><b style="left: 22%; width: 76%"></b></i
+                ><time>76 ms</time></button
+              ><button
+                class="span"
+                data-info="200 · Saved to the audit log"
+                aria-pressed="false"
+                style="--c: #10986e"
+              >
+                <span>Audit log</span
+                ><i><b style="left: 22%; width: 39%"></b></i><time>39 ms</time>
+              </button>
+              <div class="attr" aria-live="polite">
+                503 · Billing API unavailable
+              </div>
+              <div class="again">
+                <span>Billing API back online</span
+                ><button>↻ Replay billing</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section id="develop">
+          <div class="copy">
+            <div class="label">Developer tools</div>
+            <h2>Stripe webhooks on localhost.</h2>
+            <p>
+              Test your payment handler before you deploy. Forward live events
+              or send a signed test from the CLI.
+            </p>
+            <a
+              class="more"
+              href="https://durablehooks.com/docs/local-development"
+              >Set up local forwarding ↗</a
+            >
+          </div>
+          <div class="art">
+            <div class="window terminal">
+              <div class="top">
+                <i></i><i></i><i></i><span>localhost:3000</span>
+              </div>
+              <pre><em>$</em> dh listen
+<strong>●</strong> Connected to local
+
+<em>↓</em> stripe · invoice.paid
+→ POST /billing
+<strong>✓ 200 OK</strong> · 84 ms <b></b></pre>
+            </div>
+          </div>
+        </section>
+        <div id="setup">
+          <h2>Receive your first webhook.</h2>
+          <div class="modes" aria-label="Setup method">
+            <button aria-pressed="true">Coding agent</button
+            ><button aria-pressed="false">Terminal</button
+            ><button aria-pressed="false">Dashboard</button>
+          </div>
+          <div class="window quick">
+            <div class="method">
+              <b>One prompt to connect your app.</b>
+              <div class="steps">
+                <span>Install the CLI</span><span>Approve sign-in</span
+                ><span>Verify a test delivery</span>
+              </div>
+              <p class="sample">
+                Set up Durablehooks in this project using
+                https://durablehooks.com/docs/quickstart. Install dh if needed
+                and let me approve sign-in. Use a test environment only. Verify
+                delivery signatures against the raw request body in a new
+                endpoint. Keep secrets out of chat and Git. Send a test event
+                and confirm my endpoint returns 2xx.
+              </p>
+              <div class="promptbar">
+                <button class="dark copytext">Copy setup prompt</button
+                ><small>Paste into your coding agent.</small>
+              </div>
+            </div>
+            <div class="method" hidden>
+              <b>Send a test event with the CLI.</b>
+              <p>
+                Use Node 22.18 or later. Approve sign-in in your browser, then
+                choose a test environment.
+              </p>
+              <pre class="sample">
+npm install -g durablehooks
+dh login
+dh use
+dh send hello -d '{"type":"hello.sent"}'
+dh requests list</pre>
+              <button class="dark copytext">Copy commands</button>
+            </div>
+            <div class="method" hidden>
+              <b>Try it in the dashboard.</b>
+              <p>
+                Open <strong>Get started</strong>, choose
+                <strong>Test event</strong> and send a sample webhook. Inspect
+                the request before connecting your app.
+              </p>
+              <a class="dark" href="https://durablehooks.com/app/sign-up"
+                >Create free account</a
+              >
+            </div>
+          </div>
+        </div>
+        <div class="own">
+          <div>
+            <svg width="20" height="20"><use href="#logo-github" /></svg
+            ><svg width="20" height="20"><use href="#logo-cloudflare" /></svg>
+          </div>
+          <h2>Our cloud or yours.</h2>
+          <p>Self-host on Cloudflare with the same dashboard, API and CLI.</p>
+          <div class="ctas">
+            <a class="dark" href="https://durablehooks.com/app/sign-up"
+              >Start for free</a
+            ><a
+              class="light"
+              href="https://github.com/durablehooks/durablehooks"
+              >View source on GitHub</a
+            >
+          </div>
+        </div>
+      </main>
+      <footer>
+        <b class="brand"
+          ><i
+            ><svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              stroke-width="1.8"
+            >
+              <path d="M6 3.2v6.3a3 3 0 0 0 6 0V8.2"></path>
+              <circle
+                cx="6"
+                cy="3.2"
+                r="0.6"
+                fill="currentColor"
+              ></circle></svg></i
+          >Durablehooks</b
+        ><a href="https://durablehooks.com/docs">Docs</a
+        ><a href="https://durablehooks.com/pricing">Pricing</a
+        ><a
+          href="https://github.com/durablehooks/durablehooks/blob/main/LICENSE"
+          >Apache 2.0</a
+        >
+      </footer>
+    </div>
+    <script>
+      const q = (s) => document.querySelector(s),
+        all = (s) => document.querySelectorAll(s);
+      for (let a of all("details a"))
+        a.onclick = () => {
+          setTimeout(() => (q("details").open = false), 0);
+        };
+      const count = () => all("input:checked").length;
+      for (let c of all("input"))
+        c.onchange = () => {
+          q(".save span").textContent =
+            count() + " event" + (count() === 1 ? "" : "s") + " selected";
+          q(".save button").disabled = !count();
+        };
+      q(".save button").onclick = () =>
+        (q(".save span").textContent = "✓ Saved in demo");
+      const valid = q("#delivery").innerHTML;
+      const toggle = (cls, fn) =>
+        all(cls + " button").forEach(
+          (b, i) =>
+            (b.onclick = () => {
+              all(cls + " button").forEach((x) =>
+                x.setAttribute("aria-pressed", x === b),
+              );
+              fn(i);
+            }),
+        );
+      toggle(
+        ".switch",
+        (i) =>
+          (q("#delivery").innerHTML = i
+            ? '<div class="item red"><i>×</i>Signature mismatch <code>401</code><time>14:02:00</time></div><div class="explain">Held for review. This request never reached your store.</div><div class="receipt"><b>Order #842</b><span class="held">Unchanged</span></div>'
+            : valid),
+      );
+      toggle(".modes", (i) =>
+        all(".method").forEach((x, j) => (x.hidden = i !== j)),
+      );
+      for (const b of all(".copytext")) {
+        const initial = b.textContent;
+        b.onclick = async () => {
+          let t = b.parentElement.querySelector(".sample");
+          try {
+            await navigator.clipboard.writeText(t.innerText);
+            b.textContent = "✓ Copied";
+          } catch {
+            let range = document.createRange();
+            range.selectNodeContents(t);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            b.textContent = "Selected · copy manually";
+          }
+          setTimeout(() => (b.textContent = initial), 2400);
+        };
+      }
+      const select = (b) => {
+        for (let el of all(".span")) el.setAttribute("aria-pressed", el === b);
+        q(".attr").textContent = b.dataset.info;
+      };
+      for (let b of all(".span")) b.onclick = () => select(b);
+      let replay = q(".again button"),
+        status = q(".again span");
+      replay.onclick = () => {
+        let added = q(".replayed");
+        if (added) {
+          added.remove();
+          q(".later").remove();
+          select(all(".span")[1]);
+          status.textContent = "Billing API back online";
+          replay.textContent = "↻ Replay billing";
+          return;
+        }
+        replay.disabled = true;
+        replay.textContent = "Replaying…";
+        setTimeout(
+          () => {
+            const b = all(".span")[1].cloneNode(true);
+            b.classList.add("replayed");
+            b.style.setProperty("--c", "#10986e");
+            b.querySelector("span").textContent = "Billing replay";
+            b.querySelector("time").textContent = "54 ms";
+            b.querySelector("b").style.cssText = "";
+            q(".attr").insertAdjacentHTML(
+              "beforebegin",
+              '<div class="later">2 minutes later · Manual replay</div>',
+            );
+            b.dataset.info = "200 · Payment synced on replay";
+            b.onclick = () => select(b);
+            q(".attr").before(b);
+            select(b);
+            status.textContent = "✓ Both destinations delivered";
+            replay.disabled = false;
+            replay.textContent = "Reset demo";
+          },
+          matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 580,
+        );
+      };
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const io = new IntersectionObserver(
+          (es) => {
+            for (const e of es)
+              if (e.isIntersecting) {
+                e.target.classList.add("play");
+                io.unobserve(e.target);
+              }
+          },
+          { threshold: 0.35 },
+        );
+        for (let w of all(".window")) io.observe(w);
+      }
+      q("#agent-link").onclick = () => q(".modes button").click();
+      const motion = q(".motion");
+      motion.onclick = () => {
+        const paused = q(".wide").classList.toggle("paused");
+        motion.textContent = paused ? "▶" : "Ⅱ";
+        motion.title = paused ? "Play animation" : "Pause animation";
+        motion.setAttribute("aria-label", motion.title);
+      };
+      toggle("#compare", (i) =>
+        q("#page").classList.toggle("bordered", i === 1),
+      );
+    </script>
+  </body>
+</html>
