@@ -149,17 +149,28 @@ with the rest.
 ## Setting the secret
 
 Open **Connections**, then the source under **Sources**, to reach its
-screen. The address to give the provider is under the source's name, with
-a button to copy it. **Connect Stripe** lists the steps, each marked done
-as the environment sees it happen: **Add this address at Stripe**; **Set
-the signing secret**; **Receive a verified webhook**. Once all three are
-done, the steps go.
+screen. Until it is connected, **Connect Stripe** comes first, with what
+each step needs under it:
 
-Paste the secret into the card beside them, named as the provider names
-it (**Signing secret** for Stripe), and choose **Set secret**. The ⓘ
-beside the field's name says where the provider shows it. It is checked
-first: a secret the provider's scheme cannot use is refused, such as a
-Standard Webhooks secret that is not base64 after `whsec_`.
+1. **Add this address at Stripe**: the address, with a button to copy
+   it, and where it goes at the provider (for Stripe, **In Stripe:
+   Developers, Webhooks, Add destination**).
+2. **Set the signing secret**: paste the secret, named as the provider
+   names it, under where the provider shows it, and choose **Set
+   secret**. It is checked first: a secret the provider's scheme cannot
+   use is refused, such as a Standard Webhooks secret that is not base64
+   after `whsec_`.
+3. **Receive a verified webhook from Stripe**: the step waits for one,
+   or shows why the newest one from Stripe failed.
+
+Each step is marked done as the environment sees it happen, and once all
+three are, the steps go and the address sits under the source's name. A
+test event never marks a step done: Durablehooks signs it with the secret
+you set, so it passes whatever Stripe was given. **Last from Stripe**,
+beside the steps, is the newest webhook Stripe sent, with its verdict and
+where its deliveries stand; it opens that request's timeline.
+
+Once a secret is set, its card is beside the facts, to roll or remove.
 
 A provider's secret is never shown again, here or anywhere: the screen
 shows only its last four characters and when it was set (**Ending 9f2c ·
@@ -315,7 +326,9 @@ your own sets it in `timestamp`.
 
 **Send test event** on a source's screen sends a webhook that Durablehooks
 signs with the source's own secret, as its provider would, so you can see
-the whole path work with nothing set up at the provider. For Stripe,
+the whole path work with nothing set up at the provider. It is offered once
+the source has a secret to sign with, and it is marked **Test** wherever
+it is shown. For Stripe,
 GitHub, Polar and Shopify choose one of their events under **Event**: each is
 built with fresh identifiers, as that provider shapes it. Any other
 source is sent a small sample.

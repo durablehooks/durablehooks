@@ -17,7 +17,8 @@ import * as SourceSetup from "../../src/app/domain/SourceSetup.ts";
 import * as Verdict from "../../src/app/domain/Verdict.ts";
 import * as VerifySnippets from "../../src/app/domain/VerifySnippets.ts";
 import * as Failure from "../../src/app/services/Failure.ts";
-import { now, requestId, source, sourceSecret } from "./fixtures.ts";
+import { RequestListEntry } from "@durablehooks/api/Verdicts";
+import { now, request, requestId, source, sourceSecret } from "./fixtures.ts";
 import {
   checkedAgain,
   failures,
@@ -430,42 +431,94 @@ describe("a source", () => {
   });
 
   test("its steps are done as the environment sees them done", () => {
-    const done = (overview: ReturnType<typeof source>) =>
-      SourceSetup.steps(overview).map((step) => [step.id, step.done]);
-    expect(done(source("stripe", { verify: "stripe" }))).toEqual([
+    const stripe = source("stripe", { verify: "stripe" });
+    const set = source("stripe", { verify: "stripe", secret: sourceSecret() });
+    const done = (
+      overview: ReturnType<typeof source>,
+      recent: ReadonlyArray<RequestListEntry> = [],
+    ) =>
+      SourceSetup.steps(overview, recent).map((step) => [step.id, step.done]);
+    const held = request(1, { verification: verdict(failures.NoSecret) });
+    const verified = request(2, { verification: verdict(passed()) });
+    expect(done(stripe)).toEqual([
       ["address", false],
       ["secret", false],
       ["verified", false],
     ]);
-    expect(
-      done(
-        source("stripe", {
-          verify: "stripe",
-          counts: { received: 1, failed: 1, held: 1 },
-        }),
-      ),
-    ).toEqual([
+    // A webhook from Stripe arrived, held for want of a secret.
+    expect(done(stripe, [held])).toEqual([
       ["address", true],
       ["secret", false],
       ["verified", false],
     ]);
-    expect(
-      done(
-        source("stripe", {
-          verify: "stripe",
-          secret: sourceSecret(),
-          counts: { received: 1, verified: 1 },
-        }),
-      ),
-    ).toEqual([
+    expect(done(set, [verified, held])).toEqual([
       ["address", true],
       ["secret", true],
       ["verified", true],
     ]);
-    const [, secret] = SourceSetup.steps(
+    const [, secret, last] = SourceSetup.steps(stripe, []);
+    expect(secret?.title).toBe("Set the signing secret");
+    expect(last?.title).toBe("Receive a verified webhook from Stripe");
+  });
+
+  test("a test event ticks no step: Durablehooks signed it with the secret it is checked with", () => {
+    const set = source("stripe", {
+      verify: "stripe",
+      secret: sourceSecret(),
+      // The day's counts include it.
+      counts: { received: 1, verified: 1 },
+    });
+    const test = request(3, { verification: verdict(passed()), test: true });
+    expect(
+      SourceSetup.steps(set, [test]).map((step) => [step.id, step.done]),
+    ).toEqual([
+      ["address", false],
+      ["secret", true],
+      ["verified", false],
+    ]);
+    // The newest from the sender is past any test event.
+    const sent = request(1, { verification: verdict(failures.NoMatch) });
+    expect(SourceSetup.fromSender([test, sent])?.id).toBe(sent.id);
+    expect(SourceSetup.fromSender([test])).toBeUndefined();
+  });
+
+  test("its own screen says Verified only once a webhook from its sender has", () => {
+    const set = source("stripe", { verify: "stripe", secret: sourceSecret() });
+    const verified = SourceSetup.standing(set);
+    expect(verified.label).toBe("Verified");
+    expect(
+      SourceSetup.standingWhileSetUp(verified, SourceSetup.steps(set, [])),
+    ).toEqual({ tone: "none", label: "Not verified yet", fix: null });
+    // Every step done: the steps are not drawn, and it stands as it is.
+    expect(SourceSetup.standingWhileSetUp(verified, undefined)).toBe(verified);
+    // Something to put right is said as it is.
+    const unsecured = SourceSetup.standing(
       source("stripe", { verify: "stripe" }),
     );
-    expect(secret?.title).toBe("Set the signing secret");
+    expect(
+      SourceSetup.standingWhileSetUp(
+        unsecured,
+        SourceSetup.steps(source("stripe", { verify: "stripe" }), []),
+      ),
+    ).toBe(unsecured);
+  });
+
+  test.each([
+    ["stripe", "In Stripe: Developers, Webhooks, Add destination"],
+    [
+      "github",
+      "In GitHub: the repository's or organization's Settings, Webhooks, Add webhook, Payload URL",
+    ],
+  ])("where %s's address goes", (name, where) => {
+    expect(
+      SourceSetup.addressWhere(source(name, { verify: name }).verify),
+    ).toBe(where);
+  });
+
+  test("a source with no one place for its address, or no preset, is told none", () => {
+    expect(SourceSetup.addressWhere(null)).toBeUndefined();
+    const standard = source("svix", { verify: "standard-webhooks" }).verify;
+    expect(SourceSetup.addressWhere(standard)).toBeUndefined();
   });
 
   test("where the provider shows its secret, and what it looks like where the placeholder does not say", () => {

@@ -329,23 +329,35 @@ signatures until the old one ends.
   never the secret.
 - **A source** (`/env/:id/sources/:source`, under the Connections tab):
   the steps to connect its provider, drawn as `ConnectMachine`'s are and
-  marked done from what the environment can see (`domain/SourceSetup.ts`):
-  the address added at the provider (a webhook has arrived), the secret
-  set, a webhook verified. Its secret's form rolls once one is set, with
-  how long the old one stays accepted (none, an hour, a day, seven days).
-  **Send test event**, with the fixtures and a fault. Its last failures,
-  the five newest, with **See all** to the Requests list narrowed to the
-  source and `verification=failed`, and **Check N again**, which runs the
-  bulk endpoint a batch at a time and says the batches' sum in one line,
-  as `dh requests verify --failed` does. Report mode is a banner with the
-  line that enforces. A source that does not verify is told what to add
-  to the config file, offered a sample test event (unsigned, with no
-  fault), and no secret form unless one is set. Each fact once: how many
-  are held is the head's standing and the button's count, how it verifies
-  its badges, and the facts beside the sections only the tolerance, where
-  it sends and the day's count. The `dh` commands for what its buttons do
-  (check again, trigger, set or roll the secret) are in one folded `CLI`
-  disclosure at the foot of the screen.
+  marked done from what the environment can see (`domain/SourceSetup.ts`),
+  first in the main column, each open step with what it needs: the
+  address added at the provider (the address and the preset's
+  `addressAt`, under the name only once done; done when a webhook the
+  sender sent has arrived), the secret set (the secret's form itself,
+  with the preset's `foundAt`), a webhook from the sender verified
+  (waiting, or why the newest failed). A test event ticks no step: it is
+  signed with the very secret it is checked with, so the steps read the
+  source's newest requests, where each says whether it is one, not the
+  day's counts, which include it. Once set, its secret's card is beside
+  the facts and rolls, with how long the old one stays accepted (none, an
+  hour, a day, seven days). **Send test event**, with the fixtures and a
+  fault, only once it can be signed (a verifying source with no secret
+  would send it unsigned, to fail), its result marked **Test**. Its last
+  failures, the five newest, with **See all** to the Requests list
+  narrowed to the source and `verification=failed`, and **Check N
+  again**, which runs the bulk endpoint a batch at a time and says the
+  batches' sum in one line, as `dh requests verify --failed` does. Report
+  mode is a banner with the line that enforces. A source that does not
+  verify is told what to add to the config file, offered a sample test
+  event (unsigned, with no fault), and no secret form unless one is set.
+  Each fact once: how many are held is the head's standing and the
+  button's count, how it verifies its badges, and the facts beside the
+  sections only the tolerance, where it sends, the day's count and
+  **Last from <provider>**: the newest webhook from the sender, never a
+  test event, its verdict and deliveries, linking to its timeline. The
+  `dh` commands for what its buttons do (check again, trigger once it can
+  be signed, set or roll the secret) are in one folded `CLI` disclosure
+  at the foot of the screen.
 - **Overview.** The **Held** figure shows where a source verifies or
   anything was held, in the window or now, with how many are held now
   (none held in the window is "No webhooks held in this window", never

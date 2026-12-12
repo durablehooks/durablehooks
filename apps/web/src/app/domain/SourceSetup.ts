@@ -7,15 +7,23 @@
  *
  * Everything is read from the sources' overview (`SourcesOverview`), which
  * says how routing verifies a source, its secret's last four, and the
- * day's verdicts. The preset says what its secret is called, what it looks
- * like and where it is found at the provider. A source written out as a
- * pattern has no preset, and is told of in general words.
+ * day's verdicts, and from its newest requests. The preset says what its
+ * secret is called, what it looks like, where it is found at the provider
+ * and where the address goes there. A source written out as a pattern has
+ * no preset, and is told of in general words.
+ *
+ * A test event is signed by Durablehooks with the source's own secret, so
+ * it passes whatever the provider was given: it never marks a step done.
+ * The overview's counts include test events, so the steps are read from
+ * the newest requests, where each says whether it is one.
  *
  * Pure, so every case is a row in a table.
  */
 import type { SourceOverview, SourceVerify } from "@durablehooks/api/Sources";
+import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { titles } from "@durablehooks/signatures/domain/Patterns";
-import type { DateTime } from "effect";
+import * as Presets from "@durablehooks/signatures/domain/Presets";
+import { type DateTime, Schema } from "effect";
 import * as Format from "#lib/format";
 
 /** How a source verifies, after its name: `Verifies as Stripe`. */
@@ -133,10 +141,17 @@ export const previousText = (
 // The steps.
 
 /**
+ * The newest of a source's requests that its sender sent: the first that
+ * is not a test event, of the newest first.
+ */
+export const fromSender = (
+  recent: ReadonlyArray<RequestListEntry>,
+): RequestListEntry | undefined => recent.find((request) => !request.test);
+
+/**
  * One step of connecting a source's provider: an imperative title, and
- * whether it is done. What a step needs is on the screen already (the
- * address under the source's name, the secret's form), so a step says
- * nothing more.
+ * whether it is done. What an open step needs (the address and where it
+ * goes, the secret's form) is drawn under its title.
  */
 export interface Step {
   /** Stable, for a key and a test. */
@@ -146,36 +161,57 @@ export interface Step {
 }
 
 /**
- * The steps that connect a verifying source's provider, in order:
+ * The steps that connect a verifying source's provider, in order, from
+ * the source and its newest requests (newest first):
  *
- * 1. The address added at the provider: done once a webhook has come
- *    from the source (in the last day, or ever failed).
+ * 1. The address added at the provider: done once a webhook its sender
+ *    sent has arrived, whatever its verdict.
  * 2. The secret set: done once it has one.
- * 3. A webhook verified: done once one was, in the last day.
+ * 3. A webhook from its sender verified.
+ *
+ * A test event marks neither the first nor the last done: it was sent by
+ * Durablehooks, and signed with the very secret it is checked with.
  */
-export const steps = (source: SourceOverview): ReadonlyArray<Step> => {
-  const verify = source.verify;
-  const arrived =
-    source.counts.received > 0 ||
-    source.lastFailure !== null ||
-    source.heldNow.count > 0;
+export const steps = (
+  source: SourceOverview,
+  recent: ReadonlyArray<RequestListEntry>,
+): ReadonlyArray<Step> => {
+  const provider = providerOf(source.verify);
+  const sent = recent.filter((request) => !request.test);
   return [
     {
       id: "address",
-      title: `Add this address at ${providerOf(verify)}`,
-      done: arrived,
+      title: `Add this address at ${provider}`,
+      done: sent.length > 0,
     },
     {
       id: "secret",
-      title: `Set the ${secretLabel(verify).toLowerCase()}`,
+      title: `Set the ${secretLabel(source.verify).toLowerCase()}`,
       done: source.secret !== null,
     },
     {
       id: "verified",
-      title: "Receive a verified webhook",
-      done: source.counts.verified > 0,
+      title: `Receive a verified webhook from ${provider}`,
+      done: sent.some((request) => request.verification?.status === "verified"),
     },
   ];
+};
+
+const isPresetName = Schema.is(Presets.PresetName);
+
+/**
+ * Where at the provider the address goes, as a line under the address:
+ * `In Stripe: Developers, Webhooks, Add destination`. `undefined` where no
+ * one place says it: a source written out as a pattern, or a preset for a
+ * standard many senders follow.
+ */
+export const addressWhere = (
+  verify: SourceVerify | null,
+): string | undefined => {
+  const preset = verify?.preset ?? null;
+  if (preset === null || !isPresetName(preset.name)) return undefined;
+  const at = Presets.presetOf(preset.name).addressAt;
+  return at === undefined ? undefined : `In ${preset.title}: ${at}`;
 };
 
 /**
@@ -307,6 +343,21 @@ export const standing = (source: SourceOverview): Standing => {
       };
   }
 };
+
+/**
+ * How a source stands on its own screen, where its steps are read: until
+ * a webhook from its sender has verified, nothing it shows is a verified
+ * one, so a standing that would say "Verified" (no alert, which a test
+ * event or no traffic at all gives) says "Not verified yet" instead.
+ */
+export const standingWhileSetUp = (
+  standing: Standing,
+  steps: ReadonlyArray<Step> | undefined,
+): Standing =>
+  standing.tone === "success" &&
+  steps?.some((step) => step.id === "verified" && !step.done) === true
+    ? { tone: "none", label: "Not verified yet", fix: null }
+    : standing;
 
 /**
  * A fix in words: short where a line has little room (the Overview, the
