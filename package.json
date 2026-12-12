@@ -13,7 +13,8 @@
       "packages/*",
       "e2e",
       "bootstrap",
-      "acme"
+      "acme",
+      "dogfood"
     ],
     "catalog": {
       "@alchemy.run/better-auth": "2.0.0-beta.87",
@@ -67,6 +68,8 @@
     "e2e:reap": "bun e2e/reap.ts",
     "dev": "DURABLEHOOKS_AUTH=false DURABLEHOOKS_DEVTOOLS=true DURABLEHOOKS_DESTINATIONS=any alchemy dev",
     "bootstrap": "alchemy deploy bootstrap/bootstrap.run.ts --stage prod --profile durablehooks",
+    "dogfood:dev": "alchemy dev dogfood/dogfood.run.ts --stage dev_dogfood",
+    "dogfood:deploy": "alchemy deploy dogfood/dogfood.run.ts --stage prod",
     "acme:dev": "alchemy dev acme/acme.run.ts --stage dev_acme",
     "acme:deploy": "alchemy deploy acme/acme.run.ts --stage prod",
     "bootstrap:plan": "alchemy plan bootstrap/bootstrap.run.ts --stage prod --profile durablehooks",

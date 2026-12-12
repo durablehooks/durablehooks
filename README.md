@@ -29,7 +29,7 @@ gets 401. The demo needs no account, app or provider credentials.
 
 The [Polar to Slack example](examples/polar-slack/README.md) has the
 handler code and a simulated Slack outage you can reproduce locally.
-[GitHub to Slack](examples/github-slack/README.md) runs a signed event
+[Our GitHub to Slack integration](dogfood/README.md) runs a signed event
 through `dh listen`, then exercises automatic retries over HTTP.
 
 ## Try the CLI

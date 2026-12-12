@@ -1,6 +1,8 @@
 # GitHub to Slack through Durablehooks
 
-A standalone Cloudflare Worker receives GitHub events at `POST /github`.
+[Dogfood](dogfood.run.ts) is an independent Alchemy stack. Its Effect
+Worker receives GitHub events at `POST /github` through the same public
+Durablehooks endpoint and delivery path our customers use.
 It posts to one Slack channel, with links to the GitHub object and the
 request in Durablehooks. The dashboard still requires workspace access.
 
@@ -9,24 +11,29 @@ request in Durablehooks. The dashboard still requires workspace access.
 >
 > ↳ CI recovered on pull request #12: run #482, attempt 2 in 4m 12s
 
+The Worker reuses the Standard Webhooks preset, Slack adapter, kernel
+identifiers and the repo’s D1 and Effect tooling. Only this stack binds its
+dedicated credentials and ledger. The platform stack has no dependency on
+it. Acme remains an independent check of the service.
+
 ## Try a failure and replay locally
 
-Use the [repository setup](../../CONTRIBUTING.md) and run from the root.
+Use the [repository setup](../CONTRIBUTING.md) and run from the root.
 
 ```sh
-bun test examples/github-slack
+bun test dogfood
 bun run test:e2e e2e/journeys/local/github-slack.test.ts
 ```
 
-The [journey](../../e2e/journeys/local/github-slack.test.ts) starts a local
-Durablehooks stack and the [preview server](preview.js) on loopback.
+The [journey](../e2e/journeys/local/github-slack.test.ts) starts a local
+Durablehooks stack and the [Worker](src/DogfoodWorker.ts) on loopback.
 It uses a fresh environment, isolated CLI credentials and synthetic data.
-The preview runs the same handler with in-memory SQLite and a simulated
-Slack API. No accounts, public URLs or Slack credentials are needed.
+Alchemy runs the Worker and its migrations against local D1. Only the
+Slack API is simulated. No accounts, public URLs or Slack credentials are needed.
 
 1. The CLI sets up a destination with `via: "listen"`, reads its signing
    key, enables GitHub verification and connects with `dh listen --local --json`.
-2. `dh send` submits a signed pull request. The preview simulates a Slack
+2. `dh send` submits a signed pull request. The test simulates a Slack
    outage. `dh deliveries get` shows one failed attempt with HTTP 503.
 3. `dh deliveries replay` succeeds. Replaying again and sending a new
    GitHub delivery for the same PR produce no additional post.
@@ -37,6 +44,14 @@ Slack API. No accounts, public URLs or Slack credentials are needed.
 Use `--json` when capturing listener output. Normal startup prints the
 destination signing key. The local stack permits loopback destinations.
 A production route requires a public HTTPS endpoint for this example.
+
+To run the stack alone against a local Slack simulator, set the repository,
+environment, channel and signing secret below using synthetic values.
+Set `DOGFOOD_SLACK_API_URL` to the loopback base URL serving
+`chat.postMessage`. Run `bun run dogfood:dev` from the repository root.
+It uses a dummy token, stage `dev_dogfood` and port 4720 by default
+(`DOGFOOD_DEV_PORT` to change it). Local development requires a simulator,
+and a deployment rejects that setting.
 
 ## What reaches Slack
 
@@ -51,7 +66,7 @@ with 204. A test event checks connectivity without posting.
 | Optional `pull_request_review`               | Approvals and requests for changes from people, threaded by PR.                                                                                                                                       |
 | Optional `release`, `issues`, `star`, `fork` | Published releases, issues opened by people, new star totals and forks. Returning to a previous star total is silent.                                                                                 |
 
-[events.js](events.js) matches this repository's `ci.yml`, `deploy.yml`
+[GitHub.ts](src/GitHub.ts) matches this repository's `ci.yml`, `deploy.yml`
 and `main`. Adjust these for another repository. Run duration includes
 workflow checks. A failed workflow may never have started the deployment.
 A green run on a new commit has a different run ID and does not close an
@@ -69,56 +84,56 @@ the pilot. The platform deploy does not provision this example.
    Slack app with the `chat:write` bot scope and invite it only to a private
    pilot channel such as `#dogfood`. Use its bot token and the channel ID.
    Keep the existing operator app, deploy notices and Acme independent.
-2. In the intended Cloudflare account, use Wrangler 4 from this directory.
-   Create a new D1 database and copy its ID to the ignored config file.
-   Set the repository, channel ID and Durablehooks environment ID there.
-   Choose a unique Worker name. Keep both secrets out of the file.
-
-   ```sh
-   cd examples/github-slack
-   cp wrangler.example.toml wrangler.toml
-   wrangler whoami
-   wrangler d1 create github-slack
-   # Fill in wrangler.toml before continuing.
-   wrangler d1 execute github-slack --remote --file schema.sql
-   wrangler deploy
-   wrangler secret put SLACK_BOT_TOKEN
-   ```
-
-3. Sign in with `dh login`. Set `ENV_ID` to the same hosted environment
-   ID. Check `dh routing -e "$ENV_ID"` is empty. **Apply replaces routing.**
-   Before registering GitHub, create only the destination so its signing
-   secret can be installed first. Save this as `durablehooks.config.ts`
-   in a private setup directory, substituting the deployed Worker URL.
+2. Choose a Cloudflare account and Alchemy profile with a configured
+   Cloudflare state store and permission to deploy Workers and D1. The
+   production Worker name is `durablehooks-github-slack`. Confirm the name
+   is available and identify the account’s `workers.dev` subdomain. The
+   URL below must belong to this Worker before any event is connected.
+3. Run `dh login` and set `DOGFOOD_ENVIRONMENT_ID` to the empty production
+   environment's ID. Check `dh routing -e "$DOGFOOD_ENVIRONMENT_ID"` is
+   empty. **Apply replaces routing.** First create the destination alone
+   to obtain its signing key. Save this file outside the repository,
+   replacing `YOUR-SUBDOMAIN`, and set `ROUTE_FILE` to its absolute path.
 
    ```ts
    export default {
-     destinations: { slack: { url: "https://YOUR-WORKER.workers.dev/github" } },
+     destinations: {
+       slack: {
+         url: "https://durablehooks-github-slack.YOUR-SUBDOMAIN.workers.dev/github",
+       },
+     },
      connections: [],
    };
    ```
 
-   From the directory with `wrangler.toml`, set `ROUTE_FILE` to the
-   absolute path of that file. Disable shell tracing. The pipe sends the
-   destination key straight to Wrangler. Never use a Slack URL as the
-   destination or copy a credential into an argument.
+4. From the repository root, set `DOGFOOD_SLACK_CHANNEL` to the pilot
+   channel ID and supply `DOGFOOD_SLACK_BOT_TOKEN` through your secret
+   manager. Leave `DOGFOOD_SLACK_API_URL` unset. Keep shell tracing off.
+   Alchemy binds the settings to this Worker and applies the migrations.
+   Check the planned resources and the URL it prints. If the URL differs,
+   correct the destination before approving GitHub access.
 
    ```sh
-   dh apply -e "$ENV_ID" -c "$ROUTE_FILE"
-   dh secrets reveal --destination slack -e "$ENV_ID" | wrangler secret put DURABLEHOOKS_SIGNING_SECRET
-   dh providers -e "$ENV_ID"
+   export DOGFOOD_GITHUB_REPOSITORY=durablehooks/durablehooks
+   dh apply -e "$DOGFOOD_ENVIRONMENT_ID" -c "$ROUTE_FILE"
+   DOGFOOD_SIGNING_SECRET="$(dh secrets reveal --destination slack -e "$DOGFOOD_ENVIRONMENT_ID")" \
+     bun run dogfood:deploy
+   dh providers -e "$DOGFOOD_ENVIRONMENT_ID"
    ```
 
-4. Check GitHub browser approval is available. Review the repository,
+   For a subsequent deployment supply the same settings, including the
+   destination secret. Skip the initial routing setup.
+
+5. Check GitHub browser approval is available. Review the repository,
    events and target before approving the private link. Use the
    [manual route](https://durablehooks.com/docs/routing#connecting-polar-or-github)
    if OAuth is unavailable. If registration is interrupted, check GitHub
    for an existing hook before trying again.
 
    ```sh
-   dh connect github --oauth --repo durablehooks/durablehooks \
-     --event workflow_run --event pull_request --destination slack -e "$ENV_ID"
-   dh routing -e "$ENV_ID"
+   dh connect github --oauth --repo "$DOGFOOD_GITHUB_REPOSITORY" \
+     --event workflow_run --event pull_request --destination slack -e "$DOGFOOD_ENVIRONMENT_ID"
+   dh routing -e "$DOGFOOD_ENVIRONMENT_ID"
    ```
 
    Verify that only the GitHub source reaches this destination and that
@@ -142,7 +157,7 @@ the pilot. The platform deploy does not provision this example.
   credentials or channel membership before replaying a failed delivery.
   If GitHub never got an ingest acknowledgement, use
   [GitHub redelivery](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks).
-- Keep [the existing deploy notices](../../docs/notices.md#the-deploys-own-line)
+- Keep [the existing deploy notices](../docs/notices.md#the-deploys-own-line)
   until every expected event is accounted for and a separate change covers
   deploy starts, actual step results, cancellations and failure hints.
   Keep outage alerts independent of this path.
@@ -155,10 +170,13 @@ the pilot. The platform deploy does not provision this example.
 
 D1 keeps notification keys and Slack thread timestamps until you delete
 them. The key includes the repository and the event's own identity, so
-it survives a new delivery ID. A concurrent attempt gets 503 while the
-first holds a one-minute lease. A successful post is remembered across
+it survives a new delivery ID. A concurrent attempt for the same event or
+thread gets 503 while the first holds a one-minute lease. A successful post is remembered across
 deployments and channel changes. New replies use only a thread saved for
-the current channel.
+the current channel. If Slack reports a deleted parent, the Worker
+forgets that timestamp so the next eligible post can open a new thread.
+A CI recovery needs an earlier failure in that thread. Late attempts
+cannot close a newer failure, and repeated successes stay quiet.
 
 Slack and D1 cannot commit together. A lost response, expired lease or
 crash after Slack accepts a post can cause a duplicate. Events can arrive

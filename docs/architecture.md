@@ -496,6 +496,9 @@ bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
                settings on `production`, from four things it is told
                (`src/AcmeSettings.ts`). Its own package, which nothing
                imports
+dogfood/       GitHub to Slack, a separate Alchemy stack with its own D1
+               ledger. It receives signed deliveries over HTTP like any
+               customer. See dogfood/README.md for the pilot.
 acme/          Acme, the canary: a customer of the hosted service, as a
                stack of its own (`acme.run.ts`) deployed into another
                account by `.github/workflows/acme.yml`. When asked to (a
@@ -1485,6 +1488,9 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - `bootstrap/` may import a context or an adapter, as `alchemy.run.ts`
   does, and nothing imports it: neither the service, nor its tests, nor
   its deploy run the bootstrap.
+- `dogfood/` shares the kernel, signature verifier, Slack port and adapter.
+  Only its own entry point builds the destination. The product stack does
+  not import it or bind its credentials, Worker or database.
 - `acme/` imports nothing of ours but `@durablehooks/api/Canary`, which
   itself imports only `effect`, and nothing imports `acme/`. What Acme
   knows of the service's API it writes for itself, from the documentation,

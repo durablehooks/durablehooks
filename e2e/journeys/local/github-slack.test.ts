@@ -3,6 +3,7 @@
  * own. Both keep the original attempts and suppress duplicate posts. */
 import { expect } from "bun:test";
 import { createHmac } from "node:crypto";
+import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { Accepted } from "../../support/Accepted.ts";
@@ -11,6 +12,7 @@ import { eventually, holds } from "../../support/Eventually.ts";
 import { journey } from "../../support/Journey.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
+import * as Ports from "../../support/Ports.ts";
 import * as Repository from "../../support/Repository.ts";
 import * as Supervised from "../../support/Supervised.ts";
 
@@ -35,24 +37,8 @@ journey(
       environment,
       env: { GITHUB_WEBHOOK_SECRET: secret },
     });
-    const script = join(Repository.root, "examples/github-slack/preview.js");
-    const app = yield* Supervised.start({
-      name: "github-slack",
-      command: process.execPath,
-      args: [script],
-      marker: script,
-      uniqueMarker: false,
-      cwd: dh.workDir,
-      env: {
-        KEY_FILE: join(dh.workDir, "signing.key"),
-        GITHUB_REPOSITORY: repository,
-        DURABLEHOOKS_ENVIRONMENT_ID: environment,
-      },
-    });
-    const [, url] = yield* app.line(
-      /^Listening at (http:\/\/127\.0\.0\.1:\d+\/github)$/,
-      "10 seconds",
-    );
+    const port = yield* Ports.free;
+    const url = `http://127.0.0.1:${port}/github`;
     const route = Effect.fn("GitHubSlack.route")(function* (listen: boolean) {
       yield* dh.write(
         "durablehooks.config.ts",
@@ -75,7 +61,64 @@ journey(
     expect((yield* dh.run("apply")).code).toBe(0);
     const key = yield* dh.run("secrets", "reveal", "--destination", "slack");
     expect(key.code).toBe(0);
-    yield* dh.write("signing.key", key.stdout);
+    // Start the real, independent stack with its own local D1 state. Slack
+    // alternates between an outage and acceptance for the two delivery paths.
+    let calls = 0;
+    const posts: Array<unknown> = [];
+    const slack = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(request) {
+            if (
+              new URL(request.url).pathname !== "/chat.postMessage" ||
+              request.headers.get("authorization") !== "Bearer xoxb-local"
+            )
+              return new Response(null, { status: 403 });
+            if (++calls % 2 === 1) return new Response(null, { status: 503 });
+            posts.push(await request.json());
+            return Response.json({
+              ok: true,
+              channel: "C0123456789",
+              ts: `1700000000.00000${posts.length}`,
+            });
+          },
+        }),
+      ),
+      (server) => Effect.promise(() => server.stop(true)),
+    );
+    const stage = `e2e_dogfood_${yield* Names.word(8)}`;
+    // Keep .alchemy in the disposable project, including the local database.
+    symlinkSync(
+      join(Repository.root, "dogfood"),
+      join(dh.workDir, "dogfood"),
+      "dir",
+    );
+    const app = yield* Supervised.start({
+      name: "dogfood",
+      command: process.execPath,
+      args: [
+        join(Repository.root, "node_modules/alchemy/bin/cli.js"),
+        "dev",
+        "dogfood/dogfood.run.ts",
+        "--stage",
+        stage,
+      ],
+      marker: `--stage ${stage}`,
+      ports: [port],
+      cwd: dh.workDir,
+      env: Supervised.scrubbedEnvironment({
+        ALCHEMY_DEV_PORT: String(yield* Ports.free),
+        DOGFOOD_DEV_PORT: String(port),
+        DOGFOOD_SLACK_API_URL: slack.url.origin,
+        DOGFOOD_GITHUB_REPOSITORY: repository,
+        DOGFOOD_ENVIRONMENT_ID: environment,
+        DOGFOOD_SLACK_CHANNEL: "C0123456789",
+        DOGFOOD_SIGNING_SECRET: key.stdout.trim(),
+      }),
+    });
+    yield* app.line(/\bDone: \d+ succeeded/, "60 seconds");
     yield* route(true);
     expect(
       (yield* dh.run(
@@ -153,6 +196,10 @@ journey(
     yield* route(false);
     const direct = yield* settled(yield* send(43), "delivered", 2);
     expect(direct).toEqual({ via: "dispatch", statuses: [503, 204] });
-    yield* app.line(/^HTTP 204 · 4 Slack calls · 2 posts$/, "10 seconds");
+    expect(calls).toBe(4);
+    expect(posts).toMatchObject([
+      { channel: "C0123456789", text: "Pull request #42 opened" },
+      { channel: "C0123456789", text: "Pull request #43 opened" },
+    ]);
   }),
 );
