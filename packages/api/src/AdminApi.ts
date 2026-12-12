@@ -1509,14 +1509,26 @@ export const OperatorChosenChannel = Schema.Struct({
   name: Schema.String,
 });
 
+export const OperatorSlackDestination = Schema.Literals([
+  "growth",
+  "alerts",
+  "usage",
+  "deploys",
+]);
+
 /** The channels notices go to, and who chose them when. */
 export class OperatorSlackChoice extends Schema.Class<OperatorSlackChoice>(
   "@durablehooks/api/OperatorSlackChoice",
 )({
-  /** Sign-ups, workspaces and their first steps, operators' actions, the digest, deploys. */
+  revision: Schema.Int,
+  /** Default channel, including operator activity. */
   growth: OperatorChosenChannel,
   /** Checks that found something, and errors; null: the growth channel. */
   alerts: Schema.NullOr(OperatorChosenChannel),
+  /** Sign-ups, workspaces, milestones and the digest default to growth. */
+  usage: Schema.NullOr(OperatorChosenChannel),
+  /** Deploys are off until a destination is chosen. */
+  deploys: Schema.NullOr(OperatorChosenChannel),
   chosenAt: Schema.DateTimeUtc,
   /** The address of the operator who chose them. */
   chosenBy: Schema.String,
@@ -1535,13 +1547,24 @@ export class OperatorSlackSettings extends Schema.Class<OperatorSlackSettings>(
   choice: Schema.NullOr(OperatorSlackChoice),
 }) {}
 
-/** What an operator chooses: a channel for each, alerts' optional. */
+/** A full replacement of the revision shown to the operator. */
 export const OperatorSlackChoiceRequest = Schema.Struct({
+  /** Zero until the first save. */
+  expectedRevision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   growth: OperatorSlackChannelId,
   /** Null for alerts to go to the growth channel. */
   alerts: Schema.NullOr(OperatorSlackChannelId),
+  usage: Schema.NullOr(OperatorSlackChannelId),
+  deploys: Schema.NullOr(OperatorSlackChannelId),
   reason: Reason,
 });
+
+/** A different operator has already saved a newer choice. */
+export class SlackChannelsChanged extends Schema.TaggedError<SlackChannelsChanged>()(
+  "SlackChannelsChanged",
+  { message: Schema.String },
+  { httpApiStatus: 409 },
+) {}
 
 /** The deployment has no Slack app's token: nothing can be chosen. */
 export class SlackNotSet extends Schema.TaggedError<SlackNotSet>()(
@@ -1571,7 +1594,7 @@ export class SlackChannelRefused extends Schema.TaggedError<SlackChannelRefused>
   {
     refusals: Schema.Array(
       Schema.Struct({
-        channel: Schema.Literals(["growth", "alerts"]),
+        channel: OperatorSlackDestination,
         id: Schema.String,
         reason: Schema.Literals(["not-found", "not-a-member"]),
         /** Its name, when Slack listed it. */
@@ -1607,13 +1630,14 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
         SlackNotSet,
         SlackUnreachable,
         SlackChannelRefused,
+        SlackChannelsChanged,
         ...unavailable,
       ],
     }).annotateMerge(
       OpenApi.annotations({
         summary: "Choose the Slack channels notices are posted to",
         description:
-          "Slack is asked for the channels again first: one it does not list, or that the app is not in, is refused (400) and nothing is recorded. Then recorded in the operator log as `slack.channels`, and the notifier posts to them within 30 seconds. The notice of this change is the first posted to the new growth channel.",
+          "A stale revision is refused (409). Slack is asked for the channels again first: one it does not list, or that the app is not in, is refused (400) and nothing is recorded. Then recorded in the operator log as `slack.channels`, and the notifier posts to them within 30 seconds. The notice of this change is the first posted to the new default channel.",
       }),
     ),
   )

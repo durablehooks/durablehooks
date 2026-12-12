@@ -441,7 +441,7 @@ describe("an operator's action", () => {
       "Operator action succeeded: `workspace.rename` (Acme), by operator@example.com",
       "Operator action succeeded: Run the canary (every scenario), by operator@example.com",
       "Operator action succeeded: Run the canary (scenarios `retry`), by operator@example.com",
-      "Operator action succeeded: Choose the Slack channels (#growth, alerts to #&lt;alerts&gt;), by operator@example.com",
+      "Operator action succeeded: Choose the Slack channels, by operator@example.com",
       "Operator action succeeded: `thing.poke` (thing `t_1`), by operator@example.com",
       "Operator action succeeded: Stop an address signing up, by operator@example.com",
     ]);

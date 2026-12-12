@@ -146,6 +146,18 @@ test("a body that is not a notice does not decode", () => {
   }
 });
 
-test("sign-ups, new workspaces, milestones, what operators did and deploys go to the growth channel", () => {
-  expect(new Set(notices.map(channelOf))).toEqual(new Set(["growth"]));
+test("usage, operator activity and deploys have independent channels", () => {
+  expect(
+    Object.fromEntries(notices.map((n) => [n._tag, channelOf(n)])),
+  ).toEqual({
+    SignedUp: "usage",
+    WorkspaceCreated: "usage",
+    FirstRequest: "usage",
+    FirstDelivery: "usage",
+    MachineLinked: "usage",
+    OperatorActed: "growth",
+    OperatorSignedIn: "growth",
+    DeployStarted: "deploys",
+    DeployEnded: "deploys",
+  });
 });

@@ -463,13 +463,23 @@ tests set. The API, ingest and admin Workers all read that switch.
   a channel Slack does not list, or that the app is not in, is refused,
   400, and nothing is recorded), then written to `notice_channels` inside
   `OperatorLog.record`, as `slack.channels` with the reason the operator
-  gave and the target `slack`/`channels`, labelled with the names chosen
-  (`apps/admin/src/SlackSettingsView.ts`), so the operator audit posts it.
+  gave and the target `slack`/`channels`, labelled with the revision and names
+  chosen (`apps/admin/src/SlackSettingsView.ts`). Each successful revision
+  keeps all four destinations. The Slack confirmation omits both the
+  channel names and the reason, which can name private channels. The
+  cutover migration prevents older workers from reading or rewriting
+  the old route. A stale replacement fails with 409 and
+  leaves the current audience unchanged.
   With no token, the read says `NotSet` and a choice is `SlackNotSet`
   (409). The notifier reads the choice through a 30-second cache of
   finished answers (`CachedChannelChoices.ts`), and reads it past the
-  cache for the notice of a choice, which therefore goes where it says.
+  cache for deploys and the notice of a choice.
   Nothing is posted while nothing is chosen.
+  A deploy notice can reply to or edit a start only in the configured
+  Deploys channel. The queue accepts no commands to edit a message in a
+  previous channel. Each post and edit checks the route independently.
+  Disabling Deploys suppresses writes from the next check onward.
+  A request that passed its check before a save can still finish.
 - **Secrets.** An environment's secrets are a source's (the provider's,
   which its webhooks are checked with) and a destination's (ours, which
   every delivery to it is signed with). Whoever may reach the environment

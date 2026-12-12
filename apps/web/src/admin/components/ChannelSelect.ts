@@ -4,7 +4,7 @@
  * one marked, and one the app is not in shown with why it cannot be
  * picked. It keeps whether it is open to itself and tells its
  * screen only what was picked, as `#ui/filter` does, so the Settings
- * screen holds no open and close for each of its two.
+ * screen holds no open and close for each channel.
  *
  * The popup drops under the trigger and stops at its height, scrolling:
  * a workspace can have a thousand channels.
@@ -43,9 +43,9 @@ const ChannelSelectMessage = UiSchema.TaggedEnum({
 export const ChannelSelect = Html.component({
   name: "ChannelSelect",
   props: Schema.Struct({
-    /** What the channel is for: "Growth". */
+    /** What the channel is for: "Usage". */
     label: Schema.String,
-    /** What it carries, beside the name: "Sign-ups, deploys". */
+    /** What it carries, beside the name: "Sign-ups and milestones". */
     tip: Schema.String,
     /** The channel shown, `""` for none. */
     value: Schema.String,

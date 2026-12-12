@@ -328,7 +328,7 @@ export class ErrorsRolledUp extends Schema.TaggedClass<ErrorsRolledUp>()(
 const deployFields = {
   /** The stage deployed: `prod`. */
   stage: Schema.NonEmptyString,
-  /** The workflow run's ID, which a deploy's two notices share. */
+  /** Workflow run ID, suffixed with the attempt on reruns. */
   runId: Schema.NonEmptyString,
   /** The run's page on GitHub. */
   runUrl: Schema.NonEmptyString,
@@ -408,12 +408,14 @@ export const channelOf = (notice: Notice): Channel => {
     case "FirstRequest":
     case "FirstDelivery":
     case "MachineLinked":
+    case "Digest":
+      return "usage";
     case "OperatorActed":
     case "OperatorSignedIn":
-    case "Digest":
+      return "growth";
     case "DeployStarted":
     case "DeployEnded":
-      return "growth";
+      return "deploys";
     case "Finding":
     case "Recovered":
     case "ErrorsSeen":

@@ -97,8 +97,8 @@ apps/          thin deployables: wiring only, no business rules
                  posts with the Slack app's token (`Messages.ts` decides
                  ack or retry, `NotifierWorker.ts` wires); where the control plane is, for its links, as
                  the stack binds it (`ControlPlane.ts`); and its cron
-                 triggers (`Jobs.ts`: every five minutes, hourly, the
-                 daily digest; the hourly also forgets threads 30 days
+                 triggers (`Jobs.ts`: every five minutes including pending
+                 deploy edits, hourly, the daily digest; the hourly also forgets threads 30 days
                  old), whose checks read the directory, the
                  ledger, the operator log, the operators' list and the
                  canary with no operator behind them (`Checks.ts`);
@@ -313,8 +313,8 @@ contexts/      bounded contexts: pure domain and use cases
                  `FirstRequest`, `FirstDelivery`, `MachineLinked`,
                  `OperatorActed`, `OperatorSignedIn`, `Digest`,
                  `Finding`, `Recovered`, `DeployStarted`,
-                 `DeployEnded`), each kind's channel (`growth`
-                 or `alerts`) and its wording (`Wording.ts`); the ports
+                 `DeployEnded`), each kind's channel (`growth`, `usage`,
+                 `deploys` or `alerts`) and its wording (`Wording.ts`); the ports
                  `Notices` (producers send, never failing) and `Slack`
                  (the notifier posts, to a channel by its ID), and the
                  notifier's use case, `Announcer`. The Slack channels
@@ -376,7 +376,7 @@ adapters/      implementations of the contexts' ports
                  checks' rows, `CooldownRepositoryD1.ts`, and the errors'
                  rows, `ErrorCooldownsD1.ts`; its `notice_threads`, the
                  threads it keeps in Slack, `ThreadsD1.ts`; and
-                 `notice_channels`, the Slack channels operators chose,
+                 `notice_channels`, the Slack channels saved at each revision,
                  `ChannelChoicesD1.ts`, which the notifier reads through
                  `CachedChannelChoices.ts`), each workspace's plan
                  (`workspace_plans`, `WorkspacePlanRepositoryD1.ts`; no

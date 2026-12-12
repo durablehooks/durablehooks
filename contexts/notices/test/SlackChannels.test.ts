@@ -24,6 +24,9 @@ const at = DateTime.makeUnsafe("2026-12-01T12:04:31Z");
 const growth = new ChosenChannel({ id: "C0GROWTH01", name: "growth" });
 const alerts = new ChosenChannel({ id: "G0ALERTS01", name: "alerts" });
 
+const usage = new ChosenChannel({ id: "C0USAGE001", name: "usage" });
+const deploys = new ChosenChannel({ id: "C0DEPLOY01", name: "dplo" });
+
 const listing = new ChannelListing({
   channels: [
     new ListedChannel({
@@ -49,16 +52,22 @@ const listing = new ChannelListing({
 });
 
 describe("channelIdOf", () => {
-  test("each channel goes to its own; alerts to growth's when they have none", () => {
+  test("usage and alerts default to growth, deploys stay off until chosen", () => {
     const apart = new ChannelChoice({
+      revision: 1,
       growth,
       alerts,
+      usage,
+      deploys,
       at,
       by: "op@example.com",
     });
     const together = new ChannelChoice({
+      revision: 1,
       growth,
       alerts: null,
+      usage: null,
+      deploys: null,
       at,
       by: "op@example.com",
     });
@@ -66,24 +75,52 @@ describe("channelIdOf", () => {
     expect([
       channelIdOf(apart, "growth"),
       channelIdOf(apart, "alerts"),
+      channelIdOf(apart, "usage"),
+      channelIdOf(apart, "deploys"),
+      channelIdOf(together, "usage"),
+      channelIdOf(together, "deploys"),
       channelIdOf(together, "alerts"),
-    ]).toEqual(["C0GROWTH01", "G0ALERTS01", "C0GROWTH01"]);
+    ]).toEqual([
+      "C0GROWTH01",
+      "G0ALERTS01",
+      "C0USAGE001",
+      "C0DEPLOY01",
+      "C0GROWTH01",
+      null,
+      "C0GROWTH01",
+    ]);
   });
 });
 
 describe("check", () => {
   test("takes channels the app is in, by the names Slack lists", () => {
     expect(
-      check(listing, { growth: "C0GROWTH01", alerts: "G0ALERTS01" }),
+      check(listing, {
+        usage: null,
+        deploys: null,
+        growth: "C0GROWTH01",
+        alerts: "G0ALERTS01",
+      }),
     ).toEqual({
       _tag: "Chosen",
       growth,
       alerts,
+      usage: null,
+      deploys: null,
     });
-    expect(check(listing, { growth: "C0GROWTH01", alerts: null })).toEqual({
+    expect(
+      check(listing, {
+        usage: null,
+        deploys: null,
+        growth: "C0GROWTH01",
+        alerts: null,
+      }),
+    ).toEqual({
       _tag: "Chosen",
       growth,
       alerts: null,
+      usage: null,
+      deploys: null,
     });
   });
 
@@ -91,6 +128,8 @@ describe("check", () => {
     const refused = check(listing, {
       growth: "C0OUTSIDE1",
       alerts: "C0MISSING1",
+      usage: null,
+      deploys: null,
     });
 
     expect(refused).toEqual({
@@ -113,29 +152,68 @@ describe("check", () => {
     expect(
       refused._tag === "Refused" ? refused.refusals.map(refusalWords) : [],
     ).toEqual([
-      "The growth channel #random does not have the app in it: invite the app to #random first (/invite @Durablehooks).",
+      "The default channel #random does not have the app in it: invite the app to #random first (/invite @Durablehooks).",
       "The alerts channel C0MISSING1 is not one the app can see: it does not exist, is archived, or is private and the app is not in it.",
     ]);
   });
 
+  test("refuses unlisted usage and non-member deploy channels together", () => {
+    expect(
+      check(listing, {
+        growth: growth.id,
+        alerts: null,
+        usage: "C0MISSING1",
+        deploys: "C0OUTSIDE1",
+      }),
+    ).toEqual({
+      _tag: "Refused",
+      refusals: [
+        { channel: "usage", id: "C0MISSING1", reason: "not-found", name: null },
+        {
+          channel: "deploys",
+          id: "C0OUTSIDE1",
+          reason: "not-a-member",
+          name: "random",
+        },
+      ],
+    });
+  });
+
   test("one refused channel refuses the choice", () => {
     expect(
-      check(listing, { growth: "C0GROWTH01", alerts: "C0OUTSIDE1" })._tag,
+      check(listing, {
+        usage: null,
+        deploys: null,
+        growth: "C0GROWTH01",
+        alerts: "C0OUTSIDE1",
+      })._tag,
     ).toBe("Refused");
   });
 });
 
 describe("choiceLabel", () => {
   test("names the channels chosen, cut to what the log keeps", () => {
-    expect(choiceLabel({ growth, alerts })).toBe("#growth, alerts to #alerts");
-    expect(choiceLabel({ growth, alerts: null })).toBe(
-      "#growth, alerts there too",
+    expect(choiceLabel({ revision: 1, growth, alerts, usage, deploys })).toBe(
+      "v1 #growth, alerts to #alerts, usage to #usage, deploys to #dplo",
     );
+    expect(
+      choiceLabel({
+        revision: 1,
+        growth,
+        alerts: null,
+        usage: null,
+        deploys: null,
+      }),
+    ).toBe("v1 #growth, alerts there too, usage there too, deploys off");
     const long = new ChosenChannel({ id: "C0GROWTH01", name: "g".repeat(80) });
     const label = choiceLabel({
+      revision: 1,
       growth: long,
+      usage,
+      deploys,
       alerts: new ChosenChannel({ id: "C0ALERTS01", name: "a".repeat(80) }),
     });
+    expect(label.startsWith("v1 ")).toBe(true);
     expect(label).toHaveLength(128);
     expect(label.endsWith("…")).toBe(true);
   });

@@ -141,8 +141,11 @@ export const layer = Layer.effect(
       return Option.fromNullishOr(notes[0]);
     }, failAs("Threads.note"));
 
+    const pointsTo = (ref: SlackRef) =>
+      and(eq(noticeThreads.channel, ref.channel), eq(noticeThreads.ts, ref.ts));
     const forget = Effect.fn("Threads.forget")(function* (
       keys: ReadonlyArray<string>,
+      ref?: SlackRef,
     ) {
       if (keys.length === 0) {
         return;
@@ -150,7 +153,10 @@ export const layer = Layer.effect(
       yield* db
         .delete(noticeThreads)
         .where(
-          sql`${noticeThreads.key} IN (SELECT value FROM json_each(${json(keys)}))`,
+          and(
+            sql`${noticeThreads.key} IN (SELECT value FROM json_each(${json(keys)}))`,
+            ref === undefined ? undefined : pointsTo(ref),
+          ),
         );
     }, failAs("Threads.forget"));
 

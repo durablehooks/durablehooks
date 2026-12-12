@@ -335,6 +335,9 @@ test(
     const { adminUrl } = yield* stack;
     const cookie = yield* operatorCookie;
     const choice = {
+      expectedRevision: 0,
+      usage: null,
+      deploys: null,
       growth: "C0GROWTH01",
       alerts: null,
       reason: "where notices go",

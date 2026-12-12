@@ -51,6 +51,28 @@ const openSignUp = Effect.flatMap(Threads, (threads) =>
 );
 
 describe("ThreadsD1", () => {
+  it.effect(
+    "closing an earlier Slack message cannot remove a replacement",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* Threads;
+        const keys = ["deploy:42:2"];
+        const start = {
+          keys,
+          message,
+          notes: [],
+          at: at("2026-12-01T10:00:00Z"),
+        };
+        yield* threads.open({ ...start, ref: signUp });
+        yield* threads.open({ ...start, ref: other });
+        yield* threads.forget(keys, signUp);
+        expect(
+          Option.getOrThrow(yield* threads.find("deploy:42:2")).ref,
+        ).toEqual(other);
+        yield* threads.forget(keys, other);
+        expect(yield* threads.find("deploy:42:2")).toEqual(Option.none());
+      }).pipe(Effect.provide(layer)),
+  );
   it.effect("finds a thread by each of its keys, as it was kept", () =>
     Effect.gen(function* () {
       const threads = yield* Threads;

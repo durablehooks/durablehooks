@@ -148,7 +148,8 @@ const noticeOf = (message: Message) =>
     ).pipe(
       Effect.annotateLogs({
         "durablehooks.notice.message": message.id,
-        "durablehooks.notice.reason": decoded.failure.message,
+        // Schema diagnostics may include the raw message.
+        "durablehooks.notice.reason": "Invalid notice payload",
       }),
     );
     message.ack();

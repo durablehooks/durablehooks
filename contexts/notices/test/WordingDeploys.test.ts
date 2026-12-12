@@ -37,12 +37,12 @@ describe("a deploy", () => {
     const message = messageOf(new DeployStarted(deploy), Facts.none);
 
     expect(message.text).toBe(
-      "Deploying prod: `3f9c2a1` Fix the pager &lt;!channel&gt; &amp; more, pushed by ada",
+      "Deployment to prod started: `3f9c2a1` Fix the pager &lt;!channel&gt; &amp; more, pushed by ada",
     );
     expect(message.blocks.at(-1)).toEqual(
       new Context({
         elements: [
-          "<https://github.com/durablehooks/durablehooks/actions/runs/12345678901|The run> · 2026-12-01 12:04 UTC",
+          "<https://github.com/durablehooks/durablehooks/actions/runs/12345678901|Check deployment status> · 2026-12-01 12:04 UTC",
         ],
       }),
     );

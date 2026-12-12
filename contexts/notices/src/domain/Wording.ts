@@ -44,8 +44,8 @@
  * and what kept happening is one message an hour, most first; in the
  * error's own thread, only how many more times.
  *
- * A deploy (growth) says which commit, its message's first line, who
- * pushed it and a link to the run: "Deploying prod: `abc1234` Fix the
+ * A deploy (deploys) says which commit, its message's first line, who
+ * pushed it and a link to the run: "Deployment to prod started: `abc1234` Fix the
  * pager, pushed by ada"; its end says how it ended in the same words, and
  * when Cloudflare refused part of it, that CI's token may lack a
  * permission.
@@ -83,6 +83,7 @@ import type {
   SignedUp,
   WorkspaceCreated,
 } from "./Notice.ts";
+import { chooseAction } from "./SlackChannels.ts";
 import { Context, Section, SlackMessage } from "./SlackMessage.ts";
 
 /** Text a person chose, made safe to put in `mrkdwn`. */
@@ -361,10 +362,7 @@ const targetWords = (target: ActionTarget, facts: Facts): string => {
         ? "every scenario"
         : `scenarios ${code(target.id)}`;
     case "slack":
-      // The channels chosen, by the names the log kept.
-      return target.label === undefined
-        ? "Slack's channels"
-        : escape(target.label);
+      return "Slack's channels";
     default:
       return `${escape(target.kind)} ${code(named)}`;
   }
@@ -424,11 +422,13 @@ const operatorDetails = (
 ];
 
 const operatorActed = (notice: OperatorActed, facts: Facts): SlackMessage => {
-  const on =
-    notice.target === null ? "" : ` (${targetWords(notice.target, facts)})`;
+  // Messages queued by an older admin may still contain private names.
+  const choosing = notice.action === chooseAction;
+  const target = choosing ? null : notice.target;
+  const on = target === null ? "" : ` (${targetWords(target, facts)})`;
   const line = `${outcomeWords[notice.outcome]}: ${actionText(notice.action)}${on}, by ${escape(notice.operatorEmail)}`;
   const reason =
-    notice.reason === null || notice.reason.trim() === ""
+    choosing || notice.reason === null || notice.reason.trim() === ""
       ? []
       : [new Section({ text: quoteReason(notice.reason) })];
   return new SlackMessage({
@@ -440,7 +440,7 @@ const operatorActed = (notice: OperatorActed, facts: Facts): SlackMessage => {
         elements: [
           operatorDetails(
             notice,
-            notice.target === null ? [] : targetDetails(notice.target, facts),
+            target === null ? [] : targetDetails(target, facts),
             notice.at,
             facts,
             "Its history in the control plane",
@@ -976,11 +976,13 @@ const cloudflareRefused =
 const deployCommit = (notice: DeployStarted | DeployEnded): string =>
   `${code(notice.commit)} ${escape(notice.subject)}, pushed by ${escape(notice.actor)}`;
 
+// A routing change can leave this as the only post in this channel.
+// Record a dated event and link to live status from the start.
 const deployStarted = (notice: DeployStarted): SlackMessage =>
-  message(`Deploying ${escape(notice.stage)}: ${deployCommit(notice)}`, [
-    link(notice.runUrl, "The run"),
-    when(notice.at),
-  ]);
+  message(
+    `Deployment to ${escape(notice.stage)} started: ${deployCommit(notice)}`,
+    [link(notice.runUrl, "Check deployment status"), when(notice.at)],
+  );
 
 const deployEnded = (notice: DeployEnded): SlackMessage => {
   const line = `${escape(notice.stage)} ${deployWords[notice.outcome]}: ${deployCommit(notice)}`;

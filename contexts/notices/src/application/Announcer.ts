@@ -15,6 +15,8 @@
  *   now, never as the notifier kept it, so it is posted where the new
  *   choice says: that post is the confirmation the choice works.
  *
+ * - Deploys bypass the cache before each post and edit. Only a start
+ *   in the current channel may receive a reply or edit.
  * - A lookup that fails is logged, and the notice is worded without it:
  *   a notice that reads a little less well is worth more than none. A
  *   thread that cannot be looked up is the same: the notice is posted as a
@@ -59,6 +61,14 @@ export class Announcer extends Context.Service<
       const lookups = yield* NoticeFacts;
       const threads = yield* Threads;
       const choices = yield* ChannelChoices;
+      const currentDeployChannel = choices.readNow.pipe(
+        Effect.map(
+          Option.match({
+            onNone: () => null,
+            onSome: (choice) => channelIdOf(choice, "deploys"),
+          }),
+        ),
+      );
 
       /** A step after the post: its failure is logged, and passed over. */
       const passOver =
@@ -83,18 +93,18 @@ export class Announcer extends Context.Service<
           "durablehooks.notice.kind": notice._tag,
           "durablehooks.notice.channel": channel,
         });
-        const chosen = yield* notice._tag === "OperatorActed" &&
-        notice.action === chooseAction
-          ? choices.readNow
-          : choices.read;
+        const fresh =
+          channel === "deploys" ||
+          (notice._tag === "OperatorActed" && notice.action === chooseAction);
+        const chosen = yield* fresh ? choices.readNow : choices.read;
         if (Option.isNone(chosen)) {
           yield* Effect.logInfo(
             "no Slack channels are chosen (Settings, in the control plane); a notice was not posted",
           ).pipe(Effect.annotateLogs("durablehooks.notice.kind", notice._tag));
           return;
         }
-        // Where this notice goes now.
-        const here = channelIdOf(chosen.value, channel);
+        const destination = channelIdOf(chosen.value, channel);
+        if (destination === null) return;
         const facts = yield* lookups
           .factsFor(notice)
           .pipe(
@@ -106,23 +116,29 @@ export class Announcer extends Context.Service<
             ),
           );
         const threading = threadingOf(notice, facts);
-        // A thread kept in another channel than this notice's now (an
-        // operator chose another since) is not replied in: the notice
-        // starts its own, where the choice sends it.
-        const thread: Option.Option<Thread> =
-          threading.replyTo === null
+        const key = threading.replyTo;
+        const found: Option.Option<Thread> =
+          key === null
             ? Option.none()
-            : yield* threads.find(threading.replyTo).pipe(
-                Effect.map(
-                  Option.filter((found) => found.ref.channel === here),
-                ),
-                Effect.catchCause((cause) =>
-                  Effect.logWarning(
-                    "the thread a notice replies in could not be looked up; it is posted as a message of its own",
-                    cause,
-                  ).pipe(Effect.as(Option.none<Thread>())),
-                ),
-              );
+            : yield* threads
+                .find(key)
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning(
+                      "the thread a notice replies in could not be looked up; it is posted as a message of its own",
+                      cause,
+                    ).pipe(Effect.as(Option.none<Thread>())),
+                  ),
+                );
+        // A save during lookup can move or disable deploys. Match the
+        // thread against the destination read immediately before posting.
+        const here =
+          channel === "deploys" ? yield* currentDeployChannel : destination;
+        if (here === null) return;
+        const thread = Option.filter(
+          found,
+          (root) => root.ref.channel === here,
+        );
         yield* Effect.annotateCurrentSpan(
           "durablehooks.notice.reply",
           Option.isSome(thread),
@@ -193,19 +209,35 @@ export class Announcer extends Context.Service<
               ).pipe(Effect.as([...notes, line])),
             ),
           );
-          yield* slack
-            .update(ref, withNotes(first, after))
-            .pipe(
-              passOver(
-                "the first message of a thread could not be edited",
-                notice,
-              ),
-            );
+          // The outcome is already posted. A changed or unreadable route
+          // skips only the edit, never replaying the accepted post.
+          yield* Effect.gen(function* () {
+            if (
+              channel === "deploys" &&
+              (yield* currentDeployChannel) !== ref.channel
+            )
+              return;
+            yield* slack.update(ref, withNotes(first, after));
+          }).pipe(
+            passOver(
+              "the first message of a thread could not be edited",
+              notice,
+            ),
+          );
         }
 
-        if (threading.closes && threading.replyTo !== null) {
+        // After delivery, forget only the start we looked up. A replacement
+        // may already have taken its key while Slack was handling the post.
+        if (
+          threading.closes &&
+          key !== null &&
+          (notice._tag !== "DeployEnded" || Option.isSome(found))
+        ) {
           yield* threads
-            .forget([threading.replyTo])
+            .forget(
+              [key],
+              Option.getOrUndefined(Option.map(found, (t) => t.ref)),
+            )
             .pipe(passOver("a closed thread could not be forgotten", notice));
         }
       });

@@ -24,7 +24,10 @@ import {
   ChannelSelect,
   ChannelSelectEvents,
 } from "../../src/admin/components/ChannelSelect.ts";
-import { alertsOptions, channelOptions } from "../../src/admin/domain/Slack.ts";
+import {
+  optionalOptions,
+  channelOptions,
+} from "../../src/admin/domain/Slack.ts";
 import {
   ChooseSlack,
   ReadSlackAgain,
@@ -81,8 +84,11 @@ const settings = (
   });
 
 const choice = new OperatorSlackChoice({
+  revision: 1,
   growth: { id: growth.id, name: growth.name },
   alerts: null,
+  usage: null,
+  deploys: null,
   chosenAt: DateTime.makeUnsafe("2026-11-27T11:57:00Z"),
   chosenBy: "operator@example.test",
 });
@@ -255,8 +261,8 @@ describe("SettingsPage: the channels", () => {
           tip: "Checks that found something, and errors",
         });
         expect(childProps(s.root, "growth")).toMatchObject({
-          label: "Growth",
-          tip: "Sign-ups, operators' actions, the digest, deploys",
+          label: "Default",
+          tip: "Operator actions and sign-ins",
           value: "",
           options: channelOptions([growth, alerts, outside], null),
           invalid: false,
@@ -264,6 +270,14 @@ describe("SettingsPage: the channels", () => {
         expect(childProps(s.root, "alerts")).toMatchObject({
           label: "Alerts",
           value: "same",
+        });
+        expect(childProps(s.root, "usage")).toMatchObject({
+          label: "Usage",
+          value: "same",
+        });
+        expect(childProps(s.root, "deploys")).toMatchObject({
+          label: "Deploys",
+          value: "off",
         });
         // Nothing is picked, so there is nothing to save.
         s.expect(
@@ -308,7 +322,7 @@ describe("SettingsPage: the channels", () => {
       unlisted
         .expect(Locator.attr("data-slot", "choice"))
         .toHaveText(
-          /Growth#growth.*AlertsSame as growth \(#growth\).*Chosen3m ago/,
+          /Default#growth.*AlertsSame as default \(#growth\).*Chosen3m ago/,
         );
       s.expect(Locator.attr("data-slot", "no-choice")).toBeAbsent();
       s.expect(Locator.attr("data-slot", "history")).toHaveText(
@@ -374,11 +388,14 @@ describe("SettingsPage: the channels", () => {
   it.effect("still shows a chosen channel Slack no longer lists", () =>
     Effect.sync(() => {
       expect(
-        alertsOptions([growth], { id: "C0GONE0001", name: "old-alerts" }),
+        optionalOptions("alerts", [growth], {
+          id: "C0GONE0001",
+          name: "old-alerts",
+        }),
       ).toEqual([
         {
           value: "same",
-          label: "Same as growth",
+          label: "Same as default",
           disabled: false,
           private: false,
           note: null,
@@ -411,8 +428,30 @@ describe("SettingsPage: choosing the channels", () => {
         story.loaded("settings", settings());
         story.loaded("history", none);
         story
-          .send(SettingsPageMessage.PickedGrowthChannel({ value: growth.id }))
-          .send(SettingsPageMessage.PickedAlertsChannel({ value: alerts.id }))
+          .send(
+            SettingsPageMessage.PickedChannel({
+              channel: "growth",
+              value: growth.id,
+            }),
+          )
+          .send(
+            SettingsPageMessage.PickedChannel({
+              channel: "alerts",
+              value: alerts.id,
+            }),
+          )
+          .send(
+            SettingsPageMessage.PickedChannel({
+              channel: "usage",
+              value: "C0USAGE001",
+            }),
+          )
+          .send(
+            SettingsPageMessage.PickedChannel({
+              channel: "deploys",
+              value: "C0DEPLOY01",
+            }),
+          )
           .send(SettingsPageMessage.ClickedSave())
           .expectNone();
         expect(story.model.asking).toBe(true);
@@ -427,6 +466,9 @@ describe("SettingsPage: choosing the channels", () => {
         expect(story.pending[0]?.command.args).toEqual({
           growth: growth.id,
           alerts: alerts.id,
+          usage: "C0USAGE001",
+          deploys: "C0DEPLOY01",
+          expectedRevision: 0,
           reason: "Launch",
         });
         expect(story.pending[0]?.command.invalidates).toEqual([
@@ -438,8 +480,11 @@ describe("SettingsPage: choosing the channels", () => {
           ChooseSlack,
           SettingsPageMessage.SucceededChooseSlack({
             choice: new OperatorSlackChoice({
+              revision: 1,
               growth: { id: growth.id, name: growth.name },
               alerts: { id: alerts.id, name: alerts.name },
+              usage: { id: "C0USAGE001", name: "usage" },
+              deploys: { id: "C0DEPLOY01", name: "dplo" },
               chosenAt: now,
               chosenBy: "operator@example.test",
             }),
@@ -452,9 +497,51 @@ describe("SettingsPage: choosing the channels", () => {
         expect(story.model).toEqual({
           growth: null,
           alerts: null,
+          usage: null,
+          deploys: null,
+          editingRevision: null,
           asking: false,
           error: null,
           refused: null,
+        });
+      }),
+  );
+
+  it.effect(
+    "a refresh during editing cannot silently rebase a stale choice",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(SettingsPageNoDeps, props);
+        story.loaded("settings", settings({ choice }));
+        story.loaded("history", none);
+        story.send(
+          SettingsPageMessage.PickedChannel({
+            channel: "deploys",
+            value: alerts.id,
+          }),
+        );
+        const latest = settings({
+          choice: new OperatorSlackChoice({ ...choice, revision: 2 }),
+        });
+        story.loaded("settings", latest);
+        story
+          .send(SettingsPageMessage.ClickedSave())
+          .send(SettingsPageMessage.SubmittedSaveForm({ reason: "Launch" }))
+          .expectExact(ChooseSlack);
+        expect(story.pending[0]?.command.args).toMatchObject({
+          expectedRevision: 1,
+        });
+        story.resolve(
+          ChooseSlack,
+          SettingsPageMessage.StaleSlackChoice({ message: "Choose again." }),
+        );
+        story.loaded("settings", latest);
+        story.loaded("history", none);
+        expect(story.model).toMatchObject({
+          editingRevision: null,
+          deploys: null,
+          asking: false,
+          refused: { message: "Choose again." },
         });
       }),
   );
@@ -465,13 +552,21 @@ describe("SettingsPage: choosing the channels", () => {
       story.loaded("settings", settings());
       story.loaded("history", none);
       story
-        .send(SettingsPageMessage.PickedGrowthChannel({ value: growth.id }))
+        .send(
+          SettingsPageMessage.PickedChannel({
+            channel: "growth",
+            value: growth.id,
+          }),
+        )
         .send(SettingsPageMessage.ClickedSave())
         .send(SettingsPageMessage.SubmittedSaveForm({ reason: "Launch" }))
         .expectExact(ChooseSlack);
       expect(story.pending[0]?.command.args).toEqual({
         growth: growth.id,
         alerts: null,
+        usage: null,
+        deploys: null,
+        expectedRevision: 0,
         reason: "Launch",
       });
       story.resolve(
@@ -559,7 +654,12 @@ describe("SettingsPage: choosing the channels", () => {
       story.loaded("settings", settings());
       story.loaded("history", none);
       story
-        .send(SettingsPageMessage.PickedGrowthChannel({ value: growth.id }))
+        .send(
+          SettingsPageMessage.PickedChannel({
+            channel: "growth",
+            value: growth.id,
+          }),
+        )
         .send(SettingsPageMessage.ClickedSave())
         .send(SettingsPageMessage.SubmittedSaveForm({ reason: "Launch" }))
         .expectExact(ChooseSlack);
@@ -581,13 +681,13 @@ describe("SettingsPage: choosing the channels", () => {
 });
 
 describe("ChannelSelect", () => {
-  const options = alertsOptions([growth, alerts, outside], null);
+  const options = optionalOptions("alerts", [growth, alerts, outside], null);
   const open = (value: string) =>
     HtmlScene.make(ChannelSelect, {
       label: "Alerts",
       tip: "Checks that found something, and errors",
       value,
-      placeholder: "Same as growth",
+      placeholder: "Same as default",
       options,
       invalid: false,
     });
@@ -598,7 +698,7 @@ describe("ChannelSelect", () => {
       Effect.gen(function* () {
         const s = yield* open("same");
         s.expect(HtmlLocator.role("combobox", { name: "Alerts" })).toHaveText(
-          "Same as growth",
+          "Same as default",
         );
         s.expect(Locator.attr("data-channel", alerts.id)).toHaveText(
           /#ops-alerts.*Private/,

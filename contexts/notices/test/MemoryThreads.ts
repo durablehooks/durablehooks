@@ -77,10 +77,17 @@ export const make = Effect.gen(function* () {
         }
         return [after, next] as const;
       }).pipe(guard("note")),
-    forget: (keys) =>
+    forget: (keys, ref) =>
       Ref.update(rows, (all) => {
         const next = new Map(all);
-        for (const key of keys) next.delete(key);
+        for (const key of keys) {
+          const row = next.get(key);
+          if (
+            ref === undefined ||
+            (row?.ref.channel === ref.channel && row.ref.ts === ref.ts)
+          )
+            next.delete(key);
+        }
         return next;
       }).pipe(guard("forget")),
     forgetOpenedBefore: (at) =>

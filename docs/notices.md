@@ -8,7 +8,7 @@ under Observability.
 
 **What is built.** Slice 1: the shape below, the notices queue, the
 notifier Worker, the Slack adapter, and the first two kinds, `SignedUp`
-and `WorkspaceCreated`. And each deploy of `prod` posts its outcome.
+and `WorkspaceCreated`. A deploy of `prod` can post its outcome.
 Slice 2: an environment's milestones, `FirstRequest`, `FirstDelivery` and
 `MachineLinked`. Slice 3: the operator audit, `OperatorActed` and
 `OperatorSignedIn`. Slice 4: the notifier's scheduled jobs, the daily
@@ -104,9 +104,8 @@ JSON form (`Schema.toCodecJson(Notice)`).
   hours): ten retries, about an hour and a quarter in all. Then it
   is logged as an error and dropped. There is no dead-letter queue: a
   notice that late is not worth keeping. Once a post in a batch is
-  answered with a 429 and `Retry-After`, the rest of the batch, its
-  errors included, is handed back without asking Slack, after at least
-  that long: asked now, each would be refused the same and spend a try.
+  answered with a 429 and `Retry-After`, the remaining Slack posts,
+  including error reports, wait at least that long.
 - **Dropping.** A message that is not a notice is logged as an error and
   acknowledged. So is a post Slack refused for good (any other code of
   an `ok: false` answer, such as `invalid_auth`, `token_revoked`,
@@ -115,12 +114,19 @@ JSON form (`Schema.toCodecJson(Notice)`).
 
 ## Channels and settings
 
-Two channels:
+Operators choose four destinations in Settings.
 
-- `growth`: sign-ups, new workspaces, an environment's milestones, what
-  operators did, the daily digest, and each deploy. Read when convenient.
-- `alerts`: the scheduled checks' findings, and when one is over; and
-  the errors the other Workers have. Read now.
+- **Default** (`growth` in the API) receives operator actions and sign-ins.
+- **Usage** (`usage`) receives sign-ups, new workspaces, first webhooks,
+  first deliveries, first machines and the daily digest.
+- **Alerts** (`alerts`) receives findings, recoveries and Worker errors.
+- **Deploys** (`deploys`) receives production deploy starts and outcomes.
+
+Usage and Alerts each use Default unless given their own channel. Deploys
+is off until explicitly set. Existing choices keep their original Default
+and Alerts channels. The notifier acknowledges unrouted deploys without
+posting them. Only the current destination can receive a reply or edit.
+Choosing a destination later does not replay missed notices.
 
 The notifier posts as a Slack app, through Slack's Web API
 (`adapters/slack/src/SlackApi.ts`): `chat.postMessage` for a message, and
@@ -163,9 +169,12 @@ or why Slack could not say: unreachable, or refused, as an app without the
 read scopes is with `missing_scope`), the channels it can see (public and
 private, not archived, by name, each with whether the app is in it; at
 most a thousand, five pages of 200, and it says when there were more), and
-the choice. `PUT /v1/settings/slack` takes the growth channel's ID, the
-alerts channel's or none (alerts then go to the growth channel), and a
-reason. It asks Slack for the channels again first, and refuses (400,
+the choice. `PUT /v1/settings/slack` takes the default channel's ID in
+`growth`, IDs or null for `alerts`, `usage` and `deploys`, a reason, and
+`expectedRevision` from the choice shown when editing began (zero for
+the first save). A form missing any field must be reloaded. A stale save
+returns 409 so the operator can review the new routes before trying again.
+The Worker asks Slack for the channels again first, and refuses (400,
 saying which and why) one Slack does not list (it does not exist, is
 archived, or is private without the app in it) or one the app is not in:
 invite the app there first. Then it writes the choice inside the operator
@@ -173,9 +182,11 @@ log, as `slack.channels`, so the operator audit tells it (below).
 
 The choice is the service's own setting, so it is kept in the control
 database, `notice_channels` (`adapters/d1/src/ChannelChoicesD1.ts`): one
-row, each channel by its ID (which stays the same when the channel is
-renamed) and its name when chosen, when it was chosen and by whom. The
-notifier reads it through a cache that keeps a finished answer for 30
+row per revision, keeping channel IDs and names, time and operator.
+A single statement appends only the next revision. The latest row is
+in force. The revision in each successful log entry identifies the full
+record even if the channel names in the label were cut short. The
+notifier normally reads it through a cache that keeps a finished answer for 30
 seconds (`CachedChannelChoices.ts`), so a change is used within half a
 minute. With nothing chosen, nothing is posted: the notifier logs, at
 info level, that no channels are chosen, and acknowledges the notice. A
@@ -183,8 +194,34 @@ notice from before the choice is not kept for it. A choice that cannot be
 read fails the notice, which the queue tries again, as it does a Slack
 that cannot take it now: the database may be back soon. The notice that
 channels were chosen reads the choice as it is now, past the cache, so it
-is the first posted where the choice says: that post is the sign the new
-channels work.
+is posted to the new default channel. It confirms that destination only.
+
+### Switching versions and rolling back
+
+Before changing the audience, finish the control database migrations and
+switch both the admin and notifier to the revision-aware release. Keep the
+existing destinations in place until old requests have drained and the
+30-second channel cache has expired. The cutover migration renames the
+original `slack` key to `slack:1` and blocks writes to the old key, even
+on a fresh database. An old notifier reading after cutover sees no
+channels. During mixed operation it can acknowledge and drop notices.
+If the previous notifier posted "Deploying" for the cutover itself,
+follow that post's GitHub Actions link for the result. The new notifier
+leaves messages in the previous channel untouched.
+
+Reload Settings and compare the four destinations with the intended
+Slack audiences before saving. Check a real usage notice and the next
+deployment in their respective channels. The save confirmation verifies
+only Default.
+
+For rollback, keep the revision-aware admin and notifier together with
+the migrated database. If either must return to the two-channel version,
+pause notice consumption and scheduled posts first and drain in-flight
+work. Leave the migrations in place. Before resuming, restore a compatible
+admin, verify the latest revision and all four destinations in Settings,
+then restore the compatible notifier. Recreating the old key would send
+both usage and deployments to a single audience. Missed posts are not
+replayed.
 
 ### Making the app
 
@@ -207,8 +244,9 @@ interactivity, so Slack never calls it and it has no address of its own.
 3. Copy its Bot User OAuth Token, from OAuth & Permissions: that is
    `DURABLEHOOKS_SLACK_BOT_TOKEN`. Run the bootstrap with it, and deploy.
 4. In each channel it should post to, `/invite @Durablehooks`.
-5. In the control plane, under Settings, choose the growth channel and,
-   if alerts should go elsewhere, the alerts channel.
+5. In the control plane, under Settings, choose Default. To keep the
+   feeds separate, choose a channel for each of Usage, Alerts and Deploys.
+   Invite the app to each channel first.
 
 An app made from the manifest before it had the two read scopes lists no
 channels (Slack answers `missing_scope`, which the Settings screen says):
@@ -250,21 +288,21 @@ no bare address there is made a link either, and no link is unfurled
 
 | Kind               | Sent by                                                                                           | When                                                                | Channel | Repeats               |
 | ------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------- | --------------------- |
-| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)                   | An account is made                                                  | growth  | Each one              |
-| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`                          | A workspace is made, from the dashboard, `dh` or the API            | growth  | Each one              |
-| `FirstRequest`     | The environment's object, after `receive` or a check again (`apps/environment/src/Milestones.ts`) | An environment takes its first webhook from a sender, not held      | growth  | Never                 |
-| `FirstDelivery`    | The environment's object, after an attempt is recorded                                            | An environment's first delivery is delivered                        | growth  | Never                 |
-| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)                         | An environment is listened to from a machine, the first time        | growth  | Never                 |
+| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)                   | An account is made                                                  | usage   | Each one              |
+| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`                          | A workspace is made, from the dashboard, `dh` or the API            | usage   | Each one              |
+| `FirstRequest`     | The environment's object, after `receive` or a check again (`apps/environment/src/Milestones.ts`) | An environment takes its first webhook from a sender, not held      | usage   | Never                 |
+| `FirstDelivery`    | The environment's object, after an attempt is recorded                                            | An environment's first delivery is delivered                        | usage   | Never                 |
+| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)                         | An environment is listened to from a machine, the first time        | usage   | Never                 |
 | `OperatorActed`    | The admin Worker, as the operator log's listener (`apps/admin/src/OperatorNotices.ts`)            | An operator's action in the log has ended                           | growth  | Each one              |
 | `OperatorSignedIn` | The admin Worker, as the operator log's listener                                                  | A sign-in to the control plane with an operator's address has ended | growth  | Each one              |
-| `Digest`           | The notifier, on its daily cron trigger, through the queue (`apps/notifier/src/Jobs.ts`)          | 08:10 UTC, for the 24 hours to 08:00                                | growth  | Daily                 |
+| `Digest`           | The notifier, on its daily cron trigger, through the queue (`apps/notifier/src/Jobs.ts`)          | 08:10 UTC, for the 24 hours to 08:00                                | usage   | Daily                 |
 | `Finding`          | The notifier, on its five-minute and hourly cron triggers, posted directly                        | A check finds something, new or still true after its cool-down      | alerts  | Per check's cool-down |
 | `Recovered`        | The notifier, as `Finding`                                                                        | A check of a state no longer finds it                               | alerts  | Each one              |
 | `ErrorsSeen`       | The notifier's `tail()` handler, through the queue (`apps/notifier/src/Tail.ts`)                  | Another Worker's invocation had an error; never posted as it is     | alerts  | Not posted            |
 | `NewErrors`        | The notifier's queue consumer, posted directly (`ErrorAlerts.seen`)                               | An error's signature is new, or silent for six hours before         | alerts  | Once per signature    |
 | `ErrorsRolledUp`   | The notifier, on its hourly cron trigger, posted directly (`ErrorAlerts.rollUp`)                  | Signatures already said kept happening                              | alerts  | Hourly, while they do |
-| `DeployStarted`    | CI, `.github/workflows/deploy.yml`, through the queue over Cloudflare's API                       | A deploy of `prod` starts                                           | growth  | Each one              |
-| `DeployEnded`      | CI, as `DeployStarted`                                                                            | A deploy of `prod` has ended, however it ended                      | growth  | Each one              |
+| `DeployStarted`    | CI, `.github/workflows/deploy.yml`, through the queue over Cloudflare's API                       | A deploy of `prod` starts                                           | deploys | Each one              |
+| `DeployEnded`      | CI, as `DeployStarted`                                                                            | A deploy of `prod` has ended, however it ended                      | deploys | Each one              |
 
 ### `SignedUp`
 
@@ -309,7 +347,7 @@ a second).
 
 Three moments that say a new environment is being used: its first
 webhook, its first delivery, its first machine. Each is told once for
-good, to the growth channel, and none says anything of the webhook, the
+good, to the usage channel, and none says anything of the webhook, the
 destination or the machine.
 
 Each carries the environment's identifier and when. Its object knows no
@@ -428,8 +466,10 @@ key's environment (`ApiKeyRepository.findById`), a workspace's name. A
 thing the directory no longer has (an environment just deleted) is named
 by the log's label or identifier. A sign-up address is its own name, and
 a run of the canary (`canary.run`) the scenarios it asked for, or "every
-scenario", and a choice of Slack's channels (`slack.channels`) the names
-the log kept ("#growth, alerts to #alerts"). Re-encrypting every environment's secrets under the sealing
+scenario". For `slack.channels`, the operator log keeps the revision, names
+and reason. The admin omits the target and reason from the queued notice,
+and the notifier also hides them on older queued messages. This keeps
+private channel names out of Default. Re-encrypting every environment's secrets under the sealing
 key (`secrets-key.reseal`) names no target, and the log records it a
 page of the walk at a time, so a walk is told once per page, each with
 the same reason. And
@@ -514,7 +554,7 @@ anyway, so each job logs its own.)
 
 ### The digest
 
-`Digest`, to growth, once a day: the 24 hours to 08:00 UTC against the
+`Digest`, to usage, once a day: the 24 hours to 08:00 UTC against the
 24 before.
 
 - From the directory: sign-ups and workspaces made (counted since each
@@ -867,8 +907,8 @@ method is one statement, a list of keys sent as one JSON value read with
 
 `Announcer.announce` words the notice, then:
 
-1. Finds the thread it replies in, if any. A lookup that fails is
-   logged, and the notice is a message of its own. So is one whose
+1. Finds the thread it replies in, if any. A failed lookup is logged
+   and the notice is a message of its own. So is one whose
    thread is in another channel than the operators' choice names for it
    now (they chose another since): it is posted there instead, and the
    keys it is kept under move to it, so nothing more goes to the channel
@@ -888,8 +928,8 @@ posted, and nothing is kept.
 
 ### Clean-up
 
-The hourly job forgets every key given its thread more than 30 days
-before (`threadLife` in `Threading.ts`). After that, a milestone or a
+The hourly job forgets thread keys after 30 days
+(`threadLife` in `Threading.ts`). After that, a milestone or a
 finding's end is a message of its own, which is fine. A finding's end
 forgets its key at once, and an error forgotten forgets its own.
 
@@ -978,7 +1018,7 @@ model of the service and a stand-in for Slack.
 
 ## The deploy's own line
 
-Each deploy of `prod` is one message in the growth channel, posted as it
+With Deploys set, each deploy of `prod` is one message in that channel, posted as it
 starts and edited to how it ended. CI does not post it: it holds neither
 Slack's token nor a channel, so a channel changed in the control plane
 needs nothing from GitHub. `.github/workflows/deploy.yml` puts two notices
@@ -986,9 +1026,11 @@ on the notices queue, which the notifier posts like any other:
 
 - Before the deploy, "Tell the notifier the deploy started" puts
   `DeployStarted`: the stage, the short commit, its message's first line,
-  who pushed it, and the run's ID and address. Posted as "Deploying prod:
+  who pushed it, and the run's ID and address. Posted as "Deployment to prod started:
   3f9c2a1 Fix the pager, pushed by ada" (the commit set as code), with a
-  link to the run, it starts the thread `deploy:<runId>`.
+  "Check deployment status" link, it starts the thread `deploy:<runId>`. On reruns CI
+  appends `:<attempt>` to both notices' run IDs so a late outcome from
+  another attempt cannot close the new thread.
 - After it, whatever happened, "Tell the notifier how it ended" puts
   `DeployEnded`, the same and how it ended: `succeeded`, `failed`, or
   `skipped` (an earlier step failed, or the run was cancelled). It replies
@@ -1001,6 +1043,24 @@ on the notices queue, which the notifier posts like any other:
   carries the hint `cloudflare-refused`, and the message says CI's token
   may lack a permission and the bootstrap may need running
   (`bootstrap/src/CiDeployToken.ts`).
+
+A start records when the deploy began and links to the run for live
+status. The notifier reads Deploys directly from the database after
+looking up the thread and before posting. A missing or unreadable thread,
+or one in a different channel, makes the result a standalone message.
+An unreadable route retries the notice. With Deploys off, nothing posts.
+
+After a reply, the notifier checks Deploys again before editing the start.
+If the route changed, was disabled or cannot be read, it skips the edit
+without reposting. Each Slack request uses the destination at its final
+route check. A save after that check cannot recall the request, which
+may finish after the save.
+
+After posting the outcome, the notifier forgets the thread key only if
+it still points to the start it read. A replacement start keeps its key.
+A failed delete never retries the outcome. Unused keys expire with other
+threads. As with other notices, the queue can redeliver an outcome if the
+Worker stops after Slack accepts it but before the queue acknowledgment.
 
 Each step finds the queue by its name with Cloudflare's API
 (`GET /accounts/<account>/queues`) and sends with

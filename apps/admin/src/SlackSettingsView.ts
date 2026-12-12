@@ -23,7 +23,7 @@ import type {
 import {
   type ChannelChoice,
   type ChannelListing,
-  type ChosenChannel,
+  type Destinations,
   choiceLabel,
   chooseAction,
   type SlackIdentity,
@@ -41,10 +41,13 @@ export const choiceAction = ActionName.make(chooseAction);
  * whatever was chosen, so the Log narrowed to it is every choice; its
  * label the names chosen.
  */
-export const choiceTarget = (choice: {
-  readonly growth: ChosenChannel;
-  readonly alerts: ChosenChannel | null;
-}): Target => ({ kind: "slack", id: "channels", label: choiceLabel(choice) });
+export const choiceTarget = (
+  choice: Destinations & Pick<ChannelChoice, "revision">,
+): Target => ({
+  kind: "slack",
+  id: "channels",
+  label: choiceLabel(choice),
+});
 
 /** Why Slack could not be asked, in the contract's words. */
 export const problemOf = (error: SlackUnavailable | SlackRejected) => ({
@@ -83,11 +86,11 @@ export const listed = (listing: ChannelListing) => ({
 /** A choice, field by field. */
 export const choice = (chosen: ChannelChoice): OperatorSlackChoice =>
   new OperatorSlackChoice({
-    growth: { id: chosen.growth.id, name: chosen.growth.name },
-    alerts:
-      chosen.alerts === null
-        ? null
-        : { id: chosen.alerts.id, name: chosen.alerts.name },
+    revision: chosen.revision,
+    growth: chosen.growth,
+    alerts: chosen.alerts,
+    usage: chosen.usage,
+    deploys: chosen.deploys,
     chosenAt: chosen.at,
     chosenBy: chosen.by,
   });

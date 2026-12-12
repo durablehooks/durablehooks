@@ -46,6 +46,22 @@ const row = (overrides: Partial<OperatorAction> = {}) =>
   });
 
 describe("OperatorNotices", () => {
+  it.effect("Slack route names and the reason stay in the operator log", () =>
+    Effect.sync(() => {
+      const action = row({
+        action: ActionName.make("slack.channels"),
+        target: {
+          kind: "slack",
+          id: "channels",
+          label: "v2 #private-usage, deploys to #private-deploys",
+        },
+        reason: "Move to #private-deploys",
+      });
+      expect(
+        OperatorNotices.noticeOf({ action, recorded: true }),
+      ).toMatchObject({ action: "slack.channels", target: null, reason: null });
+    }),
+  );
   it.effect("an action is told as what the log holds, and how it ended", () =>
     Effect.sync(() => {
       expect(

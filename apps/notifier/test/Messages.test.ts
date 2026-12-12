@@ -41,6 +41,28 @@ const busy = (retryAfterSeconds: number | null) =>
   new SlackUnavailable({ status: 429, retryAfterSeconds, reason: "busy" });
 
 describe("Messages", () => {
+  it.effect(
+    "a cleanup command on the shared queue cannot authorize any edit",
+    () =>
+      Effect.gen(function* () {
+        const raw = message({
+          _tag: "RetireDeploy",
+          ticket: "A".repeat(43),
+          runId: "42:2",
+          ref: { channel: "C0GROWTH01", ts: "1764504271.000001" },
+        });
+        const calls: Array<string> = [];
+        yield* Messages.make({
+          announce: (job) =>
+            Effect.sync(() => {
+              calls.push(job._tag);
+            }),
+        })(raw.value);
+        expect(calls).toEqual([]);
+        expect(raw.settled).toEqual(["ack"]);
+      }),
+  );
+
   it.effect("acks a notice once it is announced", () =>
     Effect.gen(function* () {
       const announced: Array<string> = [];

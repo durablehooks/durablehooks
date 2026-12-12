@@ -9,9 +9,7 @@
  * workspaces'), and every key of one message carries the same notes.
  *
  * Each method is one statement: the control database holds no
- * transaction. What is kept here only makes notices read better: the
- * announcer passes over any failure of it, and a thread that is not found
- * is a message of its own.
+ * transaction. A notice stands alone if its thread cannot be read.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, Effect, Layer, Option } from "effect";
@@ -64,9 +62,10 @@ export class Threads extends Context.Service<
       line: string,
     ) => Effect.Effect<Option.Option<ReadonlyArray<string>>, PersistenceError>;
 
-    /** Forgets these keys; the thread's other keys stay. */
+    /** With a ref, remove only keys still pointing at that message. */
     readonly forget: (
       keys: ReadonlyArray<string>,
+      ref?: SlackRef,
     ) => Effect.Effect<void, PersistenceError>;
 
     /**

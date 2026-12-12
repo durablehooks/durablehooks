@@ -41,10 +41,17 @@ case "${OUTCOME:-}" in
   *) outcome=skipped ;;
 esac
 
+# GitHub reuses RUN_ID for retries. Keep the original first-attempt key
+# so a deployment can finish a thread opened before this change.
+attempt_id="$RUN_ID"
+if [[ "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]]; then
+  attempt_id="$RUN_ID:$GITHUB_RUN_ATTEMPT"
+fi
+
 jq -cn \
   --arg tag "$tag" \
   --arg stage "$STAGE" \
-  --arg runId "$RUN_ID" \
+  --arg runId "$attempt_id" \
   --arg runUrl "$RUN_URL" \
   --arg commit "${SHA:0:7}" \
   --arg subject "$SUBJECT" \
