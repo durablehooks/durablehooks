@@ -27,12 +27,17 @@ const Events = Schema.Array(Event).check(
   Schema.isMaxLength(30),
 );
 export const json = Schema.fromJsonString(Schema.Json);
-// Only the active source inherits its signing preset's bundled examples.
-// Files and scenarios still belong to the project's own source name.
+// A GitHub handler can check our Standard Webhooks delivery signature
+// while exercising a GitHub payload. Other aliases keep their preset’s
+// bundled examples. Project files always use the source name.
+const examplesOf = (source: string, preset: string | null | undefined) =>
+  preset === "standard-webhooks" && Fixtures.providers.includes(source)
+    ? source
+    : (preset ?? source);
 const providerFor = (source: string) =>
   Effect.map(current, (active) =>
     active?.session.source === source
-      ? (active.session.preset ?? source)
+      ? examplesOf(source, active.session.preset)
       : source,
   );
 const projectHome = Effect.map(nearest, ({ root }) =>
@@ -107,7 +112,9 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
   active?: Active,
 ) {
   const fixture = Fixtures.find(
-    active ? (active.session.preset ?? source) : yield* providerFor(source),
+    active
+      ? examplesOf(source, active.session.preset)
+      : yield* providerFor(source),
     event,
   );
   if (Option.isSome(fixture)) {
@@ -135,7 +142,7 @@ export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
 ) {
   if (
     (active
-      ? (active.session.preset ?? source)
+      ? examplesOf(source, active.session.preset)
       : yield* providerFor(source)) === "polar" &&
     name === "subscription-lifecycle"
   )

@@ -13,6 +13,7 @@ import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { SourceName } from "@durablehooks/routing/domain/Names";
+import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
@@ -193,14 +194,17 @@ export class ReplayFirstRequest extends Command.Service<ReplayFirstRequest>()(
 }
 
 /**
- * Copies the agent prompt for `address`. The dashboard's origin, which
+ * Copies a provider-specific brief without exporting the ingest URL. The dashboard's origin, which
  * serves the docs it links to, is the page's own, read here rather than
  * in the view.
  */
 export class CopyAgentPrompt extends Command.Service<CopyAgentPrompt>()(
   "setup/CopyAgentPrompt",
   {
-    args: { address: Schema.String, source: Schema.String },
+    args: {
+      source: Schema.optionalKey(PresetName),
+      relay: Schema.optionalKey(EnvironmentId),
+    },
     success: SetupPageMessage,
   },
 ) {
@@ -209,11 +213,11 @@ export class CopyAgentPrompt extends Command.Service<CopyAgentPrompt>()(
     this.toLayer(
       Effect.gen(function* () {
         const clipboard = yield* Clipboard;
-        return ({ address, source }) =>
+        return (input) =>
           Effect.map(
             Effect.flatMap(
               Effect.sync(() =>
-                AgentPrompt.build({ address, source, origin: origin() }),
+                AgentPrompt.build({ ...input, origin: origin() }),
               ),
               clipboard.write,
             ),
@@ -394,15 +398,18 @@ export const SetupPageNoDeps = Html.component({
     SucceededReplay: ($) => $.evolve({ replayError: null }),
     FailedReplay: ($, { message }) => $.evolve({ replayError: message }),
     ClickedCopyPrompt: ($) => {
-      const choice = $.props.route.search;
-      const source =
-        (choice.way === "provider"
-          ? Setup.providerOf(choice.provider)?.name
-          : undefined) ?? sourceOf(valueOf($.queries.newest)?.items[0]);
+      const { route, local } = $.props;
+      const verified = valueOf($.queries.newest)?.items[0]?.verification;
+      const selected =
+        route.search.way === "provider" ? route.search.provider : undefined;
+      const source = Setup.providerOf(
+        selected ??
+          (verified?.status === "verified" ? verified.scheme : undefined),
+      )?.name;
       return $.run(
         CopyAgentPrompt.make({
-          address: `${$.props.ingest}/${source}`,
-          source,
+          ...(source ? { source } : {}),
+          ...(local?.signIn ? { relay: route.params.environmentId } : {}),
         }),
       );
     },

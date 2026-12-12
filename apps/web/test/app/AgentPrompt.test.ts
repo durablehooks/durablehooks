@@ -1,64 +1,93 @@
-/**
- * **Copy agent prompt**: what a coding agent is told to build, with our
- * signature check in the dashboard's own words, the address and docs of
- * this environment, and never anything shaped like a secret, a key or a
- * token. A prompt is pasted into tools that keep it, so a secret in it
- * would leak; the variable the secret is read from is named instead.
- */
+/** Copying setup into a coding tool must never export a webhook URL,
+ * a payload, a signing secret or text chosen by a sender. */
 import { describe, expect, test } from "bun:test";
+import { Schema } from "effect";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { forProvider } from "@durablehooks/fixtures/Fixtures";
 import * as AgentPrompt from "../../src/app/domain/AgentPrompt.ts";
-import * as VerifySnippets from "../../src/app/domain/VerifySnippets.ts";
 
-const input: AgentPrompt.Input = {
-  address: "https://in.acme.test/in/k3v8q2x9/hello",
-  source: "hello",
-  origin: "https://durablehooks.example",
-};
+const origin = "https://durablehooks.example";
+const input = { origin };
 const prompt = AgentPrompt.build(input);
 
-/** What in `text` is shaped like a secret, a key or a token. */
-const secretShaped = (text: string): ReadonlyArray<string> =>
-  [
-    // A signing secret: whsec_ and its key, in base64.
-    /whsec_[A-Za-z0-9+/=]{8,}/,
-    // An API key.
-    /\bdh_[A-Za-z0-9_]{8,}/,
-    // A bearer token.
-    /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
-  ].flatMap((shape) => text.match(shape) ?? []);
-
 describe("the agent prompt", () => {
-  test.each([
-    ["what to build", "A POST route"],
-    [
-      "checks the signature before acting",
-      "Check the signature on every request",
-    ],
-    ["acknowledges only after safe handoff", "durable queue has accepted it"],
-    ["tests a local handler", "dh dev sample --as standard-webhooks"],
-    ["tests duplicate deliveries", "--repeat 2 --json"],
-    ["tests a failed signature", "--fault tampered"],
-    ["where webhooks come from", input.address],
-    ["the source", "`hello`"],
-    ["the secret's variable", `\`${VerifySnippets.variable}\``],
-    [
-      "the signed deliveries docs",
-      "https://durablehooks.example/docs/signed-deliveries",
-    ],
-    ["the quickstart", "https://durablehooks.example/docs/quickstart"],
-  ])("says %s", (_, text) => {
-    expect(prompt).toContain(text);
+  test("asks for verification and safe handling before going live", () => {
+    for (const text of [
+      "raw",
+      "DURABLEHOOKS_SIGNING_SECRET",
+      "webhook-id",
+      "2xx",
+      "durable queue",
+      "30 seconds",
+      "--repeat 2 --json",
+      "--fault tampered",
+      "dh inspect",
+      "Ask me before",
+      "signingKeyFile",
+      "/docs/signed-deliveries",
+      "/docs/cli",
+    ])
+      expect(prompt).toContain(text);
+    expect(prompt).toContain("dh dev sample --as standard-webhooks");
+    expect(prompt).not.toContain("dh listen");
+    expect(prompt.length).toBeLessThan(2100);
   });
 
-  test.each(VerifySnippets.snippets.map((snippet) => [snippet.label, snippet]))(
-    "has the %s snippet, word for word",
-    (_, snippet) => {
-      expect(prompt).toContain(snippet.code);
-      if (snippet.install !== null) {
-        expect(prompt).toContain(snippet.install);
+  test.each([
+    ["stripe", "invoice.paid", "STRIPE_WEBHOOK_SECRET"],
+    ["polar", "subscription.active", "DURABLEHOOKS_SIGNING_SECRET"],
+    ["github", "push", "DURABLEHOOKS_SIGNING_SECRET"],
+    ["shopify", "orders/paid", "DURABLEHOOKS_SIGNING_SECRET"],
+  ] as const)(
+    "includes a runnable fixture and verification instructions for %s",
+    (source, event, variable) => {
+      const text = AgentPrompt.build({ origin, source });
+      expect(text).toContain("dh dev " + source + " ");
+      expect(text).toContain("dh trigger " + source + " " + event + " --dev");
+      expect(text).toContain(variable);
+      expect(text).toContain("dh replay");
+      expect(forProvider(source).some((f) => f.event === event)).toBe(true);
+      if (source === "stripe") {
+        expect(text).toContain("Stripe-Signature");
+        expect(text).toContain("event ID");
+        expect(text).not.toContain("DURABLEHOOKS_SIGNING_SECRET");
+      } else {
+        expect(text).toContain("destination signing secret");
       }
     },
   );
+
+  test("the personal environment names its listener, without changing the CLI default", () => {
+    const relay = Schema.decodeUnknownSync(EnvironmentId)(
+      "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+    );
+    const text = AgentPrompt.build({ origin, source: "polar", relay });
+    expect(text).toContain("dh listen -e " + relay);
+    expect(text).not.toContain("dh use ");
+    expect(text).not.toContain("public HTTPS");
+    expect(text.indexOf("Ask me before")).toBeLessThan(
+      text.indexOf("dh listen"),
+    );
+  });
+
+  test("custom methods use a self-contained signed example", () => {
+    for (const source of ["gitlab", "standard-webhooks", "svix"] as const) {
+      const text = AgentPrompt.build({ origin, source });
+      expect(text).toContain("--data ");
+      expect(text).toContain("--as standard-webhooks");
+      expect(text).toContain("destination signing secret");
+    }
+  });
+
+  test("no unknown source text or input address can become a shell command or be copied", () => {
+    const planted = {
+      origin,
+      source: "stripe; echo whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      address: "https://ingest.invalid/dh_live_4f9a2c7e1b3d5f60",
+    };
+    expect(AgentPrompt.build(planted)).toBe(prompt);
+    expect(prompt).not.toMatch(/whsec_[a-zA-Z0-9+/=]{8,}|dh_live_|Bearer /);
+  });
 
   test("links only docs pages that exist", async () => {
     for (const path of Object.values(AgentPrompt.docs)) {
@@ -68,25 +97,5 @@ describe("the agent prompt", () => {
       );
       expect(await file.exists()).toBe(true);
     }
-  });
-
-  test("holds nothing shaped like a secret, a key or a token", () => {
-    expect(secretShaped(prompt)).toEqual([]);
-  });
-
-  test("the check would catch one", () => {
-    for (const planted of [
-      "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
-      "dh_live_4f9a2c7e1b3d5f60",
-      "Authorization: Bearer abcdefgh12345678",
-    ]) {
-      expect(
-        secretShaped(AgentPrompt.build({ ...input, source: planted })),
-      ).not.toEqual([]);
-    }
-  });
-
-  test("the same address and origin give the same prompt", () => {
-    expect(AgentPrompt.build({ ...input })).toBe(prompt);
   });
 });

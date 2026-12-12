@@ -190,6 +190,21 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
     expect((await run(other, "example", "books", "../books/paid")).code).toBe(
       1,
     );
+    // A new handler using the destination secret still receives the provider's event.
+    await ok(
+      other,
+      "dev",
+      "github",
+      "--as",
+      "standard-webhooks",
+      "--to",
+      server.url.href,
+    );
+    expect(await ok(sub, "events", "github")).toContain("push");
+    expect(await ok(sub, "example", "github", "push")).toContain("repository");
+    await ok(sub, "trigger", "github", "push", "--dev");
+    expect(seen.at(-1)?.signature).toStartWith("v1,");
+    expect(seen.at(-1)?.body).toContain("repository");
     // A project can name a source after its purpose, just like managed setup.
     await ok(other, "dev", "books", "--as", "polar", "--to", server.url.href);
     const events = await ok(sub, "events", "books");

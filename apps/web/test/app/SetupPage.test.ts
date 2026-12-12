@@ -806,17 +806,14 @@ describe("replaying once connected", () => {
 
 describe("the agent prompt", () => {
   it.effect(
-    "copies it for this environment's address, and says so a moment",
+    "copies the brief without the ingest address and confirms it for a moment",
     () =>
       Effect.gen(function* () {
         const s = yield* open({ newest: page(hello()) });
         s.click(
           HtmlLocator.role("button", { name: "Copy agent prompt" }),
         ).expectExact(CopyAgentPrompt);
-        expect(s.pending[0]?.command.args).toEqual({
-          address: `${ingest}/hello`,
-          source: "hello",
-        });
+        expect(s.pending[0]?.command.args).toEqual({});
         s.resolve(
           CopyAgentPrompt,
           SetupPageMessage.CompletedCopyPrompt({ copied: true }),
