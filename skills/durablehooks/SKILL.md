@@ -13,14 +13,19 @@ Check `dh --help` and the project's existing handler and test conventions.
 2. Run `dh dev <source> --to localhost:<port>/<path> --json`. For a custom
    source that should verify Durablehooks deliveries, add `--as standard-webhooks`.
    If `signingKeyFile` is non-null, pass that **file path** to the app privately.
+   Select each sender the app handles the same way. `dh dev --json` or the
+   MCP tool `list_targets` shows every target. Name the source in every trigger.
    A custom source without a preset sends unsigned requests. Keep secrets out
    of chat, command arguments and commits. Start the handler.
 3. Run `dh trigger <source> <event> --dev --json`, then `dh inspect latest --json`.
    If `unconfirmed` contains entries, the handler may already have acted.
    Check the app's actual side effect before replaying. Test duplicates with `--repeat 2`
    and rejection with `--fault tampered` for signed bodies. Use `--fault unsigned`
-   for token checks such as GitLab. Fix the
-   handler and replay a local ID with `dh replay <dev_id> --json`.
+   for token checks such as GitLab. A failed result has a `hint` and a
+   `next` command, and each attempt lists `sentHeaders` by name. Fix the
+   handler and replay a local ID with `dh replay <dev_id> --json`. The
+   handler's own answer is not available to you; read its logs or ask the
+   developer to check it with `--response` in their own terminal.
 4. For managed work, confirm the environment and destinations using
    `dh routing -e <env> --json`. Use `dh providers` for automated setup
    or `dh connect stripe --url <url> -e <env>` to register Stripe by hand.

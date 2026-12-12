@@ -255,7 +255,7 @@ export const run = Effect.fn("Demo.run")(function* (parent: string) {
     to: app.url,
     preset: source,
   }).pipe(Effect.orDie);
-  const project = { folder: dir, root: dir, session };
+  const project = { folder: dir, root: dir, targets: [session] };
   const steps: Array<Step> = [];
   const take = Effect.fn("Demo.take")(function* (
     says: string,

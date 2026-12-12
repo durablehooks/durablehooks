@@ -78,10 +78,12 @@ dh replay latest
 dh scenario polar subscription-lifecycle
 ```
 
-`dh dev` remembers one loopback HTTP target for this working directory
-and exits. Subdirectories inherit the nearest active session and its fixtures.
-Run `dh dev` again to see the current target. Use `dh trigger --dev` in scripts
-and agent prompts so a missing session fails before any API call.
+`dh dev` remembers a loopback HTTP target for each source in this
+directory and exits. Subdirectories inherit the nearest active session,
+including its fixtures, and `dh dev` run there adds to it. Run `dh dev`
+again to see every target and whether its signing key is ready. Use
+`dh trigger --dev` in scripts and agent prompts so a missing session fails
+before any API call.
 
 You can name the source after its role. For example, `dh dev billing --as polar --to localhost:3000/polar`
 makes Polar examples available through `dh events billing`, `dh trigger billing subscription.active --dev`
@@ -91,9 +93,37 @@ and `dh scenario billing subscription-lifecycle`. Your own files still live unde
 An unfamiliar source sends unsigned requests unless you select a signing
 preset such as `dh dev analytics --as standard-webhooks --to localhost:3000/hook`.
 
+One app can take several senders. Select each source, then name the source
+when you trigger.
+
+```bash
+dh dev stripe --to localhost:3000/stripe
+dh dev analytics --as standard-webhooks --to localhost:3000/analytics
+dh trigger stripe invoice.paid --dev
+dh trigger analytics --dev --data '{"event":"signed_up"}'
+dh dev analytics --stop
+```
+
+Each source has its own key file. Selecting a source again with a new
+address or `--as` replaces only that source's target. Its earlier
+deliveries do not replay to the new target. Select the original again to
+replay them. `dh dev analytics --stop` deselects one source.
+
 Each local trigger sends a POST directly to the handler. A non-2xx response
 or a connection failure exits 1. The JSON result includes a `dev_` ID and
-attempts, with no payload, headers or response body. To see the original
+attempts, with no payload, header values or response body. Each attempt
+lists the names of the headers it sent in `sentHeaders`. A failed result
+adds a `hint` for its status and `next`, the one command to run next.
+
+To read why your handler failed, replay with `--response` in your own
+terminal, for example `dh replay latest --response`. It also works with
+`dh trigger --dev`. The CLI shows the start of the handler's text answer
+below the result: at most 2 KiB and 30 lines, read for up to 2 seconds.
+Terminal control characters are shown as text. Values the CLI sent in
+headers and the development key are replaced with `[redacted]`. The answer
+is never saved, and never goes into `--json`, a pipe or the MCP tools.
+Asking for it elsewhere, or with `--hosted`, is refused before anything is
+sent. Replay still sends the request again, so your handler can act again. To see the original
 local body privately, run `dh inspect latest --body`. Replay sends the
 original payload again with a fresh signature to the same handler. Use
 `--repeat 2` to test duplicates (up to 20). All copies share a delivery ID.
@@ -103,6 +133,12 @@ resource identifiers with current timestamps. Try `--fault tampered`,
 `stale`, `unsigned` or `wrong-secret` to check your handler rejects bad
 signatures. Stale requires a scheme that signs time. For a token check such
 as GitLab, use `--fault unsigned`. Editing the body leaves the token valid.
+
+With `--fault`, the test passes only when the handler answers 400, 401 or 403. A 2xx, redirect, 404, 405, 429, server error or no response exits 1.
+The result shows the status, the fault and a `note`. A rejection alone does
+not show that the signature check caused it. First send the same event
+without `--fault` and confirm a 2xx. The CLI never sends that control for
+you. Replay sends a delivery again with its original fault.
 
 For a sender without a built-in example, send its body directly.
 
@@ -132,7 +168,8 @@ Local history keeps the last 50 results and 50 unconfirmed entries for each of 1
 directory. Active replays and repeats keep their records until they finish,
 so the count can temporarily exceed 100. Original bodies and supplied headers are stored on disk
 under the CLI configuration directory in `development/`. Use synthetic
-data. `dh dev --stop` deselects this target and retains the files. While a
+data. `dh dev --stop` deselects every target and retains the files. It
+also clears a damaged session. While a
 session is active, `dh trigger` uses it even with a configured API key.
 If you also set `--environment`, `--api-url` or their environment variables,
 choose a mode before sending. Use `--dev` to keep the event on this machine.

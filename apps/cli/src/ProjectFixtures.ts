@@ -29,17 +29,17 @@ const Events = Schema.Array(Event).check(
 export const json = Schema.fromJsonString(Schema.Json);
 // A GitHub handler can check our Standard Webhooks delivery signature
 // while exercising a GitHub payload. Other aliases keep their preset’s
-// bundled examples. Project files always use the source name.
+// bundled examples. Only a selected source inherits them; files and
+// scenarios still belong to the project's own source name.
 const examplesOf = (source: string, preset: string | null | undefined) =>
   preset === "standard-webhooks" && Fixtures.providers.includes(source)
     ? source
     : (preset ?? source);
 const providerFor = (source: string) =>
-  Effect.map(current, (active) =>
-    active?.session.source === source
-      ? examplesOf(source, active.session.preset)
-      : source,
-  );
+  Effect.map(current, (project) => {
+    const target = project?.targets.find((t) => t.source === source);
+    return target === undefined ? source : examplesOf(source, target.preset);
+  });
 const projectHome = Effect.map(nearest, ({ root }) =>
   join(root, ".durablehooks"),
 );

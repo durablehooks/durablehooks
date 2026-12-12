@@ -66,9 +66,10 @@ Follow [Local development](/docs/local-development) for `dh dev`,
 `events`, `example`, `trigger`, `scenario`, `inspect`, `replay` and
 `fixtures save`. These use a project directory for local simulation.
 Run `dh mcp --dev` in the same directory for the local MCP tools.
-Select a handler with `dh dev` first. Agents can list events, read examples,
-trigger, run scenarios, inspect and replay. A local tool cannot change the
-handler address.
+Select a handler with `dh dev` first. Agents can list the selected handlers
+with `list_targets`, list events, read examples, trigger, run scenarios,
+inspect and replay. A local tool cannot add or change a handler, and never
+returns a key, a header value or the handler's response body.
 
 ## Connect your provider
 
