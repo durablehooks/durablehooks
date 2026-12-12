@@ -70,7 +70,7 @@ import {
   CanaryNotConfigured,
   CanaryReading,
   CanaryUnreadable,
-} from "./AdminApi.ts";
+} from "./CanaryReading.ts";
 import {
   Config,
   Context,

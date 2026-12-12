@@ -69,7 +69,7 @@ const migrationsFolder = new URL("../migrations", import.meta.url).pathname;
  * them on SQLite (copied from a local stack's database). They are never in
  * our migrations, so the tests make them here.
  */
-const authTables = [
+export const authTables = [
   `create table "user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" integer not null, "image" text, "createdAt" date not null, "updatedAt" date not null)`,
   `create table "session" ("id" text not null primary key, "expiresAt" date not null, "token" text not null unique, "createdAt" date not null, "updatedAt" date not null, "ipAddress" text, "userAgent" text, "userId" text not null references "user" ("id") on delete cascade, "activeOrganizationId" text)`,
   `create table "organization" ("id" text not null primary key, "name" text not null, "slug" text not null unique, "logo" text, "createdAt" date not null, "metadata" text)`,

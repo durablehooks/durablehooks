@@ -7,7 +7,7 @@
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/durablehooks/durablehooks/badge)](https://scorecard.dev/viewer/?uri=github.com/durablehooks/durablehooks)
 
-Open-source webhook infrastructure on Cloudflare.
+Webhook infrastructure on Cloudflare with an open-source core.
 
 Durablehooks receives the webhooks other services send you, stores every
 one, checks the provider's signature, and delivers it to your app, retrying
@@ -60,6 +60,10 @@ reasoning behind it, and [the architecture guide](docs/architecture.md) maps the
 
 ## Running it locally
 
+The full development stack includes the Elastic-licensed cloud components.
+For the Apache-only edition, run `bun run selfhost ../durablehooks-core`
+and follow [Self-host Durablehooks](SELFHOST.md).
+
 The whole stack runs on your machine with no Cloudflare account. You need
 the Bun build pinned in `package.json`.
 
@@ -78,4 +82,6 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-[Apache-2.0](LICENSE)
+The core is [Apache-2.0](LICENSE). The hosted components use the
+[Elastic License 2.0](LICENSE-ELASTIC). See [Licensing](LICENSING.md) for
+the file boundaries and what each licence permits.

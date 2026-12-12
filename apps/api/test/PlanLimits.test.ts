@@ -14,6 +14,7 @@ import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Effect, Schema } from "effect";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import type { Refused } from "../src/Checks.ts";
 import * as PlanLimits from "../src/PlanLimits.ts";
 
 const free = WorkspaceId.make("org_free");
@@ -66,7 +67,7 @@ const world = (sized: {
 };
 
 /** How a check ended: `ok`, or the refusal's limit and number. */
-const outcome = (check: Effect.Effect<void, PlanLimits.Refused>) =>
+const outcome = (check: Effect.Effect<void, Refused>) =>
   check.pipe(
     Effect.map(() => "ok"),
     Effect.catchTag("PlanLimitReached", (refused) =>

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Subscription reconciliation and usage collection.",
-  "license": "Apache-2.0",
+  "license": "Elastic-2.0",
   "type": "module",
   "sideEffects": false,
   "exports": {

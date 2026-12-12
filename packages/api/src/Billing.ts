@@ -7,9 +7,9 @@
  * this contract's own shape here, so a dashboard and `dh` read a plan as
  * the API answers it and never the context's class.
  */
-import { Paid } from "@durablehooks/billing/domain/Subscription";
+import { Paid } from "@durablehooks/billing/domain/Paid";
 import { AllowanceState } from "@durablehooks/billing/domain/Allowance";
-import { Limit } from "@durablehooks/billing/domain/Limits";
+import { Limit } from "@durablehooks/billing/domain/Limit";
 import { type Plan, PlanName } from "@durablehooks/billing/domain/Plan";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DisplayName } from "@durablehooks/tenancy/domain/Workspace";

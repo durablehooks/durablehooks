@@ -72,8 +72,6 @@ import type { ConnectPayload } from "@durablehooks/api/Connections";
 import * as RequestFields from "@durablehooks/api/RequestFields";
 import * as RequestSearch from "@durablehooks/api/RequestSearch";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
-import { Plans } from "@durablehooks/billing/application/Plans";
-import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import { receivedOf } from "@durablehooks/api/TestEvents";
 import { timelineOf } from "@durablehooks/api/Timeline";
 import { detailOf, pageOf } from "@durablehooks/api/Verdicts";
@@ -84,13 +82,8 @@ import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResour
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as InvitationMailRepositoryD1 from "@durablehooks/d1/InvitationMailRepositoryD1";
 import * as InvitationRepositoryD1 from "@durablehooks/d1/InvitationRepositoryD1";
-import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
 import * as SavedViewRepositoryD1 from "@durablehooks/d1/SavedViewRepositoryD1";
-import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
-import * as UsageDatabaseResource from "@durablehooks/d1/UsageDatabaseResource";
-import * as WorkspacePlanRepositoryD1 from "@durablehooks/d1/WorkspacePlanRepositoryD1";
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
-import * as WorkspaceSizesD1 from "@durablehooks/d1/WorkspaceSizesD1";
 import { Environment } from "@durablehooks/environment/Environment";
 import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
@@ -114,8 +107,6 @@ import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { SavedViews } from "@durablehooks/tenancy/application/SavedViews";
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
-import { WorkspaceSizes } from "@durablehooks/tenancy/application/WorkspaceSizes";
-import { UsageReads } from "@durablehooks/usage/application/UsageReads";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import type { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { RuntimeContext, Stage } from "alchemy";
@@ -141,7 +132,7 @@ import {
 import { HttpApiBuilder } from "effect/http-api";
 import { Auth, basePath } from "./Auth.ts";
 import { clientAddress } from "./ClientAddress.ts";
-import * as PlanLimits from "./PlanLimits.ts";
+import * as Edition from "./Edition.ts";
 import * as IngestOrigin from "./IngestOrigin.ts";
 import * as NoStore from "./NoStore.ts";
 import * as Principals from "./Principals.ts";
@@ -150,12 +141,6 @@ import * as RetryAfter from "./RetryAfter.ts";
 import { setBy } from "./SetBy.ts";
 import { unavailable } from "./Unavailable.ts";
 import * as WebOrigin from "./WebOrigin.ts";
-import * as Payments from "./Payments.ts";
-import * as PolarWebhook from "./PolarWebhook.ts";
-import * as Subscriptions from "@durablehooks/d1/Subscriptions";
-import * as Polar from "@durablehooks/polar/Polar";
-import { BillingQueue } from "@durablehooks/environment/BillingQueueResource";
-import * as WorkspaceUsage from "./WorkspaceUsage.ts";
 
 /**
  * The port this Worker is served on locally: 4401, unless
@@ -249,24 +234,20 @@ export default ApiWorker.make(
         : null;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
-    // Read here, so Alchemy binds both to the deployed Worker. Off with
-    // sign-in off, whatever `DURABLEHOOKS_BILLING` says.
-    const billing = yield* BillingSettings.enabled;
-    const catalog = yield* BillingSettings.catalog;
-    // The ledger, for what a workspace used; read nowhere else here.
-    const usage = yield* UsageDatabaseResource.bind;
     // The notices queue, bound once: Better Auth's hooks and the relay's
     // upgrade both send on it.
     const notices = yield* Notices;
 
-    // Workspaces are the sign-in system's organizations: it creates them,
-    // and membership is read from its tables.
-    const WorkspaceRepositoryLive = WorkspaceRepositoryD1.layer({
-      create: (body) =>
-        auth.api
-          .createOrganization({ body })
-          .pipe(Effect.provide(RuntimeContext.phantom)),
-    });
+    // Hosted creation uses the organization plugin. Self-hosted creation
+    // writes the sole organization and owner in one D1 batch.
+    const WorkspaceRepositoryLive = WorkspaceRepositoryD1.layer(
+      yield* Edition.organizations({
+        create: (body) =>
+          auth.api
+            .createOrganization({ body })
+            .pipe(Effect.provide(RuntimeContext.phantom)),
+      }),
+    );
 
     /**
      * The request being answered, as the sign-in system reads a caller:
@@ -368,26 +349,8 @@ export default ApiWorker.make(
       Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
     );
 
-    // A workspace's plan and size, and the ledger, built once per isolate.
-    const { plans, sizes, reads } = yield* Effect.all({
-      plans: Plans,
-      sizes: WorkspaceSizes,
-      reads: UsageReads,
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Plans.layer(catalog).pipe(
-            Layer.provide(WorkspacePlanRepositoryD1.layer),
-          ),
-          WorkspaceSizesD1.layer,
-          UsageReads.layer.pipe(
-            Layer.provide(LedgerRepositoryD1.layer),
-            Layer.provide(Layer.succeed(UsageDatabase, usage)),
-          ),
-        ).pipe(Layer.provide(Layer.succeed(ControlDatabase, db))),
-      ),
-    );
-    const limits = PlanLimits.make({ enabled: billing, plans, sizes });
+    const { limits } = auth;
+    const { usageGroup, webhook } = yield* Edition.api(db, web, limits);
 
     const principals = { signIn, auth };
 
@@ -472,7 +435,7 @@ export default ApiWorker.make(
             .handle("create", ({ payload }) =>
               Effect.gen(function* () {
                 const principal = yield* caller;
-                if (limits.enabled) {
+                if (limits.checkWorkspace) {
                   const person = yield* access.asPerson(principal);
                   yield* limits.workspace(person.userId);
                 }
@@ -1151,70 +1114,6 @@ export default ApiWorker.make(
             onEnvironment(params, (object) =>
               Effect.map(object.testAlert(), (channels) => ({ channels })),
             ),
-          );
-      }),
-    );
-
-    // What a workspace used in its period, for its members and its keys.
-    const subscriptions = Subscriptions.make(db);
-    const config = billing ? yield* Polar.settings : undefined;
-    const provider = config ? Polar.make(config) : undefined;
-    const signing = config
-      ? yield* Config.Redacted("DURABLEHOOKS_POLAR_WEBHOOK_SECRET")
-      : undefined;
-    const billingQueue = yield* Cloudflare.Queues.WriteQueue(BillingQueue);
-    const wake = (id: string) =>
-      billingQueue.send(id).pipe(
-        Effect.provide(RuntimeContext.phantom),
-        Effect.catch(() => Effect.logError("Billing wake-up failed")),
-      );
-    const webhook = PolarWebhook.route(
-      signing,
-      config?.organization,
-      (receipt, id, now) =>
-        subscriptions
-          .receive(receipt, id, now)
-          .pipe(Effect.flatMap((fresh) => (fresh ? wake(id) : Effect.void))),
-    );
-    const payments = Payments.make(
-      subscriptions,
-      provider,
-      Option.getOrUndefined(web),
-    );
-    const usageGroup = HttpApiBuilder.group(Api, "usage", (handlers) =>
-      Effect.gen(function* () {
-        const read = WorkspaceUsage.make({
-          enabled: billing,
-          subscriptions,
-          catalog,
-          payments: provider !== undefined,
-          access: yield* Access,
-          reads,
-          environments: yield* Environments,
-        });
-        return handlers
-          .handle("checkout", ({ params, payload }) =>
-            Effect.flatMap(caller, (p) =>
-              payments.checkout(params.workspaceId, p, payload.plan),
-            ).pipe(unavailable),
-          )
-          .handle("portal", ({ params }) =>
-            Effect.flatMap(caller, (p) =>
-              payments.portal(params.workspaceId, p),
-            ).pipe(unavailable),
-          )
-          .handle("change", ({ params, payload }) =>
-            Effect.flatMap(caller, (p) =>
-              payments.change(params.workspaceId, p, payload.plan),
-            ).pipe(
-              Effect.tap(() => wake(params.workspaceId)),
-              unavailable,
-            ),
-          )
-          .handle("workspace", ({ params }) =>
-            Effect.flatMap(caller, (principal) =>
-              read(principal, params.workspaceId),
-            ).pipe(unavailable),
           );
       }),
     );

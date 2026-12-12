@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The admin Worker: the control plane for whoever runs the hosted service, on its own origin.",
-  "license": "Apache-2.0",
+  "license": "Elastic-2.0",
   "type": "module",
   "sideEffects": false,
   "exports": {

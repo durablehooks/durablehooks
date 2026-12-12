@@ -119,90 +119,19 @@
  * there is a domain. Each Worker decides its own from the stage. The stage
  * is written `"prod"` there too: change it here and there together.
  */
-import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import AdminWorker from "@durablehooks/admin/AdminWorker";
 import * as DashboardOrigin from "@durablehooks/admin/DashboardOrigin";
 import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
-import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
-import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
-import * as SignInWaits from "@durablehooks/api-worker/SignInWaits";
-import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
-import * as Analytics from "@durablehooks/web/Analytics";
-import * as Web from "@durablehooks/web/Build";
-import * as DevTools from "@durablehooks/web/DevTools";
-import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret";
-import * as SecretsKeyring from "@durablehooks/secrets-store/SecretsKeyring";
-import AlerterWorker from "@durablehooks/alerter/AlerterWorker";
-import * as AlerterWebOrigin from "@durablehooks/alerter/WebOrigin";
-import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import BillingWorker from "@durablehooks/billing-worker/BillingWorker";
-import MeterWorker from "@durablehooks/meter/MeterWorker";
-import { ErrorTail } from "@durablehooks/notices-queue/ErrorTail";
-import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import * as NotifierControlPlane from "@durablehooks/notifier/ControlPlane";
-import NotifierWorker from "@durablehooks/notifier/NotifierWorker";
 import * as NotifierWorkerNames from "@durablehooks/notifier/WorkerNames";
-import EnvironmentHostLive, {
-  EnvironmentHost,
-} from "@durablehooks/environment/EnvironmentHost";
-import * as Schedules from "@durablehooks/environment/Schedules";
-import IngestWorker from "@durablehooks/ingest/IngestWorker";
-import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
-import WebWorker from "@durablehooks/web/worker/WebWorker";
+import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import * as Alchemy from "alchemy";
-import { Config, Effect, Layer, Option, Redacted } from "effect";
-
-/** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
-const productionStage = "prod";
-
-/** Where the stack's state is kept, and the providers it deploys with. */
-export const options = {
-  providers: Cloudflare.providers(),
-  state: Layer.unwrap(
-    Effect.gen(function* () {
-      const stage = yield* Alchemy.Stage;
-      return stage === productionStage
-        ? Cloudflare.state()
-        : Alchemy.localState();
-    }),
-  ),
-};
-
-/**
- * Every Worker, made and bound to one another, answering where each that
- * is reached is served. Its services are given by `provided`; a test's
- * stack yields it beside a Worker of its own (`test/integration/Stack.ts`),
- * so no Worker for tests is ever part of the stack that is deployed.
- */
+import { Config, Effect, Option, Redacted } from "effect";
+import { core, options, provided, productionStage } from "./Stack.ts";
+export { options, provided };
 export const workers = Effect.gen(function* () {
-  // The devtools are for `alchemy dev` only: a stack deployed with them
-  // would serve a dashboard that reaches for a server on the visitor's
-  // own machine, under a looser content security policy.
-  const devtools = yield* DevTools.enabled;
   const local = (yield* Alchemy.AlchemyContext).dev;
-  if (devtools && !local) {
-    return yield* Effect.die(
-      "DURABLEHOOKS_DEVTOOLS is for `alchemy dev` only. Unset it to deploy.",
-    );
-  }
-  // A deployed Worker binds the keyring in code, the one the bootstrap
-  // made keys for: another, given here, would bind keys the account may
-  // not have, or seal with a version nothing else knows of.
-  const keyring = yield* SecretsKeySecret.keyringOverride.pipe(Effect.orDie);
-  if (Option.isSome(keyring) && !local) {
-    return yield* Effect.die(
-      `${SecretsKeyring.setting} is for a local stack only: a deployed stage binds the keyring in adapters/secrets-store/src/SecretsKeyring.ts. Unset it to deploy.`,
-    );
-  }
-  // A deployed stage sends only to public addresses: `any` is for a
-  // stack whose receivers are on this machine.
-  const reach = yield* DestinationAddress.reach.pipe(Effect.orDie);
-  if (reach === "any" && !local) {
-    return yield* Effect.die(
-      `${DestinationAddress.setting}=any is for a local stack only: a deployed stage sends only to public addresses. Unset it to deploy.`,
-    );
-  }
   const simulator = yield* Config.option(
     Config.String("DURABLEHOOKS_POLAR_SIMULATOR"),
   ).pipe(Effect.orDie);
@@ -240,57 +169,27 @@ export const workers = Effect.gen(function* () {
       `${BillingSettings.freeAllowanceSetting} is for a local stack only: a deployed stage gives Free the allowance in contexts/billing/src/domain/Plan.ts. Unset it to deploy.`,
     );
   }
-  // A stack under test runs its waits near zero, so no test waits on the
-  // clock: every queue's batch, the retries and the usage flush in
-  // milliseconds, `dh login`'s asks and the spacing of code mails at
-  // none. A deployed stage keeps each Worker's own.
-  const localWaits = [
-    ...(Option.isSome(yield* Effect.orDie(QueueBatchWait.override))
-      ? [QueueBatchWait.setting]
-      : []),
-    ...(yield* Effect.orDie(SignInWaits.set)),
-  ];
-  if (localWaits.length > 0 && !local) {
-    return yield* Effect.die(
-      `${localWaits.join(", ")} ${localWaits.length === 1 ? "is" : "are"} for a local stack only. Unset to deploy.`,
-    );
-  }
-  const underASecond = yield* Effect.orDie(Schedules.underASecondSet);
-  if (underASecond.length > 0 && !local) {
-    return yield* Effect.die(
-      `A wait under a second in ${underASecond.join(", ")} is for a local stack only: a deployed stage retries and reports in whole seconds or more. Set a longer one to deploy.`,
-    );
-  }
-  // Made before every other Worker, which names it as its Tail Worker.
-  const { consumer: notifier } = yield* ErrorTail;
-  const environmentHost = yield* EnvironmentHost;
-  const ingest = yield* IngestWorker;
-  const api = yield* ApiWorker;
-  const dispatcher = yield* DispatcherWorker;
-  const meter = yield* MeterWorker;
+  const {
+    notifier,
+    environmentHost,
+    ingest,
+    api,
+    dispatcher,
+    meter,
+    alerter,
+    web,
+  } = yield* core(true);
   const billing = yield* BillingWorker;
-  const alerter = yield* AlerterWorker;
-  // A web module that does not build stops the stack from starting.
-  // With a PostHog project's token, the dashboard's script sends its
-  // product analytics (`apps/web/src/Analytics.ts`); the web Worker reads
-  // the same setting and passes them on.
-  const analytics = Option.getOrElse(yield* Analytics.key, () => "");
-  yield* Effect.promise(() => Web.build({ devtools, analytics }));
-  const web = yield* WebWorker;
   const admin = yield* AdminWorker;
 
   // Each Worker that must name another's address is given it here, from
   // what Alchemy reports, so no address is ever written by hand. The web
   // and admin Workers bind the API Worker, so these are cycles, which
   // Alchemy resolves: the Workers are created, then given each other's.
-  yield* WebOrigin.bind(api, web.url.as<string>());
   yield* AdminOrigin.bind(api, admin.url.as<string>());
-  yield* IngestOrigin.bind(api, ingest.url.as<string>());
   // Only with mail: the link in an operator's sign-up invitation.
   yield* DashboardOrigin.bind(admin, web.url.as<string>());
   yield* NotifierControlPlane.bind(notifier, admin.url.as<string>());
-  // The links in a tenant's alerts, to the dashboard.
-  yield* AlerterWebOrigin.bind(alerter, web.url.as<string>());
   yield* NotifierWorkerNames.bind(notifier, {
     ingest: ingest.workerName,
     api: api.workerName,
@@ -311,14 +210,5 @@ export const workers = Effect.gen(function* () {
     notifierUrl: notifier.url.as<string>(),
   };
 });
-
-/** What the Workers are made with: `workers`, or a test's stack around it. */
-export const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.provide(ApiWorkerLive),
-    Effect.provide(EnvironmentHostLive),
-    // Outermost, so the Workers above are given it as they are made.
-    Effect.provide(ErrorTail.layer(NotifierWorker)),
-  );
 
 export default Alchemy.Stack("Durablehooks", options, provided(workers));

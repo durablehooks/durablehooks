@@ -1,5 +1,9 @@
 # Contributing
 
+Check [the licence map](LICENSING.md) before contributing. Changes to a
+file use that file’s licence. Keep hosted-only paths in [cloud.json](cloud.json)
+and check that the [self-hosted export](SELFHOST.md) builds independently.
+
 The repository runs on [Bun](https://bun.sh) alone: package manager, test
 runner, formatter, linter and typechecker. There is no `typescript`
 dependency.

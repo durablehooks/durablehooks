@@ -112,14 +112,14 @@ export const footerLinks: ReadonlyArray<NavItem> = [
   { label: "Pricing", link: "pricing" },
   { label: "Docs", link: "docs" },
   { label: "GitHub", link: "github" },
-  { label: "Apache-2.0", link: "licence" },
+  { label: "Licences", link: "licence" },
 ];
 
 // ---- Home page ----
 
 /** What Durablehooks is, in one line: under the headline, and the page's description. */
 export const tagline =
-  "Open-source webhook infrastructure on Cloudflare. Store every webhook you receive, check the provider's signature, and deliver it to your app.";
+  "Webhook infrastructure on Cloudflare with an open-source core. Store every webhook you receive, check the provider's signature, and deliver it to your app.";
 
 /** The home page's title and description, for a browser and a search engine. */
 export const homeHead = {
@@ -246,8 +246,8 @@ export const production = {
     },
     {
       brand: "github",
-      title: "Open source",
-      body: "Apache-2.0. Use our cloud, or deploy to your own Cloudflare account.",
+      title: "Open-source core",
+      body: "Self-host the Apache-2.0 core on Cloudflare. Cloud features use the Elastic License 2.0.",
       items: [
         "Every line on GitHub",
         "The same dashboard, API and CLI",

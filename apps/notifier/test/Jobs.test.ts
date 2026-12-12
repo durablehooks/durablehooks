@@ -11,7 +11,10 @@
  * are tested in the notices context; the reads in `adapters/d1`.
  */
 import { describe, expect } from "bun:test";
-import { CanaryReading, CanaryUnreadable } from "@durablehooks/api/AdminApi";
+import {
+  CanaryReading,
+  CanaryUnreadable,
+} from "@durablehooks/api/CanaryReading";
 import { CanaryReport } from "@durablehooks/api/Canary";
 import { Canary } from "@durablehooks/api/CanaryClient";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
