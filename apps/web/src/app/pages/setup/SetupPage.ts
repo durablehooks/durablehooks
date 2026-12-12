@@ -64,6 +64,16 @@ import { ProviderPicker, setupLink } from "./ProviderPicker.ts";
 import { SetupReplay } from "./SetupReplay.ts";
 import { SetupTarget } from "./SetupTarget.ts";
 
+// A source called hello is also a valid provider name. Only the example
+// selected by the developer can skip the choice of signature check.
+const isSample = (
+  way: Setup.Way | undefined,
+  request: RequestListEntry | undefined,
+) =>
+  request?.source === Setup.firstSource &&
+  ((way === "curl" && request.eventType === "hello.sent") ||
+    (way === "test" && request.test));
+
 const automaticProvider = Schema.is(Provider);
 const SetupRoute = AppRoute.subset(["Setup"]);
 
@@ -374,6 +384,7 @@ export const SetupPageNoDeps = Html.component({
       if (
         source !== Setup.firstSource ||
         newest === undefined ||
+        !isSample($.props.route.search.way, newest) ||
         latest === undefined ||
         newest.deliveries.pending +
           newest.deliveries.delivered +
@@ -655,11 +666,10 @@ export const SetupPageNoDeps = Html.component({
     };
 
     const connectControl = () => {
-      const sample = newest?.source === Setup.firstSource;
-      const verify =
-        connected || sample
-          ? undefined
-          : (Setup.providerOf(newest?.source ?? undefined)?.name ?? "choose");
+      const sample = isSample(way, newest);
+      const verify = sample
+        ? undefined
+        : Setup.verificationFor(routing, newest?.source ?? null);
       return h.div.class(cn("mt-2 grid gap-2")).children(
         verify !== undefined &&
           verify !== "choose" &&

@@ -197,9 +197,12 @@ describe("Get started", () => {
     "a webhook came: the step is done and names it, and the form is next",
     () =>
       Effect.gen(function* () {
-        const s = yield* open({
-          newest: page(hello({ eventType: "hello.sent" })),
-        });
+        const s = yield* open(
+          {
+            newest: page(hello({ eventType: "hello.sent" })),
+          },
+          { route: sample },
+        );
         s.expect(step("send")).toHaveAttribute("data-done", "true");
         s.expect(
           Locator.inside(
@@ -251,6 +254,23 @@ describe("Get started", () => {
         expect(formProps(s.view)?.destinations).toEqual([
           { name: "app", url: "https://example.com/webhooks" },
         ]);
+      }),
+  );
+
+  it.effect(
+    "a source with its own verification keeps it when adding the first destination",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({
+          newest: page(hello({ source: "orders" })),
+          routing: routing({
+            sources: { orders: { verify: "svix" } },
+            destinations: {},
+            connections: [],
+          }),
+        });
+        expect(formProps(s.view)?.source).toBe("orders");
+        expect(formProps(s.view)?.verify).toBeUndefined();
       }),
   );
 
@@ -753,9 +773,61 @@ describe("replaying once connected", () => {
     url: "https://example.com/webhooks",
   });
 
+  it.effect(
+    "a name alone never opts a provider or another event into unchecked sample delivery",
+    () =>
+      Effect.gen(function* () {
+        const test = AppRoute.Setup({
+          params: { environmentId },
+          search: { way: "test" },
+        });
+        for (const [route, message] of [
+          [
+            AppRoute.Setup({ params: { environmentId } }),
+            hello({ eventType: "hello.sent" }),
+          ],
+          [sample, hello({ eventType: "invoice.paid" })],
+          [test, hello({ eventType: "durablehooks.test", test: false })],
+        ] as const) {
+          const s = yield* open({ newest: page(message) }, { route });
+          expect(formProps(s.view)?.verify).toBe("choose");
+          // Even a stale form completion cannot forward a different event.
+          const story = yield* Story.make(SetupPageNoDeps, props({ route }));
+          story
+            .loaded("newest", page(message))
+            .loaded("delivered", none)
+            .loaded("routing", nothingRouted)
+            .loaded("methods", { mail: false, passkeys: false })
+            .loaded("latest", none)
+            .send(connect)
+            .expectNone();
+        }
+        const s = yield* open(
+          {
+            newest: page(hello({ test: true, eventType: "durablehooks.test" })),
+          },
+          { route: test },
+        );
+        expect(formProps(s.view)?.verify).toBeUndefined();
+        s.childEmit(
+          ConnectForm,
+          "connect:hello",
+          ConnectFormEvents.Connected({
+            source: "hello",
+            destination: "app",
+            url: "https://example.com/webhooks",
+          }),
+        ).expectExact(ReplayFirstRequest);
+        s.resolve(ReplayFirstRequest, SetupPageMessage.SucceededReplay());
+      }),
+  );
+
   it.effect("replays the newest request, when nothing was delivered yet", () =>
     Effect.gen(function* () {
-      const s = yield* open({ newest: page(hello()) });
+      const s = yield* open(
+        { newest: page(hello({ eventType: "hello.sent" })) },
+        { route: sample },
+      );
       s.childEmit(
         ConnectForm,
         "connect:hello",
@@ -782,13 +854,17 @@ describe("replaying once connected", () => {
     "never replay an already delivered sample when another destination has the latest delivery",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(SetupPageNoDeps, props());
+        const story = yield* Story.make(
+          SetupPageNoDeps,
+          props({ route: sample }),
+        );
         story
           .loaded(
             "newest",
             page(
               request(2, {
                 source: "hello",
+                eventType: "hello.sent",
                 deliveries: { pending: 0, delivered: 1, failed: 0 },
               }),
             ),
@@ -806,13 +882,17 @@ describe("replaying once connected", () => {
     "replays a request that came after the newest delivery, set up or not",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(SetupPageNoDeps, props());
+        const story = yield* Story.make(
+          SetupPageNoDeps,
+          props({ route: sample }),
+        );
         story
           .loaded(
             "newest",
             page(
               request(2, {
                 source: "hello",
+                eventType: "hello.sent",
                 deliveries: { pending: 0, delivered: 0, failed: 0 },
               }),
             ),
@@ -834,9 +914,12 @@ describe("replaying once connected", () => {
     "not a request that has a delivery, a held request, or another source's",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(SetupPageNoDeps, props());
+        const story = yield* Story.make(
+          SetupPageNoDeps,
+          props({ route: sample }),
+        );
         story
-          .loaded("newest", page(hello()))
+          .loaded("newest", page(hello({ eventType: "hello.sent" })))
           .loaded("latest", page(delivered))
           .loaded("delivered", page(delivered))
           .loaded("routing", connected)
@@ -844,11 +927,19 @@ describe("replaying once connected", () => {
           .send(connect)
           .expectNone();
 
-        const held = yield* Story.make(SetupPageNoDeps, props());
+        const held = yield* Story.make(
+          SetupPageNoDeps,
+          props({ route: sample }),
+        );
         held
           .loaded(
             "newest",
-            page(hello({ verification: verdict(failures.NoMatch) })),
+            page(
+              hello({
+                eventType: "hello.sent",
+                verification: verdict(failures.NoMatch),
+              }),
+            ),
           )
           .loaded("latest", none)
           .loaded("delivered", none)
@@ -856,7 +947,10 @@ describe("replaying once connected", () => {
           .loaded("methods", { mail: false, passkeys: false });
         held.send(connect).expectNone();
 
-        const other = yield* Story.make(SetupPageNoDeps, props());
+        const other = yield* Story.make(
+          SetupPageNoDeps,
+          props({ route: sample }),
+        );
         other
           .loaded("newest", page(hello({ source: "stripe" })))
           .loaded("latest", none)

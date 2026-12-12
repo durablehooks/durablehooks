@@ -211,8 +211,26 @@ describe("adding a destination from Connections", () => {
         s.expect(
           HtmlLocator.role("heading", { name: "Connect shopify" }),
         ).toExist();
-        expect(formProps(s.view)?.source).toBe("shopify");
+        expect(formProps(s.view)).toMatchObject({
+          source: "shopify",
+          verify: "shopify",
+        });
       }),
+  );
+
+  it.effect("an unfamiliar sender must choose a signature check", () =>
+    Effect.gen(function* () {
+      const s = yield* open(
+        routing(fromFile),
+        {},
+        sources(source("events", { inRouting: false, destinations: [] })),
+      );
+      s.click(HtmlLocator.role("button", { name: "Connect events" }));
+      expect(formProps(s.view)).toMatchObject({
+        source: "events",
+        verify: "choose",
+      });
+    }),
   );
 
   it.effect("the dialog closes once the form connected, or on Cancel", () =>

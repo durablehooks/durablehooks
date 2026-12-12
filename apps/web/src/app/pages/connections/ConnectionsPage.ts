@@ -980,6 +980,7 @@ export const ConnectionsPageNoDeps = Html.component({
       const source = model.connecting?.source ?? null;
       const provider = model.connecting?.provider;
       const choosing = source === null && provider === undefined;
+      const verify = Setup.verificationFor(applied, source);
       return AlertDialog(h, {
         props: { open: model.connecting !== null },
         onEmit: {
@@ -1077,9 +1078,7 @@ export const ConnectionsPageNoDeps = Html.component({
                             props: {
                               environmentId,
                               source,
-                              ...(source === null
-                                ? { verify: "choose" as const }
-                                : {}),
+                              ...(verify === undefined ? {} : { verify }),
                               via,
                               destinations: Setup.destinationsOf(applied),
                               pushed,
