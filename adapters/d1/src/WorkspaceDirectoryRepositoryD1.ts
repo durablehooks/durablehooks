@@ -68,8 +68,14 @@ const columns = {
   id: organization.id,
   name: organization.name,
   createdAt: organization.createdAt,
-  memberCount: sql`(select count(*) from "member" where "member"."organizationId" = "organization"."id")`,
-  environmentCount: sql`(select count(*) from "environments" where "environments"."workspace_id" = "organization"."id")`,
+  memberCount:
+    sql`(select count(*) from "member" where "member"."organizationId" = "organization"."id")`.mapWith(
+      Number,
+    ),
+  environmentCount:
+    sql`(select count(*) from "environments" where "environments"."workspace_id" = "organization"."id")`.mapWith(
+      Number,
+    ),
 };
 
 export const layer = Layer.effect(
