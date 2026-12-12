@@ -83,8 +83,9 @@ export const connect = (
   ) {
     return Result.fail(
       new SourceExists({
-        message:
-          "Source already in use. Choose a new source name or connect the existing source.",
+        message: request.exclusive
+          ? "Source already in use. Choose a new source name or connect the existing source."
+          : `This source does not enforce ${verify} verification. Choose a new source name or update the existing source's signing method in your routing configuration.`,
       }),
     );
   }

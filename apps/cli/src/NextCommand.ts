@@ -25,7 +25,10 @@ export const forEnvironment = (
     ? `${base} --local`
     : Option.match(flags.apiUrl, {
         onNone: () => base,
-        onSome: (url) => (origin(url) ? `${base} --api-url ${url}` : undefined),
+        onSome: (url) =>
+          origin(url)
+            ? `${base} --api-url ${url.includes("[") ? `'${url}'` : url}`
+            : undefined,
       });
   return {
     target,

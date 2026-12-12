@@ -2,4 +2,6 @@
 "durablehooks": patch
 ---
 
-`dh connect custom --verify <preset>` and the MCP `connect_custom` tool's `verify` field route a custom source that enforces a signing preset, such as `stripe` or `standard-webhooks`, from its first webhook. Until `dh secrets set <source>` gives it a secret, everything sent to it is held. A source already routed without that preset is refused, not changed.
+Connect a signed endpoint with `dh connect stripe --url <url>`. Incoming webhooks are held until you set the endpoint secret with `dh secrets set stripe`. An existing source must already enforce the chosen signing method.
+
+For custom senders, `dh connect custom` now requires `--verify <preset>` and MCP `connect_custom` requires `verify`. Select `none` only to add no check, for example when your app authenticates the sender. Existing checks stay in place.

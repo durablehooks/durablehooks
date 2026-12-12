@@ -253,7 +253,11 @@ describe("connect with verify", () => {
       { source: "stripe", verify: "github", destination: "billing" },
       { source: "watched", verify: "stripe", destination: "billing" },
     ]) {
-      refusedAsInUse(connect(routing, request(asked)));
+      const result = connect(routing, request(asked));
+      refusedAsInUse(result);
+      expect(Result.isFailure(result) && result.failure.message).toContain(
+        `enforce ${asked.verify}`,
+      );
     }
   });
 

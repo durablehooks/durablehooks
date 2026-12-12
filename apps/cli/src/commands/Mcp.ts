@@ -14,7 +14,6 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import { SourceName } from "@durablehooks/routing/domain/Names";
-import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import {
   Console,
   Effect,
@@ -40,7 +39,7 @@ import {
   whereLine,
 } from "../Dh.ts";
 import { version } from "../Version.ts";
-import { setupInput } from "./Connections.ts";
+import { checkFor, noCheck, setupInput, Verification } from "./Connections.ts";
 
 const tools = Toolkit.make(
   Tool.make("list_deliveries", {
@@ -137,14 +136,14 @@ const tools = Toolkit.make(
     success: Schema.Struct({
       environmentId: EnvironmentId,
       version: Schema.Number,
-      verify: Schema.optionalKey(PresetName),
+      verify: Verification,
       next: Schema.optionalKey(Schema.String),
     }),
     description:
-      "Route a source to a new URL or existing destination. Give verify, the sender's signing preset, to hold webhooks unless they carry a valid signature; a new source is held entirely until its secret is set. A source already routed must already enforce that preset, or this is refused. Without verify nothing checks the sender. Use connect_provider for Polar or GitHub. Never ask for a signing secret in chat.",
+      "Route a source to a new URL or existing destination. Give verify, the sender's signing preset, to hold webhooks unless they carry a valid signature; a new source is held entirely until its secret is set. A source already routed must already enforce that preset, or this is refused. Only choose none with explicit permission to add no check. It preserves existing checks. The app must authenticate unchecked senders. Use connect_provider for Polar or GitHub. Never ask for a signing secret in chat.",
     parameters: Schema.Struct({
       ...ConnectTarget.fields,
-      verify: Schema.optionalKey(PresetName),
+      verify: Verification,
     }),
   }),
   Tool.make("test_connection", {
@@ -178,6 +177,12 @@ const safeError = (error: unknown) => {
   // DestinationExists includes the existing URL, which may contain a key.
   if (Predicate.isTagged(error, "DestinationExists"))
     return "This destination already points elsewhere. Choose a new name or omit the URL to reuse it.";
+  if (
+    Predicate.isTagged(error, "InvalidDestination") &&
+    Predicate.hasProperty(error, "kind") &&
+    error.kind === "this-machine"
+  )
+    return "Use the developer's local environment with via set to listen and run dh listen, or supply a public URL.";
   if (Predicate.isTagged(error, "DestinationNotFound"))
     return "Provide a URL for a new destination.";
 
@@ -337,24 +342,22 @@ export const mcp = Command.make(
           })),
           Effect.mapError(safeError),
         ),
-      connect_custom: (payload) =>
-        api.routing.connect({ params, payload }).pipe(
-          Effect.tap(() => changed),
-          Effect.map((r) => ({
-            environmentId,
-            version: r.version,
-            ...(payload.verify === undefined
-              ? {}
-              : {
-                  verify: payload.verify,
-                  next:
-                    NextCommand.held(payload.verify) +
-                    " " +
-                    secretHint(payload.source),
-                }),
-          })),
-          Effect.mapError(safeError),
-        ),
+      connect_custom: ({ verify, ...target }) =>
+        api.routing
+          .connect({ params, payload: { ...target, ...checkFor(verify) } })
+          .pipe(
+            Effect.tap(() => changed),
+            Effect.map((r) => ({
+              environmentId,
+              version: r.version,
+              verify,
+              next:
+                verify === "none"
+                  ? noCheck
+                  : NextCommand.held(verify) + " " + secretHint(target.source),
+            })),
+            Effect.mapError(safeError),
+          ),
       test_connection: ({ source, event }) =>
         Effect.gen(function* () {
           const overview = (yield* sources.pipe(

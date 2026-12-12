@@ -96,16 +96,26 @@ cannot make one.
 
 ## From the terminal
 
-To try Stripe on your machine, register the URL printed by `dh connect`
-in a Stripe sandbox. Use that endpoint's signing secret at the hidden prompt.
-Keep the handler's [delivery check](/docs/signed-deliveries) enabled.
+With [dh installed](/docs/cli#install-the-cli), connect Stripe to your
+local handler. If `dh connect --help` doesn't list Stripe, use **Get started**
+in the dashboard.
 
 ```bash
 dh login
 export ENV_ID="$(dh environments local --id)"
-dh connect custom --source billing --verify stripe --listen --url http://localhost:3000/webhooks -e "$ENV_ID"
-dh secrets set billing -e "$ENV_ID"
+dh connect stripe --destination billing --listen --url http://localhost:3000/webhooks -e "$ENV_ID"
+```
+
+Register the printed URL in a Stripe sandbox. Enter that endpoint's signing
+secret at the hidden prompt.
+
+```bash
+dh secrets set stripe -e "$ENV_ID"
 dh listen -e "$ENV_ID"
 ```
 
-[The CLI](/docs/cli) covers every command.
+Keep `dh listen` running and send a sandbox event from Stripe. If your
+handler checks `Stripe-Signature`, replace the development key with the
+Stripe endpoint's signing secret. If it checks [Durablehooks signatures](/docs/signed-deliveries),
+use the destination signing secret from `dh listen`. Restart the handler
+after changing its configuration.

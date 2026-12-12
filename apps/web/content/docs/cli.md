@@ -70,28 +70,54 @@ Select a handler with `dh dev` first. Agents can list events, read examples,
 trigger, run scenarios, inspect and replay. A local tool cannot change the
 handler address.
 
-For a manually registered source, require a [signing preset](/docs/verifying-signatures#providers)
-with `--verify`. The route and its check take effect together. Register the
-returned URL with your provider and enter its secret in the terminal when
-prompted. Choose a test environment before running these examples.
+## Connect your provider
+
+Choose a test environment and check it with `dh whoami`. For Stripe, use
+the provider name to require a Stripe signature on every request. If
+`dh connect --help` doesn't list Stripe, use **Get started** in the
+[dashboard](/app) until you update the CLI.
 
 ```bash
 dh whoami
-dh connect custom --source billing --verify stripe --url https://example.com/billing
-dh secrets set billing
-dh trigger billing invoice.paid --hosted --wait --json
+dh connect stripe --destination billing --url https://example.com/billing
+```
+
+Register the returned URL with Stripe in a sandbox. Durablehooks holds
+incoming webhooks until you enter the endpoint's signing secret in the
+terminal. Replace the example URL with your own handler before connecting.
+
+```bash
+dh secrets set stripe
+```
+
+Send a test event to your connected app, then open its timeline.
+
+```bash
+dh trigger stripe invoice.paid --hosted --wait --json
 dh timeline <request-id> --summary --json
 dh attempt <delivery-id> <attempt-id>
 dh deliveries count --status failed
-dh deliveries replay <delivery-id> --json
 dh deliveries get <delivery-id> --json
 ```
 
-Confirm your environment with `dh whoami` or use `-e <environment>`.
-Use `--verify` with the same enforced preset when reusing a source. A conflicting
-check or an existing unchecked source is refused. Omitting `--verify` preserves
-an existing check and creates a new source without one. A test on a managed
-source reaches its real destinations.
+Tests reach the source's real destinations. After fixing a failed delivery,
+confirm the endpoint and check for side effects before running
+`dh deliveries replay <delivery-id> --json`.
+
+Use `--source` to name a second source from the same provider. Use
+`--destination` to name a different endpoint. Omit `--url` and `--listen`
+to reuse a destination by name.
+
+For another sender, choose a [signing method](/docs/verifying-signatures#providers).
+
+```bash
+dh connect custom --source analytics --verify standard-webhooks --destination events --url https://example.com/events
+```
+
+The route and its check take effect together. An existing source must
+already enforce that method. Use `--verify none` only if your app
+authenticates requests or the source already has its own check. This adds
+no check and leaves existing checks in place.
 
 `dh trigger --wait` observes the first attempt on each new delivery for
 up to 12 seconds per delivery. The command exits 1 when there are no
@@ -251,8 +277,9 @@ change routing and send events to real destinations.
    and use `dh secrets set` in a terminal. For unattended registration set
    `register` to true with the provider token configured in the server
    process. Keep secrets out of chat. For a manually registered source,
-   pass `verify` to `connect_custom`, for example `"stripe"`. The route
+   `connect_custom` requires a `verify` choice such as `"stripe"`. The route
    holds requests until the developer sets the secret in a terminal.
+   Choose `"none"` only with approval to add no check.
 3. Choose a test event from `list_connections`. Run `test_connection` with
    `source` and `event`, then `get_delivery` with a returned `deliveryId`.
 

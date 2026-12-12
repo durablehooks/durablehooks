@@ -9,8 +9,8 @@ import { Option, Schema } from "effect";
 import {
   refusal,
   refusedDestination,
-  type RefusalKind,
 } from "../src/domain/DestinationAddress.ts";
+import type { RefusalKind } from "../src/domain/RefusalKind.ts";
 import { RoutingDefinition } from "../src/domain/RoutingDefinition.ts";
 
 const decode = Schema.decodeUnknownSync(RoutingDefinition);

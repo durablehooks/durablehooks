@@ -942,6 +942,7 @@ export default ApiWorker.make(
                     new InvalidDestination({
                       destination: read.destination,
                       field: "url",
+                      kind: found.kind,
                       message: found.message,
                     }),
                   ),

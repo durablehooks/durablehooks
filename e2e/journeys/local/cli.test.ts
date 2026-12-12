@@ -182,6 +182,8 @@ journey(
       "custom",
       "--source",
       "analytics",
+      "--verify",
+      "standard-webhooks",
       "--url",
       acme.hook(receiver),
       "--json",

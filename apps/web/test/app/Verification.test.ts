@@ -723,6 +723,24 @@ describe("the API's refusals, said plainly", () => {
     expect(Failure.from(error)).toMatchObject({ reason: "refused", message });
   });
 
+  test("a hosted connection to localhost points at the dashboard's machine choice", () => {
+    const refusal = Failure.from({
+      _tag: "InvalidDestination",
+      kind: "this-machine",
+      message: 'give the destination via: "listen"',
+    });
+    expect(refusal.message).toContain("On my machine");
+    expect(refusal.message).toContain("Get started");
+    expect(refusal.message).not.toContain("via:");
+    expect(
+      Failure.from({
+        _tag: "InvalidDestination",
+        kind: "private",
+        message: "private network",
+      }).message,
+    ).toBe("private network");
+  });
+
   test("a secret is never part of what is said", () => {
     const said = Failure.from({
       _tag: "InvalidSecret",

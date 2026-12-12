@@ -154,11 +154,13 @@ For [Polar or GitHub](/docs/cli#provider-connections), use the built-in
 setup. For a provider you register yourself, choose a matching
 [signature check](/docs/verifying-signatures#providers). Here the sender
 uses Standard Webhooks and your app is running on port 3000.
+If `dh connect --help` lacks `--verify`, choose **Other provider** in the
+dashboard to set up verification.
 
 ```bash
 dh login
 export ENV_ID="$(dh environments local --id)"
-dh connect custom --source analytics --verify standard-webhooks --listen --url http://127.0.0.1:3000/hook -e "$ENV_ID"
+dh connect custom --source analytics --verify standard-webhooks --destination analytics-app --listen --url http://127.0.0.1:3000/hook -e "$ENV_ID"
 ```
 
 Copy the returned URL into your provider's sandbox. The route requires
@@ -221,8 +223,8 @@ yours, each with its owner's name.
 Choose the sender in **Get started** and use your local app's address,
 such as `http://localhost:3000/webhooks`. On your local environment, the
 CLI forwards deliveries to your machine. The same applies to destinations
-added through **Connections**. A sample event shows the listener commands
-after you connect the handler.
+added through **Connections**. In **Get started**, the commands appear
+beside the field for your handler's URL.
 
 :::Steps
 
@@ -241,9 +243,8 @@ Run `dh listen` and leave it running.
 
 :::
 
-The step says **Waiting for your machine…** until one connects, then ticks
-with the machine's name, and **See it delivered** shows what your app
-answered.
+Once your machine is connected, send a sandbox event. Open **Requests**
+to check the signature and the response from your app.
 
 In a config file, a destination marked `via: "listen"` is sent through
 your machine in the same way; one without it is refused for `localhost`,

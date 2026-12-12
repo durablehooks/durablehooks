@@ -158,6 +158,7 @@ test(
       .pipe(Effect.flip);
     expect(connectRefused).toMatchObject({
       _tag: "InvalidDestination",
+      kind: "this-machine",
       destination: "app",
       field: "url",
     });

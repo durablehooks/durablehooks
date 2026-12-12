@@ -28,7 +28,7 @@ to deliver it.
 
 When you connect a new source, pick the provider in **Get started** or
 a signing method under **Connections** → **New connection** → **Custom webhook**.
-The CLI equivalent is `dh connect custom --source billing --verify stripe --url https://example.com/webhooks`.
+For Stripe, [connect from the CLI](/docs/cli#connect-your-provider) with `dh connect stripe --url https://example.com/webhooks`.
 Until you [set the secret](#setting-the-secret), the source holds incoming events.
 
 To change an existing check or define your own, use a [routing file](/docs/routing#setting-routing).

@@ -113,7 +113,22 @@ beforeAll(async () => {
         path === `/v1/environments/${environment}/routing/connections` &&
         request.method === "POST"
       ) {
-        connected.push(await request.json());
+        const input: unknown = await request.json();
+        if (
+          Schema.is(Schema.Struct({ destination: Schema.Literal("taken") }))(
+            input,
+          )
+        )
+          return Response.json(
+            {
+              _tag: "DestinationExists",
+              name: "taken",
+              message:
+                "Destination taken already sends to https://example.test/never-display-this.",
+            },
+            { status: 409 },
+          );
+        connected.push(input);
         return Response.json({
           version: 1,
           appliedAt: null,
@@ -239,6 +254,8 @@ describe("dh, run as a person runs it", () => {
       "custom",
       "--source",
       "analytics",
+      "--verify",
+      "stripe",
       "--url",
       "https://example.test",
       "--local",
@@ -341,11 +358,85 @@ describe("dh, run as a person runs it", () => {
     }
   });
 
-  test("custom connection without --verify asks for none and says nothing checks the sender", async () => {
+  test("a named sender gets its signing check and can be connected without learning preset flags", async () => {
     ingest = "https://in.example.test";
     try {
       const before = connected.length;
       const result = await run([
+        "connect",
+        "stripe",
+        "--url",
+        "https://example.test",
+        "--local",
+      ]);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain(
+        `dh secrets set stripe -e ${environment} --local`,
+      );
+      const named = await run([
+        "connect",
+        "shopify",
+        "--source",
+        "orders",
+        "--destination",
+        "shop",
+        "--listen",
+        "--url",
+        "http://localhost:3000/shop",
+        "--local",
+        "--json",
+      ]);
+      expect(named.code).toBe(0);
+      expect(JSON.parse(named.stdout)).toMatchObject({
+        endpoint: `https://in.example.test/in/${environment}/orders`,
+        verify: "shopify",
+      });
+      expect(connected.slice(before)).toEqual([
+        {
+          source: "stripe",
+          destination: "app",
+          url: "https://example.test",
+          verify: "stripe",
+        },
+        {
+          source: "orders",
+          destination: "shop",
+          via: "listen",
+          url: "http://localhost:3000/shop",
+          verify: "shopify",
+        },
+      ]);
+    } finally {
+      ingest = undefined;
+    }
+  });
+
+  test("a destination conflict names the flag without repeating its private URL", async () => {
+    ingest = "https://in.example.test";
+    try {
+      const result = await run([
+        "connect",
+        "stripe",
+        "--destination",
+        "taken",
+        "--url",
+        "https://example.test/other",
+        "--local",
+      ]);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("--destination");
+      expect(result.stderr).toContain("--url");
+      expect(result.stderr).not.toContain("never-display-this");
+    } finally {
+      ingest = undefined;
+    }
+  });
+
+  test("a custom connection requires a decision before any route can be added", async () => {
+    ingest = "https://in.example.test";
+    try {
+      const before = connected.length;
+      const args = [
         "connect",
         "custom",
         "--source",
@@ -353,14 +444,18 @@ describe("dh, run as a person runs it", () => {
         "--url",
         "https://example.test",
         "--local",
-      ]);
+      ];
+      const missing = await run(args);
+      expect(missing.code).toBe(1);
+      expect(missing.stderr).toContain("--verify");
+      expect(missing.stderr).toContain("none");
+      expect(connected.length).toBe(before);
+      const result = await run([...args, "--verify", "none"]);
       expect(result.code).toBe(0);
       expect(connected.slice(before)).toEqual([
         { source: "open", destination: "app", url: "https://example.test" },
       ]);
-      expect(result.stdout).toContain(
-        "No provider signature check configured by this command.",
-      );
+      expect(result.stdout).toContain("No signature check added.");
     } finally {
       ingest = undefined;
     }
@@ -395,6 +490,20 @@ describe("dh, run as a person runs it", () => {
       expect(provider.code).toBe(1);
       expect(provider.stderr).toContain("--verify is for dh connect custom.");
       expect(provider.stderr).not.toMatch(stackFrame);
+      for (const option of [
+        ["--verify", "none"],
+        ["--oauth"],
+        ["--mode", "sandbox"],
+      ]) {
+        const incorrect = await run([
+          "connect",
+          "stripe",
+          "--local",
+          ...option,
+        ]);
+        expect(incorrect.code).toBe(1);
+        expect(incorrect.stderr).toContain("stripe");
+      }
       expect(changes.length).toBe(before);
     } finally {
       ingest = undefined;
@@ -702,6 +811,7 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
           name: "connect_custom",
           arguments: {
             source: "incoming",
+            verify: "none",
             destination: "app",
             url: "https://example.test",
           },
@@ -718,6 +828,14 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
             url: "https://example.test",
             verify: "stripe",
           },
+        },
+      },
+      {
+        id: 13,
+        method: "tools/call",
+        params: {
+          name: "connect_custom",
+          arguments: { source: "unchecked", destination: "app" },
         },
       },
       {
@@ -801,7 +919,17 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
   expect(providers).toContain("subscription.active");
   expect(providers).toContain("pull_request");
   expect(messages.find((m) => m.id === 6)?.result).toMatchObject({
-    structuredContent: { environmentId: environment, version: 1 },
+    structuredContent: {
+      environmentId: environment,
+      version: 1,
+      verify: "none",
+      next: expect.stringContaining("No signature check added."),
+    },
+  });
+  expect(messages.find((m) => m.id === 13)).toHaveProperty("error");
+  expect(connected).not.toContainEqual({
+    source: "unchecked",
+    destination: "app",
   });
   expect(messages.find((m) => m.id === 11)?.result).toMatchObject({
     structuredContent: {

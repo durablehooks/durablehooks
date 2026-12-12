@@ -23,7 +23,7 @@ test("hosted trigger examples bypass local projects, but --local stands alone", 
     apiUrl: Option.some("http://[::1]:4822"),
   });
   expect(custom.trigger).toBe(
-    `-e ${sandbox} --api-url http://[::1]:4822 --hosted`,
+    `-e ${sandbox} --api-url 'http://[::1]:4822' --hosted`,
   );
 });
 
