@@ -229,7 +229,6 @@ describe("UsageView.overview", () => {
   const overview = UsageView.overview({
     window: "24h",
     range,
-    totals: { requests: 13, failed: 2 },
     previousTotals: { requests: 5 },
     series,
     active: withExtra(new ActiveCounts({ environments: 3, workspaces: 1 })),
@@ -386,7 +385,6 @@ describe("UsageView.workspaceDetail", () => {
       workspaceId: WorkspaceId.make("org_acme"),
       window: "24h",
       range,
-      totals: { requests: 5 },
       previousTotals: {},
       series,
       environments: [

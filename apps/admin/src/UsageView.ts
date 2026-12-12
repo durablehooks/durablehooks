@@ -53,6 +53,20 @@ import type { WorkspaceUsage } from "@durablehooks/usage/domain/WorkspaceUsage";
 /** A copy of a record of counts by meter name. */
 const meters = (from: MeterTotals): Record<string, number> => ({ ...from });
 
+// A report can land between two ledger reads. Sum the buckets we show
+// so the current total and its series always describe the same snapshot.
+const totalsOf = (
+  series: ReadonlyArray<UsageBucket>,
+): Record<string, number> => {
+  const totals = new Map<string, number>();
+  for (const bucket of series) {
+    for (const [meter, count] of Object.entries(bucket.meters)) {
+      totals.set(meter, (totals.get(meter) ?? 0) + count);
+    }
+  }
+  return Object.fromEntries(totals);
+};
+
 /** A workspace as the ledger stores it, as the contract names one. */
 const workspaceIdOf = (from: WorkspaceRef | null): WorkspaceId | null =>
   from === null ? null : WorkspaceId.make(from);
@@ -128,7 +142,7 @@ export const environment = (from: {
     environmentId: from.usage.environmentId,
     workspaceId: workspaceIdOf(from.usage.workspaceId),
     ...windowOf(from.window, from.range),
-    totals: meters(from.usage.meters),
+    totals: totalsOf(from.series),
     previousTotals: meters(from.previousTotals),
     series: from.series.map(step),
     storage: reading(from.usage),
@@ -214,7 +228,6 @@ export const directorySizes = (from: {
 export const overview = (from: {
   readonly window: UsageWindow;
   readonly range: UsageRange;
-  readonly totals: MeterTotals;
   readonly previousTotals: MeterTotals;
   readonly series: ReadonlyArray<UsageBucket>;
   readonly active: ActiveCounts;
@@ -229,7 +242,7 @@ export const overview = (from: {
 }): OperatorUsageOverview =>
   new OperatorUsageOverview({
     ...windowOf(from.window, from.range),
-    totals: meters(from.totals),
+    totals: totalsOf(from.series),
     previousTotals: meters(from.previousTotals),
     series: from.series.map(step),
     active: active(from.active),
@@ -267,7 +280,6 @@ export const workspaceDetail = (from: {
   readonly workspaceId: WorkspaceId;
   readonly window: UsageWindow;
   readonly range: UsageRange;
-  readonly totals: MeterTotals;
   readonly previousTotals: MeterTotals;
   readonly series: ReadonlyArray<UsageBucket>;
   readonly environments: ReadonlyArray<EnvironmentUsage>;
@@ -277,7 +289,7 @@ export const workspaceDetail = (from: {
     workspaceId: from.workspaceId,
     name: from.names.workspace(from.workspaceId),
     ...windowOf(from.window, from.range),
-    totals: meters(from.totals),
+    totals: totalsOf(from.series),
     previousTotals: meters(from.previousTotals),
     series: from.series.map(step),
     environments: from.environments.map((row) =>
