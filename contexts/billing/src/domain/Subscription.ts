@@ -96,10 +96,16 @@ export const period = (state: Details, now: number) =>
 
 /** Count an hour in the period containing its first instant. */
 export const hourAtOrAfter = (ms: number) => Math.ceil(ms / 3600000) * 3600000;
-export const ledgerRange = (p: BillingPeriod) => ({
-  from: DateTime.makeUnsafe(hourAtOrAfter(DateTime.toEpochMillis(p.start))),
-  until: DateTime.makeUnsafe(hourAtOrAfter(DateTime.toEpochMillis(p.end))),
-  grain: "hour" as const,
-});
+/** A shortened subscription can end before its first billable hour. */
+export const ledgerRange = (p: BillingPeriod) => {
+  const from = hourAtOrAfter(DateTime.toEpochMillis(p.start));
+  const until = hourAtOrAfter(DateTime.toEpochMillis(p.end));
+  if (from >= until) return undefined;
+  return {
+    from: DateTime.makeUnsafe(from),
+    until: DateTime.makeUnsafe(until),
+    grain: "hour" as const,
+  };
+};
 export const threshold = (used: number, allowance: number) =>
   used >= allowance ? 100 : used * 5 >= allowance * 4 ? 80 : null;

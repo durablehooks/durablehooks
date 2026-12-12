@@ -5,7 +5,7 @@
  * which names the `durablehooks` profile itself: the default profile is
  * someone's own account.
  *
- * It owns six things:
+ * It owns:
  *
  * - The operators' list: the `DURABLEHOOKS_OPERATORS` secret in the
  *   account's Secrets Store, which the admin and API Workers look up and
@@ -42,6 +42,8 @@
  *   Cloudflare keeps a copy of each message for seven days.
  * - The GitHub environment `production`, which only `main` may deploy
  *   from, and its secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+ * - The Polar meters, products, webhook and deploy settings when both
+ *   tokens are supplied. Omitting both leaves billing alone.
  * - The Slack app's bot token CI deploys with, the secret
  *   `DURABLEHOOKS_SLACK_BOT_TOKEN` on `production`, from the variable of
  *   the same name in the shell (`SlackInputs`), checked first. Optional:
@@ -62,6 +64,8 @@
  * name the Workers look it up by, and the secret's name is theirs too
  * (`OperatorListSecretName`), so the two stacks cannot drift apart.
  *
+ * Polar's three GitHub settings are retained on omission. The binding to
+ * the organization and products stays protected in state.
  * Every other resource is protected: a plan that would delete or replace one,
  * `alchemy destroy` included, stops before anything is applied. Deleting
  * any of them would stop the service or its deploys. The operators' list
@@ -107,6 +111,8 @@ import { ciDeployPolicies } from "./src/CiDeployToken.ts";
 import { domain, sendingSubdomain } from "./src/Domain.ts";
 import { filesSetting } from "./src/EnvFiles.ts";
 import { KeptKeyProvider } from "./src/KeptKey.ts";
+import { PolarBilling, PolarBillingProvider } from "./src/PolarBilling.ts";
+import * as Polar from "./src/PolarCatalog.ts";
 import { anyRestoreVariable, restoresFrom } from "./src/Restore.ts";
 import { secretsKeys } from "./src/SecretsKey.ts";
 import * as SlackInputs from "./src/SlackInputs.ts";
@@ -211,6 +217,16 @@ const slack = Effect.gen(function* () {
   return decoded.success;
 });
 
+const polarTokens = Effect.gen(function* () {
+  const { setupToken, accessToken } = Polar;
+  yield* notFromAFile(setupToken, usage);
+  yield* notFromAFile(accessToken, usage);
+  return yield* Polar.credentials(
+    yield* fromShell(setupToken),
+    yield* fromShell(accessToken),
+  );
+});
+
 /**
  * The service's zone, which must already be in the account: the domain is
  * moved into it by hand, and nothing here makes or adopts the zone.
@@ -262,6 +278,7 @@ export default Alchemy.Stack(
       Cloudflare.providers(),
       GitHub.providers(),
       KeptKeyProvider(),
+      PolarBillingProvider(polarTokens),
     ),
     state: Cloudflare.state(),
   },
@@ -279,6 +296,14 @@ export default Alchemy.Stack(
     const list = yield* operators;
     const app = yield* slack;
     const restoring = yield* restores;
+    const tokens = yield* polarTokens.pipe(Effect.orDie);
+    const plan = tokens
+      ? yield* Polar.inspect(tokens).pipe(Effect.orDie)
+      : undefined;
+    const billing = yield* PolarBilling("PolarBilling", {
+      organization: plan?.organization ?? "",
+      missing: plan?.missing ?? [],
+    });
     const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
     const zoneId = yield* zoneOf(accountId);
 
@@ -324,6 +349,27 @@ export default Alchemy.Stack(
       value: Redacted.make(accountId),
     });
 
+    // A routine operators or Slack change needs no Polar credentials.
+    // Retain the settings in GitHub when this run omits them.
+    if (plan) {
+      const target = { ...repository, environment: production };
+      yield* GitHub.Variable("PolarCatalog", {
+        ...target,
+        name: "DURABLEHOOKS_POLAR_CATALOG",
+        value: billing.catalog,
+      }).pipe(Alchemy.RemovalPolicy.retain(), Alchemy.AdoptPolicy.adopt(true));
+      yield* GitHub.Secret("PolarAccessToken", {
+        ...target,
+        name: Polar.accessToken,
+        value: billing.access,
+      }).pipe(Alchemy.RemovalPolicy.retain(), Alchemy.AdoptPolicy.adopt(true));
+      yield* GitHub.Secret("PolarWebhookSecret", {
+        ...target,
+        name: "DURABLEHOOKS_POLAR_WEBHOOK_SECRET",
+        value: billing.signing,
+      }).pipe(Alchemy.RemovalPolicy.retain(), Alchemy.AdoptPolicy.adopt(true));
+    }
+
     // Set when given, and removed when not: a resource left out of a run is
     // deleted, which is why it is not protected. The channels are not
     // here: operators choose them in the control plane. The two variables
@@ -340,6 +386,9 @@ export default Alchemy.Stack(
 
     return {
       ciToken: token.name,
+      polar: plan
+        ? "catalog and webhook checked, activation unchanged"
+        : "unchanged",
       mail: mail.enabled.pipe(
         Output.map((enabled) =>
           enabled

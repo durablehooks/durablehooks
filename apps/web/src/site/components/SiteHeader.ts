@@ -3,11 +3,9 @@
  * out sees it. The mark and the name, the site's links, and the two ways
  * in. It stays at the top of the window as the page scrolls.
  *
- * Below `md` the bar has no room for every link, and below `sm` for none
- * of them nor Sign in, so a menu at its end holds what the bar leaves
- * out. The site's pages run no script, so the menu is a `details`
- * element: the browser opens and closes it, and a screen reader hears it
- * as what it is.
+ * Below `md` the menu holds Sign in and the optional links. Below
+ * `sm` it holds all navigation links. Native details keep it usable
+ * without a client script.
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
@@ -35,7 +33,7 @@ export const SiteHeader = <M>(
   return h.header
     .class(
       cn(
-        "sticky top-0 z-10 flex h-13 items-center gap-2.5 border-b bg-background/85 px-5 backdrop-blur-md max-sm:px-3.5",
+        "suite-header sticky top-0 z-10 flex h-13 items-center gap-2.5 border-b bg-background/85 px-5 backdrop-blur-md max-md:gap-1 max-md:px-3.5",
       ),
     )
     .children(
@@ -49,7 +47,7 @@ export const SiteHeader = <M>(
         .children(Orbit(h, 24, true), "Durablehooks"),
       h.nav
         .attr("aria-label", "Site")
-        .class(cn("ml-3.5 flex gap-0.5 max-sm:hidden"))
+        .class(cn("ml-3.5 flex gap-0.5 max-md:ml-0 max-sm:hidden"))
         .children(
           nav.map((item) =>
             h.a
@@ -71,7 +69,7 @@ export const SiteHeader = <M>(
       h.span.class(cn("flex-1")),
       h.a
         .attr("href", links[headerActions.signIn.link])
-        .class(cn(link, "max-sm:hidden"))
+        .class(cn(link, "whitespace-nowrap max-md:hidden"))
         .children(headerActions.signIn.label),
       h.a
         .attr("href", links[headerActions.signUp.link])
@@ -124,7 +122,7 @@ export const SiteHeader = <M>(
             h.a
               .key("signIn")
               .attr("href", links[headerActions.signIn.link])
-              .class(cn(menuLink, "sm:hidden"))
+              .class(cn(menuLink))
               .children(headerActions.signIn.label),
           ),
       ),

@@ -89,7 +89,7 @@ timeline says **Not routed**.
 A destination is an `http` or `https` URL. It may say how long it has to
 answer, from 1 to 30 seconds; 30 if it does not say. An app slower than that
 is recorded as timed out. It may also say how many times a failed delivery
-is retried (`retries`, from 0 to 20); the default schedule's 9 if it does
+is retried (`retries`, from 0 to 20, up to 9 on [Free](/docs/plans-and-usage)); the default schedule's 9 if it does
 not say ([Retries](/docs/deliveries#retries)).
 
 Webhooks are sent from the cloud, so a destination must be a public

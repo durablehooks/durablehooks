@@ -252,14 +252,14 @@ describe("the home page", () => {
   test("has the mockup's sections, in order", () => {
     const text = home.replace(/<[^>]+>/g, "");
     const headings = [
-      "Receive and deliver webhooks, reliably",
+      "Webhooks, handled.",
       "Works with every provider",
-      "Receive webhooks from any provider",
-      "Reliability you don't have to build",
+      "Stop forged webhooks.",
       "Inspect every request",
-      "Tools for the way you work",
+      "Replay only what failed.",
+      "Stripe webhooks on localhost.",
       "Ready for real traffic",
-      "Get your first webhook through in minutes",
+      "Receive your first webhook.",
     ];
     const positions = headings.map((heading) => text.indexOf(heading));
 
@@ -272,22 +272,22 @@ describe("the home page", () => {
       const s = yield* HtmlScene.make(HomePage, { links });
 
       for (const name of [
-        "Receive webhooks from any provider",
-        "Reliability you don't have to build",
-        "Tools for the way you work",
+        "Stop forged webhooks.",
+        "Replay only what failed.",
+        "Stripe webhooks on localhost.",
         "Ready for real traffic",
-        "Get your first webhook through in minutes",
+        "Receive your first webhook.",
       ]) {
         s.expect(HtmlLocator.role("region", { name })).toExist();
       }
       s.expect(
         HtmlLocator.role("region", {
-          name: "Receive webhooks from any provider",
+          name: "Stop forged webhooks.",
         }),
       ).toHaveAttribute("id", "receive");
       s.expect(
         HtmlLocator.role("region", {
-          name: "Reliability you don't have to build",
+          name: "Replay only what failed.",
         }),
       ).toHaveAttribute("id", "deliver");
     }),
@@ -300,10 +300,9 @@ describe("the home page", () => {
       s.expect(
         HtmlLocator.role("link", { name: "Start for free" }),
       ).toHaveCount(2);
-      s.expect(HtmlLocator.role("link", { name: "Read docs" })).toHaveAttribute(
-        "href",
-        "/docs",
-      );
+      s.expect(
+        HtmlLocator.role("link", { name: "Set up with an agent" }),
+      ).toHaveAttribute("href", "#setup");
       s.expect(
         HtmlLocator.role("link", { name: "View pricing" }),
       ).toHaveAttribute("href", "/pricing");
@@ -317,10 +316,38 @@ describe("the home page", () => {
       for (const key of providers) {
         s.expect(Locator.text(brands[key].name)).toExist();
       }
-      s.expect(Locator.attr("data-slot", "feature")).toHaveCount(9);
-      s.expect(HtmlLocator.role("heading", { level: 3 })).toHaveCount(14);
+      s.expect(Locator.attr("data-slot", "feature")).toHaveCount(6);
+      s.expect(HtmlLocator.role("heading", { level: 3 })).toHaveCount(8);
     }),
   );
+
+  test("links to real workflows and explains both outcomes of each demo", () => {
+    const text = home.replace(/<[^>]+>/g, " ");
+    for (const label of [
+      "Copy agent prompt",
+      "Send test event",
+      "Signature mismatch",
+      "Order #842 unchanged",
+      "Replay billing",
+      "Both destinations delivered",
+    ]) {
+      expect(text).toContain(label);
+    }
+    for (const id of ["setup", "deliver", "receive", "local"]) {
+      expect(home).toContain(`id="${id}"`);
+    }
+    for (const url of [
+      "/docs/quickstart",
+      "/docs/inspecting",
+      "/docs/local-development",
+      "/docs/verifying-signatures",
+      "/docs/deliveries#replay",
+    ]) {
+      expect(home).toContain(`href="${url}"`);
+      expect(rendered.pages.has(url.split("#")[0] ?? "")).toBe(true);
+    }
+    expect(text).not.toContain("npm install");
+  });
 
   it.effect("draws the diagram, with a pulse on every wire", () =>
     Effect.gen(function* () {
@@ -328,9 +355,9 @@ describe("the home page", () => {
 
       s.expect(
         HtmlLocator.role("img", { name: /^Webhooks from Stripe, GitHub/ }),
-      ).toHaveAttribute("viewBox", "0 0 860 290");
-      s.expect(Locator.attr("data-slot", "wire")).toHaveCount(8);
-      s.expect(Locator.attr("data-slot", "flow")).toHaveCount(8);
+      ).toExist();
+      s.expect(Locator.attr("data-slot", "wire")).toHaveCount(6);
+      s.expect(Locator.attr("data-slot", "flow")).toHaveCount(6);
       // A reader who asked for less motion is shown the wires alone.
       for (const flow of home.match(/<path[^>]*data-slot="flow"[^>]*>/g) ??
         []) {
@@ -484,16 +511,59 @@ describe("the pricing page", () => {
         for (const feature of plan.features) {
           s.expect(Locator.text(feature)).toExist();
         }
-        s.expect(
-          Locator.inside(
-            HtmlLocator.role("main"),
-            HtmlLocator.role("link", { name: plan.action.label }),
-          ),
-        ).toHaveAttribute("href", links[plan.action.link]);
       }
-      s.expect(Locator.text("Most popular")).toHaveCount(1);
+      s.expect(
+        HtmlLocator.role("link", { name: "How plans and usage work" }),
+      ).toHaveAttribute("href", links.plansAndUsage);
+      s.expect(
+        HtmlLocator.role("link", { name: "Open dashboard" }),
+      ).toBeAbsent();
+      s.expect(
+        Locator.text(
+          "Plan preview. Paid checkout is unavailable on this deployment.",
+        ),
+      ).toExist();
     }),
   );
+
+  it.effect(
+    "an enabled deployment points owners to the dashboard for checkout",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(PricingPage, { links, billing: true });
+        s.expect(
+          HtmlLocator.role("link", { name: "Open dashboard" }),
+        ).toHaveAttribute("href", "/app");
+        s.expect(
+          Locator.text(
+            "Workspace owners can choose a plan in Settings → Usage.",
+          ),
+        ).toExist();
+      }),
+  );
+
+  test("publishes delivery allowances and proportional rates in USD", () => {
+    for (const text of [
+      "Free",
+      "Pro",
+      "Scale",
+      "$29",
+      "$249",
+      "10,000 billable deliveries",
+      "250,000 billable deliveries",
+      "3,000,000 billable deliveries",
+      "$8 per 100,000 extra deliveries",
+      "$6 per 100,000 extra deliveries",
+      "Webhooks refused at 11,000 deliveries",
+    ])
+      expect(pricing).toContain(text);
+    expect(pricing).not.toContain("$49");
+    expect(pricing).not.toContain("Most popular");
+    const guide = rendered.pages.get("/docs/plans-and-usage");
+    expect(guide).toContain("275,000");
+    expect(guide).toContain("$31");
+    expect(guide).toContain("Retry-After");
+  });
 
   it.effect("marks itself in the header, and the home page does not", () =>
     Effect.gen(function* () {

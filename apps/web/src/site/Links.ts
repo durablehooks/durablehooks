@@ -18,17 +18,26 @@ export const Links = Schema.Struct({
   receive: Schema.String,
   /** The home page's delivering section. */
   deliver: Schema.String,
+  setup: Schema.String,
+  local: Schema.String,
+  quickstart: Schema.String,
+  inspect: Schema.String,
+  localDocs: Schema.String,
+  verification: Schema.String,
+  retries: Schema.String,
+  replay: Schema.String,
+  receiving: Schema.String,
   pricing: Schema.String,
+  plansAndUsage: Schema.String,
+  dashboard: Schema.String,
   signIn: Schema.String,
   signUp: Schema.String,
   docs: Schema.String,
   github: Schema.String,
   licence: Schema.String,
-  /** "Install the CLI". */
   cli: Schema.String,
-  /** "See the config": the config file this repository develops against. */
+  /** The config file this repository develops against. */
   config: Schema.String,
-  /** The API card's link: the docs page on API keys, how the API is called. */
   apiKeys: Schema.String,
 });
 
@@ -44,7 +53,18 @@ export const make = (
   home: "/",
   receive: "/#receive",
   deliver: "/#deliver",
+  setup: "#setup",
+  local: "#local",
+  quickstart: "/docs/quickstart",
+  inspect: "/docs/inspecting",
+  localDocs: "/docs/local-development",
+  verification: "/docs/verifying-signatures",
+  retries: "/docs/deliveries#retries",
+  replay: "/docs/deliveries#replay",
+  receiving: "/docs/receiving",
   pricing: "/pricing",
+  plansAndUsage: "/docs/plans-and-usage",
+  dashboard: "/app",
   signIn: "/app/sign-in",
   signUp: "/app/sign-up",
   docs: "/docs",

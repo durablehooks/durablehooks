@@ -215,6 +215,7 @@ export const render = (
   links: Links,
   origin: Option.Option<string> = Option.none(),
   given?: DocsKit.Manifest,
+  billing = false,
 ): Effect.Effect<Rendered> =>
   Effect.gen(function* () {
     const manifest = given ?? (yield* DocsManifest.load);
@@ -234,7 +235,7 @@ export const render = (
     );
     const pricing = yield* HtmlServer.renderToHtml(
       PricingPage,
-      { links },
+      { links, billing },
       options,
     ).pipe(
       Effect.flatMap(

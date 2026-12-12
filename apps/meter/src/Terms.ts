@@ -142,12 +142,16 @@ export const make = <EO, RO, EW, RW, EP, RP>(options: {
         continue;
       }
       const actual = details?.subscription ? Sub.period(details, now) : period;
-      const totals = details?.subscription
-        ? (yield* options.workspaces(new UsageRange(Sub.ledgerRange(actual)), {
-            _tag: "Listed",
-            workspaceIds: [workspaceId],
-          }))[0]
-        : used.get(workspaceId);
+      let totals = used.get(workspaceId);
+      if (details?.subscription) {
+        const range = Sub.ledgerRange(actual);
+        totals = range
+          ? (yield* options.workspaces(new UsageRange(range), {
+              _tag: "Listed",
+              workspaceIds: [workspaceId],
+            }))[0]
+          : undefined;
+      }
       byWorkspace.set(
         workspaceId,
         forEnvironment(

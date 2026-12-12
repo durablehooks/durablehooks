@@ -61,6 +61,7 @@ const filled = address("filled");
 const customers = new Set<string>();
 const products = new Map<string, string>();
 const ended = new Map<string, string>();
+const shortened = new Set<string>();
 const polar = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -130,7 +131,9 @@ const polar = Bun.serve({
         cancel_at_period_end: false,
         pending_update: null,
         current_period_start: "2026-12-11T10:13:20Z",
-        current_period_end: "2027-01-11T10:13:20Z",
+        current_period_end: shortened.has(workspace)
+          ? "2026-12-11T10:18:00Z"
+          : "2027-01-11T10:13:20Z",
       };
       return Response.json(
         patch
@@ -305,14 +308,16 @@ const activation = (workspaceId: string, unrelated = false) =>
     const timestamp = String(
       Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
     );
-    const signature = (id: string) =>
+    const signature = (id: string, legacy: boolean) =>
       createHmac(
         "sha256",
-        Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8"),
+        legacy
+          ? Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8")
+          : Buffer.from("MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "base64"),
       )
         .update(id + "." + timestamp + "." + body)
         .digest("base64");
-    const send = (text: string, id = "msg-" + workspaceId) =>
+    const send = (text: string, id = "msg-" + workspaceId, legacy = false) =>
       Effect.promise(
         async () =>
           (
@@ -322,7 +327,7 @@ const activation = (workspaceId: string, unrelated = false) =>
               headers: {
                 "webhook-id": id,
                 "webhook-timestamp": timestamp,
-                "webhook-signature": "v1," + signature(id),
+                "webhook-signature": "v1," + signature(id, legacy),
               },
             })
           ).status,
@@ -369,6 +374,23 @@ const asOperator = (email: string) =>
       );
     return { admin, grant };
   });
+
+test(
+  "pricing directs owners to Usage when billing is enabled and serves the allowance guide",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const pricing = yield* HttpClient.get(webUrl + "/pricing");
+    expect(pricing.status).toBe(200);
+    const html = yield* pricing.text;
+    expect(html).toContain("Workspace owners can choose a plan");
+    expect(html).not.toContain("Plan preview");
+    expect(html).toContain('href="/docs/plans-and-usage"');
+    const guide = yield* HttpClient.get(webUrl + "/docs/plans-and-usage");
+    expect(guide.status).toBe(200);
+    expect(yield* guide.text).toContain("What counts as a delivery?");
+  }),
+  timeout,
+);
 
 test(
   "a Free workspace past 110% of its allowance is refused at ingest until the month ends; a test event still goes through",
@@ -505,6 +527,7 @@ test(
     expect(yield* send(body + " ")).toBe(403);
     const other = yield* activation(workspace.id, true);
     expect(yield* other.send(other.body, "unrelated")).toBe(202);
+    expect(yield* other.send(other.body, "legacy", true)).toBe(202);
     expect(yield* send(body)).toBe(202);
     expect(yield* send(body)).toBe(202);
     yield* Stack.eventually(
@@ -519,6 +542,18 @@ test(
     );
     expect((yield* api.usage.portal({ params })).url).toBe(
       polar.url.origin + "/portal",
+    );
+    shortened.add(workspace.id);
+    expect(yield* send(body, "short-cycle")).toBe(202);
+    yield* Stack.eventually(
+      api.usage.workspace({ params }),
+      (r) =>
+        r.billing &&
+        r.plan.name === "pro" &&
+        r.used === 0 &&
+        DateTime.toEpochMillis(r.period.end) ===
+          Date.parse("2026-12-11T10:18:00Z"),
+      "a shortened cycle with no UTC hour boundary has zero usage",
     );
   }),
   timeout,

@@ -443,6 +443,7 @@
         "@durablehooks/alerts": "workspace:*",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/api-worker": "workspace:*",
+        "@durablehooks/billing": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/docs-kit": "workspace:*",
         "@durablehooks/fixtures": "workspace:*",
@@ -477,6 +478,8 @@
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/github": "catalog:",
+        "@durablehooks/billing": "workspace:*",
+        "@durablehooks/polar": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
         "@durablehooks/slack": "workspace:*",

@@ -442,16 +442,15 @@ from, and nowhere else.
 
 What `prod` is deployed into, and cannot make for itself, is a stack of
 its own, `bootstrap/bootstrap.run.ts`, run by hand from a laptop, never by
-CI. It owns six things: the operators' list; the key environments'
-secrets are encrypted with, `DURABLEHOOKS_SECRETS_KEY`; CI's Cloudflare
-token, an account API token named `durablehooks-ci-deploy`; the
-repository's `production` environment, from which only `main` may deploy,
-with the secrets `CLOUDFLARE_API_TOKEN` (that token) and
-`CLOUDFLARE_ACCOUNT_ID`; the Slack app's token on that environment,
-when it is given it; and `mail.durablehooks.com`, the subdomain account
-mail is sent from, set up for Cloudflare Email Sending, which makes its
-DNS records, with message previews off, since account mail carries
-sign-in codes. The `durablehooks.com` zone itself is not the bootstrap's:
+CI. It manages the operators' list, the keys used to encrypt environment
+secrets and CI's Cloudflare API token (`durablehooks-ci-deploy`). It also
+manages GitHub's `production` environment, from which only `main` may deploy,
+including `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The Slack
+token and Polar setup are optional.
+
+The stack sets up `mail.durablehooks.com` for Cloudflare Email Sending.
+Cloudflare creates the sending records with message previews off because
+account mail carries sign-in codes. The `durablehooks.com` zone itself is not the bootstrap's:
 it must be in the account first, and the run stops, before anything is
 planned, if it is not. The run's output says whether the subdomain is
 enabled: mail sends once its records have validated. Its state
@@ -472,6 +471,12 @@ whether Slack is set. Alchemy prefers `CLOUDFLARE_API_TOKEN` and
 `GITHUB_TOKEN` in the shell to the profile, so leave them unset unless
 they are meant.
 
+For [Polar setup](docs/billing.md#set-up-polar), supply both
+`DURABLEHOOKS_POLAR_SETUP_TOKEN` and `DURABLEHOOKS_POLAR_ACCESS_TOKEN`
+in the shell alongside the usual inputs. The plan only reads Polar. Apply
+creates missing resources and writes the deployment settings. Omit both
+tokens on later runs to keep billing untouched. Activation is separate.
+
 CI's token can do exactly what a deploy of `prod` does: on the one
 account, Workers Scripts, D1, Queues and Secrets Store, each Write; and on
 the one zone, `durablehooks.com`, Zone Read and Workers Routes Write, for
@@ -487,11 +492,10 @@ stays the same, and the deploy after the merge has what it needs. CI
 cannot use the OAuth sign-in a laptop does: there is no browser, and with
 `CI` set Alchemy reads `CLOUDFLARE_API_TOKEN` instead.
 
-Every resource of the bootstrap but the Slack app's token, and a key of a
-`retiring` line of the keyring, is protected: a plan that would delete or
-replace one, `alchemy destroy` included, stops before anything is
-applied. The token is removed when it is left out, which is what leaving
-it out asks for.
+The three Polar settings in GitHub are retained when omitted. The Slack
+token and a key on a `retiring` line of the keyring may be deleted.
+The bootstrap protects every other resource. A plan that would delete or
+replace one, including `alchemy destroy`, stops before anything is applied.
 The secrets key is also never adopted, even with `--adopt`: a run that
 finds a `DURABLEHOOKS_SECRETS_KEY` it did not make (its state lost, or the
 key made by hand) stops rather than write a new key over it. Its only

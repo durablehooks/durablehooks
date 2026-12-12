@@ -60,6 +60,7 @@
     "acme:dev": "alchemy dev acme/acme.run.ts --stage dev_acme",
     "acme:deploy": "alchemy deploy acme/acme.run.ts --stage prod",
     "bootstrap:plan": "alchemy plan bootstrap/bootstrap.run.ts --stage prod --profile durablehooks",
+    "bootstrap:polar:sandbox": "bun bootstrap/polar-sandbox.ts",
     "bootstrap:key": "bun bootstrap/key.ts --profile durablehooks",
     "bootstrap:acme": "alchemy deploy bootstrap/acme.run.ts --stage prod",
     "bootstrap:acme:plan": "alchemy plan bootstrap/acme.run.ts --stage prod",

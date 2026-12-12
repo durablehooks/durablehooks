@@ -10,68 +10,57 @@ import { Actions, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
 import { Diagram } from "./Diagram.ts";
 
-/** A word of the headline, filled with its direction's gradient. */
-const gradient = "bg-linear-to-r bg-clip-text pb-1 text-transparent";
-
 export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
   h.div
     .class(
-      cn(
-        "hero-glow relative pt-20 pb-12 text-center max-md:pt-14 max-md:pb-11",
-      ),
+      cn("hero-glow relative pt-20 pb-10 text-center max-md:pt-11 max-md:pb-7"),
     )
     .children(
       h.div
         .attr("aria-hidden", "true")
         .class(cn("dot-grid pointer-events-none absolute inset-0")),
-      Wrap(h, { class: cn("relative flex flex-col items-center") }).children(
+      Wrap(h, {
+        class: cn("suite-width relative flex flex-col items-center"),
+      }).children(
         h.h1
-          .class(
-            cn(
-              "mb-4.5 max-w-2xl text-6xl font-semibold tracking-tighter text-balance max-lg:text-5xl max-sm:text-4xl",
-            ),
-          )
+          .class(cn("suite-title mb-5 font-semibold text-balance"))
           .children(
+            hero.headline,
             h.span
-              .class(cn(gradient, "from-inbound-from to-inbound-to"))
-              .children(hero.headline.receive),
-            hero.headline.between,
-            h.span
-              .class(cn(gradient, "from-outbound-from to-outbound-to"))
-              .children(hero.headline.deliver),
-            hero.headline.after,
+              .class(cn("spectrum bg-clip-text text-transparent"))
+              .children(hero.accent),
           ),
         h.p
           .class(
             cn(
-              "mb-6.5 max-w-lg text-lg leading-normal text-balance text-muted-foreground",
+              "mb-7 text-xl leading-normal tracking-tight text-balance text-muted-foreground max-sm:text-md",
             ),
           )
-          .children(hero.lede),
-        Actions(h).children(
+          .children(hero.lede, h.br, hero.scope),
+        Actions(h, { class: cn("justify-center max-sm:gap-2") }).children(
           h.a
             .attr("href", options.links[hero.start.link])
             .class(
               buttonVariants({
                 size: "lg",
-                class: cn("text-base shadow-spectrum"),
+                class: cn("text-base max-sm:px-3 max-sm:text-sm"),
               }),
             )
             .children(hero.start.label),
           h.a
-            .attr("href", options.links[hero.docs.link])
+            .attr("href", options.links[hero.setup.link])
             .class(
               buttonVariants({
                 variant: "outline",
                 size: "lg",
-                class: cn("text-base"),
+                class: cn("text-base max-sm:px-3 max-sm:text-sm"),
               }),
             )
-            .children(hero.docs.label),
+            .children(hero.setup.label),
         ),
         h.div
-          .class(cn("mt-3.5 text-xs text-faint-foreground"))
+          .class(cn("mt-3.5 text-xs text-balance text-muted-foreground"))
           .children(hero.note),
-        Diagram(h),
+        Diagram(h, options.links),
       ),
     );
