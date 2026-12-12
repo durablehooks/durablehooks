@@ -24,8 +24,6 @@ import { Button, buttonVariants } from "#ui/button";
 import { inputVariants } from "#ui/input";
 import { Hint } from "#ui/label";
 import { Segmented, SegmentedButton } from "#ui/segmented";
-import { Loading } from "#ui/state";
-import { failureOf, Problem } from "../../components/Parts.ts";
 import { Copyable } from "../../components/Copyable.ts";
 import { payloadOf } from "../../components/ConnectForm.ts";
 import { ProviderName } from "../../components/Provider.ts";
@@ -93,7 +91,10 @@ export const ProviderFormNoDeps = Html.component({
   props: Schema.Struct({
     provider: Provider,
     environmentId: EnvironmentId,
-    oauth: Schema.Array(OAuthApp),
+    oauth: Schema.Union([
+      Schema.Array(OAuthApp),
+      Schema.Literals(["pending", "failed"]),
+    ]),
     via: Schema.NullOr(Schema.Literal("listen")),
     destinations: Schema.Array(
       Schema.Struct({ name: Schema.String, url: Schema.String }),
@@ -121,8 +122,10 @@ export const ProviderFormNoDeps = Html.component({
     Redirecting: ($) => $.evolve({ redirecting: true, error: null }),
     Submitted: ($, { payload, automatic }) => {
       const error = problem(payload, automatic);
-      if (error) return $.evolve({ error });
-      return $.evolve({ error: null }).run(
+      // Keep a manual submission manual even if the automatic setup lookup
+      // completes while the form is in flight or waiting for a correction.
+      if (error) return $.evolve({ automatic, error });
+      return $.evolve({ automatic, error: null }).run(
         SetupProvider.make({
           environmentId: $.props.environmentId,
           payload,
@@ -137,7 +140,9 @@ export const ProviderFormNoDeps = Html.component({
   view: (h, model) => {
     const { provider, environmentId, destinations, via } = h.props;
     const { result } = model;
-    const automatic = model.automatic && h.props.oauth.length > 0;
+    const options = h.props.oauth;
+    const oauth = typeof options === "string" ? [] : options;
+    const automatic = model.automatic && oauth.length > 0;
     const info = providers[provider];
     const busy = h.isRunning(SetupProvider) || model.redirecting;
     const line = cn("grid min-w-0 gap-1.5 text-sm font-medium");
@@ -320,7 +325,7 @@ export const ProviderFormNoDeps = Html.component({
             ),
         ),
         h.div.class(cn("grid gap-3 rounded-lg bg-muted/50 p-3")).children(
-          h.props.oauth.length > 0
+          oauth.length > 0
             ? Segmented(h, { label: "Setup" }).children(
                 [true, false].map((auto) =>
                   SegmentedButton(h, { current: auto === automatic })
@@ -332,9 +337,21 @@ export const ProviderFormNoDeps = Html.component({
                     .children(auto ? "Automatic" : "Manual"),
                 ),
               )
-            : h.p
-                .class(hint)
-                .children(info.title + " sign-in is unavailable here."),
+            : options === "pending"
+              ? h.p
+                  .class(hint)
+                  .attr("role", "status")
+                  .children("Checking sign-in options…")
+              : options === "failed"
+                ? h.p
+                    .class(hint)
+                    .attr("role", "alert")
+                    .children(
+                      "Could not load sign-in options. Set up manually or reload to try again.",
+                    )
+                : h.p
+                    .class(hint)
+                    .children(info.title + " sign-in is unavailable here."),
           automatic
             ? h.div.class(cn("grid gap-3")).children(
                 provider === "github"
@@ -352,11 +369,11 @@ export const ProviderFormNoDeps = Html.component({
                         .class(inputVariants())
                         .attr("name", "mode")
                         .children(
-                          h.props.oauth.includes("polar-sandbox") &&
+                          oauth.includes("polar-sandbox") &&
                             h.option
                               .attr("value", "sandbox")
                               .children("Sandbox"),
-                          h.props.oauth.includes("polar") &&
+                          oauth.includes("polar") &&
                             h.option
                               .attr("value", "production")
                               .children("Production"),
@@ -409,13 +426,13 @@ export const ProviderSetup = <M>(
   lookup:
     AsyncResult.AsyncResult<typeof Catalogue.Type, Failure.Failure> | undefined,
 ) => {
-  if (lookup && AsyncResult.isInitial(lookup)) {
-    return Loading(h, { shape: "form", label: "Checking sign-in options…" });
-  }
-  if (lookup && AsyncResult.isFailure(lookup)) {
-    return Problem(h, failureOf(lookup));
-  }
-  const oauth =
-    lookup?.value.find((item) => item.name === props.provider)?.oauth ?? [];
+  const oauth = !lookup
+    ? []
+    : AsyncResult.isInitial(lookup)
+      ? "pending"
+      : AsyncResult.isFailure(lookup)
+        ? "failed"
+        : (lookup.value.find((item) => item.name === props.provider)?.oauth ??
+          []);
   return ProviderForm(h, { key: props.provider, props: { ...props, oauth } });
 };

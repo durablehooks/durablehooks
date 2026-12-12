@@ -124,8 +124,9 @@ describe("adding a destination from Connections", () => {
           .loaded("activity", activity({ destinations: [] }));
         scene.click(addDestination);
         scene.click(HtmlLocator.role("button", { name: "Polar" }));
-        expect(Scene.children(scene.view, ProviderForm)).toEqual([]);
-        scene.expect(Locator.text("Checking sign-in options…")).toExist();
+        expect(
+          Scene.children(scene.view, ProviderForm)[0]?.props,
+        ).toMatchObject({ oauth: "pending" });
         scene.loadFailed(
           "providers",
           new Failure({
@@ -133,9 +134,9 @@ describe("adding a destination from Connections", () => {
             message: "Cannot reach the API.",
           }),
         );
-        scene
-          .expect(HtmlLocator.role("alert"))
-          .toHaveText(/Cannot reach the API/);
+        expect(
+          Scene.children(scene.view, ProviderForm)[0]?.props,
+        ).toMatchObject({ oauth: "failed" });
         scene.loaded(
           "providers",
           catalogue.map((item) => ({ ...item, oauth: [item.name] })),
@@ -428,7 +429,7 @@ describe("a provider's sign-in", () => {
   ];
   const form = (
     provider: "polar" | "github",
-    oauth: ReadonlyArray<"github" | "polar" | "polar-sandbox">,
+    oauth: Component.Props<typeof ProviderForm>["oauth"],
   ) =>
     HtmlScene.make(ProviderForm, {
       provider,
@@ -451,6 +452,47 @@ describe("a provider's sign-in", () => {
   const formSlot = Locator.attr("data-slot", "provider-form");
   const alert = HtmlLocator.role("alert");
 
+  for (const state of ["pending", "failed"] as const) {
+    it.effect(
+      "manual setup remains available while the provider lookup is " + state,
+      () =>
+        Effect.gen(function* () {
+          const s = yield* form("polar", state);
+          s.expect(
+            HtmlLocator.role(state === "pending" ? "status" : "alert"),
+          ).toHaveText(
+            state === "pending"
+              ? /Checking sign-in options/
+              : /Could not load sign-in options/,
+          );
+          s.expect(
+            Locator.text("Polar sign-in is unavailable here."),
+          ).toBeAbsent();
+          s.expect(
+            HtmlLocator.role("button", { name: "Create protected endpoint" }),
+          ).toHaveAttribute("type", "submit");
+          s.fire(formSlot, "submit", filled("polar", []));
+          expect(s.pending[0]?.command.args).toMatchObject({
+            automatic: false,
+            payload: { provider: "polar" },
+          });
+          s.resolve(
+            SetupProvider,
+            ProviderMessage.Failed({ message: "Please retry." }),
+          );
+          s.props({
+            provider: "polar",
+            environmentId,
+            oauth: ["polar-sandbox"],
+            via: null,
+            destinations: [],
+          });
+          s.expect(
+            HtmlLocator.role("button", { name: "Manual" }),
+          ).toHaveAttribute("aria-pressed", "true");
+        }),
+    );
+  }
   for (const { provider, title, oauth, entries, sent } of cases) {
     const signIn = HtmlLocator.role("button", {
       name: "Sign in with " + title,
