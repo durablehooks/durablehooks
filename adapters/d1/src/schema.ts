@@ -285,7 +285,7 @@ export const noticeThreads = sqliteTable(
 export const noticeChannels = sqliteTable(
   "notice_channels",
   {
-    /** The original row keeps its key, slack. New keys include the revision. */
+    /** All keys include the revision. The cutover migration reserves the old key. */
     key: text("key").primaryKey(),
     revision: integer("revision").notNull().default(1),
     growthId: text("growth_id").notNull(),

@@ -253,7 +253,9 @@ edge).
   that found something wrong and Worker errors. Usage and alerts each
   use the default channel unless given their own. Deploy notices are off
   until an operator chooses a channel for them. Each save records all four
-  routes as a revision and rejects edits based on an older choice. If a
+  routes as a revision and rejects edits based on an older choice.
+  Channel names and the reason for the change stay in the operator log.
+  Older workers lose access to the original route at cutover. If a
   deploy changes channels mid-run, the old start links to the run and
   only the current channel receives the outcome. Producers never
   call Slack, so a request never waits on it and objects still make no

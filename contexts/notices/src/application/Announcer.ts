@@ -15,8 +15,8 @@
  *   now, never as the notifier kept it, so it is posted where the new
  *   choice says: that post is the confirmation the choice works.
  *
- * - A deploy always reads the current route. Closing a start from an
- *   earlier audience precedes delivery, so a temporary failure retries.
+ * - Deploys read the current route. A start in an earlier channel gets
+ *   a neutral edit after delivery, retried independently by the cron job.
  * - Otherwise a lookup that fails is logged, and the notice is worded without it:
  *   a notice that reads a little less well is worth more than none. A
  *   thread that cannot be looked up is the same: the notice is posted as a
@@ -48,11 +48,12 @@ import {
 import { ChannelChoices } from "./ChannelChoices.ts";
 import { NoticeFacts } from "./NoticeFacts.ts";
 import { Slack, type SlackUnavailable } from "./Slack.ts";
-import { type Thread, Threads } from "./Threads.ts";
+import { type Thread, Threads, retirementKey } from "./Threads.ts";
 
 export class Announcer extends Context.Service<
   Announcer,
   {
+    readonly retryRetirements: Effect.Effect<void>;
     readonly announce: (
       notice: Notice,
     ) => Effect.Effect<void, SlackUnavailable | PersistenceError>;
@@ -80,6 +81,47 @@ export class Announcer extends Context.Service<
               ),
             ),
           );
+
+      // A pending key survives a failed edit or delete. Retrying it can
+      // only edit the original message and never posts another outcome.
+      const finish = Effect.fn("Announcer.finishRetirement")(
+        function* ({ ref, message }: Thread, originalKey?: string) {
+          yield* slack
+            .update(ref, deployTrackingEnded(message))
+            .pipe(
+              Effect.catchTag("SlackRejected", (error) =>
+                Effect.logWarning(
+                  "Slack refused to close the old deployment message",
+                ).pipe(
+                  Effect.annotateLogs(
+                    "durablehooks.slack.reason",
+                    error.reason,
+                  ),
+                ),
+              ),
+            );
+          // If moving the key failed, also try the original pointer.
+          const pending = retirementKey(ref);
+          yield* threads.forget(
+            originalKey === undefined ? [pending] : [pending, originalKey],
+            ref,
+          );
+        },
+        Effect.catchCause((cause) =>
+          Effect.logWarning("A deploy edit is still pending", cause),
+        ),
+      );
+
+      const retryRetirements = threads.retiring.pipe(
+        Effect.flatMap((pending) =>
+          Effect.forEach(pending, (thread) => finish(thread), {
+            discard: true,
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not read pending deploy edits", cause),
+        ),
+      );
 
       const announce = Effect.fn("Announcer.announce")(function* (
         notice: Notice,
@@ -114,14 +156,11 @@ export class Announcer extends Context.Service<
             ),
           );
         const threading = threadingOf(notice, facts);
-        // A deploy that started before a route change may still have a
-        // live root. Retire it before posting anywhere, so a transient
-        // failure can retry without duplicating the new channel's post.
         const key = threading.replyTo;
         const found: Option.Option<Thread> =
           key === null
             ? Option.none()
-            : notice._tag === "DeployEnded"
+            : here === null
               ? yield* threads.find(key)
               : yield* threads
                   .find(key)
@@ -133,30 +172,6 @@ export class Announcer extends Context.Service<
                       ).pipe(Effect.as(Option.none<Thread>())),
                     ),
                   );
-        if (
-          notice._tag === "DeployEnded" &&
-          key !== null &&
-          Option.isSome(found) &&
-          found.value.ref.channel !== here
-        ) {
-          const { ref, message } = found.value;
-          yield* slack
-            .update(ref, deployTrackingEnded(message))
-            .pipe(
-              Effect.catchTag("SlackRejected", (error) =>
-                Effect.logWarning(
-                  "Slack refused to close the old deployment message",
-                ).pipe(
-                  Effect.annotateLogs(
-                    "durablehooks.slack.reason",
-                    error.reason,
-                  ),
-                ),
-              ),
-            );
-          yield* threads.forget([key]);
-        }
-        if (here === null) return;
         const thread = Option.filter(
           found,
           (root) => root.ref.channel === here,
@@ -167,32 +182,59 @@ export class Announcer extends Context.Service<
         );
 
         const message = messageOf(notice, facts);
-        const posted = yield* slack
-          .post(
-            here,
-            message,
-            Option.match(thread, {
-              onNone: () => ({}),
-              onSome: (found) => ({
-                thread: found.ref,
-                broadcast: threading.broadcast,
-              }),
-            }),
-          )
-          .pipe(
-            Effect.catchTag("SlackRejected", (rejected) =>
-              Effect.logError(
-                "Slack refused a notice for good; it is dropped. Check the deployment's bot token, that the app is in the channel (/invite it), and the channels chosen in the control plane.",
-              ).pipe(
-                Effect.annotateLogs({
-                  "durablehooks.notice.kind": notice._tag,
-                  "durablehooks.slack.status": rejected.status,
-                  "durablehooks.slack.reason": rejected.reason,
-                }),
-                Effect.as(Option.none()),
-              ),
-            ),
-          );
+        const posted =
+          here === null
+            ? Option.none()
+            : yield* slack
+                .post(
+                  here,
+                  message,
+                  Option.match(thread, {
+                    onNone: () => ({}),
+                    onSome: (found) => ({
+                      thread: found.ref,
+                      broadcast: threading.broadcast,
+                    }),
+                  }),
+                )
+                .pipe(
+                  Effect.catchTag("SlackRejected", (rejected) =>
+                    Effect.logError(
+                      "Slack refused a notice for good; it is dropped. Check the deployment's bot token, that the app is in the channel (/invite it), and the channels chosen in the control plane.",
+                    ).pipe(
+                      Effect.annotateLogs({
+                        "durablehooks.notice.kind": notice._tag,
+                        "durablehooks.slack.status": rejected.status,
+                        "durablehooks.slack.reason": rejected.reason,
+                      }),
+                      Effect.as(Option.none()),
+                    ),
+                  ),
+                );
+        // The current audience gets the outcome first. Never replay it
+        // to retry an edit or deletion in an earlier channel.
+        if (
+          notice._tag === "DeployEnded" &&
+          key !== null &&
+          Option.isSome(found) &&
+          found.value.ref.channel !== here
+        ) {
+          const old = found.value;
+          // With delivery off, a database failure can safely retry the
+          // queue message. After posting, only the edit may be retried.
+          const move = threads.retire(key, old.ref);
+          yield* here === null
+            ? move
+            : move.pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "Could not keep the deploy edit for retry",
+                    cause,
+                  ),
+                ),
+              );
+          yield* finish(old, key);
+        }
         if (Option.isNone(posted)) {
           return;
         }
@@ -247,12 +289,15 @@ export class Announcer extends Context.Service<
           (notice._tag !== "DeployEnded" || Option.isSome(thread))
         ) {
           yield* threads
-            .forget([threading.replyTo])
+            .forget(
+              [threading.replyTo],
+              Option.getOrUndefined(Option.map(thread, (t) => t.ref)),
+            )
             .pipe(passOver("a closed thread could not be forgotten", notice));
         }
       });
 
-      return Announcer.of({ announce });
+      return Announcer.of({ announce, retryRetirements });
     }),
   );
 }

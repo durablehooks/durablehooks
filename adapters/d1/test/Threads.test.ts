@@ -13,7 +13,10 @@
  * - Lists of keys longer than a statement may bind are one statement.
  */
 import { describe, expect } from "bun:test";
-import { Threads } from "@durablehooks/notices/application/Threads";
+import {
+  Threads,
+  retirementKey,
+} from "@durablehooks/notices/application/Threads";
 import {
   Context,
   Section,
@@ -51,6 +54,54 @@ const openSignUp = Effect.flatMap(Threads, (threads) =>
 );
 
 describe("ThreadsD1", () => {
+  it.effect(
+    "closing an earlier Slack message cannot remove a replacement",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* Threads;
+        const keys = ["deploy:42:2"];
+        const start = {
+          keys,
+          message,
+          notes: [],
+          at: at("2026-12-01T10:00:00Z"),
+        };
+        yield* threads.open({ ...start, ref: signUp });
+        yield* threads.open({ ...start, ref: other });
+        yield* threads.retire("deploy:42:2", signUp);
+        expect(yield* threads.retiring).toEqual([]);
+        yield* threads.forget(keys, signUp);
+        expect(
+          Option.getOrThrow(yield* threads.find("deploy:42:2")).ref,
+        ).toEqual(other);
+        yield* threads.forget(keys, other);
+        expect(yield* threads.find("deploy:42:2")).toEqual(Option.none());
+      }).pipe(Effect.provide(layer)),
+  );
+  it.effect(
+    "a pending edit survives a replacement and clears only its own message",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* Threads;
+        const key = "deploy:42:2";
+        const start = {
+          keys: [key],
+          message,
+          notes: [],
+          at: at("2026-12-01T10:00:00Z"),
+        };
+        yield* threads.open({ ...start, ref: signUp });
+        yield* threads.retire(key, signUp);
+        yield* threads.open({ ...start, ref: other });
+        expect(yield* threads.retiring).toEqual([
+          { ref: signUp, message, notes: [] },
+        ]);
+        yield* threads.forget([retirementKey(signUp)], signUp);
+        expect(yield* threads.retiring).toEqual([]);
+        expect(Option.getOrThrow(yield* threads.find(key)).ref).toEqual(other);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("finds a thread by each of its keys, as it was kept", () =>
     Effect.gen(function* () {
       const threads = yield* Threads;

@@ -79,6 +79,7 @@ const setup = Effect.gen(function* () {
   });
 
   const announcer = Announcer.of({
+    retryRetirements: Effect.void,
     announce: (notice) =>
       Effect.gen(function* () {
         if (yield* Ref.get(slackDown)) {

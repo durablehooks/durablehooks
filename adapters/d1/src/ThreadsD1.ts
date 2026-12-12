@@ -17,6 +17,7 @@
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import {
   type Thread,
+  retirementKey,
   Threads,
 } from "@durablehooks/notices/application/Threads";
 import { SlackMessage } from "@durablehooks/notices/domain/SlackMessage";
@@ -141,8 +142,32 @@ export const layer = Layer.effect(
       return Option.fromNullishOr(notes[0]);
     }, failAs("Threads.note"));
 
+    const pointsTo = (ref: SlackRef) =>
+      and(eq(noticeThreads.channel, ref.channel), eq(noticeThreads.ts, ref.ts));
+    const retire = Effect.fn("Threads.retire")(function* (
+      key: string,
+      ref: SlackRef,
+    ) {
+      yield* db
+        .update(noticeThreads)
+        .set({ key: retirementKey(ref) })
+        .where(and(eq(noticeThreads.key, key), pointsTo(ref)));
+    }, failAs("Threads.retire"));
+
+    const retiring = Effect.gen(function* () {
+      const rows = yield* decodeRows(
+        yield* db
+          .select(columns)
+          .from(noticeThreads)
+          .where(sql`${noticeThreads.key} GLOB 'retire:*'`)
+          .limit(10),
+      );
+      return rows.map(threadOf);
+    }).pipe(failAs("Threads.retiring"), Effect.withSpan("Threads.retiring"));
+
     const forget = Effect.fn("Threads.forget")(function* (
       keys: ReadonlyArray<string>,
+      ref?: SlackRef,
     ) {
       if (keys.length === 0) {
         return;
@@ -150,7 +175,10 @@ export const layer = Layer.effect(
       yield* db
         .delete(noticeThreads)
         .where(
-          sql`${noticeThreads.key} IN (SELECT value FROM json_each(${json(keys)}))`,
+          and(
+            sql`${noticeThreads.key} IN (SELECT value FROM json_each(${json(keys)}))`,
+            ref === undefined ? undefined : pointsTo(ref),
+          ),
         );
     }, failAs("Threads.forget"));
 
@@ -168,6 +196,8 @@ export const layer = Layer.effect(
       findMany,
       open,
       note,
+      retire,
+      retiring,
       forget,
       forgetOpenedBefore,
     });

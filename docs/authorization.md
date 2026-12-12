@@ -455,7 +455,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   `OperatorLog.record`, as `slack.channels` with the reason the operator
   gave and the target `slack`/`channels`, labelled with the revision and names
   chosen (`apps/admin/src/SlackSettingsView.ts`). Each successful revision
-  keeps all four destinations. A stale replacement fails with 409 and
+  keeps all four destinations. The Slack confirmation omits both the
+  channel names and the reason, which can name private channels. The
+  cutover migration prevents older workers from reading or rewriting
+  the old route. A stale replacement fails with 409 and
   leaves the current audience unchanged.
   With no token, the read says `NotSet` and a choice is `SlackNotSet`
   (409). The notifier reads the choice through a 30-second cache of

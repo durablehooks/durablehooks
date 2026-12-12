@@ -8,7 +8,11 @@
  */
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { DateTime, Effect, Layer, Option, Ref } from "effect";
-import { type Thread, Threads } from "../src/application/Threads.ts";
+import {
+  type Thread,
+  Threads,
+  retirementKey,
+} from "../src/application/Threads.ts";
 
 /** A row: a key's thread, and when it was opened. */
 export interface Row extends Thread {
@@ -77,10 +81,35 @@ export const make = Effect.gen(function* () {
         }
         return [after, next] as const;
       }).pipe(guard("note")),
-    forget: (keys) =>
+    retire: (key, ref) =>
       Ref.update(rows, (all) => {
         const next = new Map(all);
-        for (const key of keys) next.delete(key);
+        const row = next.get(key);
+        if (row?.ref.channel === ref.channel && row.ref.ts === ref.ts) {
+          next.delete(key);
+          next.set(retirementKey(ref), row);
+        }
+        return next;
+      }).pipe(guard("retire")),
+    retiring: Ref.get(rows).pipe(
+      Effect.map((all) =>
+        [...all]
+          .filter(([key]) => key.startsWith("retire:"))
+          .map(([, row]) => row),
+      ),
+      guard("retiring"),
+    ),
+    forget: (keys, ref) =>
+      Ref.update(rows, (all) => {
+        const next = new Map(all);
+        for (const key of keys) {
+          const row = next.get(key);
+          if (
+            ref === undefined ||
+            (row?.ref.channel === ref.channel && row.ref.ts === ref.ts)
+          )
+            next.delete(key);
+        }
         return next;
       }).pipe(guard("forget")),
     forgetOpenedBefore: (at) =>

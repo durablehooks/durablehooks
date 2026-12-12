@@ -5,7 +5,7 @@
  *
  * - `everyFiveMinutes`: can the operators' list be read, and is the canary
  *   up. Each stops something working, or someone noticing, until it is
- *   put right, so it is looked at often.
+ *   put right, so it is looked at often. Also retry pending deploy edits.
  * - `hourly`: the checks over the hour that has just ended (a burst of
  *   sign-ups, a spike of webhooks or of failures, reports not recorded),
  *   and the ones of state that change slowly (storage near the limit,
@@ -28,6 +28,7 @@
  * cron trigger's run ends. The time is the `Clock`'s, so a test moves it.
  */
 import { Alerting } from "@durablehooks/notices/application/Alerting";
+import { Announcer } from "@durablehooks/notices/application/Announcer";
 import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import { Threads } from "@durablehooks/notices/application/Threads";
@@ -139,6 +140,7 @@ export const everyFiveMinutes = Effect.gen(function* () {
     yield* attempt("canary", Checks.canary(at)),
   ];
   yield* raise("five-minute", outcomes);
+  yield* (yield* Announcer).retryRetirements;
 }).pipe(ended("five-minute"));
 
 /** The hour's checks, over the whole hour just ended. */

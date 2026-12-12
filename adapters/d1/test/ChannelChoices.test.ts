@@ -12,7 +12,9 @@
  * - A read that fails is not kept: the failure is answered, and the next
  *   read asks again.
  */
-import { describe, expect } from "bun:test";
+import { Database } from "bun:sqlite";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { ChannelChoices } from "@durablehooks/notices/application/ChannelChoices";
 import {
@@ -55,6 +57,30 @@ const choice = (
   });
 
 describe("ChannelChoicesD1", () => {
+  test("the migration preserves the choice but a rolled-back worker cannot read or replace it", () => {
+    using db = new Database(":memory:");
+    const migrations = new URL("../migrations/", import.meta.url);
+    const apply = (folder: string) =>
+      db.run(
+        readFileSync(new URL(folder + "/migration.sql", migrations), "utf8"),
+      );
+    const legacy =
+      "INSERT INTO notice_channels(key,growth_id,growth_name,chosen_at,chosen_by) VALUES ('slack','C0GROWTH01','growth',0,'operator@example.test') ON CONFLICT(key) DO UPDATE SET growth_name='old'";
+    for (const folder of readdirSync(migrations).sort()) {
+      if (!folder.includes("_notice_")) continue;
+      apply(folder);
+      if (folder.endsWith("_notice_channels")) db.run(legacy);
+    }
+    expect(
+      db.query("SELECT growth_id FROM notice_channels WHERE key='slack'").get(),
+    ).toBeNull();
+    expect(() => db.run(legacy)).toThrow(
+      "Slack routing requires the revision-aware admin",
+    );
+    expect(
+      db.query("SELECT growth_id, revision FROM notice_channels").all(),
+    ).toEqual([{ growth_id: "C0GROWTH01", revision: 1 }]);
+  });
   it.effect("reads none until a choice is made, then the choice whole", () =>
     Effect.gen(function* () {
       const choices = yield* ChannelChoices;
@@ -108,7 +134,7 @@ describe("ChannelChoicesD1", () => {
         const choices = yield* ChannelChoices;
         const db = yield* ControlDatabase;
         yield* db.insert(noticeChannels).values({
-          key: "slack",
+          key: "slack:1",
           growthId: "C0GROWTH01",
           growthName: "growth",
           alertsId: "G0ALERTS01",

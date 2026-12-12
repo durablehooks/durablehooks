@@ -28,6 +28,10 @@ export interface Thread {
   readonly notes: ReadonlyArray<string>;
 }
 
+/** A pending edit belongs to one Slack message, even across reruns. */
+export const retirementKey = (ref: SlackRef) =>
+  `retire:${ref.channel}:${ref.ts}`;
+
 export class Threads extends Context.Service<
   Threads,
   {
@@ -64,9 +68,17 @@ export class Threads extends Context.Service<
       line: string,
     ) => Effect.Effect<Option.Option<ReadonlyArray<string>>, PersistenceError>;
 
-    /** Forgets these keys; the thread's other keys stay. */
+    /** Move this exact start out of the active thread index for a neutral edit. */
+    readonly retire: (
+      key: string,
+      ref: SlackRef,
+    ) => Effect.Effect<void, PersistenceError>;
+    /** A bounded batch of uncompleted edits. */
+    readonly retiring: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>;
+    /** With a ref, remove only keys still pointing at that message. */
     readonly forget: (
       keys: ReadonlyArray<string>,
+      ref?: SlackRef,
     ) => Effect.Effect<void, PersistenceError>;
 
     /**
@@ -88,6 +100,8 @@ export class Threads extends Context.Service<
       findMany: () => Effect.succeed(new Map()),
       open: () => Effect.void,
       note: () => Effect.succeed(Option.none()),
+      retire: () => Effect.void,
+      retiring: Effect.succeed([]),
       forget: () => Effect.void,
       forgetOpenedBefore: () => Effect.void,
     }),

@@ -62,6 +62,17 @@ const common = {
 };
 
 describe("deploy-notice.sh", () => {
+  test("each workflow attempt has its own thread, shared by both ends", () => {
+    const id = (kind: string, attempt: string) => {
+      const notice = decode(run(kind, { GITHUB_RUN_ATTEMPT: attempt }).out);
+      if (notice._tag !== "DeployStarted" && notice._tag !== "DeployEnded")
+        throw new Error("Expected a deploy");
+      return notice.runId;
+    };
+    expect(id("started", "2")).toBe(id("ended", "2"));
+    expect(id("started", "1")).not.toBe(id("ended", "2"));
+  });
+
   test("a deploy's start is a DeployStarted, the subject as it was, as text", () => {
     const { code, out } = run("started");
 

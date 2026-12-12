@@ -1,6 +1,6 @@
 /**
  * `ChannelChoices` on the control database: the `notice_channels` table,
- * one row per saved choice, including the original row keyed `slack`.
+ * one row per saved choice. Legacy readers find no unversioned row.
  * The admin Worker writes it; the notifier reads it, through a cache of
  * its own (`CachedChannelChoices.ts`).
  *

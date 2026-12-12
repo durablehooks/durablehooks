@@ -620,11 +620,9 @@ test(
     const [audit] = postsAbout("Choose the Slack channels");
     expect([audit?.channel, audit?.text]).toEqual([
       growthChannel,
-      "Operator action succeeded: Choose the Slack channels (v1 #growth, alerts to #alerts, usage to #usage, deploys to #dplo), by chooser@example.test",
+      "Operator action succeeded: Choose the Slack channels, by chooser@example.test",
     ]);
-    expect(blocksOf(audit?.body ?? "{}")[1]?.text?.text).toBe(
-      ">set up &lt;!channel&gt; notices",
-    );
+    expect(audit?.body).not.toMatch(/#growth|#alerts|#usage|#dplo|set up/);
     // The sign-up from before the choice was never posted.
     expect(postsAbout("New sign-up: chooser@example.test")).toEqual([]);
     for (const post of posted) {
@@ -1426,8 +1424,11 @@ test(
     });
     expect(chosen.status).toBe(200);
 
-    const [audit] = yield* callsWhere("the change's notice", (post) =>
-      post.text.includes("Choose the Slack channels (v2 #launches"),
+    const [audit] = yield* callsWhere(
+      "the change's notice",
+      (post) =>
+        post.channel === launchesChannel &&
+        post.text.includes("Choose the Slack channels"),
     );
     expect(audit?.channel).toBe(launchesChannel);
 

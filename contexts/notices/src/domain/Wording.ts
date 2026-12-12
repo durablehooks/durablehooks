@@ -83,6 +83,7 @@ import type {
   SignedUp,
   WorkspaceCreated,
 } from "./Notice.ts";
+import { chooseAction } from "./SlackChannels.ts";
 import { Context, Section, SlackMessage } from "./SlackMessage.ts";
 
 /** Text a person chose, made safe to put in `mrkdwn`. */
@@ -361,10 +362,7 @@ const targetWords = (target: ActionTarget, facts: Facts): string => {
         ? "every scenario"
         : `scenarios ${code(target.id)}`;
     case "slack":
-      // The channels chosen, by the names the log kept.
-      return target.label === undefined
-        ? "Slack's channels"
-        : escape(target.label);
+      return "Slack's channels";
     default:
       return `${escape(target.kind)} ${code(named)}`;
   }
@@ -424,11 +422,13 @@ const operatorDetails = (
 ];
 
 const operatorActed = (notice: OperatorActed, facts: Facts): SlackMessage => {
-  const on =
-    notice.target === null ? "" : ` (${targetWords(notice.target, facts)})`;
+  // Messages queued by an older admin may still contain private names.
+  const choosing = notice.action === chooseAction;
+  const target = choosing ? null : notice.target;
+  const on = target === null ? "" : ` (${targetWords(target, facts)})`;
   const line = `${outcomeWords[notice.outcome]}: ${actionText(notice.action)}${on}, by ${escape(notice.operatorEmail)}`;
   const reason =
-    notice.reason === null || notice.reason.trim() === ""
+    choosing || notice.reason === null || notice.reason.trim() === ""
       ? []
       : [new Section({ text: quoteReason(notice.reason) })];
   return new SlackMessage({
@@ -440,7 +440,7 @@ const operatorActed = (notice: OperatorActed, facts: Facts): SlackMessage => {
         elements: [
           operatorDetails(
             notice,
-            notice.target === null ? [] : targetDetails(notice.target, facts),
+            target === null ? [] : targetDetails(target, facts),
             notice.at,
             facts,
             "Its history in the control plane",

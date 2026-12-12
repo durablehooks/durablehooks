@@ -227,7 +227,16 @@ const setup = Effect.fnUntraced(function* (
     layer,
   );
   const announce = (each: Notice) => Effect.exit(announcer.announce(each));
-  return { announce, posted, updated, threads, facts, choice, kept };
+  return {
+    announce,
+    retry: announcer.retryRetirements,
+    posted,
+    updated,
+    threads,
+    facts,
+    choice,
+    kept,
+  };
 });
 
 const keysOf = (rows: ReadonlyMap<string, MemoryThreads.Row>) =>
@@ -377,7 +386,7 @@ describe("Announcer.announce", () => {
   }
 
   it.effect(
-    "a temporary failure retiring a deploy retries before posting the outcome",
+    "a failed edit retries separately without delaying or repeating the outcome",
     () =>
       Effect.gen(function* () {
         const busy = new SlackUnavailable({
@@ -385,9 +394,13 @@ describe("Announcer.announce", () => {
           retryAfterSeconds: null,
           reason: "down",
         });
-        const { announce, posted, choice, threads } = yield* setup({
-          update: Effect.fail(busy),
-        });
+        const down = yield* Ref.make(true);
+        const { announce, posted, updated, choice, threads, retry } =
+          yield* setup({
+            update: Effect.flatMap(Ref.get(down), (failed) =>
+              failed ? Effect.fail(busy) : Effect.void,
+            ),
+          });
         const old = new ChannelChoice({
           ...chosen(),
           deploys: chosen().growth,
@@ -402,9 +415,50 @@ describe("Announcer.announce", () => {
         const exit = yield* announce(
           new DeployEnded({ ...run, outcome: "failed", hint: null }),
         );
-        expect(Exit.findErrorOption(exit)).toEqual(Option.some(busy));
-        expect(yield* Ref.get(posted)).toHaveLength(1);
-        expect((yield* Ref.get(threads.rows)).has("deploy:42")).toBe(true);
+        expect(exit).toEqual(Exit.void);
+        expect((yield* Ref.get(posted)).map((post) => post.channel)).toEqual([
+          "C0GROWTH01",
+          "C0DEPLOY01",
+        ]);
+        yield* Ref.set(down, false);
+        yield* retry;
+        yield* retry;
+        expect(yield* Ref.get(updated)).toHaveLength(2);
+        expect(yield* Ref.get(posted)).toHaveLength(2);
+        expect((yield* Ref.get(threads.rows)).size).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "a database error closing the old start cannot replay the outcome",
+    () =>
+      Effect.gen(function* () {
+        const { announce, posted, choice, threads, retry } = yield* setup();
+        const old = new ChannelChoice({
+          ...chosen(),
+          deploys: chosen().growth,
+        });
+        yield* Ref.set(choice, Effect.succeed(Option.some(old)));
+        yield* announce(new DeployStarted(run));
+        const next = new ChannelChoice({
+          ...chosen(),
+          deploys: new ChosenChannel({ id: "C0DEPLOY01", name: "dplo" }),
+        });
+        yield* Ref.set(choice, Effect.succeed(Option.some(next)));
+        yield* Ref.set(threads.failing, new Set(["forget"] as const));
+        expect(
+          yield* announce(
+            new DeployEnded({ ...run, outcome: "failed", hint: null }),
+          ),
+        ).toEqual(Exit.void);
+        expect(yield* threads.service.retiring).toHaveLength(1);
+        yield* Ref.set(threads.failing, new Set());
+        yield* retry;
+        expect(yield* threads.service.retiring).toHaveLength(0);
+        expect((yield* Ref.get(posted)).map((post) => post.channel)).toEqual([
+          "C0GROWTH01",
+          "C0DEPLOY01",
+        ]);
       }),
   );
 
@@ -472,7 +526,7 @@ describe("Announcer.announce", () => {
         ).toEqual([
           [
             "C0GROWTH02",
-            "Operator action succeeded: Choose the Slack channels (#growth), by operator@example.com",
+            "Operator action succeeded: Choose the Slack channels, by operator@example.com",
           ],
         ]);
       }),

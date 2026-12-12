@@ -197,6 +197,30 @@ that cannot take it now: the database may be back soon. The notice that
 channels were chosen reads the choice as it is now, past the cache, so it
 is posted to the new default channel. It confirms that destination only.
 
+### Switching versions and rolling back
+
+Before changing the audience, finish the control database migrations and
+switch both the admin and notifier to the revision-aware release. Keep the
+existing destinations in place until old requests have drained and the
+30-second channel cache has expired. The cutover migration renames the
+original `slack` key to `slack:1` and blocks writes to the old key, even
+on a fresh database. An old notifier reading after cutover sees no
+channels. During mixed operation it can acknowledge and drop notices.
+
+Reload Settings and compare the four destinations with the intended
+Slack audiences before saving. Check a real usage notice and the next
+deployment in their respective channels. The save confirmation verifies
+only Default.
+
+For rollback, keep the revision-aware admin and notifier together with
+the migrated database. If either must return to the two-channel version,
+pause notice consumption and scheduled posts first and drain in-flight
+work. Leave the migrations in place. Before resuming, restore a compatible
+admin, verify the latest revision and all four destinations in Settings,
+then restore the compatible notifier. Recreating the old key would send
+both usage and deployments to a single audience. Missed posts are not
+replayed.
+
 ### Making the app
 
 The app is described by a manifest, checked in at
@@ -440,8 +464,10 @@ key's environment (`ApiKeyRepository.findById`), a workspace's name. A
 thing the directory no longer has (an environment just deleted) is named
 by the log's label or identifier. A sign-up address is its own name, and
 a run of the canary (`canary.run`) the scenarios it asked for, or "every
-scenario", and a choice of Slack's channels (`slack.channels`) the names
-the log kept ("v1 #growth, alerts to #alerts, usage to #usage, deploys to #dplo"). Re-encrypting every environment's secrets under the sealing
+scenario". For `slack.channels`, the operator log keeps the revision, names
+and reason. The admin omits the target and reason from the queued notice,
+and the notifier also hides them on older queued messages. This keeps
+private channel names out of Default. Re-encrypting every environment's secrets under the sealing
 key (`secrets-key.reseal`) names no target, and the log records it a
 page of the walk at a time, so a walk is told once per page, each with
 the same reason. And
@@ -1000,7 +1026,9 @@ on the notices queue, which the notifier posts like any other:
   `DeployStarted`: the stage, the short commit, its message's first line,
   who pushed it, and the run's ID and address. Posted as "Deploying prod:
   3f9c2a1 Fix the pager, pushed by ada" (the commit set as code), with a
-  link to the run, it starts the thread `deploy:<runId>`.
+  link to the run, it starts the thread `deploy:<runId>`. On reruns CI
+  appends `:<attempt>` to both notices' run IDs so a late outcome from
+  another attempt cannot close the new thread.
 - After it, whatever happened, "Tell the notifier how it ended" puts
   `DeployEnded`, the same and how it ended: `succeeded`, `failed`, or
   `skipped` (an earlier step failed, or the run was cancelled). It replies
@@ -1015,10 +1043,12 @@ on the notices queue, which the notifier posts like any other:
   (`bootstrap/src/CiDeployToken.ts`).
 
 Both notices bypass the channel cache. If the destination changes during
-a run, the notifier edits the original start to say tracking ended there,
-keeps its existing run link and forgets the thread. It posts the outcome
-separately in the new channel, if enabled. A temporary failure to close
-the old message retries before the new post.
+a run, the notifier posts the outcome to the current channel if enabled.
+It then moves the old thread to a pending key for that Slack channel and
+message timestamp. The edit keeps the original run link and says tracking
+ended there. The five-minute job retries pending edits in batches of ten
+without repeating the outcome. Moving and removing a deploy thread both
+check the Slack message identity so a replacement survives.
 
 Each step finds the queue by its name with Cloudflare's API
 (`GET /accounts/<account>/queues`) and sends with

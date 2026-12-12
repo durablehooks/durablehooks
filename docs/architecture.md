@@ -97,8 +97,8 @@ apps/          thin deployables: wiring only, no business rules
                  posts with the Slack app's token (`Messages.ts` decides
                  ack or retry, `NotifierWorker.ts` wires); where the control plane is, for its links, as
                  the stack binds it (`ControlPlane.ts`); and its cron
-                 triggers (`Jobs.ts`: every five minutes, hourly, the
-                 daily digest; the hourly also forgets threads 30 days
+                 triggers (`Jobs.ts`: every five minutes including pending
+                 deploy edits, hourly, the daily digest; the hourly also forgets threads 30 days
                  old), whose checks read the directory, the
                  ledger, the operator log, the operators' list and the
                  canary with no operator behind them (`Checks.ts`);
