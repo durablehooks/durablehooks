@@ -15,16 +15,17 @@ import {
   type OperatorSlackApp,
   type OperatorSlackChannel,
   OperatorSlackChannelId,
+  OperatorSlackDestination,
   type OperatorSlackChoice,
   type OperatorSlackProblem,
 } from "@durablehooks/api/AdminApi";
 import { Schema } from "effect";
 
-/**
- * The alerts pick that sends alerts to the growth channel. Never a
- * channel's ID, which starts with C or G.
- */
-export const sameAsGrowth = "same";
+/** The original growth channel is the default for optional routes except deploys. */
+export const destinations = OperatorSlackDestination.literals;
+export type Destination = typeof OperatorSlackDestination.Type;
+const sameAsDefault = "same";
+const off = "off";
 
 /** The variable the bootstrap takes the app's bot token from. */
 export const tokenName = "DURABLEHOOKS_SLACK_BOT_TOKEN";
@@ -105,7 +106,7 @@ export const channelsSaid = (problem: typeof OperatorSlackProblem.Type): Said =>
 
 /** One choice a drop-down offers. */
 export const ChannelOption = Schema.Struct({
-  /** A channel's ID, or `sameAsGrowth`. */
+  /** A channel's ID, or the fallback for this destination. */
   value: Schema.String,
   label: Schema.String,
   /** Offered, and cannot be picked. */
@@ -148,14 +149,15 @@ export const channelOptions = (
       ];
 };
 
-/** The alerts drop-down's choices: the growth channel first. */
-export const alertsOptions = (
+/** An explicit off option keeps deploys out of the default feed. */
+export const optionalOptions = (
+  channel: Exclude<Destination, "growth">,
   channels: ReadonlyArray<OperatorSlackChannel>,
   chosen: { readonly id: string; readonly name: string } | null,
 ): ReadonlyArray<ChannelOption> => [
   {
-    value: sameAsGrowth,
-    label: "Same as growth",
+    value: channel === "deploys" ? off : sameAsDefault,
+    label: channel === "deploys" ? "Off" : "Same as default",
     disabled: false,
     private: false,
     note: null,
@@ -163,55 +165,49 @@ export const alertsOptions = (
   ...channelOptions(channels, chosen),
 ];
 
-/** Both drop-downs' values: growth `""` while none is picked. */
-export interface Picks {
-  readonly growth: string;
-  readonly alerts: string;
-}
+type Picks = Readonly<Record<Destination, string>>;
 
-/** What the drop-downs show of the choice made, before anything is picked. */
-export const chosenPicks = (choice: OperatorSlackChoice | null): Picks => ({
-  growth: choice?.growth.id ?? "",
-  alerts: choice?.alerts?.id ?? sameAsGrowth,
+/** A null pick follows the saved value, including on refetch. */
+export const picksOf = (
+  picked: Readonly<Record<Destination, string | null>>,
+  choice: OperatorSlackChoice | null,
+): Picks => ({
+  growth: picked.growth ?? choice?.growth.id ?? "",
+  alerts: picked.alerts ?? choice?.alerts?.id ?? sameAsDefault,
+  usage: picked.usage ?? choice?.usage?.id ?? sameAsDefault,
+  deploys: picked.deploys ?? choice?.deploys?.id ?? off,
 });
 
-/** What the drop-downs show: what was picked, else the choice made. */
-export const picksOf = (
-  picked: { readonly growth: string | null; readonly alerts: string | null },
-  choice: OperatorSlackChoice | null,
-): Picks => {
-  const chosen = chosenPicks(choice);
-  return {
-    growth: picked.growth ?? chosen.growth,
-    alerts: picked.alerts ?? chosen.alerts,
-  };
+export const noPicks = {
+  growth: null,
+  alerts: null,
+  usage: null,
+  deploys: null,
 };
 
-/** Whether the picks differ from the choice made. */
 export const changed = (
   picks: Picks,
   choice: OperatorSlackChoice | null,
 ): boolean => {
-  const chosen = chosenPicks(choice);
-  return picks.growth !== chosen.growth || picks.alerts !== chosen.alerts;
+  const saved = picksOf(noPicks, choice);
+  return destinations.some((channel) => picks[channel] !== saved[channel]);
 };
 
-const isChannelId = Schema.is(OperatorSlackChannelId);
+const Channels = Schema.Struct({
+  growth: OperatorSlackChannelId,
+  alerts: Schema.NullOr(OperatorSlackChannelId),
+  usage: Schema.NullOr(OperatorSlackChannelId),
+  deploys: Schema.NullOr(OperatorSlackChannelId),
+});
+const isChoice = Schema.is(Channels);
 
-/**
- * What saving the picks asks the Worker for, or `null` while there is no
- * growth channel to ask for.
- */
-export const requestOf = (
-  picks: Picks,
-): { readonly growth: string; readonly alerts: string | null } | null => {
-  if (!isChannelId(picks.growth)) {
-    return null;
-  }
-  if (picks.alerts === sameAsGrowth) {
-    return { growth: picks.growth, alerts: null };
-  }
-  return isChannelId(picks.alerts)
-    ? { growth: picks.growth, alerts: picks.alerts }
-    : null;
+/** Only send valid Slack IDs and explicit nulls for the fallback options. */
+export const requestOf = (picks: Picks): typeof Channels.Type | null => {
+  const request = {
+    growth: picks.growth,
+    alerts: picks.alerts === sameAsDefault ? null : picks.alerts,
+    usage: picks.usage === sameAsDefault ? null : picks.usage,
+    deploys: picks.deploys === off ? null : picks.deploys,
+  };
+  return isChoice(request) ? request : null;
 };

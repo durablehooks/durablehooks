@@ -247,18 +247,19 @@ edge).
   (docs/notices.md). A notice is data, from a context of its own
   (`contexts/notices`): the Worker that sees something happen puts it on
   the notices queue, and the notifier Worker words it and posts it to the
-  growth channel (sign-ups, new workspaces, an environment's milestones:
-  its first webhook, first delivery and first machine; what operators
-  did and who signed in to the control plane, told by the operator log's
-  listener once each has ended; a daily digest) or the alerts channel
-  (checks that found something wrong; errors). Producers never
+  chosen channel. Operator actions and sign-ins go to the default channel.
+  Usage covers sign-ups, new workspaces, the first webhook, delivery and
+  machine in each environment, and the daily digest. Alerts cover checks
+  that found something wrong and Worker errors. Usage and alerts each
+  use the default channel unless given their own. Deploy notices are off
+  until an operator chooses a channel for them. Producers never
   call Slack, so a request never waits on it and objects still make no
   outgoing calls; only the notifier posts with the Slack app's token (the
   admin Worker holds it too, only to list the channels operators choose
   from, in the control plane's Settings; the choice is kept in the control
   database and changes with no deploy). A notice carries
-  identifiers, names, counts and times, never a tenant's data. Each
-  deploy of `prod` is one message too, edited to its outcome: CI puts
+  identifiers, names, counts and times, never a tenant's data. When enabled,
+  each deploy of `prod` gets one message, edited to its outcome. CI puts
   its start and end on the notices queue, and holds no Slack token.
   Notices are threaded: a person's sign-up starts a thread that their
   workspaces and each workspace's milestones reply in, its first message
@@ -930,7 +931,7 @@ Each line binds whoever builds its part. A part that is built moves to
   after them. One that has had no call since before milestones were built
   has rows and no key: its rows are what say it is not new. If they age
   out before its next webhook, that one is told as its first
-  (docs/notices.md), a false line in the growth channel and nothing else.
+  (docs/notices.md), a false line in the usage channel and nothing else.
 - **Get started comes back when every delivery has aged out.** The
   dashboard shows Get started until it reads a delivered delivery, and
   opens it for an environment with no request. An environment idle for

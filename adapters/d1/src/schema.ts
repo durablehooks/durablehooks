@@ -279,8 +279,8 @@ export const noticeThreads = sqliteTable(
 /**
  * The Slack channels an operator chose for notices (`ChannelChoicesD1.ts`):
  * one row, keyed `slack`, replaced whole by each choice. Each channel by
- * its ID, with its name as it was when chosen; alerts' none when they go
- * to the growth channel.
+ * its ID and name when chosen. Existing rows keep usage and alerts on
+ * their original channels and have no deploy destination.
  */
 export const noticeChannels = sqliteTable("notice_channels", {
   /** Always `slack`: the one row. */
@@ -289,6 +289,10 @@ export const noticeChannels = sqliteTable("notice_channels", {
   growthName: text("growth_name").notNull(),
   alertsId: text("alerts_id"),
   alertsName: text("alerts_name"),
+  usageId: text("usage_id"),
+  usageName: text("usage_name"),
+  deploysId: text("deploys_id"),
+  deploysName: text("deploys_name"),
   /** When it was chosen, in milliseconds since the Unix epoch. */
   chosenAt: integer("chosen_at").notNull(),
   /** The address of the operator who chose it. */

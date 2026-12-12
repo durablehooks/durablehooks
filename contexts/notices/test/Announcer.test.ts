@@ -32,6 +32,8 @@ import {
 import { EnvironmentFacts, Facts } from "../src/domain/Facts.ts";
 import { CanaryDown } from "../src/domain/Found.ts";
 import {
+  DeployStarted,
+  DeployEnded,
   Finding,
   FirstRequest,
   type Notice,
@@ -106,6 +108,8 @@ const canaryBack = new Recovered({
 const chosen = (growth = "C0GROWTH01", alerts: string | null = "C0ALERTS01") =>
   new ChannelChoice({
     growth: new ChosenChannel({ id: growth, name: "growth" }),
+    usage: null,
+    deploys: null,
     alerts:
       alerts === null
         ? null
@@ -294,6 +298,35 @@ describe("Announcer.announce", () => {
         expect(yield* announce(signedUp)).toEqual(Exit.void);
         expect(yield* Ref.get(posted)).toEqual([]);
         expect((yield* Ref.get(threads.rows)).size).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "without a deploy channel, both ends are acknowledged quietly and sign-ups still post",
+    () =>
+      Effect.gen(function* () {
+        const { announce, posted, updated } = yield* setup();
+        const run = {
+          stage: "prod",
+          runId: "42",
+          runUrl:
+            "https://github.com/durablehooks/durablehooks/actions/runs/42",
+          commit: "3f9c2a1",
+          subject: "Fix the pager",
+          actor: "ada",
+          at,
+        };
+        expect(yield* announce(new DeployStarted(run))).toEqual(Exit.void);
+        expect(
+          yield* announce(
+            new DeployEnded({ ...run, outcome: "failed", hint: null }),
+          ),
+        ).toEqual(Exit.void);
+        yield* announce(signedUp);
+        expect((yield* Ref.get(posted)).map((post) => post.channel)).toEqual([
+          "C0GROWTH01",
+        ]);
+        expect(yield* Ref.get(updated)).toEqual([]);
       }),
   );
 

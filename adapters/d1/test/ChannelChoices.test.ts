@@ -39,6 +39,14 @@ const choice = (
       alerts === null
         ? null
         : new ChosenChannel({ id: alerts, name: "alerts" }),
+    usage:
+      alerts === null
+        ? null
+        : new ChosenChannel({ id: "C0USAGE001", name: "usage" }),
+    deploys:
+      alerts === null
+        ? null
+        : new ChosenChannel({ id: "C0DEPLOY01", name: "dplo" }),
     at: DateTime.makeUnsafe(at),
     by: "operator@example.test",
   });

@@ -341,8 +341,8 @@ describe("the daily digest", () => {
       ...overrides,
     });
 
-  test("goes to the growth channel", () => {
-    expect(channelOf(digest({}))).toBe("growth");
+  test("goes to the usage channel", () => {
+    expect(channelOf(digest({}))).toBe("usage");
   });
 
   test("gives each figure against the day before, the share that failed, and the busiest", () => {

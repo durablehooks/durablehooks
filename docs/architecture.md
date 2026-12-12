@@ -313,8 +313,8 @@ contexts/      bounded contexts: pure domain and use cases
                  `FirstRequest`, `FirstDelivery`, `MachineLinked`,
                  `OperatorActed`, `OperatorSignedIn`, `Digest`,
                  `Finding`, `Recovered`, `DeployStarted`,
-                 `DeployEnded`), each kind's channel (`growth`
-                 or `alerts`) and its wording (`Wording.ts`); the ports
+                 `DeployEnded`), each kind's channel (`growth`, `usage`,
+                 `deploys` or `alerts`) and its wording (`Wording.ts`); the ports
                  `Notices` (producers send, never failing) and `Slack`
                  (the notifier posts, to a channel by its ID), and the
                  notifier's use case, `Announcer`. The Slack channels

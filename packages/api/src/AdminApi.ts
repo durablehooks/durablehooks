@@ -1509,14 +1509,25 @@ export const OperatorChosenChannel = Schema.Struct({
   name: Schema.String,
 });
 
+export const OperatorSlackDestination = Schema.Literals([
+  "growth",
+  "alerts",
+  "usage",
+  "deploys",
+]);
+
 /** The channels notices go to, and who chose them when. */
 export class OperatorSlackChoice extends Schema.Class<OperatorSlackChoice>(
   "@durablehooks/api/OperatorSlackChoice",
 )({
-  /** Sign-ups, workspaces and their first steps, operators' actions, the digest, deploys. */
+  /** Default channel, including operator activity. */
   growth: OperatorChosenChannel,
   /** Checks that found something, and errors; null: the growth channel. */
   alerts: Schema.NullOr(OperatorChosenChannel),
+  /** Sign-ups, workspaces, milestones and the digest default to growth. */
+  usage: Schema.NullOr(OperatorChosenChannel),
+  /** Deploys are off until a destination is chosen. */
+  deploys: Schema.NullOr(OperatorChosenChannel),
   chosenAt: Schema.DateTimeUtc,
   /** The address of the operator who chose them. */
   chosenBy: Schema.String,
@@ -1535,11 +1546,13 @@ export class OperatorSlackSettings extends Schema.Class<OperatorSlackSettings>(
   choice: Schema.NullOr(OperatorSlackChoice),
 }) {}
 
-/** What an operator chooses: a channel for each, alerts' optional. */
+/** Older clients omit usage and deploys, selecting the defaults. */
 export const OperatorSlackChoiceRequest = Schema.Struct({
   growth: OperatorSlackChannelId,
   /** Null for alerts to go to the growth channel. */
   alerts: Schema.NullOr(OperatorSlackChannelId),
+  usage: Schema.optionalKey(Schema.NullOr(OperatorSlackChannelId)),
+  deploys: Schema.optionalKey(Schema.NullOr(OperatorSlackChannelId)),
   reason: Reason,
 });
 
@@ -1571,7 +1584,7 @@ export class SlackChannelRefused extends Schema.TaggedError<SlackChannelRefused>
   {
     refusals: Schema.Array(
       Schema.Struct({
-        channel: Schema.Literals(["growth", "alerts"]),
+        channel: OperatorSlackDestination,
         id: Schema.String,
         reason: Schema.Literals(["not-found", "not-a-member"]),
         /** Its name, when Slack listed it. */
@@ -1613,7 +1626,7 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
       OpenApi.annotations({
         summary: "Choose the Slack channels notices are posted to",
         description:
-          "Slack is asked for the channels again first: one it does not list, or that the app is not in, is refused (400) and nothing is recorded. Then recorded in the operator log as `slack.channels`, and the notifier posts to them within 30 seconds. The notice of this change is the first posted to the new growth channel.",
+          "Slack is asked for the channels again first: one it does not list, or that the app is not in, is refused (400) and nothing is recorded. Then recorded in the operator log as `slack.channels`, and the notifier posts to them within 30 seconds. The notice of this change is the first posted to the new default channel.",
       }),
     ),
   )

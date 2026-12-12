@@ -95,6 +95,8 @@ export class Announcer extends Context.Service<
         }
         // Where this notice goes now.
         const here = channelIdOf(chosen.value, channel);
+        // Deploy notices are opt-in. Never reply in a thread from an old route.
+        if (here === null) return;
         const facts = yield* lookups
           .factsFor(notice)
           .pipe(

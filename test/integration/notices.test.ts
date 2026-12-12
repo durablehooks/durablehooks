@@ -36,7 +36,7 @@
  * And the notifier's scheduled jobs, run by hand through the local
  * runtime's route for a cron trigger, as Cloudflare would run them: the
  * canary going quiet is posted to the alerts channel (and only once while
- * it stays quiet), its return too, and the daily digest to the growth
+ * it stays quiet), its return too, and the daily digest to the usage
  * channel. A stand-in canary of this file's own answers with a report
  * whose last check the test sets, and whose last run is days ago, which
  * is never a sign of a canary stopped. The hourly checks need
@@ -84,6 +84,8 @@ import * as Stack from "./Stack.ts";
 
 /** The app's bot token, which the stand-in takes and no other. */
 const slackToken = "xoxb-0000-0000-notices-tests-token";
+const usageChannel = "C0USAGE001";
+const deploysChannel = "C0DEPLOY01";
 const growthChannel = "C0GROWTH01";
 const alertsChannel = "G0ALERTS01";
 /** A channel the app is in, chosen in place of the growth channel later. */
@@ -98,6 +100,8 @@ const outsideChannel = "C0OUTSIDE1";
  */
 const channelPages = [
   [
+    { id: usageChannel, name: "usage", is_private: true, is_member: true },
+    { id: deploysChannel, name: "dplo", is_private: true, is_member: true },
     { id: growthChannel, name: "growth", is_private: false, is_member: true },
     { id: outsideChannel, name: "random", is_private: false, is_member: false },
   ],
@@ -423,7 +427,12 @@ const operatorSignedIn = (email: string) =>
 /** Chooses the channels in the control plane, as an operator does. */
 const choose = (
   cookie: string,
-  choice: { readonly growth: string; readonly alerts: string | null },
+  choice: {
+    readonly growth: string;
+    readonly alerts: string | null;
+    readonly usage?: string | null;
+    readonly deploys?: string | null;
+  },
   reason = "where notices go",
 ) =>
   toAdmin("/v1/settings/slack", {
@@ -467,6 +476,12 @@ const SlackSettings = Schema.Struct({
   }),
   choice: Schema.NullOr(
     Schema.Struct({
+      usage: Schema.NullOr(
+        Schema.Struct({ id: Schema.String, name: Schema.String }),
+      ),
+      deploys: Schema.NullOr(
+        Schema.Struct({ id: Schema.String, name: Schema.String }),
+      ),
       growth: Schema.Struct({ id: Schema.String, name: Schema.String }),
       alerts: Schema.NullOr(
         Schema.Struct({ id: Schema.String, name: Schema.String }),
@@ -513,9 +528,11 @@ test(
       ]),
     ).toEqual([
       ["alerts", true, true],
+      ["dplo", true, true],
       ["growth", false, true],
       ["launches", false, true],
       ["random", false, false],
+      ["usage", true, true],
     ]);
     expect(before.choice).toBeNull();
 
@@ -549,7 +566,12 @@ test(
 
     const chosen = yield* choose(
       cookie,
-      { growth: growthChannel, alerts: alertsChannel },
+      {
+        growth: growthChannel,
+        alerts: alertsChannel,
+        usage: usageChannel,
+        deploys: deploysChannel,
+      },
       "set up <!channel> notices",
     );
     expect(chosen.status).toBe(200);
@@ -562,6 +584,8 @@ test(
       (yield* toAdmin("/v1/settings/slack", { cookie })).text,
     );
     expect(after.choice?.growth.id).toBe(growthChannel);
+    expect(after.choice?.usage).toEqual({ id: usageChannel, name: "usage" });
+    expect(after.choice?.deploys).toEqual({ id: deploysChannel, name: "dplo" });
 
     // In the operator log, and posted to the growth channel it chose.
     const logged = JSON.parse(
@@ -575,14 +599,19 @@ test(
     expect(logged.items.map((item) => [item.outcome, item.target])).toEqual([
       [
         "succeeded",
-        { kind: "slack", id: "channels", label: "#growth, alerts to #alerts" },
+        {
+          kind: "slack",
+          id: "channels",
+          label:
+            "#growth, alerts to #alerts, usage to #usage, deploys to #dplo",
+        },
       ],
     ]);
     yield* postedWith("Choose the Slack channels");
     const [audit] = postsAbout("Choose the Slack channels");
     expect([audit?.channel, audit?.text]).toEqual([
       growthChannel,
-      "Operator action succeeded: Choose the Slack channels (#growth, alerts to #alerts), by chooser@example.test",
+      "Operator action succeeded: Choose the Slack channels (#growth, alerts to #alerts, usage to #usage, deploys to #dplo), by chooser@example.test",
     ]);
     expect(blocksOf(audit?.body ?? "{}")[1]?.text?.text).toBe(
       ">set up &lt;!channel&gt; notices",
@@ -597,7 +626,7 @@ test(
 );
 
 test(
-  "a sign-up is posted to the growth channel with how it was let in, and a refused one is not",
+  "a sign-up is posted to the usage channel with how it was let in, and a refused one is not",
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;
     yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
@@ -612,7 +641,7 @@ test(
     yield* postedWith("ada@example.test");
 
     const posts = postsAbout("New sign-up: ada@example.test");
-    expect(posts.map((post) => post.channel)).toEqual([growthChannel]);
+    expect(posts.map((post) => post.channel)).toEqual([usageChannel]);
     // Posted as a message of its own, through chat.postMessage.
     expect(
       posts.map((post) => [post.method, post.threadTs, post.broadcast]),
@@ -674,7 +703,7 @@ test(
       "New workspace: Difference Engines, made by babbage@example.test, not their first",
     );
     const [post] = postsAbout("New workspace: Analytical Engines");
-    expect(post?.channel).toBe(growthChannel);
+    expect(post?.channel).toBe(usageChannel);
     expect(post?.body).toContain(first.id);
     for (const sent of posted) {
       expect(sent.channel).not.toBe(alertsChannel);
@@ -779,7 +808,7 @@ test(
       "First webhook into production",
     ]);
     for (const post of about) {
-      expect(post.channel).toBe(growthChannel);
+      expect(post.channel).toBe(usageChannel);
       expect(post.body).toContain(environment.slug);
       expect(post.body).not.toContain("4242");
       expect(post.body).not.toContain(String(destination.port));
@@ -803,7 +832,7 @@ test(
     if (first === undefined) return yield* Effect.die("nothing posted");
     expect([first.method, first.channel, first.threadTs]).toEqual([
       "chat.postMessage",
-      growthChannel,
+      usageChannel,
       undefined,
     ]);
 
@@ -848,7 +877,7 @@ test(
       made?.channel,
       made?.threadTs,
       made?.broadcast,
-    ]).toEqual(["chat.postMessage", growthChannel, first.ts, false]);
+    ]).toEqual(["chat.postMessage", usageChannel, first.ts, false]);
     yield* editedWith(first.ts, "Made workspace Rings");
 
     const environment = yield* noether.environments.create({
@@ -863,7 +892,7 @@ test(
         post.body.includes("First webhook into production in Rings"),
     );
     expect([webhook?.channel, webhook?.threadTs, webhook?.broadcast]).toEqual([
-      growthChannel,
+      usageChannel,
       first.ts,
       false,
     ]);
@@ -872,7 +901,7 @@ test(
       "First webhook into production in Rings",
     )).slice(-1);
     // The first message as it was posted, with each milestone under it.
-    expect(edit?.channel).toBe(growthChannel);
+    expect(edit?.channel).toBe(usageChannel);
     expect(edit?.text).toBe(first.text);
     expect(
       blocksOf(edit?.body ?? "{}")
@@ -1063,13 +1092,13 @@ test(
 );
 
 test(
-  "the daily digest is posted to the growth channel, with what there is in all",
+  "the daily digest is posted to the usage channel, with what there is in all",
   Effect.gen(function* () {
     yield* runCron(daily);
     yield* postedWith("Daily digest");
 
     const [digest] = postsAbout("Daily digest");
-    expect(digest?.channel).toBe(growthChannel);
+    expect(digest?.channel).toBe(usageChannel);
     // Everything this file made, it made in this hour, after the day the
     // digest covers: there are people and workspaces in all.
     const details = blocksOf(digest?.body ?? "{}").at(-1)?.elements?.[0]?.text;
@@ -1336,7 +1365,7 @@ const handOver = (body: unknown) =>
   });
 
 test(
-  "a deploy, told as CI tells it, is one message in the growth channel, edited to how it ended, with the end replying under it",
+  "a deploy, told as CI tells it, is one message in the deploys channel, edited to how it ended, with the end replying under it",
   Effect.gen(function* () {
     yield* handOver(deployNotice("started"));
     const [first] = yield* callsWhere(
@@ -1347,7 +1376,7 @@ test(
     );
     if (first === undefined) return yield* Effect.die("nothing posted");
     expect([first.channel, first.threadTs, first.text]).toEqual([
-      growthChannel,
+      deploysChannel,
       undefined,
       "Deploying prod: `3f9c2a1` Fix the pager &lt;!here&gt;, pushed by ada",
     ]);
@@ -1360,12 +1389,13 @@ test(
         post.text.startsWith("prod deployed"),
     );
     expect([reply?.channel, reply?.threadTs, reply?.broadcast]).toEqual([
-      growthChannel,
+      deploysChannel,
       first.ts,
       false,
     ]);
     const [edit] = yield* editedWith(first.ts, "Deployed at ");
     expect(edit?.text).toBe(first.text);
+    expect(edit?.channel).toBe(deploysChannel);
     // One message for the deploy in the channel.
     expect(
       messagesAbout("Deploying prod").filter(

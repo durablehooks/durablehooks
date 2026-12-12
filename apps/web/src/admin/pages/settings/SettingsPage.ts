@@ -7,7 +7,7 @@
  * The Slack section says, as names and values, which workspace and bot
  * the app's token is, or why it is not connected and what to do about
  * it; when the channels were chosen and by whom, or a Not posting badge;
- * and two drop-downs of the channels the app can see, growth and alerts,
+ * and drop-downs of the channels the app can see,
  * which show the choice made (the channels are named as rows only where
  * the drop-downs cannot be drawn). A channel the app is not in is offered
  * and cannot be picked, with the hint to invite the app there first: the
@@ -26,6 +26,7 @@
 import {
   type OperatorSlackApp,
   OperatorSlackChoice,
+  OperatorSlackDestination,
   type OperatorSlackSettings,
 } from "@durablehooks/api/AdminApi";
 import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
@@ -54,7 +55,10 @@ import {
   ReasonDialog,
 } from "../../components/ReasonDialog.ts";
 import {
-  alertsOptions,
+  optionalOptions,
+  type Destination,
+  destinations,
+  noPicks,
   appSaid,
   changed,
   channelName,
@@ -76,15 +80,14 @@ export const slackTarget = { kind: "slack", id: "channels" } as const;
 
 /** A channel the Worker refused, as it said so. */
 export const SlackRefusal = Schema.Struct({
-  channel: Schema.Literals(["growth", "alerts"]),
+  channel: OperatorSlackDestination,
   id: Schema.String,
   reason: Schema.Literals(["not-found", "not-a-member"]),
   name: Schema.NullOr(Schema.String),
 });
 
 export const SettingsPageMessage = UiSchema.TaggedEnum({
-  PickedGrowthChannel: { value: Schema.String },
-  PickedAlertsChannel: { value: Schema.String },
+  PickedChannel: { channel: OperatorSlackDestination, value: Schema.String },
   ClickedSave: {},
   CancelledSave: {},
   SubmittedSaveForm: { reason: Schema.optional(Schema.String) },
@@ -107,6 +110,8 @@ export class ChooseSlack extends Command.Service<ChooseSlack>()(
     args: {
       growth: Schema.String,
       alerts: Schema.NullOr(Schema.String),
+      usage: Schema.NullOr(Schema.String),
+      deploys: Schema.NullOr(Schema.String),
       reason: Reason,
     },
     success: SettingsPageMessage,
@@ -116,8 +121,8 @@ export class ChooseSlack extends Command.Service<ChooseSlack>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* AdminClient;
-      return ({ growth, alerts, reason }) =>
-        api.settings.chooseSlack({ payload: { growth, alerts, reason } }).pipe(
+      return (payload) =>
+        api.settings.chooseSlack({ payload }).pipe(
           Effect.match({
             onSuccess: (choice) =>
               SettingsPageMessage.SucceededChooseSlack({ choice }),
@@ -150,9 +155,16 @@ const isReason = Schema.is(Reason);
 const tooLong = `Keep the reason to ${maxReasonLength} characters.`;
 const missing = "Enter a reason.";
 
-/** What is posted to each channel, as a fragment under its drop-down. */
-const growthCarries = "Sign-ups, operators' actions, the digest, deploys";
-const alertsCarries = "Checks that found something, and errors";
+/** Each route has one label for both the picker and the read-only summary. */
+const routes = {
+  growth: { label: "Default", tip: "Operator actions and sign-ins" },
+  alerts: { label: "Alerts", tip: "Checks that found something, and errors" },
+  usage: {
+    label: "Usage",
+    tip: "Sign-ups, new workspaces, first webhooks, deliveries and machines, and the daily usage digest",
+  },
+  deploys: { label: "Deploys", tip: "Production deploys and their outcomes" },
+} satisfies Record<Destination, { label: string; tip: string }>;
 
 /** A list of names and values inside a card, ruled off from what follows. */
 const inCard = cn("rounded-none border-0 border-b last:border-b-0");
@@ -165,6 +177,8 @@ export const SettingsPageNoDeps = Html.component({
     growth: Schema.NullOr(Schema.String),
     /** The alerts channel picked, or `same`; `null` while it is as chosen. */
     alerts: Schema.NullOr(Schema.String),
+    usage: Schema.NullOr(Schema.String),
+    deploys: Schema.NullOr(Schema.String),
     /** Whether the question before saving is open. */
     asking: Schema.Boolean,
     /** What went wrong with the last answer to it. */
@@ -189,17 +203,14 @@ export const SettingsPageNoDeps = Html.component({
   },
 }).make({
   init: () => ({
-    growth: null,
-    alerts: null,
+    ...noPicks,
     asking: false,
     error: null,
     refused: null,
   }),
   update: {
-    PickedGrowthChannel: ($, { value }) =>
-      $.evolve({ growth: value, refused: null }),
-    PickedAlertsChannel: ($, { value }) =>
-      $.evolve({ alerts: value, refused: null }),
+    PickedChannel: ($, { channel, value }) =>
+      $.evolve({ [channel]: value, refused: null }),
     ClickedSave: ($) => $.evolve({ asking: true, error: null }),
     CancelledSave: ($) => $.evolve({ asking: false, error: null }),
     SubmittedSaveForm: ($, { reason }) => {
@@ -215,7 +226,7 @@ export const SettingsPageNoDeps = Html.component({
       }
       const request = requestOf(picksOf($.model, settings.value.choice));
       if (request === null) {
-        return $.evolve({ error: "Pick a growth channel first." });
+        return $.evolve({ error: "Pick a default channel first." });
       }
       return $.evolve({ error: null }).run(
         ChooseSlack.make({ ...request, reason }).pipe(
@@ -225,8 +236,7 @@ export const SettingsPageNoDeps = Html.component({
     },
     SucceededChooseSlack: ($) =>
       $.evolve({
-        growth: null,
-        alerts: null,
+        ...noPicks,
         asking: false,
         error: null,
         refused: null,
@@ -324,19 +334,19 @@ export const SettingsPageNoDeps = Html.component({
         : Details(h, { class: inCard })
             .attr("data-slot", "choice")
             .children(
-              !listed && [
-                Detail(h, {
-                  label: "Growth",
-                  value: channelName(choice.growth.name),
+              !listed &&
+                destinations.map((channel) => {
+                  const selected = choice[channel];
+                  return Detail(h, {
+                    label: routes[channel].label,
+                    value:
+                      selected !== null
+                        ? channelName(selected.name)
+                        : channel === "deploys"
+                          ? "Off"
+                          : `Same as default (${channelName(choice.growth.name)})`,
+                  });
                 }),
-                Detail(h, {
-                  label: "Alerts",
-                  value:
-                    choice.alerts === null
-                      ? `Same as growth (${channelName(choice.growth.name)})`
-                      : channelName(choice.alerts.name),
-                }),
-              ],
               Detail(h, {
                 label: "Chosen",
                 value: `${Format.ago(now, choice.chosenAt)} by ${choice.chosenBy}`,
@@ -355,7 +365,7 @@ export const SettingsPageNoDeps = Html.component({
         );
       }
       const picks = picksOf(model, choice);
-      const refusedFor = (channel: "growth" | "alerts") =>
+      const refusedFor = (channel: Destination) =>
         model.refused?.refusals.some((each) => each.channel === channel) ??
         false;
       const someOutside = channels.channels.some((each) => !each.member);
@@ -366,41 +376,28 @@ export const SettingsPageNoDeps = Html.component({
         .attr("data-slot", "channels")
         .children(
           h.div.class(cn("grid grid-cols-2 gap-4 max-sm:grid-cols-1")).children(
-            ChannelSelect(h, {
-              key: "growth",
-              props: {
-                label: "Growth",
-                tip: growthCarries,
-                value: picks.growth,
-                placeholder: "Pick a channel",
-                options: channelOptions(
-                  channels.channels,
-                  choice?.growth ?? null,
-                ),
-                invalid: refusedFor("growth"),
-              },
-              onEmit: {
-                Picked: ({ value: picked }) =>
-                  SettingsPageMessage.PickedGrowthChannel({ value: picked }),
-              },
-            }),
-            ChannelSelect(h, {
-              key: "alerts",
-              props: {
-                label: "Alerts",
-                tip: alertsCarries,
-                value: picks.alerts,
-                placeholder: "Same as growth",
-                options: alertsOptions(
-                  channels.channels,
-                  choice?.alerts ?? null,
-                ),
-                invalid: refusedFor("alerts"),
-              },
-              onEmit: {
-                Picked: ({ value: picked }) =>
-                  SettingsPageMessage.PickedAlertsChannel({ value: picked }),
-              },
+            destinations.map((channel) => {
+              const selected = choice?.[channel] ?? null;
+              return ChannelSelect(h, {
+                key: channel,
+                props: {
+                  ...routes[channel],
+                  value: picks[channel],
+                  placeholder: "Pick a channel",
+                  options:
+                    channel === "growth"
+                      ? channelOptions(channels.channels, selected)
+                      : optionalOptions(channel, channels.channels, selected),
+                  invalid: refusedFor(channel),
+                },
+                onEmit: {
+                  Picked: ({ value: picked }) =>
+                    SettingsPageMessage.PickedChannel({
+                      channel,
+                      value: picked,
+                    }),
+                },
+              });
             }),
           ),
           (someOutside || !channels.complete) &&

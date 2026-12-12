@@ -28,18 +28,24 @@ const Row = Schema.Struct({
   growthName: Schema.String,
   alertsId: Schema.NullOr(Schema.String),
   alertsName: Schema.NullOr(Schema.String),
+  usageId: Schema.NullOr(Schema.String),
+  usageName: Schema.NullOr(Schema.String),
+  deploysId: Schema.NullOr(Schema.String),
+  deploysName: Schema.NullOr(Schema.String),
   chosenAt: Schema.DateTimeUtcFromMillis,
   chosenBy: Schema.String,
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
 
+const destination = (id: string | null, name: string | null) =>
+  id === null ? null : new ChosenChannel({ id, name: name ?? "" });
+
 const choiceOf = (row: typeof Row.Type): ChannelChoice =>
   new ChannelChoice({
     growth: new ChosenChannel({ id: row.growthId, name: row.growthName }),
-    alerts:
-      row.alertsId === null
-        ? null
-        : new ChosenChannel({ id: row.alertsId, name: row.alertsName ?? "" }),
+    alerts: destination(row.alertsId, row.alertsName),
+    usage: destination(row.usageId, row.usageName),
+    deploys: destination(row.deploysId, row.deploysName),
     at: row.chosenAt,
     by: row.chosenBy,
   });
@@ -57,6 +63,10 @@ export const layer = Layer.effect(
             growthName: noticeChannels.growthName,
             alertsId: noticeChannels.alertsId,
             alertsName: noticeChannels.alertsName,
+            usageId: noticeChannels.usageId,
+            usageName: noticeChannels.usageName,
+            deploysId: noticeChannels.deploysId,
+            deploysName: noticeChannels.deploysName,
             chosenAt: noticeChannels.chosenAt,
             chosenBy: noticeChannels.chosenBy,
           })
@@ -77,6 +87,10 @@ export const layer = Layer.effect(
         growthName: choice.growth.name,
         alertsId: choice.alerts?.id ?? null,
         alertsName: choice.alerts?.name ?? null,
+        usageId: choice.usage?.id ?? null,
+        usageName: choice.usage?.name ?? null,
+        deploysId: choice.deploys?.id ?? null,
+        deploysName: choice.deploys?.name ?? null,
         chosenAt: DateTime.toEpochMillis(choice.at),
         chosenBy: choice.by,
       };

@@ -8,7 +8,7 @@ under Observability.
 
 **What is built.** Slice 1: the shape below, the notices queue, the
 notifier Worker, the Slack adapter, and the first two kinds, `SignedUp`
-and `WorkspaceCreated`. And each deploy of `prod` posts its outcome.
+and `WorkspaceCreated`. A deploy of `prod` can post its outcome.
 Slice 2: an environment's milestones, `FirstRequest`, `FirstDelivery` and
 `MachineLinked`. Slice 3: the operator audit, `OperatorActed` and
 `OperatorSignedIn`. Slice 4: the notifier's scheduled jobs, the daily
@@ -115,12 +115,19 @@ JSON form (`Schema.toCodecJson(Notice)`).
 
 ## Channels and settings
 
-Two channels:
+Operators choose four destinations in Settings.
 
-- `growth`: sign-ups, new workspaces, an environment's milestones, what
-  operators did, the daily digest, and each deploy. Read when convenient.
-- `alerts`: the scheduled checks' findings, and when one is over; and
-  the errors the other Workers have. Read now.
+- **Default** (`growth` in the API) receives operator actions and sign-ins.
+- **Usage** (`usage`) receives sign-ups, new workspaces, first webhooks,
+  first deliveries, first machines and the daily digest.
+- **Alerts** (`alerts`) receives findings, recoveries and Worker errors.
+- **Deploys** (`deploys`) receives production deploy starts and outcomes.
+
+Usage and Alerts each use Default unless given their own channel. Deploys
+is off until explicitly set. Existing choices keep their original Default
+and Alerts channels. The notifier acknowledges unrouted deploys without
+posting them or looking up an old thread. Choosing a destination later
+does not replay them.
 
 The notifier posts as a Slack app, through Slack's Web API
 (`adapters/slack/src/SlackApi.ts`): `chat.postMessage` for a message, and
@@ -163,9 +170,9 @@ or why Slack could not say: unreachable, or refused, as an app without the
 read scopes is with `missing_scope`), the channels it can see (public and
 private, not archived, by name, each with whether the app is in it; at
 most a thousand, five pages of 200, and it says when there were more), and
-the choice. `PUT /v1/settings/slack` takes the growth channel's ID, the
-alerts channel's or none (alerts then go to the growth channel), and a
-reason. It asks Slack for the channels again first, and refuses (400,
+the choice. `PUT /v1/settings/slack` takes the default channel's ID in
+`growth`, IDs or null for `alerts`, `usage` and `deploys`, and a reason.
+An older request omitting `usage` and `deploys` selects their defaults. It asks Slack for the channels again first, and refuses (400,
 saying which and why) one Slack does not list (it does not exist, is
 archived, or is private without the app in it) or one the app is not in:
 invite the app there first. Then it writes the choice inside the operator
@@ -183,8 +190,7 @@ notice from before the choice is not kept for it. A choice that cannot be
 read fails the notice, which the queue tries again, as it does a Slack
 that cannot take it now: the database may be back soon. The notice that
 channels were chosen reads the choice as it is now, past the cache, so it
-is the first posted where the choice says: that post is the sign the new
-channels work.
+is posted to the new default channel. It confirms that destination only.
 
 ### Making the app
 
@@ -207,8 +213,9 @@ interactivity, so Slack never calls it and it has no address of its own.
 3. Copy its Bot User OAuth Token, from OAuth & Permissions: that is
    `DURABLEHOOKS_SLACK_BOT_TOKEN`. Run the bootstrap with it, and deploy.
 4. In each channel it should post to, `/invite @Durablehooks`.
-5. In the control plane, under Settings, choose the growth channel and,
-   if alerts should go elsewhere, the alerts channel.
+5. In the control plane, under Settings, choose Default. To keep the
+   feeds separate, choose a channel for each of Usage, Alerts and Deploys.
+   Invite the app to each channel first.
 
 An app made from the manifest before it had the two read scopes lists no
 channels (Slack answers `missing_scope`, which the Settings screen says):
@@ -250,21 +257,21 @@ no bare address there is made a link either, and no link is unfurled
 
 | Kind               | Sent by                                                                                           | When                                                                | Channel | Repeats               |
 | ------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------- | --------------------- |
-| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)                   | An account is made                                                  | growth  | Each one              |
-| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`                          | A workspace is made, from the dashboard, `dh` or the API            | growth  | Each one              |
-| `FirstRequest`     | The environment's object, after `receive` or a check again (`apps/environment/src/Milestones.ts`) | An environment takes its first webhook from a sender, not held      | growth  | Never                 |
-| `FirstDelivery`    | The environment's object, after an attempt is recorded                                            | An environment's first delivery is delivered                        | growth  | Never                 |
-| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)                         | An environment is listened to from a machine, the first time        | growth  | Never                 |
+| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)                   | An account is made                                                  | usage   | Each one              |
+| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`                          | A workspace is made, from the dashboard, `dh` or the API            | usage   | Each one              |
+| `FirstRequest`     | The environment's object, after `receive` or a check again (`apps/environment/src/Milestones.ts`) | An environment takes its first webhook from a sender, not held      | usage   | Never                 |
+| `FirstDelivery`    | The environment's object, after an attempt is recorded                                            | An environment's first delivery is delivered                        | usage   | Never                 |
+| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)                         | An environment is listened to from a machine, the first time        | usage   | Never                 |
 | `OperatorActed`    | The admin Worker, as the operator log's listener (`apps/admin/src/OperatorNotices.ts`)            | An operator's action in the log has ended                           | growth  | Each one              |
 | `OperatorSignedIn` | The admin Worker, as the operator log's listener                                                  | A sign-in to the control plane with an operator's address has ended | growth  | Each one              |
-| `Digest`           | The notifier, on its daily cron trigger, through the queue (`apps/notifier/src/Jobs.ts`)          | 08:10 UTC, for the 24 hours to 08:00                                | growth  | Daily                 |
+| `Digest`           | The notifier, on its daily cron trigger, through the queue (`apps/notifier/src/Jobs.ts`)          | 08:10 UTC, for the 24 hours to 08:00                                | usage   | Daily                 |
 | `Finding`          | The notifier, on its five-minute and hourly cron triggers, posted directly                        | A check finds something, new or still true after its cool-down      | alerts  | Per check's cool-down |
 | `Recovered`        | The notifier, as `Finding`                                                                        | A check of a state no longer finds it                               | alerts  | Each one              |
 | `ErrorsSeen`       | The notifier's `tail()` handler, through the queue (`apps/notifier/src/Tail.ts`)                  | Another Worker's invocation had an error; never posted as it is     | alerts  | Not posted            |
 | `NewErrors`        | The notifier's queue consumer, posted directly (`ErrorAlerts.seen`)                               | An error's signature is new, or silent for six hours before         | alerts  | Once per signature    |
 | `ErrorsRolledUp`   | The notifier, on its hourly cron trigger, posted directly (`ErrorAlerts.rollUp`)                  | Signatures already said kept happening                              | alerts  | Hourly, while they do |
-| `DeployStarted`    | CI, `.github/workflows/deploy.yml`, through the queue over Cloudflare's API                       | A deploy of `prod` starts                                           | growth  | Each one              |
-| `DeployEnded`      | CI, as `DeployStarted`                                                                            | A deploy of `prod` has ended, however it ended                      | growth  | Each one              |
+| `DeployStarted`    | CI, `.github/workflows/deploy.yml`, through the queue over Cloudflare's API                       | A deploy of `prod` starts                                           | deploys | Each one              |
+| `DeployEnded`      | CI, as `DeployStarted`                                                                            | A deploy of `prod` has ended, however it ended                      | deploys | Each one              |
 
 ### `SignedUp`
 
@@ -309,7 +316,7 @@ a second).
 
 Three moments that say a new environment is being used: its first
 webhook, its first delivery, its first machine. Each is told once for
-good, to the growth channel, and none says anything of the webhook, the
+good, to the usage channel, and none says anything of the webhook, the
 destination or the machine.
 
 Each carries the environment's identifier and when. Its object knows no
@@ -429,7 +436,7 @@ thing the directory no longer has (an environment just deleted) is named
 by the log's label or identifier. A sign-up address is its own name, and
 a run of the canary (`canary.run`) the scenarios it asked for, or "every
 scenario", and a choice of Slack's channels (`slack.channels`) the names
-the log kept ("#growth, alerts to #alerts"). Re-encrypting every environment's secrets under the sealing
+the log kept ("#growth, alerts to #alerts, usage to #usage, deploys to #dplo"). Re-encrypting every environment's secrets under the sealing
 key (`secrets-key.reseal`) names no target, and the log records it a
 page of the walk at a time, so a walk is told once per page, each with
 the same reason. And
@@ -514,7 +521,7 @@ anyway, so each job logs its own.)
 
 ### The digest
 
-`Digest`, to growth, once a day: the 24 hours to 08:00 UTC against the
+`Digest`, to usage, once a day: the 24 hours to 08:00 UTC against the
 24 before.
 
 - From the directory: sign-ups and workspaces made (counted since each
@@ -978,7 +985,7 @@ model of the service and a stand-in for Slack.
 
 ## The deploy's own line
 
-Each deploy of `prod` is one message in the growth channel, posted as it
+With Deploys set, each deploy of `prod` is one message in that channel, posted as it
 starts and edited to how it ended. CI does not post it: it holds neither
 Slack's token nor a channel, so a channel changed in the control plane
 needs nothing from GitHub. `.github/workflows/deploy.yml` puts two notices

@@ -1241,10 +1241,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                     });
                   }),
                 );
-                const checked = checkChoice(listing, {
-                  growth: payload.growth,
-                  alerts: payload.alerts,
-                });
+                const checked = checkChoice(listing, payload);
                 if (checked._tag === "Refused") {
                   return yield* new SlackChannelRefused({
                     refusals: checked.refusals,
@@ -1254,6 +1251,8 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                 const chosen = new ChannelChoice({
                   growth: checked.growth,
                   alerts: checked.alerts,
+                  usage: checked.usage,
+                  deploys: checked.deploys,
                   at: yield* DateTime.now,
                   by: operator.email,
                 });

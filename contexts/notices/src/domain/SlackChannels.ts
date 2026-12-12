@@ -7,8 +7,7 @@
  * so a channel is changed without a deploy. It names each channel by its
  * ID, which stays the same when the channel is renamed, and keeps the name
  * it had when it was chosen, for the control plane and the Log to show.
- * Alerts have a channel of their own, or none, and then go to the growth
- * channel's.
+ * Usage and alerts default to growth. Deploys are silent unless routed.
  *
  * Slack is asked for the channels the app can see (`ListedChannel`) when
  * the choice is shown and again when it is made: a channel is taken only
@@ -46,16 +45,24 @@ export class ChannelChoice extends Schema.Class<ChannelChoice>(
   growth: ChosenChannel,
   /** Alerts' own channel, or null: then alerts go to the growth channel. */
   alerts: Schema.NullOr(ChosenChannel),
+  usage: Schema.NullOr(ChosenChannel),
+  deploys: Schema.NullOr(ChosenChannel),
   at: Schema.DateTimeUtc,
   /** The address of the operator who chose them. */
   by: Schema.String,
 }) {}
 
+/** Only the destinations, without the time and operator recorded on save. */
+export type Destinations = Pick<ChannelChoice, Channel>;
+
 /** The Slack channel ID a channel's notices are posted to under a choice. */
-export const channelIdOf = (choice: ChannelChoice, channel: Channel): string =>
-  channel === "alerts" && choice.alerts !== null
-    ? choice.alerts.id
-    : choice.growth.id;
+export const channelIdOf = (
+  choice: ChannelChoice,
+  channel: Channel,
+): string | null =>
+  channel === "deploys"
+    ? (choice.deploys?.id ?? null)
+    : (choice[channel] ?? choice.growth).id;
 
 /**
  * The action an operator's choice is recorded as in the operator log. The
@@ -119,10 +126,12 @@ export interface Refusal {
   readonly name: string | null;
 }
 
-/** What an operator asks for: a channel's ID for each, alerts' optional. */
+/** The default is required. Other destinations may be left unset. */
 export interface Asked {
   readonly growth: string;
   readonly alerts: string | null;
+  readonly usage?: string | null;
+  readonly deploys?: string | null;
 }
 
 /**
@@ -133,11 +142,7 @@ export const check = (
   listing: ChannelListing,
   asked: Asked,
 ):
-  | {
-      readonly _tag: "Chosen";
-      readonly growth: ChosenChannel;
-      readonly alerts: ChosenChannel | null;
-    }
+  | (Destinations & { readonly _tag: "Chosen" })
   | { readonly _tag: "Refused"; readonly refusals: ReadonlyArray<Refusal> } => {
   const byId = new Map(listing.channels.map((each) => [each.id, each]));
   const refusals: Array<Refusal> = [];
@@ -160,14 +165,17 @@ export const check = (
   };
   const growth = take("growth", asked.growth);
   const alerts = asked.alerts === null ? null : take("alerts", asked.alerts);
+  const usage = asked.usage == null ? null : take("usage", asked.usage);
+  const deploys = asked.deploys == null ? null : take("deploys", asked.deploys);
   return growth === null || refusals.length > 0
     ? { _tag: "Refused", refusals }
-    : { _tag: "Chosen", growth, alerts };
+    : { _tag: "Chosen", growth, alerts, usage, deploys };
 };
 
 /** A refusal in a sentence, naming the channel and what to do. */
 export const refusalWords = (refusal: Refusal): string => {
-  const which = refusal.channel === "growth" ? "The growth" : "The alerts";
+  const which =
+    refusal.channel === "growth" ? "The default" : `The ${refusal.channel}`;
   return refusal.reason === "not-found"
     ? `${which} channel ${refusal.id} is not one the app can see: it does not exist, is archived, or is private and the app is not in it.`
     : `${which} channel #${refusal.name ?? refusal.id} does not have the app in it: invite the app to #${refusal.name ?? refusal.id} first (/invite @Durablehooks).`;
@@ -180,13 +188,18 @@ const maxLabel = 128;
  * What the operator log keeps as the choice's target's label: the names
  * chosen, cut to what the log keeps.
  */
-export const choiceLabel = (choice: {
-  readonly growth: ChosenChannel;
-  readonly alerts: ChosenChannel | null;
-}): string => {
-  const label =
+export const choiceLabel = (choice: Destinations): string => {
+  const label = [
+    `#${choice.growth.name}`,
     choice.alerts === null
-      ? `#${choice.growth.name}, alerts there too`
-      : `#${choice.growth.name}, alerts to #${choice.alerts.name}`;
+      ? "alerts there too"
+      : `alerts to #${choice.alerts.name}`,
+    choice.usage === null
+      ? "usage there too"
+      : `usage to #${choice.usage.name}`,
+    choice.deploys === null
+      ? "deploys off"
+      : `deploys to #${choice.deploys.name}`,
+  ].join(", ");
   return label.length <= maxLabel ? label : `${label.slice(0, maxLabel - 1)}…`;
 };

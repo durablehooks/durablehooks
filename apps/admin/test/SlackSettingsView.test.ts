@@ -18,14 +18,26 @@ const alerts = new ChosenChannel({ id: "G0ALERTS01", name: "alerts" });
 describe("SlackSettingsView", () => {
   test("a choice is one target, labelled with the names chosen", () => {
     expect(String(SlackSettingsView.choiceAction)).toBe("slack.channels");
-    expect(SlackSettingsView.choiceTarget({ growth, alerts })).toEqual({
+    expect(
+      SlackSettingsView.choiceTarget({
+        growth,
+        alerts,
+        usage: null,
+        deploys: null,
+      }),
+    ).toEqual({
       kind: "slack",
       id: "channels",
-      label: "#growth, alerts to #alerts",
+      label: "#growth, alerts to #alerts, usage there too, deploys off",
     });
-    expect(SlackSettingsView.choiceTarget({ growth, alerts: null }).id).toBe(
-      "channels",
-    );
+    expect(
+      SlackSettingsView.choiceTarget({
+        growth,
+        alerts: null,
+        usage: null,
+        deploys: null,
+      }).id,
+    ).toBe("channels");
   });
 
   test("Slack's failures are a kind and a code, and a sentence", () => {
