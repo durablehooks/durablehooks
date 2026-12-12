@@ -15,9 +15,9 @@
  *   now, never as the notifier kept it, so it is posted where the new
  *   choice says: that post is the confirmation the choice works.
  *
- * - Deploys read the current choice and retry a failed thread lookup.
- *   Only a start in the current channel may receive a reply or edit.
- * - Otherwise a lookup that fails is logged, and the notice is worded without it:
+ * - Deploys bypass the cache before each post and edit. Only a start
+ *   in the current channel may receive a reply or edit.
+ * - A lookup that fails is logged, and the notice is worded without it:
  *   a notice that reads a little less well is worth more than none. A
  *   thread that cannot be looked up is the same: the notice is posted as a
  *   message of its own.
@@ -61,6 +61,14 @@ export class Announcer extends Context.Service<
       const lookups = yield* NoticeFacts;
       const threads = yield* Threads;
       const choices = yield* ChannelChoices;
+      const currentDeployChannel = choices.readNow.pipe(
+        Effect.map(
+          Option.match({
+            onNone: () => null,
+            onSome: (choice) => channelIdOf(choice, "deploys"),
+          }),
+        ),
+      );
 
       /** A step after the post: its failure is logged, and passed over. */
       const passOver =
@@ -95,9 +103,8 @@ export class Announcer extends Context.Service<
           ).pipe(Effect.annotateLogs("durablehooks.notice.kind", notice._tag));
           return;
         }
-        // Where this notice goes now.
-        const here = channelIdOf(chosen.value, channel);
-        if (here === null) return;
+        const destination = channelIdOf(chosen.value, channel);
+        if (destination === null) return;
         const facts = yield* lookups
           .factsFor(notice)
           .pipe(
@@ -113,18 +120,21 @@ export class Announcer extends Context.Service<
         const found: Option.Option<Thread> =
           key === null
             ? Option.none()
-            : notice._tag === "DeployEnded"
-              ? yield* threads.find(key)
-              : yield* threads
-                  .find(key)
-                  .pipe(
-                    Effect.catchCause((cause) =>
-                      Effect.logWarning(
-                        "the thread a notice replies in could not be looked up; it is posted as a message of its own",
-                        cause,
-                      ).pipe(Effect.as(Option.none<Thread>())),
-                    ),
-                  );
+            : yield* threads
+                .find(key)
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning(
+                      "the thread a notice replies in could not be looked up; it is posted as a message of its own",
+                      cause,
+                    ).pipe(Effect.as(Option.none<Thread>())),
+                  ),
+                );
+        // A save during lookup can move or disable deploys. Match the
+        // thread against the destination read immediately before posting.
+        const here =
+          channel === "deploys" ? yield* currentDeployChannel : destination;
+        if (here === null) return;
         const thread = Option.filter(
           found,
           (root) => root.ref.channel === here,
@@ -199,14 +209,21 @@ export class Announcer extends Context.Service<
               ).pipe(Effect.as([...notes, line])),
             ),
           );
-          yield* slack
-            .update(ref, withNotes(first, after))
-            .pipe(
-              passOver(
-                "the first message of a thread could not be edited",
-                notice,
-              ),
-            );
+          // The outcome is already posted. A changed or unreadable route
+          // skips only the edit, never replaying the accepted post.
+          yield* Effect.gen(function* () {
+            if (
+              channel === "deploys" &&
+              (yield* currentDeployChannel) !== ref.channel
+            )
+              return;
+            yield* slack.update(ref, withNotes(first, after));
+          }).pipe(
+            passOver(
+              "the first message of a thread could not be edited",
+              notice,
+            ),
+          );
         }
 
         // After delivery, forget only the start we looked up. A replacement

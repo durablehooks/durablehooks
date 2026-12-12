@@ -467,7 +467,9 @@ tests set. The API, ingest and admin Workers all read that switch.
   Nothing is posted while nothing is chosen.
   A deploy notice can reply to or edit a start only in the configured
   Deploys channel. The queue accepts no commands to edit a message in a
-  previous channel. Disabling Deploys suppresses both posts and edits.
+  previous channel. Each post and edit checks the route independently.
+  Disabling Deploys suppresses writes from the next check onward.
+  A request that passed its check before a save can still finish.
 - **Secrets.** An environment's secrets are a source's (the provider's,
   which its webhooks are checked with) and a destination's (ours, which
   every delivery to it is signed with). Whoever may reach the environment

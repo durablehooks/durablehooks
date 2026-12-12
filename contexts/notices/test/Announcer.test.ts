@@ -29,6 +29,7 @@ import {
   SlackRejected,
   SlackUnavailable,
 } from "../src/application/Slack.ts";
+import { Threads } from "../src/application/Threads.ts";
 import { EnvironmentFacts, Facts } from "../src/domain/Facts.ts";
 import { CanaryDown } from "../src/domain/Found.ts";
 import {
@@ -162,7 +163,11 @@ const setup = Effect.fnUntraced(function* (
     Option.none(),
   );
   const threads = yield* MemoryThreads.make;
+  const attempted = yield* Ref.make<ReadonlyArray<string>>([]);
   const posted = yield* Ref.make<ReadonlyArray<Post>>([]);
+  // Simulate a save while the notifier is waiting on a thread operation.
+  const afterFind = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const afterNote = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const updated = yield* Ref.make<
     ReadonlyArray<{ ref: SlackRef; message: SlackMessage }>
   >([]);
@@ -184,6 +189,7 @@ const setup = Effect.fnUntraced(function* (
   const slack = Slack.of({
     post: (channel, message, postOptions) =>
       Effect.gen(function* () {
+        yield* Ref.update(attempted, (all) => [...all, channel]);
         const answer = yield* options.post ??
           Effect.map(Ref.get(posted), (all) =>
             Option.some(
@@ -217,7 +223,22 @@ const setup = Effect.fnUntraced(function* (
         }),
       ),
     ),
-    Layer.provide(threads.layer),
+    Layer.provide(
+      Layer.succeed(
+        Threads,
+        Threads.of({
+          ...threads.service,
+          find: (key) =>
+            threads.service
+              .find(key)
+              .pipe(Effect.tap(() => Effect.flatten(Ref.get(afterFind)))),
+          note: (ref, line) =>
+            threads.service
+              .note(ref, line)
+              .pipe(Effect.tap(() => Effect.flatten(Ref.get(afterNote)))),
+        }),
+      ),
+    ),
     Layer.provide(Layer.succeed(ChannelChoices, choices)),
   );
   const announcer = yield* Effect.provide(
@@ -229,6 +250,9 @@ const setup = Effect.fnUntraced(function* (
   const announce = (each: Notice) => Effect.exit(announcer.announce(each));
   return {
     announce,
+    attempted,
+    afterFind,
+    afterNote,
     posted,
     updated,
     threads,
@@ -407,23 +431,115 @@ describe("Announcer.announce", () => {
   });
 
   it.effect(
-    "a deploy result retries an unreadable start before posting in its new channel",
+    "an unreadable start still delivers a standalone result without deleting an unknown thread",
     () =>
       Effect.gen(function* () {
         const { threads, announce, end, posted, updated } = yield* crossing();
         yield* Ref.set(threads.failing, new Set(["find"] as const));
-        expect(Exit.isFailure(yield* announce(end))).toBe(true);
-        expect(yield* Ref.get(posted)).toHaveLength(1);
-        expect(yield* Ref.get(updated)).toHaveLength(0);
-        yield* Ref.set(threads.failing, new Set());
         expect(yield* announce(end)).toEqual(Exit.void);
-        expect((yield* Ref.get(posted)).map((p) => p.channel)).toEqual([
+        const posts = yield* Ref.get(posted);
+        expect(posts.map((p) => p.channel)).toEqual([
           "C0GROWTH01",
           "C0DEPLOY01",
         ]);
+        expect(posts[1]?.options?.thread).toBeUndefined();
         expect(yield* Ref.get(updated)).toHaveLength(0);
+        expect((yield* Ref.get(threads.rows)).has("deploy:42")).toBe(true);
       }),
   );
+
+  const duringRun = Effect.fnUntraced(function* () {
+    const state = yield* setup();
+    const save = (deploys: ChosenChannel | null) =>
+      Ref.set(
+        state.choice,
+        Effect.succeed(
+          Option.some(new ChannelChoice({ ...chosen(), deploys })),
+        ),
+      );
+    yield* save(chosen().growth);
+    yield* state.announce(new DeployStarted(run));
+    return {
+      ...state,
+      save,
+      end: new DeployEnded({ ...run, outcome: "failed", hint: null }),
+    };
+  });
+  const moved = new ChosenChannel({ id: "C0DEPLOY01", name: "dplo" });
+  for (const next of [moved, null]) {
+    it.effect(
+      `a save during lookup redirects the outcome to ${next?.name ?? "off"} before Slack is called`,
+      () =>
+        Effect.gen(function* () {
+          const { announce, end, attempted, posted, updated, afterFind, save } =
+            yield* duringRun();
+          yield* Ref.set(afterFind, save(next));
+          expect(yield* announce(end)).toEqual(Exit.void);
+          expect(yield* Ref.get(attempted)).toEqual(
+            next === null ? ["C0GROWTH01"] : ["C0GROWTH01", next.id],
+          );
+          expect((yield* Ref.get(posted))[1]?.options?.thread).toBeUndefined();
+          expect(yield* Ref.get(updated)).toEqual([]);
+        }),
+    );
+    it.effect(
+      `a save to ${next?.name ?? "off"} during note storage skips the edit without reposting`,
+      () =>
+        Effect.gen(function* () {
+          const {
+            announce,
+            end,
+            attempted,
+            updated,
+            afterNote,
+            save,
+            threads,
+          } = yield* duringRun();
+          yield* Ref.set(afterNote, save(next));
+          expect(yield* announce(end)).toEqual(Exit.void);
+          expect(yield* Ref.get(attempted)).toEqual([
+            "C0GROWTH01",
+            "C0GROWTH01",
+          ]);
+          expect(yield* Ref.get(updated)).toEqual([]);
+          expect((yield* Ref.get(threads.rows)).size).toBe(0);
+        }),
+    );
+  }
+  for (const step of ["lookup", "note"]) {
+    it.effect(
+      `an unreadable deploy route after ${step} prevents the next write and only retries an unposted outcome`,
+      () =>
+        Effect.gen(function* () {
+          const {
+            announce,
+            end,
+            attempted,
+            updated,
+            afterFind,
+            afterNote,
+            choice,
+          } = yield* duringRun();
+          yield* Ref.set(
+            step === "lookup" ? afterFind : afterNote,
+            Ref.set(
+              choice,
+              Effect.fail(
+                new PersistenceError({
+                  operation: "ChannelChoices.read",
+                  cause: "down",
+                }),
+              ),
+            ),
+          );
+          expect(Exit.isFailure(yield* announce(end))).toBe(step === "lookup");
+          expect(yield* Ref.get(attempted)).toHaveLength(
+            step === "lookup" ? 1 : 2,
+          );
+          expect(yield* Ref.get(updated)).toEqual([]);
+        }),
+    );
+  }
 
   it.effect(
     "a permanently refused result keeps the original association and sends nothing there",
@@ -434,21 +550,26 @@ describe("Announcer.announce", () => {
           ts: "1764504271.000001",
         });
         const first = yield* Ref.make(true);
-        const { threads, announce, end, posted, updated } = yield* crossing({
-          post: Effect.flatMap(Ref.getAndSet(first, false), (start) =>
-            start
-              ? Effect.succeed(Option.some(original))
-              : Effect.fail(
-                  new SlackRejected({
-                    status: 200,
-                    reason: "not_in_channel",
-                  }),
-                ),
-          ),
-        });
+        const { threads, announce, end, posted, updated, attempted } =
+          yield* crossing({
+            post: Effect.flatMap(Ref.getAndSet(first, false), (start) =>
+              start
+                ? Effect.succeed(Option.some(original))
+                : Effect.fail(
+                    new SlackRejected({
+                      status: 200,
+                      reason: "not_in_channel",
+                    }),
+                  ),
+            ),
+          });
         expect(yield* announce(end)).toEqual(Exit.void);
         expect(yield* Ref.get(posted)).toHaveLength(1);
         expect(yield* Ref.get(updated)).toHaveLength(0);
+        expect(yield* Ref.get(attempted)).toEqual([
+          original.channel,
+          "C0DEPLOY01",
+        ]);
         expect(
           Option.getOrThrow(yield* threads.service.find("deploy:42")).ref,
         ).toEqual(original);

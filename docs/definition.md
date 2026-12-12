@@ -258,7 +258,8 @@ edge).
   Older workers lose access to the original route at cutover. If a
   deploy changes channels mid-run, the original post stays unchanged.
   It records when the deploy started and links to the run for live status.
-  Only the current channel receives the outcome. Producers never
+  Each deploy post and edit uses the channel at its last route check.
+  A save cannot recall a request already in flight. Producers never
   call Slack, so a request never waits on it and objects still make no
   outgoing calls; only the notifier posts with the Slack app's token (the
   admin Worker holds it too, only to list the channels operators choose

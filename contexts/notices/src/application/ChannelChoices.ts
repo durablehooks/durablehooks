@@ -6,8 +6,8 @@
  *
  * Two reads, because the notifier keeps what it read for a while
  * (`CachedChannelChoices`): `read` may answer what was read up to that
- * long ago, and `readNow` always asks the database, for the notice that
- * says a choice was just made, which must go where the choice says.
+ * long ago. Deploy posts and edits and the notice of a new choice
+ * use `readNow`, which always asks the database.
  *
  * Each method is one statement: the control database holds no
  * transaction. A failure is a `PersistenceError`; the notifier tries the

@@ -9,8 +9,7 @@
  * workspaces'), and every key of one message carries the same notes.
  *
  * Each method is one statement: the control database holds no
- * transaction. Deploy outcomes retry an unreadable thread before posting.
- * Other notices can stand alone if their thread cannot be read.
+ * transaction. A notice stands alone if its thread cannot be read.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, Effect, Layer, Option } from "effect";

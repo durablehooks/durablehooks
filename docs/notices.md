@@ -907,9 +907,8 @@ method is one statement, a list of keys sent as one JSON value read with
 
 `Announcer.announce` words the notice, then:
 
-1. Finds the thread it replies in, if any. A deploy outcome retries a
-   failed lookup before posting so the start can still be closed.
-   Other failed lookups are logged and the notice is a message of its own. So is one whose
+1. Finds the thread it replies in, if any. A failed lookup is logged
+   and the notice is a message of its own. So is one whose
    thread is in another channel than the operators' choice names for it
    now (they chose another since): it is posted there instead, and the
    keys it is kept under move to it, so nothing more goes to the channel
@@ -1045,11 +1044,17 @@ on the notices queue, which the notifier posts like any other:
   may lack a permission and the bootstrap may need running
   (`bootstrap/src/CiDeployToken.ts`).
 
-Both notices bypass the channel cache. A start records when the deploy
-began and links to the run for live status. If Deploys changes mid-run,
-the result is a standalone message in the current channel. If Deploys
-is off, the notifier does nothing. Neither path replies in or edits the
-former channel, even on redelivery. There is no follow-up edit to retry.
+A start records when the deploy began and links to the run for live
+status. The notifier reads Deploys directly from the database after
+looking up the thread and before posting. A missing or unreadable thread,
+or one in a different channel, makes the result a standalone message.
+An unreadable route retries the notice. With Deploys off, nothing posts.
+
+After a reply, the notifier checks Deploys again before editing the start.
+If the route changed, was disabled or cannot be read, it skips the edit
+without reposting. Each Slack request uses the destination at its final
+route check. A save after that check cannot recall the request, which
+may finish after the save.
 
 After posting the outcome, the notifier forgets the thread key only if
 it still points to the start it read. A replacement start keeps its key.
