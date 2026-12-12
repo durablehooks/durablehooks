@@ -86,7 +86,9 @@ result instead.
 Managed replay confirms the service accepted the request. The CLI returns
 the reopened delivery, which can still contain its previous response.
 The MCP tool `replay_delivery` returns `accepted` and `deliveryId`.
-Use `dh deliveries get` or `get_delivery` to inspect the history.
+With a delivery ID, use `get_delivery` for the current status, attempt count
+and latest recorded outcome. To see individual attempts, run
+`dh deliveries get <delivery-id>` or call `get_timeline` with the request ID.
 A late response from an earlier send can update a later attempt, so confirm
 the effect in your handler before taking further action.
 

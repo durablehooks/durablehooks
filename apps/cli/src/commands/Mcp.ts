@@ -48,7 +48,7 @@ const tools = Toolkit.make(
   }).annotate(Tool.Readonly, true),
   Tool.make("replay_delivery", {
     description:
-      "Replay one delivery only after explicit approval. May duplicate side effects. Returns acceptance only. Use get_delivery to inspect history and confirm the effect in your handler.",
+      "Replay one delivery only after explicit approval. May duplicate side effects. Returns acceptance only. Check status with get_delivery and confirm the effect in your handler.",
     parameters: Schema.Struct({
       deliveryId: DeliveryId,
       confirmed: Schema.Literal(true),
@@ -160,7 +160,8 @@ const tools = Toolkit.make(
   Tool.make("get_delivery", {
     failure: Schema.String,
     success: DeliveryResult.Result,
-    description: "Check the status and attempt count of a delivery.",
+    description:
+      "Check the status, attempt count and latest recorded outcome by delivery ID. For individual attempts, call get_timeline with the request ID.",
     parameters: Schema.Struct({ deliveryId: DeliveryId }),
   }).annotate(Tool.Readonly, true),
 );
