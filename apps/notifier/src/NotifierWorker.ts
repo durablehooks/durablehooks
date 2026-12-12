@@ -53,7 +53,7 @@
  * trigger by hand.
  *
  * Everything is built here, once per isolate. Nothing kept between runs
- * holds work in flight (AGENTS.md, "A request never waits on work another
+ * holds work in flight (docs/pitfalls.md, "A request never waits on work another
  * request started"): the operators' list keeps only a list it finished
  * reading.
  */

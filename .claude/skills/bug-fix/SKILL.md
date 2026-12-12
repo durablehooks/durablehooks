@@ -1,6 +1,6 @@
 ---
 name: bug-fix
-description: How to fix a bug, a failing test, a CI failure or a flake in this repo. Reproduce it first, find the first place the system went wrong, fix it there and everywhere it repeats, and land the failing test before the fix. Use whenever something is broken, including a CI job that failed or a test that passes on retry.
+description: How to fix a bug, a failing test, a CI failure or a flake in this repo. Reproduce it first, find the first place the system went wrong, fix it there and everywhere it repeats, and show the regression failing before the fix. Use whenever something is broken, including a CI job that failed or a test that passes on retry.
 ---
 
 # Fix a bug
@@ -13,9 +13,9 @@ motivated.
 
 1. **Reproduce it.** On the layer where it happens: a unit test, the one
    integration file, or the one journey (AGENTS.md, "Verifying a change").
-   A CI failure starts from its log (`gh run view <run> --log-failed`; a
+   For CI, start with the failed job's log in the host's CI tools. A
    failed integration job uploads each lane's whole output, and a failed
-   end-to-end job every process's log). A test that passes on retry is a
+   end-to-end job every process's log. A test that passes on retry is a
    bug, not bad luck, and is never rerun to green: find what differs
    between the runs (ordering, the clock, another file of the lane, a
    port, a two-core runner's load beside the other lanes). If it will not
@@ -31,10 +31,10 @@ motivated.
      what made the state.
 3. **Fix the pattern, not the instance.** Search for every place with the
    same fault and fix those too.
-4. **Land the failing test first.** Commit the test that reproduces it,
-   failing, then the fix on top, so the history shows the test catching it.
-   Skip this only where the test would need a whole stack and a cheaper
-   check covers the same fault.
+4. **Show the regression first.** Run the smallest faithful reproducer
+   before the fix and keep the relevant failure output. Use the existing
+   failing test when it already proves the fault. The regression and fix
+   can land together.
 5. **Verify on the same layer** the bug appeared on. Unit tests passing is
    not the bug gone when it was seen in an integration file or a journey.
 6. **Ask whether it can happen again.** If the mistake could be made again

@@ -6,7 +6,7 @@
  * (docs/definition.md, "Tenancy"), and another tenant's rows are not in the
  * database being queried ("Architecture"). A refusal never says whether the
  * thing exists: to someone without access, an environment that is not
- * theirs and one that was never created look the same (AGENTS.md, "Who may
+ * theirs and one that was never created look the same (docs/authorization.md, "Who may
  * do what"; the rules' own module comment). So every refusal here is
  * compared with the answer to a made-up identifier, and must be the same,
  * status and words.
