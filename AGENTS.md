@@ -10,7 +10,8 @@ Paths and commands in this guide start at the repository root.
 - Reviews and exploration are read-only. Report findings with evidence.
   For implementation, edit and verify the requested change. When asked to
   ship or work on a PR, follow [ship](.claude/skills/ship/SKILL.md) through
-  CI. Opening a PR does not authorize merging, deploying or publishing.
+  CI and CodeRabbit review. Opening a PR does not authorize merging,
+  deploying or publishing.
 - In a fresh worktree, use the Bun build pinned in `package.json`
   (`packageManager`). Run `bun install --frozen-lockfile`. See
   [setup](CONTRIBUTING.md) for installation and local services.
