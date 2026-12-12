@@ -1,13 +1,9 @@
+// Partition the integration lanes across two CI runners. Hosted and billing
+// hash passwords for several accounts in a single test. Sharing CPU with
+// another stack can push those tests past their three-second budget.
 import { names, type LaneName } from "../test/integration/Lanes.ts";
 
-// In Actions, hosted (~61s) needs the CPU during its three-second test
-// budgets. Two smaller lanes (~21s) follow it. The rest take ~160s in
-// aggregate, shared by two workers. New lanes land in the parallel set.
-const serial: ReadonlyArray<LaneName> = [
-  "hosted",
-  "destinations",
-  "usage-object",
-];
+const serial: ReadonlyArray<LaneName> = ["hosted", "billing", "usage-object"];
 
 export const shard = (name: string) => {
   if (name !== "serial" && name !== "parallel") {

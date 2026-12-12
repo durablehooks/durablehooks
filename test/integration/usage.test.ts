@@ -467,15 +467,23 @@ test(
       { concurrency: "unbounded" },
     );
 
-    // Every tenant's: the lane's other files' tenants share the stack, and
-    // what they made may still be counted, so the Overview holds at least
-    // these six more. That each is counted once is this workspace's own
-    // totals, read exactly below.
-    const expected = plus(before.totals, delivered(6));
-    const after = yield* eventually(overviewOf(cookie), (overview) =>
-      atLeast(overview.totals, expected),
+    // Reports from earlier files on this stack can also raise the Overview
+    // by six. Wait for both of our workspaces to report their own deliveries.
+    const [busyUsage] = yield* Effect.all(
+      [
+        eventually(workspaceUsageOf(cookie, busy.workspace.id), (usage) =>
+          same(usage.totals, delivered(5)),
+        ),
+        eventually(workspaceUsageOf(cookie, quiet.workspace.id), (usage) =>
+          same(usage.totals, delivered(1)),
+        ),
+      ],
+      { concurrency: "unbounded" },
     );
+    const expected = plus(before.totals, delivered(6));
+    const after = yield* overviewOf(cookie);
 
+    expect(atLeast(after.totals, expected)).toBe(true);
     expect(after.window).toBe("24h");
     expect(after.grain).toBe("hour");
     expect(after.series).toHaveLength(24);
@@ -576,7 +584,6 @@ test(
     }
 
     // One workspace: each environment apart, and their sum.
-    const busyUsage = yield* workspaceUsageOf(cookie, busy.workspace.id);
     expect(busyUsage.name).toBe("busy Ltd");
     expect(busyUsage.totals).toEqual(delivered(5));
     expect(busyUsage.previousTotals).toEqual({});
