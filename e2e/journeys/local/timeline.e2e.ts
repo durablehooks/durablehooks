@@ -162,6 +162,17 @@ browserJourney(
       yield* page.resize(1280, 900);
       const requestPage = `${open.webUrl}/app/env/${environment}/requests/${requestId}`;
       yield* page.navigate(requestPage);
+      yield* page.shows('[aria-label="Copy for agent"]', "10 seconds");
+      const summary = yield* dh.run(
+        "timeline",
+        requestId,
+        "--summary",
+        "--json",
+      );
+      expect(summary.code).toBe(0);
+      expect(summary.stdout).toContain("delivered");
+      expect(summary.stdout).not.toContain("http");
+      expect(summary.stdout).not.toContain("invoice.paid");
       const axis = "[data-slot=timeline-axis]";
       expect(
         yield* page.shows(

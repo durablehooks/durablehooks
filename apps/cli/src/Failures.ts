@@ -49,6 +49,7 @@ import type { SignInError } from "./DeviceSignIn.ts";
 import { localStack, type SessionEnded } from "./Dh.ts";
 import type { CheckAgainUsage } from "./CheckAgain.ts";
 import type { ReplayUsage } from "./Replay.ts";
+import type { CommandProblem } from "./CommandResult.ts";
 import type { TriggerUsage } from "./Trigger.ts";
 import type { SecretsUsage } from "./Secrets.ts";
 import {
@@ -135,6 +136,7 @@ export type Failure =
   | VerifyUsage
   | ReplayUsage
   | CheckAgainUsage
+  | CommandProblem
   | TriggerUsage
   | TestEventRefused
   | EnvironmentPaused
@@ -239,6 +241,7 @@ export const handled = <A, R>(
       VerifyUsage: (error) => exitWith(error.message),
       ReplayUsage: (error) => exitWith(error.message),
       CheckAgainUsage: (error) => exitWith(error.message),
+      CommandProblem: (error) => exitWith(error.message),
       TriggerUsage: (error) => exitWith(error.message),
       TestEventRefused: (error) => exitWith(`Not sent: ${error.message}`),
       EnvironmentPaused: () =>

@@ -16,6 +16,11 @@ import { Fault } from "@durablehooks/signatures/domain/Fault";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
+import * as DeliveryResult from "../DeliveryResult.ts";
+import * as Dev from "../Development.ts";
+import { problem } from "../CommandResult.ts";
+import * as Project from "../ProjectFixtures.ts";
+import { report } from "./Development.ts";
 import * as Body from "../Body.ts";
 import {
   actedOnEnvironment,
@@ -52,12 +57,34 @@ export const trigger = Command.make(
         "Source to send from; its secret signs the event",
       ),
       Argument.withSchema(SourceName),
+      Argument.optional,
     ),
     event: Argument.String("event").pipe(
       Argument.withDescription(
         "Event name, such as invoice.paid (omit to list them, or send a sample)",
       ),
       Argument.optional,
+    ),
+    hosted: Flag.Boolean("hosted").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Use the configured API even when this directory has a dh dev session",
+      ),
+    ),
+    wait: Flag.Boolean("wait").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Wait for the first delivery attempt at each destination",
+      ),
+    ),
+    repeat: Flag.Int("repeat").pipe(
+      Flag.withSchema(Project.Copies),
+      Flag.withDescription("Send the same local delivery 1 to 20 times"),
+      Flag.withDefault(1),
+    ),
+    seed: Flag.String("seed").pipe(
+      Flag.withDescription("Reuse generated resource IDs in local fixtures"),
+      Flag.optional,
     ),
     list: Flag.Boolean("list").pipe(
       Flag.withDescription("List the source's events"),
@@ -86,8 +113,62 @@ export const trigger = Command.make(
       Flag.atLeast(0),
     ),
   },
-  Effect.fn(function* ({ source, event, list, as, fault, data, header }) {
+  Effect.fn(function* ({
+    source: given,
+    event,
+    list,
+    as,
+    fault,
+    data,
+    header,
+    hosted,
+    wait,
+    repeat,
+    seed,
+  }) {
     const added = yield* Effect.fromResult(Send.headers(header));
+    const flags = yield* dh;
+    if (flags.local && hosted)
+      return yield* problem("Choose --local or --hosted.");
+    const session = flags.local || hosted ? undefined : yield* Dev.current;
+    if (session) {
+      const chosen = Option.getOrElse(given, () => session.source);
+      if (Option.isSome(as))
+        return yield* problem(
+          "Use dh dev --as to select the development signing scheme.",
+        );
+      if (list || (Option.isNone(event) && Option.isNone(data))) {
+        const rows = yield* Project.list(chosen);
+        return yield* show(
+          Project.Listed,
+          rows,
+          (rs) =>
+            rs.map((r) => r.event + "  " + r.description).join("\n") ||
+            "Supply --data or create a project fixture.",
+        );
+      }
+      const body = Option.isSome(data)
+        ? yield* textOf(
+            yield* Body.read(Send.bodySource(data.value), Effect.succeed("")),
+          )
+        : undefined;
+      return yield* report(
+        yield* Dev.send({
+          source: chosen,
+          event: Option.getOrUndefined(event),
+          headers: added,
+          data: body,
+          repeat,
+          seed: Option.getOrUndefined(seed),
+          fault: Option.getOrUndefined(fault),
+        }),
+      );
+    }
+    if (Option.isNone(given) || repeat !== 1 || Option.isSome(seed))
+      return yield* problem(
+        "Specify a source, or start local simulation with dh dev --to localhost:3000/webhooks.",
+      );
+    const source = given.value;
     const environmentId = yield* environment;
     const api = yield* client;
     // The preset the source verifies as, if any: whose events it is
@@ -105,9 +186,12 @@ export const trigger = Command.make(
     const provider = yield* Effect.fromResult(
       Trigger.providerOf({ as, preset }),
     );
-    const chosen = yield* Effect.fromResult(
-      Trigger.choose({ source, event, list, provider }),
-    );
+    const chosen =
+      Option.isSome(data) && Option.isNone(event) && !list
+        ? { _tag: "Sample" as const }
+        : yield* Effect.fromResult(
+            Trigger.choose({ source, event, list, provider }),
+          );
     if (chosen._tag === "List") {
       const root = yield* dh;
       if (root.json) {
@@ -153,6 +237,14 @@ export const trigger = Command.make(
       },
     });
     yield* actedOnEnvironment(environmentId);
+    if (wait && !received.held) {
+      const results = yield* Effect.forEach(
+        received.deliveries,
+        (id) => DeliveryResult.wait(api, environmentId, id),
+        { concurrency: 10 },
+      );
+      return yield* DeliveryResult.report(received.id, results);
+    }
     yield* show(answerOf(endpoints.test), received, (shown) =>
       Trigger.received(shown, source),
     );

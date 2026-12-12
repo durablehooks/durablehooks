@@ -11,6 +11,7 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { Ago } from "../Ago.ts";
+import * as DeliveryResult from "../DeliveryResult.ts";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
 import {
   actedOnEnvironment,
@@ -62,6 +63,34 @@ const list = Command.make(
   Command.withAlias("ls"),
 );
 
+const count = Command.make(
+  "count",
+  {
+    status: Flag.Literals("status", DeliveryStatus.literals),
+    destination: Flag.String("destination").pipe(Flag.optional),
+    since: Paging.since,
+  },
+  Effect.fn(function* ({ status, destination, since }) {
+    const api = yield* client;
+    const value = yield* api.deliveries.count({
+      params: { environmentId: yield* environment },
+      query: {
+        status,
+        destination: Option.getOrUndefined(destination),
+        since: yield* Paging.sinceTime(since),
+      },
+    });
+    yield* show(
+      answerOf(endpoints.count),
+      value,
+      (r) => String(r.count) + (r.more ? "+" : ""),
+    );
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Count deliveries in a state, up to the service limit",
+  ),
+);
 const get = Command.make(
   "get",
   {
@@ -87,6 +116,10 @@ const replay = Command.make(
       Argument.withDescription("Delivery ID (dlv_...)"),
       Argument.withSchema(DeliveryId),
       Argument.optional,
+    ),
+    wait: Flag.Boolean("wait").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Wait for the next attempt on a single delivery"),
     ),
     failed: Flag.Boolean("failed").pipe(
       Flag.withDescription("Replay every failed delivery"),
@@ -114,6 +147,15 @@ const replay = Command.make(
         params: { environmentId, deliveryId: chosen.id },
       });
       yield* actedOnEnvironment(environmentId);
+      if (input.wait)
+        return yield* DeliveryResult.report(delivery.id, [
+          yield* DeliveryResult.wait(
+            api,
+            environmentId,
+            delivery.id,
+            delivery.attemptCount,
+          ),
+        ]);
       return yield* show(
         answerOf(endpoints.replay),
         delivery,
@@ -121,6 +163,10 @@ const replay = Command.make(
       );
     }
 
+    if (input.wait)
+      return yield* new Replay.ReplayUsage({
+        message: "--wait requires one delivery ID.",
+      });
     // A batch at a time, until the API says none is left. Each batch
     // starts below the last one's oldest, so it ends.
     const from = yield* Paging.sinceTime(chosen.since);
@@ -175,5 +221,5 @@ const cancel = Command.make(
 
 export const deliveries = Command.make("deliveries").pipe(
   Command.withDescription("Inspect, replay and cancel deliveries"),
-  Command.withSubcommands([list, get, replay, cancel]),
+  Command.withSubcommands([list, count, get, replay, cancel]),
 );

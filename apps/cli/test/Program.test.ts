@@ -346,6 +346,13 @@ describe("dh --help", () => {
     expect(groups).toEqual([
       "send",
       "trigger",
+      "dev",
+      "events",
+      "example",
+      "inspect",
+      "replay",
+      "scenario",
+      "fixtures",
       "providers",
       "connect",
       "mcp",
@@ -368,6 +375,12 @@ describe("dh --help", () => {
       "alerts",
       "listen",
       "listener",
+      "invitations",
+      "usage",
+      "billing",
+      "views",
+      "timeline",
+      "attempt",
     ]);
 
     const groupHelp = await Promise.all(
@@ -413,6 +426,14 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
       },
       { method: "notifications/initialized" },
       { id: 2, method: "tools/list", params: {} },
+      {
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "replay_delivery",
+          arguments: { deliveryId, confirmed: true },
+        },
+      },
       {
         id: 3,
         method: "tools/call",
@@ -499,11 +520,17 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     "connect_provider",
     "get_delivery",
     "list_connections",
+    "list_deliveries",
     "list_providers",
+    "replay_delivery",
     "test_connection",
+    "test_custom",
   ]);
   expect(JSON.stringify(tools?.map((t) => t.inputSchema))).not.toMatch(
     /token|secret|credential/i,
+  );
+  expect(JSON.stringify(messages.find((m) => m.id === 6)?.result)).toContain(
+    "--allow-replay",
   );
   const providers = JSON.stringify(messages.find((m) => m.id === 3)?.result);
   expect(providers).toContain("structuredContent");

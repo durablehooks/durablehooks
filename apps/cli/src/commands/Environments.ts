@@ -54,8 +54,28 @@ const create = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Create an environment"));
 
+const personal = Command.make(
+  "local",
+  { workspace: workspaceFlag },
+  Effect.fn(function* ({ workspace }) {
+    const api = yield* client;
+    const workspaceId = yield* workspaceOf(workspace);
+    const value = yield* api.environments.local({ params: { workspaceId } });
+    yield* actedOn(`workspace ${workspaceId}`);
+    yield* show(
+      answerOf(endpoints.local),
+      value,
+      TenancyFormat.environmentLine,
+    );
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Open or create your hosted development environment, without switching targets",
+  ),
+);
+
 export const environments = Command.make("environments").pipe(
   Command.withDescription("Manage environments"),
   Command.withAlias("envs"),
-  Command.withSubcommands([list, create]),
+  Command.withSubcommands([list, create, personal]),
 );

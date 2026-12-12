@@ -1,0 +1,150 @@
+/** A customer outside the checkout can test a handler with no account or provider. */
+import { expect, test } from "bun:test";
+import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { Schema } from "effect";
+import { Summary } from "../src/Development.ts";
+import { createHmac } from "node:crypto";
+
+test("isolated projects simulate, fail, inspect and replay the same signed event", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dh-dev-"));
+  const seen: {
+    id: string | null;
+    body: string;
+    signature: string | null;
+    time: string | null;
+  }[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const h = request.headers;
+      seen.push({
+        id: h.get("webhook-id"),
+        body: await request.text(),
+        signature: h.get("webhook-signature"),
+        time: h.get("webhook-timestamp"),
+      });
+      return new Response("private customer data", {
+        status: seen.length === 1 ? 500 : 200,
+      });
+    },
+  });
+  const run = async (cwd: string, ...args: string[]) => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        resolve(import.meta.dir, "../src/main.ts"),
+        ...args,
+        "--json",
+      ],
+      {
+        cwd,
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          DURABLEHOOKS_API_KEY: "ambient-key",
+          DURABLEHOOKS_CONFIG_DIR: root,
+          DURABLEHOOKS_HOSTED_API_URL: "http://127.0.0.1:1",
+          DURABLEHOOKS_NO_UPDATE_CHECK: "1",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(out + err).not.toContain("private customer data");
+    expect(out + err).not.toContain("whsec_");
+    return { code, out, err };
+  };
+  const ok = async (...args: Parameters<typeof run>) => {
+    const r = await run(...args);
+    expect(r.code, r.err).toBe(0);
+    return r.out;
+  };
+  try {
+    const other = join(root, "other");
+    await mkdir(other);
+    expect((await run(root, "dev", "--to", "https://example.org")).code).toBe(
+      1,
+    );
+    const session = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.Struct({ signingKeyFile: Schema.String })),
+    )(await ok(root, "dev", "polar", "--to", server.url.href));
+    const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
+    const first = await run(root, "trigger", "polar", "subscription.created");
+    expect(first.code).toBe(1);
+    const delivery = decode(first.out);
+    expect(delivery.attempts[0]?.status).toBe(500);
+    expect((await run(other, "inspect", "latest")).code).toBe(1);
+    const replayed = decode(await ok(root, "replay", delivery.id));
+    expect(replayed.attempts.map((a) => a.status)).toEqual([500, 200]);
+    expect(seen[0]?.body).toBe(seen[1]?.body);
+    expect(seen[0]?.id).toBe(seen[1]?.id);
+    const key = (await readFile(session.signingKeyFile, "utf8"))
+      .trim()
+      .slice(6);
+    const signed = seen[0]!;
+    expect(signed.signature).toBe(
+      "v1," +
+        createHmac("sha256", Buffer.from(key, "base64"))
+          .update([signed.id, signed.time, signed.body].join("."))
+          .digest("base64"),
+    );
+    await ok(root, "scenario", "polar", "subscription-lifecycle");
+    const resource = Schema.decodeUnknownSync(
+      Schema.fromJsonString(
+        Schema.Struct({ data: Schema.Struct({ id: Schema.String }) }),
+      ),
+    );
+    const lifecycle = seen.slice(2).map((s) => resource(s.body).data.id);
+    expect(lifecycle.length).toBeGreaterThan(2);
+    expect(new Set(lifecycle).size).toBe(1);
+    await ok(other, "dev", "books", "--to", server.url.href);
+    const folder = join(other, ".durablehooks/fixtures/books");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "paid.json"), '{"amount":12}');
+    await ok(other, "trigger", "books", "paid", "--repeat", "2");
+    expect(seen.at(-1)?.body).toBe('{"amount":12}');
+    expect(seen.at(-1)?.body).toBe(seen.at(-2)?.body);
+    expect(String(decode(await ok(other, "inspect", "latest")).source)).toBe(
+      "books",
+    );
+    expect(String(decode(await ok(root, "inspect", "latest")).source)).toBe(
+      "polar",
+    );
+    await ok(other, "fixtures", "save", "latest", "--name", "copy");
+    expect(await readFile(join(folder, "copy.json"), "utf8")).toContain(
+      '"amount": 0',
+    );
+    expect(
+      (
+        await run(
+          other,
+          "fixtures",
+          "save",
+          "latest",
+          "--name",
+          "copy",
+          "--reviewed",
+        )
+      ).code,
+    ).toBe(1);
+    expect(await ok(other, "events", "shopify")).toContain("orders/paid");
+    expect(await ok(other, "example", "shopify", "orders/paid")).toContain(
+      "financial_status",
+    );
+    expect((await run(other, "example", "books", "../books/paid")).code).toBe(
+      1,
+    );
+    await ok(other, "dev", "--stop");
+    expect((await run(other, "inspect", "latest")).code).toBe(1);
+  } finally {
+    await server.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30000);

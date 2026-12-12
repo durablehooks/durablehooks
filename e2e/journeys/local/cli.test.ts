@@ -110,6 +110,7 @@ journey(
       ["requests", "list"],
       ["requests", "list", "--deliveries", "failed", "--since", "24h"],
       ["deliveries", "list"],
+      ["deliveries", "count", "--status", "failed"],
       ["deliveries", "list", "--status", "failed", "--destination", "app"],
       ["activity"],
       ["activity", "--window", "7d"],
@@ -123,5 +124,49 @@ journey(
       });
       expect(isJson(result.stdout)).toBe(true);
     }
+  }),
+);
+
+journey(
+  "a custom sender reaches a handler and replay waits for the new attempt",
+  Effect.gen(function* () {
+    const open = yield* OpenStack;
+    const acme = yield* Acme;
+    const environment = yield* Names.environment;
+    const dh = yield* Dh.make({ local: open, environment });
+    const receiver = yield* Names.receiver("analytics");
+    const connection = yield* dh.run(
+      "connect",
+      "custom",
+      "--source",
+      "analytics",
+      "--url",
+      acme.hook(receiver),
+      "--json",
+    );
+    expect(connection.code).toBe(0);
+    expect(connection.stdout).toContain(
+      open.ingestUrl + "/in/" + environment + "/analytics",
+    );
+    const result = yield* dh.run(
+      "trigger",
+      "analytics",
+      "--data",
+      '{"type":"custom.test"}',
+      "--wait",
+      "--json",
+    );
+    expect(result.code).toBe(0);
+    const id = result.stdout.match(/dlv_\w+/)?.[0] ?? "";
+    expect(id).not.toBe("");
+    const again = yield* dh.run("deliveries", "replay", id, "--wait", "--json");
+    expect(again.code).toBe(0);
+    expect(again.stdout).toMatch(/"attempts":\s*2/);
+    const seen = yield* acme.received(receiver, { wait: 2, timeout: 30000 });
+    expect(seen.count).toBe(2);
+    for (const r of seen.requests)
+      expect(Buffer.from(r.bodyBase64, "base64").toString()).toBe(
+        '{"type":"custom.test"}',
+      );
   }),
 );

@@ -1,12 +1,93 @@
 ---
 title: Developing on your machine
-description: Your own local environment, connecting your computer to it with dh listen, and seeing when it is connected.
+description: Simulate webhooks offline, then deliver real events to your app through dh listen.
 ---
 
-A provider cannot send a webhook to `localhost`. So while you build, it
-sends to an environment of yours here, and `dh listen` on your computer
-passes each webhook on to your app, wherever it runs on your machine. The
-webhooks are stored here as usual: every screen shows them.
+## Test a handler without an account
+
+Start your app, then work in one project directory. Choose the address of
+your own HTTP handler. You can run the first two commands before the
+handler exists.
+
+```bash
+dh events polar
+dh example polar subscription.active
+dh dev polar --to localhost:3000/polar
+dh trigger polar subscription.active --json
+dh inspect latest
+dh replay latest
+dh scenario polar subscription-lifecycle
+```
+
+`dh dev` remembers one loopback HTTP target for this working directory
+and exits. It prints the path to a private development key for a signing
+preset. Give that key to your handler through your local secret configuration.
+An unfamiliar source sends unsigned requests unless you select a signing
+preset such as `dh dev analytics --as standard-webhooks --to localhost:3000/hook`.
+
+Each local trigger sends a POST directly to the handler. A non-2xx response
+or a connection failure exits 1. The JSON result includes a `dev_` ID and
+attempts, with no payload, headers or response body. To see the original
+local body privately, run `dh inspect latest --body`. Replay sends the
+original payload again with a fresh signature to the same handler. Use
+`--repeat 2` to test duplicates (up to 20). Use `--seed` to repeat generated
+resource identifiers with current timestamps. Try `--fault tampered`,
+`stale`, `unsigned` or `wrong-secret` to check your handler rejects bad
+signatures. Stale requires a scheme that signs time.
+
+For a sender without a built-in example, send its body directly.
+
+```bash
+dh dev analytics --to localhost:3000/hook
+dh trigger --data '{"event":"signed_up","distinct_id":"example_001"}'
+dh fixtures save latest --name signup
+dh trigger analytics signup
+```
+
+Review the saved JSON in `.durablehooks/fixtures/analytics/signup.json`.
+The CLI masks strings and numbers by default and excludes headers. Keys,
+booleans and structure can still be sensitive. Use `--reviewed` only with
+safe values. A project scenario is an array of fixture names such as
+`["signup","activated"]` in `.durablehooks/scenarios/analytics/onboarding.json`.
+Run it with `dh scenario analytics onboarding`. A scenario sends each event
+in order and reports each response. Real deliveries can arrive out of order.
+
+The local history keeps up to 100 deliveries per directory with the last
+50 attempts each. Original bodies and supplied headers are stored on disk
+under the CLI configuration directory in `development/`. Use synthetic
+data. `dh dev --stop` deselects this target and retains the files. While a
+session is active, `dh trigger` uses it even with a configured API key.
+Use `--hosted -e <environment>` to explicitly use the API or `--local` for
+a locally running Durablehooks stack. Other managed commands keep their
+usual API target.
+
+## Receive real webhooks
+
+To give the sender a public URL, sign in and create or open your
+[local environment](/docs/local-development#your-local-environment).
+Set `ENV_ID` to its ID. For example, to connect a provider yourself, run
+
+```bash
+dh login
+dh environments local --json
+dh connect custom --source analytics --listen --url http://127.0.0.1:3000/hook -e "$ENV_ID"
+dh listen -e "$ENV_ID"
+```
+
+Register the printed ingress URL with the sender. Custom setup does not
+configure sender verification. Configure [signature checks](/docs/verifying-signatures)
+before trusting events. For Polar or GitHub, see [provider connections](/docs/cli#provider-connections).
+
+From another terminal, run a test through managed delivery.
+
+```bash
+dh trigger analytics --hosted -e "$ENV_ID" --data @.durablehooks/fixtures/analytics/signup.json --wait --json
+```
+
+This sends to every connected destination and can cause real changes.
+The dashboard shows the same request. On its timeline, **Copy for agent**
+copies IDs, states and a read-only summary command. Use a separate
+environment and an HTTPS destination for production retries.
 
 ## Your local environment
 

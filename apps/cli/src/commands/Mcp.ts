@@ -22,7 +22,9 @@ import {
   Schema,
 } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
-import { Command } from "effect/cli";
+import * as DeliveryResult from "../DeliveryResult.ts";
+import * as DevelopmentTools from "../DevelopmentTools.ts";
+import { Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import {
   clientFor,
@@ -36,6 +38,33 @@ import { version } from "../Version.ts";
 import { setupInput } from "./Connections.ts";
 
 const tools = Toolkit.make(
+  Tool.make("list_deliveries", {
+    description: "List recent delivery outcomes without sensitive payloads",
+    parameters: Tool.EmptyParams,
+    success: Schema.Struct({ items: Schema.Array(DeliveryResult.Result) }),
+    failure: Schema.String,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("replay_delivery", {
+    description:
+      "Replay one delivery only after explicit approval. May duplicate side effects.",
+    parameters: Schema.Struct({
+      deliveryId: DeliveryId,
+      confirmed: Schema.Literal(true),
+    }),
+    success: DeliveryResult.Result,
+    failure: Schema.String,
+  }),
+  Tool.make("test_custom", {
+    description:
+      "Send a custom test body to the source's real destinations. Confirm targets first.",
+    parameters: Schema.Struct({ source: SourceName, body: Schema.String }),
+    success: Schema.Struct({
+      id: Schema.String,
+      held: Schema.Boolean,
+      deliveries: Schema.Array(DeliveryId),
+    }),
+    failure: Schema.String,
+  }),
   Tool.make("list_providers", {
     failure: Schema.String,
     success: Schema.Struct({
@@ -114,11 +143,7 @@ const tools = Toolkit.make(
   }),
   Tool.make("get_delivery", {
     failure: Schema.String,
-    success: Schema.Struct({
-      deliveryId: DeliveryId,
-      status: Schema.String,
-      attempts: Schema.Number,
-    }),
+    success: DeliveryResult.Result,
     description: "Check the status and attempt count of a delivery.",
     parameters: Schema.Struct({ deliveryId: DeliveryId }),
   }).annotate(Tool.Readonly, true),
@@ -146,8 +171,36 @@ const safeError = (error: unknown) => {
 };
 export const mcp = Command.make(
   "mcp",
-  {},
-  Effect.fn(function* () {
+  {
+    allowReplay: Flag.Boolean("allow-replay").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Allow replay of managed deliveries. This can repeat real side effects.",
+      ),
+    ),
+    dev: Flag.Boolean("dev").pipe(
+      Flag.withDescription(
+        "Local simulation tools only, using this project’s dh dev session",
+      ),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ dev, allowReplay }) {
+    if (dev)
+      return yield* Layer.launch(
+        McpServer.layerStdio({
+          name: "durablehooks-dev",
+          version,
+          protocols: [
+            McpProtocol.v2025_11_25,
+            McpProtocol.v2025_06_18,
+            McpProtocol.v2025_03_26,
+            McpProtocol.v2024_11_05,
+          ],
+          onStdinEnd: "drain",
+          registrations: DevelopmentTools.registrations,
+        }),
+      ).pipe(Effect.provideService(Logger.LogToStderr, true), Effect.orDie);
     const where = yield* target;
     const apiUrl = where.api.url;
     const api = yield* clientFor(apiUrl, tokenOf(where.credential));
@@ -156,6 +209,44 @@ export const mcp = Command.make(
     const params = { environmentId };
     const sources = api.sources.list({ params });
     const handlers = tools.toLayer({
+      list_deliveries: () =>
+        api.deliveries.list({ params, query: { limit: 20 } }).pipe(
+          Effect.map((page) => ({
+            items: page.items.map(DeliveryResult.describe),
+          })),
+          Effect.mapError(safeError),
+        ),
+      replay_delivery: ({ deliveryId }) =>
+        !allowReplay
+          ? Effect.fail(
+              "Managed replay disabled. Start dh mcp with --allow-replay to opt in.",
+            )
+          : api.deliveries
+              .replay({ params: { environmentId, deliveryId } })
+              .pipe(
+                Effect.tap(() => changed),
+                Effect.flatMap((d) =>
+                  DeliveryResult.wait(
+                    api,
+                    environmentId,
+                    deliveryId,
+                    d.attemptCount,
+                  ),
+                ),
+                Effect.mapError(safeError),
+              ),
+      test_custom: ({ source, body }) =>
+        api.sources
+          .test({ params: { environmentId, source }, payload: { body } })
+          .pipe(
+            Effect.tap(() => changed),
+            Effect.map((r) => ({
+              id: r.id,
+              held: r.held,
+              deliveries: r.deliveries,
+            })),
+            Effect.mapError(safeError),
+          ),
       list_providers: () =>
         api.routing.providers({ params }).pipe(
           Effect.map((providers) => ({ environmentId, providers })),
@@ -238,11 +329,7 @@ export const mcp = Command.make(
         }),
       get_delivery: ({ deliveryId }) =>
         api.deliveries.get({ params: { environmentId, deliveryId } }).pipe(
-          Effect.map(({ delivery, attempts }) => ({
-            deliveryId,
-            status: delivery.status,
-            attempts: attempts.length,
-          })),
+          Effect.map(({ delivery }) => DeliveryResult.describe(delivery)),
           Effect.mapError(safeError),
         ),
     });

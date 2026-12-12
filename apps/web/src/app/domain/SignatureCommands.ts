@@ -73,6 +73,7 @@ export const trigger = (
   [
     `dh trigger ${source}`,
     event,
+    target.signIn ? "--hosted" : undefined,
     fault === undefined ? undefined : `--fault ${fault}`,
   ]
     .filter((part) => part !== undefined)
@@ -80,7 +81,7 @@ export const trigger = (
 
 /** Lists the test events a source is offered. */
 export const triggerList = (target: Target, source: string): string =>
-  `dh trigger ${source} --list${targetFlags(target)}`;
+  `dh trigger ${source} --list${target.signIn ? " --hosted" : ""}${targetFlags(target)}`;
 
 /** Checks one held request again. */
 export const verifyRequest = (target: Target, requestId: string): string =>

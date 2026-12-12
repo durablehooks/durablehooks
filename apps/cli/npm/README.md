@@ -13,6 +13,25 @@ npm install -g durablehooks
 
 This installs `dh` (and the same command as `durablehooks`).
 
+## Try a local handler
+
+Start your HTTP handler, then run these commands from your project.
+
+```bash
+dh dev demo --to localhost:3000/webhooks
+dh trigger --data '{"type":"hello"}'
+dh inspect latest --json
+dh replay latest
+dh dev --stop
+```
+
+For signed examples, use `dh dev polar --to localhost:3000/webhooks`
+and give your handler the development key file it prints. Try
+`dh trigger polar subscription.active`. See [Local development](https://durablehooks.com/docs/local-development).
+
+Agents can use `dh mcp --dev` from that project. The package also includes
+`skills/durablehooks/SKILL.md`. Copy that folder into your agent's skills directory.
+
 ## Sign in
 
 ```bash

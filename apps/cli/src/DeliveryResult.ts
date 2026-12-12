@@ -1,0 +1,84 @@
+/** A bounded wait for one new attempt per destination. Replays keep the old
+ * response on the delivery until another attempt, so use its sequence. */
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { Effect, Schema } from "effect";
+import { type ApiClient, show } from "./Dh.ts";
+export const Result = Schema.Struct({
+  deliveryId: DeliveryId,
+  destination: Schema.String,
+  status: Schema.String,
+  attempts: Schema.Number,
+  responseStatus: Schema.NullOr(Schema.Number),
+  durationMs: Schema.NullOr(Schema.Number),
+  outcome: Schema.NullOr(Schema.String),
+});
+export const describe = (d: Delivery) => ({
+  deliveryId: d.id,
+  destination: d.destination,
+  status: d.status,
+  attempts: d.attemptCount,
+  responseStatus: d.responseStatus,
+  durationMs: d.lastDurationMillis,
+  outcome: d.lastOutcome,
+});
+export const wait = Effect.fn("DeliveryResult.wait")(function* (
+  api: ApiClient,
+  environmentId: EnvironmentId,
+  deliveryId: DeliveryId,
+  after: number = 0,
+) {
+  const read = api.deliveries.get({ params: { environmentId, deliveryId } });
+  return yield* Effect.gen(function* () {
+    while (true) {
+      const { delivery } = yield* read;
+      if (delivery.attemptCount > after || delivery.status !== "pending")
+        return describe(delivery);
+      yield* Effect.sleep("250 millis");
+    }
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "12 seconds",
+      orElse: () =>
+        Effect.succeed({
+          deliveryId,
+          destination: "",
+          status: "timed-out",
+          attempts: after,
+          responseStatus: null,
+          durationMs: null,
+          outcome: null,
+        }),
+    }),
+  );
+});
+export const report = Effect.fn("DeliveryResult.report")(function* (
+  id: string,
+  results: readonly (typeof Result.Type)[],
+) {
+  yield* show(
+    Schema.Struct({ id: Schema.String, results: Schema.Array(Result) }),
+    { id, results },
+    (r) =>
+      [
+        r.id,
+        ...r.results.map((d) =>
+          [
+            d.destination,
+            d.deliveryId,
+            d.status,
+            d.responseStatus ?? d.outcome,
+            d.durationMs === null ? null : d.durationMs + "ms",
+          ]
+            .filter(Boolean)
+            .join("  "),
+        ),
+        ...(r.results.length
+          ? []
+          : ["No connected destinations. Check dh routing."]),
+      ].join("\n"),
+  );
+  if (results.length === 0 || results.some((d) => d.status !== "delivered"))
+    process.exitCode = 1;
+});

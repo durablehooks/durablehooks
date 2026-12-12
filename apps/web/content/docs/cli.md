@@ -5,7 +5,7 @@ description: dh, the command-line client of Durablehooks. Every command, and the
 
 `dh` does what the dashboard does, from a terminal or a CI job. Its output
 keeps to two rules: standard output is only the result, so `--json` prints
-exactly what the API answered, and a command that changes something says on
+a structured result, and a command that changes something says on
 standard error where it acted, as one line (`→ staging (env_01...) at
 https://api...`). `dh <command> --help` describes each command and flag.
 
@@ -39,6 +39,59 @@ With `--json`, each prints one object:
 | `dh whoami` | `principal`, who the API takes you for, as the API answers it; `apiUrl`, where commands go; `environmentId`, or `null` when none is chosen |
 | `dh login`  | `apiUrl`; `signedIn`, `false` when the API has sign-in off; `email`; `environment`, the one selected, or `null`                            |
 | `dh logout` | `apiUrl`, the API it signed out of; `signedOut`, `false` with no session; `endedOnApi`, whether the API ended the session too              |
+
+## Development and delivery results
+
+Follow [Local development](/docs/local-development) for `dh dev`,
+`events`, `example`, `trigger`, `scenario`, `inspect`, `replay` and
+`fixtures save`. These use a project directory for local simulation.
+Run `dh mcp --dev` in the same directory for the local MCP tools.
+Select a handler with `dh dev` first. Agents can list events, read examples,
+trigger, run scenarios, inspect and replay. A local tool cannot change the
+handler address.
+
+```bash
+dh environments local --json
+dh connect custom --source billing --url https://example.com/billing
+dh trigger billing --hosted --data @sample.json --wait --json
+dh timeline <request-id> --summary --json
+dh attempt <delivery-id> <attempt-id>
+dh deliveries count --status failed
+dh deliveries replay <delivery-id> --wait --json
+```
+
+Confirm your environment with `dh whoami` or use `-e <environment>`.
+A custom connection returns an ingress address to register with the sender
+and leaves sender verification to you. A test on a managed source reaches
+its real destinations. For a trigger or a single delivery replay, `--wait`
+waits up to 12 seconds per delivery for a new attempt. The command exits 1
+when there are no destinations, a wait expires or a destination has yet
+to succeed. Managed retries can continue. A held request reports the
+verification result instead. Read a full timeline or attempt privately,
+as it can include URLs and response data.
+
+## Saved views and workspace commands
+
+```bash
+dh views create deliveries "Failures" --search 'status=failed'
+dh views list
+dh views update <view-id> --name "Recent failures" --search 'status=failed&since=24h'
+dh views remove <view-id>
+dh invitations list
+dh invitations invite teammate@example.com --role member
+dh invitations get <invitation-id>
+dh invitations resend <invitation-id>
+dh invitations revoke <invitation-id>
+dh invitations accept <invitation-id>
+dh invitations decline <invitation-id>
+dh usage --json
+dh billing portal
+dh billing checkout pro
+```
+
+Use `--workspace` to specify a workspace for usage, billing and invitation
+management. Keep billing links private. `dh billing change <plan>` requires
+`--workspace` and `--confirm` because upgrades can charge immediately.
 
 ## Choosing where commands go
 
@@ -160,6 +213,11 @@ change routing and send events to real destinations.
    setting up verification.
 3. Choose a test event from `list_connections`. Run `test_connection` with
    `source` and `event`, then `get_delivery` with a returned `deliveryId`.
+
+For custom payloads use `test_custom`. Read outcomes with `list_deliveries`
+and `get_delivery`. Managed replay requires starting the server with
+`dh mcp --allow-replay` and confirming the action in `replay_delivery`.
+A replay can repeat external side effects.
 
 ## Sending a test webhook
 

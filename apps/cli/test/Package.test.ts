@@ -151,7 +151,11 @@ describe.skipIf(skipped)("the package npm would install", () => {
       "config.js",
       "dh.js",
       "package.json",
+      "skills",
     ]);
+    expect(
+      await readFile(join(at, "skills/durablehooks/SKILL.md"), "utf8"),
+    ).toContain("dh mcp --dev");
     const manifest = JSON.parse(
       await readFile(join(at, "package.json"), "utf8"),
     ) as Record<string, unknown>;
