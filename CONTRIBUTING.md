@@ -1,8 +1,8 @@
 # Contributing
 
-The repository runs on [Bun](https://bun.sh) alone: package manager, test
-runner, formatter, linter and typechecker. There is no `typescript`
-dependency.
+The repository uses [Bun](https://bun.sh) for packages, tests, formatting,
+linting and typechecking. Browser journeys use [e2e](https://e2e.com) on Bun.
+There is no `typescript` dependency.
 
 It needs a canary build: `bun lint` is not in a Bun release yet. The exact
 build is pinned in `package.json` (`packageManager`). Install the same one
@@ -19,19 +19,20 @@ bun check         # typecheck
 bun test          # unit tests: fast, no stack
 bun run test:integration   # the stack in this process, through the typed client
 bun run test:e2e  # the stack from outside, as a person uses it
+bun run test:browser  # just the browser journeys, with pinned Chromium
 bun run test:harness  # the end-to-end harness's own clean-up tests
 bun run e2e:up    # keep end-to-end instances up, so test:e2e takes seconds
 ```
 
-The three test layers each have their own Bun configuration, so each
+The three test layers each have their own configuration, so each
 command runs only its own files:
 
-| Layer       | Command                    | Files                                                                     | Configuration                  |
-| ----------- | -------------------------- | ------------------------------------------------------------------------- | ------------------------------ |
-| Unit        | `bun test`                 | `test/` beside the code in `contexts/`, `adapters/`, `apps/`, `packages/` | `bunfig.toml`                  |
-| Integration | `bun run test:integration` | `test/integration/*.test.ts`                                              | `test/integration/bunfig.toml` |
-| End-to-end  | `bun run test:e2e`         | `e2e/journeys/`                                                           | `e2e/bunfig.toml`              |
-| Harness     | `bun run test:harness`     | `e2e/harness/`                                                            | `e2e/harness/bunfig.toml`      |
+| Layer       | Command                    | Files                                                                     | Configuration                             |
+| ----------- | -------------------------- | ------------------------------------------------------------------------- | ----------------------------------------- |
+| Unit        | `bun test`                 | `test/` beside the code in `contexts/`, `adapters/`, `apps/`, `packages/` | `bunfig.toml`                             |
+| Integration | `bun run test:integration` | `test/integration/*.test.ts`                                              | `test/integration/bunfig.toml`            |
+| End-to-end  | `bun run test:e2e`         | `e2e/journeys/`                                                           | `e2e/bunfig.toml` and `e2e/e2e.config.ts` |
+| Harness     | `bun run test:harness`     | `e2e/harness/`                                                            | `e2e/harness/bunfig.toml`                 |
 
 Run `bun run verify:changed --dry-run` to inspect checks for the diff
 against the merge base with `origin/main`, including uncommitted and
@@ -51,8 +52,9 @@ sleep there, and an integration test that takes over three seconds fails
 ([test conventions](test/AGENTS.md)). The end-to-end tests treat
 Durablehooks as a black box: they start `alchemy dev` as a process, send
 webhooks over HTTP, run `dh` as a command, and use the dashboard in a
-browser. With `bun run e2e:up` running in another terminal, a run attaches
-to its instances and takes about 20 seconds; without, it starts its own.
+browser. The first browser run downloads Chromium. With `bun run e2e:up`
+running in another terminal, a run attaches to its instances. Otherwise
+it starts its own.
 How to run and extend them is in [e2e/README.md](e2e/README.md).
 
 [CI](.github/workflows/ci.yml) runs Checks alongside test selection.

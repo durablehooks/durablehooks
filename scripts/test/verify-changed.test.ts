@@ -20,15 +20,26 @@ test("direct tests and inferred targets run once, one file at a time", () => {
     "apps/ingest/src/Ingest.ts",
     "test/integration/receive.test.ts",
     "apps/web/src/admin/Page.ts",
-    "e2e/journeys/hosted/control-plane.test.ts",
+    "e2e/journeys/hosted/control-plane.e2e.ts",
   ]);
   expect(commands).toEqual([
     ["run", "verify:fast"],
     ["run", "test:integration", "test/integration/receive.test.ts"],
     ["run", "test:e2e", "e2e/journeys/local/receive.test.ts"],
-    ["run", "test:e2e", "e2e/journeys/hosted/control-plane.test.ts"],
+    ["run", "test:e2e", "e2e/journeys/hosted/control-plane.e2e.ts"],
   ]);
   expect(notes.join(" ")).toContain("operator");
+});
+
+test("a browser journey and its screen select one file on the browser runner", () => {
+  const file = "e2e/journeys/local/docs.e2e.ts";
+  expect(plan([file]).commands).toEqual([
+    ["run", "verify:fast"],
+    ["run", "test:e2e", file],
+  ]);
+  expect(plan(["apps/web/content/docs/cli.md", file]).commands).toEqual(
+    plan([file]).commands,
+  );
 });
 
 test("changes to shared infrastructure exercise lanes, D1 and the harness", () => {
@@ -82,10 +93,9 @@ test("every suggested file exists and removed tests require review", () => {
         route.integration,
       ).toBe(true);
     if (route.journey)
-      expect(
-        existsSync(`e2e/journeys/${route.journey}.test.ts`),
-        route.journey,
-      ).toBe(true);
+      expect(existsSync(`e2e/journeys/${route.journey}`), route.journey).toBe(
+        true,
+      );
   }
   const removed = plan(["test/integration/removed.test.ts"]);
   expect(removed.commands).toHaveLength(1);

@@ -14,22 +14,19 @@
  * sidebar until a webhook is delivered.
  *
  * The command is run exactly as the page prints it, through a shell.
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect } from "effect";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { type Page } from "../../support/Page.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
-import { inChrome, submit } from "../../support/InChrome.ts";
+import { browserJourney, submit } from "../../support/BrowserJourney.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Supervised from "../../support/Supervised.ts";
 
 /** Whether the page has an element matching `selector` now. */
-const has = (page: Chrome.Page, selector: string) =>
+const has = (page: Page, selector: string) =>
   Effect.map(
     page.evaluate(
       `document.querySelector(${JSON.stringify(selector)}) !== null`,
@@ -40,16 +37,15 @@ const has = (page: Chrome.Page, selector: string) =>
 /** The sidebar's link to Get started (the Overview's card is in `main`). */
 const sidebarLink = "a[data-slot=get-started]";
 
-inChrome(
+browserJourney(
   "a developer takes a new environment to its first delivered webhook on Get started",
-  (chromePath) =>
+  (page) =>
     Effect.scoped(
       Effect.gen(function* () {
         const open = yield* OpenStack;
         const acme = yield* Acme;
         const environment = yield* Names.environment;
         const receiver = yield* Names.receiver("get-started");
-        const page = yield* Chrome.launch(chromePath);
         // Wide enough for the sidebar to be open beside the screen.
         yield* page.resize(1280, 900);
 
@@ -61,16 +57,18 @@ inChrome(
         yield* page.click("main [data-slot=get-started] a");
         yield* page.says("Waiting for a webhook…");
         const setup = `/app/env/${environment}/setup`;
-        expect(yield* page.address).toStartWith(setup);
+        expect((yield* page.address).startsWith(setup)).toBe(true);
         yield* page.says("Live");
 
         // The command it shows, run as shown.
         const command = yield* page.shows(
           "[data-step=send] [data-slot=command] pre",
         );
-        expect(command).toStartWith(
-          `curl -X POST '${open.ingestUrl}/in/${environment}/hello'`,
-        );
+        expect(
+          command.startsWith(
+            `curl -X POST '${open.ingestUrl}/in/${environment}/hello'`,
+          ),
+        ).toBe(true);
         const curl = yield* Supervised.start({
           name: "curl from Get started",
           command: "/bin/sh",
@@ -122,7 +120,7 @@ inChrome(
         expect(answer).toContain("app");
 
         // All of it on the one screen.
-        expect(yield* page.address).toStartWith(setup);
+        expect((yield* page.address).startsWith(setup)).toBe(true);
 
         // Nothing more arrives: it was sent on once.
         expect((yield* acme.received(receiver)).count).toBe(1);

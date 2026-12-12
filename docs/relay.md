@@ -889,7 +889,7 @@ case" recipe: domain, use case, SQLite, `EnvironmentRpc`, `EnvironmentCore`,
    watcher hears `ListenerChanged`. With sign-in off the bar names the
    machine presence reports. _Runs:_ end to end, the bar and the menu
    against a real `dh listen`, hosted
-   (`e2e/journeys/hosted/local-environment.test.ts`); the bar with sign-in
+   (`e2e/journeys/hosted/local-environment.e2e.ts`); the bar with sign-in
    off in the dashboard's scenes (`apps/web/test/app/EnvironmentPage.test.ts`).
 5. **Events on the same socket** (milestone 6). The server side is built:
    `events=` in the query, `Watching` and `Change` frames from the change
@@ -931,7 +931,7 @@ case" recipe: domain, use case, SQLite, `EnvironmentRpc`, `EnvironmentCore`,
    dashboard reads presence at once. _Runs:_ end to end, a new person picks
    their local environment, runs the commands the page shows with `dh`,
    and the page says the machine is online within ten seconds, without a
-   reload (`e2e/journeys/hosted/local-environment.test.ts`).
+   reload (`e2e/journeys/hosted/local-environment.e2e.ts`).
 
 No new Cloudflare resource or binding is added, so the token CI deploys
 `prod` with needs nothing new.
@@ -1015,7 +1015,7 @@ when slice 3 was built; it is in the branch's history as `spikes/relay/`.
 
 `test/integration/relay.test.ts` runs the real upgrade against the stack
 booted in-process, and `e2e/journeys/local/listen.test.ts` and
-`e2e/journeys/hosted/local-environment.test.ts` run `dh listen` as a
+`e2e/journeys/hosted/local-environment.e2e.ts` run `dh listen` as a
 process with an app behind it. What the object decides on its sockets is
 tested on the object in Bun, its sockets modelled as workerd's
 hibernation API keeps them (`apps/environment/test/support/Sockets.ts`):

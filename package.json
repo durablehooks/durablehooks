@@ -33,12 +33,15 @@
       "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
       "@effect/ui-devtools": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
       "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
+      "@e2e-dev/core": "0.26.1",
+      "@e2e-dev/web": "0.17.2",
       "@simplewebauthn/browser": "14.2.0",
       "@types/bun": "1.4.5",
       "alchemy": "2.0.0-beta.87",
       "better-auth": "1.7.30",
       "drizzle-kit": "1.0.0-rc.6",
       "drizzle-orm": "1.0.0-rc.6",
+      "e2e": "0.26.1",
       "effect": "4.2.1",
       "kysely": "0.29.9"
     }
@@ -50,6 +53,7 @@
     "test": "bun test",
     "test:integration": "bun test/integration/run.ts",
     "test:e2e": "bun e2e/run.ts",
+    "test:browser": "bun e2e/run.ts --browser",
     "test:harness": "bun test --config=e2e/harness/bunfig.toml",
     "e2e:up": "bun e2e/up.ts",
     "e2e:down": "bun e2e/down.ts",

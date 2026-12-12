@@ -19,26 +19,22 @@
  * Proven a layer down: the bar naming the machine `dh listen` runs on,
  * with sign-in off (`apps/web/test/app/EnvironmentPage.test.ts`, and
  * presence as anyone in `test/integration/relay.test.ts`; in a browser,
- * `hosted/local-environment.test.ts`); a search that matches nothing or
+ * `hosted/local-environment.e2e.ts`); a search that matches nothing or
  * does not read, and a column no body has
  * (`apps/web/test/app/RequestsPage.test.ts`).
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect } from "effect";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
-import { fontOrigins, inChrome } from "../../support/InChrome.ts";
+import { fontOrigins, browserJourney } from "../../support/BrowserJourney.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
-inChrome(
+browserJourney(
   "a developer watches a webhook arrive, pushed, and be delivered, in the local dashboard; narrows the list with a column, a saved view and a search",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const open = yield* OpenStack;
       const acme = yield* Acme;
@@ -59,7 +55,6 @@ inChrome(
 
       // 1. Nothing has arrived: the list says so, and that it is live,
       // once the socket is up: from then on nothing is polled.
-      const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(`${dashboard}/requests`);
       yield* page.says("No requests yet");
       yield* page.says("Live");
@@ -98,9 +93,7 @@ inChrome(
       expect(yield* page.address).toContain(
         `/app/env/${environment}/requests?request=req_`,
       );
-      yield* page.evaluate(
-        `[...document.querySelectorAll('[data-slot=panel] [role=tab]')].find((tab) => tab.textContent.trim() === "Body").click()`,
-      );
+      yield* page.activate("tab", "Body");
       yield* page.says('"invoice.paid"');
       // Esc closes it, back on its row; Enter opens it again.
       yield* page.press("Escape");
@@ -161,7 +154,7 @@ inChrome(
       // 6. The strip's search, from anywhere with Ctrl+K, opens Requests
       // searching bodies and headers: a field of the body finds the row,
       // and the list says the term back (docs/inspecting, "Searching").
-      yield* page.press("k", { ctrl: true });
+      yield* page.press("Control+k");
       yield* page.type("amount:4900");
       yield* page.press("Enter");
       yield* eventually(

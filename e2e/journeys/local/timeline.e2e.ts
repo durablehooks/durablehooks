@@ -21,18 +21,15 @@
  * The stacks these journeys run on retry 20 ms apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so the failing destination's retry comes
  * at once.
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { createHmac } from "node:crypto";
 import { Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { type Page } from "../../support/Page.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
-import { inChrome } from "../../support/InChrome.ts";
+import { browserJourney } from "../../support/BrowserJourney.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
@@ -47,7 +44,7 @@ const stripeSignature = (key: string) => {
 };
 
 /** The words a screen reader hears for each attempt of a lane, in order. */
-const attemptsHeard = (page: Chrome.Page, within: string, lane: string) =>
+const attemptsHeard = (page: Page, within: string, lane: string) =>
   Effect.flatMap(
     page.evaluate(
       `[...document.querySelectorAll(${JSON.stringify(`${within} [data-lane="${lane}"] button[aria-label^="Attempt "]`)})].map((each) => each.getAttribute("aria-label"))`,
@@ -57,7 +54,7 @@ const attemptsHeard = (page: Chrome.Page, within: string, lane: string) =>
 
 /** Waits until a lane's attempts, as they are heard, pass `check`. */
 const laneHeard = (
-  page: Chrome.Page,
+  page: Page,
   within: string,
   lane: string,
   what: string,
@@ -71,7 +68,7 @@ const laneHeard = (
   );
 
 /** Waits until the page's address says what is chosen. */
-const addressHas = (page: Chrome.Page, chosen: RegExp) =>
+const addressHas = (page: Page, chosen: RegExp) =>
   eventually(
     Effect.flatMap(page.address, (address) =>
       holds(`the address to match ${chosen}`, address, (at) => chosen.test(at)),
@@ -83,9 +80,9 @@ const addressHas = (page: Chrome.Page, chosen: RegExp) =>
     },
   );
 
-inChrome(
+browserJourney(
   "a developer reads a signed webhook's timeline: verified, routed to two destinations, one delivered after a retry, and the failed attempt's detail",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const open = yield* OpenStack;
       const acme = yield* Acme;
@@ -162,7 +159,6 @@ inChrome(
       // On a desktop's screen, the page leads with the timeline's axis, a
       // row per stage with its state in a word, and no strip of stages
       // above it.
-      const page = yield* Chrome.launch(chromePath);
       yield* page.resize(1280, 900);
       const requestPage = `${open.webUrl}/app/env/${environment}/requests/${requestId}`;
       yield* page.navigate(requestPage);
@@ -253,7 +249,7 @@ inChrome(
       );
       // And none of either signature the app was sent is on the page,
       // nor either secret.
-      const shown = String(yield* page.evaluate("document.body.innerText"));
+      const shown = yield* page.body;
       for (const arrived of toBilling.requests) {
         const ours = arrived.headers["webhook-signature"] ?? "";
         const stripes = arrived.headers["stripe-signature"] ?? "";

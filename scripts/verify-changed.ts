@@ -36,7 +36,11 @@ interface Route {
 
 /** First match per file, with narrower rules before each package fallback. */
 export const routes: readonly Route[] = [
-  { path: /^apps\/ingest\//, integration: "receive", journey: "local/receive" },
+  {
+    path: /^apps\/ingest\//,
+    integration: "receive",
+    journey: "local/receive.test.ts",
+  },
   { path: /^apps\/dispatcher\//, integration: "deliver" },
   { path: /^apps\/meter\//, integration: "usage" },
   { path: /^apps\/notifier\//, integration: "notices" },
@@ -85,29 +89,40 @@ export const routes: readonly Route[] = [
   },
   {
     path: /^apps\/web\/src\/admin\//,
-    journey: "hosted/control-plane",
+    journey: "hosted/control-plane.e2e.ts",
     note: screen + " Use a signed-in operator stack.",
   },
   {
     path: /^apps\/web\/src\/(app|ui)\//,
-    journey: "local/dashboard",
+    journey: "local/dashboard.e2e.ts",
     note: screen,
   },
-  { path: /^apps\/web\/(content\/docs|src\/site)\//, journey: "local/docs" },
+  {
+    path: /^apps\/web\/(content\/docs|src\/site)\//,
+    journey: "local/docs.e2e.ts",
+  },
   { path: /^apps\/web\/src\//, note: boundary },
   {
     path: /^apps\/cli\/src\/.*(Secret|Trigger|Verify|CheckAgain|Verdict)/,
-    journey: "local/verification",
+    journey: "local/verification.test.ts",
     note: cli,
   },
-  { path: /^apps\/cli\/src\/.*Listen/, journey: "local/listen", note: cli },
-  { path: /^apps\/cli\/src\/.*Issue/, journey: "local/issues", note: cli },
+  {
+    path: /^apps\/cli\/src\/.*Listen/,
+    journey: "local/listen.test.ts",
+    note: cli,
+  },
+  {
+    path: /^apps\/cli\/src\/.*Issue/,
+    journey: "local/issues.e2e.ts",
+    note: cli,
+  },
   {
     path: /^apps\/cli\/src\/.*(Login|Logout|Credentials|Target|Selection)/,
-    journey: "hosted/context",
+    journey: "hosted/context.test.ts",
     note: cli,
   },
-  { path: /^apps\/cli\//, journey: "local/cli", note: cli },
+  { path: /^apps\/cli\//, journey: "local/cli.test.ts", note: cli },
 ];
 
 export const plan = (files: readonly string[]) => {
@@ -120,7 +135,9 @@ export const plan = (files: readonly string[]) => {
   for (const file of files) {
     if (/^test\/integration\/[^/]+\.test\.ts$/.test(file))
       integrations.add(file);
-    else if (/^e2e\/journeys\/(local|hosted)\/[^/]+\.test\.ts$/.test(file))
+    else if (
+      /^e2e\/journeys\/(local|hosted)\/[^/]+\.(test|e2e)\.ts$/.test(file)
+    )
       journeys.add(file);
     else if (/\.md$/.test(file) && !file.startsWith("apps/web/content/"))
       continue;
@@ -135,7 +152,7 @@ export const plan = (files: readonly string[]) => {
       const route = routes.find((rule) => rule.path.test(file));
       if (route?.integration)
         integrations.add(`test/integration/${route.integration}.test.ts`);
-      if (route?.journey) journeys.add(`e2e/journeys/${route.journey}.test.ts`);
+      if (route?.journey) journeys.add(`e2e/journeys/${route.journey}`);
       if (route?.note) notes.add(route.note);
       if (file === "package.json" || file === "bun.lock")
         notes.add(

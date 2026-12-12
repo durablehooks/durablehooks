@@ -1,48 +1,46 @@
 /**
- * What the journeys that open a real browser share: running one only where
- * Chrome is, and the few things a person does on any page of the dashboard.
- *
- * Chrome is found by `support/Chrome.ts`. Without it a journey is skipped,
- * unless `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`, which makes that a failure.
+ * Register browser journeys with e2e. Each attempt attaches to the outer
+ * harness, closing its CLI processes and temporary files before the runner
+ * ends the attempt. Let e2e own the browser and its failure trace.
  */
-import { test } from "bun:test";
-import { Effect, type Scope } from "effect";
+import { test } from "@e2e-dev/web";
+import { Console, Effect, type Scope } from "effect";
+import { chromium } from "./Chromium.ts";
+import { diagnostics } from "./Diagnostics.ts";
 import { eventually } from "./Eventually.ts";
-import * as Chrome from "./Chrome.ts";
-import { journey, type WorldServices } from "./Journey.ts";
+import type { WorldServices } from "./Journey.ts";
 import * as Mailbox from "./Mailbox.ts";
+import { pageFor, type Page } from "./Page.ts";
+import * as World from "./World.ts";
 
-const chrome = Chrome.find();
-
-/** A journey in Chrome: skipped without it, failed without it if required. */
-export const inChrome = (
+export const browserJourney = (
   name: string,
-  effect: (
-    path: string,
+  journey: (
+    page: Page,
   ) => Effect.Effect<void, unknown, WorldServices | Scope.Scope>,
-  options: { readonly timeout?: number } = {},
+  { timeout = 120_000 } = {},
 ) => {
-  if (chrome._tag === "Missing" && Chrome.required()) {
-    test(name, () => {
-      throw new Error(`DURABLEHOOKS_E2E_REQUIRE_CHROME=1: ${chrome.reason}`);
-    });
-    return;
-  }
-  journey(
-    name,
-    chrome._tag === "Missing"
-      ? Effect.die(new Error(chrome.reason))
-      : effect(chrome.path),
-    {
-      skip: chrome._tag === "Missing" ? chrome.reason : undefined,
-      ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
-    },
-  );
+  test(name, { timeout }, async ({ browser, screen }) => {
+    await Effect.runPromise(
+      journey(pageFor(chromium, browser, screen)).pipe(
+        Effect.scoped,
+        Effect.timeout(timeout - 3_000),
+        // A failed run's temporary directory is uploaded in CI. Its CLI
+        // config and Acme records are only for local troubleshooting.
+        Effect.tapCause(() =>
+          process.env["CI"]
+            ? Effect.void
+            : Effect.flatMap(diagnostics, Console.error),
+        ),
+        Effect.provide(World.World),
+      ),
+    );
+  });
 };
 
 /** Fills the fields of a form by their names, and sends it. */
 export const submit = (
-  page: Chrome.Page,
+  page: Page,
   fields: Record<string, string>,
   form = "form",
 ) =>
@@ -54,18 +52,16 @@ export const submit = (
     yield* page.click(`${form} button[type=submit]`);
   });
 
-/** Presses the button with exactly these words on it. */
-export const press = (page: Chrome.Page, words: string) =>
-  page
-    .evaluate(
-      `(() => { const b = [...document.querySelectorAll("button")].find((each) => each.textContent.trim() === ${JSON.stringify(words)}); if (!b) throw new Error("no button " + ${JSON.stringify(words)}); b.click(); })()`,
-    )
-    .pipe(Effect.asVoid);
+/** Press a button by its accessible name. */
+export const press = (page: Page, words: string) =>
+  page.activate("button", words);
 
 /** Opens the account menu at the foot of the dashboard's sidebar, and signs out. */
-export const signOut = (page: Chrome.Page) =>
+export const signOut = (page: Page) =>
   Effect.gen(function* () {
     yield* page.shows("[data-menu=account] button");
+    if (!(yield* page.visible("[data-menu=account] button")))
+      yield* press(page, "Menu");
     yield* page.click("[data-menu=account] button");
     yield* page.shows("[data-menu=account] [role=menuitem]");
     yield* page.click("[data-menu=account] [role=menuitem]");
@@ -85,7 +81,7 @@ export const fontOrigins = [
  * whose address is not confirmed: reads the code from the newest mail to
  * the address and enters it, as a person does.
  */
-export const confirmOnPage = (page: Chrome.Page, email: string) =>
+export const confirmOnPage = (page: Page, email: string) =>
   Effect.gen(function* () {
     yield* page.says("Check your email");
     yield* page.says(email);
@@ -99,7 +95,7 @@ export const confirmOnPage = (page: Chrome.Page, email: string) =>
  * from the address.
  */
 export const signInToDashboard = (
-  page: Chrome.Page,
+  page: Page,
   webUrl: string,
   account: { readonly email: string; readonly password: string },
 ) =>
@@ -111,7 +107,7 @@ export const signInToDashboard = (
   });
 
 /** The environment the dashboard has opened on, once it has. */
-export const openedEnvironment = (page: Chrome.Page) =>
+export const openedEnvironment = (page: Page) =>
   eventually(
     Effect.flatMap(page.address, (address) => {
       const environment = /^\/app\/env\/([^/?]+)/.exec(address)?.[1];
@@ -124,10 +120,10 @@ export const openedEnvironment = (page: Chrome.Page) =>
 
 /**
  * Adds a passkey in Settings, by name, as a person does: the page's
- * authenticator makes it (`Chrome.Page.addAuthenticator`).
+ * authenticator makes it (`Page.addAuthenticator`).
  */
 export const addPasskey = (
-  page: Chrome.Page,
+  page: Page,
   webUrl: string,
   environment: string,
   name: string,

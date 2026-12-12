@@ -20,16 +20,17 @@
  * addresses (`test/integration/destinations.test.ts`); the section's every
  * state, Replace and Remove (`apps/web/test/app`); `dh alerts`
  * (`apps/cli/test`).
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { type Page } from "../../support/Page.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
-import { inChrome, press, signInToDashboard } from "../../support/InChrome.ts";
+import {
+  browserJourney,
+  press,
+  signInToDashboard,
+} from "../../support/BrowserJourney.ts";
 import { HostedStack } from "../../support/LocalStack.ts";
 import * as Mailbox from "../../support/Mailbox.ts";
 import * as Names from "../../support/Names.ts";
@@ -46,7 +47,7 @@ const SlackMessage = Schema.fromJsonString(
 );
 
 /** Waits until the element's text holds `words`. */
-const holdsText = (page: Chrome.Page, selector: string, words: string) =>
+const holdsText = (page: Page, selector: string, words: string) =>
   eventually(
     Effect.flatMap(page.text(selector), (text) =>
       holds(`${selector} to say ${words}`, text, (t) => t.includes(words)),
@@ -54,9 +55,9 @@ const holdsText = (page: Chrome.Page, selector: string, words: string) =>
     { what: `${selector} to say ${words}`, within: "20 seconds" },
   );
 
-inChrome(
+browserJourney(
   "an owner turns on alerts by mail and to a Slack webhook in Settings, sends a test alert and it arrives both ways; the webhook is shown only by its host and last four",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const acme = yield* Acme;
@@ -68,7 +69,6 @@ inChrome(
       const webhook = acme.hook(receiver, `/services/T0E2E/B0E2E/${token}`);
       const shown = { host: new URL(webhook).host, lastFour: token.slice(-4) };
 
-      const page = yield* Chrome.launch(chromePath);
       yield* signInToDashboard(page, hosted.webUrl, {
         email,
         password: Owner.password,
@@ -114,7 +114,9 @@ inChrome(
       const message = yield* Schema.decodeUnknownEffect(SlackMessage)(
         Buffer.from(request?.bodyBase64 ?? "", "base64").toString(),
       );
-      expect(message.text).toStartWith(`Test alert for ${alerting.name}`);
+      expect(message.text.startsWith(`Test alert for ${alerting.name}`)).toBe(
+        true,
+      );
 
       // And mailed to the owner, the workspace's one member.
       const mailed = yield* eventually(

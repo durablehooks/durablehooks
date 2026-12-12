@@ -4,15 +4,15 @@
  * keeps up, or against instances started for this run when there are none.
  *
  *   bun run test:e2e                         # every journey
- *   bun run test:e2e e2e/journeys/local      # some; any `bun test` argument
+ *   bun run test:e2e e2e/journeys/local      # both runners, sign-in off
+ *   bun run test:browser                     # browser journeys only
  *
  * Started for a run of the local journeys alone, they are Acme and the
  * stack with sign-in off: those journeys never reach the other
  * (`Instances.stacksFor`). Its first line says which, and how long that
- * took. Then it runs
- * `bun test` over `e2e/journeys`, files in parallel workers and the tests
- * of a file concurrently: journeys are isolated by environment, and spend
- * their time waiting on HTTP. Every worker attaches to the same instances.
+ * took. Bun runs *.test.ts and e2e.com runs *.e2e.ts, sharing the same
+ * instances and bundled CLI. Run the two pools in turn so neither starves
+ * the Workers on a small machine.
  * Instances this run started are stopped, and their files removed, when it
  * ends, however it ends.
  */
@@ -26,12 +26,14 @@ import * as Repository from "./support/Repository.ts";
 import { RunDirectory } from "./support/RunDirectory.ts";
 import * as World from "./support/World.ts";
 
-const args = process.argv.slice(2);
+const browserOnly = process.argv[2] === "--browser";
+const args = process.argv
+  .slice(browserOnly ? 3 : 2)
+  .map((arg) => (arg.startsWith("./") ? arg.slice(2) : arg));
+const paths = args.filter((arg) => arg.startsWith("e2e/"));
 
 /** The stacks the journeys asked for need. */
-const stacks = Instances.stacksFor(
-  args.filter((arg) => arg.startsWith("e2e/")),
-);
+const stacks = Instances.stacksFor(paths);
 
 /**
  * Instances someone else started that lack a stack this run needs: said,
@@ -64,26 +66,44 @@ const bundleCli = Effect.gen(function* () {
 });
 
 /**
- * One `bun test` over some journeys. Its output is passed straight through,
+ * One journey runner. Its output is passed straight through,
  * or, with `buffered`, kept and printed when it ends, so that two running
  * at once do not interleave.
  */
-const bunTest = (
+const runTests = (
   cli: Option.Option<string>,
   flags: ReadonlyArray<string>,
   buffered: boolean,
+  browserUrl?: string,
 ) =>
   Effect.callback<number>((resume) => {
     const child = Bun.spawn(
-      [process.execPath, "test", "--config=e2e/bunfig.toml", ...flags],
+      browserUrl === undefined
+        ? [process.execPath, "test", "--config=e2e/bunfig.toml", ...flags]
+        : [
+            process.execPath,
+            "--bun",
+            "./node_modules/.bin/e2e",
+            "run",
+            ...flags,
+          ],
       {
-        cwd: Repository.root,
+        cwd:
+          browserUrl === undefined
+            ? Repository.root
+            : join(Repository.root, "e2e"),
         stdin: "inherit",
         stdout: buffered ? "pipe" : "inherit",
         stderr: buffered ? "pipe" : "inherit",
         env: {
           ...process.env,
           DURABLEHOOKS_E2E_WORKER: "1",
+          ...(browserUrl === undefined
+            ? {}
+            : {
+                DURABLEHOOKS_E2E_WEB_URL: browserUrl,
+                E2E_TELEMETRY_DISABLED: "1",
+              }),
           ...Option.match(cli, {
             onNone: () => ({}),
             onSome: (path) => ({ DURABLEHOOKS_E2E_DH: path }),
@@ -106,48 +126,28 @@ const bunTest = (
   });
 
 /**
- * The journeys. Given no paths, the local and the hosted ones run at the
- * same time, each half in four workers with the tests of a file run
- * concurrently; the hosted half's output is printed when it ends, so the
- * two do not interleave. Given paths, one `bun test` runs them.
- *
- * Four workers a half is a measurement, not a limit: the run is bound by
- * CPU, spent starting `dh` processes, and on a 12-core machine more workers
- * were slower (about 19 seconds at six or eight against 17 at four).
- *
- * The stacks, Chrome and the `dh` processes need the same cores, so a
- * smaller machine gets fewer workers: a worker for every two cores, up to
- * those counts. On CI's two cores, six workers starved the stacks, and a
- * sign-up, which hashes a password, took longer than the journey waited.
- *
- * A worker runs the journeys of a file at once, and those need the cores
- * too: no more of them than the machine has cores, and never fewer than
- * two. No file has more than nine, so a machine with nine cores or more
- * runs as it did.
- * On two cores the six control plane journeys, a Chrome each, took 30 to
- * 45 seconds apiece run together (4 to 9 on four cores), the control
- * database was locked for seconds at a time, and one in three runs failed
- * on a page's 15 or 30 second wait.
+ * Bound Bun workers so the stacks and CLI still have CPU. The browser
+ * runner has its own limit in e2e.config.ts and runs after Bun finishes.
  */
 const workers = (atMost: number) =>
   `--parallel=${Math.max(1, Math.min(atMost, Math.floor(availableParallelism() / 2)))}`;
 
 const atOnce = `--max-concurrency=${Math.max(2, availableParallelism())}`;
 
-const journeys = (cli: Option.Option<string>) => {
+const bunJourneys = (cli: Option.Option<string>, args: readonly string[]) => {
   const named = args.some((arg) => arg.startsWith("e2e/"));
   if (named) {
-    return bunTest(cli, [workers(6), "--concurrent", atOnce, ...args], false);
+    return runTests(cli, [workers(6), "--concurrent", atOnce, ...args], false);
   }
   return Effect.map(
     Effect.all(
       [
-        bunTest(
+        runTests(
           cli,
           [workers(4), "--concurrent", atOnce, ...args, "e2e/journeys/local"],
           false,
         ),
-        bunTest(
+        runTests(
           cli,
           [workers(4), "--concurrent", atOnce, ...args, "e2e/journeys/hosted"],
           true,
@@ -158,6 +158,33 @@ const journeys = (cli: Option.Option<string>) => {
     (codes) => Math.max(...codes),
   );
 };
+
+/** A directory selects both kinds of journey. Never widen a single file to the entire other suite. */
+const journeys = Effect.fn("Run.journeys")(function* (
+  cli: Option.Option<string>,
+  instances: Instances.Instances,
+) {
+  const bunArgs = args.filter((arg) => !arg.endsWith(".e2e.ts"));
+  const browserPaths = paths.filter((path) => !path.endsWith(".test.ts"));
+  let result = 0;
+  if (
+    !browserOnly &&
+    (paths.length === 0 || bunArgs.some((arg) => arg.startsWith("e2e/")))
+  ) {
+    result = yield* bunJourneys(cli, bunArgs);
+  }
+  if (browserOnly || browserPaths.length > 0 || args.length === 0) {
+    const browserArgs = browserOnly ? args : browserPaths;
+    const code = yield* runTests(
+      cli,
+      browserArgs.map((path) => path.replace(/^e2e\//, "")),
+      false,
+      Instances.attachedStack(instances.open, false).webUrl,
+    );
+    result = Math.max(result, code);
+  }
+  return result;
+});
 
 const program = Effect.gen(function* () {
   const startedAt = Date.now();
@@ -173,7 +200,7 @@ const program = Effect.gen(function* () {
       `e2e: attached to the instances of \`bun run e2e:up\` (pid ${running.value.runner.pid}) in ${Date.now() - startedAt}ms.`,
     );
     if (reaped.length > 0) yield* Console.error(Reaper.describe(reaped));
-    code = yield* journeys(yield* Fiber.join(cli));
+    code = yield* journeys(yield* Fiber.join(cli), running.value);
   } else {
     yield* Console.log(
       "e2e: no instances are up (`bun run e2e:up` keeps some): starting this run's own...",
@@ -188,7 +215,7 @@ const program = Effect.gen(function* () {
         yield* Console.log(
           `e2e: started in ${(instances.startedInMillis / 1000).toFixed(1)}s.`,
         );
-        return yield* journeys(yield* Fiber.join(cli));
+        return yield* journeys(yield* Fiber.join(cli), instances);
       }),
     ).pipe(
       // Someone claimed the instances between the look and the start:
@@ -208,7 +235,7 @@ const program = Effect.gen(function* () {
           yield* Console.log(
             `e2e: attached to the instances pid ${claimed.pid} was starting.`,
           );
-          return yield* journeys(yield* Fiber.join(cli));
+          return yield* journeys(yield* Fiber.join(cli), theirs.value);
         }),
       ),
     );
