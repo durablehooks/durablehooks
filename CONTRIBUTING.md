@@ -38,7 +38,7 @@ against the merge base with `origin/main`, including uncommitted and
 untracked files. Pass `--base <ref>` to compare with another branch.
 Omit `--dry-run` to run the plan. Selection is by path. Use the
 [verification map](docs/verification.md) for additional behaviour-specific
-checks and live screen checks. CI still runs every layer.
+checks and live screen checks. The merge queue runs every layer.
 
 The integration tests boot the stack in-process with `@alchemy.run/test`
 and call it with the API's typed client. They run in lanes
@@ -55,19 +55,17 @@ browser. With `bun run e2e:up` running in another terminal, a run attaches
 to its instances and takes about 20 seconds; without, it starts its own.
 How to run and extend them is in [e2e/README.md](e2e/README.md).
 
-CI (`.github/workflows/ci.yml`) runs the same as `verify`, split across
-runners, every job at once, so a run takes about two minutes:
-**Checks** (format, lint, typecheck, unit tests and
-[zizmor](https://docs.zizmor.sh) over the workflows, together, since each
-takes seconds), **Integration** (the lanes on one
-runner, two at a time), **E2E local** and **E2E hosted**
-(one runner each, because a run is bound by CPU) and **Harness**. The
-**CI** job passes only when all of them pass: it is the one to require in
-branch protection. A failed integration or end-to-end run uploads its logs
-as an artifact. CodeQL and dependency review also run on pull requests,
-and OpenSSF Scorecard on `main`; none of them is required. Renovate opens
-pull requests for dependency and action updates once a week
-(`.github/renovate.json5`); Alchemy and Effect UI are moved by hand.
+[CI](.github/workflows/ci.yml) runs Checks alongside test selection.
+Only PRs confined to internal Markdown can skip stacks. The merge queue
+always runs every layer. Integration runs on two runners, the local and
+hosted journeys on one each, and the harness on its own. Failed jobs
+upload logs. The required **CI** job checks the plan and its results.
+
+Checks includes [zizmor](https://docs.zizmor.sh) and blocks high and
+critical dependency findings on PRs and merge groups. CodeQL and OpenSSF
+Scorecard remain advisory. Review new high and critical CodeQL findings
+before merging. See [verification](docs/verification.md) for timings,
+cache ownership and the limits of dependency review.
 
 `bun install` also puts the Effect and Alchemy sources into `repos/`, each
 at the tag of the version pinned in the workspace catalog, as reference for

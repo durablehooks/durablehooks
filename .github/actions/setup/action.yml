@@ -15,12 +15,16 @@
 # On a miss Bun installs from its package cache, as before.
 #
 # Several jobs start at once with the same keys, so only the one given
-# `save: "true"` (CI's Checks) writes them; the others only read. A key is
+# `save: "true"` (the main-branch warmer) writes them; the others only read. A key is
 # written once and never replaced: a new lockfile, Bun or patch is a new key.
 name: Set up
 description: Install the pinned Bun and the workspace's dependencies.
 
 inputs:
+  bundles:
+    description: Restore content-validated Worker bundles for local stacks.
+    required: false
+    default: "false"
   save:
     description: Whether this job writes the caches it missed.
     required: false
@@ -149,3 +153,30 @@ runs:
       with:
         path: ~/.bun/install/cache
         key: ${{ steps.packages.outputs.cache-primary-key }}
+
+    - name: Restore the Workers' bundles
+      if: inputs.bundles == 'true'
+      id: bundles
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .alchemy/bundle-cache
+        key: bundles-${{ runner.os }}-${{ github.sha }}
+        restore-keys: bundles-${{ runner.os }}-
+
+    - name: Report cache sources
+      if: inputs.bundles == 'true'
+      shell: bash
+      env:
+        BINARY: ${{ steps.bun-cache.outputs.cache-matched-key }}
+        MODULES: ${{ steps.modules.outputs.cache-matched-key }}
+        PACKAGES: ${{ steps.packages.outputs.cache-matched-key }}
+        BUNDLES: ${{ steps.bundles.outputs.cache-matched-key }}
+      run: |
+        {
+          echo "### Setup"
+          if [[ -n "$BINARY" ]]; then echo "- Bun from cache"; else echo "- Bun from npm"; fi
+          if [[ -n "$MODULES" ]]; then echo "- Restored node_modules"
+          elif [[ -n "$PACKAGES" ]]; then echo "- Installed with cached packages"
+          else echo "- Cold install"; fi
+          if [[ -n "$BUNDLES" ]]; then echo "- Restored Worker bundles for validation"; else echo "- Cold Worker build"; fi
+        } >> "$GITHUB_STEP_SUMMARY"

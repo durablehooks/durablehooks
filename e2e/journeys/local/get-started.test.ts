@@ -112,8 +112,10 @@ inChrome(
         expect(atob(received.requests[0]?.bodyBase64 ?? "")).toBe(
           '{"type":"hello.sent"}',
         );
+        // Completion and the latest row refresh independently. The step
+        // can already be done while its row still says Pending.
         const answer = yield* page.shows(
-          "[data-step=deliver][data-done=true] [data-slot=latest-delivery]",
+          "[data-step=deliver][data-done=true] [data-slot=latest-delivery]:has([data-tone=success])",
           "20 seconds",
         );
         expect(answer).toMatch(/^200 OK · \d+ ms/);

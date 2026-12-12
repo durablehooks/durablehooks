@@ -9,9 +9,8 @@ in [the planner](../scripts/verify-changed.ts). Run it without `--dry-run`
 for the fast checks and selected files. Add checks below for behaviour
 that spans multiple boundaries.
 
-Check what you changed, not everything. CI runs the whole of
-`bun run verify` on every push to a pull request, split across runners, and
-that run is the one that counts. Running it locally after each edit spends
+Check what you changed, not everything. The merge queue runs all of
+`bun run verify` across runners. Running it locally after each edit spends
 minutes on stacks to learn what CI would have said.
 
 **After each change, the fast checks.** Over the whole workspace they take
@@ -198,24 +197,33 @@ free ports for itself (`run.ts`, `preload.ts`; a lane run alone takes the
 `DURABLEHOOKS_DEV_*_PORT` variables if they are set), so it does not
 collide with `bun run dev`, another lane or another checkout.
 
-**What CI runs** (`.github/workflows/ci.yml`, whose header says why it is
-split so): every job starts at once and none waits on another, Checks
-included, so a run takes as long as its slowest job, about two
-minutes. **Checks** is `verify:fast` and zizmor over `.github/` (a
-finding fails it; one that is a deliberate choice is ignored on its line,
-`# zizmor: ignore[<audit>]`, with the reason), and the one job that writes
-the setup's caches (Bun's binary, `node_modules`). **Integration** runs the
-lanes on one runner, two at a time (`--concurrency=2`). **E2E local** and
-**E2E hosted** run each half of the journeys on a runner of its own; the
-local half starts only Acme and the stack with sign-in off. **Harness**
-runs the harness's tests. Every job that starts stacks restores the
-Workers' bundles from the newest cache (`test/support/BundleCache.ts`),
-which Integration writes back. **CI** passes only when every other job
-passed: it is the one check branch protection requires. Beside CI, and
-required by nothing: CodeQL (`codeql.yml`) and dependency review
-(`dependency-review.yml`) on pull requests, OpenSSF Scorecard
-(`scorecard.yml`) on `main`, and Renovate's weekly pull requests
-(`.github/renovate.json5`, which never moves Alchemy or Effect UI).
+**What CI runs** ([workflow](../.github/workflows/ci.yml))
+
+- Checks starts immediately with `verify:fast`, zizmor and, for PRs and
+  merge groups, dependency review. High and critical findings fail Checks.
+  GitHub's dependency graph misses Bun lockfile and catalog changes.
+  Renovate checks OSV too. Ordinary updates are limited to three open PRs
+  and two new PRs an hour. Security alerts bypass those limits.
+- Selection compares the PR merge tree with its first parent, counting
+  both paths of a rename. Only changes entirely in `docs/**/*.md`, the
+  root `AGENTS.md` or `CONTRIBUTING.md` skip stacks. Public documentation
+  is under `apps/web` and runs everything. Empty diffs and all other
+  events run everything. The required CI job rejects unexpected skips.
+- [Integration](../scripts/ci-integration.ts) gives hosted the runner to
+  itself, then runs destinations and usage-object on it. The other runner
+  runs the remaining lanes two at a time. A new lane joins that runner.
+  Use the lane summaries to check the balance after changes.
+- E2E local, E2E hosted and Harness each have a runner. The two stacks
+  started together for hosted use separate Alchemy port ranges.
+- Stack jobs report cache sources. [Warm CI caches](../.github/workflows/warm.yml)
+  runs on relevant pushes to main outside deployment. It saves Bun,
+  dependencies and locally built Worker bundles for other branches.
+  Each bundle is checked against its inputs on use. Release dh keeps
+  its own cache isolation.
+- The CI summary lists job start delays and durations. Compare elapsed
+  time with the sum of runner seconds. A long start delay points to
+  runner demand. The slowest finishing job determines time to green.
+  CodeQL and Scorecard are advisory.
 
 The tests come in three layers, each with its own command and its own Bun
 configuration, and none needs a Cloudflare account:

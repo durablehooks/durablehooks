@@ -1,33 +1,6 @@
-# `bun run verify`, split across runners so the slow layers do not wait on
-# each other. Every job starts at once, and the run takes as long as its
-# slowest job, about two minutes:
-#
-#   Checks       fmt, lint, typecheck, unit tests and zizmor over the
-#                workflows: seconds each, so one runner, and every step
-#                reports even when an earlier fails; the one job that writes
-#                the setup's caches
-#   Integration  the stack in-process (`test/integration/`), its lanes two
-#                at a time on one runner
-#   E2E local    `e2e/journeys/local`, own stack, own runner, with Chrome
-#   E2E hosted   `e2e/journeys/hosted`, own stacks, own runner, with Chrome
-#   Harness      the end-to-end harness's clean-up tests, slow by design
-#   CI           passes only when all of the above passed: the one check to
-#                require in branch protection
-#
-# The end-to-end jobs once waited for Checks, so a formatting slip did not
-# spend minutes on stacks. Checks takes two minutes and the end-to-end
-# jobs four, so waiting made every run six, to save a few runner-minutes on
-# the runs a slip fails; they start at once instead.
-#
-# It runs on pull requests, and from deploy.yml when a commit on `main` is
-# a tree no passing run has tested. Deploying is deploy.yml's.
-#
-# The jobs run on GitHub's own runners. They ran on Blacksmith's, which
-# give more CPU for the money, until the organisation's minutes there ran
-# out and every job stopped at "Set up job". The end-to-end run is bound
-# by CPU (e2e/README.md), so each half gets a runner to itself instead of
-# sharing one. None of the tests needs a Cloudflare account: every stack
-# runs in local simulators.
+# Checks runs alongside a shallow diff of the PR merge. Only internal
+# Markdown can skip stacks. Queue, dispatch and deploy always test everything.
+# The required CI job checks the plan and every result, including skips.
 name: CI
 
 on:
@@ -46,6 +19,28 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: Select tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      stacks: ${{ steps.plan.outputs.stacks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/paths"
+            bash .github/scripts/ci-scope.sh < "$RUNNER_TEMP/paths" >> "$GITHUB_OUTPUT"
+          else
+            echo "stacks=true" >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
     name: Checks
     runs-on: ubuntu-latest
@@ -56,8 +51,6 @@ jobs:
           persist-credentials: false
       - uses: $/.github/actions/setup
         id: setup
-        with:
-          save: "true"
       # The oldest Node `dh` runs on, for the unit test that runs it there
       # (`apps/cli/test/Node.test.ts`); after the setup, so Bun is installed
       # as ever.
@@ -97,23 +90,26 @@ jobs:
           inputs: .github
           advanced-security: false
 
-  # The files run in lanes (`test/integration/Lanes.ts`): each lane deploys
-  # one stack, which its files share, on a stage and ports of its own. Once
-  # the object's rules were tested on the object in Bun, the lanes are a
-  # couple of minutes in all, so one runner takes them, two at a time
-  # (`--concurrency`, against the runner's four cores), the longest first
-  # by `test/integration/timings.json`: refresh it when a lane is added, or
-  # one has grown slower, with `bun run test:integration --update-timings`.
-  #
-  # The Workers' bundles a stack under test builds are kept in
-  # `.alchemy/bundle-cache` (`test/support/BundleCache.ts`), each checked
-  # against the content of every file it was built from before it is used.
-  # So every job that starts stacks restores the newest set the cache has,
-  # from this commit or any before it, and builds only what changed. Every
-  # stack builds the same set, so one job writes it back, after its tests,
-  # whatever they came to: this one.
+      # The dependency graph covers manifests and Actions. Renovate's
+      # OSV alerts complement it for Bun catalog and lockfile changes.
+      - name: Reject high and critical dependency advisories
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          head-ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          fail-on-severity: high
+          comment-summary-in-pr: never
+          show-openssf-scorecard: false
+
   integration:
-    name: Integration
+    name: Integration ${{ matrix.part }}
+    needs: scope
+    if: needs.scope.outputs.stacks == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [serial, parallel]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -121,13 +117,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/setup
-      - name: Restore the Workers' bundles
-        id: bundles
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .alchemy/bundle-cache
-          key: bundles-${{ runner.os }}-${{ github.sha }}
-          restore-keys: bundles-${{ runner.os }}-
+          bundles: "true"
       # The run leaves nothing in `.alchemy/` (its preload removes what the
       # stages made), so what explains a failure is its output: the tests',
       # Alchemy's and every Worker's console. That is thousands of lines a
@@ -135,7 +126,9 @@ jobs:
       # shows only the tests' results as each lane ends; the files are
       # printed and uploaded when the job fails.
       - name: Integration tests
-        run: bun run test:integration --concurrency=2 --logs="$RUNNER_TEMP/integration-logs"
+        env:
+          PART: ${{ matrix.part }}
+        run: bun scripts/ci-integration.ts "$PART" --logs="$RUNNER_TEMP/integration-logs"
       - name: Print the run's output
         if: ${{ failure() }}
         run: |
@@ -148,21 +141,16 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: integration-logs
+          name: integration-${{ matrix.part }}-logs
           path: ${{ runner.temp }}/integration-logs/
           if-no-files-found: ignore
           retention-days: 7
-      - name: Keep the Workers' bundles
-        if: ${{ !cancelled() && steps.bundles.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .alchemy/bundle-cache
-          key: bundles-${{ runner.os }}-${{ github.sha }}
-
   # Each half starts only the stacks its journeys use (`e2e/run.ts`): the
   # local half Acme and the stack with sign-in off; the hosted half both,
   # since its `dh` reaches the other with `--local`.
   e2e:
+    needs: scope
+    if: needs.scope.outputs.stacks == 'true'
     name: E2E ${{ matrix.half }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -179,12 +167,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/setup
-      - name: Restore the Workers' bundles
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .alchemy/bundle-cache
-          key: bundles-${{ runner.os }}-${{ github.sha }}
-          restore-keys: bundles-${{ runner.os }}-
+          bundles: "true"
       - name: End-to-end journeys
         run: bun run test:e2e "e2e/journeys/$HALF"
         env:
@@ -202,6 +186,8 @@ jobs:
           retention-days: 7
 
   harness:
+    needs: scope
+    if: needs.scope.outputs.stacks == 'true'
     name: Harness
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -210,12 +196,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/setup
-      - name: Restore the Workers' bundles
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .alchemy/bundle-cache
-          key: bundles-${{ runner.os }}-${{ github.sha }}
-          restore-keys: bundles-${{ runner.os }}-
+          bundles: "true"
       - name: Harness tests
         run: bun run test:harness
         env:
@@ -232,17 +214,41 @@ jobs:
   ci:
     name: CI
     if: ${{ always() }}
-    needs: [checks, integration, e2e, harness]
+    needs: [scope, checks, integration, e2e, harness]
+    permissions:
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Every job passed
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+      - name: Enforce the selected checks
         env:
-          RESULTS: ${{ join(needs.*.result, ', ') }}
+          PLAN: ${{ needs.scope.outputs.stacks }}
+          SCOPE: ${{ needs.scope.result }}
+          CHECKS: ${{ needs.checks.result }}
+          STACKS: ${{ needs.integration.result }} ${{ needs.e2e.result }} ${{ needs.harness.result }}
         run: |
-          echo "A required job did not pass: $RESULTS"
-          exit 1
+          echo "Scope $SCOPE, checks $CHECKS, stacks $STACKS (requested $PLAN)"
+          [[ "$SCOPE" == success && "$CHECKS" == success ]] || exit 1
+          case "$PLAN:$GITHUB_EVENT_NAME:$STACKS" in
+            "false:pull_request:skipped skipped skipped") exit 0 ;;
+            true:*:"success success success") exit 0 ;;
+            *) exit 1 ;;
+          esac
+      - name: Report elapsed and runner time
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -r '
+              [.jobs[] | select(.completed_at and .started_at and .conclusion != "skipped")] |
+              def seconds: fromdateiso8601;
+              def duration: (.completed_at | seconds) - (.started_at | seconds);
+              "### Jobs by duration", "", "| Job | Result | Start delay | Run |", "|---|---|---:|---:|",
+              (sort_by(-duration)[] | "| \(.name) | \(.conclusion) | \((.started_at | seconds) - (.created_at | seconds))s | \(duration)s |"),
+              "", "Total runner time before the gate **\(map(duration) | add // 0)s**"
+            ' >> "$GITHUB_STEP_SUMMARY"
 
   # A dispatched run's check does not count on the version pull request.
   # main requires CI from GitHub Actions (15368), so use this run's token
