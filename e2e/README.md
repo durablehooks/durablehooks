@@ -144,7 +144,12 @@ sensitive, since a test can reveal a key. CI prints browser test names,
 status and failure locations and leaves browser artifacts off the upload.
 If the browser runner fails, the CI job log also records HTTP status codes
 for Acme and each running stack just before cleanup. An unreachable endpoint
-is marked as such. No response bodies or headers are included.
+is marked as such. The job's log artifact keeps a separate `failure.json`
+for each failed browser journey. It lists up to 30 recent network failures
+by step, method, route family and status, plus counts of selected stack
+messages during that journey. Other journeys can use those stacks at the
+same time. A missing stack log gives a null count summary. The artifact
+omits request URLs, headers, bodies, browser traces and raw stack output.
 
 ### The real browser
 
