@@ -403,6 +403,7 @@ describe("dh --help", () => {
     expect(root.code).toBe(0);
     const groups = subcommandsIn(root.stdout);
     expect(groups).toEqual([
+      "demo",
       "send",
       "trigger",
       "dev",

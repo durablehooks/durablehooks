@@ -16,6 +16,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   lstat,
+  mkdir,
   mkdtemp,
   readdir,
   readFile,
@@ -274,6 +275,121 @@ describe.skipIf(skipped)("the package npm would install", () => {
       await installed("dh", ["dev", "--stop"], env);
     }
   }, 15000);
+
+  test("dh demo runs the local loop offline, side by side, and leaves nothing behind", async () => {
+    // A person with a session, a dh dev target and ambient settings: the
+    // demo must use none of them, so every one of them points here.
+    const contacted: Array<string> = [];
+    using elsewhere = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(request) {
+        contacted.push(new URL(request.url).pathname);
+        return new Response("not for the demo", { status: 500 });
+      },
+    });
+    const away = `http://127.0.0.1:${elsewhere.port}`;
+    const config = join(directory, "demo-config");
+    const temporary = join(directory, "demo-tmp");
+    await mkdir(temporary);
+    const env = {
+      DURABLEHOOKS_CONFIG_DIR: config,
+      DURABLEHOOKS_API_KEY: "dh_ambient",
+      DURABLEHOOKS_API_URL: away,
+      DURABLEHOOKS_HOSTED_API_URL: away,
+      npm_config_registry: away,
+      HTTP_PROXY: away,
+      HTTPS_PROXY: away,
+      NO_PROXY: "",
+      NODE_USE_ENV_PROXY: "1",
+      TMPDIR: temporary,
+    };
+    const selected = await installed(
+      "dh",
+      ["dev", "polar", "--to", away.slice("http://".length) + "/mine"],
+      env,
+    );
+    expect(selected.code, selected.stderr).toBe(0);
+    await writeFile(
+      join(config, "credentials.json"),
+      JSON.stringify({
+        current: away,
+        sessions: { [away]: { token: "dh_session", email: "a@example.com" } },
+      }),
+    );
+    const snapshot = async () => {
+      const files: Record<string, string> = {};
+      for await (const name of new Bun.Glob("**/*").scan({
+        cwd: config,
+        dot: true,
+      })) {
+        files[name] = await readFile(join(config, name), "utf8");
+      }
+      return files;
+    };
+    const before = await snapshot();
+    try {
+      const runs = await Promise.all([
+        installed("dh", ["demo", "--json"], env),
+        installed("dh", ["demo", "--json"], env),
+        installed("dh", ["demo"], env),
+      ]);
+      for (const run of runs) {
+        expect(run.code, run.stderr).toBe(0);
+        expect(run.stdout + run.stderr).not.toContain("whsec_");
+        expect(run.stdout + run.stderr).not.toContain("npx");
+      }
+      const results = runs.slice(0, 2).map(
+        (run) =>
+          JSON.parse(run.stdout) as {
+            ok: boolean;
+            handler: string;
+            notifications: ReadonlyArray<string>;
+            steps: ReadonlyArray<{
+              delivery: string;
+              status: number | null;
+              handled: string;
+            }>;
+            next: ReadonlyArray<string>;
+          },
+      );
+      for (const result of results) {
+        expect(result.ok).toBe(true);
+        expect(
+          result.steps.map(({ status, handled }) => [status, handled]),
+        ).toEqual([
+          [503, "unavailable"],
+          [204, "notified"],
+          [204, "duplicate"],
+          [401, "rejected"],
+        ]);
+        const [failed, replayed, duplicate, tampered] = result.steps;
+        expect(replayed?.delivery).toBe(failed?.delivery ?? "");
+        expect(duplicate?.delivery).toBe(failed?.delivery ?? "");
+        expect(tampered?.delivery).not.toBe(failed?.delivery);
+        expect(result.notifications).toHaveLength(1);
+        expect(result.next.join("\n")).toContain(
+          "dh dev polar --to localhost:3000/webhooks",
+        );
+      }
+      // Concurrent runs share nothing: their own handler, their own history.
+      expect(results[0]?.handler).not.toBe(results[1]?.handler);
+      expect(results[0]?.steps[0]?.delivery).not.toBe(
+        results[1]?.steps[0]?.delivery,
+      );
+      const human = runs[2]?.stdout ?? "";
+      expect(human).toContain("503");
+      expect(human).toContain("204");
+      expect(human).toContain("401");
+      expect(human).toContain("dh dev polar --to localhost:3000/webhooks");
+      expect(human).toContain("dh mcp --dev");
+      expect(contacted).toEqual([]);
+      expect(await snapshot()).toEqual(before);
+      expect(await readdir(temporary)).toEqual([]);
+    } finally {
+      await installed("dh", ["dev", "--stop"], env);
+    }
+  }, 30000);
 
   test("runs as dh and as durablehooks", async () => {
     for (const name of ["dh", "durablehooks"] as const) {

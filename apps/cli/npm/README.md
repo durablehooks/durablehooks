@@ -15,7 +15,11 @@ This installs `dh` (and the same command as `durablehooks`).
 
 ## Try a local handler
 
-Start your HTTP handler, then run these commands from your project.
+`dh demo` runs the whole loop on a temporary handler of its own: a signed
+event fails, is replayed, notifies once, and a duplicate and a tampered
+body are turned away. It needs no account or network and keeps nothing.
+
+Then start your HTTP handler, then run these commands from your project.
 
 ```bash
 dh dev demo --to localhost:3000/webhooks
