@@ -1637,7 +1637,7 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
       OpenApi.annotations({
         summary: "Choose the Slack channels notices are posted to",
         description:
-          "A stale revision is refused (409). Turning off Deploys alone preserves all other saved destinations without rechecking membership. Every other save requires Slack to list each selected channel and confirm app membership (400 on refusal). The operator log records the change as `slack.channels`. The notifier uses the new choice within 30 seconds and sends the confirmation to Default.",
+          "A stale revision is refused (409). Turning off Deploys alone preserves all other saved destinations without rechecking membership. Every other save requires Slack to list each selected channel and confirm app membership (400 on refusal). The operator log records the change as `slack.channels`. The notifier uses the new choice within 30 seconds and attempts to confirm it in Default. A Slack delivery failure does not undo the save.",
       }),
     ),
   )

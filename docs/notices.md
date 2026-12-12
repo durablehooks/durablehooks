@@ -177,6 +177,8 @@ returns 409 so the operator can review the new routes before trying again.
 To stop deploy notices when another channel has become unavailable,
 set only Deploys to Off. The Worker checks the revision and keeps the
 other three destinations exactly as saved, including unavailable channels.
+If Slack cannot list any channels, use **Turn off Deploys** beside the
+error. This action uses the saved routes and ignores any unsaved picks.
 Clearing Usage or Alerts would send those notices to Default.
 
 For every other save, the Worker asks Slack for the channels again and
@@ -196,9 +198,11 @@ minute. With nothing chosen, nothing is posted: the notifier logs, at
 info level, that no channels are chosen, and acknowledges the notice. A
 notice from before the choice is not kept for it. A choice that cannot be
 read fails the notice, which the queue tries again, as it does a Slack
-that cannot take it now: the database may be back soon. The notice that
-channels were chosen reads the choice as it is now, past the cache, so it
-is posted to the new default channel. It confirms that destination only.
+that cannot take it now: the database may be back soon. The notifier
+bypasses the cache to attempt a confirmation in Default. Slack may refuse
+it, for example if the bot lost access. The saved revision remains in
+force. Check Settings and History to verify the change. Restoring access
+does not replay a permanently refused confirmation.
 
 ### Switching versions and rolling back
 
@@ -215,8 +219,8 @@ leaves messages in the previous channel untouched.
 
 Reload Settings and compare the four destinations with the intended
 Slack audiences before saving. Check a real usage notice and the next
-deployment in their respective channels. The save confirmation verifies
-only Default.
+deployment in their respective channels. A delivered confirmation
+verifies only Default.
 
 For rollback, keep the revision-aware admin and notifier together with
 the migrated database. If either must return to the two-channel version,

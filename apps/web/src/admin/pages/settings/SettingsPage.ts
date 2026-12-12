@@ -11,7 +11,8 @@
  * which show the choice made (the channels are named as rows only where
  * the drop-downs cannot be drawn). A channel the app is not in is offered
  * and cannot be picked, with the hint to invite the app there first: the
- * Worker would refuse it.
+ * Worker would refuse it. If the listing fails, a saved Deploys route
+ * can still be turned off without submitting any unsaved picks.
  *
  * Saving asks first, with a reason the log keeps, as every change does.
  * Unless only Deploys is being switched off, the Worker checks the
@@ -89,6 +90,7 @@ export const SlackRefusal = Schema.Struct({
 export const SettingsPageMessage = UiSchema.TaggedEnum({
   PickedChannel: { channel: OperatorSlackDestination, value: Schema.String },
   ClickedSave: {},
+  ClickedStopDeploys: {},
   CancelledSave: {},
   SubmittedSaveForm: { reason: Schema.optional(Schema.String) },
   StaleSlackChoice: { message: Schema.String },
@@ -187,8 +189,10 @@ export const SettingsPageNoDeps = Html.component({
     alerts: Schema.NullOr(Schema.String),
     usage: Schema.NullOr(Schema.String),
     deploys: Schema.NullOr(Schema.String),
-    /** Whether the question before saving is open. */
-    asking: Schema.Boolean,
+    /** A stop uses only the saved channels at the revision being confirmed. */
+    asking: Schema.NullOr(
+      Schema.Struct({ revision: Schema.Int, stopOnly: Schema.Boolean }),
+    ),
     /** What went wrong with the last answer to it. */
     error: Schema.NullOr(Schema.String),
     /** The channels the Worker last refused, and what it said. */
@@ -201,7 +205,7 @@ export const SettingsPageNoDeps = Html.component({
   }),
   message: SettingsPageMessage,
   // After Back, the question is closed and nothing waits on an answer.
-  restore: (model) => ({ ...model, asking: false, error: null }),
+  restore: (model) => ({ ...model, asking: null, error: null }),
   queries: {
     settings: { query: GetSlackSettings, args: (_) => ({}) },
     history: {
@@ -213,7 +217,7 @@ export const SettingsPageNoDeps = Html.component({
   init: () => ({
     ...noPicks,
     editingRevision: null,
-    asking: false,
+    asking: null,
     error: null,
     refused: null,
   }),
@@ -228,8 +232,37 @@ export const SettingsPageNoDeps = Html.component({
           $.model.editingRevision ?? settings.value.choice?.revision ?? 0,
       });
     },
-    ClickedSave: ($) => $.evolve({ asking: true, error: null }),
-    CancelledSave: ($) => $.evolve({ asking: false, error: null }),
+    ClickedSave: ($) => {
+      const settings = $.queries.settings;
+      if (
+        !AsyncResult.isSuccess(settings) ||
+        settings.value.channels._tag !== "Listed"
+      )
+        return $.model;
+      return $.evolve({
+        asking: {
+          revision:
+            $.model.editingRevision ?? settings.value.choice?.revision ?? 0,
+          stopOnly: false,
+        },
+        error: null,
+      });
+    },
+    ClickedStopDeploys: ($) => {
+      const settings = $.queries.settings;
+      if (
+        !AsyncResult.isSuccess(settings) ||
+        settings.value.channels._tag !== "Failed" ||
+        !settings.value.choice?.deploys
+      )
+        return $.model;
+      return $.evolve({
+        asking: { revision: settings.value.choice.revision, stopOnly: true },
+        refused: null,
+        error: null,
+      });
+    },
+    CancelledSave: ($) => $.evolve({ asking: null, error: null }),
     SubmittedSaveForm: ($, { reason }) => {
       const settings = $.queries.settings;
       if (!$.model.asking || !AsyncResult.isSuccess(settings)) {
@@ -241,16 +274,19 @@ export const SettingsPageNoDeps = Html.component({
       if (!isReason(reason)) {
         return $.evolve({ error: tooLong });
       }
-      const request = requestOf(picksOf($.model, settings.value.choice));
+      const { revision, stopOnly } = $.model.asking;
+      const request = requestOf(
+        picksOf(stopOnly ? noPicks : $.model, settings.value.choice),
+      );
       if (request === null) {
         return $.evolve({ error: "Pick a default channel first." });
       }
       return $.evolve({ error: null }).run(
         ChooseSlack.make({
           ...request,
+          deploys: stopOnly ? null : request.deploys,
           reason,
-          expectedRevision:
-            $.model.editingRevision ?? settings.value.choice?.revision ?? 0,
+          expectedRevision: revision,
         }).pipe(Command.afterRefetch("10 seconds")),
       );
     },
@@ -258,7 +294,7 @@ export const SettingsPageNoDeps = Html.component({
       $.evolve({
         ...noPicks,
         editingRevision: null,
-        asking: false,
+        asking: null,
         error: null,
         refused: null,
       }),
@@ -266,14 +302,14 @@ export const SettingsPageNoDeps = Html.component({
       $.evolve({
         ...noPicks,
         editingRevision: null,
-        asking: false,
+        asking: null,
         error: null,
         refused: { message, refusals: [] },
       }),
     FailedChooseSlack: ($, { message, refusals }) =>
       refusals.length > 0
         ? $.evolve({
-            asking: false,
+            asking: null,
             error: null,
             refused: { message, refusals },
           })
@@ -286,6 +322,7 @@ export const SettingsPageNoDeps = Html.component({
     const settings = h.queries.settings;
     const saving = h.isRunning(ChooseSlack);
     const reading = AsyncResult.isWaiting(settings);
+    const stopOnly = model.asking?.stopOnly === true;
 
     /** A name in a sentence: a variable, a file, a command. */
     const named = (text: string) =>
@@ -383,14 +420,30 @@ export const SettingsPageNoDeps = Html.component({
               }),
             );
 
+    const refusal =
+      model.refused !== null &&
+      Hint(h, { tone: "destructive" })
+        .attr("role", "alert")
+        .attr("data-slot", "refused")
+        .children(model.refused.message);
+
     const form = (value: OperatorSlackSettings) => {
       const { channels, choice } = value;
       if (channels._tag === "NotAsked") {
         return undefined;
       }
       if (channels._tag === "Failed") {
-        return CardRow(h).children(
+        return CardRow(h, { class: cn("flex flex-col gap-4") }).children(
           trouble(channelsSaid(channels.problem), "channels"),
+          refusal,
+          choice?.deploys &&
+            h.div.children(
+              Button(h, {
+                variant: "outline",
+                loading: saving,
+                onPress: SettingsPageMessage.ClickedStopDeploys(),
+              }).children("Turn off Deploys"),
+            ),
         );
       }
       const picks = picksOf(model, choice);
@@ -448,11 +501,7 @@ export const SettingsPageNoDeps = Html.component({
                       `Only the first ${Format.count(channels.channels.length)} channels are listed. Invite the app to another to list it first.`,
                     ),
               ),
-          model.refused !== null &&
-            Hint(h, { tone: "destructive" })
-              .attr("role", "alert")
-              .attr("data-slot", "refused")
-              .children(model.refused.message),
+          refusal,
           h.div.class(cn("flex flex-wrap items-center gap-2")).children(
             Button(h, {
               loading: saving,
@@ -496,16 +545,23 @@ export const SettingsPageNoDeps = Html.component({
       }),
       ReasonDialog(h, {
         key: "save",
-        open: model.asking,
-        title: "Post notices to these channels?",
+        open: model.asking !== null,
+        title: stopOnly
+          ? "Turn off deploy notices?"
+          : "Save these Slack channels?",
         description:
-          "Notices go to them within 30 seconds, starting with this change.",
-        points: [
-          "Turning off Deploys alone keeps the other channels as saved.",
-          "For any other change, the app must be in every selected channel.",
-          "Nothing already posted moves.",
-        ],
-        confirm: "Save channels",
+          "History records the change even if Slack cannot deliver the confirmation to Default.",
+        points: stopOnly
+          ? [
+              "Default, Alerts and Usage stay as saved.",
+              "A notice already on its way may still arrive.",
+            ]
+          : [
+              "Turning off Deploys alone keeps the other channels as saved.",
+              "For any other change, the app must be in every selected channel.",
+              "Nothing already posted moves.",
+            ],
+        confirm: stopOnly ? "Turn off Deploys" : "Save channels",
         reason: "required",
         busy: saving,
         error: model.error,
