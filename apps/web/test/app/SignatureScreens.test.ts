@@ -1867,8 +1867,9 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           )
           .loaded("secrets", [])
           .loaded("activity", allHealthy);
+        // Faint and with no line: how it stands is said once, by its row.
         s.expect(Locator.attr("data-unrouted", "shopify")).toHaveText(
-          /shopify\s*1 received\s*Not in routing/,
+          /^shopify\s*1 received$/,
         );
         // What puts it right is its row's, not the map's too.
         s.expect(
@@ -2128,10 +2129,10 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           ),
         );
         expect(carriesNow(read, connected)).toContain(
-          "x-durablehooks-verified: true or false, from stripe, which verifies.",
+          "x-durablehooks-verified: true or false, from stripe.",
         );
         const reading = carriesNow(AsyncResult.initial(true), connected);
-        expect(reading.at(-1)).toMatch(/^The sources are still being read/);
+        expect(reading.at(-1)).toBe("Reading sources…");
         expect(
           reading.some((line) => line.startsWith("x-durablehooks-verified")),
         ).toBe(false);
@@ -2142,7 +2143,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
             ),
             connected,
           ).at(-1),
-        ).toMatch(/^The sources could not be read just now/);
+        ).toMatch(/^Sources unavailable/);
       }),
   );
 
@@ -2155,14 +2156,14 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           source("github"),
         ]);
         expect(lines[0]).toMatch(
-          /our signature, with the destination's secret, unless the sender sent webhook-\* headers of its own/,
+          /our signature, with the destination's secret\. A sender's own incomplete webhook-\* set goes as sent/,
         );
         expect(lines).toContain(
-          "x-durablehooks-verified: true or false, from stripe, which verifies.",
+          "x-durablehooks-verified: true or false, from stripe.",
         );
         expect(
           lines.some((line) =>
-            line.startsWith("A fresh Stripe signature on what stripe verified"),
+            line.startsWith("A fresh Stripe signature from stripe"),
           ),
         ).toBe(true);
       }),

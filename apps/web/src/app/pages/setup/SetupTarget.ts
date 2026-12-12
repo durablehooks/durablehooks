@@ -147,13 +147,13 @@ export const SetupTargetNoDeps = Html.component({
               .children("App on localhost?"),
             InfoTip(h, {
               props: {
-                text: "Opens a separate environment for your machine. Switch back from the environment menu at any time.",
+                text: "Opens your own local environment. The environment menu leads back.",
                 label: "About On my machine",
               },
             }),
           ),
           h.p.class(cn("mt-0.5")).children(
-            "Forward real events with ",
+            "Forward with ",
             Code(h, {
               class: cn("whitespace-nowrap text-foreground"),
             }).children("dh listen"),
@@ -175,9 +175,7 @@ export const SetupTargetNoDeps = Html.component({
         model.error !== null &&
           Hint(h, { tone: "destructive", class: cn("basis-full") })
             .attr("role", "alert")
-            .children(
-              `Your local environment could not be opened. ${model.error}`,
-            ),
+            .children(`Couldn’t open your local environment. ${model.error}`),
       );
   },
 });

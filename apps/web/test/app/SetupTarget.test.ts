@@ -160,7 +160,7 @@ describe("On my machine", () => {
       const s = yield* HtmlScene.make(SetupTargetNoDeps, props);
       s.given({ error: story.model.error });
       s.expect(HtmlLocator.role("alert")).toHaveText(
-        "Your local environment could not be opened. Nothing answered. Try again.",
+        "Couldn’t open your local environment. Nothing answered. Try again.",
       );
     }),
   );

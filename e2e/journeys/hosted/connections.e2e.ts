@@ -104,7 +104,7 @@ browserJourney(
       );
       yield* page.shows('tr[data-destination="app"]', "30 seconds");
       yield* press(page, "New connection");
-      yield* press(page, "Custom webhook");
+      yield* press(page, "Other provider");
       yield* page.shows("[data-slot=connect-dialog] input[name=source]");
       yield* page.fill(
         "[data-slot=connect-dialog] input[name=source]",
@@ -214,7 +214,7 @@ browserJourney(
         acme.hook(app),
       );
       yield* press(page, "Manual");
-      yield* press(page, "Create protected endpoint");
+      yield* press(page, "Create source");
       yield* page.shows("[data-slot=provider-result] pre", "20 seconds");
       expect(yield* page.text("[data-slot=provider-result] pre")).toBe(
         ingest(env) + "/polar",
@@ -292,7 +292,7 @@ browserJourney(
       ).toBe(true);
       yield* page.fill(form + " input[name=source]", "billing");
       yield* page.fill(form + " input[name=url]", acme.hook(receiver));
-      yield* press(page, "Create protected endpoint");
+      yield* press(page, "Create source");
       yield* page.says("Connect Stripe");
       expect(
         yield* page.evaluate(

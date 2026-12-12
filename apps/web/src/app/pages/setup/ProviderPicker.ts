@@ -30,7 +30,7 @@ export const setupLink = (
 // schemes in registry order.
 const first = (provider: Setup.Provider) =>
   ["stripe", "github", "polar"].includes(provider.name);
-const choices = [
+export const providerChoices: ReadonlyArray<Setup.Provider> = [
   ...Setup.providers.filter(first),
   ...Setup.providers.filter((provider) => !first(provider)),
 ];
@@ -50,23 +50,10 @@ export const ProviderPicker = <M>(
     .class(cn("grid gap-5"))
     .attr("data-slot", "provider-picker")
     .children(
-      h.div
-        .class(cn("grid gap-1"))
+      h.h2
+        .class(cn("text-lg font-semibold tracking-tight"))
         .children(
-          h.h2
-            .class(cn("text-lg font-semibold tracking-tight"))
-            .children(
-              senders.size === 0
-                ? "Connect your first webhook"
-                : "Finish connecting your webhook",
-            ),
-          h.p
-            .class(cn("text-sm text-muted-foreground"))
-            .children(
-              senders.size === 0
-                ? "Choose a sender to verify its webhooks and deliver them to your app."
-                : "Open a source to check its URL, signing secret and first event.",
-            ),
+          senders.size === 0 ? "Connect your first webhook" : "Continue setup",
         ),
       senders.size > 0 &&
         h.div.class(cn("flex flex-wrap gap-2")).children(
@@ -85,9 +72,7 @@ export const ProviderPicker = <M>(
                 href(AppRoute.Source({ params: { environmentId, source } })),
               )
               .children(
-                h.span
-                  .class(cn("truncate"))
-                  .children("Continue setup for " + source),
+                h.span.class(cn("truncate font-mono")).children(source),
                 Icons.ShortArrow(h),
               ),
           ),
@@ -98,7 +83,7 @@ export const ProviderPicker = <M>(
             .class(cn("text-sm font-medium"))
             .children("Connect another provider"),
         h.div.class(cn("grid grid-cols-2 gap-2 lg:grid-cols-4")).children(
-          choices.map((each) =>
+          providerChoices.map((each) =>
             h.a
               .key(each.name)
               .class(option)

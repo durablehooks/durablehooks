@@ -208,15 +208,8 @@ export const ProviderFormNoDeps = Html.component({
                 )
                 .children(result.events.join(", ")),
             ),
-          h.p
-            .class(hint)
-            .children(
-              result.registered
-                ? "Signature checks are on. Send a signed event to check delivery."
-                : "Add this URL and the selected events at " +
-                    info.title +
-                    ". We hold webhooks until you save the signing secret.",
-            ),
+          !result.registered &&
+            h.p.class(hint).children("Held until you set the signing secret."),
           h.a
             .class(buttonVariants())
             .attr(
@@ -270,7 +263,7 @@ export const ProviderFormNoDeps = Html.component({
             }),
           ),
           h.label.class(line).children(
-            via ? "Your local app’s URL" : "Your app’s URL",
+            "Destination URL",
             h.input.class(inputVariants()).attrs({
               name: "url",
               type: "url",
@@ -360,7 +353,7 @@ export const ProviderFormNoDeps = Html.component({
                     .class(hint)
                     .attr("role", "alert")
                     .children(
-                      "Could not load sign-in options. Set up manually or reload to try again.",
+                      "Couldn’t load sign-in options. Set up manually, or reload.",
                     )
                 : h.p
                     .class(hint)
@@ -393,21 +386,15 @@ export const ProviderFormNoDeps = Html.component({
                         ),
                     ),
               )
-            : h.p
-                .class(cn("text-sm"))
-                .children(
-                  "Add the webhook in " +
-                    info.title +
-                    ", then save its signing secret here.",
-                ),
+            : null,
           h.p
             .class(hint)
             .children(
               automatic
-                ? "Approve webhook access on " +
+                ? "We create the webhook at " +
                     info.title +
-                    ". We create the webhook and save only its signing secret. "
-                : "We’ll give you the URL and hold incoming events until the secret is set. ",
+                    " and keep only its signing secret. "
+                : "Held until you set the signing secret. ",
               docs,
             ),
         ),
@@ -422,7 +409,7 @@ export const ProviderFormNoDeps = Html.component({
               : "Sign in with " + info.title
             : busy
               ? "Creating…"
-              : "Create protected endpoint",
+              : "Create source",
         ),
       );
   },

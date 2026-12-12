@@ -568,9 +568,10 @@ describe("sending the first webhook", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open({ routing: connected });
-        s.expect(
-          HtmlLocator.role("link", { name: "Continue setup for hello" }),
-        ).toHaveAttribute("href", `/env/${environmentId}/sources/hello`);
+        s.expect(HtmlLocator.role("link", { name: "hello" })).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/sources/hello`,
+        );
       }),
   );
 
@@ -997,6 +998,32 @@ describe("the form that connects", () => {
   const submit = { source: "", url: " https://example.com/webhooks " };
 
   it.effect(
+    "a new source with a check is created, and says webhooks are held until its secret is set",
+    () =>
+      Effect.gen(function* () {
+        const created = yield* HtmlScene.make(ConnectFormNoDeps, {
+          ...formProps,
+          source: null,
+          verify: "stripe",
+        });
+        created
+          .expect(HtmlLocator.role("button", { name: "Create source" }))
+          .toExist();
+        created
+          .expect(Locator.text("Held until you set the signing secret."))
+          .toExist();
+
+        const routed = yield* HtmlScene.make(ConnectFormNoDeps, formProps);
+        routed
+          .expect(HtmlLocator.role("button", { name: "Connect" }))
+          .toExist();
+        routed
+          .expect(Locator.text("Held until you set the signing secret."))
+          .toBeAbsent();
+      }),
+  );
+
+  it.effect(
     "a known provider requires its own scheme even if the source is renamed",
     () =>
       Effect.gen(function* () {
@@ -1217,7 +1244,7 @@ describe("the form that connects", () => {
           '"bad name" is not a source name.',
         );
         s.expect(
-          HtmlLocator.role("textbox", { name: "Source name" }),
+          HtmlLocator.role("textbox", { name: "Source" }),
         ).toHaveAttribute("aria-invalid", "true");
       }),
   );
@@ -1241,7 +1268,7 @@ describe("the form that connects", () => {
           "Not an http or https URL.",
         );
         s.expect(
-          HtmlLocator.role("textbox", { name: "Your app's URL" }),
+          HtmlLocator.role("textbox", { name: "Destination URL" }),
         ).toHaveAttribute("aria-invalid", "true");
         expect(s.current.emitted).toEqual([]);
       }),

@@ -594,32 +594,21 @@ export const SetupPageNoDeps = Html.component({
               { provider: chosen.name, environmentId, via, destinations },
               signIn ? h.queries.providers : undefined,
             )
-          : h.div.class(cn("grid gap-4")).children(
-              h.p
-                .class(cn("text-sm text-muted-foreground"))
-                .children(
-                  chosen
-                    ? "Enter your app’s webhook URL. Next you’ll get a URL for " +
-                        chosen.title +
-                        " and add its signing secret. Events are held until verification succeeds."
-                    : "Name the source and enter your app’s webhook URL. You’ll get a URL to give the sender.",
-                ),
-              ConnectForm(h, {
-                key: chosen?.name ?? "other",
-                props: {
-                  environmentId,
-                  source: null,
-                  verify: chosen?.name ?? "choose",
-                  via,
-                  destinations,
-                  pushed,
-                },
-                onEmit: {
-                  Connected: ({ source }) =>
-                    SetupPageMessage.PreparedSource({ source }),
-                },
-              }),
-            ),
+          : ConnectForm(h, {
+              key: chosen?.name ?? "other",
+              props: {
+                environmentId,
+                source: null,
+                verify: chosen?.name ?? "choose",
+                via,
+                destinations,
+                pushed,
+              },
+              onEmit: {
+                Connected: ({ source }) =>
+                  SetupPageMessage.PreparedSource({ source }),
+              },
+            }),
         via === "listen" && connection?._tag !== "Online" && listenControl(),
       );
     };
@@ -671,11 +660,6 @@ export const SetupPageNoDeps = Html.component({
         ? undefined
         : Setup.verificationFor(routing, newest?.source ?? null);
       return h.div.class(cn("mt-2 grid gap-2")).children(
-        verify !== undefined &&
-          verify !== "choose" &&
-          Hint(h).children(
-            "Add the sender’s signing secret after connecting. Only newly verified events will be delivered.",
-          ),
         ConnectForm(h, {
           key: "connect:" + (newest?.source ?? ""),
           props: {
@@ -726,9 +710,11 @@ export const SetupPageNoDeps = Html.component({
     const deliverControl = () =>
       held && newest?.source
         ? h.div
-            .class(cn("mt-2 grid justify-items-start gap-2 text-sm"))
+            .class(
+              cn("mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"),
+            )
             .children(
-              "Delivery is on hold. Check the signature before sending it to your app.",
+              Status(h).children(Dot(h, { tone: "warning" }), "Held"),
               TextLink(h, {
                 href: href(
                   AppRoute.Source({
@@ -964,7 +950,8 @@ export const SetupPageNoDeps = Html.component({
               .children(model.replayError),
         ),
       ),
-      picking && target,
+      // The banner carries its own space below, none above.
+      picking && target && h.div.class(cn("mt-4")).children(target),
     );
   },
 });

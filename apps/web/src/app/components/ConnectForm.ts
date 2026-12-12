@@ -204,7 +204,7 @@ export const ConnectFormNoDeps = Html.component({
         !isPreset(verify)
       ) {
         return $.evolve({
-          error: { field: "form", message: "Choose how to verify the sender." },
+          error: { field: "form", message: "Choose how to verify." },
         });
       }
       const typed = ($.props.source ?? source).trim();
@@ -259,29 +259,25 @@ export const ConnectFormNoDeps = Html.component({
         verify === "choose" &&
           h.div.class(cn("mb-4 grid gap-1.5")).children(
             h.label.class(cn("grid gap-1.5 text-sm font-medium")).children(
-              "How does the sender sign webhooks?",
+              "Verify with",
               h.select
                 .class(inputVariants())
                 .attrs({ name: "verify", required: "" })
                 .children(
-                  h.option
-                    .attr("value", "")
-                    .children("Choose a signature method"),
+                  h.option.attr("value", "").children("Choose…"),
                   Setup.providers.map((preset) =>
                     h.option
                       .key(preset.name)
                       .attr("value", preset.name)
                       .children(preset.title),
                   ),
-                  h.option
-                    .attr("value", "unsigned")
-                    .children("No check at Durablehooks"),
+                  h.option.attr("value", "unsigned").children("Don’t verify"),
                 ),
             ),
             Hint(h).children(
-              "Without a check, anyone with the URL can send events to your app. ",
+              "Unverified, anyone with the URL can send to your app. ",
               TextLink(h, { href: "/docs/verifying-signatures" }).children(
-                "Use a custom HMAC or token",
+                "Custom HMAC or token",
               ),
             ),
           ),
@@ -298,12 +294,12 @@ export const ConnectFormNoDeps = Html.component({
                     cn("grid w-40 gap-1.5 text-sm font-medium max-sm:w-full"),
                   )
                   .children(
-                    "Source name",
+                    "Source",
                     h.input.class(inputVariants()).attrs({
                       name: "source",
                       value: isPreset(verify) ? verify : undefined,
                       required: "",
-                      placeholder: "e.g. billing",
+                      placeholder: "billing",
                       "aria-invalid":
                         model.error?.field === "source" ? "true" : undefined,
                     }),
@@ -318,7 +314,7 @@ export const ConnectFormNoDeps = Html.component({
                 ),
               )
               .children(
-                via === "listen" ? "Your local app's URL" : "Your app's URL",
+                "Destination URL",
                 h.input.class(inputVariants()).attrs({
                   name: "url",
                   required: "",
@@ -337,11 +333,17 @@ export const ConnectFormNoDeps = Html.component({
               props: { type: "submit" },
             }).children(
               connecting
-                ? "Connecting…"
-                : isPreset(verify)
-                  ? "Create protected endpoint"
+                ? source === null && verify !== undefined
+                  ? "Creating…"
+                  : "Connecting…"
+                : source === null && verify !== undefined
+                  ? "Create source"
                   : "Connect",
             ),
+          ),
+        isPreset(verify) &&
+          Hint(h, { class: cn("mt-2") }).children(
+            "Held until you set the signing secret.",
           ),
         errorOf("source"),
         errorOf("url"),
