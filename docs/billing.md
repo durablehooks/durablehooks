@@ -298,10 +298,14 @@ secrets or changes subscriptions.
 ### Verify in the sandbox
 
 Use a separate [sandbox](https://polar.sh/docs/integrate/sandbox)
-organization and its tokens. Forward **only** `POST /v1/billing/polar`
+organization. For local verification you can use a single temporary
+`DURABLEHOOKS_POLAR_ACCESS_TOKEN` with both sets of scopes. Leave
+`DURABLEHOOKS_POLAR_SETUP_TOKEN` unset in that case. Use separate tokens
+for production. Forward **only** `POST /v1/billing/polar`
 from a stable HTTPS tunnel to the local API on port 4401. Use your tunnel
 origin in both commands. Set `DURABLEHOOKS_SIGNUP_ALLOWLIST` to the email
-address you will use.
+address you will use. Use a domain that accepts mail. Polar rejects
+reserved domains such as `example.com` when creating a team owner.
 
 ```bash
 bun run bootstrap:polar:sandbox https://your-tunnel.example --plan
@@ -312,8 +316,9 @@ The first command only reads. The second provisions the sandbox, then
 starts a local stack on stage `dev_polar` with sign-in, billing and local
 mail. The dashboard is at `http://localhost:4402/app`. Get confirmation
 codes from `.alchemy/local/email/text/`. No GitHub settings are changed.
-Keep the sandbox setup token until you finish testing. Each restart
-checks the catalog again.
+Restart the command after code changes. It builds the Workers without
+file watchers and checks the catalog on each start. Revoke temporary
+sandbox credentials after testing.
 
 Check checkout, renewal, both plan changes, portal and cancellation with
 sandbox invoices. Check two workspaces sharing an email remain separate.

@@ -1,5 +1,6 @@
 /** Sandbox only. Forward just /v1/billing/polar to the local API before
  * running this. No GitHub or account bootstrap, no printed credentials. */
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Console, Effect, Redacted } from "effect";
 import { filesSetting } from "./src/EnvFiles.ts";
@@ -27,10 +28,11 @@ const main = Effect.gen(function* () {
   const tokens = yield* credentials(
     process.env[setupToken] ?? "",
     process.env[accessToken] ?? "",
+    "sandbox",
   );
   if (!tokens)
     return yield* new SetupError({
-      message: "Supply the sandbox setup and runtime tokens.",
+      message: "Supply a sandbox DURABLEHOOKS_POLAR_ACCESS_TOKEN.",
     });
   const plan = yield* inspect(tokens, fetch, origin);
   if (flag === "--plan") {
@@ -54,6 +56,10 @@ const main = Effect.gen(function* () {
         stderr: "inherit",
         env: {
           ...env,
+          // A one-off verification run uses the same watcher-free builds
+          // as integration tests. Watching all Workers exhausts file
+          // descriptors on macOS, leaving queues without consumers.
+          ALCHEMY_DEV_BUNDLE_CACHE: join(root, ".alchemy", "bundle-cache"),
           DURABLEHOOKS_AUTH: "true",
           DURABLEHOOKS_BILLING: "true",
           DURABLEHOOKS_MAIL_FROM: "noreply@mail.example.test",

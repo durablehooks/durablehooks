@@ -115,18 +115,28 @@ export interface Credentials {
   readonly access: Secret;
 }
 
-export const credentials = (setup: string, access: string) =>
+export const credentials = (
+  setup: string,
+  access: string,
+  mode: "production" | "sandbox" = "production",
+) =>
   Effect.gen(function* () {
     if (!setup && !access) return undefined;
+    const provisioning = mode === "sandbox" && !setup ? access : setup;
     if (
-      !/^polar_oat_\S+$/.test(setup) ||
+      !/^polar_oat_\S+$/.test(provisioning) ||
       !/^polar_oat_\S+$/.test(access) ||
-      setup === access
+      (mode === "production" && provisioning === access)
     )
       return yield* problem(
-        "Give distinct Polar organization tokens for setup and runtime, or omit both to leave billing alone.",
+        mode === "sandbox"
+          ? "Give a sandbox access token with setup permissions or supply a separate setup token too."
+          : "Give distinct Polar organization tokens for setup and runtime, or omit both to leave billing alone.",
       );
-    return { setup: Redacted.make(setup), access: Redacted.make(access) };
+    return {
+      setup: Redacted.make(provisioning),
+      access: Redacted.make(access),
+    };
   });
 
 /** HTTP and decoding errors contain neither credentials nor provider data. */
@@ -285,6 +295,13 @@ export const inspect = (
     )
       return yield* problem(
         "Supply the public HTTPS origin forwarding the sandbox webhook to your local API.",
+      );
+    if (
+      !sandboxOrigin &&
+      Redacted.value(tokens.setup) === Redacted.value(tokens.access)
+    )
+      return yield* problem(
+        "Live Polar setup requires distinct setup and runtime tokens.",
       );
     const api = sandboxOrigin
       ? "https://sandbox-api.polar.sh"
