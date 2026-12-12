@@ -1,11 +1,12 @@
 /**
- * Connections as a place to add a destination: **Add destination** and a
+ * Connections as a place to add a destination: **New connection** and a
  * source's **Connect**, each opening the connect form, how a destination is
  * added on a member's own local environment, the dialog closing once the
  * form connected; and **Not in config**, marked only where a config file is
  * behind routing, with **Add to config** and the lines it gives.
  */
 import { describe, expect } from "bun:test";
+import { catalogue } from "@durablehooks/api/Providers";
 import { it } from "@durablehooks/testing/it";
 import type { Component } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
@@ -25,6 +26,7 @@ import {
   ConnectionsPageMessage,
   ConnectionsPageNoDeps,
 } from "../../src/app/pages/connections/ConnectionsPage.ts";
+import { ProviderForm } from "../../src/app/pages/connections/ProviderForm.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
   activity,
@@ -82,6 +84,10 @@ const open = (
     Effect.tap((s) =>
       Effect.sync(() =>
         s
+          .loaded(
+            "providers",
+            catalogue.map((item) => ({ ...item, oauth: [item.name] })),
+          )
           .loaded("routing", applied)
           .loaded("sources", overview)
           .loaded("secrets", [])
@@ -95,33 +101,53 @@ const formProps = (view: Parameters<typeof Scene.children>[0]) =>
   Scene.children(view, ConnectForm)[0]?.props as
     Component.Props<typeof ConnectFormNoDeps> | undefined;
 
-const addDestination = HtmlLocator.role("button", { name: "Add destination" });
+const addDestination = HtmlLocator.role("button", { name: "New connection" });
 
 describe("adding a destination from Connections", () => {
-  it.effect(
-    "Add destination opens the connect form with a source to type",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* open();
-        s.expect(addDestination).toHaveCount(1);
-        s.expect(Locator.attr("data-slot", "connect-dialog")).toBeAbsent();
-        expect(formProps(s.view)).toBeUndefined();
+  for (const provider of ["Polar", "GitHub"]) {
+    it.effect(
+      "offers automatic " +
+        provider +
+        " when the hosted environment offers OAuth",
+      () =>
+        Effect.gen(function* () {
+          for (const local of [false, true]) {
+            const scene = yield* open(routing(fromFile), { local });
+            scene.click(addDestination);
+            scene.click(HtmlLocator.role("button", { name: provider }));
+            const [form] = Scene.children(scene.view, ProviderForm);
+            expect(form?.props).toMatchObject({
+              provider: provider.toLowerCase(),
+              oauth: local ? [] : [provider.toLowerCase()],
+              environmentId,
+            });
+            expect(formProps(scene.view)).toBeUndefined();
+          }
+        }),
+    );
+  }
 
-        s.click(addDestination);
-        s.expect(Locator.attr("data-slot", "connect-dialog")).toExist();
-        s.expect(
-          HtmlLocator.role("heading", { name: "Add destination" }),
-        ).toExist();
-        expect(formProps(s.view)).toEqual({
-          environmentId,
-          source: null,
-          via: null,
-          destinations: [
-            { name: "billing", url: "https://api.acme.test/hooks" },
-          ],
-          pushed: true,
-        });
-      }),
+  it.effect("New connection opens the connect form with a source to type", () =>
+    Effect.gen(function* () {
+      const s = yield* open();
+      s.expect(addDestination).toHaveCount(1);
+      s.expect(Locator.attr("data-slot", "connect-dialog")).toBeAbsent();
+      expect(formProps(s.view)).toBeUndefined();
+
+      s.click(addDestination);
+      s.click(HtmlLocator.role("button", { name: "Custom webhook" }));
+      s.expect(Locator.attr("data-slot", "connect-dialog")).toExist();
+      s.expect(
+        HtmlLocator.role("heading", { name: "New connection" }),
+      ).toExist();
+      expect(formProps(s.view)).toEqual({
+        environmentId,
+        source: null,
+        via: null,
+        destinations: [{ name: "billing", url: "https://api.acme.test/hooks" }],
+        pushed: true,
+      });
+    }),
   );
 
   it.effect(
@@ -155,6 +181,7 @@ describe("adding a destination from Connections", () => {
         ),
       );
       s.click(addDestination);
+      s.click(HtmlLocator.role("button", { name: "Custom webhook" }));
       s.childEmit(
         ConnectForm,
         "connect:",
@@ -180,6 +207,7 @@ describe("adding a destination from Connections", () => {
       Effect.gen(function* () {
         const s = yield* open(routing(fromFile), { via: "listen" });
         s.click(addDestination);
+        s.click(HtmlLocator.role("button", { name: "Custom webhook" }));
         expect(formProps(s.view)?.via).toBe("listen");
       }),
   );
@@ -227,6 +255,7 @@ describe("Not in config", () => {
             },
           ],
           connections: [{ source: "hello", destination: "app" }],
+          sources: [],
           local: false,
         });
         expect(Scene.children(s.view, AddToConfig)).toHaveLength(1);

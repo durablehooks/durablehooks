@@ -59,7 +59,10 @@ const notAName = (field: "source" | "destination", given: string) =>
 /** The connection asked for, read; or the first thing in it refused. */
 export const read = (
   payload: ConnectPayload,
-): Result.Result<ConnectRequest, InvalidConnection | InvalidDestination> => {
+): Result.Result<
+  Omit<ConnectRequest, "verify" | "exclusive">,
+  InvalidConnection | InvalidDestination
+> => {
   const source = decodeSource(payload.source);
   if (Option.isNone(source)) {
     return Result.fail(notAName("source", payload.source));

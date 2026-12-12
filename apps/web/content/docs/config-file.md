@@ -39,7 +39,7 @@ needs no entry to be connected, and an entry needs no connection.
 `verify` is one of:
 
 - a provider's name: `"stripe"`, `"github"`, `"shopify"`,
-  `"standard-webhooks"`, `"svix"` or `"gitlab"`;
+  `"standard-webhooks"`, `"svix"`, `"gitlab"` or `"polar"`;
 - a provider, with how it is run: `{ as: "stripe", mode: "report" }`.
   `mode` is `"enforce"` (the default: what fails is held) or `"report"`
   (what fails is delivered anyway, marked as failed). `toleranceSeconds`,

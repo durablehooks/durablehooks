@@ -1,13 +1,13 @@
 /**
  * An owner whose hosted environment's routing comes from a config file
  * adds a destination from the dashboard: a second source sent to another
- * app, from Connections' **Add destination**. Webhooks to that source are
+ * app, from Connections' **New connection**. Webhooks to that source are
  * delivered there at once; the dashboard marks what it added **Not in
  * config**, and **Add to config** gives the lines that bring the file up
  * to date, which `dh apply` then takes.
  *
  * The documented promises (docs/routing; docs/definition.md, "Routing"):
- * **Add destination** connects a source to the address of an app,
+ * **New connection** connects a source to the address of an app,
  * merged into the routing in force, the destination named for the person
  * (`app`, then `app-2`); on a hosted environment that is not a member's
  * own local one, it is sent from the cloud, not through `dh listen`.
@@ -102,10 +102,9 @@ browserJourney(
         `${hosted.webUrl}/app/env/${connecting.id}/connections`,
       );
       yield* page.shows('tr[data-destination="app"]', "30 seconds");
-      yield* press(page, "Add destination");
-      // The dialog focuses its first field on the next frame. Starting
-      // earlier can redirect the URL into the source field mid-fill.
-      yield* page.shows("[data-slot=connect-dialog] input[name=source]:focus");
+      yield* press(page, "New connection");
+      yield* press(page, "Custom webhook");
+      yield* page.shows("[data-slot=connect-dialog] input[name=source]");
       yield* page.fill(
         "[data-slot=connect-dialog] input[name=source]",
         "github",
@@ -174,4 +173,88 @@ browserJourney(
       );
     }),
   { timeout: 120_000 },
+);
+
+browserJourney(
+  "an owner prepares Polar on a phone, completes setup in dh and sends signed events from two providers to the same app",
+  (page) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      const acme = yield* Acme;
+      const { cli, email, environment, ingest } = yield* owner;
+      const env = yield* environment("providers");
+      const dh = yield* cli({
+        environment: env,
+        env: {
+          POLAR_SIGNING_KEY: "whsec_" + Buffer.alloc(32, 7).toString("base64"),
+          GITHUB_SIGNING_KEY: "github-journey-signing-key",
+        },
+      });
+      const app = yield* Names.receiver("providers");
+      yield* signInToDashboard(page, hosted.webUrl, {
+        email,
+        password: Owner.password,
+      });
+      yield* page.resize(390, 844);
+      yield* page.navigate(
+        hosted.webUrl + "/app/env/" + env.id + "/connections",
+      );
+      yield* page.shows("[data-slot=new-connection]", "30 seconds");
+      yield* press(page, "New connection");
+      yield* page.click(
+        "[data-slot=connect-dialog] button[data-provider=polar]",
+      );
+      yield* page.fill(
+        "[data-slot=provider-form] input[name=url]",
+        acme.hook(app),
+      );
+      yield* press(page, "Manual");
+      yield* press(page, "Create protected endpoint");
+      yield* page.shows("[data-slot=provider-result] pre", "20 seconds");
+      expect(yield* page.text("[data-slot=provider-result] pre")).toBe(
+        ingest(env) + "/polar",
+      );
+      expect(
+        (yield* Http.send("POST", ingest(env) + "/polar", {
+          json: { type: "subscription.active" },
+        })).status,
+      ).toBe(401);
+      expect(
+        (yield* dh.run(
+          "secrets",
+          "set",
+          "polar",
+          "--from-env",
+          "POLAR_SIGNING_KEY",
+        )).code,
+      ).toBe(0);
+      expect(
+        (yield* dh.run("trigger", "polar", "subscription.active")).code,
+      ).toBe(0);
+      const github = yield* dh.run(
+        "connect",
+        "github",
+        "--destination",
+        "app",
+        "--event",
+        "push",
+        "--json",
+      );
+      expect(github.code).toBe(0);
+      expect(github.stdout).toContain(ingest(env) + "/github");
+      expect(
+        (yield* dh.run(
+          "secrets",
+          "set",
+          "github",
+          "--from-env",
+          "GITHUB_SIGNING_KEY",
+        )).code,
+      ).toBe(0);
+      expect((yield* dh.run("trigger", "github", "push")).code).toBe(0);
+      expect(
+        (yield* acme.received(app, { wait: 2, timeout: 30000 })).count,
+      ).toBe(2);
+    }),
+  { timeout: 120000 },
 );

@@ -10,11 +10,17 @@
  * there is nothing added outside it.
  */
 import { Effect, Schema } from "effect";
-import { DestinationName } from "./Names.ts";
+import { SourceName, DestinationName } from "./Names.ts";
 import { Connection, type RoutingDefinition } from "./RoutingDefinition.ts";
+
+export const Verification = Schema.Struct({
+  name: SourceName,
+  verify: Schema.String,
+});
 
 export class Added extends Schema.Class<Added>("@durablehooks/routing/Added")({
   /** Destinations added one at a time, by name, in the order added. */
+  sources: Schema.optionalKey(Schema.Array(Verification)),
   destinations: Schema.Array(DestinationName),
   /** Connections added one at a time, in the order added. */
   connections: Schema.Array(Connection),
@@ -41,12 +47,18 @@ const sameConnection = (a: Connection, b: Connection) =>
 export const including = (
   added: Added,
   more: {
+    readonly verification?: typeof Verification.Type;
     readonly destination?: DestinationName | undefined;
     readonly connection?: Connection | undefined;
   },
 ): Added => {
   const { destination, connection } = more;
   return new Added({
+    ...(more.verification
+      ? { sources: [...(added.sources ?? []), more.verification] }
+      : added.sources
+        ? { sources: added.sources }
+        : {}),
     destinations:
       destination === undefined || added.destinations.includes(destination)
         ? added.destinations
@@ -61,6 +73,7 @@ export const including = (
 
 /** What of `added` a definition about to be applied leaves out. */
 export interface LeftOut {
+  readonly sources: readonly (typeof Verification.Type)[];
   /**
    * Destinations added that it does not name, and any a connection left
    * out needs that it does not name either: a connection cannot be kept
@@ -91,9 +104,14 @@ export const leftOut = (
       destinations.push(name);
     }
   }
-  return { destinations, connections };
+  const sources = (added.sources ?? []).filter(
+    ({ name, verify }) => definition.sources?.[name]?.verify !== verify,
+  );
+  return { destinations, connections, sources };
 };
 
 /** Whether anything is left out. */
 export const isNothing = (out: LeftOut): boolean =>
-  out.destinations.length === 0 && out.connections.length === 0;
+  out.sources.length === 0 &&
+  out.destinations.length === 0 &&
+  out.connections.length === 0;

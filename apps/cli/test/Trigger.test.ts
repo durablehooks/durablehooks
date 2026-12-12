@@ -97,7 +97,7 @@ describe("Trigger.providerOf", () => {
       preset: Option.none(),
     });
     expect(Result.isFailure(chosen) && chosen.failure.message).toBe(
-      "No test events for gitlab. --as takes: stripe, github, shopify.",
+      "No test events for gitlab. --as takes: stripe, github, shopify, polar.",
     );
   });
 });

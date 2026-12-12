@@ -15,6 +15,8 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@better-auth/core": "catalog:",
     "@better-auth/passkey": "catalog:",
+    "@distilled.cloud/github": "catalog:",
+    "@distilled.cloud/polar": "catalog:",
     "@durablehooks/alerts": "workspace:*",
     "@durablehooks/api": "workspace:*",
     "@durablehooks/billing": "workspace:*",

@@ -1369,7 +1369,9 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
       local,
       freshness: "polling",
       via: null,
-    });
+    }).pipe(
+      Effect.tap((scene) => Effect.sync(() => scene.loaded("providers", []))),
+    );
 
   const at = (iso: string) => DateTime.makeUnsafe(iso);
   const answered = (status: number, iso = "2026-11-27T11:58:00Z") => ({

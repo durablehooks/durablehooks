@@ -24,6 +24,10 @@ bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 working inside one package, `bun test <dir or file>` and `bun check <dir>`
 are quicker still.
 
+For Polar and GitHub connections run `bun run connections:e2e`. It runs
+the [mock provider and manual journeys](provider-connections.md#local-verification) in Chromium.
+Use `bun run connections:poc` for offline SDK, signature and retry checks.
+
 **Then the slow layers, only where you touched them, one file at a time:**
 
 - `contexts/` (`contexts/signatures` included), `adapters/`,
@@ -209,8 +213,8 @@ collide with `bun run dev`, another lane or another checkout.
   root `AGENTS.md` or `CONTRIBUTING.md` skip stacks. Public documentation
   is under `apps/web` and runs everything. Empty diffs and all other
   events run everything. The required CI job rejects unexpected skips.
-- [Integration](../scripts/ci-integration.ts) gives hosted the runner to
-  itself, then runs destinations and usage-object on it. The other runner
+- [Integration](../scripts/ci-integration.ts) runs hosted, billing and
+  usage-object one at a time on one runner. The other runner
   runs the remaining lanes two at a time. A new lane joins that runner.
   Use the lane summaries to check the balance after changes.
 - E2E local, E2E hosted and Harness each have a runner. The two stacks

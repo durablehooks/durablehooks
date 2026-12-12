@@ -19,6 +19,7 @@ const build = (fixture: Fixture): Built =>
 
 /** The headers each provider sends with every event, besides a signature. */
 const providersHeaders: Record<string, ReadonlyArray<string>> = {
+  polar: ["content-type", "webhook-api-version"],
   stripe: ["user-agent", "content-type"],
   github: ["x-github-event", "x-github-delivery", "user-agent", "content-type"],
   shopify: [
@@ -76,8 +77,21 @@ describe("The fixtures", () => {
       "shopify orders/create",
       "shopify orders/paid",
       "shopify app/uninstalled",
+      "polar subscription.active",
+      "polar subscription.created",
+      "polar subscription.updated",
+      "polar subscription.canceled",
+      "polar subscription.uncanceled",
+      "polar subscription.cycled",
+      "polar subscription.revoked",
+      "polar subscription.past_due",
     ]);
-    expect(Fixtures.providers).toEqual(["stripe", "github", "shopify"]);
+    expect(Fixtures.providers).toEqual([
+      "stripe",
+      "github",
+      "shopify",
+      "polar",
+    ]);
   });
 
   test("are found by provider and event, and only so", () => {

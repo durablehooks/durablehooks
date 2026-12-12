@@ -11,7 +11,7 @@ webhooks to one destination, a URL of your app.
 **Connections** says which version of routing is in force and when it
 came into force: each change is a new version, whether applied from the
 config file or added here. **dh apply** copies the command that applies
-the config file, and **Add destination** adds a destination (see
+the config file, and **New connection** adds a destination (see
 [Adding a destination](#adding-a-destination)). Before there is any routing
 it says **Nothing applied yet**, and webhooks are stored and sent nowhere.
 
@@ -53,12 +53,45 @@ Below the map are the two ends, each a table:
   **Not in config** was added here, and the config file does not have it
   yet (see [When the config file is behind](#when-the-config-file-is-behind)).
 
+## Connecting Polar or GitHub
+
+Open **Connections** → **New connection**. Pick **Polar** or **GitHub**,
+give the source a unique name and enter your app’s URL. Open **Events** to
+change the selection. Polar starts with subscription events. GitHub starts
+with pushes, pull requests and issues.
+
+If your host has enabled sign-in for the provider, choose your Polar
+environment or enter a GitHub repository as `owner/repository`. Select
+**Continue to Polar** or **Continue to GitHub**. Approve webhook access
+for the Polar organization or GitHub account. GitHub’s webhook permission
+can cover multiple repositories. Durablehooks creates a hook only in the
+one you entered.
+
+Durablehooks discards the access token after setup and keeps the webhook
+signing secret. Open **Send a test event** to try delivery. The example
+reaches your app. To test the provider itself, trigger a selected event
+there and check the verified request and delivery in Durablehooks.
+Change event subscriptions or remove the remote webhook at the provider.
+
+With **Manual**, select **Create protected endpoint** and copy the URL.
+For Polar, add a Raw endpoint using version `2026-10` and Standard Webhooks.
+For GitHub, add a repository webhook using `application/json` and choose a
+secret. Select the same events at the provider. Choose **Set signing secret**
+and save the endpoint’s secret. Incoming webhooks are held until they can
+be verified. You can [check them again](/docs/verifying-signatures#checking-again).
+
+If automatic registration could not be confirmed, check the provider before
+adding another endpoint. The protected route remains in Connections. Finish
+manually, resetting the endpoint secret if you no longer have it.
+
+You can also [connect from the CLI or MCP](/docs/cli#provider-connections).
+
 ## Adding a destination
 
 The dashboard adds a destination and connects a source to it, one at a
 time, beside the routing in force: nothing else changes.
 
-- **Add destination**, at the top of **Connections**, asks for a source and
+- **New connection** → **Custom webhook**, at the top of **Connections**, asks for a source and
   your app's URL. **Connect** adds the destination and connects the source
   to it.
 - **Connect**, on a source **Not in routing**, does the same for that
@@ -152,7 +185,7 @@ which **Connections** shows. To apply from CI, use an
 
 ### When the config file is behind
 
-A destination or connection added in the dashboard is not in your config
+A destination, connection or verification preset added through setup is missing from your config
 file until you add it there. Applying a file that leaves one out would
 remove it, so `dh apply` refuses the file, changes nothing, and prints the
 lines to add:
@@ -172,7 +205,7 @@ behind it.
 
 On **Connections**, each destination with something the file is behind on
 is marked **Not in config**, with **Add to config**: the lines to add to
-`destinations` and `connections`, and the `dh apply` command, each to
+`sources`, `destinations` and `connections`, and the `dh apply` command, each to
 copy. An environment whose routing was only ever added in the dashboard
 has no file to be behind, and nothing is marked.
 

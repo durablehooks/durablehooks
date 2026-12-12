@@ -27,6 +27,7 @@ import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFo
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { SourceExists } from "@durablehooks/routing/application/SourceExists";
 import { DestinationExists } from "@durablehooks/routing/application/DestinationExists";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
 import { RoutingAhead } from "@durablehooks/routing/application/RoutingAhead";
@@ -58,6 +59,7 @@ export const environmentErrors = [
   SecretUnreadable,
   DestinationNotFound,
   DestinationExists,
+  SourceExists,
   RoutingAhead,
   InvalidVerify,
   InvalidSecret,

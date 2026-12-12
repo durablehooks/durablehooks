@@ -121,6 +121,16 @@ import {
 import { Presence } from "./Presence.ts";
 import { SourcesOverview } from "./Sources.ts";
 import { CheckedAppliedRouting } from "./SourcesVerify.ts";
+import { SourceExists } from "@durablehooks/routing/application/SourceExists";
+import {
+  Approval,
+  Intent,
+  OAuthApp,
+  Catalogue,
+  ConnectionResult,
+  Setup,
+  SetupError,
+} from "./Providers.ts";
 import { ConnectPayload, InvalidConnection } from "./Connections.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
@@ -888,6 +898,75 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
         "Replace the environment's routing with this definition, and how its sources are verified. Refused if it leaves out a destination or connection added since routing was last applied whole, unless forced, and, with billing, if it gives a destination more retries than the workspace's plan allows",
       ),
     ),
+    HttpApiEndpoint.get(
+      "providers",
+      "/environments/:environmentId/routing/providers",
+      {
+        params: { environmentId: EnvironmentId },
+        success: Catalogue,
+        error: refused,
+      },
+    ).annotateMerge(
+      summary(
+        "List supported providers, events, defaults and manual setup instructions",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "authorize",
+      "/environments/:environmentId/routing/authorize",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: Intent,
+        success: Approval,
+        error: [
+          SetupError.pipe(HttpApiSchema.status(400)),
+          InvalidConnection.pipe(HttpApiSchema.status(400)),
+          InvalidDestination.pipe(HttpApiSchema.status(400)),
+          DestinationNotFound.pipe(HttpApiSchema.status(404)),
+          DestinationExists.pipe(HttpApiSchema.status(409)),
+          SourceExists.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary("Start browser approval for a new verified source"),
+    ),
+    HttpApiEndpoint.get("beginOAuth", "/connections/oauth/:app/start", {
+      params: { app: OAuthApp },
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Bind an approval link to a signed-in browser and redirect to the provider",
+      ),
+    ),
+    HttpApiEndpoint.get("finishOAuth", "/connections/oauth/:app/callback", {
+      params: { app: OAuthApp },
+      error: refused,
+    }).annotateMerge(
+      summary("Complete provider authorization and open the source"),
+    ),
+    HttpApiEndpoint.post(
+      "setup",
+      "/environments/:environmentId/routing/providers",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: Setup,
+        success: ConnectionResult,
+        error: [
+          SetupError.pipe(HttpApiSchema.status(400)),
+          SourceExists.pipe(HttpApiSchema.status(409)),
+          InvalidConnection.pipe(HttpApiSchema.status(400)),
+          InvalidDestination.pipe(HttpApiSchema.status(400)),
+          DestinationNotFound.pipe(HttpApiSchema.status(404)),
+          DestinationExists.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Connect a verified provider source. Supply a one-use token to register its webhook automatically",
+      ),
+    ),
     HttpApiEndpoint.post(
       "connect",
       "/environments/:environmentId/routing/connections",
@@ -898,6 +977,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
         payload: ConnectPayload,
         success: CheckedAppliedRouting,
         error: [
+          SourceExists.pipe(HttpApiSchema.status(409)),
           InvalidConnection.pipe(HttpApiSchema.status(400)),
           InvalidDestination.pipe(HttpApiSchema.status(400)),
           DestinationNotFound.pipe(HttpApiSchema.status(404)),

@@ -36,6 +36,7 @@
  * secrets key's life"). It changes no secret, so it writes nothing to the
  * change log, and is harmless to repeat: a second run finds nothing to do.
  */
+import { InvalidSecret } from "../domain/Pattern.ts";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import {
@@ -136,12 +137,13 @@ export class Secrets extends Context.Service<
      */
     readonly setSource: (
       input: Setting & {
+        readonly initial?: boolean;
         readonly secret: SigningSecret.SigningSecret;
         readonly keepPreviousSeconds: number;
       },
     ) => Effect.Effect<
       SecretSummary,
-      TooManySecrets | SecretsKeyUnavailable | PersistenceError
+      InvalidSecret | TooManySecrets | SecretsKeyUnavailable | PersistenceError
     >;
 
     /** Removes a source's secret, and the previous ones beside it. */
@@ -538,6 +540,28 @@ export class Secrets extends Context.Service<
         reseal,
         setSource: Effect.fn("Secrets.setSource")(function* (input) {
           yield* annotate("source", input.name);
+          // A provider call may have waited while another writer set a key.
+          // Make a single compare-and-set attempt and never rotate that key.
+          if (input.initial) {
+            const now = yield* DateTime.now;
+            const found = yield* repository.read("source", input.name, now);
+            if (
+              found.inForce.length > 0 ||
+              Option.isNone(
+                yield* attempt({ ...input, kind: "source" }, found, now, {
+                  secret: input.secret,
+                  keepPreviousSeconds: 0,
+                  roll: false,
+                }),
+              )
+            ) {
+              return yield* new InvalidSecret({
+                message:
+                  "Source already has a secret. Check the endpoint before changing it.",
+              });
+            }
+            return yield* summaryOf("source", input.name);
+          }
           yield* put(
             { ...input, kind: "source" },
             {

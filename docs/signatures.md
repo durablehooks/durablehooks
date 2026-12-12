@@ -11,7 +11,7 @@ outbound, which needs the same secrets, signing and rotation.
 
 - **The signatures context**, `contexts/signatures`: the domain's three
   layers (`domain/Pattern.ts` and `domain/patterns/` (`Hmac`, `Token`,
-  `Basic`); `domain/presets/`, six of them, and `domain/Presets.ts`, the
+  `Basic`); `domain/presets/`, seven of them, and `domain/Presets.ts`, the
   registry; `Scheme.ts`, a source's scheme ready to run) and what they
   run on (`Check.ts`, `FailureReason.ts`, `SigningSecret.ts`,
   `KeyLabel.ts`, `Rolling.ts`, `OurSignature.ts`, `DeliveryHeaders.ts`,
@@ -89,7 +89,7 @@ Alchemy's source, and everything else ran in the local simulator.
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Where a secret is set      | From the dashboard or `dh`. The config file names how a source is verified and never holds a secret, since it is committed.                                                                                                                                                                                                                                                                                                                                                                  |
 | A webhook that fails       | Under `enforce`: stored, marked failed, given no delivery, and the sender is answered 401. It can be checked again once the secret is right, and then it is delivered. Nothing is lost to a wrong secret.                                                                                                                                                                                                                                                                                    |
-| Presets                    | Six, each a file of data: Stripe, GitHub, Shopify, Standard Webhooks and Svix (we implement the format for signing anyway; they cover Clerk and Resend) and GitLab (the first on `token`), and any HMAC, token or basic authentication written out in the config file. The first three were the first decided; the other three were built with them.                                                                                                                                         |
+| Presets                    | Seven, each a file of data: Stripe, GitHub, Shopify, Polar, Standard Webhooks and Svix (we implement the format for signing anyway; they cover Clerk and Resend) and GitLab (the first on `token`), and any HMAC, token or basic authentication written out in the config file. Polar shares the Standard Webhooks scheme and adds subscription examples.                                                                                                                                    |
 | How a destination verifies | Both ways. Every delivery carries a Durablehooks signature in the Standard Webhooks format, with a secret per destination (but for a sender's own `webhook-*` that are not a whole set: "Our signature", below). For a webhook that was verified, a provider signature that carries a timestamp is also made again, fresh, with the source's own secret, at every attempt, so the app's existing check keeps working; one that failed under `report` goes with its signature as it was sent. |
 | How secrets are kept       | In the environment's own database, each encrypted (AES-256-GCM) under a key derived from the secrets key in Cloudflare's Secrets Store that the bootstrap stack makes, in versions, so it can be rotated. The data stays with its environment, and no database holds a readable secret.                                                                                                                                                                                                      |
 | Switching a live source    | A source verifies in `enforce` (hold back what fails) or `report` (record the verdict, deliver anyway), so verification can be turned on without holding back live traffic by mistake.                                                                                                                                                                                                                                                                                                       |
@@ -697,7 +697,8 @@ that provider sends and a JSON body. `Fixtures.ts` is the registry
 `invoice.paid`, `invoice.payment_failed`, `customer.subscription.created`,
 `customer.subscription.deleted`, `charge.refunded`), GitHub (`ping`,
 `push`, `pull_request.opened`, `issues.opened`), Shopify
-(`orders/create`, `orders/paid`, `app/uninstalled`). The package imports
+(`orders/create`, `orders/paid`, `app/uninstalled`) and Polar (the eight
+subscription events selected by default in Connections). The package imports
 only `effect`, so a browser runs it as Bun does; the CLI and the dashboard
 build an event and the server signs it, and the server imports nothing of
 it. Its test checks each provider is a preset. Each body was written from

@@ -39,6 +39,21 @@ const app = HttpRouter.toWebHandler(
       "/v1/environments/:id/secrets",
       HttpServerResponse.text("[]"),
     ),
+    HttpRouter.add(
+      "POST",
+      "/v1/environments/:id/routing/authorize",
+      HttpServerResponse.text("{}"),
+    ),
+    HttpRouter.add(
+      "GET",
+      "/v1/connections/oauth/:app/start",
+      HttpServerResponse.empty({ status: 302 }),
+    ),
+    HttpRouter.add(
+      "GET",
+      "/v1/connections/oauth/:app/callback",
+      HttpServerResponse.empty({ status: 400 }),
+    ),
     NoStore.layer,
   ),
   { disableLogger: true },
@@ -51,6 +66,9 @@ const send = (method: string, path: string) =>
 describe("NoStore", () => {
   test("an answer under a secret's path is not stored, whatever it is", async () => {
     for (const [method, path] of [
+      ["POST", "/v1/environments/env_1/routing/authorize"],
+      ["GET", "/v1/connections/oauth/github/start?ticket=example"],
+      ["GET", "/v1/connections/oauth/polar/callback?code=example"],
       ["GET", "/v1/environments/env_1/destinations/app/secret"],
       ["POST", "/v1/environments/env_1/destinations/app/secret/roll"],
       ["PUT", "/v1/environments/env_1/sources/stripe/secret"],

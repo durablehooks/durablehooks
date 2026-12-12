@@ -292,6 +292,14 @@ const startOnce = (options: Options) =>
             20 * Math.floor(Math.random() * 249),
         ),
         DURABLEHOOKS_AUTH: options.signIn ? "true" : "false",
+        ...(options.signIn
+          ? {
+              DURABLEHOOKS_CONNECTION_SIMULATOR: acme.url.replace(
+                "localhost",
+                "127.0.0.1",
+              ),
+            }
+          : {}),
         DURABLEHOOKS_DEV_INGEST_PORT: String(ingestPort),
         DURABLEHOOKS_DEV_API_PORT: String(apiPort),
         DURABLEHOOKS_DEV_WEB_PORT: String(webPort),

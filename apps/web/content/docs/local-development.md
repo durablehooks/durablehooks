@@ -28,7 +28,7 @@ your app**, give your app's address on your machine, such as
 `http://localhost:3000/webhooks`, and choose **Connect**: on your local
 environment the destination is sent by your machine (`via: "listen"`), not
 from the cloud, so it can be on `localhost`. A destination added with
-**Add destination** on **Connections** is sent the same way.
+**New connection** on **Connections** is sent the same way.
 
 Then **Start listening** gives the commands, in order, each to copy,
 written for this environment so there is nothing to fill in:

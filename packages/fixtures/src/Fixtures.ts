@@ -13,6 +13,7 @@ import { SecureRandom } from "effect/crypto";
 import type { Built, Fixture } from "./Fixture.ts";
 import * as Fresh from "./Fresh.ts";
 import { githubFixtures } from "./providers/GitHub.ts";
+import { polarFixtures } from "./providers/Polar.ts";
 import { shopifyFixtures } from "./providers/Shopify.ts";
 import { stripeFixtures } from "./providers/Stripe.ts";
 
@@ -21,6 +22,7 @@ export const fixtures: ReadonlyArray<Fixture> = [
   ...stripeFixtures,
   ...githubFixtures,
   ...shopifyFixtures,
+  ...polarFixtures,
 ];
 
 /** The providers that have fixtures, in the registry's order. */

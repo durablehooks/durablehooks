@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { catalogue, Intent } from "@durablehooks/api/Providers";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -63,7 +64,7 @@ beforeAll(async () => {
 
   api = Bun.serve({
     port: 0,
-    fetch: (request) => {
+    fetch: async (request) => {
       const url = new URL(request.url);
       const path = url.pathname;
       if (request.method !== "GET") {
@@ -75,6 +76,28 @@ beforeAll(async () => {
       if (path.startsWith(`/v1/environments/${notYours}/`)) {
         return Response.json(Schema.encodeSync(Forbidden)(noEnvironment), {
           status: 403,
+        });
+      }
+      if (
+        path === `/v1/environments/${environment}/routing/providers` &&
+        request.method === "GET"
+      )
+        return Response.json(catalogue);
+      if (
+        path === `/v1/environments/${environment}/routing/authorize` &&
+        request.method === "POST"
+      ) {
+        const input: unknown = await request.json();
+        if (
+          !Schema.is(Intent)(input) ||
+          input.provider !== "github" ||
+          input.repository !== "example/demo" ||
+          "token" in input
+        )
+          return new Response(null, { status: 400 });
+        return Response.json({
+          url: "https://app.example/v1/connections/oauth/github/start?ticket=opaque",
+          expiresInSeconds: 600,
         });
       }
       if (path === `/v1/environments/${environment}/requests`) {
@@ -311,6 +334,9 @@ describe("dh --help", () => {
     expect(groups).toEqual([
       "send",
       "trigger",
+      "providers",
+      "connect",
+      "mcp",
       "verify",
       "tail",
       "requests",
@@ -360,3 +386,110 @@ describe("dh --help", () => {
     }
   }, 30_000);
 });
+
+test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offers credential parameters", async () => {
+  const input =
+    [
+      {
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "dh-test", version: "1" },
+        },
+      },
+      { method: "notifications/initialized" },
+      { id: 2, method: "tools/list", params: {} },
+      {
+        id: 3,
+        method: "tools/call",
+        params: { name: "list_providers", arguments: {} },
+      },
+      {
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "connect_provider",
+          arguments: {
+            provider: "polar",
+            source: "sales",
+            destination: "app",
+            sandbox: true,
+            register: true,
+          },
+        },
+      },
+      {
+        id: 5,
+        method: "tools/call",
+        params: {
+          name: "authorize_provider",
+          arguments: {
+            provider: "github",
+            repository: "example/demo",
+            source: "changes",
+            destination: "app",
+          },
+        },
+      },
+    ]
+      .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
+      .join("\n") + "\n";
+  const child = Bun.spawn([process.execPath, dh, "mcp", "--local"], {
+    env: {
+      PATH: process.env["PATH"] ?? "",
+      DURABLEHOOKS_CONFIG_DIR: join(directory, "config"),
+      DURABLEHOOKS_DEV_API_PORT: String(api.port),
+      DURABLEHOOKS_ENVIRONMENT: environment,
+      DURABLEHOOKS_POLAR_TOKEN: "never-forward-this",
+    },
+    stdin: Buffer.from(input),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  expect(code).toBe(0);
+  expect(stdout + stderr).not.toContain("never-forward-this");
+  const messages = stdout
+    .trim()
+    .split("\n")
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          id: number;
+          result: {
+            tools?: Array<{ name: string; inputSchema: unknown }>;
+            isError?: boolean;
+          };
+        },
+    );
+  const tools = messages.find((m) => m.id === 2)?.result.tools;
+  expect(tools?.map((t) => t.name).sort()).toEqual([
+    "authorize_provider",
+    "connect_custom",
+    "connect_provider",
+    "get_delivery",
+    "list_connections",
+    "list_providers",
+    "test_connection",
+  ]);
+  expect(JSON.stringify(tools?.map((t) => t.inputSchema))).not.toMatch(
+    /token|secret|credential/i,
+  );
+  const providers = JSON.stringify(messages.find((m) => m.id === 3)?.result);
+  expect(providers).toContain("structuredContent");
+  expect(providers).toContain("subscription.active");
+  expect(providers).toContain("pull_request");
+  expect(messages.find((m) => m.id === 4)?.result.isError).toBe(true);
+  expect(messages.find((m) => m.id === 5)?.result).toMatchObject({
+    structuredContent: {
+      url: "https://app.example/v1/connections/oauth/github/start?ticket=opaque",
+      expiresInSeconds: 600,
+    },
+  });
+}, 15000);

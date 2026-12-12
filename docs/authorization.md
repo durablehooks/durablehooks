@@ -20,6 +20,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   is `GET /v1/sign-in` (`SignInGroup`, added after the middleware), which
   says how this deployment signs people in (`{ mail, passkeys }`) to a
   screen shown before anyone has.
+- **Provider connections.** The dashboard, CLI and MCP can request a
+  ten-minute approval link for an accessible environment. A session link
+  belongs to its user. A key holder can propose a connection but cannot
+  authorize it. A signed-in member must review the destination and events.
+  Check environment access on the initial request, before sending the user
+  to the provider and again before exchanging the code. Bind the callback
+  to the user and browser with encrypted state, an HttpOnly cookie and
+  PKCE. Reserve a new protected source before registration. The provider
+  credential stays in the API Worker. Only the signing secret goes to the
+  environment. See [provider setup](provider-connections.md).
 - **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and `/device`
   are outside `Authentication`: they are how a caller gets credentials.
   `dh login` is OAuth device authorization (RFC 8628) through Better Auth's

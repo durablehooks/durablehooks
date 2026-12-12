@@ -24,6 +24,7 @@ import * as Hmac from "./patterns/Hmac.ts";
 import * as Token from "./patterns/Token.ts";
 import type { Preset } from "./Preset.ts";
 import { github } from "./presets/GitHub.ts";
+import { polar } from "./presets/Polar.ts";
 import { gitlab } from "./presets/GitLab.ts";
 import { shopify } from "./presets/Shopify.ts";
 import { standardWebhooks } from "./presets/StandardWebhooks.ts";
@@ -39,6 +40,7 @@ export const presets = {
   "standard-webhooks": standardWebhooks,
   svix,
   gitlab,
+  polar,
 } as const satisfies Record<string, Preset>;
 
 export type PresetName = keyof typeof presets;

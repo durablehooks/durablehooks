@@ -35,11 +35,20 @@ const quoted = (path: string) =>
 
 /** Said whole, for the config file at `path`. */
 export const said = (
-  ahead: Pick<RoutingAhead, "destinations" | "connections">,
+  ahead: Pick<RoutingAhead, "sources" | "destinations" | "connections">,
   path: string,
 ): string =>
   [
     `Routing refused (unchanged): ${path} leaves out what was added since it was last applied.`,
+    ...(ahead.sources?.length
+      ? [
+          "Add to sources:",
+          ...ahead.sources.map(
+            (s) =>
+              `    ${key(s.name)}: { verify: ${JSON.stringify(s.verify)} },`,
+          ),
+        ]
+      : []),
     ...(ahead.destinations.length === 0
       ? []
       : [`Add to destinations:`, ...ahead.destinations.map(destinationLine)]),

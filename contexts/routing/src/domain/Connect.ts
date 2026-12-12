@@ -10,6 +10,7 @@
  * connection already there changes nothing at all.
  */
 import { Result, Schema } from "effect";
+import { SourceExists } from "../application/SourceExists.ts";
 import { DestinationExists } from "../application/DestinationExists.ts";
 import { DestinationNotFound } from "../application/DestinationNotFound.ts";
 import { DestinationName, SourceName } from "./Names.ts";
@@ -23,6 +24,10 @@ import {
 /** One source to send to one destination, and the destination if new. */
 export const ConnectRequest = Schema.Struct({
   source: SourceName,
+  /** Add verification in the same write as the first route. */
+  verify: Schema.optionalKey(Schema.NonEmptyString),
+  /** Only the winner of a new source reservation may register an external hook. */
+  exclusive: Schema.optionalKey(Schema.Boolean),
   destination: DestinationName,
   /** Needed for a destination not there yet; else its own, or absent. */
   url: Schema.optionalKey(DestinationUrl),
@@ -34,6 +39,10 @@ export type ConnectRequest = typeof ConnectRequest.Type;
 /** Routing once connected, and what connecting added to it. */
 export interface Connected {
   readonly definition: RoutingDefinition;
+  readonly verification?: {
+    readonly name: SourceName;
+    readonly verify: string;
+  };
   /** The destination, if it was added; `undefined` if it was there. */
   readonly destination: DestinationName | undefined;
   /** The connection, if it was added; `undefined` if it was there. */
@@ -50,7 +59,26 @@ const sender = (via: "listen" | undefined) =>
 export const connect = (
   definition: RoutingDefinition,
   request: ConnectRequest,
-): Result.Result<Connected, DestinationNotFound | DestinationExists> => {
+): Result.Result<
+  Connected,
+  DestinationNotFound | DestinationExists | SourceExists
+> => {
+  const { source, verify } = request;
+  const known =
+    Object.hasOwn(definition.sources ?? {}, source) ||
+    definition.connections.some((c) => c.source === source);
+  if (
+    verify !== undefined &&
+    known &&
+    (request.exclusive || definition.sources?.[source]?.verify !== verify)
+  ) {
+    return Result.fail(
+      new SourceExists({
+        message:
+          "Source already in use. Choose a new source name or connect the existing source.",
+      }),
+    );
+  }
   const name = request.destination;
   const existing = Object.hasOwn(definition.destinations, name)
     ? definition.destinations[name]
@@ -101,6 +129,9 @@ export const connect = (
     });
   }
   return Result.succeed({
+    ...(verify !== undefined && !known
+      ? { verification: { name: source, verify } }
+      : {}),
     definition: new RoutingDefinition({
       destinations:
         destination === undefined
@@ -110,9 +141,11 @@ export const connect = (
         connection === undefined
           ? definition.connections
           : [...definition.connections, connection],
-      ...(definition.sources === undefined
-        ? {}
-        : { sources: definition.sources }),
+      ...(verify !== undefined && !known
+        ? { sources: { ...definition.sources, [source]: { verify } } }
+        : definition.sources === undefined
+          ? {}
+          : { sources: definition.sources }),
     }),
     destination: destination === undefined ? undefined : name,
     connection,

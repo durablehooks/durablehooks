@@ -17,7 +17,7 @@
  *   them on this origin, so its session cookie is this origin's own. The
  *   relay's WebSocket upgrade, which the dashboard opens to watch an
  *   environment, is passed on there too, as the request the runtime gave
- *   (`passUpgrade`), so the API Worker's 101 and its socket come back whole.
+ *   (`passNative`), so the API Worker's 101 and its socket come back whole.
  * - The dashboard's product analytics, under `Analytics.path`, passed on to
  *   PostHog when a project's token is set (`AnalyticsProxy.ts`), and
  *   answered as any unknown path otherwise.
@@ -152,13 +152,13 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   })),
   Effect.gen(function* () {
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
-    // The same service binding, unwrapped, for an upgrade. `Fetch` above
+    // The same service binding, unwrapped, for upgrades and OAuth redirects. `Fetch` above
     // registered it under the API Worker's logical id, and gives only an
     // HTTP client, which would turn the 101 into an ordinary response and
     // lose its socket. Read per request: the environment is filled in only
     // once a request runs.
     const env = yield* Cloudflare.Workers.WorkerEnvironment;
-    const passUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
+    const passNative = (request: HttpServerRequest.HttpServerRequest) =>
       Effect.suspend(() =>
         Cloudflare.fromCloudflareFetcher(
           (env as Record<string, unknown>)[ApiWorker.LogicalId] as RawBinding,
@@ -235,11 +235,44 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
             }),
           );
         }
-        if (isForwarded(url.pathname) && isUpgrade(request.headers)) {
+        // Preserve the edge request's manual redirect mode. Rebuilding a
+        // request follows provider redirects inside the service binding.
+        const approval = url.pathname.startsWith("/v1/connections/oauth/");
+        if (
+          (isForwarded(url.pathname) && isUpgrade(request.headers)) ||
+          approval
+        ) {
           // As the runtime gave it: this origin's own address, which a
           // service binding ignores for routing, and the browser's
           // `Origin` and cookie, which the API Worker checks.
-          return yield* passUpgrade(request);
+          const response = yield* passNative(request);
+          // A link from dh or MCP can land in a signed-out browser. Keep
+          // the ticket here, out of the login URL and dashboard analytics.
+          if (
+            approval &&
+            response.status === 401 &&
+            request.headers.accept?.includes("text/html")
+          ) {
+            return HttpServerResponse.text(
+              `<!doctype html><meta name="viewport" content="width=device-width"><title>Sign in · Durablehooks</title>
+              <main style="font:1rem/1.6 system-ui;max-width:28rem;margin:12vh auto;padding:1.5rem">
+              <h1>Sign in to continue</h1>
+              <p><a href="/app/sign-in" target="_blank" rel="noreferrer">Sign in to Durablehooks</a> in a new tab. Then return here to approve the connection.</p>
+              <a href="">Continue</a></main>`,
+              {
+                status: 401,
+                contentType: "text/html; charset=utf-8",
+                headers: {
+                  ...Security.forDocument(
+                    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+                  ),
+                  "referrer-policy": "no-referrer",
+                  "cache-control": "no-store",
+                },
+              },
+            );
+          }
+          return response;
         }
         if (
           isForwarded(url.pathname) &&

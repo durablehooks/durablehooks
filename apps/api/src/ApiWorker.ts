@@ -67,6 +67,11 @@ import {
 import type { AlertSettings } from "@durablehooks/alerts/domain/AlertSettings";
 import * as WebhookUrl from "@durablehooks/alerts/domain/WebhookUrl";
 import { checkOf, checksOf } from "@durablehooks/api/CheckAgain";
+import * as Providers from "@durablehooks/api/Providers";
+import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
+import * as OAuth from "./ProviderOAuth.ts";
+import { connect as previewConnection } from "@durablehooks/routing/domain/Connect";
+import * as ProviderHooks from "./ProviderHooks.ts";
 import * as Connections from "@durablehooks/api/Connections";
 import type { ConnectPayload } from "@durablehooks/api/Connections";
 import * as RequestFields from "@durablehooks/api/RequestFields";
@@ -123,6 +128,7 @@ import {
 } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import {
+  FetchHttpClient,
   Etag,
   HttpPlatform,
   HttpRouter,
@@ -223,6 +229,23 @@ export default ApiWorker.make(
     const destinations = yield* DestinationAddress.reach;
     const web = yield* WebOrigin.webOrigin;
     const ingest = yield* IngestOrigin.ingestOrigin;
+    const oauth = yield* OAuth.settings;
+    const webOrigin = Option.getOrElse(web, () => "");
+    const clientFor = (app: Providers.OAuthApp) =>
+      signIn &&
+      Option.isSome(web) &&
+      Option.isSome(ingest) &&
+      (ingest.value.startsWith("https://") || oauth.simulator)
+        ? OAuth.client(oauth, webOrigin, app)
+        : undefined;
+    const supported = Providers.catalogue.map((item) => ({
+      ...item,
+      oauth: Providers.OAuthApp.literals.filter(
+        (app) =>
+          (app === "github" ? "github" : "polar") === item.name &&
+          clientFor(app) !== undefined,
+      ),
+    }));
     // This Worker's own address, as `Auth.ts` reads it, for `dh --api-url`.
     // While the stack is planned there is none.
     const ownUrl = yield* (yield* Cloudflare.Worker.URL).pipe(
@@ -917,6 +940,61 @@ export default ApiWorker.make(
                   })
                 : Effect.succeed(read),
           );
+        const create = (
+          params: { environmentId: EnvironmentId },
+          payload: Providers.Setup,
+          oauthGrant?: {
+            client: Parameters<typeof OAuth.exchange>[0];
+            grant: Parameters<typeof OAuth.exchange>[1];
+          },
+        ) =>
+          onEnvironment(params, (object) =>
+            Effect.gen(function* () {
+              const who = yield* caller;
+              const read = yield* connection(payload);
+              const issue = Providers.problem(payload);
+              if (issue)
+                return yield* new Providers.SetupError({ message: issue });
+              if (Option.isNone(ingest))
+                return yield* new ServiceUnavailable({
+                  message: "Ingest address not configured.",
+                });
+              const slug = signIn
+                ? (yield* directory.get(who, params.environmentId)).slug
+                : params.environmentId === localEnvironment
+                  ? "local"
+                  : params.environmentId;
+              const endpoint = `${ingest.value}/in/${slug}/${read.source}`;
+              if (
+                payload.token &&
+                (!signIn || !endpoint.startsWith("https://")) &&
+                !oauthGrant
+              )
+                return yield* new Providers.SetupError({
+                  message:
+                    "Automatic setup requires a hosted HTTPS environment. Use manual setup here.",
+                });
+              const token = oauthGrant
+                ? yield* OAuth.exchange(
+                    oauthGrant.client,
+                    oauthGrant.grant,
+                  ).pipe(Effect.provide(FetchHttpClient.layer))
+                : payload.token;
+              return yield* ProviderHooks.setup(
+                object,
+                read,
+                token ? { ...payload, token } : payload,
+                endpoint,
+                setBy(who),
+                oauthGrant ? oauth.simulator : undefined,
+              ).pipe(
+                Effect.provide([
+                  FetchHttpClient.layer,
+                  SecureRandom.layerWebCrypto,
+                ]),
+              );
+            }),
+          );
         return (
           handlers
             .handle("get", ({ params }) =>
@@ -944,6 +1022,109 @@ export default ApiWorker.make(
                 }),
               ),
             )
+            .handle("providers", ({ params }) =>
+              onEnvironment(params, () => Effect.succeed(supported)),
+            )
+            .handle("authorize", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                Effect.gen(function* () {
+                  const read = yield* connection(payload);
+                  const issue = Providers.problem(payload, true);
+                  if (issue)
+                    return yield* new Providers.SetupError({ message: issue });
+                  const client = clientFor(Providers.appOf(payload));
+                  if (!client)
+                    return yield* new Providers.SetupError({
+                      message:
+                        "OAuth is unavailable for this provider here. Use manual setup.",
+                    });
+                  const current = yield* object.getRouting();
+                  const preview = yield* Effect.fromResult(
+                    previewConnection(current.definition, {
+                      ...read,
+                      verify: payload.provider,
+                      exclusive: true,
+                    }),
+                  );
+                  // Keep the destination the user approved even when a
+                  // named destination changes during the provider round trip.
+                  const destination =
+                    preview.definition.destinations[read.destination];
+                  if (!destination)
+                    return yield* Effect.die("Missing preview destination");
+                  return yield* OAuth.approval(
+                    client,
+                    params.environmentId,
+                    {
+                      ...payload,
+                      url: destination.url,
+                      ...(destination.via ? { via: destination.via } : {}),
+                    },
+                    yield* caller,
+                  );
+                }),
+              ),
+            )
+            .handle("beginOAuth", ({ params }) =>
+              Effect.gen(function* () {
+                const client = clientFor(params.app);
+                if (!client)
+                  return OAuth.failure("This provider is unavailable.");
+                const start = yield* OAuth.begin(client, yield* caller);
+                return yield* onEnvironment(start, () =>
+                  Effect.succeed(start.response),
+                );
+              }).pipe(
+                Effect.catchTag("SetupError", (error) =>
+                  Effect.succeed(OAuth.failure(error.message)),
+                ),
+              ),
+            )
+            .handle("finishOAuth", ({ params }) =>
+              Effect.gen(function* () {
+                const client = clientFor(params.app);
+                if (!client)
+                  return OAuth.failure("This provider is unavailable.");
+                const { environmentId, input, grant } = yield* OAuth.callback(
+                  client,
+                  yield* caller,
+                );
+                const base = webOrigin + "/app/env/" + environmentId;
+                if (!grant)
+                  return OAuth.finish(
+                    client,
+                    base + "/connections?approval=cancelled",
+                  );
+                return yield* create({ environmentId }, input, {
+                  client,
+                  grant,
+                }).pipe(
+                  Effect.map((result) =>
+                    OAuth.finish(
+                      client,
+                      base + "/sources/" + result.source + "#test-event",
+                    ),
+                  ),
+                  Effect.catch((error) =>
+                    Effect.succeed(
+                      OAuth.refused(
+                        client,
+                        error._tag === "SetupError" ||
+                          error._tag === "SourceExists"
+                          ? error.message
+                          : "Could not complete the connection. Check access and routing before trying again.",
+                        base + "/connections",
+                      ),
+                    ),
+                  ),
+                );
+              }).pipe(
+                Effect.catchTag("SetupError", (error) =>
+                  Effect.succeed(OAuth.failure(error.message)),
+                ),
+              ),
+            )
+            .handle("setup", ({ params, payload }) => create(params, payload))
             // Whoever may apply routing may connect, an API key included.
             // Who asked is kept on the change, labelled as a secret's setter
             // is.

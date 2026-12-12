@@ -49,6 +49,7 @@ describe("every preset", () => {
       "standard-webhooks",
       "svix",
       "gitlab",
+      "polar",
     ]);
   });
 
@@ -148,6 +149,7 @@ describe("the examples, checked apart from the code", () => {
 
   test("Standard Webhooks' and Svix's are the specification's", () => {
     for (const [preset, prefix] of [
+      [Presets.presets.polar, "webhook"],
       [Presets.presets["standard-webhooks"], "webhook"],
       [Presets.presets.svix, "svix"],
     ] as const) {
@@ -254,10 +256,10 @@ describe("a source's verify", () => {
 
   test("refuses an unknown preset, listing the presets", () => {
     expect(refusal("strpe")).toBe(
-      'Expected "stripe" | "github" | "shopify" | "standard-webhooks" | "svix" | "gitlab"',
+      'Expected "stripe" | "github" | "shopify" | "standard-webhooks" | "svix" | "gitlab" | "polar"',
     );
     expect(refusal({ as: "strpe" })).toContain(
-      '"stripe", "github", "shopify", "standard-webhooks", "svix", "gitlab"',
+      '"stripe", "github", "shopify", "standard-webhooks", "svix", "gitlab", "polar"',
     );
   });
 

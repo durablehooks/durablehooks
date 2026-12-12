@@ -184,6 +184,7 @@ export const AppRoute = Route.union({
   }),
   Connections: Route.make("/env/:environmentId/connections", {
     params: environment,
+    search: { approval: Schema.optional(Schema.Literal("cancelled")) },
   }),
   /**
    * One source: how its provider is connected, its secret, test events,

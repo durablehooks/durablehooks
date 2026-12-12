@@ -35,7 +35,7 @@ describe("Verify.presetName", () => {
 
   test("refuses another, listing the registry's", () => {
     expect(failure(Verify.presetName("strpe"))).toBe(
-      "--as wants one of stripe, github, shopify, standard-webhooks, svix, gitlab. Got: strpe",
+      "--as wants one of stripe, github, shopify, standard-webhooks, svix, gitlab, polar. Got: strpe",
     );
   });
 });
