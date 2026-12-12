@@ -305,7 +305,7 @@
     },
     "apps/cli": {
       "name": "durablehooks",
-      "version": "0.0.2",
+      "version": "0.0.3",
       "bin": {
         "dh": "./src/main.ts",
         "durablehooks": "./src/main.ts",
