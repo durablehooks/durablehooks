@@ -8,12 +8,13 @@ import { Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   actedOnEnvironment,
+  sessionEnded,
   answerOf,
   client,
   environment,
   show,
 } from "../Dh.ts";
-import { pretty, refused, problem } from "../CommandResult.ts";
+import { pretty, problem } from "../CommandResult.ts";
 
 const { endpoints } = SavedViewsGroup;
 const search = Flag.String("search").pipe(
@@ -28,7 +29,7 @@ const list = Command.make(
     const api = yield* client;
     const result = yield* api.savedViews
       .list({ params: { environmentId: yield* environment } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* show(answerOf(endpoints.list), result, pretty);
   }),
 ).pipe(Command.withDescription("List your saved filters"));
@@ -52,7 +53,7 @@ const create = Command.make(
           search: filters(Option.getOrElse(search, () => "")),
         },
       })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOnEnvironment(environmentId);
     yield* show(answerOf(endpoints.create), result, pretty);
   }),
@@ -73,7 +74,7 @@ const update = Command.make(
           search: Option.getOrUndefined(Option.map(search, filters)),
         },
       })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOnEnvironment(environmentId);
     yield* show(answerOf(endpoints.update), result, pretty);
   }),
@@ -86,7 +87,7 @@ const remove = Command.make(
     const environmentId = yield* environment;
     yield* api.savedViews
       .remove({ params: { environmentId, viewId } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOnEnvironment(environmentId);
     yield* show(
       Schema.Struct({ removed: SavedViewId }),

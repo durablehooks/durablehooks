@@ -57,7 +57,11 @@ const tools = Toolkit.make(
   Tool.make("test_custom", {
     description:
       "Send a custom test body to the source's real destinations. Confirm targets first.",
-    parameters: Schema.Struct({ source: SourceName, body: Schema.String }),
+    parameters: Schema.Struct({
+      source: SourceName,
+      body: Schema.String,
+      confirmed: Schema.Literal(true),
+    }),
     success: Schema.Struct({
       id: Schema.String,
       held: Schema.Boolean,
@@ -172,6 +176,12 @@ const safeError = (error: unknown) => {
 export const mcp = Command.make(
   "mcp",
   {
+    allowCustomTest: Flag.Boolean("allow-custom-test").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Allow custom test bodies to reach managed destinations with real side effects.",
+      ),
+    ),
     allowReplay: Flag.Boolean("allow-replay").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
@@ -185,7 +195,7 @@ export const mcp = Command.make(
       Flag.withDefault(false),
     ),
   },
-  Effect.fn(function* ({ dev, allowReplay }) {
+  Effect.fn(function* ({ dev, allowReplay, allowCustomTest }) {
     if (dev)
       return yield* Layer.launch(
         McpServer.layerStdio({
@@ -236,17 +246,21 @@ export const mcp = Command.make(
                 Effect.mapError(safeError),
               ),
       test_custom: ({ source, body }) =>
-        api.sources
-          .test({ params: { environmentId, source }, payload: { body } })
-          .pipe(
-            Effect.tap(() => changed),
-            Effect.map((r) => ({
-              id: r.id,
-              held: r.held,
-              deliveries: r.deliveries,
-            })),
-            Effect.mapError(safeError),
-          ),
+        !allowCustomTest
+          ? Effect.fail(
+              "Custom tests disabled. Start dh mcp with --allow-custom-test to opt in.",
+            )
+          : api.sources
+              .test({ params: { environmentId, source }, payload: { body } })
+              .pipe(
+                Effect.tap(() => changed),
+                Effect.map((r) => ({
+                  id: r.id,
+                  held: r.held,
+                  deliveries: r.deliveries,
+                })),
+                Effect.mapError(safeError),
+              ),
       list_providers: () =>
         api.routing.providers({ params }).pipe(
           Effect.map((providers) => ({ environmentId, providers })),

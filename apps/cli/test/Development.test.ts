@@ -8,7 +8,9 @@ import { Summary } from "../src/Development.ts";
 import { createHmac } from "node:crypto";
 
 test("isolated projects simulate, fail, inspect and replay the same signed event", async () => {
-  const root = await mkdtemp(join(tmpdir(), "dh-dev-"));
+  const base = await mkdtemp(join(tmpdir(), "dh-dev-"));
+  const root = join(base, "app");
+  await mkdir(root);
   const seen: {
     id: string | null;
     body: string;
@@ -67,7 +69,7 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
     return r.out;
   };
   try {
-    const other = join(root, "other");
+    const other = join(base, "other");
     await mkdir(other);
     expect((await run(root, "dev", "--to", "https://example.org")).code).toBe(
       1,
@@ -76,7 +78,29 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
       Schema.fromJsonString(Schema.Struct({ signingKeyFile: Schema.String })),
     )(await ok(root, "dev", "polar", "--to", server.url.href));
     const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
-    const first = await run(root, "trigger", "polar", "subscription.created");
+    expect(await ok(root, "dev")).toContain(session.signingKeyFile);
+    const misplaced = await run(
+      other,
+      "trigger",
+      "polar",
+      "subscription.created",
+      "--dev",
+    );
+    expect(misplaced.code).toBe(1);
+    expect(misplaced.err).toContain("Run dh dev");
+    expect(
+      (await run(root, "trigger", "--dev", "--hosted", "--data", "{}")).code,
+    ).toBe(1);
+    const nested = join(root, "nested");
+    await mkdir(nested);
+    expect(await ok(nested, "dev")).toContain(session.signingKeyFile);
+    expect(
+      (await run(nested, "trigger", "--wait", "--data", "{}")).err,
+    ).toContain("--wait");
+    expect(
+      (await run(other, "trigger", "polar", "--hosted", "--repeat", "2")).err,
+    ).toContain("--repeat");
+    const first = await run(nested, "trigger", "polar", "subscription.created");
     expect(first.code).toBe(1);
     const delivery = decode(first.out);
     expect(delivery.attempts[0]?.status).toBe(500);
@@ -108,7 +132,9 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
     const folder = join(other, ".durablehooks/fixtures/books");
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, "paid.json"), '{"amount":12}');
-    await ok(other, "trigger", "books", "paid", "--repeat", "2");
+    const sub = join(other, "sub");
+    await mkdir(sub);
+    await ok(sub, "trigger", "books", "paid", "--repeat", "2");
     expect(seen.at(-1)?.body).toBe('{"amount":12}');
     expect(seen.at(-1)?.body).toBe(seen.at(-2)?.body);
     expect(String(decode(await ok(other, "inspect", "latest")).source)).toBe(
@@ -117,7 +143,7 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
     expect(String(decode(await ok(root, "inspect", "latest")).source)).toBe(
       "polar",
     );
-    await ok(other, "fixtures", "save", "latest", "--name", "copy");
+    await ok(sub, "fixtures", "save", "latest", "--name", "copy");
     expect(await readFile(join(folder, "copy.json"), "utf8")).toContain(
       '"amount": 0',
     );
@@ -145,6 +171,6 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
     expect((await run(other, "inspect", "latest")).code).toBe(1);
   } finally {
     await server.stop(true);
-    await rm(root, { recursive: true, force: true });
+    await rm(base, { recursive: true, force: true });
   }
 }, 30000);

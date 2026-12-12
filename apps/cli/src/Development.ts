@@ -1,7 +1,7 @@
 /** A development session is a local target and a private spool per working
  * directory. Commands can be short-lived, even when started by separate agents.
  * Neither project files nor the last cloud login can change the target. */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
@@ -9,6 +9,7 @@ import {
   rename,
   readdir,
   unlink,
+  rm,
   stat,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -31,7 +32,7 @@ import {
   Schema,
 } from "effect";
 import { Mac, SecureRandom } from "effect/crypto";
-import { directory } from "./Credentials.ts";
+import { here, nearest } from "./DevelopmentProject.ts";
 import { problem } from "./CommandResult.ts";
 import * as Project from "./ProjectFixtures.ts";
 
@@ -81,13 +82,7 @@ const RecordSchema = Schema.Struct({
   fault: Schema.NullOr(Fault),
 });
 type Entry = typeof RecordSchema.Type;
-const folder = Effect.map(directory, (dir) =>
-  join(
-    dir,
-    "development",
-    createHash("sha256").update(process.cwd()).digest("hex"),
-  ),
-);
+const folder = Effect.map(nearest, (project) => project.folder);
 const io = <A>(
   fn: () => Promise<A>,
   message = "Cannot access the private development directory.",
@@ -121,7 +116,7 @@ export const current = Effect.gen(function* () {
 });
 export const stop = Effect.gen(function* () {
   const dir = yield* folder;
-  if (yield* current) yield* io(() => unlink(join(dir, "session.json")));
+  yield* io(() => rm(join(dir, "session.json"), { force: true }));
 });
 export const required = Effect.gen(function* () {
   const session = yield* current;
@@ -130,6 +125,14 @@ export const required = Effect.gen(function* () {
       "Run dh dev [source] --to localhost:3000/webhooks in this directory first.",
     );
   return session;
+});
+export const status = Effect.gen(function* () {
+  const session = yield* required;
+  return {
+    ...session,
+    signingKeyFile:
+      session.preset === null ? null : keyFile(yield* folder, session.source),
+  };
 });
 export const prepare = Effect.fn("Development.prepare")(function* (
   source: string,
@@ -149,7 +152,7 @@ export const prepare = Effect.fn("Development.prepare")(function* (
       ),
     ),
   );
-  const dir = yield* folder;
+  const { folder: dir } = yield* here;
   const signingKeyFile = preset === null ? null : keyFile(dir, source);
   yield* io(() => mkdir(dir, { recursive: true, mode: 0o700 }));
   if (
@@ -221,6 +224,12 @@ export const summary = ({
 const cryptoLayer = Mac.layerWebCrypto.pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
+const refused = (error: unknown) =>
+  error instanceof Error &&
+  (("code" in error && error.code === "ECONNREFUSED") ||
+    (error.cause instanceof Error &&
+      "code" in error.cause &&
+      error.cause.code === "ECONNREFUSED"));
 const attempt = Effect.fn("Development.attempt")(function* (entry: Entry) {
   const { target, source, headers, body, fault } = entry;
   const dir = yield* folder;
@@ -255,24 +264,43 @@ const attempt = Effect.fn("Development.attempt")(function* (entry: Entry) {
   const result = yield* Effect.tryPromise({
     try: async (signal) => {
       const url = new URL(target.to);
-      if (url.hostname === "localhost") url.hostname = "127.0.0.1";
-      const response = await fetch(url, {
-        method: "POST",
-        body: Buffer.from(outgoing.body),
-        headers: outgoing.headers,
-        redirect: "manual",
-        signal,
-      });
+      const post = (host: string) => {
+        url.hostname = host;
+        return fetch(url, {
+          method: "POST",
+          body: Buffer.from(outgoing.body),
+          headers: outgoing.headers,
+          redirect: "manual",
+          signal,
+        });
+      };
+      // Never resolve localhost through DNS. Only retry a refused connection,
+      // never a timeout or a reset after the listener may have processed it.
+      const response =
+        url.hostname === "localhost"
+          ? await post("127.0.0.1").catch((error: unknown) => {
+              if (!refused(error)) throw error;
+              return post("[::1]");
+            })
+          : await post(url.hostname);
       await response.body?.cancel();
       return { status: response.status, error: null };
     },
-    catch: () => problem("Connection failed"),
+    catch: (error) =>
+      problem(
+        refused(error)
+          ? "Connection refused. Start the handler and check the port."
+          : "Connection failed. Check the handler address.",
+      ),
   }).pipe(
     Effect.timeout("10 seconds"),
-    Effect.catch(() =>
+    Effect.catch((error) =>
       Effect.succeed({
         status: null,
-        error: "Check the listener, address and 10s timeout.",
+        error:
+          error._tag === "TimeoutError"
+            ? "Handler timed out after 10s."
+            : error.message,
       }),
     ),
   );

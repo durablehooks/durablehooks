@@ -65,6 +65,12 @@ export const trigger = Command.make(
       ),
       Argument.optional,
     ),
+    dev: Flag.Boolean("dev").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Require a local dh dev target in this directory. Never call the API.",
+      ),
+    ),
     hosted: Flag.Boolean("hosted").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
@@ -121,6 +127,7 @@ export const trigger = Command.make(
     fault,
     data,
     header,
+    dev,
     hosted,
     wait,
     repeat,
@@ -128,10 +135,17 @@ export const trigger = Command.make(
   }) {
     const added = yield* Effect.fromResult(Send.headers(header));
     const flags = yield* dh;
-    if (flags.local && hosted)
-      return yield* problem("Choose --local or --hosted.");
-    const session = flags.local || hosted ? undefined : yield* Dev.current;
+    if ((flags.local && hosted) || (dev && (hosted || flags.local)))
+      return yield* problem("Choose one of --dev, --local or --hosted.");
+    const session =
+      flags.local || hosted
+        ? undefined
+        : yield* dev ? Dev.required : Dev.current;
     if (session) {
+      if (wait)
+        return yield* problem(
+          "Local tests already wait for the handler. Omit --wait.",
+        );
       const chosen = Option.getOrElse(given, () => session.source);
       if (Option.isSome(as))
         return yield* problem(
@@ -164,7 +178,11 @@ export const trigger = Command.make(
         }),
       );
     }
-    if (Option.isNone(given) || repeat !== 1 || Option.isSome(seed))
+    if (repeat !== 1 || Option.isSome(seed))
+      return yield* problem(
+        "--repeat and --seed require a local dh dev session.",
+      );
+    if (Option.isNone(given))
       return yield* problem(
         "Specify a source, or start local simulation with dh dev --to localhost:3000/webhooks.",
       );

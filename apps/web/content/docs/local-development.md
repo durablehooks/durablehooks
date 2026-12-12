@@ -3,6 +3,58 @@ title: Developing on your machine
 description: Simulate webhooks offline, then deliver real events to your app through dh listen.
 ---
 
+## Try a failed delivery
+
+You need Node.js 22.18 or later and the [development CLI](/docs/cli#install-the-cli).
+No account, public URL or provider key is required. If you already have a
+handler, [use it directly](#test-a-handler-without-an-account).
+
+In an empty directory, run this disposable test server. It rejects the first
+request with 503 and accepts the next with 200. It only listens on your machine.
+
+```bash
+node -e 'let fail = true; require("node:http").createServer((req, res) => { req.resume(); res.writeHead(fail ? 503 : 200).end(); fail = false }).listen(3000, "127.0.0.1")'
+```
+
+In a second terminal in the same directory, point the CLI at the server.
+
+```bash
+dh dev stripe --to localhost:3000/billing
+dh trigger stripe invoice.paid --dev
+```
+
+The 503 and exit code 1 are expected. Replay the invoice and inspect both attempts.
+
+```bash
+dh replay latest
+dh inspect latest --json
+dh dev --stop
+```
+
+Look for the same delivery ID, a 503 followed by a 200 and `"ok": true`.
+Stop the test server with Ctrl-C. The sample accepts any request. Your
+real handler should verify the signature before it changes anything.
+
+## With a coding agent
+
+[Install the CLI](/docs/cli#install-the-cli), then copy this prompt to an
+agent working in your app. Change the event to one you need.
+
+```text
+Build a local handler for Stripe invoice.paid using the conventions of
+this app. Use dh dev stripe --to localhost:3000/billing --json, adjusting
+the port and route for the app. Read the development key from the returned
+signingKeyFile in the app. Never print the key or commit it.
+Verify the signature on the raw bytes. Use dh trigger stripe invoice.paid --dev
+--repeat 2 --json and prove that the business action happens only once.
+Reject --fault tampered. Show the delivery ID, response codes and test
+results. Keep the work local. Do not use production data or credentials.
+```
+
+With an MCP client, start `dh mcp --dev` in the same directory after
+selecting the handler. See the [CLI reference](/docs/cli#development-and-delivery-results)
+for the available tools.
+
 ## Test a handler without an account
 
 Start your app, then work in one project directory. Choose the address of
@@ -13,14 +65,14 @@ handler exists.
 dh events polar
 dh example polar subscription.active
 dh dev polar --to localhost:3000/polar
-dh trigger polar subscription.active --json
+dh trigger polar subscription.active --dev --json
 dh inspect latest
 dh replay latest
 dh scenario polar subscription-lifecycle
 ```
 
 `dh dev` remembers one loopback HTTP target for this working directory
-and exits. It prints the path to a private development key for a signing
+and exits. Subdirectories inherit the nearest active session, including its fixtures. Run `dh dev` again to see the current target. With `dh trigger --dev`, a missing session fails before any API call. Use it in scripts and agent prompts. Setup prints the path to a private development key for a signing
 preset. Give that key to your handler through your local secret configuration.
 An unfamiliar source sends unsigned requests unless you select a signing
 preset such as `dh dev analytics --as standard-webhooks --to localhost:3000/hook`.
@@ -39,13 +91,13 @@ For a sender without a built-in example, send its body directly.
 
 ```bash
 dh dev analytics --to localhost:3000/hook
-dh trigger --data '{"event":"signed_up","distinct_id":"example_001"}'
-dh fixtures save latest --name signup
-dh trigger analytics signup
+dh trigger --dev --data '{"event":"signed_up","distinct_id":"example_001"}'
+dh fixtures save latest --name signup --reviewed
+dh trigger analytics signup --dev
 ```
 
 Review the saved JSON in `.durablehooks/fixtures/analytics/signup.json`.
-The CLI masks strings and numbers by default and excludes headers. Keys,
+Here `--reviewed` keeps the synthetic event name so the handler can route it. The CLI masks strings and numbers by default and excludes headers. Keys,
 booleans and structure can still be sensitive. Use `--reviewed` only with
 safe values. A project scenario is an array of fixture names such as
 `["signup","activated"]` in `.durablehooks/scenarios/analytics/onboarding.json`.
@@ -63,22 +115,29 @@ usual API target.
 
 ## Receive real webhooks
 
-To give the sender a public URL, sign in and create or open your
+Managed access is by invitation. With access, sign in and create or open your
 [local environment](/docs/local-development#your-local-environment).
-Set `ENV_ID` to its ID. For example, to connect a provider yourself, run
+To connect a provider yourself, run
 
 ```bash
 dh login
-dh environments local --json
+export ENV_ID="$(dh environments local --id)"
 dh connect custom --source analytics --listen --url http://127.0.0.1:3000/hook -e "$ENV_ID"
 dh listen -e "$ENV_ID"
 ```
+
+Keep the listener running. For Standard Webhooks verification, replace
+the local development key in your app with the **destination signing secret**
+printed by `dh listen` (`DURABLEHOOKS_SIGNING_SECRET`). If you check Stripe's
+own signature, use the **provider endpoint secret** configured on the
+verified Stripe source. Restart the handler after changing its environment.
+Keep secrets out of logs and agent prompts.
 
 Register the printed ingress URL with the sender. Custom setup does not
 configure sender verification. Configure [signature checks](/docs/verifying-signatures)
 before trusting events. For Polar or GitHub, see [provider connections](/docs/cli#provider-connections).
 
-From another terminal, run a test through managed delivery.
+From another terminal, set `ENV_ID` with the same export command and run a test through managed delivery.
 
 ```bash
 dh trigger analytics --hosted -e "$ENV_ID" --data @.durablehooks/fixtures/analytics/signup.json --wait --json
@@ -88,6 +147,20 @@ This sends to every connected destination and can cause real changes.
 The dashboard shows the same request. On its timeline, **Copy for agent**
 copies IDs, states and a read-only summary command. Use a separate
 environment and an HTTPS destination for production retries.
+
+## Reproduce a managed request locally
+
+For a JSON request from the analytics source, copy the request ID from
+its timeline and run the following in your project.
+
+```bash
+dh fixtures capture <request-id> -e "$ENV_ID" --name regression
+```
+
+Only the masked body goes into `.durablehooks/fixtures/analytics/regression.json`.
+Review keys and booleans for private data, then replace placeholders with
+synthetic values, including the event name. Run `dh trigger analytics regression --dev`
+to reproduce the shape on localhost without replaying to real destinations.
 
 ## Your local environment
 
@@ -182,7 +255,7 @@ elsewhere takes over, and the first stops.
 dh listen                    # send this environment's via: "listen" deliveries here
 dh listen --name desk        # call this machine something else
 dh listener                  # which machine is listening, and whether it is online
-dh trigger stripe payment_intent.succeeded   # a Stripe test event, signed with your source's secret
+dh trigger stripe payment_intent.succeeded --hosted   # a Stripe test event, signed with your source's secret
 ```
 
 `dh listen` sends only to this machine unless told `--allow-host`. With a

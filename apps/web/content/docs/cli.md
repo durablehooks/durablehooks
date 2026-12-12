@@ -9,7 +9,7 @@ a structured result, and a command that changes something says on
 standard error where it acted, as one line (`→ staging (env_01...) at
 https://api...`). `dh <command> --help` describes each command and flag.
 
-How to install `dh` is not covered here yet.
+For local testing, [install the CLI](#install-the-cli) and [try a failed delivery](/docs/local-development). You can skip sign-in.
 
 ## Signing in
 
@@ -39,6 +39,26 @@ With `--json`, each prints one object:
 | `dh whoami` | `principal`, who the API takes you for, as the API answers it; `apiUrl`, where commands go; `environmentId`, or `null` when none is chosen |
 | `dh login`  | `apiUrl`; `signedIn`, `false` when the API has sign-in off; `email`; `environment`, the one selected, or `null`                            |
 | `dh logout` | `apiUrl`, the API it signed out of; `signedOut`, `false` with no session; `endedOnApi`, whether the API ended the session too              |
+
+## Install the CLI
+
+The development CLI is available from [source](https://github.com/durablehooks/durablehooks#try-the-cli).
+With Node.js 22.18 or later, npm and Git, paste this block into a POSIX shell.
+It uses the project's pinned Bun to build just the CLI, then installs
+`dh` globally. No cloud credentials or local stack are needed.
+
+```bash
+(
+  set -e
+  cd "$(mktemp -d)"
+  git clone --depth 1 https://github.com/durablehooks/durablehooks.git .
+  npm exec --yes --package="$(node -p 'require("./package.json").packageManager')" -- sh -c 'bun install --filter durablehooks --frozen-lockfile --ignore-scripts && bun run build:dh'
+  npm install --global ./apps/cli/dist-npm --install-links
+)
+dh dev --help
+```
+
+[Try a failed delivery and replay it](/docs/local-development).
 
 ## Development and delivery results
 
@@ -91,7 +111,7 @@ dh billing checkout pro
 
 Use `--workspace` to specify a workspace for usage, billing and invitation
 management. Keep billing links private. `dh billing change <plan>` requires
-`--workspace` and `--confirm` because upgrades can charge immediately.
+`--workspace` and confirmation in an interactive terminal because upgrades can charge immediately. Agents can request a checkout or portal link for the owner to review.
 
 ## Choosing where commands go
 
@@ -214,7 +234,7 @@ change routing and send events to real destinations.
 3. Choose a test event from `list_connections`. Run `test_connection` with
    `source` and `event`, then `get_delivery` with a returned `deliveryId`.
 
-For custom payloads use `test_custom`. Read outcomes with `list_deliveries`
+For a custom body, start `dh mcp --allow-custom-test` and pass `confirmed: true` to `test_custom` after reviewing the destinations. The service signs tests with the source secret. Read outcomes with `list_deliveries`
 and `get_delivery`. Managed replay requires starting the server with
 `dh mcp --allow-replay` and confirming the action in `replay_delivery`.
 A replay can repeat external side effects.

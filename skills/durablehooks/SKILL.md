@@ -13,7 +13,7 @@ Check `dh --help` and the project's existing handler and test conventions.
 2. Run `dh dev <source> --to localhost:<port>/<path> --json`. Pass the
    returned signing key **file path** to the app privately. Keep secrets out
    of chat, command arguments and commits. Start the handler.
-3. Run `dh trigger <source> <event> --json`, then `dh inspect latest --json`.
+3. Run `dh trigger <source> <event> --dev --json`, then `dh inspect latest --json`.
    Check the app's actual side effect. Test duplicates with `--repeat 2`
    and rejection with `--fault tampered` for a signing preset. Fix the
    handler and replay a local ID with `dh replay <dev_id> --json`.

@@ -157,6 +157,22 @@ journey(
       "--json",
     );
     expect(result.code).toBe(0);
+    const requestId = result.stdout.match(/req_\w+/)?.[0] ?? "";
+    const captured = yield* dh.run(
+      "fixtures",
+      "capture",
+      requestId,
+      "--name",
+      "regression",
+      "--json",
+    );
+    expect(captured.code, captured.stderr).toBe(0);
+    expect(captured.stdout).not.toContain("custom.test");
+    const fixture = readFileSync(
+      join(dh.workDir, ".durablehooks/fixtures/analytics/regression.json"),
+      "utf8",
+    );
+    expect(JSON.parse(fixture)).toEqual({ type: "[redacted]" });
     const id = result.stdout.match(/dlv_\w+/)?.[0] ?? "";
     expect(id).not.toBe("");
     const again = yield* dh.run("deliveries", "replay", id, "--wait", "--json");

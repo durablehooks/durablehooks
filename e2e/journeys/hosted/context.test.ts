@@ -216,6 +216,23 @@ journey(
       workspace.id,
     );
     expect(personal.id).not.toBe(production.id);
+    const id = yield* dh.run(
+      "environments",
+      "local",
+      "--id",
+      "--workspace",
+      workspace.id,
+    );
+    expect(id.stdout.trim()).toBe(personal.id);
+    const unattended = yield* dh.run(
+      "billing",
+      "change",
+      "pro",
+      "--workspace",
+      workspace.id,
+    );
+    expect(unattended.code).toBe(1);
+    expect(unattended.stderr).toContain("interactive terminal");
     expect((yield* dh.json(WhoAmI, "whoami")).environmentId).toBe(
       production.id,
     );

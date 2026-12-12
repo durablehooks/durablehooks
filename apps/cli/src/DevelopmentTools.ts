@@ -67,6 +67,7 @@ const handlers = tools.toLayer({
     ),
   get_example: ({ source, event }) =>
     Project.example(source, event).pipe(
+      Effect.provide(Path.layer),
       Effect.map(({ body }) => ({ body })),
       Effect.mapError((e) => e.message),
     ),

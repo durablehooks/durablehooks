@@ -6,14 +6,14 @@ From this directory run `bun server.js`. In another terminal here run
 dh dev posthog --to localhost:3001/analytics
 dh events posthog
 dh example posthog signup
-dh trigger posthog signup
+dh trigger posthog signup --dev
 dh scenario posthog onboarding
-dh trigger --data '{}'
+dh trigger --dev --data '{}'
 dh inspect latest --json
 ```
 
 The last trigger should get 422. Fix the body with
-`dh trigger --data '{"event":"signed_up","distinct_id":"example_002"}'`.
+`dh trigger --dev --data '{"event":"signed_up","distinct_id":"example_002"}'`.
 Save it with `dh fixtures save latest --name another-signup`. Review the
 masked JSON under `.durablehooks/fixtures/posthog` before committing.
 

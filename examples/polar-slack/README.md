@@ -10,17 +10,18 @@ billing webhook stays in place.
 From this folder, with the new CLI on your path, run
 
 ```sh
-export KEY_FILE="$(dh dev polar --to localhost:3000/polar --json | jq -r .signingKeyFile)"
+dh dev polar --to localhost:3000/polar
+export KEY_FILE="$(dh dev --json | bun -e 'console.log((await Bun.stdin.json()).signingKeyFile)')"
 bun server.js
 ```
 
 The server prints previews by default. In a second terminal in this folder run
 
 ```sh
-dh trigger polar subscription.active --repeat 2
+dh trigger polar subscription.active --dev --repeat 2
 dh inspect latest --json
 dh replay latest
-dh trigger polar subscription.active --fault tampered
+dh trigger polar subscription.active --dev --fault tampered
 dh scenario polar subscription-lifecycle
 ```
 
@@ -34,8 +35,8 @@ exercise a failed Slack post, retries and the live test guard offline.
 1. Create a Slack incoming webhook for a sandbox channel. Supply its URL
    as `SLACK_SANDBOX_URL` through your process's secret store. Never put
    this URL in a destination or a repository. Restart the example.
-2. Sign in with `dh login`, run `dh environments local --json` and set
-   `ENV_ID` to the returned environment ID. This environment is hosted
+2. Sign in with `dh login`, run
+   `export ENV_ID="$(dh environments local --id)"`. This environment is hosted
    and visible to other workspace members. Check `dh providers -e "$ENV_ID"`.
 3. Run the following commands from the same directory. Approve the link in
    a browser, then check the route before starting the listener.

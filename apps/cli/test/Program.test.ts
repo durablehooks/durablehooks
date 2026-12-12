@@ -427,7 +427,15 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
       { method: "notifications/initialized" },
       { id: 2, method: "tools/list", params: {} },
       {
-        id: 6,
+        id: 8,
+        method: "tools/call",
+        params: {
+          name: "test_custom",
+          arguments: { source: "sales", body: "{}", confirmed: true },
+        },
+      },
+      {
+        id: 7,
         method: "tools/call",
         params: {
           name: "replay_delivery",
@@ -529,8 +537,11 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
   expect(JSON.stringify(tools?.map((t) => t.inputSchema))).not.toMatch(
     /token|secret|credential/i,
   );
-  expect(JSON.stringify(messages.find((m) => m.id === 6)?.result)).toContain(
+  expect(JSON.stringify(messages.find((m) => m.id === 7)?.result)).toContain(
     "--allow-replay",
+  );
+  expect(JSON.stringify(messages.find((m) => m.id === 8)?.result)).toContain(
+    "--allow-custom-test",
   );
   const providers = JSON.stringify(messages.find((m) => m.id === 3)?.result);
   expect(providers).toContain("structuredContent");

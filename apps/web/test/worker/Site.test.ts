@@ -54,7 +54,7 @@ describe("pages", () => {
   }
 
   it("each address has its own page", () => {
-    expect(bodyOf(get("/"))).toContain("Works with every provider");
+    expect(bodyOf(get("/"))).toContain("Bring your own webhook source");
     expect(bodyOf(get("/pricing"))).toContain("Start free, scale as you grow");
     expect(get("/").headers.etag).not.toBe(get("/pricing").headers.etag);
   });

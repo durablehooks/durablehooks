@@ -5,8 +5,8 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Effect, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { answerOf, client, environment, show } from "../Dh.ts";
-import { pretty, refused } from "../CommandResult.ts";
+import { sessionEnded, answerOf, client, environment, show } from "../Dh.ts";
+import { pretty } from "../CommandResult.ts";
 export const timeline = Command.make(
   "timeline",
   {
@@ -22,7 +22,7 @@ export const timeline = Command.make(
     const api = yield* client;
     const result = yield* api.timeline
       .request({ params: { environmentId: yield* environment, requestId } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     if (summary)
       return yield* show(
         Schema.Struct({
@@ -70,7 +70,7 @@ export const attempt = Command.make(
       .attempt({
         params: { environmentId: yield* environment, deliveryId, attemptId },
       })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* show(answerOf(TimelineGroup.endpoints.attempt), result, pretty);
   }),
 ).pipe(

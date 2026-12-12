@@ -1,20 +1,30 @@
 /** Account-free development commands. Worktree-local operations never resolve
  * a hosted API target, even when the user has a production login. */
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import { Console, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { nearest } from "../DevelopmentProject.ts";
 import * as Dev from "../Development.ts";
 import { problem } from "../CommandResult.ts";
 import * as Project from "../ProjectFixtures.ts";
-import { show } from "../Dh.ts";
+import {
+  show,
+  client,
+  environment,
+  actedOnEnvironment,
+  sessionEnded,
+} from "../Dh.ts";
 
 const source = Argument.String("source").pipe(Argument.withSchema(SourceName));
 const name = Argument.String("name").pipe(Argument.withSchema(Project.Name));
 const delivery = Argument.String("delivery").pipe(
   Argument.withDescription("Local dev_ ID or latest"),
 );
-const target = Console.error("Local simulation in " + process.cwd());
+const target = Effect.flatMap(nearest, ({ root }) =>
+  Console.error("Local simulation in " + root),
+);
 const describe = (r: Dev.Summary) =>
   [
     r.source + " · " + r.event + " · " + r.id,
@@ -57,23 +67,26 @@ export const dev = Command.make(
     if (stop) {
       if (Option.isSome(source) || Option.isSome(to) || Option.isSome(as))
         return yield* problem("Use dh dev --stop by itself.");
+      yield* target;
       yield* Dev.stop;
       return yield* show(
         Schema.Struct({ stopped: Schema.Boolean }),
         { stopped: true },
         () =>
-          "Local simulation stopped. dh trigger now uses your normal API target.",
+          "Local simulation stopped. Use dh dev to check for an enclosing session.",
       );
     }
-    if (Option.isNone(to))
+    if (Option.isNone(to) && (Option.isSome(source) || Option.isSome(as)))
       return yield* problem(
         "Choose a loopback address with --to localhost:3000/webhooks.",
       );
-    const session = yield* Dev.prepare(
-      Option.getOrElse(source, () => "custom"),
-      to.value,
-      Option.getOrUndefined(as),
-    );
+    const session = Option.isNone(to)
+      ? yield* Dev.status
+      : yield* Dev.prepare(
+          Option.getOrElse(source, () => "custom"),
+          to.value,
+          Option.getOrUndefined(as),
+        );
     yield* target;
     const first = (yield* Project.list(session.source))[0];
     yield* show(
@@ -88,9 +101,20 @@ export const dev = Command.make(
         [
           "Ready · " + s.source + " → " + s.to,
           ...(s.signingKeyFile
-            ? ["Development signing key file: " + s.signingKeyFile]
+            ? [
+                "Development signing key file: " + s.signingKeyFile,
+                "export " +
+                  (s.preset === "stripe"
+                    ? "STRIPE_WEBHOOK_SECRET"
+                    : "DURABLEHOOKS_SIGNING_SECRET") +
+                  '="$(cat < ' +
+                  "'" +
+                  s.signingKeyFile.replaceAll("'", "'\\''") +
+                  "'" +
+                  ')"',
+              ]
             : ["Unsigned local requests"]),
-          "Try: dh trigger " +
+          "Try: dh trigger --dev " +
             s.source +
             " " +
             (first?.event ?? `--data '{"hello":"world"}'`),
@@ -100,7 +124,7 @@ export const dev = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Remember a local HTTP handler for this project. No sign-in or provider required.",
+    "Show the current local handler or select one with --to. No account required.",
   ),
 );
 export const events = Command.make(
@@ -181,11 +205,49 @@ export const scenario = Command.make(
     "Send a sequence of local events sharing resource identities",
   ),
 );
+const fixtureName = Flag.String("name").pipe(Flag.withSchema(Project.Name));
+const saved = (result: { file: string; masked: boolean }) =>
+  show(
+    Schema.Struct({ file: Schema.String, masked: Schema.Boolean }),
+    result,
+    (r) =>
+      "Saved " +
+      r.file +
+      (r.masked
+        ? " (values masked, review keys and replace placeholders before use)"
+        : ""),
+  );
+const capture = Command.make(
+  "capture",
+  {
+    requestId: Argument.String("request").pipe(Argument.withSchema(RequestId)),
+    name: fixtureName,
+  },
+  Effect.fn(function* ({ requestId, name }) {
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const request = yield* api.requests.get({
+      params: { environmentId, requestId },
+    });
+    if (!request.source) return yield* problem("This request has no source.");
+    const body = yield* Effect.try({
+      try: () => new TextDecoder("utf-8", { fatal: true }).decode(request.body),
+      catch: () => problem("Only UTF-8 JSON bodies can be captured."),
+    });
+    const result = yield* Project.save(request.source, name, body, false);
+    yield* actedOnEnvironment(environmentId);
+    yield* saved(result);
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Save a masked JSON fixture from a managed request. Never includes headers.",
+  ),
+);
 const save = Command.make(
   "save",
   {
     delivery,
-    name: Flag.String("name").pipe(Flag.withSchema(Project.Name)),
+    name: fixtureName,
     reviewed: Flag.Boolean("reviewed").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
@@ -202,11 +264,7 @@ const save = Command.make(
       reviewed,
     );
     yield* target;
-    yield* show(
-      Schema.Struct({ file: Schema.String, masked: Schema.Boolean }),
-      result,
-      (r) => "Saved " + r.file + (r.masked ? " (values masked)" : ""),
-    );
+    yield* saved(result);
   }),
 ).pipe(
   Command.withDescription(
@@ -215,5 +273,5 @@ const save = Command.make(
 );
 export const fixtures = Command.make("fixtures").pipe(
   Command.withDescription("Manage this project's test data"),
-  Command.withSubcommands([save]),
+  Command.withSubcommands([save, capture]),
 );

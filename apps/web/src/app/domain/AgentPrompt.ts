@@ -2,7 +2,7 @@
  * **Copy agent prompt**, on Get started: the text a person pastes into a
  * coding agent so it builds the route in their app that takes this
  * environment's webhooks. It says what to build (a route that takes the
- * webhook, checks our signature, answers 2xx at once), where webhooks come
+ * webhook, checks our signature, acknowledges durable acceptance), where webhooks come
  * from, our signature check in the words "Verify in your code" uses
  * (`VerifySnippets.ts`, whole, not rewritten), and where the docs are.
  *
@@ -50,9 +50,16 @@ export const build = (input: Input): string => {
     "",
     "- A POST route, such as `/webhooks`, that reads the request's raw body, exactly as it arrived, before any JSON parsing.",
     `- Check the signature on every request before acting on it, with the signing secret read from the environment variable \`${VerifySnippets.variable}\`. Answer 401 when it does not verify.`,
-    "- Answer 2xx as soon as the signature is checked, and do the work after answering or in a background job: a slow answer is retried.",
+    "- Answer 2xx only after the work has succeeded or a durable queue has accepted it. Queue slow work before the destination timeout (30 seconds by default). Return an error on transient failure so delivery can be retried.",
     "- The same delivery can arrive more than once: use the `webhook-id` header to skip one already handled.",
     `- Do not put the secret in code or in any committed file; add \`${VerifySnippets.variable}\` to the app's example environment file with an empty value.`,
+    "",
+    "## Test in this project",
+    "",
+    `- Check dh dev --help first. Install instructions: ${input.origin}/docs/cli#install-the-cli.`,
+    "- With the development CLI, run `dh dev sample --as standard-webhooks --to localhost:3000/webhooks --json` using the app’s port and path. Use its signingKeyFile only for local testing. Use the destination signing secret for managed deliveries.",
+    "- Run `dh trigger --dev --data '{}' --repeat 2 --json` with a representative synthetic payload, then check that a duplicate has no second effect. Test rejection with `--fault tampered`.",
+    "- Inspect attempts with `dh inspect latest --json`. Keep payloads and secrets private. Ask before connecting to a hosted environment or replaying a real delivery.",
     "",
     "## Where webhooks come from",
     "",

@@ -5,11 +5,18 @@ import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { EmailAddress } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { WorkspaceRole } from "@durablehooks/tenancy/domain/WorkspaceRole";
 import { Effect, Option, Schema } from "effect";
-import { Argument, Command, Flag } from "effect/cli";
-import { actedOn, answerOf, client, show, workspaceFlag } from "../Dh.ts";
+import { Argument, Command, Flag, Prompt } from "effect/cli";
+import {
+  actedOn,
+  sessionEnded,
+  answerOf,
+  client,
+  show,
+  workspaceFlag,
+} from "../Dh.ts";
 
 import { workspaceOf } from "./Workspaces.ts";
-import { problem, refused, pretty } from "../CommandResult.ts";
+import { problem, pretty } from "../CommandResult.ts";
 
 const { endpoints } = InvitationsGroup;
 const workspace = { workspace: workspaceFlag };
@@ -23,7 +30,7 @@ const list = Command.make(
     const api = yield* client;
     const value = yield* api.invitations
       .pending({ params: { workspaceId: yield* workspaceOf(workspace) } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* show(
       answerOf(endpoints.pending),
       value,
@@ -46,7 +53,7 @@ const invite = Command.make(
     const workspaceId = yield* workspaceOf(workspace);
     const result = yield* api.invitations
       .invite({ params: { workspaceId }, payload: { email, role } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOn("workspace " + workspaceId);
     yield* show(answerOf(endpoints.invite), result, pretty);
   }),
@@ -59,7 +66,7 @@ const resend = Command.make(
     const workspaceId = yield* workspaceOf(workspace);
     const result = yield* api.invitations
       .sendAgain({ params: { workspaceId, invitationId } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOn("workspace " + workspaceId);
     yield* show(answerOf(endpoints.sendAgain), result, pretty);
   }),
@@ -72,7 +79,7 @@ const revoke = Command.make(
     const workspaceId = yield* workspaceOf(workspace);
     yield* api.invitations
       .revoke({ params: { workspaceId, invitationId } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOn("workspace " + workspaceId);
     yield* show(
       Schema.Struct({ revoked: InvitationId }),
@@ -88,7 +95,9 @@ const read = Command.make(
     const api = yield* client;
     yield* show(
       answerOf(endpoints.read),
-      yield* api.invitations.read({ params: { invitationId } }).pipe(refused),
+      yield* api.invitations
+        .read({ params: { invitationId } })
+        .pipe(sessionEnded),
       pretty,
     );
   }),
@@ -100,7 +109,7 @@ const accept = Command.make(
     const api = yield* client;
     const value = yield* api.invitations
       .accept({ params: { invitationId } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOn();
     yield* show(answerOf(endpoints.accept), value, pretty);
   }),
@@ -110,7 +119,9 @@ const decline = Command.make(
   { invitationId },
   Effect.fn(function* ({ invitationId }) {
     const api = yield* client;
-    yield* api.invitations.decline({ params: { invitationId } }).pipe(refused);
+    yield* api.invitations
+      .decline({ params: { invitationId } })
+      .pipe(sessionEnded);
     yield* actedOn();
     yield* show(
       Schema.Struct({ declined: InvitationId }),
@@ -139,7 +150,7 @@ export const usage = Command.make(
     const api = yield* client;
     const value = yield* api.usage
       .workspace({ params: { workspaceId: yield* workspaceOf(workspace) } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* show(answerOf(UsageGroup.endpoints.workspace), value, pretty);
   }),
 ).pipe(Command.withDescription("Show plan, current usage and allowance"));
@@ -152,7 +163,7 @@ const portal = Command.make(
     const workspaceId = yield* workspaceOf(workspace);
     const link = yield* api.usage
       .portal({ params: { workspaceId } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOn("workspace " + workspaceId);
     yield* show(answerOf(UsageGroup.endpoints.portal), link, (r) => r.url);
   }),
@@ -169,7 +180,7 @@ const checkout = Command.make(
     const workspaceId = yield* workspaceOf(workspace);
     const link = yield* api.usage
       .checkout({ params: { workspaceId }, payload: { plan } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOn("workspace " + workspaceId);
     yield* show(answerOf(UsageGroup.endpoints.checkout), link, (r) => r.url);
   }),
@@ -183,18 +194,33 @@ const change = Command.make(
   {
     ...workspace,
     plan,
-    confirm: Flag.Boolean("confirm").pipe(Flag.withDefault(false)),
   },
-  Effect.fn(function* ({ workspace, plan, confirm }) {
-    if (!confirm || Option.isNone(workspace))
+  Effect.fn(function* ({ workspace, plan }) {
+    // Only the billing owner should confirm an immediate charge. An unattended
+    // client can request a checkout or portal link for a person to review.
+    if (
+      Option.isNone(workspace) ||
+      !process.stdin.isTTY ||
+      !process.stdout.isTTY
+    )
       return yield* problem(
-        "Changing plan may charge your account immediately. Specify --workspace and --confirm.",
+        "Plan changes can charge immediately. Specify --workspace in an interactive terminal to confirm.",
       );
-    const api = yield* client;
     const workspaceId = workspace.value;
+    const api = yield* client;
+    const confirmed = yield* Prompt.Confirm({
+      message:
+        "Change " +
+        workspaceId +
+        " to " +
+        plan +
+        "? Upgrades may charge immediately.",
+      initial: false,
+    }).pipe(Effect.orElseSucceed(() => false));
+    if (!confirmed) return yield* problem("Plan change cancelled.");
     const result = yield* api.usage
       .change({ params: { workspaceId }, payload: { plan } })
-      .pipe(refused);
+      .pipe(sessionEnded);
     yield* actedOn("workspace " + workspaceId);
     yield* show(answerOf(UsageGroup.endpoints.change), result, pretty);
   }),

@@ -22,6 +22,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildPackage } from "../scripts/BuildPackage.ts";
@@ -48,7 +49,11 @@ const nowhere = "http://127.0.0.1:9";
 
 const run = async (
   command: ReadonlyArray<string>,
-  options: { readonly cwd: string; readonly env?: Record<string, string> },
+  options: {
+    readonly cwd: string;
+    readonly input?: string;
+    readonly env?: Record<string, string>;
+  },
 ) => {
   if (node._tag === "Missing") {
     throw new Error(`No Node: ${node.why}.`);
@@ -64,7 +69,7 @@ const run = async (
       npm_config_update_notifier: "false",
       ...options.env,
     },
-    stdin: "ignore",
+    stdin: options.input === undefined ? "ignore" : Buffer.from(options.input),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -185,6 +190,87 @@ describe.skipIf(skipped)("the package npm would install", () => {
       );
     }
   });
+
+  test("the local MCP server delivers a signed Stripe invoice and returns only the result", async () => {
+    const env = {
+      DURABLEHOOKS_HOSTED_API_URL: nowhere,
+      DURABLEHOOKS_NO_UPDATE_CHECK: "1",
+    };
+    let signature: string | null = null;
+    let raw = "";
+    const handler = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        signature = request.headers.get("stripe-signature");
+        raw = await request.text();
+        return new Response("private response", { status: 201 });
+      },
+    });
+    try {
+      const setup = await installed(
+        "dh",
+        [
+          "dev",
+          "stripe",
+          "--to",
+          "localhost:" + handler.port + "/billing",
+          "--json",
+        ],
+        env,
+      );
+      expect(setup.code, setup.stderr).toBe(0);
+      const { signingKeyFile } = JSON.parse(setup.stdout) as {
+        signingKeyFile: string;
+      };
+      const key = await readFile(signingKeyFile, "utf8");
+      const input =
+        [
+          {
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          },
+          { method: "notifications/initialized" },
+          { id: 2, method: "tools/list", params: {} },
+          {
+            id: 3,
+            method: "tools/call",
+            params: {
+              name: "trigger_event",
+              arguments: { source: "stripe", event: "invoice.paid" },
+            },
+          },
+        ]
+          .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
+          .join("\n") + "\n";
+      const result = await run(
+        [join(project, "node_modules", ".bin", "dh"), "mcp", "--dev"],
+        { cwd: project, input, env },
+      );
+      expect(result.code, result.stderr).toBe(0);
+      expect(raw).toContain("invoice.paid");
+      const time = /t=(\d+)/.exec(signature ?? "")?.[1];
+      expect(time).toBeDefined();
+      const mac = createHmac("sha256", key)
+        .update(time + "." + raw)
+        .digest("hex");
+      expect(String(signature)).toBe("t=" + time + ",v1=" + mac);
+      expect(result.stdout).toContain('"status":201');
+      expect(result.stdout).toContain("run_scenario");
+      expect(result.stdout).not.toContain("connect_provider");
+      expect(result.stdout + result.stderr).not.toContain(key);
+      expect(result.stdout + result.stderr).not.toContain("private response");
+      expect(result.stdout + result.stderr).not.toContain(raw);
+    } finally {
+      await handler.stop(true);
+      await installed("dh", ["dev", "--stop"], env);
+    }
+  }, 15000);
 
   test("runs as dh and as durablehooks", async () => {
     for (const name of ["dh", "durablehooks"] as const) {
