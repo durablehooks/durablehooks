@@ -14,25 +14,22 @@
  * them.
  *
  * Proven elsewhere: a delivery tried again after a wait, and how long it
- * waited, on the timeline (`timeline.test.ts`, and the timeline's scenes
+ * waited, on the timeline (`timeline.e2e.ts`, and the timeline's scenes
  * in `apps/web/test/app/RequestTimeline.test.ts`); an issue opened by
  * failures and resolved by a success (`test/integration/deliver.test.ts`).
  *
  * The stacks these journeys run on retry twice, 20 ms apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so an app that is down fails a delivery
  * at once.
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { type Page } from "../../support/Page.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
-import { inChrome, press } from "../../support/InChrome.ts";
+import { browserJourney, press } from "../../support/BrowserJourney.ts";
 import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
@@ -51,7 +48,7 @@ const DeliveryDetail = Schema.fromJsonString(
  * Every link and filter on the page, by the text a person reads on it: a
  * filter reads as its name and its choice, "State Failed 2".
  */
-const links = (page: Chrome.Page) =>
+const links = (page: Page) =>
   Effect.flatMap(
     page.evaluate(
       `[...document.querySelectorAll("a, [role=combobox]")].map((each) => each.textContent.replace(/\\s+/g, " ").trim())`,
@@ -61,7 +58,7 @@ const links = (page: Chrome.Page) =>
 
 /** Waits until the page's links, as a person reads them, pass `check`. */
 const linksShow = (
-  page: Chrome.Page,
+  page: Page,
   what: string,
   check: (texts: ReadonlyArray<string>) => boolean,
 ) =>
@@ -148,9 +145,9 @@ const setUp = (source: string, destination: string) =>
     };
   });
 
-inChrome(
+browserJourney(
   "a developer sees what failed, replays one delivery from its request and the rest from the Deliveries list, and the counts of what is failed go",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       // 1. The app is down: three webhooks, each tried until it failed.
       const down = yield* setUp("orders", "app");
@@ -161,7 +158,6 @@ inChrome(
       for (const id of [one, second, third]) {
         yield* down.until(id, "failed");
       }
-      const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(`${down.dashboard}/requests/${failing.id}`);
       yield* page.shows(
         '[data-slot=timeline-list] [data-lane="app"][data-state=failed]',

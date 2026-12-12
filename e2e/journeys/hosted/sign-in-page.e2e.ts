@@ -37,28 +37,25 @@
  * that is not valid (`apps/web/test/app/AccountScreens.test.ts`, and a
  * code never issued in `hosted.test.ts`); a code approved once, and a
  * device code that is the CLI's alone (`hosted.test.ts`).
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Browser from "../../support/Browser.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { type Page } from "../../support/Page.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually } from "../../support/Eventually.ts";
 import {
   confirmOnPage,
   fontOrigins,
-  inChrome,
+  browserJourney,
   press,
   signOut,
   submit,
-} from "../../support/InChrome.ts";
+} from "../../support/BrowserJourney.ts";
 import * as Mailbox from "../../support/Mailbox.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
@@ -85,23 +82,22 @@ const startLogin = Effect.gen(function* () {
 });
 
 /** Signs in on the page's own form, as the file's owner. */
-const signInOnPage = (page: Chrome.Page) =>
+const signInOnPage = (page: Page) =>
   Effect.gen(function* () {
     const { email } = yield* owner;
     yield* page.says("Sign in to Durablehooks");
     yield* submit(page, { email, password: Owner.password });
   });
 
-inChrome(
+browserJourney(
   "an owner signs in for the first time, approving dh login in the dashboard, which talks to nobody else, and webhooks reach the environment it made",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const acme = yield* Acme;
       const email = yield* (yield* Accounts).next;
       const { dh, login, address, userCode } = yield* startLogin;
 
-      const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(address);
 
       // Signed out, the page asks to sign in, and says what for; there is a
@@ -175,13 +171,12 @@ inChrome(
     }),
 );
 
-inChrome(
+browserJourney(
   "a person who signs out before approving leaves the code waiting; one who denies it is told so, and dh login stops and stores nothing",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const { dh, login, address, userCode } = yield* startLogin;
-      const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(address);
       yield* signInOnPage(page);
       yield* page.says("Sign in the CLI?");
@@ -222,9 +217,9 @@ inChrome(
     }),
 );
 
-inChrome(
+browserJourney(
   "a person who has forgotten their password resets it with a mailed code, and signs in with the new one",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const email = yield* (yield* Accounts).next;
@@ -236,7 +231,6 @@ inChrome(
       expect(made.status).toBe(200);
       const asked = Date.now();
 
-      const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(`${hosted.webUrl}/app/sign-in`);
       yield* page.says("Forgot your password?");
       yield* press(page, "Forgot your password?");

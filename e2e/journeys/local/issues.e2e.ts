@@ -16,25 +16,22 @@
  *
  * Proven elsewhere: an issue opened in `dh tail` and resolved by a
  * delivery that succeeds (`send-and-tail.test.ts`); the sidebar's count
- * going once a replay delivers (`dashboard-replay.test.ts`); every state
+ * going once a replay delivers (`dashboard-replay.e2e.ts`); every state
  * of the screen, the filter and the panel's keys
  * (`apps/web/test/app/Issues.test.ts`); the kinds, the counting, and a
  * resolved issue never opened again (`apps/environment/test/Issues.test.ts`,
  * `adapters/sqlite/test/Issues.test.ts`); how `dh issues` words each
  * line, and its refusals (`apps/cli/test`).
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { type Page } from "../../support/Page.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
-import { inChrome, press } from "../../support/InChrome.ts";
+import { browserJourney, press } from "../../support/BrowserJourney.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
@@ -47,7 +44,7 @@ const DeliveryDetail = Schema.fromJsonString(
 );
 
 /** The text of an element, read again until it is `words`. */
-const reads = (page: Chrome.Page, selector: string, words: string) =>
+const reads = (page: Page, selector: string, words: string) =>
   eventually(
     Effect.flatMap(page.text(selector), (text) =>
       holds(`${selector} to read ${words}`, text.trim(), (t) => t === words),
@@ -56,7 +53,7 @@ const reads = (page: Chrome.Page, selector: string, words: string) =>
   );
 
 /** Every link in the sidebar, as a person reads it: "Issues 2 open". */
-const sidebarSays = (page: Chrome.Page, words: string) =>
+const sidebarSays = (page: Page, words: string) =>
   eventually(
     Effect.flatMap(
       Effect.flatMap(
@@ -73,9 +70,9 @@ const sidebarSays = (page: Chrome.Page, words: string) =>
     { what: `the sidebar to say ${words}`, within: "20 seconds" },
   );
 
-inChrome(
+browserJourney(
   "two apps fail and each opens an issue: one acknowledged and resolved in the dashboard, the other with dh issues, which the dashboard shows as it happens",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const open = yield* OpenStack;
       const acme = yield* Acme;
@@ -136,7 +133,6 @@ inChrome(
       }
 
       // 2. In the dashboard: an issue for each, counted in the sidebar.
-      const page = yield* Chrome.launch(chromePath);
       yield* page.resize(1280, 900);
       yield* page.navigate(`${open.webUrl}/app/env/${environment}/issues`);
       yield* sidebarSays(page, "Issues 2 open");

@@ -2,12 +2,11 @@
 
 ## Local verification
 
-Run `bun run connections:e2e` from the repository root with Chrome installed.
-No account, hosted service or real credentials are needed. The command fails
-if Chrome is unavailable. Use the default isolated stacks, without a separate
-`e2e:up` or externally configured stack.
+Run `bun run connections:e2e` from the repository root. The browser runner
+downloads its pinned Chromium on first use. The tests use isolated local
+stacks and need no account, hosted service or real credentials.
 
-- [OAuth journeys](../e2e/journeys/hosted/provider-oauth.test.ts) exercise
+- [OAuth journeys](../e2e/journeys/hosted/provider-oauth.e2e.ts) exercise
   the CLI approval link, signed-out prompt, GitHub state mismatch and Polar
   denial, then complete dashboard approval for both providers. A refused
   attempt must leave no route or hook.
@@ -16,7 +15,7 @@ if Chrome is unavailable. Use the default isolated stacks, without a separate
   code and webhook POST. It signs using the key it received or issued.
   The real ingest Worker must reject a changed body and deliver the
   original once, marked verified. Acme also plays the receiving app.
-- [Manual journeys](../e2e/journeys/hosted/connections.test.ts) cover
+- [Manual journeys](../e2e/journeys/hosted/connections.e2e.ts) cover
   the fallback and signed examples. The [MCP test](../apps/cli/test/Program.test.ts)
   calls the stdio tool with a stand-in management API.
 - `bun run connections:poc` checks the pinned Distilled clients offline,

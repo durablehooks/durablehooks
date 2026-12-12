@@ -27,17 +27,13 @@
  *   `dh secrets reveal` prints.
  *
  * The first webhook is signed here, as Stripe signs.
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { createHmac } from "node:crypto";
 import { Effect } from "effect";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
-import { inChrome, submit } from "../../support/InChrome.ts";
+import { browserJourney } from "../../support/BrowserJourney.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
@@ -52,9 +48,9 @@ const stripeSignature = (key: string) => {
   return `stripe-signature: t=${t},v1=${v1}`;
 };
 
-inChrome(
+browserJourney(
   "a webhook held for a wrong secret is put right from the dashboard, a test event is sent from it, and a destination's signing secret is revealed",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const open = yield* OpenStack;
       const acme = yield* Acme;
@@ -100,7 +96,6 @@ inChrome(
       expect(heldId).not.toBe("");
 
       const dashboard = `${open.webUrl}/app/env/${environment}`;
-      const page = yield* Chrome.launch(chromePath);
 
       // The request's page says it is held, and why.
       yield* page.navigate(`${dashboard}/requests/${heldId}`);
@@ -183,10 +178,10 @@ inChrome(
       );
       yield* page.shows("[data-slot=edit-and-send-form]", "20 seconds");
       // The signature is the service's to make, so it is not offered.
-      const prefilled = yield* page.evaluate(
-        `document.querySelector('[data-slot=edit-and-send-form] textarea[name=headers]').value`,
+      const prefilled = yield* page.inputValue(
+        "[data-slot=edit-and-send-form] textarea[name=headers]",
       );
-      expect(String(prefilled)).not.toMatch(/stripe-signature/);
+      expect(prefilled).not.toMatch(/stripe-signature/);
       yield* page.says("Signed with");
       yield* page.shows('[aria-label="Headers signing makes"]');
       yield* page.fill(

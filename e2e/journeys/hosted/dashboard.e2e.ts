@@ -18,21 +18,17 @@
  *
  * An environment a machine has run `dh listen` against, listed in the
  * environment menu under "Linked from a machine", online, is
- * `local-environment.test.ts`'s.
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
+ * `local-environment.e2e.ts`'s.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
-import * as Chrome from "../../support/Chrome.ts";
 import * as Http from "../../support/Http.ts";
 import {
   confirmOnPage,
-  inChrome,
+  browserJourney,
   signOut,
   submit,
-} from "../../support/InChrome.ts";
+} from "../../support/BrowserJourney.ts";
 import { HostedStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
 import { Accounts } from "../../support/World.ts";
@@ -45,13 +41,12 @@ const KeyHolder = Schema.fromJsonString(
   }),
 );
 
-inChrome(
+browserJourney(
   "someone signed out sees nothing of an environment but the way in; a new person signs up, is given somewhere to work, sees a webhook pushed, saves a view and makes a key",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const email = yield* (yield* Accounts).next;
-      const page = yield* Chrome.launch(chromePath);
 
       // 1. Signed out, an environment's address shows the way in, and
       // nothing of the environment is asked for on the way.
@@ -86,7 +81,7 @@ inChrome(
         "[data-step=send] [data-slot=command] pre",
       );
       const ingest = /curl -X POST '(\S+)\/hello'/.exec(command)?.[1] ?? "";
-      expect(ingest).toStartWith(`${hosted.ingestUrl}/in/`);
+      expect(ingest.startsWith(`${hosted.ingestUrl}/in/`)).toBe(true);
 
       // The page holds the environment's socket, opened with the session
       // cookie from the dashboard's own origin: it says "Live", and from
@@ -138,7 +133,7 @@ inChrome(
       yield* submit(page, { name: "ci" }, "[data-slot=new-key-form]");
       yield* page.says('Key "ci" created');
       const secret = yield* page.shows("[data-slot=secret]");
-      expect(secret).toStartWith("dh_");
+      expect(secret.startsWith("dh_")).toBe(true);
       const holder = yield* Http.send("GET", `${hosted.apiUrl}/v1/whoami`, {
         token: secret,
       });

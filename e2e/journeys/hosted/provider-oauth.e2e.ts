@@ -3,30 +3,32 @@
  * Distilled. Only the mock provider knows the key obtained at registration.
  * Each provider must reject a changed body and deliver the original once.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
 import * as Http from "../../support/Http.ts";
-import { inChrome, press, signInToDashboard } from "../../support/InChrome.ts";
+import {
+  browserJourney,
+  press,
+  signInToDashboard,
+} from "../../support/BrowserJourney.ts";
 import { HostedStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
 const owner = Owner.once();
 for (const provider of ["github", "polar"] as const) {
-  inChrome(
+  browserJourney(
     "OAuth • " +
       provider +
       " registers a webhook and verifies a delivery signed by the provider",
-    (chromePath) =>
+    (page) =>
       Effect.gen(function* () {
         const hosted = yield* HostedStack;
         const acme = yield* Acme;
         const { cli, email, environment, ingest } = yield* owner;
         const env = yield* environment("oauth-" + provider);
         const receiver = yield* Names.receiver(provider);
-        const page = yield* Chrome.launch(chromePath);
         yield* page.resize(provider === "polar" ? 390 : 1180, 840);
         const path = hosted.webUrl + "/app/env/" + env.id;
         const endpoint = ingest(env) + "/" + provider;

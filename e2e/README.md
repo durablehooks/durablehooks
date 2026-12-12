@@ -15,10 +15,10 @@ They are the third of three test layers:
 | `bun run test:e2e`         | `e2e/journeys/`: the stacks as separate processes, used from outside |
 | `bun run test:harness`     | `e2e/harness/`: the harness's own clean-up promises                  |
 
-Each has its own Bun configuration (`bunfig.toml`,
+The Bun suites have their own configuration (`bunfig.toml`,
 `test/integration/bunfig.toml`, `e2e/bunfig.toml`, `e2e/harness/bunfig.toml`),
-passed with `--config`, so each command runs only its own files. `bun run
-verify` runs all of them.
+passed with `--config`. Browser files use [e2e](https://e2e.com) and
+`e2e/e2e.config.ts`. `bun run verify` runs all of them.
 
 ## The fast loop
 
@@ -26,8 +26,10 @@ Starting two stacks takes most of the time of a run, so keep them up:
 
 ```bash
 bun run e2e:up                       # terminal 1: Acme and both stacks, until Ctrl-C
-bun run test:e2e                     # terminal 2: every journey, attached, ~20 s
-bun run test:e2e e2e/journeys/local/receive.test.ts    # one file, 1-5 s
+bun run test:e2e                     # terminal 2: every journey on both runners
+bun run test:browser                 # all browser journeys
+bun run test:e2e e2e/journeys/local/docs.e2e.ts       # one browser file
+bun run test:e2e e2e/journeys/local/receive.test.ts    # one Bun file
 bun test --config=e2e/bunfig.toml e2e/journeys/local/cli.test.ts   # one file, plain bun test
 bun run e2e:status                   # what is up, and how much of the sign-up pool is used
 bun run e2e:down                     # stop them from another terminal (or Ctrl-C in terminal 1)
@@ -61,18 +63,19 @@ things happened:
   (`test/support/BundleCache.ts`); `e2e:up` does not, since its stacks
   follow edits. This is what CI and `verify` do.
 
-Either way it bundles `dh` from source once for the run (`dh` started from
-the bundle takes about 60 ms instead of 140 ms, and a run starts a few
-hundred), then runs the journeys: `e2e/journeys/local` and
-`e2e/journeys/hosted` at the same time, in four workers each (or one
-`bun test` in six, given paths), the tests of each file concurrently. A
-machine with fewer than eight cores gets a worker for every two, and a
-worker runs no more journeys of a file at once than the machine has cores
-(never fewer than two), so the stacks keep the CPU they need. Hosted
-output is printed when the hosted half ends. A run is bound by CPU: each half alone is a third or more
-quicker than the two together.
-`bun test --config=e2e/bunfig.toml <file>` also works with nothing up: it
-starts its own stacks in-process, as before, in about 15 s.
+Either way the run bundles `dh` once and shares its instances with both
+runners. A directory selects both kinds of file beneath it. An explicit
+file selects only its runner. The two pools take turns to leave CPU for
+the Workers.
+
+- Bun runs `*.test.ts`, local and hosted at once when given no paths, up to
+  four workers each. Named paths use one Bun process with up to six workers.
+  Tests of a file may run concurrently. Give Bun flags an explicit path,
+  for example `bun run test:e2e e2e/journeys/local/receive.test.ts --timeout 120000`.
+  Flags alone are rejected so they cannot silently skip the browser suite.
+- e2e runs `*.e2e.ts`, up to four workers. Files run in parallel and tests of
+  one file run in order, each with fresh browser state. Pass runner flags
+  with `bun run test:browser`, for example `bun run test:browser --grep passkey`.
 
 ### Runs that come back
 
@@ -119,8 +122,8 @@ its canary's carry the stage's name (`LocalStack.addressFor`,
 `+e2e-<stage>@`), and the mail that names it is removed with the stage,
 when it stops and by the reaper. A journey that is not about signing up
 makes its owner through the sign-in system's endpoints, the code included
-(`Browser.signUpConfirmed`, `Owner.ts`); one in Chrome enters the code on
-the page (`InChrome.confirmOnPage`). No address is sent more than one code
+(`Browser.signUpConfirmed`, `Owner.ts`); one in Chromium enters the code on
+the page (`BrowserJourney.confirmOnPage`). No address is sent more than one code
 a minute, and nothing says when one is held back: a journey that needs a
 second code within the minute asks again, as the page tells a person to,
 until it comes (`hosted/sign-in-page`, the reset).
@@ -133,34 +136,41 @@ through the queue to Acme within seconds. The local queue drops messages
 sent before the dispatcher has registered (docs/definition.md, "A lost
 message costs 30 seconds"), so no journey starts before that is past.
 
-When a journey fails it prints the end of both stacks' output and everything
-Acme's receivers were sent, and the run's temporary directory, with every
-process's full log (and a screenshot, for Chrome), is kept and its path
-printed.
+A failed local journey using the harness keeps its logs and Acme records
+and prints the path. Browser failures also leave the runner's trace in
+`e2e/.e2e/results/<journey>/trace.md`, with the failed step, screenshot
+and screen text. The next run replaces these results. Treat them as
+sensitive, since a test can reveal a key. CI prints browser test names,
+status and failure locations and leaves browser artifacts off the upload.
+If the browser runner fails, the CI job log also records HTTP status codes
+for Acme and each running stack just before cleanup. An unreachable endpoint
+is marked as such. The job's log artifact keeps a separate `failure.json`
+for each failed browser journey. It lists up to 30 recent network failures
+by step, method, route family and status, plus counts of selected stack
+messages during that journey. Other journeys can use those stacks at the
+same time. A missing stack log gives a null count summary. The artifact
+omits request URLs, headers, bodies, browser traces and raw stack output.
 
 ### The real browser
 
-The journeys that open a page (`inChrome`: the local dashboard, Get
-started, the timeline, replaying, issues, signatures and the docs; the
-hosted dashboard, replaying, connections, alerts, sign-in page, local
-environment, invitations, passkeys and control plane) drive
-headless Chrome over the DevTools protocol (`support/Chrome.ts`), with no
-dependency. `support/InChrome.ts` holds what they share: `inChrome`, which
-runs a journey only where Chrome is, and `submit` and `press`, which fill a
-form and press a button as a person would, and `signInToDashboard` and
-`addPasskey`. A page is given a passkey device with
-`page.addAuthenticator`: Chrome's virtual authenticator (WebAuthn over
-the DevTools protocol), which makes discoverable passkeys that verify
-their person and says yes to every sheet at once. It belongs to that
-page, in that Chrome, so a journey with a passkey uses one browser
-throughout, and signs out of the dashboard before it opens the control
-plane, since locally a cookie reaches every port of `localhost`. A page opens at a
-phone's width (420 by 760); `page.resize` draws it as a wider window. A
-page is waited on with `page.says` and `page.shows`, never a sleep. Chrome is
-looked for where macOS and Linux usually install it, or at
-`DURABLEHOOKS_E2E_CHROME`. Without it, those journeys are skipped with a
-message; with `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`, a missing Chrome fails
-the run instead, which is what CI should set.
+The first browser run downloads the pinned Chromium if needed. To install
+ahead of time use `bun run --cwd e2e browser:install`. CI adds `--with-deps`
+for system libraries. A missing browser fails the run. No model is configured,
+telemetry is disabled and failed journeys have zero retries.
+
+For a page alone, use the runner's `test`, `screen` and `expect` as in
+`journeys/local/docs.e2e.ts`. For a journey that also needs the CLI, Acme,
+mail or an account, use `browserJourney` from `support/BrowserJourney.ts`.
+It runs an Effect with the same services and scoped cleanup as a Bun journey.
+`support/Page.ts` uses the runner's locators and keyboard. The live Playwright
+surface tracks outgoing requests, reads exact DOM text and attaches Chromium's
+virtual passkey authenticator. A page starts at 420 by 760. Use `page.resize`
+to check a wider layout.
+
+Use `anotherPage` for a second person with separate cookies. A passkey stays
+with its page throughout a journey. An operator signs out of the dashboard
+before opening the control plane because locally a cookie reaches every port
+of `localhost`.
 
 ### Against a stack that is already running
 
@@ -312,7 +322,7 @@ Owner.once()` at the top, `yield* owner` inside), makes an environment
   decodes `--json` output with a schema; `start` runs one that keeps going,
   such as `dh login`, whose output can be awaited line by line.
 - `Browser.make` is a fast browser over HTTP with a cookie jar;
-  `Chrome.launch` is the real one.
+  use `browserJourney` for a real one.
 - Never sleep, not even a second. Wait with Acme's long poll
   (`received(name, { wait })`), a process's `line`, `page.says`, or
   `eventually`. The `tests/no-waiting` lint refuses a sleep or a timer in
@@ -363,28 +373,28 @@ apart; and the control plane.
 | `local/send-and-tail`        | `dh send` and `dh tail` side by side; a failing app's retries, issue opened and resolved, as text and as `--json`                                                                          |
 | `local/replay`               | a delivery waiting for its retry cancelled and refused again; replays by id, `--failed` narrowed, and of a request once its source is connected                                            |
 | `local/verification`         | a Stripe source that verifies: warned of, given a secret, verified and held webhooks said by `send`, `list` and `tail`; checked again; `dh trigger` and a fault                            |
-| `local/dashboard`            | in Chrome: a webhook pushed to the live list and delivered; the request beside the list; a column, a saved view, a search; the overview and connections; its own origin only               |
-| `local/dashboard-replay`     | in Chrome: what failed counted in the sidebar with its issue; one replayed from its request, the rest from Deliveries; the counts go                                                       |
-| `local/dashboard-signatures` | in Chrome: a held webhook put right from its page, a test event from the source's screen, a destination's secret revealed                                                                  |
-| `local/issues`               | in Chrome: two failing apps, an issue each; one acknowledged and resolved from its panel, the other with `dh issues`, which the open page shows                                            |
+| `local/dashboard`            | in Chromium: a webhook pushed to the live list and delivered; the request beside the list; a column, a saved view, a search; the overview and connections; its own origin only             |
+| `local/dashboard-replay`     | in Chromium: what failed counted in the sidebar with its issue; one replayed from its request, the rest from Deliveries; the counts go                                                     |
+| `local/dashboard-signatures` | in Chromium: a held webhook put right from its page, a test event from the source's screen, a destination's secret revealed                                                                |
+| `local/issues`               | in Chromium: two failing apps, an issue each; one acknowledged and resolved from its panel, the other with `dh issues`, which the open page shows                                          |
 | `local/secret-roll`          | a Stripe source's secret rolled with `--keep`: the old one verifies before and during the overlap, the new during and after, the old held once it ends                                     |
-| `local/timeline`             | reads a signed webhook's timeline in Chrome, at a desktop's width and a phone's: verified, two lanes, a failed attempt and its retry, signatures described, never shown                    |
-| `local/get-started`          | follows Get started in Chrome from a new environment to its first delivery                                                                                                                 |
-| `local/docs`                 | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                                 |
-| `hosted/sign-in-page`        | in Chrome: a first `dh login`, signing up with the mailed code, the workspace made and a webhook to it, its own origin only; signing out first, then Deny; a password reset by a code      |
-| `hosted/passkeys`            | adds a passkey in Settings, in Chrome; signs in with it alone to approve `dh login`; sees it listed; removes it, after which it signs nobody in and the password does                      |
+| `local/timeline`             | reads a signed webhook's timeline in Chromium, at a desktop's width and a phone's: verified, two lanes, a failed attempt and its retry, signatures described, never shown                  |
+| `local/get-started`          | follows Get started in Chromium from a new environment to its first delivery                                                                                                               |
+| `local/docs`                 | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chromium                                                                               |
+| `hosted/sign-in-page`        | in Chromium: a first `dh login`, signing up with the mailed code, the workspace made and a webhook to it, its own origin only; signing out first, then Deny; a password reset by a code    |
+| `hosted/passkeys`            | adds a passkey in Settings, in Chromium; signs in with it alone to approve `dh login`; sees it listed; removes it, after which it signs nobody in and the password does                    |
 | `hosted/invitations`         | an owner invites from Members; the person follows the mailed link, signs up with the address fixed, enters the code, accepts                                                               |
-| `hosted/dashboard`           | in Chrome: signed out, nothing but the way in; a new person signs up, a first webhook pushed, a saved view, a key, members, signing out and back                                           |
-| `hosted/dashboard-replay`    | in Chrome: a signed-in owner replays a failed delivery from its request; delivered, and the timeline says "Replayed by" them                                                               |
-| `hosted/connections`         | in Chrome: Add destination from Connections; a webhook delivered to it; Not in config, and the lines Add to config gives applied with `dh apply`                                           |
-| `hosted/alerts`              | in Chrome: alerts by mail and to a Slack webhook turned on in Settings, a test alert arriving both ways; the webhook shown by host and last four                                           |
-| `hosted/local-environment`   | in Chrome: a new person's local environment, its commands run as printed, `dh listen` online in the bar, the menu and `dh listener`, a webhook sent while stopped                          |
+| `hosted/dashboard`           | in Chromium: signed out, nothing but the way in; a new person signs up, a first webhook pushed, a saved view, a key, members, signing out and back                                         |
+| `hosted/dashboard-replay`    | in Chromium: a signed-in owner replays a failed delivery from its request; delivered, and the timeline says "Replayed by" them                                                             |
+| `hosted/connections`         | in Chromium: Add destination from Connections; a webhook delivered to it; Not in config, and the lines Add to config gives applied with `dh apply`                                         |
+| `hosted/alerts`              | in Chromium: alerts by mail and to a Slack webhook turned on in Settings, a test alert arriving both ways; the webhook shown by host and last four                                         |
+| `hosted/local-environment`   | in Chromium: a new person's local environment, its commands run as printed, `dh listen` online in the bar, the menu and `dh listener`, a webhook sent while stopped                        |
 | `hosted/closed-door`         | no credentials and made-up ones on every route `dh` uses, and every `dh` command refused, nothing made                                                                                     |
 | `hosted/api-keys`            | a key shown once, used by a program, refused elsewhere as a made-up one, unable to manage, revoked; the exports it prints                                                                  |
 | `hosted/tenant-isolation`    | two owners: every refusal to read or apply the same as for a made-up identifier; a webhook to one never in the other's                                                                     |
 | `hosted/context`             | `dh use` by name, slug and id, a shared name, `--local`, where a change was made, the whole address, `dh login` again; `dh logout`                                                         |
 | `hosted/delivery`            | routing in a hosted environment, a webhook and `dh send` delivered once; a second environment kept apart; ingest's 404 for an unknown address                                              |
-| `hosted/control-plane`       | in Chrome: only an operator signs in; a tenant found, narrowed, suspended, disabled, found by its ingest URL, deleted, a pasted key refused; an operator's passkey                         |
+| `hosted/control-plane`       | in Chromium: only an operator signs in; a tenant found, narrowed, suspended, disabled, found by its ingest URL, deleted, a pasted key refused; an operator's passkey                       |
 
 ## What this suite found
 
@@ -402,10 +412,9 @@ internal error` in the Worker, so an operator's sign-in was now and then
   lock as transient. What it does send again is D1's own transient failures
   (`adapters/d1/src/TransientFailure.ts`, docs/definition.md); what is left
   is a 503 with `Retry-After`, and `dh` asks again. What made the locks
-  long was six journeys with a Chrome each, run at once on two cores: each
+  long was six journeys with a browser each, run at once on two cores: each
   took 30 to 45 seconds where four cores took 4 to 9, and any page's wait
-  could run out. A run now starts no more journeys of a file at once than
-  the machine has cores (`atOnce` in `run.ts`). The hosted half has no
+  could run out. Browser workers now run the journeys of each file in order. The hosted half has no
   retry of its own. Acme still sends a webhook again on 503, as providers
   do, and a journey says so on stderr (`acme: resent after 503 ...`) when
   it had to, so a rise is seen.
@@ -466,7 +475,7 @@ reap.ts            clean up after killed runs
 support/           the harness (ProcessTable, Supervised, Ledger,
                    LedgerFile, Reaper, LocalStack, Instances, World,
                    Journey) and the drivers (Dh, Owner, Http, Browser,
-                   Chrome, Acme, Eventually)
+                   BrowserJourney, Page, Acme, Eventually)
 harness/           tests of the harness's own clean-up promises
 journeys/local/    sign-in off
 journeys/hosted/   sign-in on

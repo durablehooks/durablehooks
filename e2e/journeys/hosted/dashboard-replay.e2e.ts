@@ -10,25 +10,24 @@
  * by the name their account has.
  *
  * Proven elsewhere: the same replay with sign-in off, and the Deliveries
- * list's replay of every failed one (`local/dashboard-replay.test.ts`); a
+ * list's replay of every failed one (`local/dashboard-replay.e2e.ts`); a
  * held webhook checked again from its page (`local/dashboard-signatures`);
  * a replay asked with an API key said so on the timeline
  * (`apps/web/test/app/RequestTimeline.test.ts`); who asked for a replay
  * kept on its event and read back in the timeline
  * (`apps/environment/test/Timeline.test.ts`); another tenant's environment
  * refused as one that never was (`hosted/tenant-isolation`).
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
-import { inChrome, signInToDashboard } from "../../support/InChrome.ts";
+import {
+  browserJourney,
+  signInToDashboard,
+} from "../../support/BrowserJourney.ts";
 import { attemptsUntilFailed, HostedStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
@@ -46,9 +45,9 @@ const DeliveryDetail = Schema.fromJsonString(
   }),
 );
 
-inChrome(
+browserJourney(
   "a signed-in owner replays a failed delivery from its request in the hosted dashboard: delivered, and the timeline names them as who asked",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const acme = yield* Acme;
@@ -100,7 +99,6 @@ inChrome(
       yield* until(delivery, "failed");
 
       // 2. Signed in, the owner opens the request: its lane failed.
-      const page = yield* Chrome.launch(chromePath);
       yield* signInToDashboard(page, hosted.webUrl, {
         email,
         password: Owner.password,

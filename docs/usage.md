@@ -37,7 +37,7 @@ for a deleted environment, which has no Activity, its figures and chart
 over 30 days as well. Each reads usage apart from the directory, so the
 directory's part stands when the ledger cannot answer. Checked by
 `apps/web/test/admin` and the journey
-`e2e/journeys/hosted/control-plane.test.ts`, whose stacks report usage
+`e2e/journeys/hosted/control-plane.e2e.ts`, whose stacks report usage
 every second.
 
 **What it is for.** Three things read one set of numbers:
@@ -682,7 +682,7 @@ Each slice is one pull request. The checks named are the ones to run, with
    and the web origin answer these paths as unknown.
 5. **The control plane's screens.** The Overview as home, usage on the
    lists, the workspace screen's totals. Checked in `apps/web/test/admin`,
-   running, and by `e2e/journeys/hosted/control-plane.test.ts`.
+   running, and by `e2e/journeys/hosted/control-plane.e2e.ts`.
 
 Later, each its own plan: the tenant's Usage screen; limits; periods and
 the provider.

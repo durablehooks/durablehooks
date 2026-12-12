@@ -467,23 +467,45 @@ test(
       { concurrency: "unbounded" },
     );
 
-    // Reports from earlier files on this stack can also raise the Overview
-    // by six. Wait for both of our workspaces to report their own deliveries.
-    const [busyUsage] = yield* Effect.all(
-      [
-        eventually(workspaceUsageOf(cookie, busy.workspace.id), (usage) =>
-          same(usage.totals, delivered(5)),
-        ),
-        eventually(workspaceUsageOf(cookie, quiet.workspace.id), (usage) =>
-          same(usage.totals, delivered(1)),
-        ),
-      ],
-      { concurrency: "unbounded" },
-    );
-    const expected = plus(before.totals, delivered(6));
-    const after = yield* overviewOf(cookie);
+    // Invalid queries need no usage data. Check them while the meter
+    // writes the first reports instead of racing it with the Overview.
+    for (const refused of [
+      "/v1/directory/usage/workspaces",
+      `/v1/directory/usage/workspaces?rank=requests&ids=${busy.workspace.id}`,
+      `/v1/directory/usage/workspaces?ids=${busy.workspace.id}&limit=5`,
+      "/v1/directory/usage/workspaces?rank=requests&limit=0",
+    ]) {
+      expect((yield* admin(cookie, refused)).status).toBe(400);
+    }
 
-    expect(atLeast(after.totals, expected)).toBe(true);
+    // Wait on the listing we need below. A late report from another
+    // tenant could satisfy a wait on the stack-wide totals.
+    const listed = yield* Stack.eventually(
+      read(
+        cookie,
+        `/v1/directory/usage/workspaces?ids=${quiet.workspace.id},${idle.workspace.id},org_nobody,${busy.workspace.id}`,
+        Workspaces,
+      ),
+      ({ workspaces }) => atLeast(sumOf(workspaces), delivered(6)),
+      "all six deliveries to reach the workspace ledger",
+    );
+
+    // Every tenant's: the lane's other files' tenants share the stack, and
+    // what they made may still be counted, so the Overview holds at least
+    // these six more. That each is counted once is this workspace's own
+    // totals, read exactly below.
+    const expected = plus(before.totals, delivered(6));
+    const after = yield* eventually(
+      overviewOf(cookie),
+      (overview) =>
+        overview.storage.largest.some(
+          (entry) => entry.environmentId === busyFirst.id,
+        ) || overview.storage.largest.length === 5,
+    );
+
+    for (const [meter, count] of Object.entries(expected)) {
+      expect(after.totals[meter] ?? 0, meter).toBeGreaterThanOrEqual(count);
+    }
     expect(after.window).toBe("24h");
     expect(after.grain).toBe("hour");
     expect(after.series).toHaveLength(24);
@@ -543,11 +565,6 @@ test(
 
     // Listed: one row per id, in the order given, none for one with no
     // usage, and the same for one nobody has heard of.
-    const listed = yield* read(
-      cookie,
-      `/v1/directory/usage/workspaces?ids=${quiet.workspace.id},${idle.workspace.id},org_nobody,${busy.workspace.id}`,
-      Workspaces,
-    );
     expect(listed.workspaces).toEqual([
       {
         workspaceId: quiet.workspace.id,
@@ -574,16 +591,9 @@ test(
         activeEnvironments: 2,
       },
     ]);
-    for (const refused of [
-      "/v1/directory/usage/workspaces",
-      `/v1/directory/usage/workspaces?rank=requests&ids=${busy.workspace.id}`,
-      `/v1/directory/usage/workspaces?ids=${busy.workspace.id}&limit=5`,
-      "/v1/directory/usage/workspaces?rank=requests&limit=0",
-    ]) {
-      expect((yield* admin(cookie, refused)).status).toBe(400);
-    }
 
     // One workspace: each environment apart, and their sum.
+    const busyUsage = yield* workspaceUsageOf(cookie, busy.workspace.id);
     expect(busyUsage.name).toBe("busy Ltd");
     expect(busyUsage.totals).toEqual(delivered(5));
     expect(busyUsage.previousTotals).toEqual({});
@@ -628,14 +638,7 @@ test(
     });
 
     // The largest environments are named where the directory has them.
-    const measured = yield* eventually(
-      overviewOf(cookie),
-      (overview) =>
-        overview.storage.largest.some(
-          (entry) => entry.environmentId === busyFirst.id,
-        ) || overview.storage.largest.length === 5,
-    );
-    for (const entry of measured.storage.largest) {
+    for (const entry of after.storage.largest) {
       if (entry.environmentId === busyFirst.id) {
         expect(entry).toMatchObject({
           workspaceId: busy.workspace.id,

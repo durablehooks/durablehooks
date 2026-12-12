@@ -55,26 +55,23 @@
  * environment and the log's row for it (`test/integration/secrets-key.test.ts`,
  * `test/integration/admin-secrets-key.test.ts`,
  * `apps/web/test/admin/SecretsKeyPage.test.ts`).
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
 import * as Browser from "../../support/Browser.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { anotherPage, type Page } from "../../support/Page.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
 import {
   addPasskey,
   fontOrigins,
-  inChrome,
+  browserJourney,
   press,
   signInToDashboard,
   signOut,
   submit,
-} from "../../support/InChrome.ts";
+} from "../../support/BrowserJourney.ts";
 import {
   attemptsUntilFailed,
   HostedStack,
@@ -124,10 +121,7 @@ const operatorAccount = Effect.gen(function* () {
  * for that lock as D1 would (e2e/README.md, "What this suite found"), so a
  * sign-in is answered once, as a person's is.
  */
-const signInAt = <E, R>(
-  page: Chrome.Page,
-  signIn: Effect.Effect<unknown, E, R>,
-) =>
+const signInAt = <E, R>(page: Page, signIn: Effect.Effect<unknown, E, R>) =>
   Effect.gen(function* () {
     const hosted = yield* HostedStack;
     yield* page.navigate(`${hosted.adminUrl}/`);
@@ -137,18 +131,17 @@ const signInAt = <E, R>(
   });
 
 /** Signs in with the browser's passkey, on the way in already open. */
-const withPasskey = (page: Chrome.Page) =>
+const withPasskey = (page: Page) =>
   Effect.gen(function* () {
     yield* page.says("Sign in with a passkey");
     yield* press(page, "Sign in with a passkey");
   });
 
 /** Signs the operator in to the control plane, on a page of its own. */
-const operatorPage = (chromePath: string) =>
+const signInOperator = (page: Page) =>
   Effect.gen(function* () {
     const hosted = yield* HostedStack;
     yield* operatorAccount;
-    const page = yield* Chrome.launch(chromePath);
     yield* signInAt(
       page,
       submit(page, {
@@ -157,23 +150,22 @@ const operatorPage = (chromePath: string) =>
       }),
     );
     yield* page.shows("[data-slot=tenants]", "30 seconds");
-    return page;
   });
 
 /**
  * Opens the sidebar, folded at the journeys' width (the window of
- * `support/Chrome.ts` is a phone's), with its menu button, as a person
+ * `support/Page.ts` is a phone's), with its menu button, as a person
  * there does. Open already, it is left open.
  */
-const openSidebar = (page: Chrome.Page) =>
-  page
-    .evaluate(
-      `(() => { const b = document.querySelector("header > button[aria-expanded]"); if (!b) throw new Error("no menu button"); if (b.getAttribute("aria-expanded") === "false") b.click(); })()`,
-    )
-    .pipe(Effect.asVoid);
+const openSidebar = (page: Page) =>
+  Effect.gen(function* () {
+    if (yield* page.visible("header > button[aria-expanded=false]")) {
+      yield* page.click("header > button[aria-expanded=false]");
+    }
+  });
 
 /** Opens one of the sidebar's screens: its menu, then the screen's link. */
-const openScreen = (page: Chrome.Page, path: string) =>
+const openScreen = (page: Page, path: string) =>
   Effect.gen(function* () {
     yield* openSidebar(page);
     yield* page.shows(`aside nav a[href="${path}"]`);
@@ -181,19 +173,21 @@ const openScreen = (page: Chrome.Page, path: string) =>
   });
 
 /** Follows the link with exactly these words, as a person clicks it. */
-const follow = (page: Chrome.Page, words: string) =>
-  page
-    .evaluate(
-      `(() => { const a = [...document.querySelectorAll("main a")].find((each) => each.textContent.trim() === ${JSON.stringify(words)}); if (!a) throw new Error("no link " + ${JSON.stringify(words)}); a.click(); })()`,
-    )
-    .pipe(Effect.asVoid);
+const follow = (page: Page, words: string) => page.activate("link", words);
+
+/** The search forms have a screen-reader-only submit button. */
+const search = (page: Page, form: string, query: string) =>
+  Effect.gen(function* () {
+    yield* page.fill(form + " input[name=q]", query);
+    yield* page.press("Enter");
+  });
 
 /** Answers the control plane's open question with a reason. */
-const answer = (page: Chrome.Page, reason: string) =>
+const answer = (page: Page, reason: string) =>
   submit(page, { reason }, "[data-slot=reason-form]");
 
 /** Whether the open question's answer can be given. */
-const canConfirm = (page: Chrome.Page) =>
+const canConfirm = (page: Page) =>
   page
     .evaluate(
       `!document.querySelector("[data-slot=reason-form] button[type=submit]").disabled`,
@@ -201,7 +195,7 @@ const canConfirm = (page: Chrome.Page) =>
     .pipe(Effect.map((enabled) => enabled === true));
 
 /** Waits until nothing matches the selector any more. */
-const gone = (page: Chrome.Page, selector: string) =>
+const gone = (page: Page, selector: string) =>
   eventually(
     Effect.flatMap(
       page.evaluate(
@@ -219,7 +213,7 @@ const gone = (page: Chrome.Page, selector: string) =>
  * journey here signs the same operator in and acts while this one reads,
  * so the newest row may be its.
  */
-const logRow = (page: Chrome.Page, ...words: ReadonlyArray<string>) =>
+const logRow = (page: Page, ...words: ReadonlyArray<string>) =>
   eventually(
     Effect.flatMap(
       page.evaluate(
@@ -243,18 +237,17 @@ const post = (address: string) =>
   Http.send("POST", `${address}/stripe`, { json: { type: "invoice.paid" } });
 
 /** Signs in on the control plane's page, and says what the page said. */
-const tryToSignIn = (page: Chrome.Page, email: string, password: string) =>
+const tryToSignIn = (page: Page, email: string, password: string) =>
   signInAt(page, submit(page, { email, password }));
 
-inChrome(
+browserJourney(
   "only an operator signs in to the control plane; they read their sign-in in the log, let an address sign up, and sign out",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       expect(hosted.adminUrl).not.toBe("");
       const tenant = yield* owner;
       yield* operatorAccount;
-      const page = yield* Chrome.launch(chromePath);
 
       // An ordinary account, with its own right password, is turned away
       // with the very words a wrong password gets.
@@ -341,7 +334,7 @@ inChrome(
       expect(link).toBe(
         `${hosted.webUrl}/app/sign-up?email=${encodeURIComponent(invited)}`,
       );
-      const signUpPage = yield* Chrome.launch(chromePath);
+      const signUpPage = yield* anotherPage(hosted.webUrl);
       yield* signUpPage.navigate(link);
       yield* signUpPage.says("Create your account");
       expect(
@@ -383,9 +376,9 @@ inChrome(
     }),
 );
 
-inChrome(
+browserJourney(
   "an operator, from a support ticket, finds a tenant's environment, narrows its deliveries to failed, suspends and resumes it with who and why beside it, disables and enables its owner, finds it again by its ingest URL, and deletes it once its slug is typed",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const acme = yield* Acme;
@@ -433,7 +426,7 @@ inChrome(
       });
 
       // The tenant, signed in to their dashboard.
-      const dashboard = yield* Chrome.launch(chromePath);
+      const dashboard = yield* anotherPage(hosted.webUrl);
       const tenantScreen = `${hosted.webUrl}/app/env/${environment.id}`;
       yield* dashboard.navigate(tenantScreen);
       yield* dashboard.says("Sign in to Durablehooks");
@@ -447,7 +440,7 @@ inChrome(
       // every tenant, which every journey shares, so only its shape is
       // checked here; the workspace's own usage, below, is what shows
       // this webhook was counted.
-      const page = yield* operatorPage(chromePath);
+      yield* signInOperator(page);
       yield* page.navigate(`${hosted.adminUrl}/`);
       yield* page.shows("[data-slot=tenants]", "30 seconds");
       expect(yield* page.address).toBe("/");
@@ -455,10 +448,10 @@ inChrome(
       // A whole key, pasted into the find by mistake: refused where it was
       // typed, and nothing is looked up or opened.
       const find = "[data-slot=find-form]";
-      yield* submit(
+      yield* search(
         page,
-        { q: `dh_${yield* Names.word(12)}${yield* Names.word(12)}` },
         find,
+        `dh_${yield* Names.word(12)}${yield* Names.word(12)}`,
       );
       yield* page.says("That looks like an API key. Nothing was looked up.");
       expect(yield* page.address).toBe("/");
@@ -466,7 +459,7 @@ inChrome(
       // The operator finds the workspace by its name, and opens it.
       yield* openScreen(page, "/workspaces");
       yield* page.shows("main [data-slot=search-form]");
-      yield* submit(page, { q: name }, "[data-slot=search-form]");
+      yield* search(page, "[data-slot=search-form]", name);
       yield* page.says(name);
       yield* follow(page, name);
       yield* page.shows("main [data-slot=usage]");
@@ -498,7 +491,7 @@ inChrome(
       yield* page.says("Deliveries per hour", "30 seconds");
       const host = new URL(hook).host;
       yield* page.says(host);
-      const seen = String(yield* page.evaluate("document.body.innerText"));
+      const seen = yield* page.body;
       expect(seen).not.toContain("/private/path");
       expect(seen).not.toContain("invoice.paid");
 
@@ -506,9 +499,7 @@ inChrome(
       // choices, and Failed among them.
       yield* page.click("#deliveries [role=combobox][aria-label=State]");
       yield* page.shows("[role=option]");
-      yield* page.evaluate(
-        `[...document.querySelectorAll("[role=option]")].find((each) => each.textContent.trim() === "Failed").click()`,
-      );
+      yield* page.activate("option", "Failed");
       const failedRows = yield* eventually(
         Effect.flatMap(
           page.evaluate(
@@ -567,13 +558,13 @@ inChrome(
       expect((yield* post(address)).status).toBe(200);
       yield* dashboard.navigate(tenantScreen);
       yield* dashboard.says("Deliveries per hour", "30 seconds");
-      expect(
-        String(yield* dashboard.evaluate("document.body.innerText")),
-      ).not.toContain("This environment is suspended");
+      expect(yield* dashboard.body).not.toContain(
+        "This environment is suspended",
+      );
 
       // The tenant's account, disabled: their dashboard session ends.
       yield* openScreen(page, "/people");
-      yield* submit(page, { q: tenant.email }, "[data-slot=search-form]");
+      yield* search(page, "[data-slot=search-form]", tenant.email);
       yield* page.says(tenant.email);
       yield* follow(page, tenant.email);
       yield* page.says("Sessions");
@@ -593,7 +584,7 @@ inChrome(
       // The log has each of these, with its reason.
       yield* openScreen(page, "/log");
       yield* page.says("Owner confirmed by phone");
-      const log = String(yield* page.evaluate("document.body.innerText"));
+      const log = yield* page.body;
       for (const words of [
         "Suspend an environment",
         "Chargeback dispute",
@@ -608,7 +599,7 @@ inChrome(
 
       // The sender's ingest URL, from a support ticket, opens its
       // environment.
-      yield* submit(page, { q: `${address}/stripe` }, find);
+      yield* search(page, find, `${address}/stripe`);
       yield* page.says("Deliveries per hour", "30 seconds");
       expect(yield* page.address).toBe(`/environments/${environment.id}`);
 
@@ -664,21 +655,20 @@ inChrome(
   { timeout: 180_000 },
 );
 
-inChrome(
+browserJourney(
   "an operator who added a passkey in the dashboard signs in to the control plane with it alone",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const email = operatorOf(hosted.name);
       yield* operatorAccount;
-      const page = yield* Chrome.launch(chromePath);
-      yield* page.addAuthenticator;
 
       // An operator adds their passkey where anyone does: the dashboard.
       const environment = yield* signInToDashboard(page, hosted.webUrl, {
         email,
         password: Owner.password,
       });
+      yield* page.addAuthenticator;
       yield* addPasskey(
         page,
         hosted.webUrl,

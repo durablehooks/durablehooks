@@ -23,21 +23,18 @@
  *
  * Every address here carries the stage's name (`LocalStack.addressFor`),
  * so the mail to it is the stage's, and is removed with it.
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect } from "effect";
 import * as Browser from "../../support/Browser.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { anotherPage, type Page } from "../../support/Page.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import {
   confirmOnPage,
-  inChrome,
+  browserJourney,
   press,
   submit,
-} from "../../support/InChrome.ts";
+} from "../../support/BrowserJourney.ts";
 import { addressFor, HostedStack } from "../../support/LocalStack.ts";
 import * as Mailbox from "../../support/Mailbox.ts";
 import * as Names from "../../support/Names.ts";
@@ -49,11 +46,10 @@ const owner = Owner.once();
 const invitedLine = "You were invited to join a workspace.";
 
 /** The owner, signed in to the dashboard on a page of their own, at Members. */
-const ownersMembers = (chromePath: string) =>
+const ownersMembers = (page: Page) =>
   Effect.gen(function* () {
     const hosted = yield* HostedStack;
     const { email, production } = yield* owner;
-    const page = yield* Chrome.launch(chromePath);
     yield* page.navigate(`${hosted.webUrl}/app/sign-in`);
     yield* page.says("Sign in to Durablehooks");
     yield* submit(page, { email, password: Owner.password });
@@ -61,25 +57,23 @@ const ownersMembers = (chromePath: string) =>
     const members = `${hosted.webUrl}/app/env/${production.id}/settings?section=members`;
     yield* page.navigate(members);
     yield* page.says("Pending invitations", "30 seconds");
-    return { page, members };
+    return members;
   });
 
 /** Invites an address from Members, with a role, as a person does. */
 const invite = (
-  page: Chrome.Page,
+  page: Page,
   email: string,
   role: "member" | "admin" | "owner",
 ) =>
   Effect.gen(function* () {
-    yield* page.evaluate(
-      `document.querySelector("[data-slot=invite-form] select[name=role]").value = ${JSON.stringify(role)}`,
-    );
+    yield* page.select("[data-slot=invite-form] select[name=role]", role);
     yield* submit(page, { email }, "[data-slot=invite-form]");
     yield* page.says(`Invited ${email}`);
   });
 
 /** The text of the list of pending invitations, under its heading. */
-const pendingList = (page: Chrome.Page) =>
+const pendingList = (page: Page) =>
   page
     .evaluate(
       `(() => { const heading = [...document.querySelectorAll("h2")].find((each) => each.textContent.trim() === "Pending invitations"); return heading ? heading.closest("section").textContent : ""; })()`,
@@ -91,7 +85,7 @@ const pendingList = (page: Chrome.Page) =>
  * again once an invitation is made: until it has been, the row and its
  * buttons are not there to read or press.
  */
-const listed = (page: Chrome.Page, email: string) =>
+const listed = (page: Page, email: string) =>
   eventually(
     Effect.flatMap(pendingList(page), (text) =>
       holds("the list of pending invitations", text, (list) =>
@@ -102,24 +96,18 @@ const listed = (page: Chrome.Page, email: string) =>
   );
 
 /** The fixed address on the form the way in shows: its value, and whether it can be typed over. */
-const fixedAddress = (page: Chrome.Page) =>
-  page
-    .evaluate(
-      `(() => { const input = document.querySelector("form input[name=email]"); return JSON.stringify({ value: input.value, readOnly: input.readOnly }); })()`,
-    )
-    .pipe(
-      Effect.map(
-        (json) =>
-          JSON.parse(String(json)) as {
-            readonly value: string;
-            readonly readOnly: boolean;
-          },
-      ),
+const fixedAddress = (page: Page) =>
+  Effect.gen(function* () {
+    const value = yield* page.inputValue("form input[name=email]");
+    const readOnly = yield* page.evaluate(
+      'document.querySelector("form input[name=email]").readOnly',
     );
+    return { value, readOnly };
+  });
 
-inChrome(
+browserJourney(
   "an owner invites an address, whose person signs up from the mail with the address fixed, confirms it, accepts, and is a member",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const { workspace } = yield* owner;
@@ -144,17 +132,17 @@ inChrome(
       ).toBe(403);
 
       // The owner invites it, as an admin, from Members.
-      const { page: owners, members } = yield* ownersMembers(chromePath);
+      const owners = yield* anotherPage(hosted.webUrl);
+      const members = yield* ownersMembers(owners);
       yield* invite(owners, invited, "admin");
       yield* listed(owners, invited);
 
       // The mail's link is the dashboard's screen for the invitation.
       const link = yield* Mailbox.link(invited, "invitation");
-      expect(link).toStartWith(`${hosted.webUrl}/app/invitations/`);
+      expect(link.startsWith(`${hosted.webUrl}/app/invitations/`)).toBe(true);
 
       // Signed out, the link says only that they were invited, with the
       // address fixed, on the form that makes an account.
-      const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(link);
       yield* page.says(invitedLine);
       yield* page.says("Create your account");
@@ -170,7 +158,7 @@ inChrome(
       yield* confirmOnPage(page, invited);
       yield* page.says(`Join ${workspace.name}?`, "30 seconds");
       yield* page.says("as an admin");
-      expect(yield* page.address).toStartWith("/app/invitations/");
+      expect((yield* page.address).startsWith("/app/invitations/")).toBe(true);
       yield* press(page, "Accept");
 
       // Accepting goes to the workspace.

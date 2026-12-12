@@ -9,7 +9,7 @@
  * command acts with it. What `dh` does with a session after that (`--local`,
  * `dh use`, `dh logout`, a denied code) is what a person sees, so the
  * end-to-end journeys check it (`e2e/journeys/hosted/context.test.ts`,
- * `sign-in-page.test.ts`). What the sign-in system does with a code is
+ * `sign-in-page.e2e.ts`). What the sign-in system does with a code is
  * here: it is approved once, it is the CLI's alone (another client id can
  * neither ask for one nor redeem one, RFC 8628 `invalid_client`), and one
  * it never issued is refused.

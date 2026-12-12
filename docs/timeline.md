@@ -373,7 +373,7 @@ named, never `verify`, and says which it ran.
 5. **Docs and the journey.** "The timeline" in
    `apps/web/content/docs/inspecting.md`, led by the dashboard;
    `docs/definition.md` (milestone 8 renamed, the decision recorded); a
-   local journey, `e2e/journeys/local/timeline.test.ts`: a verified
+   local journey, `e2e/journeys/local/timeline.e2e.ts`: a verified
    webhook to two destinations, one failing then recovering, read on the
    page as a person sees it.
 

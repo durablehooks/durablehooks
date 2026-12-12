@@ -24,17 +24,18 @@
  * `NotInConfig`, `Connections`, and `Verification` for the commands); an
  * address that is not public refused at connect
  * (`test/integration/destinations.test.ts`).
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { type Page } from "../../support/Page.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
-import { inChrome, press, signInToDashboard } from "../../support/InChrome.ts";
+import {
+  browserJourney,
+  press,
+  signInToDashboard,
+} from "../../support/BrowserJourney.ts";
 import { HostedStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
@@ -64,7 +65,7 @@ const configFile = (
   ].join("\n");
 
 /** How many rows of Connections are marked Not in config now. */
-const marked = (page: Chrome.Page) =>
+const marked = (page: Page) =>
   Effect.flatMap(
     page.evaluate(
       `[...document.querySelectorAll("tr[data-destination]")].filter((row) => row.querySelector("[data-slot=not-in-config]")).map((row) => row.dataset.destination)`,
@@ -72,9 +73,9 @@ const marked = (page: Chrome.Page) =>
     Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
   );
 
-inChrome(
+browserJourney(
   "an owner adds a destination from Connections in a hosted environment: a webhook delivered to it, marked Not in config, and the lines Add to config gives applied with dh apply",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const acme = yield* Acme;
@@ -92,7 +93,6 @@ inChrome(
       expect((yield* dh.run("apply")).code).toBe(0);
 
       // 2. In the dashboard, GitHub's webhooks are sent to another app.
-      const page = yield* Chrome.launch(chromePath);
       yield* page.resize(1280, 900);
       yield* signInToDashboard(page, hosted.webUrl, {
         email,
@@ -175,9 +175,9 @@ inChrome(
   { timeout: 120_000 },
 );
 
-inChrome(
+browserJourney(
   "an owner prepares Polar on a phone, completes setup in dh and sends signed events from two providers to the same app",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const acme = yield* Acme;
@@ -191,7 +191,6 @@ inChrome(
         },
       });
       const app = yield* Names.receiver("providers");
-      const page = yield* Chrome.launch(chromePath);
       yield* signInToDashboard(page, hosted.webUrl, {
         email,
         password: Owner.password,

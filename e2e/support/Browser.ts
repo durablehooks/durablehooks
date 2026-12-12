@@ -1,7 +1,7 @@
 /**
  * The fast browser: a person at the `/device` page, played over plain HTTP
  * with a cookie jar, making the same calls the page's script makes. Use
- * `Chrome.ts` where the page itself is what is being tested.
+ * `BrowserJourney.ts` where the page itself is what is being tested.
  *
  * Every call sends the page's own origin, as a browser does: the sign-in
  * system refuses a state-changing request without one.

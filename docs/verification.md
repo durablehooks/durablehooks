@@ -24,8 +24,8 @@ bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 working inside one package, `bun test <dir or file>` and `bun check <dir>`
 are quicker still.
 
-For Polar and GitHub connections run `bun run connections:e2e`. It requires
-Chrome and runs the [mock provider and manual journeys](provider-connections.md#local-verification).
+For Polar and GitHub connections run `bun run connections:e2e`. It runs
+the [mock provider and manual journeys](provider-connections.md#local-verification) in Chromium.
 Use `bun run connections:poc` for offline SDK, signature and retry checks.
 
 **Then the slow layers, only where you touched them, one file at a time:**
@@ -158,7 +158,7 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
 tail`, and what the app receives, checked as Stripe's library and a
   Standard Webhooks library would; then the secret put right,
   `dh requests verify --failed`, and `dh trigger` with and without a
-  fault) and `dashboard-signatures.test.ts` (a held webhook put right
+  fault) and `dashboard-signatures.e2e.ts` (a held webhook put right
   from its page, a test event from the source's screen, a destination's
   secret revealed) and `secret-roll.test.ts` (a source's secret rolled
   with the old one kept, both verifying, then the overlap ended);
@@ -171,7 +171,7 @@ tail`, and what the app receives, checked as Stripe's library and a
 - A control plane screen (`apps/web/src/admin`): its tests in
   `apps/web/test/admin`, then the screen itself, running, on a stack of
   your own with sign-in on and an operator ("Check a control plane screen
-  running", in apps/web/AGENTS.md), and `e2e/journeys/hosted/control-plane.test.ts`
+  running", in apps/web/AGENTS.md), and `e2e/journeys/hosted/control-plane.e2e.ts`
   if what an operator does changed.
 - The end-to-end harness (`e2e/run.ts`, `up.ts`, `down.ts`, `reap.ts`,
   `e2e/support/`, `e2e/harness/`): `bun run test:harness`, and one journey
@@ -229,7 +229,7 @@ collide with `bun run dev`, another lane or another checkout.
   runner demand. The slowest finishing job determines time to green.
   CodeQL and Scorecard are advisory.
 
-The tests come in three layers, each with its own command and its own Bun
+The tests come in three layers, each with its own command and its own
 configuration, and none needs a Cloudflare account:
 
 - `bun test`: unit tests, the `test/` folders beside the code. Fast, no stack.
@@ -238,6 +238,8 @@ configuration, and none needs a Cloudflare account:
 - `bun run test:e2e`: `e2e/`, the stack used from outside, as a person uses
   it: `alchemy dev` as a process, HTTP to ingest, `dh` as a command, the
   dashboard in a browser. It attaches to the instances
-  `bun run e2e:up` keeps up, or starts its own. See `e2e/README.md`.
+  `bun run e2e:up` keeps up, or starts its own. Bun runs `*.test.ts` and
+  e2e.com runs `*.e2e.ts`. `bun run test:browser` selects the browser files
+  alone. See `e2e/README.md`.
 - `bun run test:harness`: `e2e/harness/`, the end-to-end harness's own
   clean-up promises. Slow by design; `verify` runs it.

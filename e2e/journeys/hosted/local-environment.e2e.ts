@@ -32,23 +32,20 @@
  * The commands are run exactly as the page prints them, with one addition:
  * `--no-browser` on `dh login`, since the person's browser here is the
  * journey's own Chrome, sent to the address `dh` prints.
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect, Schema } from "effect";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
-import * as Chrome from "../../support/Chrome.ts";
+import { type Page } from "../../support/Page.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import {
   confirmOnPage,
-  inChrome,
+  browserJourney,
   press,
   submit,
-} from "../../support/InChrome.ts";
+} from "../../support/BrowserJourney.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
@@ -80,14 +77,14 @@ const argsOf = (command: string): ReadonlyArray<string> => {
 };
 
 /** A command **Start listening** gives to copy, by what it does. */
-const commandOf = (page: Chrome.Page, command: "login" | "use" | "listen") =>
+const commandOf = (page: Page, command: "login" | "use" | "listen") =>
   page.shows(
     `[data-step=listen] [data-command=${command}] [data-slot=command] pre`,
   );
 
-inChrome(
+browserJourney(
   "a new person picks their local environment, connects their app on localhost, runs the commands it shows, and sees a webhook delivered through their machine",
-  (chromePath) =>
+  (page) =>
     Effect.scoped(
       Effect.gen(function* () {
         const hosted = yield* HostedStack;
@@ -95,7 +92,6 @@ inChrome(
         const email = yield* (yield* Accounts).next;
         const dh = yield* Dh.make({ local: yield* OpenStack });
         const receiver = yield* Names.receiver("local-app");
-        const page = yield* Chrome.launch(chromePath);
 
         // A new person, in the workspace made for them.
         yield* page.navigate(`${hosted.webUrl}/app/sign-up`);
@@ -141,7 +137,9 @@ inChrome(
         const curl = yield* page.shows(
           "[data-step=send] [data-slot=command] pre",
         );
-        expect(curl).toStartWith(`curl -X POST '${hosted.ingestUrl}/in/`);
+        expect(curl.startsWith(`curl -X POST '${hosted.ingestUrl}/in/`)).toBe(
+          true,
+        );
         const sent = yield* Supervised.start({
           name: "curl from Get started",
           command: "/bin/sh",
