@@ -88,7 +88,7 @@ const decodeByDestination = Schema.decodeUnknownEffect(
 const decodeDurations = Schema.decodeUnknownEffect(Schema.Array(Count));
 
 const total = (column: Parameters<typeof sql>[1]) =>
-  sql<number>`coalesce(sum(${column}), 0)`;
+  sql<number>`coalesce(sum(${column}), 0)`.mapWith(Number);
 
 export const layer = Layer.effect(
   StatsRepository,
@@ -134,7 +134,10 @@ export const layer = Layer.effect(
       step: Duration.Duration,
     ) {
       // The start of the step a slot falls in, counting from `from`.
-      const at = sql<number>`${requestStats.slot} - ((${requestStats.slot} - ${DateTime.toEpochMillis(range.from)}) % ${Duration.toMillis(step)})`;
+      const at =
+        sql<number>`${requestStats.slot} - ((${requestStats.slot} - ${DateTime.toEpochMillis(range.from)}) % ${Duration.toMillis(step)})`.mapWith(
+          Number,
+        );
       const rows = yield* db
         .select({ at, held: total(requestStats.held) })
         .from(requestStats)
@@ -148,7 +151,10 @@ export const layer = Layer.effect(
       step: Duration.Duration,
     ) {
       // The start of the step a slot falls in, counting from `from`.
-      const at = sql<number>`${deliveryStats.slot} - ((${deliveryStats.slot} - ${DateTime.toEpochMillis(range.from)}) % ${Duration.toMillis(step)})`;
+      const at =
+        sql<number>`${deliveryStats.slot} - ((${deliveryStats.slot} - ${DateTime.toEpochMillis(range.from)}) % ${Duration.toMillis(step)})`.mapWith(
+          Number,
+        );
       const rows = yield* db
         .select({ at, ...settled })
         .from(deliveryStats)

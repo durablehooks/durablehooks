@@ -76,7 +76,10 @@ const personColumns = {
   name: user.name,
   email: user.email,
   createdAt: user.createdAt,
-  workspaceCount: sql`(select count(*) from "member" where "member"."userId" = "user"."id")`,
+  workspaceCount:
+    sql`(select count(*) from "member" where "member"."userId" = "user"."id")`.mapWith(
+      Number,
+    ),
   disabledAt: disabledAccounts.disabledAt,
   lastActiveAt: sql`(select max("session"."updatedAt") from "session" where "session"."userId" = "user"."id")`,
 };
