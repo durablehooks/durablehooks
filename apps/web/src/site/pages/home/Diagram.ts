@@ -2,7 +2,7 @@
  * hub. Only the wires stretch when the viewport narrows. */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
-import * as Icons from "#ui/icons";
+import { Orbit } from "#ui/logo";
 import { brands, hero } from "../../Content.ts";
 import { Icon } from "../../components/Icon.ts";
 import { Logo } from "../../components/Logo.ts";
@@ -151,7 +151,7 @@ export const Diagram = <M>(h: Html.H<M>, links: Links) => {
               "pointer-events-none absolute bottom-15 left-1/2 flex size-31 -translate-x-1/2 flex-col items-center justify-center gap-2 rounded-3xl border-4 border-background bg-primary text-sm font-medium text-primary-foreground shadow-spectrum max-md:bottom-18 max-md:size-25 max-sm:bottom-18 max-sm:size-19 max-sm:gap-1 max-sm:rounded-2xl max-sm:border-2 max-sm:text-2xs",
             ),
           )
-          .children(Icons.Hook(h, 28), "Durablehooks"),
+          .children(Orbit(h, 28), "Durablehooks"),
       ),
       h.div
         .class(

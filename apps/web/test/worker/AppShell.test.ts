@@ -40,7 +40,7 @@ describe("the dashboard's document", () => {
     expect(body).toContain(
       '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?',
     );
-    expect(body).toContain('<link rel="icon" href="data:image/svg+xml,');
+    expect(body).toContain('<link rel="icon" href="/assets/orbit.svg"');
   });
 
   it("lets the page run and connect to nothing but this origin", () => {

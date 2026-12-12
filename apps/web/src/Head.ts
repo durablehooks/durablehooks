@@ -49,21 +49,14 @@ export const fonts =
   "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap";
 
 /**
- * The tab icon: the mark, a hook on a dark rounded square. It is written
- * into the document, so it costs no request, which is why a policy that
- * loads it allows `data:` images.
- */
-export const tabIcon =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23171717'/%3E%3Cg transform='translate(6 6) scale(1.25)' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 3.2v6.3a3 3 0 0 0 6 0V8.2'/%3E%3Ccircle cx='6' cy='3.2' r='.6' fill='%23fff'/%3E%3C/g%3E%3C/svg%3E";
-
-/**
  * The tags themselves, to go first in a `<head>`: the document's encoding
  * and viewport, then what it loads.
  */
 export const tags = `<meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <link rel="icon" href="${tabIcon}" />
+    <link rel="icon" href="/assets/orbit.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="${escape(fonts)}" />

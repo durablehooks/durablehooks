@@ -42,7 +42,7 @@ describe("the control plane's document", () => {
     expect(body).not.toContain("/assets/main.js");
     expect(body).not.toContain("/assets/main.css");
     expect(body.match(/<script/g)).toHaveLength(1);
-    expect(body).toContain('<link rel="icon" href="data:image/svg+xml,');
+    expect(body).toContain('<link rel="icon" href="/assets/orbit.svg"');
     expect(body).toContain(
       '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono',
     );

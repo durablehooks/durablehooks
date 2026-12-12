@@ -4,8 +4,7 @@
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
-import * as Icons from "#ui/icons";
-import { markVariants } from "#ui/logo";
+import { Mark } from "#ui/logo";
 import { footerLinks, footerTagline } from "../Content.ts";
 import type { Links } from "../Links.ts";
 import { Wrap } from "./Layout.ts";
@@ -22,10 +21,7 @@ export const SiteFooter = <M>(
     Wrap(h, {
       class: cn("flex flex-wrap items-center gap-x-4.5 gap-y-2", options.class),
     }).children(
-      h.span
-        .attr("aria-hidden", "true")
-        .class(markVariants({ class: cn("size-5 rounded-sm") }))
-        .children(Icons.Hook(h, 12)),
+      Mark(h, { size: "xs" }),
       h.span.children(footerTagline),
       h.span.class(cn("flex-1")),
       footerLinks.map((item) =>

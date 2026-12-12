@@ -1,6 +1,6 @@
 /**
  * How `/favicon.ico` is served. The file is a static asset `Build.ts`
- * writes at the root of the web Worker's directory (`FaviconIco.ts`), so
+ * writes at the root of the web Worker's directory, so
  * the asset layer answers it before the Worker runs, and the headers it
  * adds are this rule, in the `_headers` form the asset layer reads, given
  * to it by the Worker's props.

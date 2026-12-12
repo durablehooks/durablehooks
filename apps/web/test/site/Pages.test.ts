@@ -193,7 +193,7 @@ describe("every page", () => {
       ]);
       expect(loaded[2]).toMatch(/^https:\/\/fonts\.googleapis\.com\/css2\?/);
       expect(loaded[3]).toBe("/assets/main.css");
-      expect(head).toContain('<link rel="icon" href="data:image/svg+xml,');
+      expect(head).toContain('<link rel="icon" href="/assets/orbit.svg"');
       expect(body).not.toMatch(/<(?:img|iframe|object|embed|video|audio)[ >]/);
     });
 
