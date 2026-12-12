@@ -99,11 +99,7 @@ export const owned: ReadonlyArray<string> = [
   "DURABLEHOOKS_BILLING",
   "DURABLEHOOKS_POLAR_ACCESS_TOKEN",
   "DURABLEHOOKS_POLAR_WEBHOOK_SECRET",
-  "DURABLEHOOKS_POLAR_ORGANIZATION",
-  "DURABLEHOOKS_POLAR_PRO_PRODUCT",
-  "DURABLEHOOKS_POLAR_SCALE_PRODUCT",
-  "DURABLEHOOKS_POLAR_PRO_EVENT",
-  "DURABLEHOOKS_POLAR_SCALE_EVENT",
+  "DURABLEHOOKS_POLAR_CATALOG",
   "DURABLEHOOKS_POLAR_SANDBOX",
   "DURABLEHOOKS_POLAR_SIMULATOR",
   "DURABLEHOOKS_FREE_ALLOWANCE",
@@ -250,11 +246,10 @@ export const lanes = {
       DURABLEHOOKS_POLAR_ACCESS_TOKEN: "test-token",
       DURABLEHOOKS_POLAR_WEBHOOK_SECRET:
         "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
-      DURABLEHOOKS_POLAR_ORGANIZATION: "organization",
-      DURABLEHOOKS_POLAR_PRO_PRODUCT: "prod-pro",
-      DURABLEHOOKS_POLAR_SCALE_PRODUCT: "prod-scale",
-      DURABLEHOOKS_POLAR_PRO_EVENT: "pro-usage",
-      DURABLEHOOKS_POLAR_SCALE_EVENT: "scale-usage",
+      DURABLEHOOKS_POLAR_CATALOG: JSON.stringify({
+        organization: "organization",
+        products: { pro: "prod-pro", scale: "prod-scale" },
+      }),
       DURABLEHOOKS_OPERATORS: list(
         person("billing", "operator"),
         person("billing", "subscriber"),

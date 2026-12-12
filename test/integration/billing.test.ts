@@ -305,14 +305,16 @@ const activation = (workspaceId: string, unrelated = false) =>
     const timestamp = String(
       Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
     );
-    const signature = (id: string) =>
+    const signature = (id: string, legacy: boolean) =>
       createHmac(
         "sha256",
-        Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8"),
+        legacy
+          ? Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8")
+          : Buffer.from("MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "base64"),
       )
         .update(id + "." + timestamp + "." + body)
         .digest("base64");
-    const send = (text: string, id = "msg-" + workspaceId) =>
+    const send = (text: string, id = "msg-" + workspaceId, legacy = false) =>
       Effect.promise(
         async () =>
           (
@@ -322,7 +324,7 @@ const activation = (workspaceId: string, unrelated = false) =>
               headers: {
                 "webhook-id": id,
                 "webhook-timestamp": timestamp,
-                "webhook-signature": "v1," + signature(id),
+                "webhook-signature": "v1," + signature(id, legacy),
               },
             })
           ).status,
@@ -522,6 +524,7 @@ test(
     expect(yield* send(body + " ")).toBe(403);
     const other = yield* activation(workspace.id, true);
     expect(yield* other.send(other.body, "unrelated")).toBe(202);
+    expect(yield* other.send(other.body, "legacy", true)).toBe(202);
     expect(yield* send(body)).toBe(202);
     expect(yield* send(body)).toBe(202);
     yield* Stack.eventually(

@@ -15,6 +15,21 @@ import {
   Schema,
 } from "effect";
 
+export const events = {
+  pro: "durablehooks_pro_overage",
+  scale: "durablehooks_scale_overage",
+} as const;
+const Identifier = Schema.NonEmptyString.check(Schema.isTrimmed());
+export const Catalog = Schema.Struct({
+  organization: Identifier,
+  products: Schema.Struct({ pro: Identifier, scale: Identifier }),
+}).check(
+  Schema.makeFilter(
+    ({ products }) =>
+      products.pro !== products.scale || "Polar products must be distinct",
+  ),
+);
+
 export interface Settings {
   readonly token: Redacted.Redacted<string>;
   readonly organization: string;
@@ -28,31 +43,15 @@ export const settings = Effect.gen(function* () {
     Config.Redacted("DURABLEHOOKS_POLAR_ACCESS_TOKEN"),
   );
   if (Option.isNone(token)) return undefined;
-  const read = (key: string) => Config.String("DURABLEHOOKS_POLAR_" + key);
-  const organization = yield* read("ORGANIZATION");
-  const products = {
-    pro: yield* read("PRO_PRODUCT"),
-    scale: yield* read("SCALE_PRODUCT"),
-  };
-  const events = {
-    pro: yield* read("PRO_EVENT"),
-    scale: yield* read("SCALE_EVENT"),
-  };
-  if (
-    products.pro === products.scale ||
-    events.pro === events.scale ||
-    [organization, ...Object.values(products), ...Object.values(events)].some(
-      (x) => !x.trim(),
-    )
-  )
-    return yield* Effect.die(
-      new Error("Polar requires distinct products and events"),
-    );
+  const { organization, products } = yield* Config.schema(
+    Schema.fromJsonString(Catalog),
+    "DURABLEHOOKS_POLAR_CATALOG",
+  );
   const sandbox = yield* Config.Boolean("DURABLEHOOKS_POLAR_SANDBOX").pipe(
     Config.withDefault(true),
   );
   const simulator = Option.getOrUndefined(
-    yield* Config.option(read("SIMULATOR")),
+    yield* Config.option(Config.String("DURABLEHOOKS_POLAR_SIMULATOR")),
   );
   if (simulator && Redacted.value(token.value) !== "test-token")
     return yield* Effect.die("Polar simulator only accepts the test token");

@@ -35,18 +35,21 @@ export const verified = Effect.fn("PolarWebhook.verify")(function* (
   headers: Readonly<Record<string, string>>,
   body: Uint8Array,
 ) {
-  // Polar signs with the literal UTF-8 secret, just as polar-js does.
-  // The Standard Webhooks preset expects the key bytes in base64.
+  // Polar switched to Standard Webhooks in September 2026. Older
+  // endpoints sign with the full secret as UTF-8, including its prefix.
   const raw = Redacted.value(secret);
   if (!raw.trim()) return false;
-  const key = scheme.key(
+  const standard = scheme.key(secret, "current");
+  const legacy = scheme.key(
     Redacted.make("whsec_" + Base64.encode(new TextEncoder().encode(raw))),
     "current",
   );
-  if (Result.isFailure(key)) return false;
+  if (Result.isFailure(legacy)) return false;
   return (yield* scheme.verify(
     { headers, body },
-    [key.success],
+    Result.isSuccess(standard)
+      ? [standard.success, legacy.success]
+      : [legacy.success],
     yield* DateTime.now,
   )).verified;
 });

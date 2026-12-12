@@ -478,6 +478,8 @@
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/github": "catalog:",
+        "@durablehooks/billing": "workspace:*",
+        "@durablehooks/polar": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
         "@durablehooks/slack": "workspace:*",
