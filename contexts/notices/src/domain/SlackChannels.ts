@@ -10,7 +10,8 @@
  * Usage and alerts default to growth. Deploys are silent unless routed.
  *
  * Slack is asked for the channels the app can see (`ListedChannel`) when
- * the choice is shown and again when it is made: a channel is taken only
+ * the choice is shown and again when selecting a destination. Turning off
+ * only Deploys keeps the other choices as saved. A channel is taken only
  * if it is among them and the app is a member of it, since the app posts
  * only where it was invited (`/invite`). Archived channels are never
  * listed, so an archived one is not found.
@@ -134,6 +135,33 @@ export interface Asked {
   readonly usage: string | null;
   readonly deploys: string | null;
 }
+
+/**
+ * Stopping deploys alone introduces no new audience. Keep all other IDs
+ * and names from the saved revision, even if Slack no longer lists them.
+ * Any other change must go through the full membership check.
+ */
+export const stopDeploysOnly = (
+  current: ChannelChoice | null,
+  asked: Asked,
+): (Destinations & { readonly _tag: "Chosen" }) | null => {
+  if (
+    current === null ||
+    current.deploys === null ||
+    asked.deploys !== null ||
+    asked.growth !== current.growth.id ||
+    asked.alerts !== (current.alerts?.id ?? null) ||
+    asked.usage !== (current.usage?.id ?? null)
+  )
+    return null;
+  return {
+    _tag: "Chosen",
+    growth: current.growth,
+    alerts: current.alerts,
+    usage: current.usage,
+    deploys: null,
+  };
+};
 
 /**
  * Checks what was asked for against what Slack listed: the choice, or

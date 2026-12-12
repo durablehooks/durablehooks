@@ -420,6 +420,162 @@ describe("SettingsPage: the channels", () => {
 });
 
 describe("SettingsPage: choosing the channels", () => {
+  const withDeploys = new OperatorSlackChoice({
+    ...choice,
+    usage: { id: "C0USAGE001", name: "usage" },
+    deploys: { id: "C0DEPLOY01", name: "deploys" },
+  });
+  const unavailable = (saved: OperatorSlackChoice | null) =>
+    settings({
+      choice: saved,
+      channels: {
+        _tag: "Failed",
+        problem: { kind: "refused", code: "missing_scope" },
+      },
+    });
+  const turnOff = HtmlLocator.role("button", { name: "Turn off Deploys" });
+
+  it.effect(
+    "a failed listing offers only a reasoned stop of the saved Deploys route",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SettingsPageNoDeps, props);
+        s.loaded("settings", settings({ choice: withDeploys }));
+        s.loaded("history", none);
+        // A hidden, unsaved edit must never hitch a ride on this action.
+        s.childEmit(
+          ChannelSelect,
+          "growth",
+          ChannelSelectEvents.Picked({ value: alerts.id }),
+        ).expectNone();
+        s.loaded("settings", unavailable(withDeploys));
+        s.expect(
+          HtmlLocator.role("button", { name: "Save channels" }),
+        ).toBeAbsent();
+        s.click(turnOff).expectNone();
+        s.expect(Locator.text("Turn off deploy notices?")).toExist();
+        s.expect(Locator.attr("data-slot", "reason-form")).toHaveText(
+          /History.*Slack/,
+        );
+        s.expect(Locator.attr("name", "reason")).toHaveAttribute(
+          "required",
+          "",
+        );
+        s.fire(Locator.attr("data-slot", "reason-form"), "submit", {
+          entries: [["reason", "Pause deploys"]],
+        }).expectExact(ChooseSlack);
+        expect(s.pending[0]?.command.args).toEqual({
+          growth: growth.id,
+          alerts: null,
+          usage: withDeploys.usage?.id,
+          deploys: null,
+          expectedRevision: 1,
+          reason: "Pause deploys",
+        });
+        const saved = new OperatorSlackChoice({
+          ...withDeploys,
+          revision: 2,
+          deploys: null,
+        });
+        s.resolve(
+          ChooseSlack,
+          SettingsPageMessage.SucceededChooseSlack({ choice: saved }),
+        );
+        s.loaded("settings", unavailable(saved));
+        s.loaded("history", none);
+        s.expect(turnOff).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "choice")).toHaveText(/DeploysOff/);
+        s.loaded("settings", unavailable(null));
+        s.expect(turnOff).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "a refresh during the stop question cannot silently change its revision",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SettingsPageNoDeps, props);
+        s.loaded("settings", unavailable(withDeploys));
+        s.loaded("history", none);
+        s.click(turnOff).expectNone();
+        const newer = unavailable(
+          new OperatorSlackChoice({ ...withDeploys, revision: 2 }),
+        );
+        s.loaded("settings", newer);
+        s.fire(Locator.attr("data-slot", "reason-form"), "submit", {
+          entries: [["reason", "Pause deploys"]],
+        }).expectExact(ChooseSlack);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          expectedRevision: 1,
+          deploys: null,
+        });
+        s.resolve(
+          ChooseSlack,
+          SettingsPageMessage.StaleSlackChoice({
+            message: "Review the latest channels.",
+          }),
+        );
+        s.loaded("settings", newer);
+        s.loaded("history", none);
+        s.expect(Locator.attr("data-slot", "refused")).toHaveText(
+          "Review the latest channels.",
+        );
+        s.expect(turnOff).toExist();
+      }),
+  );
+
+  it.effect(
+    "turning off Deploys submits the saved ID of an unlisted Usage channel",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(SettingsPageNoDeps, props);
+        story.loaded(
+          "settings",
+          settings({
+            choice: new OperatorSlackChoice({
+              ...choice,
+              usage: { id: "C0USAGE001", name: "usage" },
+              deploys: { id: alerts.id, name: alerts.name },
+            }),
+          }),
+        );
+        story.loaded("history", none);
+        story
+          .send(
+            SettingsPageMessage.PickedChannel({
+              channel: "deploys",
+              value: "off",
+            }),
+          )
+          .send(SettingsPageMessage.ClickedSave())
+          .send(
+            SettingsPageMessage.SubmittedSaveForm({ reason: "Stop deploys" }),
+          )
+          .expectExact(ChooseSlack);
+        expect(story.pending[0]?.command.args).toEqual({
+          expectedRevision: 1,
+          growth: growth.id,
+          alerts: null,
+          usage: "C0USAGE001",
+          deploys: null,
+          reason: "Stop deploys",
+        });
+        const saved = new OperatorSlackChoice({
+          ...choice,
+          revision: 2,
+          usage: { id: "C0USAGE001", name: "usage" },
+          deploys: null,
+        });
+        story.resolve(
+          ChooseSlack,
+          SettingsPageMessage.SucceededChooseSlack({ choice: saved }),
+        );
+        story.loaded("settings", settings({ choice: saved }));
+        story.loaded("history", none);
+        expect(story.model.asking).toBeNull();
+      }),
+  );
+
   it.effect(
     "asks first, with a reason, then saves the picks and reads them again",
     () =>
@@ -454,7 +610,7 @@ describe("SettingsPage: choosing the channels", () => {
           )
           .send(SettingsPageMessage.ClickedSave())
           .expectNone();
-        expect(story.model.asking).toBe(true);
+        expect(story.model.asking).toEqual({ revision: 0, stopOnly: false });
 
         // A reason is required.
         story.send(SettingsPageMessage.SubmittedSaveForm({})).expectNone();
@@ -500,7 +656,7 @@ describe("SettingsPage: choosing the channels", () => {
           usage: null,
           deploys: null,
           editingRevision: null,
-          asking: false,
+          asking: null,
           error: null,
           refused: null,
         });
@@ -540,7 +696,7 @@ describe("SettingsPage: choosing the channels", () => {
         expect(story.model).toMatchObject({
           editingRevision: null,
           deploys: null,
-          asking: false,
+          asking: null,
           refused: { message: "Choose again." },
         });
       }),
@@ -599,7 +755,7 @@ describe("SettingsPage: choosing the channels", () => {
         s.click(
           HtmlLocator.role("button", { name: "Save channels" }),
         ).expectNone();
-        s.expect(Locator.text("Post notices to these channels?")).toExist();
+        s.expect(Locator.text("Save these Slack channels?")).toExist();
         s.expect(Locator.attr("name", "reason")).toHaveAttribute(
           "required",
           "",
@@ -627,7 +783,7 @@ describe("SettingsPage: choosing the channels", () => {
 
         s.loaded("settings", settings());
         s.loaded("history", none);
-        s.expect(Locator.text("Post notices to these channels?")).toBeAbsent();
+        s.expect(Locator.text("Save these Slack channels?")).toBeAbsent();
         s.expect(Locator.attr("data-slot", "refused")).toHaveText(message);
         expect(childProps(s.root, "alerts")).toMatchObject({
           value: alerts.id,
@@ -673,7 +829,7 @@ describe("SettingsPage: choosing the channels", () => {
       );
       story.loaded("settings", settings());
       story.loaded("history", none);
-      expect(story.model.asking).toBe(true);
+      expect(story.model.asking).toEqual({ revision: 0, stopOnly: false });
       expect(story.model.error).toMatch(/Try again/);
       expect(story.model.refused).toBeNull();
     }),

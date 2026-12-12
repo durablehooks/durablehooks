@@ -92,7 +92,7 @@
  *   (`DURABLEHOOKS_SLACK_BOT_TOKEN`), operators are shown which workspace
  *   and bot it is and the channels it can see, asked of Slack each time
  *   (`SlackWorkspaceApi`), and choose the channels notices are posted to.
- *   The choice is checked against what Slack lists, then written to the
+ *   New destinations are checked against Slack. The choice is written to the
  *   control database (`notice_channels`) inside the operator log
  *   (`SlackSettingsView.ts`); the notifier reads it from there. This Worker
  *   never posts: the token is here only to list, and goes nowhere but
@@ -162,6 +162,7 @@ import { SlackWorkspace } from "@durablehooks/notices/application/SlackWorkspace
 import {
   ChannelChoice,
   check as checkChoice,
+  stopDeploysOnly,
   refusalWords,
 } from "@durablehooks/notices/domain/SlackChannels";
 import * as SlackSettings from "@durablehooks/slack/SlackSettings";
@@ -1176,8 +1177,12 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           ),
     );
 
-    // Slack: a read of the app, its channels and the choice (not logged),
-    // and a choice, checked against what Slack lists, then logged.
+    // The same conflict can be detected on read or during the guarded write.
+    const staleChoice = () =>
+      new SlackChannelsChanged({
+        message:
+          "Slack channels changed while you were editing. Review the latest channels and choose again.",
+      });
     const settingsGroup = HttpApiBuilder.group(
       AdminApi,
       "settings",
@@ -1233,16 +1238,26 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                       "This deployment has no Slack app's token. Run the bootstrap with DURABLEHOOKS_SLACK_BOT_TOKEN, then deploy.",
                   });
                 }
-                const listing = yield* slackWorkspace.value.channels.pipe(
-                  Effect.mapError((error) => {
-                    const problem = SlackSettingsView.problemOf(error);
-                    return new SlackUnreachable({
-                      problem,
-                      message: SlackSettingsView.problemWords(problem),
-                    });
-                  }),
-                );
-                const checked = checkChoice(listing, payload);
+                // Compare against the saved revision before trusting retained
+                // destinations. The atomic append below still guards racing saves.
+                const current = Option.getOrNull(yield* channelChoices.readNow);
+                if ((current?.revision ?? 0) !== payload.expectedRevision) {
+                  return yield* staleChoice();
+                }
+                const checked =
+                  stopDeploysOnly(current, payload) ??
+                  checkChoice(
+                    yield* slackWorkspace.value.channels.pipe(
+                      Effect.mapError((error) => {
+                        const problem = SlackSettingsView.problemOf(error);
+                        return new SlackUnreachable({
+                          problem,
+                          message: SlackSettingsView.problemWords(problem),
+                        });
+                      }),
+                    ),
+                    payload,
+                  );
                 if (checked._tag === "Refused") {
                   return yield* new SlackChannelRefused({
                     refusals: checked.refusals,
@@ -1265,18 +1280,13 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                     target: SlackSettingsView.choiceTarget(chosen),
                     reason: payload.reason,
                   },
-                  channelChoices.choose(chosen).pipe(
-                    Effect.flatMap((saved) =>
-                      saved
-                        ? Effect.void
-                        : Effect.fail(
-                            new SlackChannelsChanged({
-                              message:
-                                "Slack channels changed while you were editing. Review the latest channels and choose again.",
-                            }),
-                          ),
+                  channelChoices
+                    .choose(chosen)
+                    .pipe(
+                      Effect.flatMap((saved) =>
+                        saved ? Effect.void : Effect.fail(staleChoice()),
+                      ),
                     ),
-                  ),
                 );
                 return SlackSettingsView.choice(chosen);
               }),

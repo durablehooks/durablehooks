@@ -457,15 +457,18 @@ tests set. The API, ingest and admin Workers all read that switch.
   notifier (it posts) and the admin Worker (it lists, never posts). The
   read asks Slack each time (`auth.test` for the workspace and bot,
   `conversations.list` for the channels, through the `SlackWorkspace`
-  port, `adapters/slack/src/SlackWorkspaceApi.ts`) and is not logged. A
-  choice is checked against what Slack lists first, by the notices
-  context's rule (`check` in `contexts/notices/src/domain/SlackChannels.ts`:
-  a channel Slack does not list, or that the app is not in, is refused,
-  400, and nothing is recorded), then written to `notice_channels` inside
+  port, `adapters/slack/src/SlackWorkspaceApi.ts`) and is not logged.
+  To turn off Deploys alone, the submitted revision and all other IDs
+  must match the saved choice, including nulls. The server keeps the
+  saved destinations without asking Slack to list them. Every other save
+  requires Slack to list each selected channel and confirm membership
+  (`check` in `contexts/notices/src/domain/SlackChannels.ts`). A refusal
+  returns 400 and records nothing. Both paths write to `notice_channels` inside
   `OperatorLog.record`, as `slack.channels` with the reason the operator
   gave and the target `slack`/`channels`, labelled with the revision and names
   chosen (`apps/admin/src/SlackSettingsView.ts`). Each successful revision
-  keeps all four destinations. The Slack confirmation omits both the
+  keeps all four destinations. A failed confirmation does not undo the
+  saved choice or its log entry. The Slack confirmation omits both the
   channel names and the reason, which can name private channels. The
   cutover migration prevents older workers from reading or rewriting
   the old route. A stale replacement fails with 409 and

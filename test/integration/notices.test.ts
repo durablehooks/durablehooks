@@ -98,6 +98,9 @@ const outsideChannel = "C0OUTSIDE1";
  * two pages: an archived one is never listed, as Slack leaves it out when
  * asked.
  */
+let usageListed = true;
+let listingFailed = false;
+const rejectedConfirmations: Array<string> = [];
 const channelPages = [
   [
     { id: usageChannel, name: "usage", is_private: true, is_member: true },
@@ -156,11 +159,15 @@ const slack = Bun.serve({
       });
     }
     if (method === "conversations.list") {
+      if (listingFailed)
+        return Response.json({ ok: false, error: "missing_scope" });
       const form = new URLSearchParams(body);
       const page = form.get("cursor") === "page-2" ? 1 : 0;
       return Response.json({
         ok: true,
-        channels: channelPages[page],
+        channels: channelPages[page]?.filter(
+          (channel) => usageListed || channel.id !== usageChannel,
+        ),
         response_metadata: { next_cursor: page === 0 ? "page-2" : "" },
       });
     }
@@ -176,6 +183,14 @@ const slack = Bun.serve({
       text: string;
       blocks: ReadonlyArray<{ type: string }>;
     };
+    if (
+      listingFailed &&
+      call.channel === alertsChannel &&
+      call.text.includes("Choose the Slack channels")
+    ) {
+      rejectedConfirmations.push(call.channel);
+      return Response.json({ ok: false, error: "not_in_channel" });
+    }
     const ts = call.ts ?? `1764504271.${String(messages).padStart(6, "0")}`;
     posted.push({
       method,
@@ -1516,6 +1531,129 @@ test(
       ),
     ).toHaveLength(0);
     expect(messagesAbout(runId).at(-1)?.text).toContain("failed to deploy");
+  }),
+  timeout,
+);
+
+test(
+  "turning off only Deploys preserves a missing Usage channel and records the change",
+  Effect.gen(function* () {
+    const cookie = yield* operatorSignedIn("chooser@example.test");
+    const stop = {
+      expectedRevision: 4,
+      growth: launchesChannel,
+      alerts: null,
+      usage: usageChannel,
+      deploys: null,
+    };
+    usageListed = false;
+    try {
+      const before = decodeSettings(
+        (yield* toAdmin("/v1/settings/slack", { cookie })).text,
+      );
+      expect(
+        before.channels.channels?.some(
+          (channel) => channel.id === usageChannel,
+        ),
+      ).toBe(false);
+      if (before.choice === null) return yield* Effect.die("No saved channels");
+      expect(before.choice.deploys?.id).toBe(growthChannel);
+      // Changing another route must still validate all selected channels.
+      expect(
+        (yield* choose(cookie, { ...stop, growth: growthChannel })).status,
+      ).toBe(400);
+      expect(
+        (yield* choose(cookie, { ...stop, usage: outsideChannel })).status,
+      ).toBe(400);
+      const stopped = yield* choose(cookie, stop, "Pause deployment updates");
+      expect(stopped.status).toBe(200);
+      expect((yield* choose(cookie, stop)).status).toBe(409);
+      const after = decodeSettings(
+        (yield* toAdmin("/v1/settings/slack", { cookie })).text,
+      );
+      expect(after.choice).toEqual({
+        ...before.choice,
+        revision: 5,
+        deploys: null,
+      });
+      const log = yield* toAdmin("/v1/log?action=slack.channels", { cookie });
+      expect(log.text).toContain("Pause deployment updates");
+      expect(log.text).toContain(
+        "v5 #launches, alerts there too, usage to #usage, deploys off",
+      );
+      const runId = "12345678903";
+      yield* handOver(deployNotice("started", "", runId));
+      yield* handOver(deployNotice("ended", "success", runId));
+      expect(postsAbout(runId)).toEqual([]);
+      expect(
+        (yield* choose(cookie, {
+          ...stop,
+          expectedRevision: 5,
+          deploys: deploysChannel,
+        })).status,
+      ).toBe(400);
+    } finally {
+      usageListed = true;
+    }
+  }),
+  timeout,
+);
+
+test(
+  "Deploys stays off when Slack cannot list channels or accept the confirmation in Default",
+  Effect.gen(function* () {
+    const cookie = yield* operatorSignedIn("chooser@example.test");
+    const saved = {
+      growth: alertsChannel,
+      alerts: null,
+      usage: usageChannel,
+      deploys: deploysChannel,
+    };
+    expect(
+      (yield* choose(cookie, { ...saved, expectedRevision: 5 })).status,
+    ).toBe(200);
+    yield* callsWhere(
+      "the initial confirmation",
+      (post) =>
+        post.channel === alertsChannel &&
+        post.text.includes("Choose the Slack channels"),
+    );
+    listingFailed = true;
+    try {
+      const read = Effect.gen(function* () {
+        return decodeSettings(
+          (yield* toAdmin("/v1/settings/slack", { cookie })).text,
+        );
+      });
+      const before = yield* read;
+      expect(before.channels._tag).toBe("Failed");
+      expect(before.choice?.revision).toBe(6);
+      const stop = { ...saved, deploys: null, expectedRevision: 6 };
+      expect((yield* choose(cookie, { ...stop, usage: null })).status).toBe(
+        502,
+      );
+      expect(
+        (yield* choose(cookie, stop, "Stop during Slack outage")).status,
+      ).toBe(200);
+      yield* Effect.suspend(() =>
+        rejectedConfirmations.length > 0
+          ? Effect.void
+          : Effect.fail("waiting for the refused confirmation"),
+      ).pipe(
+        Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 1500 }),
+      );
+      expect(rejectedConfirmations).toEqual([alertsChannel]);
+      expect((yield* read).choice).toMatchObject({
+        revision: 7,
+        deploys: null,
+        growth: { id: alertsChannel },
+        usage: { id: usageChannel },
+      });
+      const log = yield* toAdmin("/v1/log?action=slack.channels", { cookie });
+      expect(log.text).toContain("Stop during Slack outage");
+    } finally {
+      listingFailed = false;
+    }
   }),
   timeout,
 );

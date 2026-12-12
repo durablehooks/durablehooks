@@ -6,8 +6,8 @@
  * The rules of a choice (which channels may be chosen, where each notice
  * goes) are the notices context's (`SlackChannels.ts`); the operator log is
  * tenancy's. This Worker joins them, as it joins a run of the canary to the
- * log (`CanaryRun.ts`): the choice is checked against what Slack lists,
- * then written inside `OperatorLog.record`.
+ * log (`CanaryRun.ts`). Every save, including turning off Deploys alone,
+ * goes through `OperatorLog.record`.
  *
  * Nothing here carries the app's token: Slack's failures are its status
  * and error code only (`SlackUnavailable`, `SlackRejected`).
