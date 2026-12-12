@@ -22,6 +22,7 @@ export const make = (db: UsageDatabase["Service"]): BillingLedger["Service"] =>
   BillingLedger.of({
     usage: (workspace, period) => {
       const range = ledgerRange(period);
+      if (!range) return Effect.succeed(PeriodUsage.none);
       return db
         .all(
           sql`SELECT coalesce(sum(h.quantity) FILTER (WHERE h.meter='billable'),0) billable,coalesce(sum(h.quantity) FILTER (WHERE h.meter='requests_rejected'),0) requestsRejected ${totals(workspace, DateTime.toEpochMillis(range.from), DateTime.toEpochMillis(range.until))} AND h.meter IN ('billable','requests_rejected')`,
