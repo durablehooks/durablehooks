@@ -19,10 +19,20 @@
  * (stored, failed verification, given no delivery), with how many are
  * held now.
  *
- * Delivered is a share of every delivery the window settled and every one
- * pending now, so a destination that is down never reads as 100%; Failed
- * says what is retrying beside it. The chart counts deliveries as they
- * settle, in the counts' five-minute slots, and draws nothing retrying:
+ * Delivered is a share of every delivery the window delivered, every one
+ * failed now and every one pending now, so a destination that is down
+ * never reads as 100%. Failed is what is failed now, of what the window
+ * saw fail: one replayed and delivered needs nobody, so it is no banner,
+ * no Failed and no less Delivered, and Failed says what is retrying
+ * beside it. It never says how many were replayed: the window's failures
+ * less those failed still also counts one failed twice and one retention
+ * has deleted. Past a thousand failed still (`failedReadCap`) no count of
+ * them is known, and the window's failures never stand in: Failed says
+ * `1,000+`, Delivered the count delivered with no share, each table the
+ * count delivered with no whole, and a banner what failed in the window,
+ * in those words. The chart is history: it counts deliveries as
+ * they settle, in the counts' five-minute slots, a failure that was
+ * replayed since included, and draws nothing retrying:
  * the slots count attempts retried, not deliveries waiting, and a stack of
  * attempts would count one delivery several times, so the chart stays as
  * it was and the banners and the Destinations table say what waits.
@@ -39,8 +49,13 @@
  * watcher says the listener changed, so the panel gives way as soon as a
  * machine connects. Routing it reads for that too. A machine never
  * connected is Get started's (`pages/setup/`), as is a new environment's
- * first webhook: an environment that has received nothing has a card that
- * links there, and nothing here competes with it.
+ * first webhook. An environment that has never received a webhook (its
+ * newest request, read as Get started reads it, is none) shows no figures,
+ * chart or destinations, which could only say zero: one panel that links
+ * to Get started, and under it the sources routing names, if any, with how
+ * each verifies. Whether it ever received is read apart from the window,
+ * so an environment that is only quiet this hour keeps its figures, and
+ * says under the title when it last received one.
  *
  * Where billing is on, the workspace's usage has a banner too, from
  * `near` its plan's allowance on (`domain/Usage.ts`): billable deliveries
@@ -57,10 +72,11 @@
  * here are a glance at health, each with the link to the screen that says
  * the rest.
  */
-import type {
-  Activity,
-  ActivityStep,
-  SourceActivity,
+import {
+  type Activity,
+  type ActivityStep,
+  failedReadCap,
+  type SourceActivity,
 } from "@durablehooks/delivery/application/Activity";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import { Component, Head } from "@effect/ui";
@@ -68,6 +84,7 @@ import { Html } from "@effect/ui/html";
 import { DateTime, Schema } from "effect";
 import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
@@ -112,6 +129,8 @@ import * as Local from "../../domain/Local.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import { GetActivity } from "../../queries/GetActivity.ts";
+import { ListRequests } from "../../queries/ListRequests.ts";
+import * as Icons from "#ui/icons";
 import { GetPresence } from "../../queries/GetPresence.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
@@ -125,28 +144,44 @@ const OverviewRoute = AppRoute.subset(["Overview"]);
 const windows: ReadonlyArray<{
   readonly window: Window;
   readonly label: string;
+  /** The window itself, for a table with nothing in it. */
+  readonly span: string;
   readonly before: string;
   readonly chart: string;
 }> = [
   {
     window: "1h",
     label: "1h",
+    span: "the last hour",
     before: "the hour before",
     chart: "5 minutes",
   },
   {
     window: "24h",
     label: "24h",
+    span: "the last day",
     before: "the day before",
     chart: "hour",
   },
   {
     window: "7d",
     label: "7d",
+    span: "the last week",
     before: "the week before",
     chart: "6 hours",
   },
 ];
+
+/**
+ * The read of the newest request, whatever the window: whether the
+ * environment ever received one, and when it last did. The same arguments
+ * as Get started's, so the two share one entry.
+ */
+const newestArgs = (environmentId: EnvironmentId) => ({
+  environmentId,
+  since: "all" as const,
+  limit: 1,
+});
 
 /** When a bar starts, as the axis and a bar's label say it. */
 const stepLabel = (window: Window, step: ActivityStep): string =>
@@ -193,6 +228,12 @@ export const OverviewPageNoDeps = Html.component({
         environmentId: props.route.params.environmentId,
         window: props.route.search.window,
       }),
+    },
+    // Whether anything was ever received, and when last: the window says
+    // only what it holds.
+    newest: {
+      query: ListRequests,
+      args: ({ props }) => newestArgs(props.route.params.environmentId),
     },
     // Only for the person's own local environment: who is listening.
     presence: {
@@ -253,12 +294,34 @@ export const OverviewPageNoDeps = Html.component({
       windows[1] ?? {
         window: "24h",
         label: "24h",
+        span: "the last day",
         before: "the day before",
         chart: "hour",
       };
 
-    /** A link in a card's head to the screen that shows all of it. */
-    const more = buttonVariants({ variant: "outline", size: "sm" });
+    /**
+     * A link in a card's head to the screen that shows all of it: quieter
+     * than the banners' actions, which are what to do first.
+     */
+    const more = (label: string, to: string) =>
+      h.a
+        .class(
+          buttonVariants({
+            variant: "ghost",
+            size: "sm",
+            class: cn("-mr-1.5 gap-1 text-muted-foreground"),
+          }),
+        )
+        .attr("href", to)
+        .children(label, Icons.ShortArrow(h));
+
+    /**
+     * The newest request ever received: `null` when there is none, and
+     * `undefined` until the read answers, or when it could not be read.
+     */
+    const newest = AsyncResult.isSuccess(h.queries.newest)
+      ? (h.queries.newest.value.items[0] ?? null)
+      : undefined;
 
     const sourcesNow = AsyncResult.isSuccess(h.queries.sources)
       ? h.queries.sources.value.sources
@@ -372,7 +435,12 @@ export const OverviewPageNoDeps = Html.component({
         ),
       );
       const destinationAlerts = needing.flatMap((destination) => {
-        const alert = DestinationHealth.alertOf(destination, now, retryingMore);
+        const alert = DestinationHealth.alertOf(
+          destination,
+          now,
+          retryingMore,
+          chosen.span,
+        );
         return alert === undefined
           ? []
           : [
@@ -506,10 +574,17 @@ export const OverviewPageNoDeps = Html.component({
         (sum, destination) => sum + destination.retrying,
         0,
       );
-      // Every delivery the window settled, and every one pending now: one
-      // waiting on a destination that is down is not delivered, and the
-      // share says so.
-      const whole = activity.delivered + activity.failed + activity.pending;
+      // Every delivery the window delivered, every one failed now and
+      // every one pending now: one waiting on a destination that is down is
+      // not delivered, and the share says so. One that failed and was
+      // replayed and delivered is counted once, delivered. When what is
+      // failed still is not known, neither is the whole: the window's
+      // failures would count one replayed and delivered twice.
+      const failedNow = activity.stillFailed;
+      const whole =
+        failedNow === null
+          ? null
+          : activity.delivered + failedNow + activity.pending;
       const heldNow = sourcesNow.reduce(
         (sum, source) => sum + source.heldNow.count,
         0,
@@ -518,7 +593,10 @@ export const OverviewPageNoDeps = Html.component({
       // verification was turned off too.
       const withHeld = verifying || activity.held > 0 || heldNow > 0;
       return Stats(h, {
-        class: cn("mb-4", withHeld && "grid-cols-5 max-md:grid-cols-2"),
+        class: cn(
+          "mb-4 tabular-nums",
+          withHeld && "grid-cols-5 max-md:grid-cols-2",
+        ),
       }).children(
         Stat(h, {
           label: "Requests received",
@@ -527,15 +605,27 @@ export const OverviewPageNoDeps = Html.component({
         }),
         Stat(h, {
           label: "Delivered",
-          value: whole === 0 ? "—" : Format.percent(activity.delivered, whole),
+          value:
+            whole === null
+              ? Format.count(activity.delivered)
+              : whole === 0
+                ? "—"
+                : Format.percent(activity.delivered, whole),
           note:
-            whole === 0
+            whole === null || whole === 0
               ? undefined
               : `${Format.count(activity.delivered)} of ${Format.count(whole)}`,
         }),
         Stat(h, {
           label: "Failed",
-          value: Format.count(activity.failed),
+          // Past the cap, how many is not known, only that it is more;
+          // on an answer from before it was counted, not even that.
+          value:
+            failedNow !== null
+              ? Format.count(failedNow)
+              : activity.stillFailedMore
+                ? `${Format.count(failedReadCap)}+`
+                : "—",
           // What waits on a retry now: the banners say where.
           note:
             retrying === 0
@@ -546,7 +636,6 @@ export const OverviewPageNoDeps = Html.component({
           Stat(h, {
             label: "Held",
             value: Format.count(activity.held),
-            class: cn("max-md:col-span-2"),
             // The window's count, and beside it how many are held now,
             // however long ago they came.
             note:
@@ -556,6 +645,8 @@ export const OverviewPageNoDeps = Html.component({
           }),
         Stat(h, {
           label: "Median response",
+          // Two by two below `md`: with Held, the fifth figure fills its row.
+          class: cn(withHeld && "max-md:col-span-2"),
           value:
             activity.responseMillis === null
               ? "—"
@@ -676,9 +767,11 @@ export const OverviewPageNoDeps = Html.component({
      * Each source: what it sent in the window, how it stands with
      * verification, and how much of it was delivered. Every source the
      * window counted, the busiest first, then any other routing names or
-     * the sources' overview lists, by name.
+     * the sources' overview lists, by name. Before the first webhook,
+     * with no `counts`: what each received and delivered could only be
+     * nothing, so only how each verifies is said.
      */
-    const sources = (activity: Activity) => {
+    const sources = (activity: Activity, counts = true) => {
       const counted = new Set(activity.sources.map((each) => each.source));
       const rows: ReadonlyArray<SourceActivity> = [
         ...activity.sources,
@@ -690,6 +783,7 @@ export const OverviewPageNoDeps = Html.component({
             held: 0,
             delivered: 0,
             failed: 0,
+            stillFailed: 0,
             retried: 0,
             pending: 0,
             retrying: 0,
@@ -705,35 +799,42 @@ export const OverviewPageNoDeps = Html.component({
           CardHeader(h).children(
             CardTitle(h).children("Sources"),
             h.span.class(cn("flex-1")),
-            h.a
-              .class(more)
-              .attr(
-                "href",
-                href(AppRoute.Connections({ params: { environmentId } })),
-              )
-              .children("Connections"),
+            more(
+              "Connections",
+              href(AppRoute.Connections({ params: { environmentId } })),
+            ),
           ),
           rows.length === 0
-            ? State(h, { title: "No sources yet" })
+            ? State(h, { title: `No requests in ${chosen.span}` })
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
                     TableHead(h).children("Source"),
                     TableHead(h).children("Verification"),
-                    TableHead(h, { align: "end", hideBelow: "sm" }).children(
-                      "Received",
-                    ),
-                    TableHead(h, { align: "end" }).children("Delivered"),
+                    counts && [
+                      TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                        "Received",
+                      ),
+                      TableHead(h, { align: "end" }).children("Delivered"),
+                    ],
                   ),
                 ),
                 TableBody(h).children(
                   rows.map((source) => {
                     const settled = source.delivered + source.failed;
+                    // What is failed now, not what failed and was replayed
+                    // since (`DestinationHealth.failedNow`); `null` when
+                    // not known, and then no whole is said.
+                    const failedNow = DestinationHealth.failedNow(source);
                     // Settled counts leave out what waits: its own
                     // deliveries pending now are owed too, so a source
                     // whose deliveries are retrying is not all delivered.
                     const owed =
-                      settled + Math.max(source.pending, source.retrying);
+                      failedNow === null
+                        ? null
+                        : source.delivered +
+                          failedNow +
+                          Math.max(source.pending, source.retrying);
                     const routed =
                       sourcesNow.find((each) => each.name === source.source)
                         ?.destinations.length ?? 0;
@@ -757,65 +858,70 @@ export const OverviewPageNoDeps = Html.component({
                               }).children(source.source),
                         ),
                         TableCell(h).children(verification(source.source)),
-                        TableCell(h, {
-                          align: "end",
-                          hideBelow: "sm",
-                          class: cn("text-muted-foreground"),
-                        }).children(
-                          Code(h).children(Format.count(source.received)),
-                        ),
-                        TableCell(h, { align: "end" }).children(
-                          settled > 0
-                            ? Status(h)
-                                .attr(
-                                  "title",
-                                  source.retrying === 0
-                                    ? undefined
-                                    : `${Format.count(source.retrying)}${activity.retryingMore ? "+" : ""} retrying`,
-                                )
-                                .children(
-                                  Dot(h, {
-                                    tone:
-                                      source.failed > 0
+                        counts && [
+                          TableCell(h, {
+                            align: "end",
+                            hideBelow: "sm",
+                            class: cn("text-muted-foreground"),
+                          }).children(
+                            Code(h).children(Format.count(source.received)),
+                          ),
+                          TableCell(h, { align: "end" }).children(
+                            settled > 0
+                              ? Status(h)
+                                  .attr(
+                                    "title",
+                                    source.retrying === 0
+                                      ? undefined
+                                      : `${Format.count(source.retrying)}${activity.retryingMore ? "+" : ""} retrying`,
+                                  )
+                                  .children(
+                                    Dot(h, {
+                                      tone: DestinationHealth.mayBeFailed(
+                                        source,
+                                      )
                                         ? "destructive"
                                         : source.retrying > 0
                                           ? "warning"
                                           : "success",
-                                  }),
-                                  `${Format.count(source.delivered)} of ${Format.count(owed)}`,
-                                )
-                            : // Held webhooks were routed, and given no delivery.
-                              source.held > 0
-                              ? Status(h).children(
-                                  Dot(h, { tone: "destructive" }),
-                                  `${Format.count(source.held)} held`,
-                                )
-                              : source.retried > 0 || source.retrying > 0
-                                ? Status(h).children(
-                                    Dot(h, { tone: "warning" }),
-                                    "Retrying",
+                                    }),
+                                    owed === null
+                                      ? Format.count(source.delivered)
+                                      : `${Format.count(source.delivered)} of ${Format.count(owed)}`,
                                   )
-                                : source.pending > 0
+                              : // Held webhooks were routed, and given no delivery.
+                                source.held > 0
+                                ? Status(h).children(
+                                    Dot(h, { tone: "destructive" }),
+                                    `${Format.count(source.held)} held`,
+                                  )
+                                : source.retried > 0 || source.retrying > 0
                                   ? Status(h).children(
                                       Dot(h, { tone: "warning" }),
-                                      "Pending",
+                                      "Retrying",
                                     )
-                                  : source.received === 0 || !sourcesRead
-                                    ? h.span
-                                        .class(cn("text-faint-foreground"))
-                                        .children("—")
-                                    : routed === 0
-                                      ? Status(h, {
-                                          class: cn("text-faint-foreground"),
-                                        }).children(
-                                          Dot(h, { tone: "none" }),
-                                          "Not routed",
-                                        )
-                                      : Status(h).children(
-                                          Dot(h, { tone: "warning" }),
-                                          "Pending",
-                                        ),
-                        ),
+                                  : source.pending > 0
+                                    ? Status(h).children(
+                                        Dot(h, { tone: "warning" }),
+                                        "Pending",
+                                      )
+                                    : source.received === 0 || !sourcesRead
+                                      ? h.span
+                                          .class(cn("text-faint-foreground"))
+                                          .children("—")
+                                      : routed === 0
+                                        ? Status(h, {
+                                            class: cn("text-faint-foreground"),
+                                          }).children(
+                                            Dot(h, { tone: "none" }),
+                                            "Not routed",
+                                          )
+                                        : Status(h).children(
+                                            Dot(h, { tone: "warning" }),
+                                            "Pending",
+                                          ),
+                          ),
+                        ],
                       );
                   }),
                 ),
@@ -836,16 +942,13 @@ export const OverviewPageNoDeps = Html.component({
           CardHeader(h).children(
             CardTitle(h).children("Destinations"),
             h.span.class(cn("flex-1")),
-            h.a
-              .class(more)
-              .attr(
-                "href",
-                href(AppRoute.Deliveries({ params: { environmentId } })),
-              )
-              .children("Deliveries"),
+            more(
+              "Deliveries",
+              href(AppRoute.Deliveries({ params: { environmentId } })),
+            ),
           ),
           activity.destinations.length === 0
-            ? State(h, { title: "No deliveries yet" })
+            ? State(h, { title: `No deliveries in ${chosen.span}` })
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
@@ -902,7 +1005,9 @@ export const OverviewPageNoDeps = Html.component({
                             ? h.span
                                 .class(cn("text-faint-foreground"))
                                 .children("—")
-                            : `${Format.count(share.delivered)} of ${Format.count(share.of)}`,
+                            : share.of === null
+                              ? Format.count(share.delivered)
+                              : `${Format.count(share.delivered)} of ${Format.count(share.of)}`,
                         ),
                       );
                   }),
@@ -910,62 +1015,104 @@ export const OverviewPageNoDeps = Html.component({
               ),
         );
 
-    /** What a new environment shows: the link to Get started. */
+    /**
+     * What an environment that never received a webhook shows: what is
+     * missing and the link to Get started, which leads to the first one.
+     * Its figures could only say zero, so there are none.
+     */
     const firstWebhook = () =>
       Card(h, { class: cn("mb-4") })
         .attr("data-slot", "get-started")
         .children(
-          CardHeader(h).children(
-            CardTitle(h).children("No webhooks yet"),
-            h.span.class(cn("flex-1")),
-            h.a
-              .class(buttonVariants({ size: "sm" }))
+          State(h, {
+            icon: Icons.Webhook(h),
+            class: cn("py-12"),
+            title: "No webhooks yet",
+            text: "Connect a source and verify its first webhook.",
+            action: h.a
+              .class(buttonVariants({}))
               .attr("href", href(AppRoute.Setup({ params: { environmentId } })))
               .children("Get started"),
-          ),
+          }),
         );
 
-    /** The screen as every environment has it. */
-    const ordinary = (activity: Activity, empty: boolean) => [
+    /** The screen of an environment that has received webhooks. */
+    const ordinary = (activity: Activity) => [
       ...banners(activity),
       tiles(activity),
-      empty ? firstWebhook() : chart(activity),
+      chart(activity),
       h.div
         .class(cn("grid grid-cols-2 items-start gap-4 max-md:grid-cols-1"))
         .children(destinations(activity), sources(activity)),
     ];
 
+    /**
+     * The screen of one that never has: what needs a person still comes
+     * first (a source with no secret, usage refused), then the way to the
+     * first webhook, and the sources routing names already, if any.
+     */
+    const first = (activity: Activity) => [
+      ...banners(activity),
+      firstWebhook(),
+      sourcesNow.length > 0 && sources(activity, false),
+    ];
+
+    /**
+     * Which of them: the window holding anything settles it; otherwise it
+     * waits for the newest request, and a read of it that failed shows the
+     * ordinary screen, which says no more than the window does.
+     */
+    const body = (activity: Activity) => {
+      const nothingInWindow =
+        activity.received === 0 &&
+        activity.receivedBefore === 0 &&
+        activity.delivered + activity.failed + activity.pending === 0;
+      if (!nothingInWindow || AsyncResult.isFailure(h.queries.newest)) {
+        return ordinary(activity);
+      }
+      if (newest === undefined) {
+        return [Loading(h, { shape: "overview" })];
+      }
+      return newest === null ? first(activity) : ordinary(activity);
+    };
+
+    // Nothing ever received: a window to choose would change nothing.
+    const neverReceived = newest === null;
+
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Overview",
+        // When the newest webhook came, whatever the window: the first
+        // thing to know of an environment come back to.
+        meta:
+          newest === undefined || newest === null
+            ? undefined
+            : `Last received ${Format.ago(now, newest.receivedAt)}`,
         actions: [
-          Segmented(h, { label: "Window" }).children(
-            windows.map((each) =>
-              SegmentedLink(h, {
-                href: href(
-                  AppRoute.Overview({
-                    params: route.params,
-                    search: { window: each.window },
-                  }),
-                ),
-                current: each.window === window,
-              })
-                .key(each.window)
-                .children(each.label),
+          !neverReceived &&
+            Segmented(h, { label: "Window" }).children(
+              windows.map((each) =>
+                SegmentedLink(h, {
+                  href: href(
+                    AppRoute.Overview({
+                      params: route.params,
+                      search: { window: each.window },
+                    }),
+                  ),
+                  current: each.window === window,
+                })
+                  .key(each.window)
+                  .children(each.label),
+              ),
             ),
-          ),
         ],
       }),
       AsyncResult.match(h.queries.activity, {
         onInitial: () => Loading(h, { shape: "overview" }),
         onFailure: (failed) => Problem(h, failureOf(failed)),
         onSuccess: ({ value: activity }) => {
-          const empty =
-            activity.received === 0 &&
-            activity.receivedBefore === 0 &&
-            activity.delivered + activity.failed + activity.pending === 0;
           if (local === null) {
-            return ordinary(activity, empty);
+            return body(activity);
           }
           // Who is listening, and whether routing calls for a machine,
           // once both have answered. Only the reconnect panel needs them.
@@ -973,7 +1120,7 @@ export const OverviewPageNoDeps = Html.component({
             AsyncResult.isInitial(h.queries.presence) ||
             AsyncResult.isInitial(h.queries.routing)
           ) {
-            return ordinary(activity, empty);
+            return body(activity);
           }
           const connection = Local.connectionOf(
             local.machine,
@@ -999,7 +1146,7 @@ export const OverviewPageNoDeps = Html.component({
                   environmentId,
                 ),
               }),
-            ...ordinary(activity, empty),
+            ...body(activity),
           ];
         },
       }),
@@ -1010,6 +1157,7 @@ export const OverviewPageNoDeps = Html.component({
 export const OverviewPage = OverviewPageNoDeps.pipe(
   Component.provide([
     GetActivity.layer,
+    ListRequests.layer,
     GetPresence.layer,
     GetRouting.layer,
     GetSources.layer,

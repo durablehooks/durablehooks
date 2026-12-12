@@ -384,7 +384,7 @@ describe("the dialog", () => {
         "Its body is over 256 KB: it cannot be edited.",
       );
       s.click(
-        HtmlLocator.role("button", { name: "Replay this request instead" }),
+        HtmlLocator.role("button", { name: "Replay request instead" }),
       ).emitted(EditAndSendEvents.ReplayInstead());
 
       // Held, it is checked again, never replayed.
@@ -396,9 +396,7 @@ describe("the dialog", () => {
       held.loaded("routing", routingWith("stripe"));
       held.click(open);
       held
-        .expect(
-          HtmlLocator.role("button", { name: "Replay this request instead" }),
-        )
+        .expect(HtmlLocator.role("button", { name: "Replay request instead" }))
         .toBeAbsent();
       held
         .expect(Locator.attr("data-slot", "not-editable"))

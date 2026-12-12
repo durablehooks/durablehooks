@@ -610,7 +610,9 @@ describe("the tester on a request's Verification card", () => {
           Locator.inside(list, Locator.attr("data-slot", "nothing-delivered")),
         ).toHaveText(/Skipped/);
         s.expect(
-          HtmlLocator.role("button", { name: "Replay this request" }),
+          HtmlLocator.role("button", {
+            name: "Replay request to all its destinations",
+          }),
         ).toBeAbsent();
         s.childEmit(TrySecret, TrySecretEvents.Saved()).expectExact(
           CheckRequest,

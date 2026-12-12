@@ -743,7 +743,23 @@ export const DeliveriesPageNoDeps = Html.component({
                     title: "No deliveries match",
                     text: "Try a wider choice above.",
                   })
-                : State(h, { title: "No deliveries yet" })
+                : // None ever: nothing was received, or nothing routed,
+                  // which Get started connects.
+                  State(h, {
+                    icon: Icons.Send(h),
+                    title: "No deliveries yet",
+                    action: h.a
+                      .class(buttonVariants({ size: "sm" }))
+                      .attr(
+                        "href",
+                        href(
+                          AppRoute.Setup({
+                            params: { environmentId },
+                          }),
+                        ),
+                      )
+                      .children("Get started"),
+                  })
               : [
                   Table(h)
                     .ref(ListRef)

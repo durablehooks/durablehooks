@@ -11,7 +11,9 @@
  * where. The counts beside Deliveries in the sidebar and on the State
  * filter, set to Failed, are of what is failed now, and the count beside
  * Issues of the issues open now: once a replay delivers them, none counts
- * them.
+ * them. The Overview's banner counts what is failed now too, and goes
+ * with the last of them, though the window's failures are still history
+ * (the rule and its words: `apps/web/test/app/DestinationHealth.test.ts`).
  *
  * Proven elsewhere: a delivery tried again after a wait, and how long it
  * waited, on the timeline (`timeline.e2e.ts`, and the timeline's scenes
@@ -74,6 +76,39 @@ const linksShow = (
 const counted = (text: string) =>
   /^(Deliveries \d+\+? failed|Issues \d+\+? open|State Failed \d+\+?)$/.test(
     text,
+  );
+
+/**
+ * What the Overview says, as a person reads it: each destination's banner,
+ * and the Delivered figure.
+ */
+const overviewSays = (
+  page: Page,
+  what: string,
+  check: (said: {
+    readonly banners: ReadonlyArray<string>;
+    readonly delivered: string;
+  }) => boolean,
+) =>
+  eventually(
+    Effect.flatMap(
+      Effect.flatMap(
+        page.evaluate(
+          `({
+            banners: [...document.querySelectorAll("[data-slot=destination-alert]")].map((each) => each.textContent.replace(/\\s+/g, " ").trim()),
+            delivered: [...document.querySelectorAll("[data-slot=stat]")].map((each) => each.textContent.replace(/\\s+/g, " ").trim()).find((each) => each.startsWith("Delivered")) ?? "",
+          })`,
+        ),
+        Schema.decodeUnknownEffect(
+          Schema.Struct({
+            banners: Schema.Array(Schema.String),
+            delivered: Schema.String,
+          }),
+        ),
+      ),
+      (said) => holds(what, said, check),
+    ),
+    { what, within: "20 seconds", every: "250 millis" },
   );
 
 /**
@@ -176,7 +211,7 @@ browserJourney(
       // 2. It is fixed, and one delivery is replayed from its request's
       // card: one more attempt, and delivered.
       yield* down.acme.script(down.receiver, { status: 200 });
-      yield* page.click('button[aria-label="Replay the delivery to app"]');
+      yield* page.click('button[aria-label="Replay delivery to app"]');
       yield* page.shows(
         '[data-slot=timeline-list] [data-lane="app"][data-state=done]',
         "30 seconds",
@@ -185,6 +220,17 @@ browserJourney(
       yield* page.says(`Attempt ${attemptsUntilFailed + 1} · 200`);
       const detail = yield* down.until(one, "delivered");
       expect(detail.attempts).toHaveLength(attemptsUntilFailed + 1);
+
+      // The Overview counts the two failed still, not the one replayed.
+      yield* page.navigate(down.dashboard);
+      yield* overviewSays(
+        page,
+        "the Overview to count two failed still",
+        ({ banners }) =>
+          banners.length === 1 &&
+          (banners[0] ?? "").includes("2 failed, not retried") &&
+          (banners[0] ?? "").includes("View 2 failed"),
+      );
 
       // 3. The other two, from the Deliveries list, after saying how many.
       yield* page.navigate(
@@ -236,6 +282,14 @@ browserJourney(
           texts.includes("Deliveries") &&
           texts.includes("State Failed") &&
           !texts.some(counted),
+      );
+      // Nor does the Overview: no banner, and each delivery is delivered.
+      yield* page.navigate(down.dashboard);
+      yield* overviewSays(
+        page,
+        "the Overview to show nothing failed and all delivered",
+        ({ banners, delivered }) =>
+          banners.length === 0 && delivered.includes("100%"),
       );
     }),
   { timeout: 150_000 },

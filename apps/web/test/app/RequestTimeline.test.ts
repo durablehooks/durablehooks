@@ -32,6 +32,7 @@ import {
   cancelled,
   checkedTimeline,
   failedThenReplayed,
+  failedToBilling,
   heldThenReleased,
   machine,
   machineCancelled,
@@ -410,7 +411,7 @@ describe("an attempt's detail", () => {
       const s = yield* open(retrying());
       s.loaded("attempt", billingAnswered());
       const replay = HtmlLocator.role("button", {
-        name: "Replay the delivery to billing",
+        name: "Replay delivery to billing",
       });
       s.click(replay).expectExact(ReplayDelivery);
       expect(s.pending[0]?.command.args).toEqual({
@@ -439,6 +440,27 @@ describe("an attempt's detail", () => {
         "This does not exist in this environment.",
       );
     }),
+  );
+});
+
+describe("replaying from a failed delivery", () => {
+  it.effect(
+    "the request's Replay and its delivery's are two actions, each named for what it replays",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(failedToBilling());
+        s.keepPending("attempt");
+        s.expect(
+          HtmlLocator.role("button", {
+            name: "Replay request to all its destinations",
+          }),
+        ).toHaveCount(1);
+        s.expect(
+          HtmlLocator.role("button", {
+            name: "Replay delivery to billing",
+          }),
+        ).toHaveCount(1);
+      }),
   );
 });
 
@@ -520,7 +542,7 @@ describe("cancelling a delivery", () => {
       });
       s.loaded("attempt", billingAnswered());
       s.expect(
-        HtmlLocator.role("button", { name: "Replay the delivery to billing" }),
+        HtmlLocator.role("button", { name: "Replay delivery to billing" }),
       ).toExist();
       s.expect(Locator.attr("data-slot", "cancel-delivery")).toBeAbsent();
     }),
@@ -570,7 +592,7 @@ describe("cancelling a delivery", () => {
         s.click(
           onAxis(
             HtmlLocator.role("button", {
-              name: "Replay the delivery to kai-desktop",
+              name: "Replay delivery to kai-desktop",
             }),
           ),
         ).expectExact(ReplayDelivery);
@@ -851,7 +873,7 @@ describe("a delivery that ended with no attempt", () => {
       const s = yield* open(nobodyTookIt(), { request: checkedRequest(null) });
       s.loaded("attempt", billingAnswered());
       const replay = HtmlLocator.role("button", {
-        name: "Replay the delivery to kai-desktop",
+        name: "Replay delivery to kai-desktop",
       });
       s.expect(onPhone(replay)).toExist();
       s.click(onAxis(replay)).expectExact(ReplayDelivery);

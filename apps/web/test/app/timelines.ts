@@ -344,6 +344,47 @@ export const failedThenReplayed = (): Timeline => {
 };
 
 /**
+ * A Stripe webhook whose billing delivery answered 500 three times and
+ * failed, beside one to api-prod that was delivered: the case where a
+ * person's handler needs fixing.
+ */
+export const failedToBilling = (): Timeline => {
+  const lanes = [
+    lane(1, "api-prod", "delivered", [attempt(1, 1, 41, 84, 200)]),
+    lane(2, "billing", "failed", [
+      attempt(2, 1, 44, 312, 500),
+      retry(356, 30_356),
+      attempt(2, 2, 30_356, 280, 500),
+      retry(30_636, 5 * M),
+      attempt(2, 3, 5 * M, 301, 500),
+      { _tag: "Ended", at: at(5 * M + 301), reason: "attempts", attempts: 3 },
+    ]),
+  ];
+  return new Timeline({
+    request: request(),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      {
+        _tag: "Verify",
+        state: "done",
+        checks: [arrivalCheck(verdict(passed()))],
+        why: null,
+      },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "failed",
+        delivered: 1,
+        failed: 1,
+        pending: 0,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/**
  * Deliveries a machine sends: one it took after four minutes, and one
  * still waiting for a machine to take it.
  */

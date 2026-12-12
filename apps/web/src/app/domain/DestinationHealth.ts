@@ -11,11 +11,17 @@
  * - **Failing**: deliveries to it are retrying now (pending, with attempts
  *   behind them), and its last attempt did not succeed (or is not known).
  *   It is down now, and what waits on it grows.
- * - **Failed**: deliveries to it failed in the window: they ran out of
- *   retries (or, sent by a machine, had their one attempt). They are lost
- *   until someone replays them, whether or not it answers again. Others
- *   may still be retrying, its last attempt having succeeded: its banner
- *   says those too.
+ * - **Failed**: deliveries to it that failed in the window are failed
+ *   still (`failedNow`): they ran out of retries (or, sent by a machine,
+ *   had their one attempt), and nobody has replayed them since, or a
+ *   replay failed again. They are lost until someone replays them, whether
+ *   or not it answers again. Others may still be retrying, its last
+ *   attempt having succeeded: its banner says those too. One replayed and
+ *   delivered is history, in the chart, and needs nobody. When what is
+ *   failed still is not known (more failed now than the activity counts,
+ *   `failedReadCap`), any failure in the window stands as Failed, since
+ *   it may need a person; but its words say what the window saw fail,
+ *   never a count of what is failed now or of what was replayed.
  * - **Retrying**: deliveries to it are retrying, and its last attempt
  *   succeeded: it answers again, and they will go on their next attempt.
  * - **Unknown**: more deliveries are pending than the activity read
@@ -49,6 +55,25 @@ export type State =
   "Failing" | "Failed" | "Retrying" | "Unknown" | "Healthy" | "Idle";
 
 /**
+ * Its deliveries failed now, of those the window saw fail: what a person
+ * can replay. `null` when not known: the window's `failed` is history,
+ * and counts one replayed and delivered since all the same, so it never
+ * stands in for this count.
+ */
+export const failedNow = (
+  destination: Pick<DestinationActivity, "stillFailed">,
+): number | null => destination.stillFailed;
+
+/**
+ * Whether any of its deliveries may be failed now: some are, or, not
+ * known, the window saw some fail. What decides Failed, and the
+ * destructive dot beside a source.
+ */
+export const mayBeFailed = (
+  destination: Pick<DestinationActivity, "failed" | "stillFailed">,
+): boolean => (destination.stillFailed ?? destination.failed) > 0;
+
+/**
  * How `destination` stands, by the rule above. `retryingMore` is the
  * activity's own: whether more were pending than it read to count what is
  * retrying.
@@ -56,7 +81,7 @@ export type State =
 export const of = (
   destination: Pick<
     DestinationActivity,
-    "delivered" | "failed" | "retrying" | "lastAttempt"
+    "delivered" | "failed" | "stillFailed" | "retrying" | "lastAttempt"
   >,
   retryingMore = false,
 ): State => {
@@ -65,7 +90,7 @@ export const of = (
   if (destination.retrying > 0 && lastFailed) {
     return "Failing";
   }
-  if (destination.failed > 0) return "Failed";
+  if (mayBeFailed(destination)) return "Failed";
   if (destination.retrying > 0) return "Retrying";
   if (retryingMore && lastFailed) return "Unknown";
   if (destination.delivered > 0) return "Healthy";
@@ -177,20 +202,29 @@ const waitingOn = (
 ): number => Math.max(destination.pending, destination.retrying);
 
 /**
- * How many were delivered, of every delivery the window counts for it and
- * those waiting on it now: `0 of 12`. A delivery pending, retrying or not
- * yet tried, is not delivered, so it is in the whole and never in the
- * part.
+ * How many were delivered, of every delivery the window delivered, those
+ * failed now and those waiting on it now: `0 of 12`. A delivery pending,
+ * retrying or not yet tried, is not delivered, so it is in the whole and
+ * never in the part. One that failed and was replayed and delivered is
+ * counted once, delivered: its failure is history. `of` is `null` when
+ * what is failed now is not known: the whole cannot be said, and the
+ * window's failures would count a replayed one twice.
  */
 export const deliveredOf = (
   destination: Pick<
     DestinationActivity,
-    "delivered" | "failed" | "pending" | "retrying"
+    "delivered" | "stillFailed" | "pending" | "retrying"
   >,
-): { readonly delivered: number; readonly of: number } => ({
-  delivered: destination.delivered,
-  of: destination.delivered + destination.failed + waitingOn(destination),
-});
+): { readonly delivered: number; readonly of: number | null } => {
+  const failed = failedNow(destination);
+  return {
+    delivered: destination.delivered,
+    of:
+      failed === null
+        ? null
+        : destination.delivered + failed + waitingOn(destination),
+  };
+};
 
 /**
  * A destination the activity says nothing of: nothing to it in the window,
@@ -201,6 +235,7 @@ export const quiet = (destination: string): DestinationActivity => ({
   destination,
   delivered: 0,
   failed: 0,
+  stillFailed: 0,
   retried: 0,
   pending: 0,
   retrying: 0,
@@ -227,14 +262,21 @@ export const lastAnswer = (last: LastAttempt): string => {
 export const mapLine = (
   destination: Pick<
     DestinationActivity,
-    "delivered" | "failed" | "pending" | "retrying" | "lastAttempt"
+    | "delivered"
+    | "failed"
+    | "stillFailed"
+    | "pending"
+    | "retrying"
+    | "lastAttempt"
   >,
 ): string => {
   const share = deliveredOf(destination);
   const parts = [
     share.of === 0
       ? null
-      : `${Format.count(share.delivered)} of ${Format.count(share.of)} delivered`,
+      : share.of === null
+        ? `${Format.count(share.delivered)} delivered`
+        : `${Format.count(share.delivered)} of ${Format.count(share.of)} delivered`,
     destination.lastAttempt === null
       ? null
       : `last answer ${lastAnswer(destination.lastAttempt)}`,
@@ -268,23 +310,31 @@ export interface Alert {
  * The banner for a destination that needs a person, or `undefined` for one
  * that does not. Its line is facts, each once: what it last answered and
  * when, what is retrying and when the next attempt is, what failed for
- * good (`503 Service Unavailable · 2m ago · 6 failed, not retried`); the
- * window is the screen's. A Failing banner and a Failed one say the same
- * facts and offer the same links, and differ only in their title: a
- * destination that answers again (Failed) may still have deliveries
- * retrying, which wait on it all the same. Its link to what waits, there
- * whenever something is retrying, opens every pending delivery to it,
- * those not yet tried included, and counts them all, unless not every
- * pending delivery was read (`retryingMore`): then it counts none.
+ * good and is failed still (`503 Service Unavailable · 2m ago · 6 failed,
+ * not retried`); the window is the screen's. When what is failed still is
+ * not known, it says what the window saw fail, in the window's words
+ * (`span`: `14 failed in the last hour`), and its link counts nothing. A Failing banner and a
+ * Failed one say the same facts and offer the same links, and differ only
+ * in their title: a destination that answers again (Failed) may still
+ * have deliveries retrying, which wait on it all the same. Its link to
+ * what waits, there whenever something is retrying, opens every pending
+ * delivery to it, those not yet tried included, and counts them all,
+ * unless not every pending delivery was read (`retryingMore`): then it
+ * counts none.
  */
 export const alertOf = (
   destination: DestinationActivity,
   now: DateTime.Utc,
   retryingMore = false,
+  span = "the window",
 ): Alert | undefined => {
   const state = of(destination, retryingMore);
   if (!needsPerson(state)) return undefined;
-  const { destination: name, retrying, failed, lastAttempt } = destination;
+  const { destination: name, retrying, lastAttempt } = destination;
+  const known = failedNow(destination);
+  // Not known: what the window saw fail, said as that, and never as what
+  // is failed now.
+  const failed = known ?? destination.failed;
   // Its last answer says whether it answers again (`200 OK`), when
   // replaying what failed is worth it.
   const last =
@@ -301,7 +351,11 @@ export const alertOf = (
             : [`next attempt ${nextAttempt(now, destination.nextAttemptAt)}`]),
         ];
   const ranOut =
-    failed === 0 ? [] : [`${Format.count(failed)} failed, not retried`];
+    failed === 0
+      ? []
+      : known === null
+        ? [`${Format.count(failed)} failed in ${span}`]
+        : [`${Format.count(failed)} failed, not retried`];
   const pending: ReadonlyArray<Action> =
     retrying === 0
       ? []
@@ -319,7 +373,10 @@ export const alertOf = (
       ? []
       : [
           {
-            label: `View ${Format.count(failed)} failed`,
+            label:
+              known === null
+                ? "View failed deliveries"
+                : `View ${Format.count(failed)} failed`,
             status: "failed",
             destination: name,
           },
@@ -355,7 +412,7 @@ export const alertOfSeveral = (
       ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
       : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
   const retrying = destinations.some((each) => each.retrying > 0);
-  const failed = destinations.some((each) => each.failed > 0);
+  const failed = destinations.some(mayBeFailed);
   return {
     title: `${Format.count(destinations.length)} destinations need attention`,
     text: listed,

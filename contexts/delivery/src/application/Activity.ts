@@ -20,6 +20,14 @@
  * later too, so an answer without them reads as nothing pending or
  * retrying and no attempt known; and the overview reads them off a
  * bounded number of rows (`retryingReadCap`), as it does everything.
+ *
+ * **Failed** is history: a settlement counted in the step it happened in,
+ * which stays there when the delivery is replayed. A replay reopens the
+ * same delivery, so one that failed and was then replayed and delivered
+ * is counted once in each. What is failed **still** (`stillFailed`), of
+ * what the window saw fail, is read off the deliveries themselves, by
+ * when each last failed: what needs a person, where `failed` is what
+ * happened.
  */
 import { Effect, Schema } from "effect";
 import { OutcomeKind } from "../domain/Attempt.ts";
@@ -33,10 +41,27 @@ import * as Stats from "../domain/Stats.ts";
  */
 export const retryingReadCap = 1000;
 
+/**
+ * The most failed deliveries the overview counts, of those whose last
+ * failure is in the window, to say how many are failed still by
+ * destination and source: past it, `stillFailed` is not known anywhere.
+ */
+export const failedReadCap = 1000;
+
 /** A count added later: an answer from before it reads as 0. */
 const Later = Schema.Int.pipe(
   Schema.withDecodingDefaultKey(Effect.succeed(0)),
   Schema.withConstructorDefault(Effect.succeed(0)),
+);
+
+/**
+ * A count that may not be known: `null` in an answer from before it was
+ * counted, or when it could not be read whole. Its reader falls back to
+ * what it is a part of.
+ */
+const KnownOrNull = Schema.NullOr(Schema.Int).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  Schema.withConstructorDefault(Effect.succeed(null)),
 );
 
 /**
@@ -82,7 +107,10 @@ export const SourceActivity = Schema.Struct({
   /** Of those received, the ones held by verification. */
   held: Later,
   delivered: Schema.Int,
+  /** Its deliveries the window saw fail: history, replayed or not. */
   failed: Schema.Int,
+  /** Of those, the ones failed still; `null` when not known. */
+  stillFailed: KnownOrNull,
   retried: Schema.Int,
   /**
    * Its deliveries pending now, whenever they were created, retrying
@@ -98,7 +126,18 @@ export type SourceActivity = typeof SourceActivity.Type;
 export const DestinationActivity = Schema.Struct({
   destination: Schema.String,
   delivered: Schema.Int,
+  /** Its deliveries the window saw fail: history, replayed or not. */
   failed: Schema.Int,
+  /**
+   * Its deliveries failed now whose last failure is in the window: not
+   * replayed since, or replayed and failed again, whenever each was made.
+   * `null` when not known (more than `failedReadCap`, or an answer from
+   * before it was counted): read `failed` then. Counted off the deliveries,
+   * not the window's slots, so `failed` less this is not how many were
+   * replayed: a delivery failed twice in the window, one retrying again
+   * and one retention has deleted are in that difference too.
+   */
+  stillFailed: KnownOrNull,
   retried: Schema.Int,
   /**
    * Its deliveries pending now, whenever they were created: those not yet
@@ -149,8 +188,23 @@ export class Activity extends Schema.Class<Activity>(
   held: Later,
   /** Deliveries settled in the window as delivered. */
   delivered: Schema.Int,
-  /** Deliveries settled in the window as failed. */
+  /** Deliveries settled in the window as failed: history, replayed or not. */
   failed: Schema.Int,
+  /**
+   * Of those, the ones failed still, every destination's; `null` when not
+   * known, as a destination's is.
+   */
+  stillFailed: KnownOrNull,
+  /**
+   * Whether more than `failedReadCap` are failed still, of those whose
+   * last failure is in the window: why `stillFailed` is `null` on a
+   * current answer, and what can be said instead. `false` on an answer from
+   * before it was counted, whose `null` says nothing of how many.
+   */
+  stillFailedMore: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    Schema.withConstructorDefault(Effect.succeed(false)),
+  ),
   /**
    * Attempts in the window that failed and left their delivery pending, to
    * be tried again. A delivery retried three times counts three.

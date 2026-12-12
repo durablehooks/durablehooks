@@ -129,6 +129,30 @@ export class DeliveryRepository extends Context.Service<
     >;
 
     /**
+     * The deliveries failed now whose last failure was at or after
+     * `since`, counted by destination and source, whenever each was made:
+     * one made before `since` and failed for good after it is counted, and
+     * one failed then and replayed since is not, unless it failed again.
+     * `more`, with no rows, when more than `limit` are, so no count is
+     * known. Reads no more than `limit + 1` index entries however many
+     * have failed, in the window or before it.
+     */
+    readonly failedByDestination: (query: {
+      readonly since: DateTime.Utc;
+      readonly limit: number;
+    }) => Effect.Effect<
+      {
+        readonly rows: ReadonlyArray<{
+          readonly destination: string;
+          readonly source: string | null;
+          readonly failed: number;
+        }>;
+        readonly more: boolean;
+      },
+      PersistenceError
+    >;
+
+    /**
      * The latest attempt at `destination`, whichever of its deliveries it
      * was of: the one that started last. `None` if none of its deliveries
      * has been tried. One lookup, kept as attempts are recorded; for a

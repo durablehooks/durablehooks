@@ -95,6 +95,8 @@ import {
   sourceSecret,
   sources,
   noIssues,
+  receivedBefore,
+  neverReceived,
 } from "./fixtures.ts";
 import {
   checkedAgain,
@@ -235,7 +237,9 @@ describe("a request's Verification card", () => {
       );
       s.expect(card).toBeAbsent();
       s.expect(
-        HtmlLocator.role("button", { name: "Replay this request" }),
+        HtmlLocator.role("button", {
+          name: "Replay request to all its destinations",
+        }),
       ).toExist();
     }),
   );
@@ -319,7 +323,9 @@ describe("a request's Verification card", () => {
           Locator.inside(axis, Locator.attr("data-slot", "nothing-delivered")),
         ).toHaveText(/^Deliver Skipped$/);
         s.expect(
-          HtmlLocator.role("button", { name: "Replay this request" }),
+          HtmlLocator.role("button", {
+            name: "Replay request to all its destinations",
+          }),
         ).toBeAbsent();
         s.expect(
           HtmlLocator.role("button", { name: "Check this request again" }),
@@ -380,7 +386,9 @@ describe("a request's Verification card", () => {
         Locator.inside(card, Locator.attr("data-verdict", "delivered")),
       ).toHaveText(/Failed, delivered/);
       s.expect(
-        HtmlLocator.role("button", { name: "Replay this request" }),
+        HtmlLocator.role("button", {
+          name: "Replay request to all its destinations",
+        }),
       ).toExist();
       s.expect(
         HtmlLocator.role("button", { name: "Check this request again" }),
@@ -672,7 +680,9 @@ describe("a request's Verification card", () => {
         checkedTimeline(verdict(failures.NoMatch, "report")),
       );
       s.click(
-        HtmlLocator.role("button", { name: "Replay this request" }),
+        HtmlLocator.role("button", {
+          name: "Replay request to all its destinations",
+        }),
       ).expectExact(ReplayRequest);
       s.resolve(
         ReplayRequest,
@@ -2562,7 +2572,10 @@ describe("the Overview, where sources verify", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s.loaded("issues", noIssues).loaded("alerts", noAlerts),
+          s
+            .loaded("issues", noIssues)
+            .loaded("newest", receivedBefore)
+            .loaded("alerts", noAlerts),
         ),
       ),
     );

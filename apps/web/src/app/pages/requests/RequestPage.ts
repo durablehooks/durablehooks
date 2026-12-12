@@ -116,6 +116,7 @@ import * as CheckAgain from "../../domain/CheckAgain.ts";
 import * as Curl from "../../domain/Curl.ts";
 import * as Json from "../../domain/Json.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
+import * as TimelinePrompt from "../../domain/TimelinePrompt.ts";
 import * as Words from "../../domain/Timeline.ts";
 import * as Verdict from "../../domain/Verdict.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
@@ -1294,8 +1295,11 @@ export const RequestPageNoDeps = Html.component({
                 deliveryId: lane.deliveryId,
               }),
             })
-              .attr("aria-label", `Replay the delivery to ${lane.destination}`)
-              .children(Icons.Replay(h), "Replay"),
+              // One delivery, to one destination: said apart from Replay
+              // request, which sends every one again, in its words and its
+              // name, each holding the words shown.
+              .attr("aria-label", `Replay delivery to ${lane.destination}`)
+              .children(Icons.Replay(h), "Replay delivery"),
           ],
           run:
             run?._tag === "Run"
@@ -1381,10 +1385,10 @@ export const RequestPageNoDeps = Html.component({
           loading: replayingRequest,
           onPress: RequestPageMessage.ClickedReplayRequest(),
         })
-          .attr("aria-label", "Replay this request")
+          .attr("aria-label", "Replay request to all its destinations")
           .children(
             Icons.Replay(h),
-            replayingRequest ? "Replaying…" : "Replay",
+            replayingRequest ? "Replaying…" : "Replay request",
           );
       // A new test event from its source, with what was typed: never on a
       // request whose path names no source.
@@ -1525,29 +1529,8 @@ export const RequestPageNoDeps = Html.component({
                       props: {
                         label: "Copy for agent",
                         caption: "Copy for agent",
-                        // Only typed IDs, enums and counts. A path, URL or event name can contain private or untrusted text.
-                        text: [
-                          "Investigate Durablehooks request " +
-                            requestId +
-                            ". Verification: " +
-                            (request.verification?.status ?? "off") +
-                            ". Held: " +
-                            request.held +
-                            ".",
-                          ...shown.lanes.map(
-                            (lane) =>
-                              lane.deliveryId +
-                              " " +
-                              lane.status +
-                              " (" +
-                              lane.attempts +
-                              " attempts)",
-                          ),
-                          "Inspect without replaying: dh timeline " +
-                            requestId +
-                            SignatureCommands.targetFlags(target) +
-                            " --summary --json",
-                        ].join("\n"),
+                        // Only typed IDs, enums and counts: see TimelinePrompt.
+                        text: TimelinePrompt.build({ timeline: shown, target }),
                       },
                     }),
                   ),

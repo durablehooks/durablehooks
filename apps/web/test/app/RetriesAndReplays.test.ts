@@ -42,6 +42,8 @@ import {
   routing,
   sources,
   noIssues,
+  receivedBefore,
+  neverReceived,
 } from "./fixtures.ts";
 import { chip, choicesOf } from "../ui/chips.ts";
 import {
@@ -105,7 +107,7 @@ describe("RequestPage", () => {
         const s = yield* HtmlScene.make(RequestPageNoDeps, props);
         s.loaded("request", received()).loaded("timeline", unrouted());
         const replay = HtmlLocator.role("button", {
-          name: "Replay this request",
+          name: "Replay request to all its destinations",
         });
         s.click(replay).expectExact(ReplayRequest);
         s.expect(replay).toHaveAttribute("data-loading");
@@ -204,14 +206,18 @@ describe("RequestPage", () => {
           ).toExist();
           s.expect(Locator.attr("data-slot", "timeline")).toExist();
           s.expect(Locator.attr("data-slot", "attempt")).toExist();
+          // The two replays read apart on screen, not only to a reader of
+          // their names: one delivery, or the whole request.
           s.expect(
             HtmlLocator.role("button", {
-              name: "Replay the delivery to billing",
+              name: "Replay delivery to billing",
             }),
-          ).toExist();
+          ).toHaveText("Replay delivery");
           s.expect(
-            HtmlLocator.role("button", { name: "Replay this request" }),
-          ).toExist();
+            HtmlLocator.role("button", {
+              name: "Replay request to all its destinations",
+            }),
+          ).toHaveText("Replay request");
 
           s.click(HtmlLocator.role("button", { name: "Close" })).emitted(
             RequestPageEvents.Closed(),
@@ -362,7 +368,7 @@ describe("RequestPage", () => {
           .loaded("timeline", retryingTimeline())
           .loaded("attempt", billingAnswered());
         const toApi = HtmlLocator.role("button", {
-          name: "Replay the delivery to api-prod",
+          name: "Replay delivery to api-prod",
         });
         s.click(toApi).expectExact(ReplayDelivery);
         expect(s.pending[0]?.command.args).toEqual({
@@ -658,6 +664,7 @@ describe("OverviewPage", () => {
           s
             .loaded("sources", sources())
             .loaded("issues", noIssues)
+            .loaded("newest", receivedBefore)
             .loaded("alerts", noAlerts),
         ),
       ),

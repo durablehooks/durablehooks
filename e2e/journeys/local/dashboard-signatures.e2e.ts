@@ -106,7 +106,7 @@ browserJourney(
       yield* page.shows("[data-stage=route][data-state=waiting]");
       yield* page.says("Skipped");
       const replayOffered = yield* page.evaluate(
-        `!!document.querySelector('button[aria-label="Replay this request"]')`,
+        `!!document.querySelector('button[aria-label="Replay request to all its destinations"]')`,
       );
       expect(replayOffered).toBe(false);
 

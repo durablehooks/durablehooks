@@ -228,10 +228,10 @@ const ReplayLane = <M>(h: Html.H<M>, options: TimelineOptions<M>, lane: Lane) =>
     onPress: options.replay(lane),
   })
     .attrs({
-      "aria-label": `Replay the delivery to ${lane.destination}`,
+      "aria-label": `Replay delivery to ${lane.destination}`,
       "data-slot": "replay-lane",
     })
-    .children("Replay");
+    .children("Replay delivery");
 
 // The card.
 

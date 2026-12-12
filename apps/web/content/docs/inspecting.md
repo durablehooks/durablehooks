@@ -147,7 +147,7 @@ at its top.
 request on a page of its own, with the same parts laid out wider, at an
 address you can share.
 
-**Replay** at the top sends the request's deliveries again, to wherever
+**Replay request** at the top sends the request's deliveries again, to wherever
 its source is connected now: see [Deliveries](/docs/deliveries#replay).
 **Copy as cURL** copies a `curl` command that sends the same request to
 your ingest address again, as a new request: a way to send it once more
@@ -240,7 +240,7 @@ is whatever its sender chose, so a signature shown back would sign any
 body for whoever can send one. An attempt made
 before Durablehooks kept these says **Not recorded for this attempt**.
 
-**Replay** on an attempt sends its delivery again: another attempt of the
+**Replay delivery** on an attempt sends that delivery again: another attempt of the
 same delivery, at the end of its lane. While a delivery is pending,
 **Cancel delivery** beside it stops it: see
 [Deliveries](/docs/deliveries#cancel).
@@ -252,7 +252,7 @@ who asked: the header found and read, when it was signed against when it
 arrived, and which secret matched, by its last four. For one that failed,
 its **Reason**, with what to do behind the ⓘ beside it: see
 [Verifying signatures](/docs/verifying-signatures#reading-why-one-failed).
-A held webhook has no deliveries and no **Replay**: its Verify row says
+A held webhook has no deliveries and no **Replay request**: its Verify row says
 **Held** and its Deliver row **Skipped**, and **Check again**,
 on the Verify card, checks it with the source's secrets now, and delivers
 it if it passes. The
@@ -297,7 +297,9 @@ deliveries** when some are retrying and **View 3 failed**. More than two
 destinations that need you are one banner, **3 destinations need
 attention**, naming them, with **View pending deliveries** when any of
 them has deliveries retrying and **View failed deliveries** when any has
-deliveries that ran out of retries. The first banner also has **Set up
+deliveries that ran out of retries. A banner counts only what is failed
+now: once you replay a failed delivery and it is delivered, it needs
+nothing, and when every one is, the banner goes. The first banner also has **Set up
 alerts**, or **Alerts on** once someone is told. A source that verifies with
 no secret, or from which everything failed verification in the last day,
 has one too, which leads to its screen.
@@ -306,11 +308,15 @@ Then it counts what the environment received and delivered over the last
 hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 
 - **Requests received**, against the window before.
-- **Delivered**: the share delivered of the deliveries settled in the
-  window (a replayed one each time it settles) and those pending now, such
-  as `18 of 30`, so it never says everything was delivered while some
-  wait.
-- **Failed**, and how many are retrying (`12 retrying`).
+- **Delivered**: the share delivered of the deliveries delivered in the
+  window, those failed now and those pending now, such as `18 of 30`, so
+  it never says everything was delivered while some wait. One that failed
+  and was replayed and delivered counts once, as delivered.
+- **Failed**: how many of the deliveries that failed in the window are
+  failed now, and how many are retrying (`12 retrying`). Past 1,000 failed
+  now it says **1,000+**; **Delivered** then gives the count delivered
+  with no share, and a banner says how many failed in the window
+  (`1,400 failed in the last hour`), not how many are failed now.
 - **Median response**: how quickly your app answered, with the 95th
   percentile.
 
@@ -318,9 +324,10 @@ Where a source verifies, **Held** counts the webhooks held in the window,
 and under it how many are held now (`3 still held`), however long ago
 they arrived.
 
-Below are a chart of deliveries over the window and two tables.
+Below are a chart of deliveries over the window and two tables. The chart
+is history: a failure stays where it happened after you replay it.
 **Destinations** says how each stands: **Failing**, **Failed** (deliveries
-ran out of retries in the window), **Retrying** (deliveries wait, and it
+ran out of retries in the window and are failed still), **Retrying** (deliveries wait, and it
 answers again), **Unknown** (its last attempt failed, and too many
 deliveries are pending to tell whether its own are retrying),
 **Healthy**, or **No deliveries**; what it last answered

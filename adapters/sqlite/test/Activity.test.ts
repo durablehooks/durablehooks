@@ -4,6 +4,7 @@
  * back over a window.
  */
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { Replays } from "@durablehooks/delivery/application/Replays";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import { describe, expect } from "bun:test";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
@@ -12,8 +13,10 @@ import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
+import { sql } from "drizzle-orm";
 import { DateTime, Duration, Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
+import { Database } from "../src/Database.ts";
 import { receiveInput, TestLayer, testLayerWith } from "./support.ts";
 
 /** Every failed attempt fails its delivery: nothing is retried. */
@@ -108,6 +111,7 @@ describe("Activity on SQLite", () => {
       expect(day.received).toBe(4);
       expect(day.delivered).toBe(2);
       expect(day.failed).toBe(1);
+      expect(day.stillFailed).toBe(1);
       expect(day.retried).toBe(0);
       expect(day.pending).toBe(1);
       // clerk's one delivery is pending, not yet tried.
@@ -118,6 +122,7 @@ describe("Activity on SQLite", () => {
           held: 0,
           delivered: 2,
           failed: 1,
+          stillFailed: 1,
           retried: 0,
           pending: 0,
           retrying: 0,
@@ -128,6 +133,7 @@ describe("Activity on SQLite", () => {
           held: 0,
           delivered: 0,
           failed: 0,
+          stillFailed: 0,
           retried: 0,
           pending: 1,
           retrying: 0,
@@ -138,6 +144,7 @@ describe("Activity on SQLite", () => {
           held: 0,
           delivered: 0,
           failed: 0,
+          stillFailed: 0,
           retried: 0,
           pending: 0,
           retrying: 0,
@@ -151,6 +158,7 @@ describe("Activity on SQLite", () => {
           destination: "billing",
           delivered: 1,
           failed: 1,
+          stillFailed: 1,
           retried: 0,
           pending: 1,
           retrying: 0,
@@ -166,6 +174,7 @@ describe("Activity on SQLite", () => {
           destination: "audit",
           delivered: 1,
           failed: 0,
+          stillFailed: 0,
           retried: 0,
           pending: 0,
           retrying: 0,
@@ -183,6 +192,110 @@ describe("Activity on SQLite", () => {
       expect(day.responseMillis?.median).toBeGreaterThan(100);
       expect(day.responseMillis?.p95).toBeLessThanOrEqual(150);
     }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "a failure replayed and delivered stays in the window's history, and only what is failed still is failed now",
+    () =>
+      Effect.gen(function* () {
+        // With retries off, so a failed attempt fails its delivery.
+        const activity = yield* ActivityOverview;
+        const replays = yield* Replays;
+        yield* TestClock.setTime(noon);
+        const fixed = (yield* receive("stripe", billing)).deliveries[0];
+        const again = (yield* receive("stripe", billing)).deliveries[0];
+        const left = (yield* receive("stripe", billing)).deliveries[0];
+        for (const id of [fixed, again, left]) {
+          yield* settle(id, 500, 20);
+        }
+        yield* TestClock.adjust("10 minutes");
+        // One is replayed and delivered, one replayed and failed again,
+        // one left as it is.
+        if (fixed === undefined || again === undefined || left === undefined) {
+          return yield* Effect.die(new Error("no delivery was created"));
+        }
+        yield* replays.replay(fixed);
+        yield* settle(fixed, 200, 20);
+        yield* replays.replay(again);
+        yield* settle(again, 500, 20);
+
+        const day = yield* activity.over("24h");
+
+        // History: four failures and one delivery, each where it settled.
+        expect(day.failed).toBe(4);
+        expect(day.delivered).toBe(1);
+        expect(day.steps.reduce((sum, step) => sum + step.failed, 0)).toBe(4);
+        // Now: two failed still, the one delivered not among them.
+        expect(day.stillFailed).toBe(2);
+        expect(day.destinations).toMatchObject([
+          { destination: "billing", delivered: 1, failed: 4, stillFailed: 2 },
+        ]);
+        expect(day.sources).toMatchObject([
+          { source: "stripe", delivered: 1, failed: 4, stillFailed: 2 },
+        ]);
+
+        yield* replays.replay(again);
+        yield* settle(again, 200, 20);
+        yield* replays.replay(left);
+        yield* settle(left, 200, 20);
+        const after = yield* activity.over("24h");
+        expect(after.failed).toBe(4);
+        expect(after.stillFailed).toBe(0);
+        expect(after.destinations).toMatchObject([
+          { destination: "billing", delivered: 3, failed: 4, stillFailed: 0 },
+        ]);
+        expect(after.sources).toMatchObject([
+          { source: "stripe", delivered: 3, failed: 4, stillFailed: 0 },
+        ]);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "a delivery made before the window and failed in it is failed still, and past the cap nothing is known",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        const db = yield* Database;
+        // Made at 10:00, out of retries at 11:30: the hour to 11:35 saw it
+        // fail, though it was made before.
+        yield* TestClock.setTime(Date.UTC(2026, 10, 26, 10, 0, 0));
+        const early = (yield* receive("stripe", billing)).deliveries[0];
+        yield* TestClock.setTime(Date.UTC(2026, 10, 26, 11, 30, 0));
+        yield* settle(early, 500, 20);
+
+        const hour = yield* activity.over("1h");
+        expect(hour.failed).toBe(1);
+        expect(hour.stillFailed).toBe(1);
+        expect(hour.stillFailedMore).toBe(false);
+        expect(hour.destinations).toMatchObject([
+          { destination: "billing", failed: 1, stillFailed: 1 },
+        ]);
+
+        // A thousand more, made at 09:00 and failed at 11:00: 1001 failed in
+        // the window, past the cap, so how many are failed still is known
+        // nowhere, not 1000 of them, whichever were made last.
+        yield* db.run(sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+          INSERT INTO deliveries
+            (id, environment_id, request_id, destination, source, url, via,
+             status, created_at, completed_at, attempt_count)
+          SELECT 'dlv_00000000000000000000' || printf('%04d', i), 'env', 'req',
+            'billing', 'stripe', 'http://x', 'dispatch', 'failed',
+            ${Date.UTC(2026, 10, 26, 9, 0, 0)},
+            ${Date.UTC(2026, 10, 26, 11, 0, 0)}, 4
+          FROM n
+        `);
+        const past = yield* activity.over("1h");
+        expect(past.stillFailed).toBeNull();
+        // And it says why: more are failed still than were counted.
+        expect(past.stillFailedMore).toBe(true);
+        expect(past.destinations).toMatchObject([
+          { destination: "billing", stillFailed: null },
+        ]);
+        expect(past.sources).toMatchObject([
+          { source: "stripe", stillFailed: null },
+        ]);
+      }).pipe(Effect.provide(NoRetries)),
   );
 
   it.effect(
@@ -213,6 +326,7 @@ describe("Activity on SQLite", () => {
             held: 0,
             delivered: 1,
             failed: 0,
+            stillFailed: 0,
             retried: 2,
             pending: 0,
             retrying: 0,
@@ -223,6 +337,7 @@ describe("Activity on SQLite", () => {
             destination: "billing",
             delivered: 1,
             failed: 0,
+            stillFailed: 0,
             retried: 2,
             pending: 0,
             retrying: 0,
@@ -382,6 +497,7 @@ describe("Activity on SQLite", () => {
           held: 0,
           delivered: 0,
           failed: 0,
+          stillFailed: 0,
           retried: 0,
           pending: 0,
           retrying: 0,
@@ -441,6 +557,7 @@ describe("Activity on SQLite", () => {
             destination: "billing",
             delivered: 0,
             failed: 0,
+            stillFailed: 0,
             retried: 0,
             retrying: 2,
           }),

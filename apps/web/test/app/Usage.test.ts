@@ -32,6 +32,8 @@ import {
   environmentId,
   noAlerts,
   noIssues,
+  receivedBefore,
+  neverReceived,
   now,
   planUsage,
   sources,
@@ -285,6 +287,7 @@ describe("the Overview's usage banner", () => {
           s
             .loaded("sources", sources())
             .loaded("issues", noIssues)
+            .loaded("newest", receivedBefore)
             .loaded("alerts", noAlerts),
         ),
       ),

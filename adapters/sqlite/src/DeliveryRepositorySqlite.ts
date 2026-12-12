@@ -159,6 +159,15 @@ const decodePending = Schema.decodeUnknownEffect(
     }),
   ),
 );
+const decodeFailed = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      destination: Schema.String,
+      source: Schema.NullOr(Schema.String),
+      failed: Schema.Int,
+    }),
+  ),
+);
 const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(DeliveryEvent));
 
 const millisOrNull = (time: DateTime.Utc | null): number | null =>
@@ -358,6 +367,28 @@ export const pendingBeyondStatement = (limit: number) => sql`
     WHERE status = 'pending'
     LIMIT ${limit + 1}
   )
+`;
+
+/**
+ * The statement behind `failedByDestination`, exported so a test can read
+ * its plan.
+ *
+ * It walks `deliveries_failed_completed_at`, the failed deliveries alone
+ * by when each last failed, from `since` (milliseconds) on, and reads the
+ * index alone: whatever an environment failed before the window, or
+ * however long ago a delivery was made, only the window's are read, and
+ * no more than `limit`. Grouping comes after the limit, so it cannot read
+ * further.
+ */
+export const failedStatement = (since: number, limit: number) => sql`
+  SELECT destination, source, count(*) AS failed
+  FROM (
+    SELECT destination, source
+    FROM deliveries INDEXED BY deliveries_failed_completed_at
+    WHERE status = 'failed' AND completed_at >= ${since}
+    LIMIT ${limit}
+  )
+  GROUP BY destination, source
 `;
 
 /**
@@ -724,6 +755,24 @@ export const layer = Layer.effect(
       };
     }, failAs("DeliveryRepository.pendingByDestination"));
 
+    const failedByDestination = Effect.fn(
+      "DeliveryRepository.failedByDestination",
+    )(function* (query: {
+      readonly since: DateTime.Utc;
+      readonly limit: number;
+    }) {
+      // One more than the limit: reading it says there are more.
+      const rows = yield* decodeFailed(
+        yield* db.all<Record<string, unknown>>(
+          failedStatement(DateTime.toEpochMillis(query.since), query.limit + 1),
+        ),
+      );
+      const read = rows.reduce((sum, row) => sum + row.failed, 0);
+      return read > query.limit
+        ? { rows: [], more: true }
+        : { rows, more: false };
+    }, failAs("DeliveryRepository.failedByDestination"));
+
     const lastAttemptTo = Effect.fn("DeliveryRepository.lastAttemptTo")(
       function* (destination: string) {
         const latest = yield* latestAttemptQuery(db, destination);
@@ -1077,6 +1126,7 @@ export const layer = Layer.effect(
       countsByRequest,
       pendingCount,
       pendingByDestination,
+      failedByDestination,
       lastAttemptTo,
       due,
       oldestForMachine,

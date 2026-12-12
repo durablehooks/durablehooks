@@ -1,0 +1,187 @@
+/**
+ * **Copy for agent**, on a request's timeline: what a person pastes into a
+ * coding agent about this one request. Three cases, each its own text:
+ *
+ * - a delivery failed: steps that end with the person's handler fixed, in
+ *   the order an agent can take them safely. Read the summary, which holds
+ *   no payload; ask before reading an attempt's response or saving the
+ *   body; reproduce with a masked fixture against a local handler
+ *   (`dh dev`, `dh trigger --dev`), which never reaches a real
+ *   destination; ask before replaying.
+ * - held: nothing was delivered, so there is nothing to replay. The
+ *   secret is the person's to put right; the agent checks it again.
+ * - anything else: the states and the read-only summary, and no steps.
+ *
+ * A prompt is pasted into tools that keep it, so it holds only what this
+ * service makes: identifiers that pass their Schema, states and outcomes
+ * from closed sets, counts and status codes. Never a source's or a
+ * destination's name, a URL, a path, an event name, a header or a body:
+ * those are the sender's or the person's text. Where a command needs one
+ * of them, it says `<source>`, and says where the agent finds it.
+ *
+ * Commands act on the environment shown (`SignatureCommands.targetFlags`):
+ * `--local` on a stack with sign-in off, `-e` signed in. `dh dev` and
+ * `dh trigger --dev` take neither: they never call an API.
+ */
+import type { Timeline } from "@durablehooks/api/Timeline";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type {
+  AttemptStep,
+  Lane,
+} from "@durablehooks/delivery/domain/RequestTimeline";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Schema } from "effect";
+import * as SignatureCommands from "./SignatureCommands.ts";
+
+export interface Input {
+  readonly timeline: Pick<Timeline, "request" | "lanes">;
+  readonly target: SignatureCommands.Target;
+}
+
+type Attempt = typeof AttemptStep.Type;
+
+const isRequestId = Schema.is(RequestId);
+const isDeliveryId = Schema.is(DeliveryId);
+const isAttemptId = Schema.is(AttemptId);
+
+const plural = (count: number, word: string): string =>
+  `${count} ${word}${count === 1 ? "" : "s"}`;
+
+const lastAttempt = (lane: Lane): Attempt | undefined =>
+  lane.steps.filter((step): step is Attempt => step._tag === "Attempt").at(-1);
+
+/** How the last attempt went, in words from closed sets and a status. */
+const outcomeOf = (attempt: Attempt): string => {
+  switch (attempt.outcome) {
+    case "Responded":
+      return `answered ${attempt.status ?? "?"}`;
+    case "TimedOut":
+      return "timed out";
+    case "Unreachable":
+      return "unreachable";
+  }
+};
+
+const laneLine = (lane: Lane): string => {
+  const last = lastAttempt(lane);
+  return (
+    `- ${lane.deliveryId} ${lane.status} after ${plural(lane.attempts, "attempt")}` +
+    (last === undefined ? "" : `, last ${outcomeOf(last)}`)
+  );
+};
+
+const verificationWord = (request: Input["timeline"]["request"]): string =>
+  request.verification === null ? "not verified" : request.verification.status;
+
+/**
+ * The prompt, whole. A request or a delivery whose identifier does not
+ * pass its Schema is left out rather than written into a command.
+ */
+export const build = ({ timeline, target }: Input): string => {
+  const { request } = timeline;
+  const requestId = request.id;
+  if (!isRequestId(requestId)) {
+    return "";
+  }
+  const flags = SignatureCommands.targetFlags(target);
+  const lanes = timeline.lanes.filter((lane) => isDeliveryId(lane.deliveryId));
+  const summary = `dh timeline ${requestId} --summary --json${flags}`;
+  const scope = target.signIn
+    ? "Commands act on the hosted environment named by -e. If dh asks you to sign in, ask the developer to run dh login."
+    : "Commands act on the local stack (--local).";
+
+  if (request.held) {
+    return [
+      `Durablehooks request ${requestId} was held: its signature check failed, so nothing was delivered. Do not replay it.`,
+      scope,
+      "",
+      "1. Read the safe summary (IDs and states, no payload):",
+      `   ${summary}`,
+      "2. Ask the developer to put the right signing secret in place. Never ask for the secret, print it or write it anywhere.",
+      "3. Then check it again, which delivers it if it passes:",
+      `   ${SignatureCommands.verifyRequest(target, requestId)}`,
+    ].join("\n");
+  }
+
+  const failed = lanes.filter((lane) => lane.status === "failed");
+  const facts = [
+    `Durablehooks request ${requestId}: ${verificationWord(request)}.`,
+    ...(lanes.length === 0 ? ["No deliveries."] : lanes.map(laneLine)),
+  ];
+
+  if (failed.length === 0) {
+    const pending = lanes.some((lane) => lane.status === "pending");
+    return [
+      ...facts,
+      "",
+      pending
+        ? "No delivery has failed; retries are still due. Do not replay."
+        : "Nothing failed. Do not replay.",
+      "Read-only summary:",
+      summary,
+    ].join("\n");
+  }
+
+  // Only a response is worth reading whole: a timeout or an unreachable
+  // handler left none.
+  const answered = failed.flatMap((lane) => {
+    const last = lastAttempt(lane);
+    return last?.outcome === "Responded" && isAttemptId(last.attemptId)
+      ? [`   dh attempt ${lane.deliveryId} ${last.attemptId}${flags}`]
+      : [];
+  });
+  const outcomes = new Set(
+    failed.map((lane) => lastAttempt(lane)?.outcome).filter(Boolean),
+  );
+  const hints = [
+    outcomes.has("TimedOut") &&
+      "   A timeout: answer 2xx sooner and queue slow work.",
+    outcomes.has("Unreachable") &&
+      "   Unreachable: check the handler is running and reachable.",
+  ].filter((hint): hint is string => typeof hint === "string");
+  const steps: Array<ReadonlyArray<string>> = [
+    [
+      "Read the safe summary (IDs, states and status codes, no payload):",
+      `   ${summary}`,
+      ...hints,
+    ],
+    answered.length === 0
+      ? []
+      : [
+          "Ask the developer before reading the last attempt in full: its response headers and body can hold private data.",
+          ...answered,
+        ],
+    [
+      "Ask the developer before saving the request's body as a fixture, in the handler's project. Strings become [redacted] and numbers 0, and headers are left out, but keys, booleans and structure stay. Never unmask it: replace placeholders with synthetic values.",
+      `   dh fixtures capture ${requestId} --name ${requestId}${flags}`,
+    ],
+    [
+      "If the handler runs on this machine, reproduce it there. <source> is the folder the fixture was saved in. Add --as standard-webhooks if the handler checks Durablehooks signatures, and use only the development key dh dev prints.",
+      "   dh dev <source> --to localhost:<port>/<path>",
+      `   dh trigger --dev <source> ${requestId}`,
+    ],
+    [
+      target.signIn
+        ? "Fix the handler until that answers 2xx. Then ask the developer before any hosted replay: it sends to the real destination again."
+        : "Fix the handler until that answers 2xx. Then ask the developer before replaying: it sends to the destination again.",
+      ...failed.map(
+        (lane) => `   dh deliveries replay ${lane.deliveryId}${flags}`,
+      ),
+    ],
+  ];
+  return [
+    ...facts,
+    "",
+    "Help fix the handler behind the failed delivery. Stop at each step that says to ask.",
+    scope,
+    "",
+    ...steps
+      .filter((step) => step.length > 0)
+      .flatMap(([first, ...rest], index) => [
+        `${index + 1}. ${first}`,
+        ...rest,
+      ]),
+    "Never put a secret in code, logs, commits or this conversation.",
+  ].join("\n");
+};

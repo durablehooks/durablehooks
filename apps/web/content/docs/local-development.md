@@ -262,6 +262,13 @@ configure the check in your routing file first. Without a check your app
 must authenticate the sender itself. A destination signature proves delivery
 from Durablehooks alone.
 
+The dashboard shows the same request. On its timeline, **Copy for agent**
+copies IDs, states and a read-only summary command. After a failed
+delivery it adds the steps below: capture, reproduce with `dh trigger --dev`,
+then replay, asking you before it reads a response, saves the body or
+replays. It never includes names, URLs, headers or bodies. Use a separate
+environment and an HTTPS destination for production retries.
+
 ## Reproduce a managed request locally
 
 For a JSON request from the analytics source, copy the request ID from

@@ -114,7 +114,7 @@ browserJourney(
       // 3. It is fixed, and they replay it: one more attempt, delivered,
       // marked with who asked.
       yield* acme.script(receiver, { status: 200 });
-      yield* page.click('button[aria-label="Replay the delivery to app"]');
+      yield* page.click('button[aria-label="Replay delivery to app"]');
       yield* page.shows(
         '[data-slot=timeline-list] [data-lane="app"][data-state=done]',
         "30 seconds",

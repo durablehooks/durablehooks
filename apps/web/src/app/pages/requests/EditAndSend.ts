@@ -326,8 +326,8 @@ export const EditAndSendNoDeps = Html.component({
         }).children("Close"),
         replayable &&
           Button(h, { onPress: EditAndSendMessage.ClickedReplayInstead() })
-            .attr("aria-label", "Replay this request instead")
-            .children(Icons.Replay(h), "Replay"),
+            .attr("aria-label", "Replay request instead")
+            .children(Icons.Replay(h), "Replay request"),
       ),
     ];
 

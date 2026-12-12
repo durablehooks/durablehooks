@@ -150,9 +150,9 @@ delivered, or one waiting for a retry, which is sent now. If the attempt
 fails, the retries start again.
 
 - **One delivery:** on a request, beside the list or on its own page,
-  choose one of its attempts on the timeline, and **Replay** on the
-  attempt.
-- **A whole request:** **Replay** at the top of a request. Each of
+  choose one of its attempts on the timeline, and **Replay delivery** on
+  the attempt.
+- **A whole request:** **Replay request** at the top of a request. Each of
   its deliveries is sent again, and it gets a delivery to any destination
   its source has been connected to since it arrived. So a webhook that came
   before its connection existed can still be delivered.

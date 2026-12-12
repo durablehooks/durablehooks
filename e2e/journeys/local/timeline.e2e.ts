@@ -163,6 +163,25 @@ browserJourney(
       const requestPage = `${open.webUrl}/app/env/${environment}/requests/${requestId}`;
       yield* page.navigate(requestPage);
       yield* page.shows('[aria-label="Copy for agent"]', "10 seconds");
+      // What Copy for agent puts on the clipboard, read where it is put:
+      // nothing failed, so no steps, and none of the sender's or the
+      // person's own text.
+      yield* page.evaluate(
+        `navigator.clipboard.writeText = (text) => { window.copiedForAgent = text; return Promise.resolve(); }`,
+      );
+      yield* page.click('[aria-label="Copy for agent"]');
+      const copied = yield* eventually(
+        Effect.flatMap(page.evaluate("window.copiedForAgent ?? ''"), (text) =>
+          holds("a copied prompt", String(text), (t) => t !== ""),
+        ),
+        { what: "a copied prompt", within: "5 seconds", every: "100 millis" },
+      );
+      expect(copied).toContain(`Durablehooks request ${requestId}: verified.`);
+      expect(copied).toContain("Nothing failed. Do not replay.");
+      expect(copied).toContain(`dh timeline ${requestId} --summary --json`);
+      for (const text of ["stripe", "billing", "http", "invoice.paid"]) {
+        expect(copied).not.toContain(text);
+      }
       const summary = yield* dh.run(
         "timeline",
         requestId,

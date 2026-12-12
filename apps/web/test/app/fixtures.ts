@@ -157,59 +157,82 @@ export const retrying = (index: number): DeliveryDetail =>
     ],
   });
 
-export const activity = (
-  overrides: Partial<ConstructorParameters<typeof Activity>[0]> = {},
-): Activity =>
-  new Activity({
-    window: "24h",
-    from: DateTime.makeUnsafe("2026-11-26T13:00:00Z"),
-    until: DateTime.makeUnsafe("2026-11-27T13:00:00Z"),
-    stepMillis: 3_600_000,
-    received: 12_482,
-    receivedBefore: 11_547,
-    delivered: 13_904,
-    failed: 40,
-    retried: 0,
-    pending: 3,
-    responseMillis: { median: 142, p95: 611 },
-    steps: [
-      {
-        at: DateTime.makeUnsafe("2026-11-27T11:00:00Z"),
-        delivered: 600,
-        failed: 14,
-        retried: 0,
-      },
-      {
-        at: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
-        delivered: 300,
-        failed: 0,
-        retried: 0,
-      },
-    ],
-    sources: [
-      {
-        source: "stripe",
-        received: 8214,
-        delivered: 9000,
-        failed: 0,
-        retried: 0,
-      },
-      {
-        source: "clerk",
-        received: 1112,
-        delivered: 1075,
-        failed: 37,
-        retried: 0,
-      },
-      { source: "linear", received: 3, delivered: 0, failed: 0, retried: 0 },
-    ],
-    destinations: [
-      { destination: "user-sync", delivered: 1075, failed: 37, retried: 0 },
-      { destination: "crm-import", delivered: 400, failed: 3, retried: 0 },
-      { destination: "billing-api", delivered: 8000, failed: 0, retried: 0 },
-    ],
-    ...overrides,
+type ActivityFields = ConstructorParameters<typeof Activity>[0];
+
+/**
+ * Unless said, every failure the window saw is failed still, everywhere:
+ * nothing was replayed. A `null` given is kept, as not known.
+ */
+const failedStill = <
+  Row extends { readonly failed: number; readonly stillFailed?: number | null },
+>(
+  row: Row,
+): Row => ({
+  ...row,
+  stillFailed: row.stillFailed === undefined ? row.failed : row.stillFailed,
+});
+
+export const activity = (overrides: Partial<ActivityFields> = {}): Activity => {
+  const fields = activityFields(overrides);
+  return new Activity({
+    ...failedStill(fields),
+    sources: fields.sources.map(failedStill),
+    destinations: fields.destinations.map(failedStill),
   });
+};
+
+const activityFields = (
+  overrides: Partial<ActivityFields>,
+): ActivityFields => ({
+  window: "24h",
+  from: DateTime.makeUnsafe("2026-11-26T13:00:00Z"),
+  until: DateTime.makeUnsafe("2026-11-27T13:00:00Z"),
+  stepMillis: 3_600_000,
+  received: 12_482,
+  receivedBefore: 11_547,
+  delivered: 13_904,
+  failed: 40,
+  retried: 0,
+  pending: 3,
+  responseMillis: { median: 142, p95: 611 },
+  steps: [
+    {
+      at: DateTime.makeUnsafe("2026-11-27T11:00:00Z"),
+      delivered: 600,
+      failed: 14,
+      retried: 0,
+    },
+    {
+      at: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
+      delivered: 300,
+      failed: 0,
+      retried: 0,
+    },
+  ],
+  sources: [
+    {
+      source: "stripe",
+      received: 8214,
+      delivered: 9000,
+      failed: 0,
+      retried: 0,
+    },
+    {
+      source: "clerk",
+      received: 1112,
+      delivered: 1075,
+      failed: 37,
+      retried: 0,
+    },
+    { source: "linear", received: 3, delivered: 0, failed: 0, retried: 0 },
+  ],
+  destinations: [
+    { destination: "user-sync", delivered: 1075, failed: 37, retried: 0 },
+    { destination: "crm-import", delivered: 400, failed: 3, retried: 0 },
+    { destination: "billing-api", delivered: 8000, failed: 0, retried: 0 },
+  ],
+  ...overrides,
+});
 
 /** Routing as a config file states it, checked as `dh apply` checks it. */
 export const routing = (
@@ -428,6 +451,13 @@ export const issues = (...items: ReadonlyArray<Issue>): IssuePage => {
 
 /** No issues at all. */
 export const noIssues: IssuePage = issues();
+
+/**
+ * The Overview's read of the newest request, whatever the window: one
+ * received at 11:59:19, a minute before `now`, or none ever.
+ */
+export const receivedBefore = { items: [request(1)], next: null };
+export const neverReceived = { items: [], next: null };
 
 /** Who an environment's alerts go to: nobody, unless given. */
 export const alertsView = (

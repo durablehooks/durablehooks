@@ -201,12 +201,19 @@ describe("RequestsPage", () => {
         .loaded("routing", routing)
         .loaded("page", { items: [], next: null });
       fresh.expect(Locator.text("No requests yet")).toExist();
+      // None ever: the way to the first verified one.
+      fresh
+        .expect(HtmlLocator.role("link", { name: "Get started" }))
+        .toHaveAttribute("href", `/env/${environmentId}/setup`);
 
       const narrowed = yield* open({ deliveries: "failed" });
       narrowed
         .loaded("routing", routing)
         .loaded("page", { items: [], next: null });
       narrowed.expect(Locator.text("No requests match")).toExist();
+      narrowed
+        .expect(HtmlLocator.role("link", { name: "Get started" }))
+        .toBeAbsent();
     }),
   );
 
