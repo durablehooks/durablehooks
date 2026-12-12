@@ -3,7 +3,9 @@
  * source's **Connect**, each opening the connect form, how a destination is
  * added on a member's own local environment, the dialog closing once the
  * form connected; and **Not in config**, marked only where a config file is
- * behind routing, with **Add to config** and the lines it gives.
+ * behind routing, with **Add to config** and the lines it gives; and a
+ * provider's form, whose **Sign in with …** is the one button that starts
+ * the provider's approval, apart from choosing manual setup.
  */
 import { describe, expect } from "bun:test";
 import { catalogue } from "@durablehooks/api/Providers";
@@ -26,7 +28,13 @@ import {
   ConnectionsPageMessage,
   ConnectionsPageNoDeps,
 } from "../../src/app/pages/connections/ConnectionsPage.ts";
-import { ProviderForm } from "../../src/app/pages/connections/ProviderForm.ts";
+import {
+  AwaitProviderNavigation,
+  ProviderForm,
+  ProviderMessage,
+  SetupProvider,
+} from "../../src/app/pages/connections/ProviderForm.ts";
+import { Failure } from "../../src/app/services/Failure.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
   activity,
@@ -104,6 +112,42 @@ const formProps = (view: Parameters<typeof Scene.children>[0]) =>
 const addDestination = HtmlLocator.role("button", { name: "New connection" });
 
 describe("adding a destination from Connections", () => {
+  it.effect(
+    "a pending or failed lookup is not mistaken for a host that disabled sign-in",
+    () =>
+      Effect.gen(function* () {
+        const scene = yield* HtmlScene.make(ConnectionsPageNoDeps, props());
+        scene.keepPending("providers");
+        scene
+          .loaded("routing", routing(fromFile))
+          .loaded("sources", sources())
+          .loaded("secrets", [])
+          .loaded("activity", activity({ destinations: [] }));
+        scene.click(addDestination);
+        scene.click(HtmlLocator.role("button", { name: "Polar" }));
+        expect(
+          Scene.children(scene.view, ProviderForm)[0]?.props,
+        ).toMatchObject({ oauth: "pending" });
+        scene.loadFailed(
+          "providers",
+          new Failure({
+            reason: "unreachable",
+            message: "Cannot reach the API.",
+          }),
+        );
+        expect(
+          Scene.children(scene.view, ProviderForm)[0]?.props,
+        ).toMatchObject({ oauth: "failed" });
+        scene.loaded(
+          "providers",
+          catalogue.map((item) => ({ ...item, oauth: [item.name] })),
+        );
+        expect(
+          Scene.children(scene.view, ProviderForm)[0]?.props,
+        ).toMatchObject({ oauth: ["polar"] });
+      }),
+  );
+
   for (const provider of ["Polar", "GitHub"]) {
     it.effect(
       "offers automatic " +
@@ -362,6 +406,222 @@ describe("Add to config", () => {
         ).toExist();
         s.expect(Locator.attr("data-slot", "command")).toHaveText(
           `dh apply -e ${environmentId}`,
+        );
+      }),
+  );
+});
+
+describe("a provider's sign-in", () => {
+  const cases = [
+    {
+      provider: "polar" as const,
+      title: "Polar",
+      oauth: ["polar-sandbox", "polar"] as const,
+      entries: [["mode", "sandbox"]],
+      sent: { sandbox: true },
+    },
+    {
+      provider: "github" as const,
+      title: "GitHub",
+      oauth: ["github"] as const,
+      entries: [["repo", "example/demo"]],
+      sent: { repository: "example/demo" },
+    },
+  ];
+  const form = (
+    provider: "polar" | "github",
+    oauth: Component.Props<typeof ProviderForm>["oauth"],
+  ) =>
+    HtmlScene.make(ProviderForm, {
+      provider,
+      environmentId,
+      oauth,
+      via: null,
+      destinations: [],
+    });
+  const filled = (
+    provider: "polar" | "github",
+    extra: ReadonlyArray<Array<string>>,
+  ) => ({
+    entries: [
+      ["source", provider],
+      ["url", "https://app.acme.test/hooks"],
+      ["event", provider === "polar" ? "subscription.active" : "push"],
+      ...extra,
+    ],
+  });
+  const formSlot = Locator.attr("data-slot", "provider-form");
+  const alert = HtmlLocator.role("alert");
+
+  for (const state of ["pending", "failed"] as const) {
+    it.effect(
+      "manual setup remains available while the provider lookup is " + state,
+      () =>
+        Effect.gen(function* () {
+          const s = yield* form("polar", state);
+          s.expect(
+            HtmlLocator.role(state === "pending" ? "status" : "alert"),
+          ).toHaveText(
+            state === "pending"
+              ? /Checking sign-in options/
+              : /Could not load sign-in options/,
+          );
+          s.expect(
+            Locator.text("Polar sign-in is unavailable here."),
+          ).toBeAbsent();
+          s.expect(
+            HtmlLocator.role("button", { name: "Create protected endpoint" }),
+          ).toHaveAttribute("type", "submit");
+          s.fire(formSlot, "submit", filled("polar", []));
+          expect(s.pending[0]?.command.args).toMatchObject({
+            automatic: false,
+            payload: { provider: "polar" },
+          });
+          s.resolve(
+            SetupProvider,
+            ProviderMessage.Failed({ message: "Please retry." }),
+          );
+          s.props({
+            provider: "polar",
+            environmentId,
+            oauth: ["polar-sandbox"],
+            via: null,
+            destinations: [],
+          });
+          s.expect(
+            HtmlLocator.role("button", { name: "Manual" }),
+          ).toHaveAttribute("aria-pressed", "true");
+        }),
+    );
+  }
+  for (const { provider, title, oauth, entries, sent } of cases) {
+    const signIn = HtmlLocator.role("button", {
+      name: "Sign in with " + title,
+    });
+
+    it.effect(
+      "Sign in with " + title + " is the button that starts the approval",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* form(provider, oauth);
+          // One button says it signs in, and it sends the form: choosing a
+          // way to set up is a separate choice that never says "Sign in".
+          s.expect(signIn).toHaveCount(1);
+          s.expect(signIn).toHaveAttribute("type", "submit");
+          s.expect(
+            HtmlLocator.role("button", { name: "Automatic" }),
+          ).toHaveAttribute("aria-pressed", "true");
+
+          s.fire(formSlot, "submit", filled(provider, entries));
+          expect(s.pending[0]?.command.args).toMatchObject({
+            environmentId,
+            automatic: true,
+            payload: { provider, url: "https://app.acme.test/hooks", ...sent },
+          });
+          s.expect(
+            HtmlLocator.role("button", { name: "Opening " + title + "…" }),
+          ).toHaveAttribute("data-loading", "");
+
+          // The address is handed to the browser: until it leaves, the button
+          // says where it is going, so a second press is not invited.
+          s.resolve(SetupProvider, ProviderMessage.Redirecting()).expectExact(
+            AwaitProviderNavigation,
+          );
+          s.expect(
+            HtmlLocator.role("button", { name: "Opening " + title + "…" }),
+          ).toHaveAttribute("data-loading", "");
+          s.expect(signIn).toBeAbsent();
+          s.resolve(
+            AwaitProviderNavigation,
+            ProviderMessage.Failed({ message: "Try sign-in again." }),
+          );
+          s.expect(alert).toHaveText("Try sign-in again.");
+          s.expect(signIn).toHaveAttribute("data-loading", false);
+          s.expect(
+            HtmlLocator.role("button", { name: "Manual" }),
+          ).toHaveAttribute("disabled", false);
+        }),
+    );
+
+    it.effect(
+      title + " sign-in that fails says why, and can be tried again",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* form(provider, oauth);
+          s.fire(formSlot, "submit", filled(provider, entries));
+          s.resolve(
+            SetupProvider,
+            ProviderMessage.Failed({
+              message:
+                "OAuth is unavailable for this provider here. Use manual setup.",
+            }),
+          );
+          s.expect(alert).toHaveText(/Use manual setup/);
+          s.expect(signIn).toHaveCount(1);
+          s.expect(signIn).toHaveAttribute("data-loading", false);
+
+          // Manual setup stays one press away, and the alert goes with it.
+          s.click(HtmlLocator.role("button", { name: "Manual" }));
+          s.expect(alert).toBeAbsent();
+          s.expect(signIn).toBeAbsent();
+          s.fire(formSlot, "submit", filled(provider, []));
+          expect(s.pending[0]?.command.args).toMatchObject({
+            automatic: false,
+            payload: { provider },
+          });
+          expect(s.pending[0]?.command.args).not.toHaveProperty(
+            "payload.sandbox",
+          );
+          s.resolve(
+            SetupProvider,
+            ProviderMessage.Connected({
+              result: {
+                source: provider,
+                destination: "app",
+                provider,
+                endpoint: "https://in.acme.test/in/k3x9/" + provider,
+                registered: false,
+                events: [],
+                instructions: "",
+              },
+            }),
+          );
+          s.expect(
+            HtmlLocator.role("link", { name: "Set signing secret" }),
+          ).toExist();
+        }),
+    );
+
+    it.effect(
+      "where " +
+        title +
+        " sign-in is unavailable, the form says so and sets up by hand",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* form(provider, []);
+          s.expect(signIn).toBeAbsent();
+          s.expect(HtmlLocator.role("button", { name: "Manual" })).toBeAbsent();
+          s.expect(
+            Locator.text(title + " sign-in is unavailable here.", {
+              exact: false,
+            }),
+          ).toExist();
+          s.expect(
+            HtmlLocator.role("button", { name: "Create protected endpoint" }),
+          ).toHaveAttribute("type", "submit");
+        }),
+    );
+  }
+
+  it.effect(
+    "GitHub sign-in without a repository asks for one and sends nothing",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* form("github", ["github"]);
+        s.fire(formSlot, "submit", filled("github", [["repo", "demo"]]));
+        expect(s.pending).toEqual([]);
+        s.expect(alert).toHaveText(
+          "Enter the GitHub repository as owner/repo.",
         );
       }),
   );

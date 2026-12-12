@@ -102,7 +102,7 @@ import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import { Provider, catalogue } from "@durablehooks/api/Providers";
 import { GetProviders } from "../../queries/GetProviders.ts";
-import { ProviderForm } from "./ProviderForm.ts";
+import { ProviderSetup } from "./ProviderForm.ts";
 import { SourceMark, ProviderMark } from "../../components/Provider.ts";
 import * as DestinationHealth from "../../domain/DestinationHealth.ts";
 import * as NotInConfig from "../../domain/NotInConfig.ts";
@@ -1049,22 +1049,16 @@ export const ConnectionsPageNoDeps = Html.component({
                             "Choose a provider for signed webhooks, or use a custom webhook to route any source.",
                           )
                       : provider
-                        ? ProviderForm(h, {
-                            key: provider,
-                            props: {
+                        ? ProviderSetup(
+                            h,
+                            {
                               provider,
                               environmentId,
                               via,
                               destinations: Setup.destinationsOf(applied),
-                              oauth:
-                                !local &&
-                                AsyncResult.isSuccess(h.queries.providers)
-                                  ? (h.queries.providers.value.find(
-                                      (item) => item.name === provider,
-                                    )?.oauth ?? [])
-                                  : [],
                             },
-                          })
+                            local ? undefined : h.queries.providers,
+                          )
                         : ConnectForm(h, {
                             key: `connect:${source ?? ""}`,
                             props: {

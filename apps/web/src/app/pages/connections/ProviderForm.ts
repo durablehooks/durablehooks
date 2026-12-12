@@ -1,6 +1,12 @@
 /** One form for the provider catalogue. The provider handles sign-in.
- * Only a manual setup stays here to show its endpoint. */
+ * Only a manual setup stays here to show its endpoint.
+ *
+ * "Sign in with …" names only the submit button that starts the provider's
+ * approval. Choosing between that and manual setup is a separate control
+ * labelled by method, because a toggle that read "Sign in with Polar" was
+ * already selected and pressing it did nothing. */
 import {
+  type Catalogue,
   ConnectionResult,
   Provider,
   providers,
@@ -12,10 +18,12 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Effect, Layer, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Button, buttonVariants } from "#ui/button";
 import { inputVariants } from "#ui/input";
 import { Hint } from "#ui/label";
+import { Segmented, SegmentedButton } from "#ui/segmented";
 import { Copyable } from "../../components/Copyable.ts";
 import { payloadOf } from "../../components/ConnectForm.ts";
 import { ProviderName } from "../../components/Provider.ts";
@@ -34,6 +42,18 @@ export const ProviderMessage = UiSchema.TaggedEnum({
   Connected: { result: ConnectionResult },
   Failed: { message: Schema.String },
 });
+
+const navigationFailed = ProviderMessage.Failed({
+  message: "If sign-in didn’t open, try again or choose Manual.",
+});
+
+// A navigation can be cancelled or leave this page in the back/forward
+// cache. The form must also recover when the browser never unloads it.
+export const AwaitProviderNavigation = Command.make(
+  "routing/AwaitProviderNavigation",
+  { mode: "switch" },
+  () => Effect.as(Effect.sleep("5 seconds"), navigationFailed),
+);
 
 export class SetupProvider extends Command.Service<SetupProvider>()(
   "routing/SetupProvider",
@@ -56,8 +76,12 @@ export class SetupProvider extends Command.Service<SetupProvider>()(
           ? api.routing.authorize({ params: { environmentId }, payload }).pipe(
               Effect.match({
                 onSuccess: (link) => {
-                  globalThis.location.assign(link.url);
-                  return ProviderMessage.Redirecting();
+                  try {
+                    globalThis.location.assign(link.url);
+                    return ProviderMessage.Redirecting();
+                  } catch {
+                    return navigationFailed;
+                  }
                 },
                 onFailure: (error) =>
                   ProviderMessage.Failed({
@@ -83,7 +107,10 @@ export const ProviderFormNoDeps = Html.component({
   props: Schema.Struct({
     provider: Provider,
     environmentId: EnvironmentId,
-    oauth: Schema.Array(OAuthApp),
+    oauth: Schema.Union([
+      Schema.Array(OAuthApp),
+      Schema.Literals(["pending", "failed"]),
+    ]),
     via: Schema.NullOr(Schema.Literal("listen")),
     destinations: Schema.Array(
       Schema.Struct({ name: Schema.String, url: Schema.String }),
@@ -104,11 +131,14 @@ export const ProviderFormNoDeps = Html.component({
   }),
   update: {
     ChoseMode: ($, { automatic }) => $.evolve({ automatic, error: null }),
-    Redirecting: ($) => $.evolve({ error: null }),
+    Redirecting: ($) =>
+      $.evolve({ error: null }).run(AwaitProviderNavigation.make()),
     Submitted: ($, { payload, automatic }) => {
       const error = problem(payload, automatic);
-      if (error) return $.evolve({ error });
-      return $.evolve({ error: null }).run(
+      // Keep a manual submission manual even if the automatic setup lookup
+      // completes while the form is in flight or waiting for a correction.
+      if (error) return $.evolve({ automatic, error });
+      return $.evolve({ automatic, error: null }).run(
         SetupProvider.make({
           environmentId: $.props.environmentId,
           payload,
@@ -122,9 +152,12 @@ export const ProviderFormNoDeps = Html.component({
   view: (h, model) => {
     const { provider, environmentId, destinations, via } = h.props;
     const { result } = model;
-    const automatic = model.automatic && h.props.oauth.length > 0;
+    const options = h.props.oauth;
+    const oauth = typeof options === "string" ? [] : options;
+    const automatic = model.automatic && oauth.length > 0;
     const info = providers[provider];
-    const busy = h.isRunning(SetupProvider);
+    const busy =
+      h.isRunning(SetupProvider) || h.isRunning(AwaitProviderNavigation);
     const line = cn("grid min-w-0 gap-1.5 text-sm font-medium");
     const hint = cn("text-xs leading-relaxed text-muted-foreground");
     const docs = h.a
@@ -305,19 +338,33 @@ export const ProviderFormNoDeps = Html.component({
             ),
         ),
         h.div.class(cn("grid gap-3 rounded-lg bg-muted/50 p-3")).children(
-          h.props.oauth.length > 0 &&
-            h.div.class(cn("flex gap-1")).children(
-              [true, false].map((auto) =>
-                Button(h, {
-                  variant: auto === automatic ? "outline" : "ghost",
-                  size: "sm",
-                  props: { type: "button", disabled: busy },
-                  onPress: ProviderMessage.ChoseMode({ automatic: auto }),
-                })
-                  .attr("aria-pressed", auto === automatic ? "true" : "false")
-                  .children(auto ? "Sign in with " + info.title : "Manual"),
-              ),
-            ),
+          oauth.length > 0
+            ? Segmented(h, { label: "Setup" }).children(
+                [true, false].map((auto) =>
+                  SegmentedButton(h, { current: auto === automatic })
+                    .key(auto ? "automatic" : "manual")
+                    .attr("disabled", busy ? "" : undefined)
+                    .on("click", () =>
+                      ProviderMessage.ChoseMode({ automatic: auto }),
+                    )
+                    .children(auto ? "Automatic" : "Manual"),
+                ),
+              )
+            : options === "pending"
+              ? h.p
+                  .class(hint)
+                  .attr("role", "status")
+                  .children("Checking sign-in options…")
+              : options === "failed"
+                ? h.p
+                    .class(hint)
+                    .attr("role", "alert")
+                    .children(
+                      "Could not load sign-in options. Set up manually or reload to try again.",
+                    )
+                : h.p
+                    .class(hint)
+                    .children(info.title + " sign-in is unavailable here."),
           automatic
             ? h.div.class(cn("grid gap-3")).children(
                 provider === "github"
@@ -335,11 +382,11 @@ export const ProviderFormNoDeps = Html.component({
                         .class(inputVariants())
                         .attr("name", "mode")
                         .children(
-                          h.props.oauth.includes("polar-sandbox") &&
+                          oauth.includes("polar-sandbox") &&
                             h.option
                               .attr("value", "sandbox")
                               .children("Sandbox"),
-                          h.props.oauth.includes("polar") &&
+                          oauth.includes("polar") &&
                             h.option
                               .attr("value", "production")
                               .children("Production"),
@@ -369,10 +416,12 @@ export const ProviderFormNoDeps = Html.component({
             .attr("role", "alert")
             .children(model.error),
         Button(h, { loading: busy, props: { type: "submit" } }).children(
-          busy
-            ? "Connecting…"
-            : automatic
-              ? "Continue to " + info.title
+          automatic
+            ? busy
+              ? "Opening " + info.title + "…"
+              : "Sign in with " + info.title
+            : busy
+              ? "Creating…"
               : "Create protected endpoint",
         ),
       );
@@ -381,3 +430,22 @@ export const ProviderFormNoDeps = Html.component({
 export const ProviderForm = ProviderFormNoDeps.pipe(
   Component.provide(SetupProvider.layer),
 );
+
+/** An empty catalogue is meaningful only after a successful lookup. A
+ * stack without sign-in always supports manual setup. */
+export const ProviderSetup = <M>(
+  h: Html.H<M>,
+  props: Omit<Component.Props<typeof ProviderFormNoDeps>, "oauth">,
+  lookup:
+    AsyncResult.AsyncResult<typeof Catalogue.Type, Failure.Failure> | undefined,
+) => {
+  const oauth = !lookup
+    ? []
+    : AsyncResult.isInitial(lookup)
+      ? "pending"
+      : AsyncResult.isFailure(lookup)
+        ? "failed"
+        : (lookup.value.find((item) => item.name === props.provider)?.oauth ??
+          []);
+  return ProviderForm(h, { key: props.provider, props: { ...props, oauth } });
+};
