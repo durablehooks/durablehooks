@@ -69,7 +69,7 @@ operator sees), `secrets-key.test.ts` (a rotation, as an operator does it and
 without the walk); from
 outside by the journeys
 `e2e/journeys/local/verification.test.ts`, `listen.test.ts` and
-`dashboard-signatures.test.ts`; and by `bun test acme`.
+`dashboard-signatures.e2e.ts`; and by `bun test acme`.
 
 Every claim about how Cloudflare, Alchemy or Effect behaves that has not
 been run carries **[untested]**.

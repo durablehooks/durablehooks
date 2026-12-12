@@ -5,11 +5,17 @@
   "description": "End-to-end tests that use Durablehooks from outside, as a person does, and Acme, the outside world they talk to.",
   "license": "Apache-2.0",
   "type": "module",
+  "scripts": {
+    "browser:install": "E2E_TELEMETRY_DISABLED=1 bun --bun e2e-web install chromium"
+  },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@types/bun": "catalog:"
+    "@e2e-dev/core": "catalog:",
+    "@e2e-dev/web": "catalog:",
+    "@types/bun": "catalog:",
+    "e2e": "catalog:"
   }
 }

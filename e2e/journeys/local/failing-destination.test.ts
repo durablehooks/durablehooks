@@ -22,7 +22,7 @@
  * Proven a layer down: a delivery that fails once and is delivered on its
  * retry, and the issue a failing destination opens and a success resolves
  * (`test/integration/deliver.test.ts`; the Issues badge in the dashboard is
- * `dashboard-replay.test.ts`'s); the alert posted to a webhook when it opens
+ * `dashboard-replay.e2e.ts`'s); the alert posted to a webhook when it opens
  * and is resolved (`test/integration/alerts.test.ts`,
  * `apps/environment/test/Alerts.test.ts`,
  * `apps/cli/test/AlertsFormat.test.ts`); and, as expected failures, that a

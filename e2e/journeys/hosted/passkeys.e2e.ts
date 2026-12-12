@@ -15,47 +15,42 @@
  * nobody in.
  *
  * The browser's passkey device is Chrome's virtual authenticator
- * (`support/Chrome.ts`, `addAuthenticator`), which says yes to every sheet
+ * (`support/Page.ts`, `addAuthenticator`), which says yes to every sheet
  * at once. It is this page's, in this Chrome, so each journey here is one
  * browser throughout.
- *
- * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
- * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
-import { expect } from "bun:test";
+import { expect } from "e2e";
 import { Effect } from "effect";
-import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
 import {
   addPasskey,
-  inChrome,
+  browserJourney,
   openedEnvironment,
   press,
   signInToDashboard,
   signOut,
   submit,
-} from "../../support/InChrome.ts";
+} from "../../support/BrowserJourney.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
 const owner = Owner.once();
 
-inChrome(
+browserJourney(
   "a person adds a passkey, signs in with it alone to approve dh login, and once it is removed it signs nobody in",
-  (chromePath) =>
+  (page) =>
     Effect.gen(function* () {
       const hosted = yield* HostedStack;
       const { email } = yield* owner;
       const name = `Journey key ${yield* Names.word(6)}`;
-      const page = yield* Chrome.launch(chromePath);
-      const authenticator = yield* page.addAuthenticator;
 
       // Signed in with the password, they add a passkey in Settings.
       const environment = yield* signInToDashboard(page, hosted.webUrl, {
         email,
         password: Owner.password,
       });
+      const authenticator = yield* page.addAuthenticator;
       yield* addPasskey(page, hosted.webUrl, environment, name);
       expect(yield* authenticator.passkeys).toBe(1);
 

@@ -1,6 +1,6 @@
 /**
- * A temporary directory for one end-to-end run: process logs, the CLI's
- * config directories, Chrome profiles and screenshots.
+ * A temporary directory for one end-to-end run: process logs and the CLI's
+ * config directories. The browser runner keeps its own reports in .e2e/.
  *
  * It is removed when the run ends, unless a test failed or
  * `DURABLEHOOKS_E2E_KEEP=1`: then it is kept and its path printed, since the

@@ -158,10 +158,6 @@ jobs:
       fail-fast: false
       matrix:
         half: [local, hosted]
-    env:
-      # The runner image has Chrome; a missing one fails the journeys that
-      # open the dashboard instead of skipping them.
-      DURABLEHOOKS_E2E_REQUIRE_CHROME: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,12 +165,14 @@ jobs:
       - uses: $/.github/actions/setup
         with:
           bundles: "true"
+      - name: Install the browser pinned by the e2e web engine
+        run: bun run --cwd e2e browser:install --with-deps
       - name: End-to-end journeys
         run: bun run test:e2e "e2e/journeys/$HALF"
         env:
           HALF: ${{ matrix.half }}
-          # A failing run keeps its directory, with every process's log and
-          # Chrome's screenshots; put it where the upload below finds it.
+          # Only harness logs go to this directory. Browser traces can show
+          # credentials and stay in the job workspace.
           TMPDIR: ${{ runner.temp }}
       - name: Upload the run's logs
         if: ${{ failure() }}

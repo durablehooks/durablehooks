@@ -23,3 +23,6 @@ coverage/
 # Reference source for coding agents, cloned by `bun run repos:sync`.
 /repos/
 node_modules
+
+# Local browser reports, screen captures and traces.
+.e2e/

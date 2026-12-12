@@ -5,7 +5,7 @@
  * The documented promises:
  * - After `dh use local`, `dh` talks to the local stack and the local
  *   environment (CONTRIBUTING.md, "Run it locally"; README). Told nothing,
- *   it goes to the hosted service (`hosted/sign-in-page.test.ts`). On a
+ *   it goes to the hosted service (`hosted/sign-in-page.e2e.ts`). On a
  *   stack with sign-in off there is nothing to sign in to: `dh login` says
  *   so and stores nothing.
  * - `--json` prints the API's own encoding (CONTRIBUTING.md), and a command
