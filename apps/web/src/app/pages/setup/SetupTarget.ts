@@ -53,7 +53,8 @@ export const searchOf = (
   way: Setup.Way,
   provider: string | undefined,
 ): { readonly way: Setup.Way; readonly provider?: string } => {
-  const known = Setup.providers.find((each) => each.name === provider);
+  if (provider === "other") return { way, provider };
+  const known = Setup.providerOf(provider);
   return known === undefined ? { way } : { way, provider: known.name };
 };
 

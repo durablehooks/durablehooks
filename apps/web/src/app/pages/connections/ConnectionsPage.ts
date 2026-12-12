@@ -54,7 +54,7 @@ import type { DestinationActivity } from "@durablehooks/delivery/application/Act
 import { SourceOverview, SourcesOverview } from "@durablehooks/api/Sources";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import type { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
-import { Component, Head, UiSchema } from "@effect/ui";
+import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { AlertDialog } from "@effect/ui-kit";
 import { Schema } from "effect";
@@ -202,6 +202,7 @@ export const ConnectionsPageMessage = UiSchema.TaggedEnum({
   ClosedConnect: {},
   /** The form connected: the dialog closes. */
   Connected: {},
+  PreparedSource: { source: Schema.String },
 });
 
 /** A destination's health as a badge on the map. */
@@ -289,6 +290,18 @@ export const ConnectionsPageNoDeps = Html.component({
     ClickedConnect: ($, { source }) => $.evolve({ connecting: { source } }),
     ClosedConnect: ($) => $.evolve({ connecting: null }),
     Connected: ($) => $.evolve({ connecting: null }),
+    PreparedSource: ($, { source }) =>
+      $.evolve({ connecting: null }).run(
+        Router.push(
+          AppRoute,
+          AppRoute.Source({
+            params: {
+              environmentId: $.props.route.params.environmentId,
+              source,
+            },
+          }),
+        ).pipe(Command.asNoop),
+      ),
   },
   head: () => [Head.title("Connections")],
   view: (h, model) => {
@@ -1064,13 +1077,20 @@ export const ConnectionsPageNoDeps = Html.component({
                             props: {
                               environmentId,
                               source,
+                              ...(source === null
+                                ? { verify: "choose" as const }
+                                : {}),
                               via,
                               destinations: Setup.destinationsOf(applied),
                               pushed,
                             },
                             onEmit: {
-                              Connected: () =>
-                                ConnectionsPageMessage.Connected(),
+                              Connected: (event) =>
+                                event.verify !== undefined
+                                  ? ConnectionsPageMessage.PreparedSource({
+                                      source: event.source,
+                                    })
+                                  : ConnectionsPageMessage.Connected(),
                             },
                           }),
                     !provider &&

@@ -107,7 +107,7 @@ browserJourney(
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
         yield* confirmOnPage(page, email);
-        yield* page.says("Waiting for a webhook…", "30 seconds");
+        yield* page.says("Connect your first webhook", "30 seconds");
         const production = yield* page.address;
         const trigger = 'button[aria-label^="Environment:"]';
 
@@ -134,7 +134,7 @@ browserJourney(
           address,
         )?.[1];
         expect(environment).toBeDefined();
-        yield* page.says("Waiting for a webhook…", "30 seconds");
+        yield* page.says("Connect your first webhook", "30 seconds");
         // The live region starts empty. Presence can answer after the
         // setup page is already waiting for a webhook.
         expect(
@@ -143,6 +143,8 @@ browserJourney(
 
         // A webhook, sent with the command the page shows, to this
         // environment's own address.
+        yield* page.click('a[href*="way=curl"]');
+        yield* page.says("Waiting for a webhook…");
         const curl = yield* page.shows(
           "[data-step=send] [data-slot=command] pre",
         );
@@ -321,7 +323,7 @@ browserJourney(
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
         yield* confirmOnPage(page, email);
-        yield* page.says("Waiting for a webhook…", "30 seconds");
+        yield* page.says("Connect your first webhook", "30 seconds");
         const production = /^\/app\/env\/(env_[0-9A-Z]{26})\/setup/.exec(
           yield* page.address,
         )?.[1];
@@ -365,7 +367,12 @@ browserJourney(
             ).toMatch(/\/workspaces\/[^/]+\/environments\/local$/);
             // Get started of the local one, which does not offer it again,
             // and the bar names it.
-            yield* page.says("Waiting for a webhook…", "30 seconds");
+            yield* page.shows(
+              provider === "polar"
+                ? "[data-slot=provider-form]"
+                : "[data-slot=connect-form]",
+            );
+            yield* page.says("dh listen");
             yield* page.shows("[data-slot=machine-status]:not(:empty)");
             expect(yield* page.visible("[data-slot=setup-target]")).toBe(false);
             return /^\/app\/env\/(env_[0-9A-Z]{26})\//.exec(address)?.[1];

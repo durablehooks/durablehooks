@@ -19,6 +19,7 @@
  * page is Live, and otherwise read again by what this invalidates.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Effect, Layer, Predicate, Schema } from "effect";
@@ -27,10 +28,11 @@ import { Button } from "#ui/button";
 import { Code } from "#ui/code";
 import { inputVariants } from "#ui/input";
 import { Hint } from "#ui/label";
+import { TextLink } from "#ui/link";
 import { field } from "../domain/Form.ts";
 import * as Local from "../domain/Local.ts";
 import * as Setup from "../domain/Setup.ts";
-import { RoutingTag, unlessPushed } from "../queries/tags.ts";
+import { RoutingTag, unlessPushed, VerificationTag } from "../queries/tags.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 
@@ -38,22 +40,26 @@ import * as Failure from "../services/Failure.ts";
 const Field = Schema.Literals(["source", "url", "form"]);
 type Field = typeof Field.Type;
 
+const connected = {
+  source: Schema.String,
+  destination: Schema.String,
+  url: Schema.String,
+  verify: Schema.optionalKey(PresetName),
+};
+const isPreset = Schema.is(PresetName);
+
 export const ConnectFormEvents = UiSchema.TaggedEnum({
   /** The source is connected to the destination, as routing now has it. */
-  Connected: {
-    source: Schema.String,
-    destination: Schema.String,
-    url: Schema.String,
-  },
+  Connected: connected,
 });
 
 export const ConnectFormMessage = UiSchema.TaggedEnum({
-  SubmittedConnect: { source: Schema.String, url: Schema.String },
-  SucceededConnect: {
+  SubmittedConnect: {
     source: Schema.String,
-    destination: Schema.String,
     url: Schema.String,
+    method: Schema.optionalKey(Schema.String),
   },
+  SucceededConnect: connected,
   FailedConnect: { field: Field, message: Schema.String },
 });
 
@@ -104,9 +110,7 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
   {
     args: {
       environmentId: EnvironmentId,
-      source: Schema.String,
-      destination: Schema.String,
-      url: Schema.String,
+      ...connected,
       via: Schema.NullOr(Schema.Literal("listen")),
       /** Routing has the destination already: it is named, not added. */
       existing: Schema.Boolean,
@@ -114,17 +118,31 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
       pushed: Schema.Boolean,
     },
     success: ConnectFormMessage,
-    invalidates: ({ pushed }) => unlessPushed(pushed, [RoutingTag]),
+    invalidates: ({ pushed, verify }) =>
+      verify === undefined
+        ? unlessPushed(pushed, [RoutingTag])
+        : [RoutingTag, VerificationTag],
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, source, destination, url, via, existing }) =>
+      return ({
+        environmentId,
+        source,
+        destination,
+        url,
+        via,
+        existing,
+        verify,
+      }) =>
         api.routing
           .connect({
             params: { environmentId },
-            payload: payloadOf({ source, destination, url, via, existing }),
+            payload: {
+              ...payloadOf({ source, destination, url, via, existing }),
+              ...(verify === undefined ? {} : { verify }),
+            },
           })
           .pipe(
             Effect.match({
@@ -133,6 +151,7 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
                   source,
                   destination,
                   url,
+                  ...(verify === undefined ? {} : { verify }),
                 }),
               onFailure: (error) =>
                 ConnectFormMessage.FailedConnect({
@@ -151,6 +170,11 @@ export const ConnectFormNoDeps = Html.component({
     environmentId: EnvironmentId,
     /** The source to connect, fixed; `null` for a field to type it in. */
     source: Schema.NullOr(Schema.String),
+    /** Fixed for a known provider, chosen explicitly for a custom one.
+     * Omitted for the sample and for routes already configured. */
+    verify: Schema.optionalKey(
+      Schema.Union([PresetName, Schema.Literal("choose")]),
+    ),
     /** `listen`: the destination is added for a machine running `dh listen`. */
     via: Schema.NullOr(Schema.Literal("listen")),
     /** Routing's destinations now, so a name is reused or not taken. */
@@ -172,7 +196,17 @@ export const ConnectFormNoDeps = Html.component({
 }).make({
   init: () => ({ error: null }),
   update: {
-    SubmittedConnect: ($, { source, url }) => {
+    SubmittedConnect: ($, { source, url, method }) => {
+      const verify = $.props.verify === "choose" ? method : $.props.verify;
+      if (
+        $.props.verify === "choose" &&
+        verify !== "unsigned" &&
+        !isPreset(verify)
+      ) {
+        return $.evolve({
+          error: { field: "form", message: "Choose how to verify the sender." },
+        });
+      }
       const typed = ($.props.source ?? source).trim();
       const address = url.trim();
       const destination = Setup.destinationName($.props.destinations, address);
@@ -180,6 +214,7 @@ export const ConnectFormNoDeps = Html.component({
         ConnectDestination.make({
           environmentId: $.props.environmentId,
           source: typed,
+          ...(isPreset(verify) ? { verify } : {}),
           destination,
           url: address,
           via: $.props.via,
@@ -190,19 +225,20 @@ export const ConnectFormNoDeps = Html.component({
         }),
       );
     },
-    SucceededConnect: ($, connected) =>
+    SucceededConnect: ($, { source, destination, url, verify }) =>
       $.evolve({ error: null }).emit(
         ConnectFormEvents.Connected({
-          source: connected.source,
-          destination: connected.destination,
-          url: connected.url,
+          source,
+          destination,
+          url,
+          ...(verify === undefined ? {} : { verify }),
         }),
       ),
     FailedConnect: ($, { field: about, message }) =>
       $.evolve({ error: { field: about, message } }),
   },
   view: (h, model) => {
-    const { source, via } = h.props;
+    const { source, via, verify } = h.props;
     const connecting = h.isRunning(ConnectDestination);
     const errorOf = (about: Field) =>
       model.error !== null &&
@@ -216,9 +252,39 @@ export const ConnectFormNoDeps = Html.component({
         ConnectFormMessage.SubmittedConnect({
           source: field(entries, "source"),
           url: field(entries, "url"),
+          ...(verify === "choose" ? { method: field(entries, "verify") } : {}),
         }),
       )
       .children(
+        verify === "choose" &&
+          h.div.class(cn("mb-4 grid gap-1.5")).children(
+            h.label.class(cn("grid gap-1.5 text-sm font-medium")).children(
+              "How does the sender sign webhooks?",
+              h.select
+                .class(inputVariants())
+                .attrs({ name: "verify", required: "" })
+                .children(
+                  h.option
+                    .attr("value", "")
+                    .children("Choose a signature method"),
+                  Setup.providers.map((preset) =>
+                    h.option
+                      .key(preset.name)
+                      .attr("value", preset.name)
+                      .children(preset.title),
+                  ),
+                  h.option
+                    .attr("value", "unsigned")
+                    .children("No check at Durablehooks"),
+                ),
+            ),
+            Hint(h).children(
+              "Without a check, anyone with the URL can send events to your app. ",
+              TextLink(h, { href: "/docs/verifying-signatures" }).children(
+                "Use a custom HMAC or token",
+              ),
+            ),
+          ),
         h.div
           .class(
             cn(
@@ -231,8 +297,10 @@ export const ConnectFormNoDeps = Html.component({
                   .class(inputVariants({ class: cn("w-40 max-sm:w-full") }))
                   .attrs({
                     name: "source",
+                    value: isPreset(verify) ? verify : undefined,
+                    required: "",
                     "aria-label": "Source",
-                    placeholder: "stripe",
+                    placeholder: "Source name",
                     "aria-invalid":
                       model.error?.field === "source" ? "true" : undefined,
                   })
@@ -245,6 +313,7 @@ export const ConnectFormNoDeps = Html.component({
               .class(inputVariants({ class: cn("min-w-0 flex-1 basis-64") }))
               .attrs({
                 name: "url",
+                required: "",
                 inputmode: "url",
                 "aria-label": "Your app's URL",
                 placeholder:
@@ -258,7 +327,13 @@ export const ConnectFormNoDeps = Html.component({
             Button(h, {
               loading: connecting,
               props: { type: "submit" },
-            }).children(connecting ? "Connecting…" : "Connect"),
+            }).children(
+              connecting
+                ? "Connecting…"
+                : isPreset(verify)
+                  ? "Create protected endpoint"
+                  : "Connect",
+            ),
           ),
         errorOf("source"),
         errorOf("url"),

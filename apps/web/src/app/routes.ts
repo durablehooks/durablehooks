@@ -98,14 +98,14 @@ export const AppRoute = Route.union({
   }),
   /**
    * Get started: from a new environment to its first delivered webhook.
-   * How the first webhook is sent is in the address (`way`, `curl` when it
+   * How the first webhook is sent is in the address (`way`, `provider` when it
    * does not say), and for a provider, which (`provider`, a preset's name).
    */
   Setup: Route.make("/env/:environmentId/setup", {
     params: environment,
     search: {
       way: Way.pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed("curl" as const)),
+        Schema.withDecodingDefaultKey(Effect.succeed("provider" as const)),
       ),
       provider: Schema.optional(Schema.String),
     },

@@ -69,9 +69,9 @@ export const providers: ReadonlyArray<Provider> = Presets.presetNames.map(
   },
 );
 
-/** The provider the address names, or the first when it names none known. */
-export const providerOf = (name: string | undefined): Provider =>
-  providers.find((each) => each.name === name) ?? (providers[0] as Provider);
+/** Only a known choice can determine how an endpoint verifies. */
+export const providerOf = (name: string | undefined): Provider | undefined =>
+  providers.find((each) => each.name === name);
 
 // The steps.
 

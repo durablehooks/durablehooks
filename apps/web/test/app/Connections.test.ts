@@ -187,6 +187,7 @@ describe("adding a destination from Connections", () => {
       expect(formProps(s.view)).toEqual({
         environmentId,
         source: null,
+        verify: "choose",
         via: null,
         destinations: [{ name: "billing", url: "https://api.acme.test/hooks" }],
         pushed: true,
