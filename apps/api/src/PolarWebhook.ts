@@ -1,3 +1,4 @@
+import { workspaceOf } from "@durablehooks/billing/domain/Subscription";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import {
   DateTime,
@@ -88,7 +89,7 @@ export const route = <E>(
       if (customer.organization_id !== organization) return answer(403);
       yield* accept(
         id,
-        customer.external_id,
+        workspaceOf(customer.external_id),
         DateTime.toEpochMillis(yield* DateTime.now),
       );
       return answer(202);

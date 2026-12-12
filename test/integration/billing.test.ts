@@ -76,7 +76,7 @@ const polar = Bun.serve({
         ? {}
         : ((await request.json()) as Record<string, unknown>);
     const path = url.pathname;
-    const last = path.split("/").at(-1) ?? "";
+    const last = decodeURIComponent(path.split("/").at(-1) ?? "");
     const missing = () => new Response(null, { status: 404 });
     if (path.startsWith("/v1/customers/")) {
       const creating = path === "/v1/customers/" && payload["type"] === "team";

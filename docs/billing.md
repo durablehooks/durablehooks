@@ -77,10 +77,11 @@ the batch is settled without terms, so what each environment keeps of
 them stays as it was until its next report. The object keeps the terms
 before it settles the hours, so terms it could not keep leave the report
 unsettled, to be sent again and told again. Two batches may settle one
-environment out of order: each batch's terms carry when it began reading
-(`decidedAt`), and the object passes over terms decided before the newest
-it was told (`Limiting.tell`), so an older read never undoes a newer
-refusal; a new period's are decided later and always kept. The object
+environment out of order. The object persists the plan revision, period
+start and decision time alongside its limits. Within one revision and
+period, usage can only increase, so a refusal survives a lower snapshot.
+New revisions can release it immediately. Decisions without a plan use
+their timestamp. The object
 stores the last terms it kept (one row) and acts on them:
 
 - **Refused.** `receive` refuses with `AllowanceReached` before anything
@@ -208,8 +209,12 @@ and billed, when they were created. The prices rest on those numbers.
 
 ## Taking payments
 
-The API creates a Polar team customer per workspace, keyed by the workspace
-ID. The first confirmed owner to start checkout becomes its billing owner.
+The API creates a Polar team customer for each subscription lifecycle.
+The first uses the workspace ID. After lapse, checkout uses a new team
+keyed by workspace ID and cycle number. Usage goes to the original Polar
+customer ID so a delayed send cannot follow the workspace to a new team.
+Keep product switching and new purchases outside Durablehooks disabled.
+A returning payer may need support to find invoices on a retired team. The first confirmed owner to start checkout becomes its billing owner.
 Only that person, while still a confirmed owner, can open the hosted portal
 or request changes. Admins and other owners can see the status. A transfer
 of the billing owner needs support. Checkout is reserved before the remote
@@ -231,7 +236,9 @@ last workspace ID. Watch the age of the last check in the control plane.
 
 Upgrade to Scale invoices the prorated difference immediately. Pro starts
 at renewal on a downgrade. Past due keeps paid terms. When the subscription
-ends, Free limits apply and the old history length survives for 14 days.
+ends, Free limits apply. History grace lasts 14 days from Polar's
+`ended_at`. If it is missing, use the earlier of the last known period
+end and the time the lapse was observed.
 An operator can grant a plan for 30 days in the UI (1–365 by API) or revoke
 it, with a reason in the operator log. Grants have no charge and cannot
 replace a subscription or outstanding checkout. Confirmed owners get mail

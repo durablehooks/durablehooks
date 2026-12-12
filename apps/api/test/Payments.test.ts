@@ -51,7 +51,7 @@ it.effect(
               }
               return "team";
             }),
-          current: () => Effect.succeed(null),
+          current: () => Effect.succeed({ subscription: null, endedAt: null }),
           checkout: () => Effect.succeed("https://polar.sh/checkout"),
           portal: () => Effect.die("unexpected portal"),
           change: () => Effect.void,

@@ -17,6 +17,7 @@ export const Subscription = Schema.Struct({
 });
 export type Subscription = typeof Subscription.Type;
 export const Details = Schema.Struct({
+  cycle: Schema.optionalKey(Schema.Int),
   subscription: Schema.NullOr(Subscription),
   grant: Schema.NullOr(Schema.Struct({ plan: Paid, until: Schema.Int })),
   grace: Schema.NullOr(Schema.Struct({ plan: Paid, until: Schema.Int })),
@@ -34,19 +35,37 @@ export const empty: Details = {
   customer: null,
 };
 
+/** Retire the entire team on lapse. Polar accepts events by customer,
+ * so even an in-flight export must address the retired team. */
+export const customerKey = (workspace: string, state: Details) =>
+  state.cycle ? workspace + ":cycle-" + state.cycle : workspace;
+export const workspaceOf = (key: string) => key.replace(/:cycle-[0-9]+$/, "");
+
 export const reconcile = (
   old: Details,
   subscription: Subscription | null,
   now: number,
+  endedAt?: number | null,
 ): Details => {
   if (subscription !== null)
     return { ...old, subscription, grant: null, grace: null, checkoutUntil: 0 };
   const grace =
     old.subscription === null
       ? old.grace
-      : { plan: old.subscription.plan, until: now + 14 * 86400000 };
+      : {
+          plan: old.subscription.plan,
+          until: Math.min(now, endedAt ?? old.subscription.end) + 14 * 86400000,
+        };
   return {
     ...old,
+    ...(old.subscription
+      ? {
+          cycle: (old.cycle ?? 0) + 1,
+          customer: null,
+          payer: null,
+          checkoutUntil: 0,
+        }
+      : {}),
     subscription: null,
     grace: grace !== null && grace.until > now ? grace : null,
     grant: old.grant !== null && old.grant.until > now ? old.grant : null,

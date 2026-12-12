@@ -78,7 +78,7 @@ export default class BillingWorker extends Cloudflare.Worker<BillingWorker>()(
     );
     const sweep = Effect.fn("Billing.sweep")(function* (
       at: number,
-      after = "",
+      after: string = "",
     ) {
       const ids = yield* repo.due(at, after);
       yield* Effect.forEach(ids, (id) => sender.send(id), {

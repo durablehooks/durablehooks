@@ -10,9 +10,9 @@
  * 4. Each environment gets its workspace's terms (`Terms.of`, billing's
  *    rule), in the shape its object takes (`apps/environment`'s `Terms`).
  *
- * Each is stamped with when this began (`decidedAt`), before anything is
- * read: a batch that read later decides later, and an environment keeps
- * the terms decided last, whatever order two batches' settles arrive in.
+ * Terms carry the plan revision and period. Within both, an environment
+ * keeps any refusal it has already received. The decision time orders
+ * unversioned terms, including when billing is switched off.
  *
  * An environment the ledger holds no workspace for gets the terms of no
  * plan, and so does every environment with billing off, which asks

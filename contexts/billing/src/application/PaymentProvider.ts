@@ -28,9 +28,10 @@ export class PaymentProvider extends Context.Service<
     readonly current: (
       customer: string,
       workspace: string,
-    ) => Call<Subscription | null>;
+      previous?: string,
+    ) => Call<{ subscription: Subscription | null; endedAt: number | null }>;
     readonly push: (
-      workspace: string,
+      customer: string,
       id: string,
       plan: Paid,
       quantity: number,

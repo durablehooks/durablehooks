@@ -2,6 +2,7 @@ import { BillingConflict } from "@durablehooks/api/Billing";
 import type { PaymentProvider } from "@durablehooks/billing/application/PaymentProvider";
 import type { SubscriptionRepository } from "@durablehooks/billing/application/SubscriptionRepository";
 import {
+  customerKey,
   reconcile,
   type Paid,
 } from "@durablehooks/billing/domain/Subscription";
@@ -60,8 +61,12 @@ export const make = (
         }
         const customer =
           d.customer ??
-          (yield* polar.customer(id, person.email, person.userId));
-        if (yield* polar.current(customer, id))
+          (yield* polar.customer(
+            customerKey(id, d),
+            person.email,
+            person.userId,
+          ));
+        if ((yield* polar.current(customer, customerKey(id, d))).subscription)
           return yield* conflict(
             "A subscription already exists. Refresh Usage.",
           );
@@ -93,7 +98,13 @@ export const make = (
         const { person, account, polar, web } = yield* owner(id, principal);
         if (!account.details.customer)
           return yield* conflict("This workspace has no billing account.");
-        return { url: yield* polar.portal(id, person.userId, web) };
+        return {
+          url: yield* polar.portal(
+            customerKey(id, account.details),
+            person.userId,
+            web,
+          ),
+        };
       },
       Effect.catchTag("PaymentFailure", (e) =>
         Effect.logWarning("Polar operation failed", e.operation).pipe(
@@ -107,7 +118,11 @@ export const make = (
         const d = account.details;
         if (!d.subscription || !d.customer)
           return yield* conflict("No subscription to change.");
-        const live = yield* polar.current(d.customer, id);
+        const { subscription: live } = yield* polar.current(
+          d.customer,
+          customerKey(id, d),
+          d.subscription.id,
+        );
         if (
           !live ||
           live.status !== "active" ||

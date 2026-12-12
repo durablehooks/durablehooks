@@ -5,6 +5,7 @@ import { DateTime, Effect, Context } from "effect";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { Catalog } from "../domain/Plan.ts";
 import {
+  customerKey,
   effective,
   period,
   reconcile,
@@ -49,11 +50,15 @@ export const collect = <E, R>(options: {
     if (previous) yield* ledger.remember(workspace, previous);
     if (old.customer && !provider)
       return yield* new PaymentFailure({ operation: "provider missing" });
-    const sub =
+    const { subscription: sub, endedAt } =
       old.customer && provider
-        ? yield* provider.current(old.customer, workspace)
-        : null;
-    const state = reconcile(old, sub, now);
+        ? yield* provider.current(
+            old.customer,
+            customerKey(workspace, old),
+            previous?.id,
+          )
+        : { subscription: null, endedAt: null };
+    const state = reconcile(old, sub, now, endedAt);
     const changed =
       before.revision < 0 || JSON.stringify(old) !== JSON.stringify(state);
     if (changed && !(yield* repo.save(before, state, now)))
@@ -81,11 +86,18 @@ export const collect = <E, R>(options: {
     if (sub) yield* ledger.remember(workspace, sub);
     for (const w of yield* ledger.windows(workspace, now)) {
       if (w.subscription === sub?.id) yield* ledger.reserve(w, now);
-      else if (w.closed === null) yield* ledger.close(w, now);
+      else if (
+        w.closed === null &&
+        (w.subscription === previous?.id || w.end <= now)
+      )
+        yield* ledger.close(
+          w,
+          w.subscription === previous?.id ? (endedAt ?? now) : now,
+        );
     }
-    if (sub && provider) {
+    if (sub && provider && old.customer) {
       for (const row of yield* ledger.pending(workspace, sub.id)) {
-        yield* provider.push(workspace, row.id, row.plan, row.quantity);
+        yield* provider.push(old.customer, row.id, row.plan, row.quantity);
         yield* ledger.sent(row.id, now);
       }
     }

@@ -77,6 +77,7 @@ const Subscription = Schema.Struct({
   customer_id: Id,
   product_id: Id,
   status: Schema.String,
+  ended_at: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
   current_period_start: Schema.DateTimeUtcFromString,
   current_period_end: Schema.DateTimeUtcFromString,
   cancel_at_period_end: Schema.Boolean,
@@ -210,7 +211,11 @@ export const make = (
         },
         "PATCH",
       ).pipe(Effect.asVoid),
-    current: Effect.fn("Polar.current")(function* (customerId, workspace) {
+    current: Effect.fn("Polar.current")(function* (
+      customerId,
+      workspace,
+      previous?: string,
+    ) {
       const c = yield* request(
         "customer",
         Customer,
@@ -240,7 +245,20 @@ export const make = (
       if (live.length > 1 || rows.pagination.max_page > 1)
         return yield* failure("multiple subscriptions");
       const s = live[0];
-      if (!s) return null;
+      if (!s) {
+        const ended = rows.items.find(
+          (x) => x.id === previous && x.customer_id === customerId,
+        );
+        if (previous && !ended) return yield* failure("subscription missing");
+        return {
+          subscription: null,
+          endedAt: ended?.ended_at
+            ? DateTime.toEpochMillis(ended.ended_at)
+            : null,
+        };
+      }
+      if (previous && previous !== s.id)
+        return yield* failure("replacement on retired team");
       const name = plan(s.product_id);
       const next = s.pending_update?.product_id
         ? plan(s.pending_update.product_id)
@@ -256,16 +274,19 @@ export const make = (
       )
         return yield* failure("subscription");
       return {
-        plan: name,
-        id: s.id,
-        status: s.status,
-        start,
-        end,
-        cancel: s.cancel_at_period_end,
-        next,
+        endedAt: null,
+        subscription: {
+          plan: name,
+          id: s.id,
+          status: s.status,
+          start,
+          end,
+          cancel: s.cancel_at_period_end,
+          next,
+        },
       } as const;
     }),
-    push: (workspace, id, name, quantity) =>
+    push: (customer, id, name, quantity) =>
       request(
         "usage",
         Schema.Struct({ inserted: Schema.Int, duplicates: Schema.Int }),
@@ -274,7 +295,7 @@ export const make = (
           events: [
             {
               name: config.events[name],
-              external_customer_id: workspace,
+              customer_id: customer,
               external_id: id,
               metadata: { quantity },
             },
