@@ -7,6 +7,7 @@
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { Attempt } from "../domain/Attempt.ts";
+import type { ClaimId } from "../domain/ClaimId.ts";
 import type { AttemptId } from "../domain/AttemptId.ts";
 import type { Delivery, DeliveryStatus } from "../domain/Delivery.ts";
 import type { DeliveryCounts } from "../domain/DeliveryCounts.ts";
@@ -16,9 +17,25 @@ import type { IssueStep } from "../domain/IssueStep.ts";
 import type { RequestId } from "../domain/RequestId.ts";
 import type { SentHeaders } from "../domain/SentHeaders.ts";
 
+/** Private dispatch state, never part of a delivery returned by the public API. */
+export interface WithClaim {
+  readonly delivery: Delivery;
+  readonly lastClaim: ClaimId | "fresh" | null;
+}
+
+export interface HandOut {
+  readonly headers: SentHeaders;
+  readonly claimId: ClaimId | null;
+  readonly previous: WithClaim["lastClaim"];
+}
+
 export class DeliveryRepository extends Context.Service<
   DeliveryRepository,
   {
+    readonly findWithClaim: (
+      id: DeliveryId,
+    ) => Effect.Effect<Option.Option<WithClaim>, PersistenceError>;
+
     readonly findById: (
       id: DeliveryId,
     ) => Effect.Effect<Option.Option<Delivery>, PersistenceError>;
@@ -141,7 +158,7 @@ export class DeliveryRepository extends Context.Service<
      */
     readonly oldestForMachine: (
       now: DateTime.Utc,
-    ) => Effect.Effect<Option.Option<Delivery>, PersistenceError>;
+    ) => Effect.Effect<Option.Option<WithClaim>, PersistenceError>;
 
     /**
      * Every pending delivery a machine sends, oldest first, whoever holds
@@ -190,7 +207,7 @@ export class DeliveryRepository extends Context.Service<
         readonly read: Delivery;
         readonly next: Delivery;
         readonly events: ReadonlyArray<DeliveryEvent>;
-        readonly handedOut?: SentHeaders;
+        readonly handedOut?: HandOut;
       }>,
     ) => Effect.Effect<ReadonlyArray<DeliveryId>, PersistenceError>;
 
@@ -222,13 +239,15 @@ export class DeliveryRepository extends Context.Service<
      * What the attempt did to its destination's issues (`issues`) is
      * stored with it: the issues as they now are, the delivery remembered
      * among those an issue counted, and the issues' events in the log.
+     * Returns false and writes nothing if another claim or settlement won.
      */
     readonly recordAttempt: (
+      before: WithClaim,
       delivery: Delivery,
       attempt: Attempt,
       at: DateTime.Utc,
       events: ReadonlyArray<DeliveryEvent>,
       issues: IssueStep,
-    ) => Effect.Effect<void, PersistenceError>;
+    ) => Effect.Effect<boolean, PersistenceError>;
   }
 >()("@durablehooks/delivery/application/DeliveryRepository") {}

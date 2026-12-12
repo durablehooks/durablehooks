@@ -37,6 +37,7 @@ const stackFrame = /^\s+at .+[:(]/m;
 const environment = "env_01M8F9MCJBW473FFFN7ETJA5S0";
 const requestId = "req_01M8F9MCJBW473FFFN7ETJA5S0";
 const deliveryId = "dlv_01M8F9MCJBW473FFFN7ETJA5S0";
+const listedId = "dlv_01M8F9MCJBW473FFFN7ETJA5S1";
 /** An environment the caller may not reach: every call about it is refused. */
 const notYours = "env_01M8F9MCJBW473FFFN7ETJA5S1";
 
@@ -127,13 +128,17 @@ beforeAll(async () => {
         );
       }
       if (
-        request.method === "POST" &&
-        path ===
-          `/v1/environments/${environment}/deliveries/${deliveryId}/replay`
+        (request.method === "POST" &&
+          path ===
+            `/v1/environments/${environment}/deliveries/${deliveryId}/replay`) ||
+        path === `/v1/environments/${environment}/deliveries` ||
+        path === `/v1/environments/${environment}/deliveries/${listedId}`
       ) {
         const at = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
         const delivery = new Delivery({
-          id: DeliveryId.make(deliveryId),
+          id: DeliveryId.make(
+            request.method === "POST" ? deliveryId : listedId,
+          ),
           environmentId: EnvironmentId.make(environment),
           requestId: RequestId.make(requestId),
           source: "billing",
@@ -152,8 +157,14 @@ beforeAll(async () => {
           dueAt: at,
           claimedUntil: null,
         });
+        const encoded = Schema.encodeSync(Schema.toCodecJson(Delivery))(
+          delivery,
+        );
+        if (request.method === "POST") return Response.json(encoded);
         return Response.json(
-          Schema.encodeSync(Schema.toCodecJson(Delivery))(delivery),
+          path.endsWith(listedId)
+            ? { delivery: encoded, attempts: [] }
+            : { items: [encoded], next: null },
         );
       }
       if (path === `/v1/environments/${environment}/deliveries/${deliveryId}`) {
@@ -534,6 +545,16 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
           },
         },
       },
+      {
+        id: 9,
+        method: "tools/call",
+        params: { name: "list_deliveries", arguments: {} },
+      },
+      {
+        id: 10,
+        method: "tools/call",
+        params: { name: "get_delivery", arguments: { deliveryId: listedId } },
+      },
     ]
       .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
       .join("\n") + "\n";
@@ -599,6 +620,15 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
   expect(messages.find((m) => m.id === 6)?.result).toMatchObject({
     structuredContent: { environmentId: environment, version: 1 },
   });
+  expect(new Set(messages.map((m) => m.id)).size).toBe(messages.length);
+  const summary = { deliveryId: listedId, requestId, attempts: 1 };
+  expect(messages.find((m) => m.id === 9)?.result).toMatchObject({
+    structuredContent: { items: [summary] },
+  });
+  expect(messages.find((m) => m.id === 10)?.result).toMatchObject({
+    structuredContent: summary,
+  });
+  expect(stdout).not.toContain("https://example.test/webhooks");
   expect(stderr.trim()).toBe(
     `→ ${environment} at http://localhost:${api.port}`,
   );

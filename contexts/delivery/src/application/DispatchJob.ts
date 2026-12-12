@@ -5,6 +5,7 @@
  * that build it to read one.
  */
 import { Schema } from "effect";
+import { ClaimId } from "../domain/ClaimId.ts";
 import { TimeoutSeconds } from "../domain/Delivery.ts";
 import { DeliveryId } from "../domain/DeliveryId.ts";
 import { HttpMethod } from "../domain/HttpMethod.ts";
@@ -16,6 +17,8 @@ export class DispatchJob extends Schema.Class<DispatchJob>(
   "@durablehooks/delivery/DispatchJob",
 )({
   deliveryId: DeliveryId,
+  /** Absent only for senders or environments predating claim tracking. */
+  claimId: Schema.optional(ClaimId),
   requestId: RequestId,
   /** Where to send it: its destination's URL as routing has it now. */
   url: Schema.NonEmptyString,

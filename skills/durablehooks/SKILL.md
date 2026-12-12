@@ -34,7 +34,7 @@ Check `dh --help` and the project's existing handler and test conventions.
    the handler after changing its secret configuration.
 6. With authorization, use `dh trigger <source> <event> --hosted -e <env> --wait --json`
    and `dh timeline <request> -e <env> --summary --json`. Check the effect in
-   the handler before claiming success. A late response from a previous send
-   can update the delivery even after a replay. Report IDs,
+   the handler before claiming success. For attempt history, pass the
+   `requestId` from `get_delivery` or `list_deliveries` to `get_timeline`. Report IDs,
    response codes and unresolved failures. Never paste payloads, URLs with
    credentials or billing links into chat. Confirm before production replay.

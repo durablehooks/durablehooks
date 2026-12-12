@@ -19,7 +19,7 @@ import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import * as DeliveryId from "@durablehooks/delivery/domain/DeliveryId";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import * as Firsts from "../src/Firsts.ts";
@@ -79,16 +79,19 @@ const nothingSaid = { first: false, earlierAt: null };
 const attempt = (deliveryId: DeliveryId.DeliveryId, outcome: AttemptOutcome) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    yield* deliveries.claim(deliveryId);
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis: 42,
-        outcome,
-      },
-      "dispatch",
-    );
+    const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId: job.claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 42,
+          outcome,
+        },
+        "dispatch",
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 const deliveryOf = (received: Effect.Success<typeof receive>) => {

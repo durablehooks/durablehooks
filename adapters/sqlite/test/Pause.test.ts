@@ -4,6 +4,7 @@
  * once it is resumed. Nothing is sent by any path while it is paused: not
  * a retry whose wait is over, and not a replay, which is stored and waits.
  */
+import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { describe, expect } from "bun:test";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
@@ -83,26 +84,33 @@ const serverError = new Responded({
 });
 
 /** Reports an attempt at a delivery the dispatcher has claimed. */
-const report = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
+const report = (
+  deliveryId: DeliveryId,
+  outcome: AttemptOutcome,
+  claimId: ClaimId | undefined,
+) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis: 12,
-        outcome,
-      },
-      "dispatch",
-    );
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 12,
+          outcome,
+        },
+        "dispatch",
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** Claims a delivery as the dispatcher would, and reports an attempt. */
 const attempt = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    yield* deliveries.claim(deliveryId);
-    return yield* report(deliveryId, outcome);
+    const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+    return yield* report(deliveryId, outcome, job.claimId);
   });
 
 /** What the queue was given, and empties it. */
@@ -245,9 +253,10 @@ describe("Pausing an environment", () => {
         const job = yield* deliveries.claim(deliveryId);
         yield* pauses.pause;
 
-        const settled = yield* deliveries.recordAttempt(
+        const { delivery: settled } = yield* deliveries.recordAttempt(
           {
             deliveryId,
+            claimId: Option.getOrThrow(job).claimId,
             startedAt: yield* DateTime.now,
             durationMillis: 12,
             outcome: new Responded({
@@ -309,10 +318,10 @@ describe("Retries and replays while paused", () => {
         const pauses = yield* Pauses;
         yield* TestClock.setTime(start);
         const deliveryId = yield* receiveFor(billing);
-        yield* deliveries.claim(deliveryId);
+        const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
         yield* pauses.pause;
 
-        const waiting = yield* report(deliveryId, serverError);
+        const waiting = yield* report(deliveryId, serverError, job.claimId);
 
         expect(waiting.status).toBe("pending");
         expect(waiting.attemptCount).toBe(1);
@@ -419,10 +428,11 @@ describe("Retries and replays while paused", () => {
         yield* TestClock.setTime(start);
         yield* Ref.set(listeners.listening, true);
         const deliveryId = yield* receiveFor(mine);
-        yield* deliveries.take;
+        const job = yield* deliveries.take;
         yield* deliveries.recordAttempt(
           {
             deliveryId,
+            claimId: Option.getOrThrow(job).claimId,
             startedAt: yield* DateTime.now,
             durationMillis: 12,
             outcome: ok,

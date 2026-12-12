@@ -396,6 +396,8 @@ export interface EnvironmentRpc {
    */
   readonly claimDelivery: (
     id: DeliveryId,
+    /** Omitted by older dispatchers, which must leave work for the sweep. */
+    supportsClaims?: true,
   ) => Effect.Effect<
     (typeof DispatchJobWire)["Encoded"] | null,
     EnvironmentGone | SigningUnavailable | PersistenceError,

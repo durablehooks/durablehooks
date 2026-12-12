@@ -14,6 +14,7 @@
  * alarm's askers keep their times (`Alarm.ts`, one key when a time moves)
  * and the milestones their marks, which are rows written too, and few.
  */
+import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { describe, expect } from "bun:test";
 import { Cancels } from "@durablehooks/delivery/application/Cancels";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
@@ -31,7 +32,7 @@ import { Intake, Limits } from "@durablehooks/delivery/domain/Limits";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { it } from "@durablehooks/testing/it";
 import { sql } from "drizzle-orm";
-import { Duration, Effect, Random, DateTime } from "effect";
+import { Duration, Effect, Random, DateTime, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { usageHours } from "../src/schema.ts";
@@ -112,18 +113,25 @@ const receive = (
 const claim = (id: DeliveryId) =>
   Effect.flatMap(Effect.service(Deliveries), (use) => use.claim(id));
 
-const attempt = (id: DeliveryId, outcome: AttemptOutcome) =>
+const attempt = (
+  id: DeliveryId,
+  outcome: AttemptOutcome,
+  claimId: ClaimId | undefined,
+) =>
   Effect.gen(function* () {
     const use = yield* Deliveries;
-    return yield* use.recordAttempt(
-      {
-        deliveryId: id,
-        startedAt: yield* DateTime.now,
-        durationMillis: 42,
-        outcome,
-      },
-      "dispatch",
-    );
+    return yield* use
+      .recordAttempt(
+        {
+          deliveryId: id,
+          claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 42,
+          outcome,
+        },
+        "dispatch",
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** Received, then each delivery claimed and delivered, a step at a time. */
@@ -133,8 +141,11 @@ const deliveredTo = (targets: ReadonlyArray<DeliveryTarget>) =>
     let claimed = 0;
     let attempted = 0;
     for (const id of received.value.deliveries) {
-      claimed += (yield* changes(claim(id))).rows;
-      attempted += (yield* changes(attempt(id, answered(200)))).rows;
+      const handout = yield* changes(claim(id));
+      claimed += handout.rows;
+      attempted += (yield* changes(
+        attempt(id, answered(200), Option.getOrThrow(handout.value).claimId),
+      )).rows;
     }
     return {
       receive: received.rows,
@@ -193,10 +204,22 @@ describe("Rows written", () => {
           const received = yield* changes(receive([billing]));
           const id = received.value.deliveries[0]!;
           const firstClaim = yield* changes(claim(id));
-          const failed = yield* changes(attempt(id, answered(503)));
+          const failed = yield* changes(
+            attempt(
+              id,
+              answered(503),
+              Option.getOrThrow(firstClaim.value).claimId,
+            ),
+          );
           yield* TestClock.adjust("1 second");
           const secondClaim = yield* changes(claim(id));
-          const deliveredRows = yield* changes(attempt(id, answered(200)));
+          const deliveredRows = yield* changes(
+            attempt(
+              id,
+              answered(200),
+              Option.getOrThrow(secondClaim.value).claimId,
+            ),
+          );
           expect(
             summed({
               receive: received.rows,
@@ -235,7 +258,9 @@ describe("Rows written", () => {
       const received = yield* changes(receive([billing], { test: true }));
       const id = received.value.deliveries[0]!;
       const claimed = yield* changes(claim(id));
-      const attempted = yield* changes(attempt(id, answered(200)));
+      const attempted = yield* changes(
+        attempt(id, answered(200), Option.getOrThrow(claimed.value).claimId),
+      );
       expect(
         summed({
           receive: received.rows,
@@ -259,7 +284,9 @@ describe("Rows written", () => {
         ),
       );
       const claimed = yield* changes(claim(id));
-      const attempted = yield* changes(attempt(id, answered(200)));
+      const attempted = yield* changes(
+        attempt(id, answered(200), Option.getOrThrow(claimed.value).claimId),
+      );
       expect(
         summed({
           replay: replayed.rows,

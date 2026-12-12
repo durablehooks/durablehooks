@@ -3,6 +3,7 @@
  * hand whatever its status, failed deliveries replayed in bounded batches,
  * and a request replayed to where routing sends its source now.
  */
+import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
@@ -97,12 +98,15 @@ const attempt = (
 ) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    if (by === "dispatch") {
-      yield* deliveries.claim(deliveryId);
-    } else {
-      yield* deliveries.take;
-    }
-    return yield* report(deliveryId, outcome, by);
+    const claimed = yield* by === "dispatch"
+      ? deliveries.claim(deliveryId)
+      : deliveries.take;
+    return yield* report(
+      deliveryId,
+      outcome,
+      by,
+      Option.getOrUndefined(claimed)?.claimId,
+    );
   });
 
 /** Reports an attempt with no claim before it, as a late copy would be. */
@@ -110,18 +114,22 @@ const report = (
   deliveryId: DeliveryId,
   outcome: AttemptOutcome,
   by: DeliveryVia = "dispatch",
+  claimId?: ClaimId,
 ) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis: 42,
-        outcome,
-      },
-      by,
-    );
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 42,
+          outcome,
+        },
+        by,
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** Every jitter drawn is 0. */
@@ -220,7 +228,12 @@ describe("A delivery replayed by hand", () => {
         });
 
         // Its schedule starts again: the next failure is retried.
-        const retried = yield* report(deliveryId, serverError);
+        const retried = yield* report(
+          deliveryId,
+          serverError,
+          "dispatch",
+          job.claimId,
+        );
         expect(retried.status).toBe("pending");
         expect(retried.retries).toBe(1);
         expect(

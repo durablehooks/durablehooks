@@ -15,9 +15,10 @@
  * byte for byte is the integration layer's (`test/integration/deliver.test.ts`).
  */
 import { expect } from "bun:test";
+import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Duration, Effect, Latch } from "effect";
+import { DateTime, Duration, Effect, Latch, Option } from "effect";
 import * as Destinations from "./support/Destinations.ts";
 import * as ObjectHarness from "./support/ObjectHarness.ts";
 import { routing, routingTo, urlOf } from "./support/Routes.ts";
@@ -328,5 +329,45 @@ it.effect(
       expect(details.map((detail) => detail.delivery.status)).toEqual(
         Array.from({ length: 25 }, () => "delivered"),
       );
+    }),
+);
+
+it.effect(
+  "an old dispatcher cannot take a new job or report over the current sender",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(routingTo({ app: urlOf("app") }));
+      const received = yield* h.receive("/stripe");
+      const deliveryId = received.deliveries[0]!;
+      expect(yield* h.object.claimDelivery(deliveryId)).toBeNull();
+      const job = Option.getOrThrow(yield* h.client.claimDelivery(deliveryId));
+      expect(job.claimId).toBeDefined();
+      expect(JSON.stringify(job.headers)).not.toContain(job.claimId!);
+      expect(
+        JSON.stringify(yield* h.client.getDelivery(deliveryId)),
+      ).not.toContain(job.claimId!);
+      const report = {
+        deliveryId,
+        startedAt: yield* DateTime.now,
+        durationMillis: 7,
+        outcome: new Responded({
+          status: 200,
+          contentType: null,
+          bodyExcerpt: new Uint8Array(),
+        }),
+      };
+      expect((yield* h.client.recordAttempt(report)).attemptCount).toBe(0);
+      const current = { ...report, claimId: job.claimId };
+      expect((yield* h.client.recordAttempt(current)).status).toBe("delivered");
+      yield* h.client.replayDelivery(deliveryId, "anyone");
+      const replay = Option.getOrThrow(
+        yield* h.client.claimDelivery(deliveryId),
+      );
+      expect((yield* h.client.recordAttempt(current)).status).toBe("pending");
+      expect(
+        (yield* h.client.recordAttempt({ ...report, claimId: replay.claimId }))
+          .attemptCount,
+      ).toBe(2);
     }),
 );

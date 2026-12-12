@@ -88,9 +88,9 @@ the reopened delivery, which can still contain its previous response.
 The MCP tool `replay_delivery` returns `accepted` and `deliveryId`.
 With a delivery ID, use `get_delivery` for the current status, attempt count
 and latest recorded outcome. To see individual attempts, run
-`dh deliveries get <delivery-id>` or call `get_timeline` with the request ID.
-A late response from an earlier send can update a later attempt, so confirm
-the effect in your handler before taking further action.
+`dh deliveries get <delivery-id>` or pass the `requestId` returned by
+`get_delivery` or `list_deliveries` to `get_timeline`. Confirm the effect
+in your handler before replaying again.
 
 Read a full timeline or attempt privately,
 as it can include URLs and response data.
@@ -425,6 +425,12 @@ and connects again if its connection drops. One machine listens to an
 environment at a time: a second `dh listen` takes over, and the first
 stops, saying which machine took over. On a stack running with sign-in
 off, add `--local`. See [Developing on your machine](/docs/local-development).
+
+If a connection drops, `dh listen` resends any results that went
+unacknowledged. If another attempt has taken over, the CLI warns you and
+discards the late result. An older CLI may ask you to update before it
+can take a replay. Update `dh` and start `dh listen` again. The delivery
+stays pending until a listener takes it or its one-hour wait ends.
 
 Once listening, it prints on standard error the signing secret of each
 destination it sends to, and for each source connected to one that

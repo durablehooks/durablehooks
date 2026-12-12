@@ -3,6 +3,7 @@ import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import * as Relay from "@durablehooks/api/Relay";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Option } from "effect";
@@ -225,7 +226,7 @@ const reportFor = (n: number): ListenRules.Report => ({
 const takes = (count: number): ReadonlyArray<ListenRules.Action> =>
   Array.from({ length: count }, () => ({
     _tag: "Send",
-    frame: new Relay.Take({}),
+    frame: new Relay.Take({ claims: true }),
   }));
 const hands = (
   overrides: Partial<ListenRules.Hands> = {},
@@ -393,4 +394,50 @@ describe("ListenRules.onDelivery", () => {
     expect(current).toMatchObject({ asking: 1, running: 5 });
     expect(ListenRules.maxInHand).toBe(6);
   });
+});
+
+test("a delayed acknowledgement drops only that claim across a reconnect", () => {
+  const first = ClaimId.make("clm_01M8F0TE5CYABT9AWXMDS4RYV1");
+  const second = ClaimId.make("clm_01M8F0TE5CYABT9AWXMDS4RYV2");
+  const finished = (claimId: ClaimId): ListenRules.DeliveryEvent => {
+    const report = reportFor(1);
+    return {
+      _tag: "Finished",
+      report: {
+        ...report,
+        outcome: new Relay.Outcome({ ...report.outcome, claimId }),
+      },
+    };
+  };
+  const [one] = ListenRules.onDelivery(ListenRules.empty, finished(first));
+  const [both] = ListenRules.onDelivery(one, finished(second));
+  const [connected, sent] = ListenRules.onDelivery(both, { _tag: "Connected" });
+  expect(sent.slice(0, 2)).toMatchObject([
+    { _tag: "Send", frame: { _tag: "Outcome", claimId: first } },
+    { _tag: "Send", frame: { _tag: "Outcome", claimId: second } },
+  ]);
+  const late = frame(
+    new Relay.Settled({
+      deliveryId: idOf(1),
+      claimId: first,
+      ignored: true,
+      status: "pending",
+    }),
+  );
+  const [current, actions] = ListenRules.onDelivery(connected, late);
+  expect(actions).toEqual([{ _tag: "Ignored", deliveryId: idOf(1) }]);
+  expect(ListenRules.onDelivery(current, late)[1]).toEqual([]);
+  const [, accepted] = ListenRules.onDelivery(
+    current,
+    frame(
+      new Relay.Settled({
+        deliveryId: idOf(1),
+        claimId: second,
+        status: "delivered",
+      }),
+    ),
+  );
+  expect(accepted).toMatchObject([
+    { _tag: "Settled", report: { outcome: { claimId: second } } },
+  ]);
 });

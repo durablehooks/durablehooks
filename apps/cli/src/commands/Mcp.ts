@@ -41,7 +41,8 @@ import { setupInput } from "./Connections.ts";
 
 const tools = Toolkit.make(
   Tool.make("list_deliveries", {
-    description: "List recent delivery outcomes without sensitive payloads",
+    description:
+      "List recent delivery outcomes and their request IDs for get_timeline. No URLs, headers or payloads.",
     parameters: Tool.EmptyParams,
     success: Schema.Struct({ items: Schema.Array(DeliveryResult.Result) }),
     failure: Schema.String,
@@ -161,7 +162,7 @@ const tools = Toolkit.make(
     failure: Schema.String,
     success: DeliveryResult.Result,
     description:
-      "Check the status, attempt count and latest recorded outcome by delivery ID. For individual attempts, call get_timeline with the request ID.",
+      "Check the status, attempt count and latest recorded outcome by delivery ID. For individual attempts, pass the returned requestId to get_timeline.",
     parameters: Schema.Struct({ deliveryId: DeliveryId }),
   }).annotate(Tool.Readonly, true),
 );

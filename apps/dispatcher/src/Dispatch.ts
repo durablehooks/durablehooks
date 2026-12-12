@@ -81,7 +81,11 @@ export const make = <E, R, ES, RS, EA = E>(options: {
   /** Sends a job, and says what came of it. */
   readonly send: (
     job: DispatchJob,
-  ) => Effect.Effect<Omit<RecordAttemptInput, "deliveryId">, ES, RS>;
+  ) => Effect.Effect<
+    Omit<RecordAttemptInput, "deliveryId" | "claimId">,
+    ES,
+    RS
+  >;
   /**
    * Why a URL is not sent to, or `None` when it may be. Asked of each job
    * before `send`, which is never called for one refused.
@@ -98,7 +102,7 @@ export const make = <E, R, ES, RS, EA = E>(options: {
       startedAt: yield* DateTime.now,
       durationMillis: 0,
       outcome: new Unreachable({ reason: notSent(why) }),
-    } satisfies Omit<RecordAttemptInput, "deliveryId">;
+    } satisfies Omit<RecordAttemptInput, "deliveryId" | "claimId">;
   });
 
   const dispatch = Effect.fn("Dispatcher.dispatch")(function* (
@@ -126,8 +130,9 @@ export const make = <E, R, ES, RS, EA = E>(options: {
     });
     yield* environment
       .recordAttempt({
-        deliveryId: message.deliveryId,
         ...sent,
+        deliveryId: message.deliveryId,
+        claimId: job.value.claimId,
       })
       .pipe(
         Effect.catchIf(isNotFound, () =>

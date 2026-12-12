@@ -1,5 +1,5 @@
-/** Observe the first attempt of a new test delivery. A managed replay can
- * receive a late report from an earlier claim, so it never uses this wait. */
+/** Summarize managed deliveries and observe the first attempt of a new test. */
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -7,6 +7,7 @@ import { Effect, Schema } from "effect";
 import { type ApiClient, show } from "./Dh.ts";
 export const Result = Schema.Struct({
   deliveryId: DeliveryId,
+  requestId: RequestId,
   destination: Schema.String,
   status: Schema.String,
   attempts: Schema.Number,
@@ -27,6 +28,7 @@ const observation = {
 } as const;
 export const describe = (d: Delivery) => ({
   deliveryId: d.id,
+  requestId: d.requestId,
   destination: d.destination,
   status: d.status,
   attempts: d.attemptCount,
@@ -51,6 +53,7 @@ export const afterAttempt = (delivery: Delivery, after: number) => {
 export const wait = Effect.fn("DeliveryResult.wait")(function* (
   api: ApiClient,
   environmentId: EnvironmentId,
+  requestId: RequestId,
   deliveryId: DeliveryId,
 ) {
   const read = api.deliveries.get({ params: { environmentId, deliveryId } });
@@ -68,6 +71,7 @@ export const wait = Effect.fn("DeliveryResult.wait")(function* (
         Effect.succeed({
           ...observation,
           deliveryId,
+          requestId,
           destination: "",
           status: "timed-out",
           attempts: 0,
@@ -88,11 +92,6 @@ export const report = Effect.fn("DeliveryResult.report")(function* (
     (r) =>
       [
         r.id,
-        ...(r.results.length
-          ? [
-              "Observed delivery status. A late response can belong to an earlier attempt.",
-            ]
-          : []),
         ...r.results.map((d) =>
           [
             d.destination,

@@ -269,7 +269,7 @@ export const trigger = Command.make(
     if (wait && !received.held) {
       const results = yield* Effect.forEach(
         received.deliveries,
-        (id) => DeliveryResult.wait(api, environmentId, id),
+        (id) => DeliveryResult.wait(api, environmentId, received.id, id),
         { concurrency: 10 },
       );
       return yield* DeliveryResult.report(received.id, results);
