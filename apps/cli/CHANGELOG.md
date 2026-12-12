@@ -1,5 +1,11 @@
 # durablehooks
 
+## 0.0.3
+
+### Patch Changes
+
+- b0ad249: Run `dh demo` to try a signed Polar webhook on a temporary local handler. Watch a failed delivery recover on replay, see the app ignore a duplicate and check that it rejects a tampered event. No account or provider credentials required.
+
 ## 0.0.2
 
 ### Patch Changes
