@@ -9,6 +9,7 @@ import {
   inspect,
   type Send,
   SetupError,
+  webhook,
 } from "./PolarCatalog.ts";
 
 type Props = {
@@ -35,6 +36,12 @@ const changed = () =>
       "Polar organization or catalog changed. Check the live account before deploying.",
   });
 
+const recover = () =>
+  new SetupError({
+    message:
+      "Configured Polar webhook missing. Recreate the subscription endpoint in Polar, rerun bootstrap and redeploy the API with its new secret. See docs/billing.md.",
+  });
+
 export const PolarBillingProvider = (
   read: Effect.Effect<Credentials | undefined, SetupError>,
   send: Send = fetch,
@@ -46,6 +53,8 @@ export const PolarBillingProvider = (
         if (!news.organization) return { action: "noop" } as const;
         if (output?.organization && output.organization !== news.organization)
           return yield* changed();
+        if (output?.catalog && news.missing.includes(webhook))
+          return yield* recover();
         // A supplied pair also requests a check for rotated credentials.
         return { action: "update" } as const;
       }),
@@ -67,6 +76,8 @@ export const PolarBillingProvider = (
         )
           return yield* changed();
         const plan = yield* inspect(tokens, send);
+        if (output?.catalog && plan.missing.includes(webhook))
+          return yield* recover();
         if (
           plan.organization !== news.organization ||
           (output?.catalog && output.catalog !== plan.existingCatalog) ||
@@ -77,7 +88,8 @@ export const PolarBillingProvider = (
         if (output?.catalog && output.catalog !== configured.catalog)
           return yield* changed();
         return {
-          ...configured,
+          catalog: configured.catalog,
+          signing: configured.signing,
           organization: plan.organization,
           access: tokens.access,
         };

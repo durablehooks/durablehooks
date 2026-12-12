@@ -1,9 +1,18 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sandbox } from "../polar-sandbox.ts";
 import * as Core from "@alchemy.run/test/Core";
 import * as Polar from "@durablehooks/polar/Polar";
 import { ConfigProvider, Effect, Exit, Redacted } from "effect";
 import { PolarBilling, PolarBillingProvider } from "../src/PolarBilling.ts";
-import { credentials, inspect, type Send } from "../src/PolarCatalog.ts";
+import {
+  cleanupSandbox,
+  credentials,
+  inspect,
+  type Send,
+} from "../src/PolarCatalog.ts";
 
 const setup = "polar_oat_provision";
 const access = "polar_oat_runtime";
@@ -29,6 +38,10 @@ const fake = (apiOrigin = "https://api.polar.sh") => {
     endpoints,
     writes,
     runtime: "org",
+    shared: false,
+    denied: "",
+    invalid: false,
+    probes: [] as string[],
     interrupt: false,
   };
   const send: Send = async (url, init) => {
@@ -45,8 +58,47 @@ const fake = (apiOrigin = "https://api.polar.sh") => {
       Response.json({ items, pagination: { max_page: 1 } });
     if (token === "Bearer " + access && pathname === "/v1/organizations/")
       return page([{ id: api.runtime }]);
+    if (init.method !== "GET" && init.method !== "DELETE" && !init.body) {
+      if (token !== "Bearer " + (api.shared ? setup : access))
+        return new Response(null, { status: 401 });
+      const scope = new Map([
+        ["POST /v1/customers/", "customers:write"],
+        ["POST /v1/checkouts/", "checkouts:write"],
+        ["POST /v1/customer-sessions/", "customer_sessions:write"],
+        ["POST /v1/events/ingest", "events:write"],
+        [
+          "PATCH /v1/subscriptions/00000000-0000-4000-8000-000000000000",
+          "subscriptions:write",
+        ],
+      ]).get(init.method + " " + pathname);
+      if (!scope) return new Response(null, { status: 404 });
+      api.probes.push(scope);
+      if (scope === api.denied) return new Response(access, { status: 403 });
+      return Response.json(
+        {
+          detail: [
+            {
+              type: "missing",
+              loc: [api.invalid ? "header" : "body"],
+              msg: "Field required",
+            },
+          ],
+        },
+        { status: 422 },
+      );
+    }
     if (token !== "Bearer " + setup) return new Response(null, { status: 403 });
     if (pathname === "/v1/organizations/") return page([org]);
+    if (init.method === "DELETE") {
+      const index = endpoints.findIndex(
+        (e) =>
+          typeof e.id === "string" &&
+          pathname === "/v1/webhooks/endpoints/" + e.id,
+      );
+      if (index < 0) return new Response(null, { status: 404 });
+      endpoints.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
     const rows =
       pathname === "/v1/meters/"
         ? meters
@@ -225,6 +277,7 @@ test("an unrelated bootstrap needs neither token, and one shared or partial toke
 
 test("one sandbox access token works locally but cannot configure a live deployment", async () => {
   const { send, api } = fake("https://sandbox-api.polar.sh");
+  api.shared = true;
   const shared = await run(credentials("", setup, "sandbox"));
   expect(shared).toBeDefined();
   if (!shared) throw new Error("Expected sandbox credentials");
@@ -232,6 +285,8 @@ test("one sandbox access token works locally but cannot configure a live deploym
   const plan = await run(inspect(shared, send, "https://local.example"));
   expect(plan.missing).toHaveLength(5);
   expect(api.writes).toHaveLength(0);
+  await run(plan.apply);
+  expect(api.endpoints).toHaveLength(1);
   expect(await run(Effect.flip(credentials("", setup)))).toBeDefined();
   const refused = await run(
     Effect.flip(
@@ -272,11 +327,19 @@ test("the Alchemy resource survives runs without credentials and refuses switchi
     value: JSON.stringify({
       organization: "org",
       products: { pro: "p0", scale: "p1" },
+      events: Polar.events,
     }),
   });
   enabled = false;
   expect(await deploy()).toEqual(first);
   enabled = true;
+  const original = api.endpoints.pop()!;
+  expect(Exit.isFailure(await deploy())).toBe(true);
+  expect(api.writes).toHaveLength(5);
+  api.endpoints.push(original);
+  api.denied = "checkouts:write";
+  expect(Exit.isFailure(await deploy())).toBe(true);
+  api.denied = "";
   // The same organization cannot silently replace an existing product.
   api.products[1]!.id = "replacement";
   expect(Exit.isFailure(await deploy())).toBe(true);
@@ -306,4 +369,139 @@ test("sandbox setup uses only the sandbox API and refuses the live webhook desti
   const plan = await run(inspect(tokens, send, "https://local.example"));
   await run(plan.apply);
   expect(api.endpoints[0]?.url).toBe("https://local.example/v1/billing/polar");
+});
+
+test("apply requires every runtime write scope before provisioning, even for the right organization", async () => {
+  for (const denied of [
+    "customers:write",
+    "checkouts:write",
+    "subscriptions:write",
+    "customer_sessions:write",
+    "events:write",
+  ]) {
+    const { api, plan } = fake();
+    api.denied = denied;
+    const first = await plan();
+    expect(api.probes).toEqual([]);
+    const error = await run(Effect.flip(first.apply));
+    expect(error.message).toContain(denied);
+    expect(error.message).not.toContain(access);
+    expect(api.writes).toEqual([]);
+  }
+  const { api, plan } = fake();
+  api.invalid = true;
+  expect(
+    Exit.isFailure(await Effect.runPromiseExit((await plan()).apply)),
+  ).toBe(true);
+  expect(api.writes).toEqual([]);
+});
+
+test("a migrated test catalog keeps both existing meter filters and refuses ambiguous events", async () => {
+  const read = (events: unknown) =>
+    Effect.runPromiseExit(
+      Polar.settings.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({
+            env: {
+              DURABLEHOOKS_POLAR_CATALOG: JSON.stringify({
+                organization: "org",
+                products: { pro: "p0", scale: "p1" },
+                events,
+              }),
+              DURABLEHOOKS_POLAR_ACCESS_TOKEN: access,
+            },
+          }),
+        ),
+      ),
+    );
+  const events = { pro: "old_pro", scale: "old_scale" };
+  const migrated = await read(events);
+  expect(migrated).toMatchObject({ _tag: "Success", value: { events } });
+  if (!Exit.isSuccess(migrated) || !migrated.value)
+    throw new Error("Missing catalog");
+  const names: string[] = [];
+  const provider = Polar.make(migrated.value, async (_, init) => {
+    const { events } = (await new Response(init.body).json()) as {
+      events: { name: string }[];
+    };
+    names.push(...events.map((e) => e.name));
+    return Response.json({ inserted: 1, duplicates: 0 });
+  });
+  for (const plan of ["pro", "scale"] as const)
+    await run(provider.push("team", plan, plan, 1));
+  expect(names).toEqual(["old_pro", "old_scale"]);
+  for (const invalid of [
+    undefined,
+    { pro: "same", scale: "same" },
+    { pro: "", scale: "valid" },
+  ])
+    expect(Exit.isFailure(await read(invalid))).toBe(true);
+});
+
+test("a failed local stack keeps simulator and setup token out and removes the sandbox webhook", async () => {
+  const { api, send } = fake("https://sandbox-api.polar.sh");
+  const root = mkdtempSync(join(tmpdir(), "polar-stack-"));
+  try {
+    mkdirSync(join(root, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(
+      join(root, ".env"),
+      "DURABLEHOOKS_POLAR_SIMULATOR=http://127.0.0.1:9876\n",
+    );
+    writeFileSync(
+      join(root, "node_modules", ".bin", "alchemy"),
+      `
+      const env = process.env;
+      const clean = !env.DURABLEHOOKS_POLAR_SIMULATOR && !env.DURABLEHOOKS_POLAR_SETUP_TOKEN &&
+        env.DURABLEHOOKS_POLAR_ACCESS_TOKEN && env.DURABLEHOOKS_POLAR_WEBHOOK_SECRET;
+      process.exit(clean ? 12 : 13);
+    `,
+    );
+    const status = await run(
+      sandbox(
+        root,
+        ["https://local.example"],
+        {
+          DURABLEHOOKS_POLAR_SIMULATOR: "http://127.0.0.1:9876",
+          DURABLEHOOKS_POLAR_ACCESS_TOKEN: access,
+          DURABLEHOOKS_POLAR_SETUP_TOKEN: setup,
+        },
+        send,
+      ),
+    );
+    expect(status).toBe(12);
+    expect(api.endpoints).toHaveLength(0);
+    expect(api.products).toHaveLength(2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+test("sandbox cleanup refuses unrelated or replaced hooks and safely repeats after an interruption", async () => {
+  const { api, send } = fake("https://sandbox-api.polar.sh");
+  const origin = "https://local.example";
+  const plan = await run(inspect(tokens, send, origin));
+  const configured = await run(plan.apply);
+  const owned = api.endpoints[0]!;
+  const manual = { ...owned, id: "other", name: "manual" };
+  api.endpoints[0] = manual;
+  expect(
+    Exit.isFailure(
+      await Effect.runPromiseExit(cleanupSandbox(tokens, origin, send)),
+    ),
+  ).toBe(true);
+  api.endpoints[0] = { ...owned, id: "replacement" };
+  expect(
+    Exit.isFailure(
+      await Effect.runPromiseExit(
+        cleanupSandbox(tokens, origin, send, configured.webhookId),
+      ),
+    ),
+  ).toBe(true);
+  api.endpoints.push({
+    ...manual,
+    url: "https://other.example/v1/billing/polar",
+  });
+  expect(api.endpoints).toHaveLength(2);
+  for (let i = 0; i < 2; i++) await run(cleanupSandbox(tokens, origin, send));
+  expect(api.endpoints.map((h) => h.id)).toEqual(["other"]);
 });

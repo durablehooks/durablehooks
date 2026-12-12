@@ -7,9 +7,12 @@ import { Effect, Redacted, Schema } from "effect";
 import { domain } from "./Domain.ts";
 
 const apiVersion = "2026-10";
+const sandbox = "https://sandbox-api.polar.sh";
+const sandboxName = "Durablehooks local sandbox";
 const production = `https://api.${domain}`;
 export const setupToken = "DURABLEHOOKS_POLAR_SETUP_TOKEN";
 export const accessToken = "DURABLEHOOKS_POLAR_ACCESS_TOKEN";
+export const webhook = "subscription webhook";
 const subscriptions = [
   "subscription.created",
   "subscription.active",
@@ -77,6 +80,7 @@ const Product = Schema.Struct({
   benefits: Schema.Array(Schema.Unknown),
 });
 const Endpoint = Schema.Struct({
+  name: Schema.optional(Schema.NullOr(Schema.String)),
   id: Id,
   organization_id: Id,
   url: Id,
@@ -139,6 +143,61 @@ export const credentials = (
     };
   });
 
+// Organization tokens cannot use OAuth client introspection. Each of
+// these routes requires a body. Polar checks permission before reporting
+// the missing body. An unexpected response cannot authorize promotion.
+const writes = [
+  ["customers:write", "POST", "customers/"],
+  ["checkouts:write", "POST", "checkouts/"],
+  ["customer_sessions:write", "POST", "customer-sessions/"],
+  [
+    "subscriptions:write",
+    "PATCH",
+    "subscriptions/00000000-0000-4000-8000-000000000000",
+  ],
+  ["events:write", "POST", "events/ingest"],
+] as const;
+const MissingBody = Schema.Struct({
+  detail: Schema.Tuple([
+    Schema.Struct({
+      loc: Schema.Tuple([Schema.Literal("body")]),
+      type: Schema.Literal("missing"),
+    }),
+  ]),
+});
+const headers = (token: Secret) => ({
+  Authorization: "Bearer " + Redacted.value(token),
+  "Polar-Version": apiVersion,
+  "Content-Type": "application/json",
+});
+const checkAccess = (token: Secret, send: Send, origin: string) =>
+  Effect.forEach(
+    writes,
+    ([scope, method, path]) =>
+      Effect.tryPromise({
+        try: async (signal) => {
+          const response = await send(origin + "/v1/" + path, {
+            signal,
+            method,
+            redirect: "manual",
+            headers: headers(token),
+          });
+          if (
+            response.status !== 422 ||
+            !Schema.is(MissingBody)(await response.json())
+          )
+            throw problem("Unexpected permission response");
+        },
+        catch: () =>
+          problem(
+            "Could not verify Polar runtime scope " +
+              scope +
+              ". Check the access token and API version.",
+          ),
+      }),
+    { discard: true },
+  );
+
 /** HTTP and decoding errors contain neither credentials nor provider data. */
 const client = (token: Secret, send: Send, origin: string) => {
   const request = <S extends Schema.Decoder<unknown>>(
@@ -152,11 +211,7 @@ const client = (token: Secret, send: Send, origin: string) => {
           signal,
           method: body ? "POST" : "GET",
           redirect: "manual",
-          headers: {
-            Authorization: "Bearer " + Redacted.value(token),
-            "Polar-Version": apiVersion,
-            "Content-Type": "application/json",
-          },
+          headers: headers(token),
           ...(body ? { body: JSON.stringify(body) } : {}),
         });
         if (!response.ok)
@@ -277,6 +332,60 @@ const unique = <T>(
       )
     : Effect.succeed(rows[0]);
 
+const checkOrigin = (origin: string) =>
+  URL.canParse(origin) &&
+  new URL(origin).origin === origin &&
+  origin.startsWith("https://") &&
+  origin !== production &&
+  origin !== "https://" + domain
+    ? Effect.void
+    : Effect.fail(
+        problem(
+          "Supply the public HTTPS origin forwarding the sandbox webhook to your local API.",
+        ),
+      );
+
+/** Work even if the catalog drifted or startup lost the creation response.
+ * Only an endpoint marked by this command at this exact URL is ours. */
+export const cleanupSandbox = Effect.fn("Polar.cleanupSandbox")(function* (
+  tokens: Credentials,
+  origin: string,
+  send: Send = fetch,
+  expectedId?: string,
+) {
+  yield* checkOrigin(origin);
+  const url = origin + "/v1/billing/polar";
+  const rows = yield* client(tokens.setup, send, sandbox).list(
+    "webhooks/endpoints",
+    Endpoint,
+  );
+  const hook = yield* unique(
+    rows.filter((h) => h.url === url),
+    (h) => h.name === sandboxName && (!expectedId || h.id === expectedId),
+    "sandbox webhook",
+  );
+  if (!hook) return;
+  yield* Effect.tryPromise({
+    try: async (signal) => {
+      const response = await send(
+        sandbox + "/v1/webhooks/endpoints/" + encodeURIComponent(hook.id),
+        {
+          signal,
+          method: "DELETE",
+          redirect: "manual",
+          headers: headers(tokens.setup),
+        },
+      );
+      if (response.status !== 204 && response.status !== 404)
+        throw problem("Unexpected delete response");
+    },
+    catch: () =>
+      problem(
+        "Check the sandbox webhook in Polar before releasing the tunnel.",
+      ),
+  });
+});
+
 /** Planning performs GETs only. A retry discovers even resources whose
  * creation succeeded just before a lost response. */
 export const inspect = (
@@ -285,17 +394,7 @@ export const inspect = (
   sandboxOrigin?: string,
 ) =>
   Effect.gen(function* () {
-    if (
-      sandboxOrigin !== undefined &&
-      (!URL.canParse(sandboxOrigin) ||
-        new URL(sandboxOrigin).origin !== sandboxOrigin ||
-        !sandboxOrigin.startsWith("https://") ||
-        sandboxOrigin === production ||
-        sandboxOrigin === "https://" + domain)
-    )
-      return yield* problem(
-        "Supply the public HTTPS origin forwarding the sandbox webhook to your local API.",
-      );
+    if (sandboxOrigin !== undefined) yield* checkOrigin(sandboxOrigin);
     if (
       !sandboxOrigin &&
       Redacted.value(tokens.setup) === Redacted.value(tokens.access)
@@ -303,9 +402,7 @@ export const inspect = (
       return yield* problem(
         "Live Polar setup requires distinct setup and runtime tokens.",
       );
-    const api = sandboxOrigin
-      ? "https://sandbox-api.polar.sh"
-      : "https://api.polar.sh";
+    const api = sandboxOrigin ? sandbox : "https://api.polar.sh";
     const webhookUrl = (sandboxOrigin ?? production) + "/v1/billing/polar";
     const { list, request } = client(tokens.setup, send, api);
     const orgs = yield* list("organizations/", Organization);
@@ -356,15 +453,18 @@ export const inspect = (
     }
     const endpoint = yield* unique(
       hooks.filter((h) => h.url === webhookUrl),
-      (h) => validHook(h, organization, webhookUrl),
+      (h) =>
+        validHook(h, organization, webhookUrl) &&
+        (!sandboxOrigin || h.name === sandboxName),
       "webhook",
     );
     const missing = [
       ...names.filter((n) => !existing[n]).map(meterName),
       ...names.filter((n) => !known[n]).map((n) => title[n]),
-      ...(endpoint ? [] : ["subscription webhook"]),
+      ...(endpoint ? [] : [webhook]),
     ];
     const apply = Effect.gen(function* () {
+      yield* checkAccess(tokens.access, send, api);
       const ready = { ...existing };
       for (const n of names) {
         const row =
@@ -414,6 +514,7 @@ export const inspect = (
       const hook =
         endpoint ??
         (yield* request("webhooks/endpoints", Endpoint, {
+          ...(sandboxOrigin ? { name: sandboxName } : {}),
           url: webhookUrl,
           api_version: apiVersion,
           format: "raw",
@@ -422,8 +523,9 @@ export const inspect = (
       if (!validHook(hook, organization, webhookUrl))
         return yield* problem("Unexpected Polar webhook configuration.");
       return {
-        catalog: JSON.stringify({ organization, products: ids }),
+        catalog: JSON.stringify({ organization, products: ids, events }),
         signing: Redacted.make(hook.secret),
+        webhookId: hook.id,
       };
     });
     const existingCatalog =
@@ -431,6 +533,7 @@ export const inspect = (
         ? JSON.stringify({
             organization,
             products: { pro: known.pro.id, scale: known.scale.id },
+            events,
           })
         : undefined;
     return { organization, missing, existingCatalog, apply };

@@ -277,7 +277,12 @@ shell running setup. Keep them out of `.env` and command history.
 
 The temporary setup token stays on the laptop. Revoke it after a
 successful setup. The Workers need only the runtime token and the API
-Worker also needs the signing secret. Setup discovers the organization,
+Worker also needs the signing secret. The plan only reads. Before creating
+resources or promoting a runtime token, apply checks each of the five
+write scopes above with a request without a body. These routes require
+a body. Only Polar's specific missing-body response (422) passes the
+check. A permission error or an unexpected response stops setup.
+Setup discovers the organization,
 checks it with both tokens, and creates or verifies the following resources.
 
 - Two [meters](https://polar.sh/docs/features/usage-based-billing/meters)
@@ -294,6 +299,37 @@ tokens. Setup finds its resources by metadata and the endpoint URL. It
 stops on mismatched prices, duplicate matches and unmarked namesakes.
 Inspect the conflict before retrying. It never deletes products, rotates
 secrets or changes subscriptions.
+
+If a previously configured production endpoint is missing, bootstrap
+stops. In Polar, recreate the raw endpoint at
+`https://api.durablehooks.com/v1/billing/polar` with API version 2026-10.
+Subscribe to `subscription.created`, `subscription.active`,
+`subscription.updated`, `subscription.canceled`, `subscription.uncanceled`,
+`subscription.cycled`, `subscription.revoked` and `subscription.past_due`.
+Rerun bootstrap with both tokens, then redeploy the API to pick up the
+new signing secret. Retry failed events in Polar. Verify a signed
+delivery returns 202 and the workspace reconciles before declaring recovery.
+
+### Migrate an existing test deployment
+
+Keep the original organization, products, meter filters and subscriptions.
+Move the old `DURABLEHOOKS_POLAR_` values into one
+`DURABLEHOOKS_POLAR_CATALOG` JSON value, substituting each original value
+for its suffix below. Bootstrap generates this value for new setups.
+
+```json
+{
+  "organization": "ORGANIZATION",
+  "products": { "pro": "PRO_PRODUCT", "scale": "SCALE_PRODUCT" },
+  "events": { "pro": "PRO_EVENT", "scale": "SCALE_EVENT" }
+}
+```
+
+Before deploying, match each event name to the corresponding meter's
+name filter and check both products still use both meters. In the sandbox
+send a known overage on each plan. Verify the expected quantity on the
+customer meter and the amount on the renewal invoice. An accepted event
+alone doesn't prove the meter counted it.
 
 ### Verify in the sandbox
 
@@ -317,14 +353,26 @@ starts a local stack on stage `dev_polar` with sign-in, billing and local
 mail. The dashboard is at `http://localhost:4402/app`. Get confirmation
 codes from `.alchemy/local/email/text/`. No GitHub settings are changed.
 Restart the command after code changes. It builds the Workers without
-file watchers and checks the catalog on each start. Revoke temporary
-sandbox credentials after testing.
+file watchers and checks the catalog on each start.
 
 Check checkout, renewal, both plan changes, portal and cancellation with
 sandbox invoices. Check two workspaces sharing an email remain separate.
 Replay a signed webhook and verify the subscription and usage appear once.
 Check the queue, dead letters, pending receipts, unsent exports and last
 check. Use the same event IDs on retries.
+
+Stop the stack before releasing the tunnel. The command removes its
+temporary webhook when the stack exits. If interrupted or cleanup fails,
+keep the tunnel and run the following with the same origin and tokens.
+
+```bash
+bun run bootstrap:polar:sandbox https://your-tunnel.example --cleanup
+```
+
+This only removes the endpoint named `Durablehooks local sandbox` at
+that URL. Check Polar for any older or manually created endpoints on the
+tunnel and remove them before releasing the hostname. Revoke temporary
+sandbox credentials after cleanup. Revoking a token leaves webhooks active.
 
 ### Enable production billing
 

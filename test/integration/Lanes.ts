@@ -249,6 +249,10 @@ export const lanes = {
       DURABLEHOOKS_POLAR_CATALOG: JSON.stringify({
         organization: "organization",
         products: { pro: "prod-pro", scale: "prod-scale" },
+        events: {
+          pro: "durablehooks_pro_overage",
+          scale: "durablehooks_scale_overage",
+        },
       }),
       DURABLEHOOKS_OPERATORS: list(
         person("billing", "operator"),
