@@ -22,15 +22,7 @@
 import { Option, Schema } from "effect";
 import { freeWorkspacesPerPerson, type Plan, PlanName } from "./Plan.ts";
 
-/** Which of a plan's limits was reached. */
-export const Limit = Schema.Literals([
-  "environments",
-  "members",
-  "workspaces",
-  "retries",
-]);
-export type Limit = typeof Limit.Type;
-
+import { Limit } from "./Limit.ts";
 /** A plan's name as a person reads it. */
 export const titleOf = (name: PlanName): string => {
   switch (name) {

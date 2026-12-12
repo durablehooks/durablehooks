@@ -103,9 +103,12 @@ describe("every page", () => {
           s.expect(
             Locator.inside(
               HtmlLocator.role("contentinfo"),
-              HtmlLocator.role("link", { name: "Apache-2.0" }),
+              HtmlLocator.role("link", { name: "Licences" }),
             ),
-          ).toHaveAttribute("href", `${Links.repository}/blob/main/LICENSE`);
+          ).toHaveAttribute(
+            "href",
+            `${Links.repository}/blob/main/LICENSING.md`,
+          );
         }),
     );
   }
@@ -580,7 +583,9 @@ describe("the links", () => {
     const fork = Links.make("https://example.com/fork", { pricing: "/plans" });
 
     expect(fork.github).toBe("https://example.com/fork");
-    expect(fork.licence).toBe("https://example.com/fork/blob/main/LICENSE");
+    expect(fork.licence).toBe(
+      "https://example.com/fork/blob/main/LICENSING.md",
+    );
     expect(fork.docs).toBe("/docs");
     expect(fork.pricing).toBe("/plans");
     expect(fork.signUp).toBe("/app/sign-up");

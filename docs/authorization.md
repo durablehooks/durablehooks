@@ -1,5 +1,11 @@
 # Who may do what
 
+The Apache self-hosted build supports one workspace. Its API checks for an
+existing workspace before creation and uses a fixed unique organization
+slug to prevent concurrent creates. The sign-in system's direct organization
+create and update routes are disabled there. Membership and environment
+access follow the same rules as the hosted build.
+
 Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
 tests set. The API, ingest and admin Workers all read that switch.
 

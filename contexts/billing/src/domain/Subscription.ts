@@ -4,8 +4,8 @@ import { DateTime, Schema } from "effect";
 import { Catalog, Plan } from "./Plan.ts";
 import { BillingPeriod } from "./BillingPeriod.ts";
 
-export const Paid = Schema.Literals(["pro", "scale"]);
-export type Paid = typeof Paid.Type;
+import { Paid } from "./Paid.ts";
+export { Paid };
 export const Subscription = Schema.Struct({
   id: Schema.NonEmptyString,
   plan: Paid,

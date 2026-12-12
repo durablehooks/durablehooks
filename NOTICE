@@ -1,7 +1,9 @@
 Durablehooks
 Copyright 2026 Kai Spencer
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+The Durablehooks core is licensed under the Apache License, Version 2.0
+(see LICENSE). In the full repository, paths listed in cloud.json are
+licensed under the Elastic License 2.0 (see LICENSE-ELASTIC).
 
 It includes material from other projects:
 

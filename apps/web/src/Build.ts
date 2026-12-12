@@ -134,6 +134,8 @@ export interface Built {
 }
 
 export interface Options {
+  /** The self-hosted stack has no operator origin. */
+  readonly admin?: boolean;
   /**
    * Whether the dashboard's script carries Effect UI's devtools, as
    * `DURABLEHOOKS_DEVTOOLS` says (`DevTools.ts`). Off unless set.
@@ -252,17 +254,19 @@ export const build = async (options: Options = {}): Promise<Built> => {
       devtools: options.devtools === true,
       analytics: options.analytics?.trim() ?? "",
     }),
-    bundle({
-      scripts: [`${source}/admin/main.ts`],
-      out: `${into}/${adminDirectory}/assets`,
-      // `admin.js` and `admin.css`, so neither is ever taken for the
-      // dashboard's files of the same names.
-      naming: "admin.[ext]",
-      // The control plane carries no devtools (`admin/main.ts`), and sends
-      // no analytics.
-      devtools: false,
-      analytics: "",
-    }),
+    options.admin === false
+      ? undefined
+      : bundle({
+          scripts: [`${source}/admin/main.ts`],
+          out: `${into}/${adminDirectory}/assets`,
+          // `admin.js` and `admin.css`, so neither is ever taken for the
+          // dashboard's files of the same names.
+          naming: "admin.[ext]",
+          // The control plane carries no devtools (`admin/main.ts`), and sends
+          // no analytics.
+          devtools: false,
+          analytics: "",
+        }),
   ]);
   return {
     script: await web("main.js"),
@@ -272,7 +276,7 @@ export const build = async (options: Options = {}): Promise<Built> => {
       await Bun.file(`${webAssets(into)}/${searchIndexName}`).bytes(),
     ).byteLength,
     docs,
-    admin: await admin("admin.js"),
+    admin: admin ? await admin("admin.js") : 0,
   };
 };
 
@@ -281,6 +285,7 @@ if (import.meta.main) {
     try {
       // The same switch the stack reads, so a rebuild by hand matches it.
       const built = await build({
+        admin: await Bun.file(`${source}/admin/main.ts`).exists(),
         devtools: process.env.DURABLEHOOKS_DEVTOOLS === "true",
         analytics: process.env.DURABLEHOOKS_POSTHOG_KEY ?? "",
       });

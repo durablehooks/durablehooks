@@ -171,15 +171,11 @@ import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import * as CodeMailRepositoryD1 from "@durablehooks/d1/CodeMailRepositoryD1";
 import * as CodeTryRepositoryD1 from "@durablehooks/d1/CodeTryRepositoryD1";
 import * as InvitedAddressesD1 from "@durablehooks/d1/InvitedAddressesD1";
-import { Plans } from "@durablehooks/billing/application/Plans";
-import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
-import * as WorkspacePlanRepositoryD1 from "@durablehooks/d1/WorkspacePlanRepositoryD1";
-import * as WorkspaceSizesD1 from "@durablehooks/d1/WorkspaceSizesD1";
 import * as AccountMailer from "@durablehooks/email/AccountMailer";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Notices } from "@durablehooks/notices/application/Notices";
@@ -196,7 +192,6 @@ import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
-import { WorkspaceSizes } from "@durablehooks/tenancy/application/WorkspaceSizes";
 import {
   type AccountMail,
   codeLength,
@@ -214,6 +209,7 @@ import type { SignUpAdmission } from "@durablehooks/tenancy/domain/SignUpAdmissi
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext } from "alchemy";
 import type { User } from "better-auth";
+import * as Edition from "./Edition.ts";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import {
   bearer,
@@ -234,7 +230,6 @@ import {
   Schema,
 } from "effect";
 import { clientAddress } from "./ClientAddress.ts";
-import * as PlanLimits from "./PlanLimits.ts";
 import * as Passkeys from "./Passkeys.ts";
 import * as RelyingParty from "./RelyingParty.ts";
 import * as SignInWaits from "./SignInWaits.ts";
@@ -792,20 +787,7 @@ const make = Effect.gen(function* () {
       Layer.provide(control),
     ),
   );
-  // A person's workspaces held to Free's limit on how many they own, with
-  // billing on (`PlanLimits.ts`, the API Worker's own rule).
-  const limits = PlanLimits.make({
-    enabled: yield* BillingSettings.enabled,
-    ...(yield* Effect.provide(
-      Effect.all({ plans: Plans, sizes: WorkspaceSizes }),
-      Layer.mergeAll(
-        Plans.layer(yield* BillingSettings.catalog).pipe(
-          Layer.provide(WorkspacePlanRepositoryD1.layer),
-        ),
-        WorkspaceSizesD1.layer,
-      ).pipe(Layer.provide(control)),
-    )),
-  });
+  const limits = yield* Edition.limitsFor(db);
   const mail = Option.isSome(mailer)
     ? withMail(
         yield* Effect.provide(
@@ -858,7 +840,11 @@ const make = Effect.gen(function* () {
     // upgrade trusts the same ones (`TrustedOrigins.ts`).
     trustedOrigins: [...(yield* trustedOrigins)],
     emailAndPassword: mail?.emailAndPassword ?? { enabled: true },
-    disabledPaths: [...invitationPaths, ...(mail?.disabledPaths ?? [])],
+    disabledPaths: [
+      ...Edition.disabledPaths,
+      ...invitationPaths,
+      ...(mail?.disabledPaths ?? []),
+    ],
     ...(mail === undefined
       ? {}
       : { emailVerification: mail.emailVerification }),
@@ -929,7 +915,7 @@ const make = Effect.gen(function* () {
           // A third Free workspace is refused, as a 403 in the limit's own
           // words; a store that cannot answer is a 503, never a yes.
           beforeCreateOrganization: async ({ user }) => {
-            if (!limits.enabled) {
+            if (!limits.checkWorkspace) {
               return;
             }
             const exit = await run(

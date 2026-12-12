@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The Cloudflare account's and the GitHub repository's setup that the Durablehooks stack deploys into, as a stack of its own, run by hand: the operators' list, CI's Cloudflare token, the environment CI deploys from, the Slack token and the Polar catalog and credentials.",
-  "license": "Apache-2.0",
+  "license": "Apache-2.0 AND Elastic-2.0",
   "type": "module",
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",

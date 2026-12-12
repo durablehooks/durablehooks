@@ -25,15 +25,12 @@
  * no address reaches it.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Plans } from "@durablehooks/billing/application/Plans";
-import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
 import * as OwnersD1 from "@durablehooks/d1/OwnersD1";
 import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
 import * as UsageDatabaseResource from "@durablehooks/d1/UsageDatabaseResource";
-import * as WorkspacePlanRepositoryD1 from "@durablehooks/d1/WorkspacePlanRepositoryD1";
 import { Environment } from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
@@ -42,13 +39,11 @@ import {
   UsageReportQueue,
 } from "@durablehooks/environment/UsageReportQueueResource";
 import { Ledger } from "@durablehooks/usage/application/Ledger";
-import { UsageReads } from "@durablehooks/usage/application/UsageReads";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import { Config, Duration, Effect, Layer, Stream } from "effect";
+import * as Edition from "./Edition.ts";
 import * as Batches from "./Batches.ts";
-import * as Subscriptions from "@durablehooks/d1/Subscriptions";
-import * as Terms from "./Terms.ts";
 
 /** Whether the directory has workspaces to ask about. */
 const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
@@ -75,46 +70,24 @@ export default class MeterWorker extends Cloudflare.Worker<MeterWorker>()(
     const reports = yield* UsageReportQueue;
     const deadLetters = yield* UsageReportDeadLetters;
     const signIn = yield* signInRequired;
-    // Read here, so Alchemy binds both to the deployed Worker.
-    const billing = yield* BillingSettings.enabled;
-    const catalog = yield* BillingSettings.catalog;
     const usage = yield* UsageDatabaseResource.bind;
     const control = yield* ControlDatabaseResource.bind;
     const maxWaitTime = yield* batchWait;
 
-    // Built here, once per isolate.
-    const { ledger, reads, plans } = yield* Effect.all({
-      ledger: Ledger,
-      reads: UsageReads,
-      plans: Plans,
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Ledger.layer,
-          UsageReads.layer,
-          Plans.layer(catalog).pipe(
-            Layer.provide(WorkspacePlanRepositoryD1.layer),
-          ),
-        ).pipe(
-          Layer.provide(LedgerRepositoryD1.layer),
-          Layer.provide(OwnersD1.layerFor(signIn)),
-          Layer.provide(Layer.succeed(UsageDatabase, usage)),
-          Layer.provide(Layer.succeed(ControlDatabase, control)),
-        ),
+    const ledger = yield* Effect.provide(
+      Ledger,
+      Ledger.layer.pipe(
+        Layer.provide(LedgerRepositoryD1.layer),
+        Layer.provide(OwnersD1.layerFor(signIn)),
+        Layer.provide(Layer.succeed(UsageDatabase, usage)),
+        Layer.provide(Layer.succeed(ControlDatabase, control)),
       ),
     );
-
+    const terms = yield* Edition.terms(control, usage, signIn);
     const batches = Batches.make({
       record: ledger.record,
       deadLetter: ledger.deadLetter,
-      terms: Terms.make({
-        enabled: billing,
-        ownersOf: reads.ownersOf,
-        workspaces: reads.workspaces,
-        plansOf: plans.ofMany,
-        accounts: Subscriptions.make(control).list,
-        catalog,
-      }),
+      terms,
       settle: (settlement, terms) =>
         EnvironmentClient.make(
           environments,

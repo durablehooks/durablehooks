@@ -16,15 +16,12 @@
 import { PlanLimitReached } from "@durablehooks/api/Billing";
 import type { Plans } from "@durablehooks/billing/application/Plans";
 import * as Limits from "@durablehooks/billing/domain/Limits";
-import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import type { Checks, Refused } from "./Checks.ts";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import type { WorkspaceSizes } from "@durablehooks/tenancy/application/WorkspaceSizes";
 import type { UserId } from "@durablehooks/tenancy/domain/UserId";
 import type { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { DateTime, Effect, Option } from "effect";
-
-/** What a check fails with. */
-export type Refused = PlanLimitReached | PersistenceError;
 
 /** A refusal as the API answers it. */
 const refuse = (
@@ -43,36 +40,11 @@ const refuse = (
       ),
   });
 
-export interface PlanLimits {
-  /** Whether plans are held to at all. */
-  readonly enabled: boolean;
-  /** A new workspace owned by this person. */
-  readonly workspace: (userId: UserId) => Effect.Effect<void, Refused>;
-  /** A new environment in this workspace, not a member's local one. */
-  readonly environment: (
-    workspaceId: WorkspaceId,
-  ) => Effect.Effect<void, Refused>;
-  /** A new invitation into this workspace, for this address. */
-  readonly invitation: (
-    workspaceId: WorkspaceId,
-    email: string,
-  ) => Effect.Effect<void, Refused>;
-  /** An invitation into this workspace accepted. */
-  readonly acceptance: (
-    workspaceId: WorkspaceId,
-  ) => Effect.Effect<void, Refused>;
-  /** Routing applied to an environment of this workspace. */
-  readonly routing: (
-    workspaceId: WorkspaceId,
-    definition: RoutingDefinition,
-  ) => Effect.Effect<void, Refused>;
-}
-
 export const make = (options: {
   readonly enabled: boolean;
   readonly plans: Plans["Service"];
   readonly sizes: WorkspaceSizes["Service"];
-}): PlanLimits => {
+}): Checks => {
   const { enabled, plans, sizes } = options;
   /** Runs a check only with billing on. */
   const held = <A extends ReadonlyArray<unknown>>(
@@ -92,6 +64,7 @@ export const make = (options: {
 
   return {
     enabled,
+    checkWorkspace: enabled,
     workspace: held("workspace", (userId: UserId) =>
       Effect.gen(function* () {
         const owned = yield* sizes.ownedBy(userId);

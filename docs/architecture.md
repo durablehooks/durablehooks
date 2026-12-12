@@ -2,6 +2,18 @@
 
 Paths are relative to the repository root. See [authorization](authorization.md) for access decisions and [runtime constraints](pitfalls.md) for failure modes.
 
+## The two builds
+
+`Stack.ts` wires the shared Workers. The full checkout adds the hosted
+Workers in `alchemy.run.ts`. The API and meter import `Edition.ts` for
+workspace provisioning, billing and usage terms.
+
+`bun run selfhost <new-directory>` copies the core into a separate tree.
+It excludes [the ELv2 paths](../cloud.json), installs each Worker’s
+`SelfHosted.ts` as `Edition.ts` and uses `selfhost.run.ts` as the exported
+`alchemy.run.ts`. Run the exported stack from that directory. The checkout
+itself always resolves the hosted implementations.
+
 ## Where things go
 
 ```
