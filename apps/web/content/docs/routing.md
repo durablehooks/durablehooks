@@ -60,9 +60,9 @@ give the source a unique name and enter your app’s URL. Open **Events** to
 change the selection. Polar starts with subscription events. GitHub starts
 with pushes, pull requests and issues.
 
-If your host has enabled sign-in for the provider, choose your Polar
-environment or enter a GitHub repository as `owner/repository`. Select
-**Continue to Polar** or **Continue to GitHub**. Approve webhook access
+If sign-in is available, select **Automatic**. Choose your Polar environment
+or enter a GitHub repository as `owner/repository`. Select **Sign in with
+Polar** or **Sign in with GitHub**. Approve webhook access
 for the Polar organization or GitHub account. GitHub’s webhook permission
 can cover multiple repositories. Durablehooks creates a hook only in the
 one you entered.

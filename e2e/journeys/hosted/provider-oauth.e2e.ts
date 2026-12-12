@@ -96,7 +96,12 @@ for (const provider of ["github", "polar"] as const) {
             'document.querySelectorAll("[data-slot=provider-form] input[type=password]").length',
           ),
         ).toBe(0);
-        yield* page.click("[data-slot=provider-form] button[type=submit]");
+        // The button named for signing in is the one that leaves for the
+        // provider: a person presses what it says, not the submit selector.
+        yield* press(
+          page,
+          "Sign in with " + (provider === "github" ? "GitHub" : "Polar"),
+        );
         yield* page.shows("#allow");
         expect(yield* page.text("h1")).toBe(
           provider === "github" ? "GitHub" : "Polar sandbox",

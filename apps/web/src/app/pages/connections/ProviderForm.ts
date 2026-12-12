@@ -1,6 +1,12 @@
 /** One form for the provider catalogue. The provider handles sign-in.
- * Only a manual setup stays here to show its endpoint. */
+ * Only a manual setup stays here to show its endpoint.
+ *
+ * "Sign in with …" names only the submit button that starts the provider's
+ * approval. Choosing between that and manual setup is a separate control
+ * labelled by method, because a toggle that read "Sign in with Polar" was
+ * already selected and pressing it did nothing. */
 import {
+  type Catalogue,
   ConnectionResult,
   Provider,
   providers,
@@ -12,10 +18,14 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Effect, Layer, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Button, buttonVariants } from "#ui/button";
 import { inputVariants } from "#ui/input";
 import { Hint } from "#ui/label";
+import { Segmented, SegmentedButton } from "#ui/segmented";
+import { Loading } from "#ui/state";
+import { failureOf, Problem } from "../../components/Parts.ts";
 import { Copyable } from "../../components/Copyable.ts";
 import { payloadOf } from "../../components/ConnectForm.ts";
 import { ProviderName } from "../../components/Provider.ts";
@@ -91,6 +101,8 @@ export const ProviderFormNoDeps = Html.component({
   }),
   model: Schema.Struct({
     automatic: Schema.Boolean,
+    // The approval address went to the browser, which has yet to leave.
+    redirecting: Schema.Boolean,
     result: Schema.NullOr(ConnectionResult),
     error: Schema.NullOr(Schema.String),
   }),
@@ -99,12 +111,14 @@ export const ProviderFormNoDeps = Html.component({
 }).make({
   init: () => ({
     automatic: true,
+    redirecting: false,
     result: null,
     error: null,
   }),
   update: {
-    ChoseMode: ($, { automatic }) => $.evolve({ automatic, error: null }),
-    Redirecting: ($) => $.evolve({ error: null }),
+    ChoseMode: ($, { automatic }) =>
+      $.evolve({ automatic, redirecting: false, error: null }),
+    Redirecting: ($) => $.evolve({ redirecting: true, error: null }),
     Submitted: ($, { payload, automatic }) => {
       const error = problem(payload, automatic);
       if (error) return $.evolve({ error });
@@ -117,14 +131,15 @@ export const ProviderFormNoDeps = Html.component({
       );
     },
     Connected: ($, { result }) => $.evolve({ result, error: null }),
-    Failed: ($, { message }) => $.evolve({ error: message }),
+    Failed: ($, { message }) =>
+      $.evolve({ redirecting: false, error: message }),
   },
   view: (h, model) => {
     const { provider, environmentId, destinations, via } = h.props;
     const { result } = model;
     const automatic = model.automatic && h.props.oauth.length > 0;
     const info = providers[provider];
-    const busy = h.isRunning(SetupProvider);
+    const busy = h.isRunning(SetupProvider) || model.redirecting;
     const line = cn("grid min-w-0 gap-1.5 text-sm font-medium");
     const hint = cn("text-xs leading-relaxed text-muted-foreground");
     const docs = h.a
@@ -305,19 +320,21 @@ export const ProviderFormNoDeps = Html.component({
             ),
         ),
         h.div.class(cn("grid gap-3 rounded-lg bg-muted/50 p-3")).children(
-          h.props.oauth.length > 0 &&
-            h.div.class(cn("flex gap-1")).children(
-              [true, false].map((auto) =>
-                Button(h, {
-                  variant: auto === automatic ? "outline" : "ghost",
-                  size: "sm",
-                  props: { type: "button", disabled: busy },
-                  onPress: ProviderMessage.ChoseMode({ automatic: auto }),
-                })
-                  .attr("aria-pressed", auto === automatic ? "true" : "false")
-                  .children(auto ? "Sign in with " + info.title : "Manual"),
-              ),
-            ),
+          h.props.oauth.length > 0
+            ? Segmented(h, { label: "Setup" }).children(
+                [true, false].map((auto) =>
+                  SegmentedButton(h, { current: auto === automatic })
+                    .key(auto ? "automatic" : "manual")
+                    .attr("disabled", busy ? "" : undefined)
+                    .on("click", () =>
+                      ProviderMessage.ChoseMode({ automatic: auto }),
+                    )
+                    .children(auto ? "Automatic" : "Manual"),
+                ),
+              )
+            : h.p
+                .class(hint)
+                .children(info.title + " sign-in is unavailable here."),
           automatic
             ? h.div.class(cn("grid gap-3")).children(
                 provider === "github"
@@ -369,10 +386,12 @@ export const ProviderFormNoDeps = Html.component({
             .attr("role", "alert")
             .children(model.error),
         Button(h, { loading: busy, props: { type: "submit" } }).children(
-          busy
-            ? "Connecting…"
-            : automatic
-              ? "Continue to " + info.title
+          automatic
+            ? busy
+              ? "Opening " + info.title + "…"
+              : "Sign in with " + info.title
+            : busy
+              ? "Creating…"
               : "Create protected endpoint",
         ),
       );
@@ -381,3 +400,22 @@ export const ProviderFormNoDeps = Html.component({
 export const ProviderForm = ProviderFormNoDeps.pipe(
   Component.provide(SetupProvider.layer),
 );
+
+/** An empty catalogue is meaningful only after a successful lookup. A
+ * stack without sign-in always supports manual setup. */
+export const ProviderSetup = <M>(
+  h: Html.H<M>,
+  props: Omit<Component.Props<typeof ProviderFormNoDeps>, "oauth">,
+  lookup:
+    AsyncResult.AsyncResult<typeof Catalogue.Type, Failure.Failure> | undefined,
+) => {
+  if (lookup && AsyncResult.isInitial(lookup)) {
+    return Loading(h, { shape: "form", label: "Checking sign-in options…" });
+  }
+  if (lookup && AsyncResult.isFailure(lookup)) {
+    return Problem(h, failureOf(lookup));
+  }
+  const oauth =
+    lookup?.value.find((item) => item.name === props.provider)?.oauth ?? [];
+  return ProviderForm(h, { key: props.provider, props: { ...props, oauth } });
+};
