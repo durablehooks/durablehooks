@@ -1,80 +1,57 @@
-/**
- * "Tools for the way you work": the CLI, the config file and the API, each
- * a card that says what it is for and shows what using it looks like.
- */
-import type { View } from "@effect/ui";
+/** The local listener and the response from the developer's own app. */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
-import { Card } from "#ui/card";
-import { CodeBlock, syntax } from "#ui/code";
-import { type CodePart, type ToolCard, tools } from "../../Content.ts";
+import { CodeBlock } from "#ui/code";
+import { tools } from "../../Content.ts";
 import { Icon } from "../../components/Icon.ts";
-import { IconBox } from "../../components/IconBox.ts";
 import { Band, BandHeading, Lede, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
 
-export const Tools = <M>(h: Html.H<M>, options: { readonly links: Links }) => {
-  const { links } = options;
-
-  /** A code sample's parts, each drawn as its kind is. */
-  const code = (parts: ReadonlyArray<CodePart>): View.Input<M> =>
-    parts.map((part) => {
-      if (typeof part === "string") {
-        return part;
-      }
-      switch (part._) {
-        case "string":
-          return h.span.class(cn(syntax.string)).children(part.text);
-        case "number":
-          return h.span.class(cn(syntax.number)).children(part.text);
-        case "punctuation":
-          return h.span.class(cn(syntax.punctuation)).children(part.text);
-        case "output":
-          return h.span
-            .class(cn("text-muted-foreground"))
-            .children(code(part.parts));
-      }
-    });
-
-  const tool = (each: ToolCard) =>
-    Card(h, { class: cn("flex flex-col overflow-hidden") })
-      .key(each.title)
-      .children(
-        h.div.class(cn("px-4.5 pt-4.5 pb-4")).children(
-          IconBox(h, { tone: "tool" }).children(Icon(h, each.icon, 17)),
-          h.h3
-            .class(cn("mb-1 text-md font-semibold tracking-tight"))
-            .children(each.title),
-          h.p
-            .class(cn("mb-2.5 text-base leading-normal text-muted-foreground"))
-            .children(each.body),
-          h.a
-            .attr("href", links[each.more.link])
+export const Tools = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
+  Band(h, { id: "local", heading: "tools-heading" }).children(
+    Wrap(h, { class: cn("grid items-center gap-10 md:grid-cols-2") }).children(
+      h.div.children(
+        BandHeading(h, { id: "tools-heading" }).children(tools.heading),
+        Lede(h, { class: cn("mb-4") }).children(tools.lede),
+        h.a
+          .attr("href", links[tools.more.link])
+          .class(cn("font-medium hover:underline"))
+          .children(tools.more.label, " →"),
+        h.div
+          .class(cn("mt-5 flex flex-wrap gap-4 text-sm text-muted-foreground"))
+          .children(
+            tools.resources.map((item) =>
+              h.a
+                .key(item.link)
+                .attr("href", links[item.link])
+                .class(cn("hover:underline"))
+                .children(item.label),
+            ),
+          ),
+      ),
+      h.div
+        .class(
+          cn(
+            "min-w-0 overflow-hidden rounded-2xl border bg-foreground text-background shadow-sm",
+          ),
+        )
+        .children(
+          h.div
             .class(
               cn(
-                "font-medium text-foreground no-underline underline-offset-4 hover:underline",
+                "flex items-center gap-2 border-b border-background/20 px-5 py-3 font-mono text-xs",
               ),
             )
-            .children(
-              each.more.label,
-              h.span
-                .attr("aria-hidden", "true")
-                .class(cn("text-faint-foreground"))
-                .children(" →"),
-            ),
+            .children(Icon(h, "Terminal", 16), "localhost:3000"),
+          CodeBlock(h, { class: cn("p-6 text-sm leading-loose") }).children(
+            tools.command,
+            "\n\n↓ ",
+            tools.event,
+            "\n→ ",
+            tools.route,
+            "\n",
+            h.strong.children("✓ ", tools.response),
+          ),
         ),
-        CodeBlock(h, { class: cn("flex-1 border-t bg-muted") }).children(
-          code(each.code),
-        ),
-      );
-
-  return Band(h, { heading: "tools-heading" }).children(
-    Wrap(h).children(
-      BandHeading(h, { id: "tools-heading" }).children(tools.heading),
-      Lede(h, { class: cn("mb-7") }).children(tools.lede),
-      h.div
-        .class(cn("grid grid-cols-3 gap-4 max-md:grid-cols-1"))
-        .children(tools.cards.map(tool)),
     ),
   );
-};

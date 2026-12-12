@@ -1,62 +1,76 @@
-/**
- * The last band of the home page: one more invitation to start, on a
- * banner of both directions' colours.
- */
+/** Native disclosures keep each setup path available with no client runtime. */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
-import { closing } from "../../Content.ts";
-import { Actions, Band, Wrap } from "../../components/Layout.ts";
+import { closing, setupMethods } from "../../Content.ts";
+import { Actions, Band, BandHeading, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
 
-export const Closing = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
-  Band(h, { heading: "close-heading" }).children(
-    Wrap(h).children(
+export const Closing = <M>(
+  h: Html.H<M>,
+  { links }: { readonly links: Links },
+) =>
+  Band(h, { id: "setup", heading: "close-heading" }).children(
+    Wrap(h, { class: cn("max-w-2xl text-center") }).children(
+      BandHeading(h, { id: "close-heading" }).children(closing.heading),
       h.div
         .class(
           cn(
-            "spectrum-wide flex flex-wrap items-center justify-between gap-x-8 gap-y-5 rounded-2xl px-10 py-9 max-sm:px-6 max-sm:py-7",
+            "my-7 divide-y overflow-hidden rounded-xl border text-left shadow-sm",
           ),
         )
         .children(
-          h.div.children(
-            h.h2
-              .attr("id", "close-heading")
-              .class(
-                cn(
-                  "mb-1.5 text-3xl font-semibold tracking-tight text-balance text-spectrum-foreground max-md:text-2xl",
-                ),
-              )
-              .children(closing.heading),
-            h.p
-              .class(cn("text-md text-spectrum-foreground/90"))
-              .children(closing.note),
-          ),
-          Actions(h).children(
-            h.a
-              .attr("href", options.links[closing.start.link])
-              .class(
-                buttonVariants({
-                  size: "lg",
-                  class: cn(
-                    "bg-spectrum-foreground text-base text-spectrum-contrast hover:bg-spectrum-foreground/90",
+          setupMethods.map((method) =>
+            h.details
+              .key(method.title)
+              .attrs({
+                name: "setup-method",
+                open: method === setupMethods[0] ? "" : undefined,
+              })
+              .children(
+                h.summary
+                  .class(
+                    cn("cursor-pointer px-5 py-4 font-medium hover:bg-muted"),
+                  )
+                  .children(method.title),
+                h.div
+                  .class(
+                    cn(
+                      "px-5 pb-5 text-base leading-relaxed text-muted-foreground",
+                    ),
+                  )
+                  .children(
+                    h.ol
+                      .class(
+                        cn(
+                          "mb-4 list-decimal space-y-2 pl-5 marker:font-mono marker:text-sm",
+                        ),
+                      )
+                      .children(
+                        method.steps.map((step) =>
+                          h.li.key(step).class(cn("pl-1")).children(step),
+                        ),
+                      ),
+                    h.a
+                      .attr("href", links[method.link])
+                      .class(cn("font-medium text-foreground hover:underline"))
+                      .children(method.action, " →"),
                   ),
-                }),
-              )
-              .children(closing.start.label),
-            h.a
-              .attr("href", options.links[closing.pricing.link])
-              .class(
-                buttonVariants({
-                  variant: "outline",
-                  size: "lg",
-                  class: cn(
-                    "border-spectrum-foreground/45 bg-spectrum-foreground/15 text-base text-spectrum-foreground shadow-none hover:bg-spectrum-foreground/25 hover:text-spectrum-foreground",
-                  ),
-                }),
-              )
-              .children(closing.pricing.label),
+              ),
           ),
         ),
+      Actions(h, { class: cn("justify-center") }).children(
+        h.a
+          .attr("href", links[closing.start.link])
+          .class(buttonVariants({ size: "lg" }))
+          .children(closing.start.label),
+        h.a
+          .attr("href", links[closing.pricing.link])
+          .class(buttonVariants({ size: "lg", variant: "outline" }))
+          .children(closing.pricing.label),
+      ),
+      h.p
+        .class(cn("mt-3 text-sm text-muted-foreground"))
+        .children(closing.note),
     ),
   );

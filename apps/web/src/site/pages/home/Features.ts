@@ -17,6 +17,8 @@ import {
   Wrap,
 } from "../../components/Layout.ts";
 import { Preview, PreviewLine } from "../../components/Preview.ts";
+import type { Links } from "../../Links.ts";
+import { DeliveryDemo } from "./DeliveryDemo.ts";
 import { LiveFeed } from "./LiveFeed.ts";
 
 const FeatureTile = <M>(
@@ -48,18 +50,36 @@ const FeatureTile = <M>(
 /** A band's heading and its grid of tiles. */
 export const Features = <M>(
   h: Html.H<M>,
-  options: { readonly band: FeatureBand },
+  options: { readonly band: FeatureBand; readonly links: Links },
 ) => {
   const { band } = options;
   const heading = `${band.id}-heading`;
   return Band(h, { id: band.id, heading }).children(
     Wrap(h).children(
-      Kicker(h, { tone: band.direction }).children(
-        Icon(h, band.kicker.icon, 13),
-        band.kicker.text,
+      h.div.class(cn("mb-10 grid items-center gap-10 md:grid-cols-2")).children(
+        h.div.children(
+          Kicker(h, { tone: band.direction }).children(
+            Icon(h, band.kicker.icon, 13),
+            band.kicker.text,
+          ),
+          BandHeading(h, { id: heading }).children(band.heading),
+          Lede(h, { class: cn("mb-4") }).children(band.lede),
+          h.a
+            .attr(
+              "href",
+              band.direction === "in"
+                ? options.links.verification
+                : options.links.replay,
+            )
+            .class(cn("font-medium hover:underline"))
+            .children(
+              band.direction === "in"
+                ? "Explore signature checks →"
+                : "Learn about replay →",
+            ),
+        ),
+        DeliveryDemo(h, band.direction === "in"),
       ),
-      BandHeading(h, { id: heading }).children(band.heading),
-      Lede(h, { class: cn("mb-7") }).children(band.lede),
       h.div
         .class(
           cn(
