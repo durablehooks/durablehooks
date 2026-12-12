@@ -310,8 +310,8 @@ export interface Alert {
  * The banner for a destination that needs a person, or `undefined` for one
  * that does not. Its line is facts, each once: what it last answered and
  * when, what is retrying and when the next attempt is, what failed for
- * good and is failed still (`503 Service Unavailable · 2m ago · 6 failed,
- * not retried`); the window is the screen's. When what is failed still is
+ * good and is failed still (`503 Service Unavailable · 2m ago · 6
+ * failed`); the window is the screen's. When what is failed still is
  * not known, it says what the window saw fail, in the window's words
  * (`span`: `14 failed in the last hour`), and its link counts nothing. A Failing banner and a
  * Failed one say the same facts and offer the same links, and differ only
@@ -355,7 +355,7 @@ export const alertOf = (
       ? []
       : known === null
         ? [`${Format.count(failed)} failed in ${span}`]
-        : [`${Format.count(failed)} failed, not retried`];
+        : [`${Format.count(failed)} failed`];
   const pending: ReadonlyArray<Action> =
     retrying === 0
       ? []

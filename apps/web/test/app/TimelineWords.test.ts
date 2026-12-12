@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { Timeline } from "@durablehooks/api/Timeline";
 import { DateTime } from "effect";
 import * as Words from "../../src/app/domain/Timeline.ts";
-import { now } from "./fixtures.ts";
+import { deliveryId, now } from "./fixtures.ts";
 import {
   at,
   attemptId,
@@ -16,6 +16,7 @@ import {
   billingReplayedAt,
   cancelled,
   failedThenReplayed,
+  failedToBilling,
   heldThenReleased,
   machine,
   machineCancelled,
@@ -403,5 +404,31 @@ describe("what is chosen", () => {
     expect(Words.choiceOf(retrying(), { attempt: attemptId(9, 9) })).toEqual(
       Words.defaultChoice(retrying()),
     );
+  });
+
+  test("opened from a delivery, its last attempt, not another destination's failure", () => {
+    // api-prod was delivered, billing failed: a row of api-prod's opens on
+    // api-prod's attempt, though nothing chosen would open on billing's.
+    expect(Words.defaultChoice(failedToBilling())).toEqual({
+      _tag: "Attempt",
+      attemptId: attemptId(2, 3),
+    });
+    expect(
+      Words.choiceOf(failedToBilling(), { delivery: deliveryId(1) }),
+    ).toEqual({ _tag: "Attempt", attemptId: attemptId(1, 1) });
+    expect(
+      Words.choiceOf(failedToBilling(), { delivery: deliveryId(2) }),
+    ).toEqual({ _tag: "Attempt", attemptId: attemptId(2, 3) });
+    // What was chosen since still wins, and a delivery not on this
+    // request, or not yet attempted, falls back to the default.
+    expect(
+      Words.choiceOf(failedToBilling(), {
+        delivery: deliveryId(1),
+        step: "route",
+      }),
+    ).toEqual({ _tag: "Step", step: "route" });
+    expect(
+      Words.choiceOf(failedToBilling(), { delivery: deliveryId(9) }),
+    ).toEqual(Words.defaultChoice(failedToBilling()));
   });
 });

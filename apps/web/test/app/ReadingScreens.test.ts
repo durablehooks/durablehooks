@@ -329,7 +329,7 @@ describe("OverviewPage", () => {
           /billing is failing.*Deliveries to audit failed/,
         );
         s.expect(Locator.attr("data-slot", "attention-list")).toHaveText(
-          /Deliveries to audit failedTimed out after 5\.0 s · 30m ago · 3 failed, not retried/,
+          /Deliveries to audit failedTimed out after 5\.0 s · 30m ago · 3 failed/,
         );
         s.expect(
           HtmlLocator.role("link", { name: "View 3 failed" }),
@@ -469,7 +469,7 @@ describe("OverviewPage", () => {
         s.loaded("activity", app(3, 2, 1));
         const banner = Locator.attr("data-slot", "destination-alert");
         s.expect(banner).toHaveText(/Deliveries to app failed/);
-        s.expect(banner).toHaveText(/200 OK · 1m ago · 2 failed, not retried/);
+        s.expect(banner).toHaveText(/200 OK · 1m ago · 2 failed/);
         s.expect(HtmlLocator.role("link", { name: "View 2 failed" })).toExist();
         s.expect(Locator.text("1 of 3")).toExist();
         s.expect(Locator.attr("data-destination", "app")).toHaveText(/Failed/);
@@ -487,7 +487,11 @@ describe("OverviewPage", () => {
         s.expect(banner).toHaveText(
           /200 OK · 1m ago · 3 failed in the last day/,
         );
-        s.expect(banner).toHaveText(/^(?![\s\S]*not retried)/);
+        // No count of what is failed now: every count of failures is the
+        // window's.
+        s.expect(banner).toHaveText(
+          /^(?![\s\S]*\d failed(?! in the last day))/,
+        );
         s.expect(
           HtmlLocator.role("link", { name: "View failed deliveries" }),
         ).toExist();

@@ -775,6 +775,58 @@ describe("where an attempt went", () => {
   );
 });
 
+describe("opened beside Deliveries, from one delivery's row", () => {
+  const fromRow = (delivery: ReturnType<typeof deliveryId>) => ({
+    ...props(),
+    layout: "panel" as const,
+    delivery,
+  });
+
+  it.effect(
+    "opens on that delivery's last attempt, and its own page on the same",
+    () =>
+      Effect.gen(function* () {
+        // api-prod was delivered beside billing's failure: its row shows
+        // api-prod, and Replay delivery names api-prod, not billing.
+        const s = yield* HtmlScene.make(
+          RequestPageNoDeps,
+          fromRow(deliveryId(1)),
+        );
+        s.loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", failedToBilling())
+          .loaded("attempt", billingAnswered());
+        s.expect(attemptCard).toHaveText(/Attempt 1 of 1 to api-prod/);
+        s.expect(
+          HtmlLocator.role("button", { name: "Replay delivery to api-prod" }),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("button", { name: "Replay delivery to billing" }),
+        ).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("link", { name: "Open on its own page" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(1)}?attempt=${attemptId(1, 1)}`,
+        );
+
+        const failed = yield* HtmlScene.make(
+          RequestPageNoDeps,
+          fromRow(deliveryId(2)),
+        );
+        failed
+          .loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", failedToBilling())
+          .loaded("attempt", billingAnswered());
+        failed.expect(attemptCard).toHaveText(/Attempt 3 of 3 to billing/);
+        failed
+          .expect(
+            HtmlLocator.role("button", { name: "Replay delivery to billing" }),
+          )
+          .toExist();
+      }),
+  );
+});
+
 describe("the Route stage's detail", () => {
   const route = Locator.attr("data-slot", "route");
 

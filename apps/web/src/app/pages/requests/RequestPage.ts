@@ -42,7 +42,13 @@
  * body and headers. Which request a list has open is the list's (its
  * address), and the panel only says it was asked to close (`Closed`).
  * What is chosen on its timeline is the panel's own (`picked`), since the
- * list's address names only the request; its own page opens on it.
+ * list's address names only the request; its own page opens on it. Beside
+ * Deliveries a row is one delivery, and the panel opens on its last
+ * attempt (`delivery`), never on another destination's failure.
+ *
+ * Replay delivery, on a failed delivery's attempt, is the filled button;
+ * Replay request never is, since it also sends again to every destination
+ * already delivered.
  */
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import type { Timeline as TimelineData } from "@durablehooks/api/Timeline";
@@ -371,16 +377,20 @@ const onThis = (props: {
 
 /**
  * What is chosen on the timeline: the address's on the request's own page,
- * the panel's own beside a list.
+ * the panel's own beside a list, which opens on the delivery it was
+ * opened from, if any (`delivery`, a row of Deliveries).
  */
 const pickedOf = (
   props: {
     readonly layout: RequestLayout;
     readonly route: { readonly search: typeof Picked.Type };
+    readonly delivery?: DeliveryId | undefined;
   },
   model: { readonly picked: typeof Picked.Type },
-): typeof Picked.Type =>
-  props.layout === "page" ? props.route.search : model.picked;
+): typeof Picked.Type & { readonly delivery?: DeliveryId | undefined } =>
+  props.layout === "page"
+    ? props.route.search
+    : { ...model.picked, delivery: props.delivery };
 
 /**
  * Whether a secret could be tried on the request: it failed for a reason
@@ -430,6 +440,11 @@ export const RequestPageNoDeps = Html.component({
      */
     workspaceId: Schema.NullOr(WorkspaceId),
     layout: RequestLayout,
+    /**
+     * In the panel beside Deliveries, the row's delivery: the timeline
+     * opens on its last attempt, not on another destination's.
+     */
+    delivery: Schema.optional(DeliveryId),
   }),
   model: Schema.Struct({
     /** What the last check again did, until the page is left. */
@@ -642,6 +657,19 @@ export const RequestPageNoDeps = Html.component({
         ? model.clock
         : h.props.now;
     const timeline = timelineOf(h.queries.timeline);
+    // Its own page's address, to open on what is shown here: what was
+    // chosen, else the attempt of the row it was opened from.
+    const fromRow =
+      picked.step === undefined &&
+      picked.attempt === undefined &&
+      picked.delivery !== undefined &&
+      timeline !== undefined
+        ? Words.choiceOf(timeline, picked)
+        : undefined;
+    const shownSearch =
+      fromRow?._tag === "Attempt"
+        ? { attempt: fromRow.attemptId }
+        : { step: picked.step, attempt: picked.attempt };
     const names: Words.Names = new Map(
       AsyncResult.isSuccess(h.queries.members)
         ? h.queries.members.value.map((member) => [member.userId, member.name])
@@ -790,7 +818,7 @@ export const RequestPageNoDeps = Html.component({
       InfoTip(h, {
         key: "check-again-tip",
         props: {
-          text: "Delivered at once if it passes. The provider was answered 401 and may send it again too",
+          text: "Delivers it if it passes. The sender got a 401 and may also send it again",
           label: "About checking again",
         },
       }),
@@ -1288,7 +1316,10 @@ export const RequestPageNoDeps = Html.component({
           actions: [
             cancelButton(lane),
             Button(h, {
-              variant: "outline",
+              // A failed delivery's replay is what to do here, so it is the
+              // one filled button: Replay request also sends again to
+              // every destination that was delivered.
+              variant: lane.status === "failed" ? "default" : "outline",
               size: "sm",
               loading: replaying,
               onPress: RequestPageMessage.ClickedReplayDelivery({
@@ -1382,6 +1413,10 @@ export const RequestPageNoDeps = Html.component({
       const replay =
         !request.held &&
         Button(h, {
+          // Never the filled button: it sends again to every destination,
+          // those already delivered too. One delivery's replay is in its
+          // attempt's detail.
+          variant: "outline",
           loading: replayingRequest,
           onPress: RequestPageMessage.ClickedReplayRequest(),
         })
@@ -1628,7 +1663,10 @@ export const RequestPageNoDeps = Html.component({
             .class(buttonVariants({ variant: "ghost", size: "icon-sm" }))
             .attrs({
               href: href(
-                AppRoute.Request({ params: route.params, search: picked }),
+                AppRoute.Request({
+                  params: route.params,
+                  search: shownSearch,
+                }),
               ),
               "aria-label": "Open on its own page",
               title: "Open on its own page",

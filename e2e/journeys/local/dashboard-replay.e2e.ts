@@ -228,7 +228,7 @@ browserJourney(
         "the Overview to count two failed still",
         ({ banners }) =>
           banners.length === 1 &&
-          (banners[0] ?? "").includes("2 failed, not retried") &&
+          (banners[0] ?? "").includes("2 failed") &&
           (banners[0] ?? "").includes("View 2 failed"),
       );
 

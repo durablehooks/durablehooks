@@ -12,7 +12,7 @@
  * and close as they do there, only while focus is in the list or the
  * panel (`keys`). A row is a delivery, so two rows may open
  * the same request; the row last moved to or opened (`cursor`, a
- * delivery) tells them apart.
+ * delivery) tells them apart, and the panel opens on that delivery.
  *
  * A row is how the delivery stands, where it went, which request it is,
  * what answered last and how many attempts it took; how long an attempt
@@ -821,14 +821,15 @@ export const DeliveriesPageNoDeps = Html.component({
         SplitList(h, { open: open !== undefined }).children(list),
         open !== undefined &&
           SplitPanel(h, { label: "The request" }).children(
-            // Keyed by the request: another is a fresh panel, with nothing
-            // of what was done to the last.
+            // Keyed by the row: another request, or another delivery of
+            // this one, is a fresh panel, opened on that row's delivery.
             RequestPage(h, {
-              key: open,
+              key: `${open}:${selected ?? ""}`,
               props: {
                 route: AppRoute.Request({
                   params: { environmentId, requestId: open },
                 }),
+                delivery: selected,
                 now,
                 ingest,
                 local,

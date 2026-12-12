@@ -296,7 +296,7 @@ describe("DestinationHealth's words", () => {
       ),
     ).toEqual({
       title: "billing is failing",
-      text: "503 Service Unavailable · 2m ago · 1 retrying · next attempt in 2 min · 2 failed, not retried",
+      text: "503 Service Unavailable · 2m ago · 1 retrying · next attempt in 2 min · 2 failed",
       actions: [
         { label: "View 1 delivery", status: "pending", destination: "billing" },
         { label: "View 2 failed", status: "failed", destination: "billing" },
@@ -329,11 +329,9 @@ describe("DestinationHealth's words", () => {
         now,
       );
     expect(failed(answered(500))?.text).toBe(
-      "500 Internal Server Error · 2m ago · 1 failed, not retried",
+      "500 Internal Server Error · 2m ago · 1 failed",
     );
-    expect(failed(answered(200))?.text).toBe(
-      "200 OK · 2m ago · 1 failed, not retried",
-    );
+    expect(failed(answered(200))?.text).toBe("200 OK · 2m ago · 1 failed");
     expect(failed(answered(200))?.title).toBe("A delivery to billing failed");
     // Nothing retrying: no link to what waits.
     expect(failed(answered(200))?.actions).toEqual([
@@ -354,7 +352,7 @@ describe("DestinationHealth's words", () => {
     expect(DestinationHealth.of(failed)).toBe("Failed");
     expect(DestinationHealth.alertOf(failed, now)).toEqual({
       title: "Deliveries to billing failed",
-      text: "200 OK · 2m ago · 2 retrying · next attempt in 2 min · 6 failed, not retried",
+      text: "200 OK · 2m ago · 2 retrying · next attempt in 2 min · 6 failed",
       actions: [
         {
           label: "View 3 deliveries",
@@ -382,7 +380,7 @@ describe("DestinationHealth's words", () => {
     });
     expect(DestinationHealth.alertOf(failed, now)).toEqual({
       title: "Deliveries to billing failed",
-      text: "200 OK · 2m ago · 2 failed, not retried",
+      text: "200 OK · 2m ago · 2 failed",
       actions: [
         { label: "View 2 failed", status: "failed", destination: "billing" },
       ],

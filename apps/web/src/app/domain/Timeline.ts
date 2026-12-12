@@ -23,6 +23,7 @@ import type {
   Step,
 } from "@durablehooks/delivery/domain/RequestTimeline";
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type {
   AddedHeader,
   Signer,
@@ -731,12 +732,18 @@ export const defaultChoice = (timeline: Timeline): Choice => {
   return { _tag: "Step", step: verify.state === "idle" ? "route" : "verify" };
 };
 
-/** What the address chooses, if anything, else the default. */
+/**
+ * What the address chooses, if anything; else the last attempt of the
+ * delivery it was opened from (a row of Deliveries is one delivery, and
+ * opens on it rather than on another destination's failure); else the
+ * default.
+ */
 export const choiceOf = (
   timeline: Timeline,
   search: {
     readonly step?: "verify" | "route" | undefined;
     readonly attempt?: AttemptId | undefined;
+    readonly delivery?: DeliveryId | undefined;
   },
 ): Choice => {
   if (
@@ -747,6 +754,14 @@ export const choiceOf = (
   }
   if (search.step !== undefined) {
     return { _tag: "Step", step: search.step };
+  }
+  const opened =
+    search.delivery === undefined
+      ? undefined
+      : timeline.lanes.find((lane) => lane.deliveryId === search.delivery);
+  const last = opened === undefined ? undefined : attemptsOf(opened).at(-1);
+  if (last !== undefined) {
+    return { _tag: "Attempt", attemptId: last.attemptId };
   }
   return defaultChoice(timeline);
 };
