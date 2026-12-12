@@ -7,14 +7,14 @@
  * The copy began as the owner's, from `docs/mockups/marketing.html`. It
  * claims only what the product does today, checked against the code:
  * search engines and answer engines repeat a page's claims as fact, so a
- * feature is added here when it ships, never before. Every price and limit
- * in `plans` is a placeholder: none is decided.
+ * feature is added here when it ships, never before.
  *
  * Nothing here is markup. A link is named by its key in `Links.ts`, which
  * holds the addresses; an icon by its name in `components/Icon.ts`, which
  * holds the drawings; a brand by its key, whose logo is in `Logos.ts` and
  * whose colour is a token.
  */
+import * as Billing from "@durablehooks/billing/domain/Plan";
 import type { LinkName } from "./Links.ts";
 
 /** An icon the site draws. `components/Icon.ts` has a drawing for each. */
@@ -606,70 +606,51 @@ export const initialAges: ReadonlyArray<number> = [0, 2, 5, 7];
 
 export interface Plan {
   readonly name: string;
-  /** A tag beside the name, such as "Most popular". */
-  readonly tag?: string;
-  /** The emphasised plan has a dark border and the primary button. */
   readonly featured: boolean;
   readonly price: string;
-  /** After the price, smaller: " / month". */
-  readonly per?: string;
   readonly blurb: string;
   readonly features: ReadonlyArray<string>;
-  readonly action: { readonly label: string; readonly link: LinkName };
 }
 
 export const pricing = {
   heading: "Start free, scale as you grow",
-  lede: "Every plan includes retries, replay and the CLI.",
+  lede: "Choose a plan per workspace. All environments share one delivery allowance. Prices are in USD before tax.",
+  preview: "Plan preview. Paid checkout is unavailable on this deployment.",
+  live: "Workspace owners can choose a plan in Settings → Usage.",
 } as const;
 
-/** The pricing page's title and description, for a browser and a search engine. */
 export const pricingHead = {
   title: "Pricing · Durablehooks",
-  description: `${pricing.heading}. ${pricing.lede}`,
+  description:
+    "Compare Free, Pro and Scale by monthly price, included deliveries, overage rates and webhook history.",
 } as const;
 
-/** Placeholders, every one of them: no price or limit here is decided. */
+const count = (n: number) => n.toLocaleString("en-US");
+const dollars = (cents: number) => "$" + cents / 100;
+const card = (plan: Billing.Plan, name: string, blurb: string): Plan => ({
+  name,
+  featured: plan.name === "pro",
+  price: dollars(plan.monthlyCents),
+  blurb,
+  features: [
+    count(plan.allowance) + " billable deliveries",
+    plan.overageCentsPer100k === null
+      ? "Webhooks refused at " +
+        count(
+          Math.ceil((plan.allowance * (plan.refusedAtPercent ?? 100)) / 100),
+        ) +
+        " deliveries"
+      : dollars(plan.overageCentsPer100k) + " per 100,000 extra deliveries",
+    "Up to " + plan.historyDays + " days of history",
+    plan.environments === null
+      ? "Unlimited environments"
+      : plan.environments + " environments",
+    plan.members === null ? "Unlimited members" : plan.members + " members",
+    "Up to " + plan.maxRetries + " retries per destination",
+  ],
+});
 export const plans: ReadonlyArray<Plan> = [
-  {
-    name: "Free",
-    featured: false,
-    price: "$0",
-    blurb: "For side projects and trying it out.",
-    features: [
-      "10,000 webhooks a month",
-      "3 days of history",
-      "Retries and replay",
-      "Local forwarding",
-    ],
-    action: startFree,
-  },
-  {
-    name: "Team",
-    tag: "Most popular",
-    featured: true,
-    price: "$49",
-    per: " / month",
-    blurb: "For products that depend on their webhooks.",
-    features: [
-      "1 million webhooks a month",
-      "30 days of history",
-      "Unlimited environments",
-      "Invite your whole team",
-    ],
-    action: { label: "Get started", link: "signUp" },
-  },
-  {
-    name: "Self-hosted",
-    featured: false,
-    price: "Free",
-    blurb: "Open source, on your own Cloudflare account.",
-    features: [
-      "No limits but your own",
-      "Your data stays with you",
-      "Apache-2.0 licensed",
-      "Same dashboard, API and CLI",
-    ],
-    action: { label: "View on GitHub", link: "github" },
-  },
+  card(Billing.free, "Free", "For trying out a webhook integration."),
+  card(Billing.pro, "Pro", "For teams running webhooks in production."),
+  card(Billing.scale, "Scale", "For high volume and longer history."),
 ];

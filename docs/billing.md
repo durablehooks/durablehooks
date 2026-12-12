@@ -3,8 +3,9 @@
 What a workspace's plan allows, how it is counted and enforced, and how
 long an environment keeps its history. Decided by the owner on
 2026-12-11 (prices, the unit, the provider, the period); this note says
-how it is built. The public pricing page, customer docs and production
-activation ship separately. Billing stays off on `prod`.
+how it is built. The [customer guide](../apps/web/content/docs/plans-and-usage.md)
+and pricing page describe the same plans. With billing off the pricing
+page shows a preview and no checkout instructions.
 
 ## The plans
 
@@ -223,8 +224,9 @@ browser navigates to Polar. Redirects grant no access.
 
 Polar posts subscription events directly to `POST /v1/billing/polar` so a
 refused, paused or unavailable tenant cannot block payment recovery. Verify
-the raw bytes with Standard Webhooks, using the literal UTF-8 secret as the
-key, as in [Polar's SDK](https://github.com/polarsource/polar-js/blob/main/src/webhooks.ts).
+the raw bytes with Standard Webhooks. [Polar's signing rules](https://polar.sh/docs/integrate/webhooks/delivery)
+use the decoded key for new secrets and the full UTF-8 text for secrets
+generated before 8 September 2026. The verifier accepts both.
 Check the organization and record the delivery ID before queuing a refresh.
 The Worker reads the customer's current subscriptions, checks the workspace
 and product IDs, and saves over the revision it read. Duplicate and late
@@ -258,35 +260,145 @@ An invoice can therefore include usage from the previous cycle. Treat
 unsent amounts after cancellation as uncollected. A new subscription
 cannot inherit them.
 
-### Configure a test deployment
+### Set up Polar
 
-- Use a separate [Polar sandbox](https://polar.sh/docs/integrate/sandbox)
-  organization with team customers and one subscription per customer.
-  Disable trials and portal product switching. Create the two monthly USD
-  products above. Attach both quantity-sum meters to both products. Filter
-  by separate event names and sum `metadata.quantity`. Set Pro's meter to
-  0.008 US cents per unit and Scale's to 0.006. Included usage is deducted
-  here, so grant no additional credits in Polar.
-- With sign-in and mail configured, set `DURABLEHOOKS_BILLING=true`.
-  Under the `DURABLEHOOKS_POLAR_` prefix set `SANDBOX=true` (default),
-  `ORGANIZATION`, `PRO_PRODUCT`, `SCALE_PRODUCT`, `PRO_EVENT` and
-  `SCALE_EVENT`. Store `ACCESS_TOKEN` and `WEBHOOK_SECRET` as secrets.
-  Use an organization token for customer reads and creation, checkout
-  creation, customer sessions, subscription reads and changes, and event
-  ingestion. Subscribe the endpoint to subscription events using API
-  version 2026-10. The simulator accepts only a local loopback address
-  and the test token.
-- Apply both D1 migrations with the stack. CI's existing Workers Scripts
-  Write permission covers schedules, as it does for the notifier. The
-  existing D1, queue and mail permissions suffice. No bootstrap run.
-- Before launch, exercise checkout, renewal, both changes, portal and
-  cancellation with sandbox invoices and verify two workspaces sharing an
-  email remain separate. Check the billing queue, dead letters, pending
-  receipts, unsent exports and last check. Keep the same event IDs on
-  retries. Production requires live settings and a separate rollout.
-  Disabling billing stops collection and API enforcement. Objects clear
-  cached terms on their next settle, so an idle refusal can last to period
-  end. Disabling collection does not cancel Polar subscriptions.
+Use a dedicated organization in each environment. Enable team customers,
+limit each customer to one subscription and disable portal plan switching.
+Bootstrap checks those organization-wide settings without changing them.
+
+Create two [organization tokens](https://polar.sh/docs/integrate/oat)
+for the same organization. Supply them from your password manager in the
+shell running setup. Keep them out of `.env` and command history.
+
+| Shell input                       | Scopes                                                                                                                       |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `DURABLEHOOKS_POLAR_SETUP_TOKEN`  | `organizations:read`, `meters:write`, `products:write`, `webhooks:write`                                                     |
+| `DURABLEHOOKS_POLAR_ACCESS_TOKEN` | `organizations:read`, `customers:write`, `customer_sessions:write`, `checkouts:write`, `subscriptions:write`, `events:write` |
+
+The temporary setup token stays on the laptop. Revoke it after a
+successful setup. The Workers need only the runtime token and the API
+Worker also needs the signing secret. The plan only reads. Before creating
+resources or promoting a runtime token, apply checks each of the five
+write scopes above with a request without a body. These routes require
+a body. Only Polar's specific missing-body response (422) passes the
+check. A permission error or an unexpected response stops setup.
+Setup discovers the organization,
+checks it with both tokens, and creates or verifies the following resources.
+
+- Two [meters](https://polar.sh/docs/features/usage-based-billing/meters)
+  filter the event names defined in `adapters/polar/src/Polar.ts` and sum
+  the metadata field `quantity`. Durablehooks deducts the allowance.
+- Both private monthly USD products have a base price and both metered
+  prices from `Plan.ts`. Each metered rate in cents is divided by 100,000.
+  Keeping both meters on each product preserves an upgrade's earlier rate.
+- A signed raw subscription webhook uses API version 2026-10 at
+  `/v1/billing/polar`. Setup obtains its secret directly from Polar.
+
+Run one setup at a time. After an interruption, rerun it with the same
+tokens. Setup finds its resources by metadata and the endpoint URL. It
+stops on mismatched prices, duplicate matches and unmarked namesakes.
+Inspect the conflict before retrying. It never deletes products, rotates
+secrets or changes subscriptions.
+
+If a previously configured production endpoint is missing, bootstrap
+stops. In Polar, recreate the raw endpoint at
+`https://api.durablehooks.com/v1/billing/polar` with API version 2026-10.
+Subscribe to `subscription.created`, `subscription.active`,
+`subscription.updated`, `subscription.canceled`, `subscription.uncanceled`,
+`subscription.cycled`, `subscription.revoked` and `subscription.past_due`.
+Rerun bootstrap with both tokens, then redeploy the API to pick up the
+new signing secret. Retry failed events in Polar. Verify a signed
+delivery returns 202 and the workspace reconciles before declaring recovery.
+
+### Migrate an existing test deployment
+
+Keep the original organization, products, meter filters and subscriptions.
+Move the old `DURABLEHOOKS_POLAR_` values into one
+`DURABLEHOOKS_POLAR_CATALOG` JSON value, substituting each original value
+for its suffix below. Bootstrap generates this value for new setups.
+
+```json
+{
+  "organization": "ORGANIZATION",
+  "products": { "pro": "PRO_PRODUCT", "scale": "SCALE_PRODUCT" },
+  "events": { "pro": "PRO_EVENT", "scale": "SCALE_EVENT" }
+}
+```
+
+Before deploying, match each event name to the corresponding meter's
+name filter and check both products still use both meters. In the sandbox
+send a known overage on each plan. Verify the expected quantity on the
+customer meter and the amount on the renewal invoice. An accepted event
+alone doesn't prove the meter counted it.
+
+### Verify in the sandbox
+
+Use a separate [sandbox](https://polar.sh/docs/integrate/sandbox)
+organization. For local verification you can use a single temporary
+`DURABLEHOOKS_POLAR_ACCESS_TOKEN` with both sets of scopes. Leave
+`DURABLEHOOKS_POLAR_SETUP_TOKEN` unset in that case. Use separate tokens
+for production. Forward **only** `POST /v1/billing/polar`
+from a stable HTTPS tunnel to the local API on port 4401. Use your tunnel
+origin in both commands. Set `DURABLEHOOKS_SIGNUP_ALLOWLIST` to the email
+address you will use. Use a domain that accepts mail. Polar rejects
+reserved domains such as `example.com` when creating a team owner.
+
+```bash
+bun run bootstrap:polar:sandbox https://your-tunnel.example --plan
+bun run bootstrap:polar:sandbox https://your-tunnel.example
+```
+
+The first command only reads. The second provisions the sandbox, then
+starts a local stack on stage `dev_polar` with sign-in, billing and local
+mail. The dashboard is at `http://localhost:4402/app`. Get confirmation
+codes from `.alchemy/local/email/text/`. No GitHub settings are changed.
+Restart the command after code changes. It builds the Workers without
+file watchers and checks the catalog on each start.
+
+Check checkout, renewal, both plan changes, portal and cancellation with
+sandbox invoices. Check two workspaces sharing an email remain separate.
+Replay a signed webhook and verify the subscription and usage appear once.
+Check the queue, dead letters, pending receipts, unsent exports and last
+check. Use the same event IDs on retries.
+
+Stop the stack before releasing the tunnel. The command removes its
+temporary webhook when the stack exits. If interrupted or cleanup fails,
+keep the tunnel and run the following with the same origin and tokens.
+
+```bash
+bun run bootstrap:polar:sandbox https://your-tunnel.example --cleanup
+```
+
+This only removes the endpoint named `Durablehooks local sandbox` at
+that URL. Check Polar for any older or manually created endpoints on the
+tunnel and remove them before releasing the hostname. Revoke temporary
+sandbox credentials after cleanup. Revoking a token leaves webhooks active.
+
+### Enable production billing
+
+1. After sandbox verification, supply the live tokens alongside the usual
+   [bootstrap inputs](../CONTRIBUTING.md#the-bootstrap-stack), including
+   the operators and existing Slack token. Run `bun run bootstrap:plan`,
+   check the account and proposed changes, then `bun run bootstrap`.
+   Production uses `https://api.durablehooks.com/v1/billing/polar`.
+2. Bootstrap writes the generated `DURABLEHOOKS_POLAR_CATALOG` variable
+   and the `DURABLEHOOKS_POLAR_ACCESS_TOKEN` and
+   `DURABLEHOOKS_POLAR_WEBHOOK_SECRET` secrets in GitHub's `production`
+   environment. Its state pins the organization and product IDs and
+   contains the runtime credentials. Keep that state private. Omit both
+   tokens on ordinary runs to leave billing untouched. Supply both again
+   to refresh credentials. Existing Cloudflare permissions cover the
+   billing schedule and migrations.
+3. Review existing workspaces' usage and history before applying Free
+   limits. Shortening retention can permanently remove settled requests.
+   Set the `DURABLEHOOKS_BILLING` variable to `true` last and run the deploy
+   workflow on verified `main`. Confirm `/pricing` directs owners to Usage,
+   then check the plan, counts, mail and last billing check in production.
+
+To roll back, set `DURABLEHOOKS_BILLING=false` and redeploy. This stops
+collection and API enforcement. Objects clear cached terms on their next
+settle, so an idle refusal can last to period end. **Polar subscriptions
+continue to renew.** Reconcile them in Polar before leaving billing off.
 
 ## Not here
 

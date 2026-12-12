@@ -484,16 +484,59 @@ describe("the pricing page", () => {
         for (const feature of plan.features) {
           s.expect(Locator.text(feature)).toExist();
         }
-        s.expect(
-          Locator.inside(
-            HtmlLocator.role("main"),
-            HtmlLocator.role("link", { name: plan.action.label }),
-          ),
-        ).toHaveAttribute("href", links[plan.action.link]);
       }
-      s.expect(Locator.text("Most popular")).toHaveCount(1);
+      s.expect(
+        HtmlLocator.role("link", { name: "How plans and usage work" }),
+      ).toHaveAttribute("href", links.plansAndUsage);
+      s.expect(
+        HtmlLocator.role("link", { name: "Open dashboard" }),
+      ).toBeAbsent();
+      s.expect(
+        Locator.text(
+          "Plan preview. Paid checkout is unavailable on this deployment.",
+        ),
+      ).toExist();
     }),
   );
+
+  it.effect(
+    "an enabled deployment points owners to the dashboard for checkout",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(PricingPage, { links, billing: true });
+        s.expect(
+          HtmlLocator.role("link", { name: "Open dashboard" }),
+        ).toHaveAttribute("href", "/app");
+        s.expect(
+          Locator.text(
+            "Workspace owners can choose a plan in Settings → Usage.",
+          ),
+        ).toExist();
+      }),
+  );
+
+  test("publishes delivery allowances and proportional rates in USD", () => {
+    for (const text of [
+      "Free",
+      "Pro",
+      "Scale",
+      "$29",
+      "$249",
+      "10,000 billable deliveries",
+      "250,000 billable deliveries",
+      "3,000,000 billable deliveries",
+      "$8 per 100,000 extra deliveries",
+      "$6 per 100,000 extra deliveries",
+      "Webhooks refused at 11,000 deliveries",
+    ])
+      expect(pricing).toContain(text);
+    expect(pricing).not.toContain("$49");
+    expect(pricing).not.toContain("Most popular");
+    const guide = rendered.pages.get("/docs/plans-and-usage");
+    expect(guide).toContain("275,000");
+    expect(guide).toContain("$31");
+    expect(guide).toContain("Retry-After");
+  });
 
   it.effect("marks itself in the header, and the home page does not", () =>
     Effect.gen(function* () {

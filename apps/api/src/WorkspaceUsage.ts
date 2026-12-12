@@ -123,15 +123,15 @@ export const make = (options: {
       account.revision < 0
         ? options.catalog.free
         : Subscription.effective(details, options.catalog, now);
-    const ledger = yield* options.reads.environments(
-      details.subscription
-        ? new UsageRange(Subscription.ledgerRange(period))
-        : rangeOf(period),
-      {
-        _tag: "InWorkspace",
-        workspaceId,
-      },
-    );
+    const range = details.subscription
+      ? Subscription.ledgerRange(period)
+      : rangeOf(period);
+    const ledger = range
+      ? yield* options.reads.environments(new UsageRange(range), {
+          _tag: "InWorkspace",
+          workspaceId,
+        })
+      : [];
     const usage = answer({ plan, period, environments, ledger });
     if (principal._tag !== "SignedInUser" || !options.payments) return usage;
     const owner = (yield* options.subscriptions.owners(workspaceId)).some(

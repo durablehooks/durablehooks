@@ -1136,6 +1136,8 @@ test(
     expect(toldThroughWeb.api).toBe(apiUrl);
     expect(nobody._tag).toBe("Unauthorized");
     // The document names no address: there is one source for it.
+    const pricing = yield* HttpClient.get(`${webUrl}/pricing`);
+    expect(yield* pricing.text).toContain("Plan preview");
     const page = yield* HttpClient.get(`${webUrl}/app`);
     expect(yield* page.text).not.toContain("durablehooks-ingest");
   }),

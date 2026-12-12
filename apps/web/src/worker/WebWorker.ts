@@ -42,6 +42,7 @@ import * as AnalyticsProxy from "./AnalyticsProxy.ts";
 import * as AppShell from "./AppShell.ts";
 import * as Favicon from "./Favicon.ts";
 import { isForwarded, isUpgrade } from "./Forwarded.ts";
+import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import * as Links from "../site/Links.ts";
 import * as Security from "./Security.ts";
 import * as Site from "./Site.ts";
@@ -182,7 +183,10 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
     // Rendered by the first request that needs a page, and kept for as
     // long as this isolate lives. Not rendered here, where the Worker is
     // only being set up: a render is work, and belongs to a request.
-    const site = yield* Effect.cached(Site.render(Links.defaults, origin));
+    const billing = yield* BillingSettings.enabled;
+    const site = yield* Effect.cached(
+      Site.render(Links.defaults, origin, billing),
+    );
 
     return {
       fetch: Effect.gen(function* () {

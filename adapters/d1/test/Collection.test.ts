@@ -69,6 +69,50 @@ it.effect(
 );
 
 it.effect(
+  "a mid-hour downgrade bills each hour once at the rate of the period it started in",
+  () =>
+    Effect.gen(function* () {
+      const db = yield* UsageDatabase;
+      const ledger = Ledger.make(db);
+      const subscription = {
+        id: "sub",
+        start,
+        end,
+        status: "active",
+        cancel: false,
+        next: null,
+      } as const;
+      yield* ledger.remember(workspace, { ...subscription, plan: "scale" });
+      const last = Date.UTC(2027, 0, 11, 10);
+      const first = Date.UTC(2027, 0, 11, 11);
+      yield* db.run(
+        sql`INSERT INTO usage_environments(environment_id,workspace_id) VALUES('env','acme')`,
+      );
+      yield* db.run(
+        sql`INSERT INTO usage_hourly(environment_id,hour,meter,quantity,version,updated_at) VALUES('env',${last},'billable',3100000,1,0)`,
+      );
+      const current = (yield* ledger.windows(workspace, last))[0]!;
+      yield* ledger.reserve(current, last);
+      yield* ledger.remember(workspace, {
+        ...subscription,
+        plan: "pro",
+        start: end,
+        end: Date.UTC(2027, 1, 11, 10, 13),
+      });
+      yield* db.run(
+        sql`INSERT INTO usage_hourly(environment_id,hour,meter,quantity,version,updated_at) VALUES('env',${first},'billable',275000,1,0)`,
+      );
+      for (const window of yield* ledger.windows(workspace, first))
+        yield* ledger.reserve(window, first);
+      const pending = yield* ledger.pending(workspace, "sub");
+      expect(pending.map(({ plan, quantity }) => [plan, quantity])).toEqual([
+        ["scale", 100000],
+        ["pro", 25000],
+      ]);
+    }).pipe(Effect.provide(UsageTestDatabase), Effect.orDie),
+);
+
+it.effect(
   "an old plan write loses, expiring a grant restores Free and notices go only once to confirmed owners",
   () =>
     Effect.gen(function* () {

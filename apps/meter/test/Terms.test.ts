@@ -8,6 +8,7 @@
  * `Batches` then settles without.
  */
 import { describe, expect } from "bun:test";
+import { empty } from "@durablehooks/billing/domain/Subscription";
 import * as Plan from "@durablehooks/billing/domain/Plan";
 import { Terms } from "@durablehooks/environment/Terms";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -114,6 +115,44 @@ const decide = (options: {
 };
 
 describe("the meter's terms", () => {
+  it.effect(
+    "a paid cycle inside one hour retains paid terms with zero usage",
+    () =>
+      Effect.gen(function* () {
+        const terms = MeterTerms.make({
+          enabled: true,
+          catalog: Plan.Catalog.standard,
+          ownersOf: () => Effect.succeed(new Map([[pro, "org_pro"]])),
+          workspaces: () => Effect.succeed([]),
+          plansOf: () => Effect.succeed(plans),
+          accounts: () =>
+            Effect.succeed([
+              {
+                workspace: "org_pro",
+                plan: "pro" as const,
+                revision: 1,
+                pending: 0,
+                checked: 0,
+                details: {
+                  ...empty,
+                  subscription: {
+                    id: "sub",
+                    plan: "pro" as const,
+                    status: "active" as const,
+                    start: Date.UTC(2026, 11, 12, 12, 24),
+                    end: Date.UTC(2026, 11, 12, 12, 28),
+                    cancel: false,
+                    next: null,
+                  },
+                },
+              },
+            ]),
+        });
+        const told = yield* terms([pro]);
+        expect(told.get(pro)?.historyDays).toBe(30);
+        expect(told.get(pro)?.refuseUntil).toBeNull();
+      }),
+  );
   it.effect(
     "with billing off, every environment gets the terms of no plan, and nothing is asked",
     () =>

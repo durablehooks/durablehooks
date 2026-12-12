@@ -497,9 +497,10 @@ Each line binds whoever builds its part. A part that is built moves to
   | Members                                         | 3               | unlimited      | unlimited      |
   | Retries a destination may be given              | 9               | 20             | 20             |
 
-  The plans, their terms and the limits are built (Plans, Over the
-  allowance, Retention and Plan limits, under Product decisions); the
-  production launch, public pricing page and customer docs remain.
+  The pricing page reads the same plans as the API. It labels them as
+  a preview while billing is off. The customer guide is
+  [Plans and usage](../apps/web/content/docs/plans-and-usage.md).
+  Production activation is a separate step in [billing.md](billing.md).
 
 - **`dh` published.** The package, the hosted default and the notice of a
   newer version are built ("`dh` package" and "CLI target" under "Product

@@ -41,6 +41,7 @@ export const site = {
         "signed-deliveries",
         "inspecting",
         "environments",
+        "plans-and-usage",
         "local-development",
         "api-keys",
       ],
