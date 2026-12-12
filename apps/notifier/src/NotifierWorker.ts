@@ -80,7 +80,7 @@ import { Announcer } from "@durablehooks/notices/application/Announcer";
 import { ChannelChoices } from "@durablehooks/notices/application/ChannelChoices";
 import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
-import type { Threads } from "@durablehooks/notices/application/Threads";
+import { Threads } from "@durablehooks/notices/application/Threads";
 import { NoticeQueue } from "@durablehooks/notices-queue/NoticeQueueResource";
 import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
@@ -169,7 +169,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
       ),
     );
 
-    const announcer = Announcer.layer.pipe(
+    const announcer = Announcer.layer(notices.send).pipe(
       Layer.provide(Layer.succeed(ChannelChoices, choices)),
       Layer.provide(
         SlackApi.layer(slack).pipe(Layer.provide(FetchHttpClient.layer)),
@@ -211,9 +211,13 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
 
     const handle = Messages.makeBatch({
       announce: (notice) =>
-        Effect.flatMap(Announcer, (announcer) =>
-          announcer.announce(notice),
-        ).pipe(Effect.provideContext(services)),
+        notice._tag === "RetireDeploy"
+          ? Threads.resumeRetirement(notice).pipe(
+              Effect.provideContext(services),
+            )
+          : Effect.flatMap(Announcer, (announcer) =>
+              announcer.announce(notice),
+            ).pipe(Effect.provideContext(services)),
       seen: (groups) =>
         Effect.flatMap(ErrorAlerts, (alerts) => alerts.seen(groups)).pipe(
           Effect.provideContext(services),

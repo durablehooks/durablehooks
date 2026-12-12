@@ -29,6 +29,7 @@ import {
   SlackRejected,
   SlackUnavailable,
 } from "../src/application/Slack.ts";
+import { Threads } from "../src/application/Threads.ts";
 import { EnvironmentFacts, Facts } from "../src/domain/Facts.ts";
 import { CanaryDown } from "../src/domain/Found.ts";
 import {
@@ -162,6 +163,7 @@ const setup = Effect.fnUntraced(function* (
     Option.none(),
   );
   const threads = yield* MemoryThreads.make;
+  const deferred: Array<Effect.Effect<void, PersistenceError>> = [];
   const posted = yield* Ref.make<ReadonlyArray<Post>>([]);
   const updated = yield* Ref.make<
     ReadonlyArray<{ ref: SlackRef; message: SlackMessage }>
@@ -207,7 +209,13 @@ const setup = Effect.fnUntraced(function* (
       ),
   });
 
-  const layer = Announcer.layer.pipe(
+  const layer = Announcer.layer((job) =>
+    Effect.sync(() => {
+      deferred.push(
+        Threads.resumeRetirement(job).pipe(Effect.provide(threads.layer)),
+      );
+    }),
+  ).pipe(
     Layer.provide(Layer.succeed(Slack, slack)),
     Layer.provide(
       Layer.succeed(
@@ -230,6 +238,7 @@ const setup = Effect.fnUntraced(function* (
   return {
     announce,
     retry: announcer.retryRetirements,
+    deferred,
     posted,
     updated,
     threads,
@@ -384,6 +393,110 @@ describe("Announcer.announce", () => {
         }),
     );
   }
+
+  const crossing = Effect.fnUntraced(function* (
+    options: Parameters<typeof setup>[0] = {},
+  ) {
+    const state = yield* setup(options);
+    const old = new ChannelChoice({ ...chosen(), deploys: chosen().growth });
+    yield* Ref.set(state.choice, Effect.succeed(Option.some(old)));
+    yield* state.announce(new DeployStarted(run));
+    const next = new ChannelChoice({
+      ...chosen(),
+      deploys: new ChosenChannel({ id: "C0DEPLOY01", name: "dplo" }),
+    });
+    yield* Ref.set(state.choice, Effect.succeed(Option.some(next)));
+    return {
+      ...state,
+      end: new DeployEnded({ ...run, outcome: "failed", hint: null }),
+    };
+  });
+
+  it.effect(
+    "a deploy result retries an unreadable start before posting in its new channel",
+    () =>
+      Effect.gen(function* () {
+        const { threads, announce, end, posted, updated } = yield* crossing();
+        yield* Ref.set(threads.failing, new Set(["find"] as const));
+        expect(Exit.isFailure(yield* announce(end))).toBe(true);
+        expect(yield* Ref.get(posted)).toHaveLength(1);
+        expect(yield* Ref.get(updated)).toHaveLength(0);
+        yield* Ref.set(threads.failing, new Set());
+        expect(yield* announce(end)).toEqual(Exit.void);
+        expect((yield* Ref.get(posted)).map((p) => p.channel)).toEqual([
+          "C0GROWTH01",
+          "C0DEPLOY01",
+        ]);
+        expect(yield* Ref.get(updated)).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "a permanently refused result keeps the original association and sends nothing there",
+    () =>
+      Effect.gen(function* () {
+        const original = new SlackRef({
+          channel: "C0GROWTH01",
+          ts: "1764504271.000001",
+        });
+        const first = yield* Ref.make(true);
+        const { threads, announce, end, posted, updated, retry } =
+          yield* crossing({
+            post: Effect.flatMap(Ref.getAndSet(first, false), (start) =>
+              start
+                ? Effect.succeed(Option.some(original))
+                : Effect.fail(
+                    new SlackRejected({
+                      status: 200,
+                      reason: "not_in_channel",
+                    }),
+                  ),
+            ),
+          });
+        expect(yield* announce(end)).toEqual(Exit.void);
+        yield* retry;
+        expect(yield* Ref.get(posted)).toHaveLength(1);
+        expect(yield* Ref.get(updated)).toHaveLength(0);
+        expect(
+          Option.getOrThrow(yield* threads.service.find("deploy:42")).ref,
+        ).toEqual(original);
+      }),
+  );
+
+  it.effect(
+    "a failed move and edit leave only cleanup to retry after the outcome is delivered",
+    () =>
+      Effect.gen(function* () {
+        const down = yield* Ref.make(true);
+        const { threads, announce, end, posted, updated, retry, deferred } =
+          yield* crossing({
+            update: Effect.flatMap(Ref.get(down), (failed) =>
+              failed
+                ? Effect.fail(
+                    new SlackUnavailable({
+                      status: 503,
+                      reason: "down",
+                      retryAfterSeconds: null,
+                    }),
+                  )
+                : Effect.void,
+            ),
+          });
+        yield* Ref.set(threads.failing, new Set(["retire"] as const));
+        expect(yield* announce(end)).toEqual(Exit.void);
+        expect(yield* Ref.get(posted)).toHaveLength(2);
+        expect(yield* Ref.get(updated)).toHaveLength(1);
+        expect(deferred).toHaveLength(1);
+        yield* Ref.set(threads.failing, new Set());
+        yield* Ref.set(down, false);
+        for (const job of deferred) yield* job;
+        yield* retry;
+        yield* retry;
+        expect(yield* Ref.get(posted)).toHaveLength(2);
+        expect(yield* Ref.get(updated)).toHaveLength(2);
+        expect((yield* Ref.get(threads.rows)).size).toBe(0);
+      }),
+  );
 
   it.effect(
     "a failed edit retries separately without delaying or repeating the outcome",

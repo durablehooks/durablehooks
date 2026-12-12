@@ -905,8 +905,9 @@ method is one statement, a list of keys sent as one JSON value read with
 
 `Announcer.announce` words the notice, then:
 
-1. Finds the thread it replies in, if any. A lookup that fails is
-   logged, and the notice is a message of its own. So is one whose
+1. Finds the thread it replies in, if any. A deploy outcome retries a
+   failed lookup before posting so the start can still be closed.
+   Other failed lookups are logged and the notice is a message of its own. So is one whose
    thread is in another channel than the operators' choice names for it
    now (they chose another since): it is posted there instead, and the
    keys it is kept under move to it, so nothing more goes to the channel
@@ -926,8 +927,10 @@ posted, and nothing is kept.
 
 ### Clean-up
 
-The hourly job forgets every key given its thread more than 30 days
-before (`threadLife` in `Threading.ts`). After that, a milestone or a
+The hourly job forgets ordinary thread keys after 30 days
+(`threadLife` in `Threading.ts`). Pending edits under `retire:*` are
+exempt because the original start can already be 30 days old when the
+edit becomes due. After that, a milestone or a
 finding's end is a message of its own, which is fine. A finding's end
 forgets its key at once, and an error forgotten forgets its own.
 
@@ -1047,8 +1050,17 @@ a run, the notifier posts the outcome to the current channel if enabled.
 It then moves the old thread to a pending key for that Slack channel and
 message timestamp. The edit keeps the original run link and says tracking
 ended there. The five-minute job retries pending edits in batches of ten
-without repeating the outcome. Moving and removing a deploy thread both
-check the Slack message identity so a replacement survives.
+without repeating the outcome. If Slack refuses the result in a configured
+channel, the notifier leaves the original thread intact. Turning Deploys
+off still closes an existing start without posting the result.
+
+If the move fails after delivery, the notifier queues a `RetireDeploy`
+request containing only the run attempt and the old Slack message
+reference. It also tries the edit immediately. The request retries the
+database move under the queue's usual limits. Both moving and removing a
+deploy thread check the Slack message identity, so a late request cannot
+touch a replacement. If the queue also refuses this request and the
+immediate edit fails, the old start can remain open.
 
 Each step finds the queue by its name with Cloudflare's API
 (`GET /accounts/<account>/queues`) and sends with

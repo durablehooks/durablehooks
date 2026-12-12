@@ -186,7 +186,12 @@ export const layer = Layer.effect(
       function* (at: DateTime.Utc) {
         yield* db
           .delete(noticeThreads)
-          .where(lt(noticeThreads.openedAt, DateTime.toEpochMillis(at)));
+          .where(
+            and(
+              lt(noticeThreads.openedAt, DateTime.toEpochMillis(at)),
+              sql`${noticeThreads.key} NOT GLOB 'retire:*'`,
+            ),
+          );
       },
       failAs("Threads.forgetOpenedBefore"),
     );

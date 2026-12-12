@@ -39,7 +39,7 @@ import {
   type ErrorGroup,
   merged,
 } from "@durablehooks/notices/domain/ErrorGroups";
-import type { ErrorsSeen, Notice } from "@durablehooks/notices/domain/Notice";
+import type { ErrorsSeen } from "@durablehooks/notices/domain/Notice";
 import { NoticeMessage } from "@durablehooks/notices-queue/NoticeQueueResource";
 import { Cause, Effect, Option, Result, Schema } from "effect";
 
@@ -161,7 +161,7 @@ const noticeOf = (message: Message) =>
  */
 export const make = <E>(options: {
   /** Looks up, words and posts a notice: `Announcer.announce`. */
-  readonly announce: (notice: Notice) => Effect.Effect<void, E>;
+  readonly announce: (notice: NoticeMessage) => Effect.Effect<void, E>;
 }) => {
   const handle = Effect.fn("Notifier.message")(function* (
     message: Message,
@@ -210,7 +210,7 @@ const heldBack = "held back while Slack asks to wait,";
  * A message not a notice is still dropped at once.
  */
 export const makeBatch = <E, F>(options: {
-  readonly announce: (notice: Notice) => Effect.Effect<void, E>;
+  readonly announce: (notice: NoticeMessage) => Effect.Effect<void, E>;
   readonly seen: (
     groups: ReadonlyArray<ErrorGroup>,
   ) => Effect.Effect<unknown, F>;

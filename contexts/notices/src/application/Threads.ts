@@ -15,6 +15,8 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, Effect, Layer, Option } from "effect";
+import type { RetireDeploy } from "../domain/RetireDeploy.ts";
+import { deployKey } from "../domain/Threading.ts";
 import type { SlackMessage } from "../domain/SlackMessage.ts";
 import type { SlackRef } from "../domain/SlackRef.ts";
 
@@ -82,7 +84,7 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<void, PersistenceError>;
 
     /**
-     * Forgets every key opened before `at`: given its thread then. A
+     * Forgets every ordinary thread key opened before `at`: given its thread then. A
      * thread's keys may have been opened at different times (a person's
      * at sign-up, a workspace's when it was made), and each goes in its
      * own time.
@@ -92,6 +94,12 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<void, PersistenceError>;
   }
 >()("@durablehooks/notices/application/Threads") {
+  /** Both immediate and deferred moves check the run attempt and exact message. */
+  static readonly resumeRetirement = (job: RetireDeploy) =>
+    Effect.flatMap(Threads, (threads) =>
+      threads.retire(deployKey(job.runId), job.ref),
+    );
+
   /** Keeps nothing: every notice is a message of its own. */
   static readonly none = Layer.succeed(
     Threads,

@@ -116,7 +116,10 @@ export const make = Effect.gen(function* () {
       Ref.update(rows, (all) => {
         const next = new Map(all);
         for (const [key, row] of all) {
-          if (DateTime.toEpochMillis(row.openedAt) < DateTime.toEpochMillis(at))
+          if (
+            !key.startsWith("retire:") &&
+            DateTime.toEpochMillis(row.openedAt) < DateTime.toEpochMillis(at)
+          )
             next.delete(key);
         }
         return next;

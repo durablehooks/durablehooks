@@ -16,7 +16,6 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Notices } from "@durablehooks/notices/application/Notices";
-import type { Notice } from "@durablehooks/notices/domain/Notice";
 import { RuntimeContext } from "alchemy";
 import { Duration, Effect, Layer, Schema } from "effect";
 import { NoticeMessage, NoticeQueue } from "./NoticeQueueResource.ts";
@@ -27,31 +26,25 @@ export const sendTimeout = Duration.seconds(1);
 const encode = Schema.encodeEffect(NoticeMessage);
 
 /** `Notices` over a way of putting one message on the queue. */
-export const make = <E>(
-  send: (body: unknown) => Effect.Effect<void, E>,
-): Notices["Service"] =>
-  Notices.of({
-    send: Effect.fn("Notices.send")(function* (notice: Notice) {
-      yield* Effect.annotateCurrentSpan(
-        "durablehooks.notice.kind",
-        notice._tag,
-      );
-      yield* encode(notice).pipe(
-        Effect.orDie,
-        Effect.flatMap(send),
-        Effect.timeoutOrElse({
-          duration: sendTimeout,
-          orElse: () => Effect.fail("the queue did not take it in time"),
-        }),
-        Effect.catchCause((cause) =>
-          Effect.logWarning(
-            "a notice could not be put on the notices queue; it is dropped",
-            cause,
-          ).pipe(Effect.annotateLogs("durablehooks.notice.kind", notice._tag)),
-        ),
-      );
-    }),
-  });
+export const make = <E>(send: (body: unknown) => Effect.Effect<void, E>) => ({
+  send: Effect.fn("Notices.send")(function* (notice: NoticeMessage) {
+    yield* Effect.annotateCurrentSpan("durablehooks.notice.kind", notice._tag);
+    yield* encode(notice).pipe(
+      Effect.orDie,
+      Effect.flatMap(send),
+      Effect.timeoutOrElse({
+        duration: sendTimeout,
+        orElse: () => Effect.fail("the queue did not take it in time"),
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logWarning(
+          "a notice could not be put on the notices queue; it is dropped",
+          cause,
+        ).pipe(Effect.annotateLogs("durablehooks.notice.kind", notice._tag)),
+      ),
+    );
+  }),
+});
 
 /**
  * Binds the queue to the Worker being built and gives `Notices` on it.

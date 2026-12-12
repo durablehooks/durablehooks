@@ -92,6 +92,7 @@ describe("ThreadsD1", () => {
         };
         yield* threads.open({ ...start, ref: signUp });
         yield* threads.retire(key, signUp);
+        yield* threads.forgetOpenedBefore(at("2027-01-03T12:00:00Z"));
         yield* threads.open({ ...start, ref: other });
         expect(yield* threads.retiring).toEqual([
           { ref: signUp, message, notes: [] },

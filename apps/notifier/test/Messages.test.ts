@@ -7,6 +7,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import { SlackUnavailable } from "@durablehooks/notices/application/Slack";
+import { RetireDeploy } from "@durablehooks/notices/domain/RetireDeploy";
+import { SlackRef } from "@durablehooks/notices/domain/SlackRef";
+import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import { SignedUp } from "@durablehooks/notices/domain/Notice";
 import { NoticeMessage } from "@durablehooks/notices-queue/NoticeQueueResource";
 import { it } from "@durablehooks/testing/it";
@@ -41,6 +44,44 @@ const busy = (retryAfterSeconds: number | null) =>
   new SlackUnavailable({ status: 429, retryAfterSeconds, reason: "busy" });
 
 describe("Messages", () => {
+  it.effect(
+    "a cleanup request survives the queue and retries without carrying a result",
+    () =>
+      Effect.gen(function* () {
+        const sent: Array<unknown> = [];
+        const queue = QueuedNotices.make((body) =>
+          Effect.sync(() => {
+            sent.push(body);
+          }),
+        );
+        const job = new RetireDeploy({
+          runId: "42:2",
+          ref: new SlackRef({ channel: "C0GROWTH01", ts: "1764504271.000001" }),
+        });
+        yield* queue.send(job);
+        expect(sent).toEqual([
+          {
+            _tag: "RetireDeploy",
+            runId: "42:2",
+            ref: { channel: "C0GROWTH01", ts: "1764504271.000001" },
+          },
+        ]);
+        const first = message(sent[0]);
+        yield* Messages.make({
+          announce: () => Effect.fail("database unavailable"),
+        })(first.value);
+        expect(first.settled).toEqual(["retry in 15s"]);
+        const again = message(sent[0], 2);
+        yield* Messages.make({
+          announce: (received) =>
+            Effect.sync(() => {
+              expect(received).toEqual(job);
+            }),
+        })(again.value);
+        expect(again.settled).toEqual(["ack"]);
+      }),
+  );
+
   it.effect("acks a notice once it is announced", () =>
     Effect.gen(function* () {
       const announced: Array<string> = [];
