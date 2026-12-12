@@ -226,6 +226,17 @@ jobs:
           # lists the channels operators choose from; unset (empty) is no
           # Slack. Given to this step alone: no other step needs it.
           DURABLEHOOKS_SLACK_BOT_TOKEN: ${{ secrets.DURABLEHOOKS_SLACK_BOT_TOKEN }}
+          # Leave checkout and plan enforcement off until the live catalog
+          # has been verified. Only this step receives provider credentials.
+          DURABLEHOOKS_BILLING: ${{ vars.DURABLEHOOKS_BILLING || 'false' }}
+          DURABLEHOOKS_POLAR_SANDBOX: "false"
+          DURABLEHOOKS_POLAR_ORGANIZATION: ${{ vars.DURABLEHOOKS_POLAR_ORGANIZATION }}
+          DURABLEHOOKS_POLAR_PRO_PRODUCT: ${{ vars.DURABLEHOOKS_POLAR_PRO_PRODUCT }}
+          DURABLEHOOKS_POLAR_SCALE_PRODUCT: ${{ vars.DURABLEHOOKS_POLAR_SCALE_PRODUCT }}
+          DURABLEHOOKS_POLAR_PRO_EVENT: ${{ vars.DURABLEHOOKS_POLAR_PRO_EVENT }}
+          DURABLEHOOKS_POLAR_SCALE_EVENT: ${{ vars.DURABLEHOOKS_POLAR_SCALE_EVENT }}
+          DURABLEHOOKS_POLAR_ACCESS_TOKEN: ${{ secrets.DURABLEHOOKS_POLAR_ACCESS_TOKEN }}
+          DURABLEHOOKS_POLAR_WEBHOOK_SECRET: ${{ secrets.DURABLEHOOKS_POLAR_WEBHOOK_SECRET }}
         run: |
           set -o pipefail
           bun alchemy deploy --stage prod --yes 2>&1 | tee "$RUNNER_TEMP/deploy.log"

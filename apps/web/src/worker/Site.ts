@@ -235,7 +235,9 @@ export const make = (rendered: Render.Rendered): Site => {
 export const render = (
   links: Links,
   origin?: Option.Option<string>,
-): Effect.Effect<Site> => Effect.map(Render.render(links, origin), make);
+  billing = false,
+): Effect.Effect<Site> =>
+  Effect.map(Render.render(links, origin, undefined, billing), make);
 
 /** Whether an `If-None-Match` header names this entity tag. */
 const matches = (header: string, etag: string): boolean =>

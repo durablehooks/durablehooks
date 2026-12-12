@@ -3,8 +3,9 @@
 What a workspace's plan allows, how it is counted and enforced, and how
 long an environment keeps its history. Decided by the owner on
 2026-12-11 (prices, the unit, the provider, the period); this note says
-how it is built. The public pricing page, customer docs and production
-activation ship separately. Billing stays off on `prod`.
+how it is built. The [customer guide](../apps/web/content/docs/plans-and-usage.md)
+and pricing page describe the same plans. With billing off the pricing
+page shows a preview and no checkout instructions.
 
 ## The plans
 
@@ -283,10 +284,32 @@ cannot inherit them.
   cancellation with sandbox invoices and verify two workspaces sharing an
   email remain separate. Check the billing queue, dead letters, pending
   receipts, unsent exports and last check. Keep the same event IDs on
-  retries. Production requires live settings and a separate rollout.
-  Disabling billing stops collection and API enforcement. Objects clear
-  cached terms on their next settle, so an idle refusal can last to period
-  end. Disabling collection does not cancel Polar subscriptions.
+  retries. Verify the signed webhook reaches the API, then replay it and
+  confirm the same subscription and usage appear only once.
+
+### Enable production billing
+
+1. After sandbox verification, recreate the catalog and webhook in the
+   live organization. Point subscription events at the deployed API's
+   `/v1/billing/polar`. Check both meter rates in cents and verify that
+   the products belong to the live organization.
+2. In GitHub's `production` environment, set the five variables
+   `DURABLEHOOKS_POLAR_ORGANIZATION`, `DURABLEHOOKS_POLAR_PRO_PRODUCT`,
+   `DURABLEHOOKS_POLAR_SCALE_PRODUCT`, `DURABLEHOOKS_POLAR_PRO_EVENT` and
+   `DURABLEHOOKS_POLAR_SCALE_EVENT`. Add the live secrets
+   `DURABLEHOOKS_POLAR_ACCESS_TOKEN` and `DURABLEHOOKS_POLAR_WEBHOOK_SECRET`.
+   The deploy workflow selects the live Polar API. Leave
+   `DURABLEHOOKS_BILLING` unset while preparing the catalog.
+3. Review existing workspaces' usage and history before applying Free
+   limits. Shortening retention can permanently remove settled requests.
+   Set the `DURABLEHOOKS_BILLING` variable to `true` last and run the deploy
+   workflow on verified `main`. Confirm `/pricing` directs owners to Usage,
+   then check the plan, counts, mail and last billing check in production.
+
+To roll back, set `DURABLEHOOKS_BILLING=false` and redeploy. This stops
+collection and API enforcement. Objects clear cached terms on their next
+settle, so an idle refusal can last to period end. **Polar subscriptions
+continue to renew.** Reconcile them in Polar before leaving billing off.
 
 ## Not here
 

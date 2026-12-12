@@ -11,6 +11,8 @@ staging, for instance.
 Your first sign-in gives you a workspace, `Personal`, with one environment,
 `production`.
 
+See [Plans and usage](/docs/plans-and-usage) for workspace limits and how deliveries count across environments.
+
 ## Switching
 
 The bar across the top of the dashboard names the workspace and the

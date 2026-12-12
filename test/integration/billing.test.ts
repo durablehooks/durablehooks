@@ -371,6 +371,23 @@ const asOperator = (email: string) =>
   });
 
 test(
+  "pricing directs owners to Usage when billing is enabled and serves the allowance guide",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const pricing = yield* HttpClient.get(webUrl + "/pricing");
+    expect(pricing.status).toBe(200);
+    const html = yield* pricing.text;
+    expect(html).toContain("Workspace owners can choose a plan");
+    expect(html).not.toContain("Plan preview");
+    expect(html).toContain('href="/docs/plans-and-usage"');
+    const guide = yield* HttpClient.get(webUrl + "/docs/plans-and-usage");
+    expect(guide.status).toBe(200);
+    expect(yield* guide.text).toContain("What counts as a delivery?");
+  }),
+  timeout,
+);
+
+test(
   "a Free workspace past 110% of its allowance is refused at ingest until the month ends; a test event still goes through",
   Effect.gen(function* () {
     const api = yield* signedIn(owner);

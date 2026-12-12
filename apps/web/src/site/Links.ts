@@ -19,6 +19,8 @@ export const Links = Schema.Struct({
   /** The home page's delivering section. */
   deliver: Schema.String,
   pricing: Schema.String,
+  plansAndUsage: Schema.String,
+  dashboard: Schema.String,
   signIn: Schema.String,
   signUp: Schema.String,
   docs: Schema.String,
@@ -45,6 +47,8 @@ export const make = (
   receive: "/#receive",
   deliver: "/#deliver",
   pricing: "/pricing",
+  plansAndUsage: "/docs/plans-and-usage",
+  dashboard: "/app",
   signIn: "/app/sign-in",
   signUp: "/app/sign-up",
   docs: "/docs",

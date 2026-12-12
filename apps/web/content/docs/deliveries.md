@@ -95,7 +95,8 @@ delivery is **Failed**. Each wait is a little longer than the table says,
 by up to a tenth, so deliveries that failed together do not all return at
 once.
 
-A destination can have its own number of retries, from 0 to 20, with
+A destination can have its own number of retries, from 0 to 20
+(up to 9 on [Free](/docs/plans-and-usage)), with
 `retries` in [the config file](/docs/config-file#destinations): fewer
 stops the table early, more adds a retry 8 hours after the last, and 0
 never retries. A delivery follows the number its destination has when an

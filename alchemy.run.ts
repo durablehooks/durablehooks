@@ -151,7 +151,7 @@ import IngestWorker from "@durablehooks/ingest/IngestWorker";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
 import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
-import { Config, Effect, Layer, Option } from "effect";
+import { Config, Effect, Layer, Option, Redacted } from "effect";
 
 /** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
 const productionStage = "prod";
@@ -223,12 +223,15 @@ export const workers = Effect.gen(function* () {
       return yield* Effect.die(
         "Production billing requires live Polar settings",
       );
-    yield* Config.Redacted("DURABLEHOOKS_POLAR_ACCESS_TOKEN").pipe(
-      Effect.orDie,
-    );
-    yield* Config.Redacted("DURABLEHOOKS_POLAR_WEBHOOK_SECRET").pipe(
-      Effect.orDie,
-    );
+    // GitHub Actions supplies an empty string for an unset secret.
+    for (const key of [
+      "DURABLEHOOKS_POLAR_ACCESS_TOKEN",
+      "DURABLEHOOKS_POLAR_WEBHOOK_SECRET",
+    ]) {
+      const secret = yield* Config.Redacted(key).pipe(Effect.orDie);
+      if (!Redacted.value(secret).trim())
+        return yield* Effect.die(key + " must not be empty");
+    }
   }
   // Only local stacks may shrink the allowance for tests.
   const freeAllowance = yield* BillingSettings.freeAllowance.pipe(Effect.orDie);
