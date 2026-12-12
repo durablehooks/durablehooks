@@ -37,6 +37,7 @@ import {
   BreadcrumbLink,
   BreadcrumbSeparator,
 } from "#ui/breadcrumb";
+import { PlanGrant } from "./PlanGrant.ts";
 import { buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
@@ -133,6 +134,11 @@ export const WorkspacePageNoDeps = Html.component({
     const usage: OperatorWorkspaceUsageDetail | undefined =
       AsyncResult.isSuccess(h.queries.usage) && !h.queries.usage.waiting
         ? h.queries.usage.value
+        : undefined;
+    const billing =
+      AsyncResult.isSuccess(h.queries.usage) &&
+      h.queries.usage.value.workspaceId === route.params.workspaceId
+        ? h.queries.usage.value.billing
         : undefined;
     const usageOf = new Map<string, OperatorWorkspaceEnvironmentUsage>(
       (usage?.environments ?? []).map((each) => [each.environmentId, each]),
@@ -397,6 +403,14 @@ export const WorkspacePageNoDeps = Html.component({
               title: workspace.name,
               meta: `Created ${Format.day(workspace.createdAt)}`,
             }),
+            billing &&
+              PlanGrant(h, {
+                key: route.params.workspaceId,
+                props: {
+                  workspaceId: route.params.workspaceId,
+                  billing,
+                },
+              }),
             usageSection(),
             Section(h).children(
               SectionHeader(h, { title: "Environments" }),

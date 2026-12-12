@@ -1,0 +1,32 @@
+{
+  "name": "@durablehooks/billing-worker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Subscription reconciliation and usage collection.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/alerts": "workspace:*",
+    "@durablehooks/billing": "workspace:*",
+    "@durablehooks/d1": "workspace:*",
+    "@durablehooks/email": "workspace:*",
+    "@durablehooks/environment": "workspace:*",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/notices-queue": "workspace:*",
+    "@durablehooks/polar": "workspace:*",
+    "@durablehooks/usage": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

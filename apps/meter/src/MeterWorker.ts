@@ -47,6 +47,7 @@ import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import { Config, Duration, Effect, Layer, Stream } from "effect";
 import * as Batches from "./Batches.ts";
+import * as Subscriptions from "@durablehooks/d1/Subscriptions";
 import * as Terms from "./Terms.ts";
 
 /** Whether the directory has workspaces to ask about. */
@@ -111,6 +112,8 @@ export default class MeterWorker extends Cloudflare.Worker<MeterWorker>()(
         ownersOf: reads.ownersOf,
         workspaces: reads.workspaces,
         plansOf: plans.ofMany,
+        accounts: Subscriptions.make(control).list,
+        catalog,
       }),
       settle: (settlement, terms) =>
         EnvironmentClient.make(

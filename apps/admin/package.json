@@ -14,6 +14,7 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@durablehooks/api": "workspace:*",
     "@durablehooks/api-worker": "workspace:*",
+    "@durablehooks/billing": "workspace:*",
     "@durablehooks/d1": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/email": "workspace:*",

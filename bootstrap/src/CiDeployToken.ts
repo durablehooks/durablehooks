@@ -27,7 +27,7 @@ import type { PermissionGroupName } from "@alchemy.run/cloudflare/ApiToken/Permi
 export const ciDeployPermissions = [
   // Every Worker (the meter, which binds both databases and consumes two
   // queues, the alerter, and the notifier, among them), the environments' Durable
-  // Object, their `workers.dev` addresses, the notifier's cron triggers (a
+  // Object, their `workers.dev` addresses, the notifier's and billing's cron triggers (a
   // Worker's schedules are a setting of its script), every Worker's tail
   // consumer, the notifier (`tail_consumers` is a setting of the script
   // too, uploaded with it), and the state store, itself a Worker that CI

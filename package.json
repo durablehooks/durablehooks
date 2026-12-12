@@ -85,6 +85,7 @@
     "@durablehooks/api": "workspace:*",
     "@durablehooks/api-worker": "workspace:*",
     "@durablehooks/billing": "workspace:*",
+    "@durablehooks/billing-worker": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/dispatcher": "workspace:*",
     "@durablehooks/environment": "workspace:*",

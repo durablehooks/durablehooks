@@ -150,6 +150,11 @@ import * as RetryAfter from "./RetryAfter.ts";
 import { setBy } from "./SetBy.ts";
 import { unavailable } from "./Unavailable.ts";
 import * as WebOrigin from "./WebOrigin.ts";
+import * as Payments from "./Payments.ts";
+import * as PolarWebhook from "./PolarWebhook.ts";
+import * as Subscriptions from "@durablehooks/d1/Subscriptions";
+import * as Polar from "@durablehooks/polar/Polar";
+import { BillingQueue } from "@durablehooks/environment/BillingQueueResource";
 import * as WorkspaceUsage from "./WorkspaceUsage.ts";
 
 /**
@@ -1151,19 +1156,66 @@ export default ApiWorker.make(
     );
 
     // What a workspace used in its period, for its members and its keys.
+    const subscriptions = Subscriptions.make(db);
+    const config = billing ? yield* Polar.settings : undefined;
+    const provider = config ? Polar.make(config) : undefined;
+    const signing = config
+      ? yield* Config.Redacted("DURABLEHOOKS_POLAR_WEBHOOK_SECRET")
+      : undefined;
+    const billingQueue = yield* Cloudflare.Queues.WriteQueue(BillingQueue);
+    const wake = (id: string) =>
+      billingQueue.send(id).pipe(
+        Effect.provide(RuntimeContext.phantom),
+        Effect.catch(() => Effect.logError("Billing wake-up failed")),
+      );
+    const webhook = PolarWebhook.route(
+      signing,
+      config?.organization,
+      (receipt, id, now) =>
+        subscriptions
+          .receive(receipt, id, now)
+          .pipe(Effect.flatMap((fresh) => (fresh ? wake(id) : Effect.void))),
+    );
+    const payments = Payments.make(
+      subscriptions,
+      provider,
+      Option.getOrUndefined(web),
+    );
     const usageGroup = HttpApiBuilder.group(Api, "usage", (handlers) =>
       Effect.gen(function* () {
         const read = WorkspaceUsage.make({
           enabled: billing,
-          plans,
+          subscriptions,
+          catalog,
+          payments: provider !== undefined,
+          access: yield* Access,
           reads,
           environments: yield* Environments,
         });
-        return handlers.handle("workspace", ({ params }) =>
-          Effect.flatMap(caller, (principal) =>
-            read(principal, params.workspaceId),
-          ).pipe(unavailable),
-        );
+        return handlers
+          .handle("checkout", ({ params, payload }) =>
+            Effect.flatMap(caller, (p) =>
+              payments.checkout(params.workspaceId, p, payload.plan),
+            ).pipe(unavailable),
+          )
+          .handle("portal", ({ params }) =>
+            Effect.flatMap(caller, (p) =>
+              payments.portal(params.workspaceId, p),
+            ).pipe(unavailable),
+          )
+          .handle("change", ({ params, payload }) =>
+            Effect.flatMap(caller, (p) =>
+              payments.change(params.workspaceId, p, payload.plan),
+            ).pipe(
+              Effect.tap(() => wake(params.workspaceId)),
+              unavailable,
+            ),
+          )
+          .handle("workspace", ({ params }) =>
+            Effect.flatMap(caller, (principal) =>
+              read(principal, params.workspaceId),
+            ).pipe(unavailable),
+          );
       }),
     );
 
@@ -1226,6 +1278,7 @@ export default ApiWorker.make(
       fetch: Layer.mergeAll(
         HttpApiBuilder.layer(Api),
         signInRoutes,
+        webhook,
         devicePage,
         // The dashboard's origin only: an operator's page has no business
         // on a tenant's relay.

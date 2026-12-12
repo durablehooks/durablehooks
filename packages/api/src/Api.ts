@@ -125,7 +125,13 @@ import { ConnectPayload, InvalidConnection } from "./Connections.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
 import { AlertsChange, AlertsView, MailNotOffered } from "./Alerts.ts";
-import { PlanLimitReached, WorkspaceUsage } from "./Billing.ts";
+import { Paid } from "@durablehooks/billing/domain/Subscription";
+import {
+  BillingLink,
+  BillingConflict,
+  PlanLimitReached,
+  WorkspaceUsage,
+} from "./Billing.ts";
 import { InvalidField } from "./RequestFields.ts";
 import { InvalidSearch } from "./RequestSearch.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
@@ -1269,6 +1275,27 @@ export class SignInMethods extends Schema.Class<SignInMethods>(
  */
 export class UsageGroup extends HttpApiGroup.make("usage")
   .add(
+    HttpApiEndpoint.post(
+      "checkout",
+      "/workspaces/:workspaceId/billing/checkout",
+      {
+        params: { workspaceId: WorkspaceId },
+        payload: Schema.Struct({ plan: Paid }),
+        success: BillingLink,
+        error: [...refused, BillingConflict],
+      },
+    ).annotateMerge(summary("Start hosted checkout for a workspace")),
+    HttpApiEndpoint.post("portal", "/workspaces/:workspaceId/billing/portal", {
+      params: { workspaceId: WorkspaceId },
+      success: BillingLink,
+      error: [...refused, BillingConflict],
+    }).annotateMerge(summary("Open the workspace billing portal")),
+    HttpApiEndpoint.post("change", "/workspaces/:workspaceId/billing/change", {
+      params: { workspaceId: WorkspaceId },
+      payload: Schema.Struct({ plan: Paid }),
+      success: Schema.Struct({ accepted: Schema.Boolean }),
+      error: [...refused, BillingConflict],
+    }).annotateMerge(summary("Upgrade now or downgrade at renewal")),
     HttpApiEndpoint.get("workspace", "/workspaces/:workspaceId/usage", {
       params: { workspaceId: WorkspaceId },
       success: WorkspaceUsage,

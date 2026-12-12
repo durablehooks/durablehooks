@@ -9,8 +9,15 @@
  * or wrote: nothing but `save` changes it.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, type Effect } from "effect";
+import { Context, type Effect, Schema } from "effect";
 import type { Limits } from "../domain/Limits.ts";
+
+export const Decision = Schema.Struct({
+  at: Schema.Int,
+  revision: Schema.optionalKey(Schema.Int),
+  periodStart: Schema.optionalKey(Schema.Int),
+});
+export type Decision = typeof Decision.Type;
 
 export class LimitsRepository extends Context.Service<
   LimitsRepository,
@@ -19,6 +26,10 @@ export class LimitsRepository extends Context.Service<
     readonly current: Effect.Effect<Limits, PersistenceError>;
 
     /** Replaces the limits with these. */
-    readonly save: (limits: Limits) => Effect.Effect<void, PersistenceError>;
+    readonly decision: Effect.Effect<Decision | null, PersistenceError>;
+    readonly save: (
+      limits: Limits,
+      decision: Decision,
+    ) => Effect.Effect<void, PersistenceError>;
   }
 >()("@durablehooks/delivery/application/LimitsRepository") {}

@@ -15,6 +15,7 @@
         "@durablehooks/api": "workspace:*",
         "@durablehooks/api-worker": "workspace:*",
         "@durablehooks/billing": "workspace:*",
+        "@durablehooks/billing-worker": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/dispatcher": "workspace:*",
         "@durablehooks/environment": "workspace:*",
@@ -127,6 +128,18 @@
         "@types/bun": "catalog:",
       },
     },
+    "adapters/polar": {
+      "name": "@durablehooks/polar",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/billing": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "adapters/secrets-store": {
       "name": "@durablehooks/secrets-store",
       "version": "0.0.0",
@@ -184,6 +197,7 @@
         "@alchemy.run/cloudflare": "catalog:",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/api-worker": "workspace:*",
+        "@durablehooks/billing": "workspace:*",
         "@durablehooks/d1": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/email": "workspace:*",
@@ -243,6 +257,7 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/notices": "workspace:*",
         "@durablehooks/notices-queue": "workspace:*",
+        "@durablehooks/polar": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
@@ -252,6 +267,29 @@
         "better-auth": "catalog:",
         "effect": "catalog:",
         "kysely": "catalog:",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "catalog:",
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "apps/billing": {
+      "name": "@durablehooks/billing-worker",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/alerts": "workspace:*",
+        "@durablehooks/billing": "workspace:*",
+        "@durablehooks/d1": "workspace:*",
+        "@durablehooks/email": "workspace:*",
+        "@durablehooks/environment": "workspace:*",
+        "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
+        "@durablehooks/polar": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
       },
       "devDependencies": {
         "@cloudflare/workers-types": "catalog:",
@@ -777,6 +815,8 @@
 
     "@durablehooks/billing": ["@durablehooks/billing@workspace:contexts/billing"],
 
+    "@durablehooks/billing-worker": ["@durablehooks/billing-worker@workspace:apps/billing"],
+
     "@durablehooks/bootstrap": ["@durablehooks/bootstrap@workspace:bootstrap"],
 
     "@durablehooks/d1": ["@durablehooks/d1@workspace:adapters/d1"],
@@ -808,6 +848,8 @@
     "@durablehooks/notices-queue": ["@durablehooks/notices-queue@workspace:adapters/notices-queue"],
 
     "@durablehooks/notifier": ["@durablehooks/notifier@workspace:apps/notifier"],
+
+    "@durablehooks/polar": ["@durablehooks/polar@workspace:adapters/polar"],
 
     "@durablehooks/routing": ["@durablehooks/routing@workspace:contexts/routing"],
 

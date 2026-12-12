@@ -3,9 +3,8 @@
 What a workspace's plan allows, how it is counted and enforced, and how
 long an environment keeps its history. Decided by the owner on
 2026-12-11 (prices, the unit, the provider, the period); this note says
-how it is built. Taking money (Polar: checkout, the portal, subscriptions,
-usage pushed hourly) is the next pull request, and the pricing page and
-its docs come with it. Until then billing stays off on `prod`.
+how it is built. The public pricing page, customer docs and production
+activation ship separately. Billing stays off on `prod`.
 
 ## The plans
 
@@ -25,9 +24,8 @@ retention has with or without a plan, so a plan says only its history.
 A person owns at most 2 Free workspaces. Plans are data, in one module
 (`contexts/billing/src/domain/Plan.ts`); nothing else names a number of
 them. A workspace's plan is a row of the control database
-(`workspace_plans`), and a workspace with no row is on Free. Nothing in
-this pull request changes a row: Polar will, and an operator may grant one
-by hand, both next.
+(`workspace_plans`), and a workspace with no row is on Free. The billing
+Worker reconciles subscriptions and operators can grant temporary plans.
 
 ## The unit: a billable delivery
 
@@ -47,10 +45,11 @@ for the plain count.
 
 ## The period
 
-A calendar month in UTC (`BillingPeriod.ts`). Paid plans will follow
-their Polar subscription's cycle when there is one; the ledger counts by
-the hour, so either is a sum of hours. In this pull request every period
-is the calendar month.
+Free and grants use calendar months in UTC. Paid workspaces follow the
+start and end Polar reports for their monthly subscription. Each ledger
+hour belongs to the period containing its first instant. The first partial
+hour of a new subscription is excluded. A renewal hour counts once, in the
+ending period. The dashboard shows the provider's renewal instant.
 
 ## Where it is decided, and where it is enforced
 
@@ -69,7 +68,7 @@ Terms {
 
 After recording a batch, the meter sums `billable` (and
 `requests_rejected`) over each touched workspace's period from the
-ledger's days, reads the workspace's plan, and works out the terms
+ledger's days for Free or hours for a subscription, reads the workspace's plan, and works out the terms
 (`contexts/billing`, pure: `Terms.of(plan, period, used)`;
 `apps/meter/src/Terms.ts` joins it to the ledger and the object). An
 environment the ledger holds no workspace for is told the terms of no
@@ -78,10 +77,11 @@ the batch is settled without terms, so what each environment keeps of
 them stays as it was until its next report. The object keeps the terms
 before it settles the hours, so terms it could not keep leave the report
 unsettled, to be sent again and told again. Two batches may settle one
-environment out of order: each batch's terms carry when it began reading
-(`decidedAt`), and the object passes over terms decided before the newest
-it was told (`Limiting.tell`), so an older read never undoes a newer
-refusal; a new period's are decided later and always kept. The object
+environment out of order. The object persists the plan revision, period
+start and decision time alongside its limits. Within one revision and
+period, usage can only increase, so a refusal survives a lower snapshot.
+New revisions can release it immediately. Decisions without a plan use
+their timestamp. The object
 stores the last terms it kept (one row) and acts on them:
 
 - **Refused.** `receive` refuses with `AllowanceReached` before anything
@@ -97,9 +97,8 @@ stores the last terms it kept (one row) and acts on them:
 - **Kept.** History for the days the terms say, which win over the deployment's setting: see Retention.
 
 The lag is the flush interval: a workspace may pass 110% by a few
-minutes' webhooks before it is refused. A terms change reaches an
-environment only when it next reports; a plan bought or cancelled will be
-pushed to the objects by the billing slice, not left to the next report.
+minutes' webhooks before it is refused. The billing Worker also pushes a changed plan to every
+environment immediately after saving it, including idle and refused ones.
 
 With billing off (`DURABLEHOOKS_BILLING`, default off; with sign-in off
 there are no workspaces and billing is always off), the meter tells every
@@ -208,11 +207,89 @@ on the tables they write, and fails when either rises. A cancel writes
 two rows and changes no meter: the deliveries it cancels were counted,
 and billed, when they were created. The prices rest on those numbers.
 
+## Taking payments
+
+The API creates a Polar team customer for each subscription lifecycle.
+The first uses the workspace ID. After lapse, checkout uses a new team
+keyed by workspace ID and cycle number. Usage goes to the original Polar
+customer ID so a delayed send cannot follow the workspace to a new team.
+Keep product switching and new purchases outside Durablehooks disabled.
+A returning payer may need support to find invoices on a retired team. The first confirmed owner to start checkout becomes its billing owner.
+Only that person, while still a confirmed owner, can open the hosted portal
+or request changes. Admins and other owners can see the status. A transfer
+of the billing owner needs support. Checkout is reserved before the remote
+call for 24 hours plus a minute, including on an ambiguous failure. The
+browser navigates to Polar. Redirects grant no access.
+
+Polar posts subscription events directly to `POST /v1/billing/polar` so a
+refused, paused or unavailable tenant cannot block payment recovery. Verify
+the raw bytes with Standard Webhooks, using the literal UTF-8 secret as the
+key, as in [Polar's SDK](https://github.com/polarsource/polar-js/blob/main/src/webhooks.ts).
+Check the organization and record the delivery ID before queuing a refresh.
+The Worker reads the customer's current subscriptions, checks the workspace
+and product IDs, and saves over the revision it read. Duplicate and late
+events cannot roll a subscription back. A failed push to an object leaves
+the revision pending. A five-minute cron picks up pending work, expired
+grants and grace periods, and workspaces due for their hourly check. Each page
+queues up to 50 workspaces and a continuation with the same cutoff and the
+last workspace ID. Watch the age of the last check in the control plane.
+
+Upgrade to Scale invoices the prorated difference immediately. Pro starts
+at renewal on a downgrade. Past due keeps paid terms. When the subscription
+ends, Free limits apply. History grace lasts 14 days from Polar's
+`ended_at`. If it is missing, use the earlier of the last known period
+end and the time the lapse was observed.
+An operator can grant a plan for 30 days in the UI (1–365 by API) or revoke
+it, with a reason in the operator log. Grants have no charge and cannot
+replace a subscription or outstanding checkout. Confirmed owners get mail
+at 80% and 100% when mail is configured. A jump to 100% sends one notice.
+
+### Usage and recovery
+
+The Usage database reserves each positive increase above the allowance
+in one SQL statement, subtracting even unsent reservations. The event ID
+contains workspace, meter, UTC day, period start and the previous reserved
+total. A retry sends the identical ID and quantity. Either insertion or a
+duplicate receipt marks it sent. Already exported usage keeps its rate
+across an upgrade. The higher allowance applies to subsequent reservations.
+The closing count freezes three hours after period end. Late usage in the
+last 35 days can add a new delta at its original rate on the same subscription.
+An invoice can therefore include usage from the previous cycle. Treat
+unsent amounts after cancellation as uncollected. A new subscription
+cannot inherit them.
+
+### Configure a test deployment
+
+- Use a separate [Polar sandbox](https://polar.sh/docs/integrate/sandbox)
+  organization with team customers and one subscription per customer.
+  Disable trials and portal product switching. Create the two monthly USD
+  products above. Attach both quantity-sum meters to both products. Filter
+  by separate event names and sum `metadata.quantity`. Set Pro's meter to
+  0.008 US cents per unit and Scale's to 0.006. Included usage is deducted
+  here, so grant no additional credits in Polar.
+- With sign-in and mail configured, set `DURABLEHOOKS_BILLING=true`.
+  Under the `DURABLEHOOKS_POLAR_` prefix set `SANDBOX=true` (default),
+  `ORGANIZATION`, `PRO_PRODUCT`, `SCALE_PRODUCT`, `PRO_EVENT` and
+  `SCALE_EVENT`. Store `ACCESS_TOKEN` and `WEBHOOK_SECRET` as secrets.
+  Use an organization token for customer reads and creation, checkout
+  creation, customer sessions, subscription reads and changes, and event
+  ingestion. Subscribe the endpoint to subscription events using API
+  version 2026-10. The simulator accepts only a local loopback address
+  and the test token.
+- Apply both D1 migrations with the stack. CI's existing Workers Scripts
+  Write permission covers schedules, as it does for the notifier. The
+  existing D1, queue and mail permissions suffice. No bootstrap run.
+- Before launch, exercise checkout, renewal, both changes, portal and
+  cancellation with sandbox invoices and verify two workspaces sharing an
+  email remain separate. Check the billing queue, dead letters, pending
+  receipts, unsent exports and last check. Keep the same event IDs on
+  retries. Production requires live settings and a separate rollout.
+  Disabling billing stops collection and API enforcement. Objects clear
+  cached terms on their next settle, so an idle refusal can last to period
+  end. Disabling collection does not cancel Polar subscriptions.
+
 ## Not here
 
 - Auto-pause and pausing a destination by hand: the delivery-controls
   track. Free's retries are bounded by its cap of 9 and its allowance
   meanwhile.
-- Mail at 80% and 100%: with billing, which has the owners' addresses to
-  hand; the dashboard says it meanwhile.
-- The control plane's view of plans, and granting one: with billing.

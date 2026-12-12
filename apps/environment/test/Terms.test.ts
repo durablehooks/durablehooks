@@ -152,3 +152,23 @@ it.effect(
       expect(gone._tag).toBe("RequestNotFound");
     }),
 );
+
+it.effect(
+  "a lower usage snapshot cannot undo a refusal in the same revision and period",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const snapshot = { revision: 2, periodStart: 0, historyDays: 3 };
+      yield* tell(h, { ...snapshot, refuseUntil: yield* inAnHour });
+      yield* h.advance("1 second");
+      yield* tell(h, snapshot);
+      expect(
+        (yield* h.receive("/stripe", { body }).pipe(Effect.flip))._tag,
+      ).toBe("AllowanceReached");
+      yield* tell(h, { ...snapshot, revision: 3, historyDays: 30 });
+      yield* h.receive("/stripe", { body });
+      yield* h.advance("1 second");
+      yield* tell(h, { ...snapshot, refuseUntil: yield* inAnHour });
+      yield* h.receive("/stripe", { body });
+    }),
+);

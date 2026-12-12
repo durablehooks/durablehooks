@@ -87,6 +87,7 @@ const Probed = Alchemy.Stack(
 
 /** What a file may ask of its lane's stack beyond the lane's settings. */
 export interface Options {
+  readonly polar?: string;
   /** The canary the admin Worker reads: its origin and its token. */
   readonly canary?: { readonly url: string; readonly token: string };
   /**
@@ -108,6 +109,7 @@ export interface Options {
 const settingsOf = (
   options: Options,
 ): Readonly<Record<string, string | undefined>> => ({
+  DURABLEHOOKS_POLAR_SIMULATOR: options.polar,
   DURABLEHOOKS_CANARY_URL: options.canary?.url,
   DURABLEHOOKS_CANARY_TOKEN: options.canary?.token,
   DURABLEHOOKS_SLACK_BOT_TOKEN: options.slack?.token,

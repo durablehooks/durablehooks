@@ -7,6 +7,7 @@
  * this contract's own shape here, so a dashboard and `dh` read a plan as
  * the API answers it and never the context's class.
  */
+import { Paid } from "@durablehooks/billing/domain/Subscription";
 import { AllowanceState } from "@durablehooks/billing/domain/Allowance";
 import { Limit } from "@durablehooks/billing/domain/Limits";
 import { type Plan, PlanName } from "@durablehooks/billing/domain/Plan";
@@ -30,6 +31,34 @@ export class PlanLimitReached extends Schema.TaggedError<PlanLimitReached>()(
   { httpApiStatus: 403 },
 ) {}
 
+export class BillingConflict extends Schema.TaggedError<BillingConflict>()(
+  "BillingConflict",
+  { message: Schema.String },
+  { httpApiStatus: 409 },
+) {}
+export const BillingLink = Schema.Struct({ url: Schema.String });
+export const PaymentState = Schema.Struct({
+  options: Schema.Array(
+    Schema.Struct({
+      name: Paid,
+      monthlyCents: Schema.Int,
+      allowance: Schema.Int,
+      rate: Schema.Int,
+    }),
+  ),
+  status: Schema.Literals([
+    "free",
+    "pending",
+    "active",
+    "past_due",
+    "canceling",
+    "grant",
+  ]),
+  next: Schema.NullOr(Paid),
+  graceUntil: Schema.NullOr(Schema.DateTimeUtc),
+  grantUntil: Schema.NullOr(Schema.DateTimeUtc),
+  manage: Schema.Boolean,
+});
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** A plan, as a workspace on it is told. `null` in a limit is unlimited. */
@@ -96,7 +125,8 @@ export class PlanUsage extends Schema.Class<PlanUsage>(
 )({
   billing: Schema.Literal(true),
   plan: PlanTerms,
-  /** The calendar month in UTC: its first moment, and the next's. */
+  payment: Schema.optionalKey(PaymentState),
+  /** UTC calendar month or the provider's actual subscription period. */
   period: Schema.Struct({
     start: Schema.DateTimeUtc,
     end: Schema.DateTimeUtc,

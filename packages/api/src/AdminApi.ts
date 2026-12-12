@@ -112,6 +112,7 @@ import {
   HttpApiSchema,
   OpenApi,
 } from "effect/http-api";
+import { BillingConflict } from "./Billing.ts";
 import { ServiceUnavailable, Unauthorized } from "./Api.ts";
 import {
   CanaryCannotSend,
@@ -609,9 +610,21 @@ export class OperatorWorkspaceEnvironmentUsage extends Schema.Class<OperatorWork
 }) {}
 
 /** One workspace's usage over a window, with each of its environments'. */
+export const OperatorPlan = Schema.Struct({
+  name: Schema.Literals(["free", "pro", "scale"]),
+  source: Schema.Literals(["free", "subscription", "grant"]),
+  status: Schema.String,
+  until: Schema.NullOr(Schema.DateTimeUtc),
+  graceUntil: Schema.NullOr(Schema.DateTimeUtc),
+  checked: Schema.NullOr(Schema.DateTimeUtc),
+  pending: Schema.Boolean,
+  used: Schema.Int,
+  allowance: Schema.Int,
+});
 export class OperatorWorkspaceUsageDetail extends Schema.Class<OperatorWorkspaceUsageDetail>(
   "@durablehooks/api/OperatorWorkspaceUsageDetail",
 )({
+  billing: Schema.optionalKey(OperatorPlan),
   workspaceId: WorkspaceId,
   /** `null` when the directory no longer has the workspace. */
   name: Schema.NullOr(Schema.String),
@@ -1241,6 +1254,30 @@ export class CanaryGroup extends HttpApiGroup.make("canary")
  */
 export class UsageGroup extends HttpApiGroup.make("usage")
   .add(
+    HttpApiEndpoint.post(
+      "grant",
+      "/directory/usage/workspaces/:workspaceId/grant",
+      {
+        params: { workspaceId: WorkspaceId },
+        payload: Schema.Struct({
+          plan: Schema.Literals(["pro", "scale", "free"]),
+          days: Schema.Int.check(
+            Schema.isBetween({ minimum: 1, maximum: 365 }),
+          ),
+          reason: Reason,
+        }),
+        success: Schema.Struct({ updated: Schema.Boolean }),
+        error: [
+          ...unavailable,
+          BillingConflict,
+          WorkspaceUsageNotFound.pipe(HttpApiSchema.status(404)),
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary: "Grant a temporary plan or revoke a grant, with a reason",
+      }),
+    ),
     HttpApiEndpoint.get("overview", "/directory/usage/overview", {
       query: { window: Schema.optional(UsageWindow) },
       success: OperatorUsageOverview,

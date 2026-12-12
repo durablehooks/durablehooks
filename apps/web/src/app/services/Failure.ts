@@ -95,6 +95,7 @@ const refusalOf = (error: unknown) =>
     : undefined;
 
 const reasonOf = (error: unknown): FailureReason => {
+  if (Predicate.isTagged(error, "BillingConflict")) return "refused";
   if (refusalOf(error) !== undefined) return "refused";
   if (Predicate.isTagged(error, "Unauthorized")) return "signed-out";
   if (

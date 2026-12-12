@@ -655,6 +655,9 @@ export interface EnvironmentRpc {
    * (docs/billing.md, "Where it is decided"). Without, nothing it keeps
    * of terms changes, so a meter from before terms changes nothing.
    */
+  readonly applyTerms: (
+    terms: (typeof TermsWire)["Encoded"],
+  ) => Effect.Effect<void, EnvironmentGone | PersistenceError, RuntimeContext>;
   readonly settleUsage: (
     hours: (typeof SettledHoursWire)["Encoded"],
     terms?: (typeof TermsWire)["Encoded"],

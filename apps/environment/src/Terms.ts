@@ -11,9 +11,8 @@
  * history as the deployment does (`DURABLEHOOKS_RETENTION_DAYS`), which is
  * what an environment never told anything does.
  *
- * `decidedAt` is when the meter read what the workspace used: two
- * batches' settles may arrive out of that order, and the object keeps the
- * terms decided last (`Limiting.tell`).
+ * The plan revision and period order pushes and settles across eviction.
+ * `decidedAt` orders decisions without a revision (`Limiting.tell`).
  */
 import { Days, Intake, Limits } from "@durablehooks/delivery/domain/Limits";
 import { type DateTime, Schema } from "effect";
@@ -29,6 +28,8 @@ export class Terms extends Schema.Class<Terms>(
   refuseHeldUntil: Schema.NullOr(Schema.DateTimeUtc),
   /** When what they rest on was read: the newest decided wins. */
   decidedAt: Schema.DateTimeUtc,
+  revision: Schema.optionalKey(Schema.Int),
+  periodStart: Schema.optionalKey(Schema.Int),
 }) {
   /** Refuse nothing, keep as the deployment does, decided at `decidedAt`. */
   static none(decidedAt: DateTime.Utc): Terms {

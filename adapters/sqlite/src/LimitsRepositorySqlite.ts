@@ -7,7 +7,10 @@
  * at a time, so what is kept is what is stored. Only a finished answer is
  * kept, never a read in flight.
  */
-import { LimitsRepository } from "@durablehooks/delivery/application/LimitsRepository";
+import {
+  Decision,
+  LimitsRepository,
+} from "@durablehooks/delivery/application/LimitsRepository";
 import { Intake, Limits } from "@durablehooks/delivery/domain/Limits";
 import { eq } from "drizzle-orm";
 import { DateTime, Effect, Layer, Schema } from "effect";
@@ -24,6 +27,7 @@ const decodeRows = Schema.decodeUnknownEffect(
       refuseUntil: Schema.NullOr(Schema.DateTimeUtcFromMillis),
       refuseHeldUntil: Schema.NullOr(Schema.DateTimeUtcFromMillis),
       historyDays: Schema.NullOr(Schema.Int),
+      decision: Schema.NullOr(Schema.fromJsonString(Decision)),
     }),
   ),
 );
@@ -36,6 +40,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* Database;
     let known: Limits | undefined;
+    let decision: Decision | null = null;
 
     const current = Effect.suspend(() =>
       known !== undefined
@@ -46,6 +51,7 @@ export const layer = Layer.effect(
                 refuseUntil: limits.refuseUntil,
                 refuseHeldUntil: limits.refuseHeldUntil,
                 historyDays: limits.historyDays,
+                decision: limits.decision,
               })
               .from(limits)
               .where(eq(limits.id, rowId))
@@ -61,6 +67,7 @@ export const layer = Layer.effect(
                     }),
                     historyDays: row.historyDays,
                   });
+            decision = row?.decision ?? null;
             known = read;
             return read;
           }),
@@ -69,11 +76,15 @@ export const layer = Layer.effect(
       Effect.withSpan("LimitsRepository.current"),
     );
 
-    const save = Effect.fn("LimitsRepository.save")(function* (told: Limits) {
+    const save = Effect.fn("LimitsRepository.save")(function* (
+      told: Limits,
+      stamp: Decision,
+    ) {
       const values = {
         refuseUntil: millisOrNull(told.intake.refuseUntil),
         refuseHeldUntil: millisOrNull(told.intake.refuseHeldUntil),
         historyDays: told.historyDays,
+        decision: JSON.stringify(stamp),
       };
       // Forgotten first: a write that fails leaves the next read to say.
       known = undefined;
@@ -81,9 +92,14 @@ export const layer = Layer.effect(
         .insert(limits)
         .values({ id: rowId, ...values })
         .onConflictDoUpdate({ target: limits.id, set: values });
+      decision = stamp;
       known = told;
     }, failAs("LimitsRepository.save"));
 
-    return LimitsRepository.of({ current, save });
+    return LimitsRepository.of({
+      current,
+      save,
+      decision: Effect.map(current, () => decision),
+    });
   }),
 );

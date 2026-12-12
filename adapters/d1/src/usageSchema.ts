@@ -130,7 +130,48 @@ export const usageDeadLetters = sqliteTable(
   (table) => [index("usage_dead_letters_at").on(table.at, table.id)],
 );
 
+/** Monotone counters for an anniversary period. Closed totals are immutable. */
+export const billingPeriods = sqliteTable(
+  "billing_periods",
+  {
+    subscriptionId: text("subscription_id").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    start: integer("start").notNull(),
+    end: integer("end").notNull(),
+    plan: text("plan").notNull(),
+    allowance: integer("allowance").notNull(),
+    closed: integer("closed"),
+    checked: integer("checked").notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.start] }),
+    index("billing_periods_due").on(t.checked),
+  ],
+);
+
+export const billingExports = sqliteTable(
+  "billing_exports",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    start: integer("start").notNull(),
+    plan: text("plan").notNull(),
+    quantity: integer("quantity").notNull(),
+    sent: integer("sent"),
+  },
+  (t) => [index("billing_exports_period").on(t.workspaceId, t.start)],
+);
+
+export const billingMail = sqliteTable("billing_mail", {
+  id: text("id").primaryKey(),
+  claimed: integer("claimed").notNull(),
+  sent: integer("sent"),
+});
+
 export const relations = defineRelations({
+  billingPeriods,
+  billingExports,
+  billingMail,
   usageEnvironments,
   usageHourly,
   usageDaily,
