@@ -3,8 +3,9 @@
  * account. Which of the two is the way in's to say (`mode`); the form asks
  * for the other when the person switches.
  *
- * Sign-up is closed: only an address on the deployment's allowlist can
- * make an account, and the sign-in system says so when one is not.
+ * Unless the deployment opens sign-up to anyone, only an allowed or
+ * invited address can make an account, and the sign-in system says so
+ * when one is not. The form is the same either way: the server decides.
  *
  * On a deployment that sends mail, an address is confirmed before its
  * account is signed in: a sign-up, or a sign-in to an account not

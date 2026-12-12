@@ -8,9 +8,10 @@
  * one as any account does; the account is no operator, so the control
  * plane refuses it; an operator can still disable it, and then it is
  * refused a session; and signing up is still limited per client address.
- * The control plane says sign-up is open. Every other lane leaves the
- * setting unset, and their files see a stranger refused (`accounts-mail`,
- * `admin-tenants`).
+ * The control plane says sign-up is open, and the site's header offers
+ * Sign up, which the web Worker reads from the same setting. Every other
+ * lane leaves the setting unset, and their files see a stranger refused
+ * (`accounts-mail`, `admin-tenants`).
  */
 import { expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
@@ -255,6 +256,28 @@ test(
     expect(disabled.status).toBe(200);
     expect(refused.status).toBe(403);
     expect(refused.body).toMatchObject({ code: "ACCOUNT_DISABLED" });
+  }),
+  timeout,
+);
+
+test(
+  "the site's header offers Sign up, and the home page still starts locally",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    for (const path of ["/", "/pricing", "/docs/quickstart"]) {
+      const page = yield* Effect.promise(() =>
+        fetch(`${webUrl}${path}`).then((response) => response.text()),
+      );
+      const header = /<header[\s\S]*?<\/header>/.exec(page)?.[0] ?? "";
+      expect({ path, signUp: header.includes('href="/app/sign-up"') }).toEqual({
+        path,
+        signUp: true,
+      });
+    }
+    const home = yield* Effect.promise(() =>
+      fetch(webUrl).then((response) => response.text()),
+    );
+    expect(home).toContain("npx durablehooks@latest demo");
   }),
   timeout,
 );

@@ -2,8 +2,9 @@
  * The web Worker: one origin for everything a person opens in a browser.
  *
  * - The public site, `/` and `/pricing`. Its pages are components, rendered
- *   to HTML here, once, the first time one is asked for; what each request
- *   then gets is decided in `Site.ts`. They have no script. Beside them,
+ *   to HTML here, once, the first time one is asked for, with what the
+ *   deployment says of billing and sign-up; what each request then gets is
+ *   decided in `Site.ts`. They have no script. Beside them,
  *   for crawlers, `robots.txt` and `sitemap.xml`, whose addresses are on
  *   this Worker's own origin, and the icon, `/favicon.ico`, a static
  *   asset (`Favicon.ts`).
@@ -45,6 +46,7 @@ import * as AppShell from "./AppShell.ts";
 import * as Favicon from "./Favicon.ts";
 import { isForwarded, isUpgrade } from "./Forwarded.ts";
 import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
+import * as SignUpOpen from "@durablehooks/tenancy/domain/SignUpOpen";
 import * as Links from "../site/Links.ts";
 import * as Security from "./Security.ts";
 import * as Site from "./Site.ts";
@@ -56,6 +58,18 @@ import * as Site from "./Site.ts";
 const devPort = Config.Number("DURABLEHOOKS_DEV_WEB_PORT").pipe(
   Config.withDefault(4402),
 );
+
+/**
+ * Whether the site's header offers to sign up: the API Worker's own
+ * setting (`SignUpOpen`), read here too so Alchemy binds it to this
+ * Worker, and off with sign-in off, where there are no accounts. The API
+ * Worker stops the deploy when it is open without mail, so a page never
+ * offers what the API would refuse.
+ */
+const signUpOpen = Config.all({
+  open: SignUpOpen.config,
+  signIn: Config.Boolean("DURABLEHOOKS_AUTH").pipe(Config.withDefault(true)),
+}).pipe(Config.map(({ open, signIn }) => open && signIn));
 
 /** The domain the stack is served under, when it has one. */
 const apex = Config.String("DURABLEHOOKS_DOMAIN").pipe(Config.option);
@@ -211,9 +225,12 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
     // Rendered by the first request that needs a page, and kept for as
     // long as this isolate lives. Not rendered here, where the Worker is
     // only being set up: a render is work, and belongs to a request.
-    const billing = yield* BillingSettings.enabled;
+    const settings = {
+      billing: yield* BillingSettings.enabled,
+      signUpOpen: yield* signUpOpen,
+    };
     const site = yield* Effect.cached(
-      Site.render(Links.defaults, origin, billing),
+      Site.render(Links.defaults, origin, settings),
     );
 
     return {

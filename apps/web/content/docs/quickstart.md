@@ -3,9 +3,9 @@ title: Quickstart
 description: Connect a provider, verify its first webhook and see how your app responded.
 ---
 
-Hosted signup requires an invitation during the private preview.
-[Sign in or create an account](/app/sign-up) with your invited email.
-To test a handler without an account, [start on localhost](/docs/local-development) or
+The hosted service is in preview, and signing up may require an invitation.
+[Sign in or create an account](/app/sign-up). To test a handler without an
+account, [start on localhost](/docs/local-development) or
 [use a coding agent](/docs/local-development#with-a-coding-agent).
 
 :::Steps

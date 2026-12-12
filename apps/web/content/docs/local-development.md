@@ -143,7 +143,8 @@ with `--dev`. Other managed commands keep their usual API target.
 
 ## Receive real webhooks
 
-[Sign in or create an account](/app/sign-up) with your invited email.
+[Sign in or create an account](/app/sign-up). During the preview, signing
+up may require an invitation.
 Open **Get started** in the [dashboard](/app) and choose **On my machine**.
 Or [sign in with the CLI](/docs/cli) and open the same local environment
 from your terminal. A local environment receives events through Durablehooks

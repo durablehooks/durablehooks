@@ -22,7 +22,10 @@ import { cn } from "#lib/cn";
 
 export const NotFoundPage = Html.component({
   name: "NotFoundPage",
-  props: Schema.Struct({ links: Links }),
+  props: Schema.Struct({
+    links: Links,
+    signUpOpen: Schema.optionalKey(Schema.Boolean),
+  }),
   model: Schema.Struct({}),
   message: Schema.Never,
 }).make({
@@ -34,9 +37,10 @@ export const NotFoundPage = Html.component({
     HtmlHead.meta({ name: "description", content: notFound.description }),
   ],
   view: (h) => {
-    const { links } = h.props;
+    const { links, signUpOpen } = h.props;
     return SiteFrame(h, {
       links,
+      signUpOpen,
       children: Wrap(h).children(
         PageHead(h, { class: cn("pb-30") }).children(
           Kicker(h).children(notFound.kicker),

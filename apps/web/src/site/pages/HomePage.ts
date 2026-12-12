@@ -23,7 +23,10 @@ import { Tools } from "./home/Tools.ts";
 
 export const HomePage = Html.component({
   name: "HomePage",
-  props: Schema.Struct({ links: Links }),
+  props: Schema.Struct({
+    links: Links,
+    signUpOpen: Schema.optionalKey(Schema.Boolean),
+  }),
   model: Schema.Struct({}),
   message: Schema.Never,
 }).make({
@@ -35,9 +38,10 @@ export const HomePage = Html.component({
     HtmlHead.meta({ name: "description", content: homeHead.description }),
   ],
   view: (h) => {
-    const { links } = h.props;
+    const { links, signUpOpen } = h.props;
     return SiteFrame(h, {
       links,
+      signUpOpen,
       children: [
         LogoSprite(h),
         Hero(h, { links }),

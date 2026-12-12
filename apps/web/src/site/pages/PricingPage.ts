@@ -19,6 +19,7 @@ export const PricingPage = Html.component({
   props: Schema.Struct({
     links: Links,
     billing: Schema.optionalKey(Schema.Boolean),
+    signUpOpen: Schema.optionalKey(Schema.Boolean),
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -31,7 +32,7 @@ export const PricingPage = Html.component({
     HtmlHead.meta({ name: "description", content: pricingHead.description }),
   ],
   view: (h) => {
-    const { links, billing } = h.props;
+    const { links, billing, signUpOpen } = h.props;
 
     const plan = (each: Plan) =>
       Card(h, {
@@ -67,6 +68,7 @@ export const PricingPage = Html.component({
     return SiteFrame(h, {
       links,
       current: "pricing",
+      signUpOpen,
       children: Wrap(h).children(
         PageHead(h).children(
           PageTitle(h).children(pricing.heading),
