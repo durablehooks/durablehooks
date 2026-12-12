@@ -114,3 +114,54 @@ test("the home page leads to a local test or a copyable agent prompt without sig
     ),
   ).toBe(true);
 });
+
+test("inspect an example webhook and replay only its failed delivery", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("link", "Inspect a request").tap();
+  await expect(browser).toHaveURL("/#receive");
+  await screen.getByText("View payload", { exact: true }).tap();
+  await expect(
+    screen.getByText('"amount_paid": 1500', { exact: false }),
+  ).toBeVisible();
+  await screen.getByText("Try invalid signature", { exact: true }).tap();
+  await expect(
+    screen.getByText("Signature mismatch", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    screen.getByText("No deliveries", { exact: true }),
+  ).toBeVisible();
+  await screen.getByText("Reset example", { exact: true }).first().tap();
+  await expect(
+    screen.getByText("Signature mismatch", { exact: true }),
+  ).not.toBeVisible();
+
+  await screen.getByRole("link", "Try a replay").tap();
+  await expect(browser).toHaveURL("/#deliver");
+  const statuses = () =>
+    browser.evaluate(() =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          "[data-slot=example-delivery] [data-destination]",
+        ),
+      )
+        .filter((row) => row.checkVisibility())
+        .map((row) => row.innerText.replace(/\s+/g, " ").trim()),
+    );
+  const original = await statuses();
+  expect(original.length).toBe(2);
+  expect(original[0]).toMatch(/billing.*1 attempt.*503/i);
+  expect(original[1]).toMatch(/analytics.*1 attempt.*200/i);
+  await screen.getByText("Replay delivery", { exact: true }).tap();
+  await expect(
+    screen.getByText("2 of 2 delivered", { exact: true }),
+  ).toBeVisible();
+  const after = await statuses();
+  expect(after[0]).toMatch(/billing.*2 attempts.*503.*204/i);
+  expect(after[1]).toBe(original[1]);
+  await screen.getByText("Reset example", { exact: true }).last().tap();
+  expect(await statuses()).toEqual(original);
+});

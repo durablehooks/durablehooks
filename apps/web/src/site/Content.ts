@@ -130,13 +130,13 @@ export const homeHead = {
 export const hero = {
   headline: "The webhook platform ",
   accent: "for developers.",
-  lede: "Build and test locally with our open-source CLI.",
-  scope: "Go live with the same handler. We take care of delivery.",
+  lede: "Test signed webhooks locally with our open-source CLI.",
+  scope: "Run the same handler in production with managed delivery.",
   start: { label: "Try it locally", link: "localDocs" },
   setup: { label: "Set up with an agent", link: "agent" },
   note: "Free local testing. No account required.",
   shortcuts: [
-    { icon: "ChartGantt", label: "Inspect a request", link: "inspect" },
+    { icon: "ChartGantt", label: "Inspect a request", link: "receive" },
     { icon: "Replay", label: "Try a replay", link: "deliver" },
     { icon: "Terminal", label: "See the CLI", link: "local" },
   ],
@@ -149,10 +149,10 @@ export const providersNote =
 /** An abbreviated transcript of two attempts at the same local delivery. */
 export const tools = {
   heading: "Test against your own app",
-  lede: "Send a signed Stripe event to localhost without making a payment. Fix the handler, then replay the same event.",
+  lede: "Generate signed test events on localhost. Inspect the response and replay the same event as you work.",
   more: { label: "Try the demo", link: "localDocs" },
   resources: [
-    { label: "Agent setup", link: "agent" },
+    { label: "Inspect requests", link: "inspect" },
     { label: "CLI reference", link: "cli" },
     { label: "Routing as code", link: "config" },
   ],
@@ -179,7 +179,7 @@ export const production = {
     {
       brand: "cloudflare",
       title: "Managed delivery",
-      body: "We save the webhook before replying to the provider, even when your app is offline.",
+      body: "Keep receiving webhooks during outages and deployments. Recover failed deliveries from the dashboard or CLI.",
       items: [
         "Automatic retries and manual replay",
         "Separate storage for each environment",
@@ -320,16 +320,16 @@ export const receive: FeatureBand = {
   direction: "in",
   kicker: { icon: "ArrowDownLeft", text: "Receive" },
   heading: "Verify incoming webhooks",
-  lede: "Check the provider’s signature before the event reaches your app. Invalid requests stay on hold for review.",
+  lede: "Forward only requests that pass your provider’s signature check. Inspect failed checks in the dashboard.",
   tiles: [
     {
       icon: "Split",
       title: "Route by source",
-      body: "Send Stripe events to your API and audit log, and GitHub events to your deploy service.",
+      body: "Connect one webhook URL to multiple destinations. Each delivery has its own retry history.",
       preview: lines(
-        line(bold("stripe"), arrow, clip("api.acme.dev")),
-        line(bold("stripe"), arrow, clip("audit.acme.dev")),
-        line(bold("github"), arrow, clip("deploy.acme.dev")),
+        line(bold("stripe"), arrow, clip("/billing")),
+        line(bold("stripe"), arrow, clip("/analytics")),
+        line(bold("github"), arrow, clip("/deploy")),
       ),
     },
     {
@@ -355,7 +355,7 @@ export const receive: FeatureBand = {
     {
       icon: "ScanSearch",
       title: "Inspect every request",
-      body: "See what arrived, how your app responded and how long it took.",
+      body: "View the payload, headers and delivery attempts for each webhook.",
       preview: { _: "live" },
     },
   ],
@@ -366,14 +366,14 @@ export const deliver: FeatureBand = {
   direction: "out",
   kicker: { icon: "ArrowUpRight", text: "Deliver" },
   heading: "Replay a failed delivery",
-  lede: "Billing was down when Stripe sent an invoice. Send it to billing again and leave the audit log alone.",
+  lede: "Retry one endpoint without resending to the others.",
   tiles: [
     {
       icon: "Refresh",
       title: "Automatic retries",
       // The schedule's waits run from 30 seconds to 8 hours, nine in a day
       // (`RetrySchedule.ts`); a destination may set its own count, 0 to 20.
-      body: "Set a retry limit for each destination. We respect Retry-After.",
+      body: "Set a retry limit per destination and see when the next attempt is due.",
       preview: lines(
         line(
           dot("failed"),
@@ -401,7 +401,7 @@ export const deliver: FeatureBand = {
     {
       icon: "Signature",
       title: "Signed deliveries",
-      body: "Use a separate signing secret for each destination.",
+      body: "Verify deliveries in your app with a separate signing secret for each destination.",
       preview: lines(
         line(clip("webhook-signature")),
         line(clip("v1,K5oZfzN95Z9UVu1EsfQmfVNQ…")),
@@ -411,11 +411,11 @@ export const deliver: FeatureBand = {
     {
       icon: "BellRing",
       title: "Failure alerts",
-      body: "Group related failures into one issue and get alerts by email or in Slack.",
+      body: "Group related failures into one issue. Get alerts in Slack or by email.",
       preview: lines(
         line(
           dot("failed"),
-          bold("api is failing: 503"),
+          bold("billing · HTTP 503"),
           spacer,
           faint("2 min ago", true),
         ),
@@ -464,7 +464,7 @@ export interface Plan {
 
 export const pricing = {
   heading: "Webhook delivery pricing",
-  lede: "Test locally for free. Managed plans include storage, retries and replay. Usage is shared across your workspace.",
+  lede: "Local testing is free. Choose a managed plan based on delivery volume and how long you need to keep your webhook history.",
   preview: "Plan preview. Paid checkout is unavailable.",
   live: "Workspace owners can choose a plan in Settings → Usage.",
 } as const;
