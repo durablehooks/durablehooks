@@ -12,7 +12,7 @@
  * may read it.
  */
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 
 /*
  * Better Auth's Kysely adapter treats D1 as SQLite, which it says cannot
@@ -77,4 +77,11 @@ export const session = sqliteTable("session", {
 export const StoredDate = Schema.Union([
   Schema.DateTimeUtcFromString,
   Schema.DateTimeUtcFromMillis,
+  // Drizzle reads integer milliseconds as bigint on Bun SQLite.
+  Schema.BigInt.pipe(
+    Schema.decodeTo(
+      Schema.DateTimeUtcFromMillis,
+      SchemaTransformation.transform({ decode: Number, encode: BigInt }),
+    ),
+  ),
 ]);

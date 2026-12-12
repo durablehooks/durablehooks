@@ -3,7 +3,7 @@
  * the delivery context's `Wakeup`, usage, through `UsageWakeup`, alerts,
  * through `AlertsWakeup`, and retention, through `RetentionWakeup`. This is
  * the only code that calls `setAlarm`, `getAlarm` or `deleteAlarm`
- * (AGENTS.md, "An object has one alarm"): a second caller would move the
+ * (docs/pitfalls.md, "An object has one alarm"): a second caller would move the
  * other's wake-up. The rules, which time the alarm is set to and who runs
  * when it fires, are `AlarmTimes.ts`; this keeps them.
  *

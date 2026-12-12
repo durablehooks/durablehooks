@@ -23,5 +23,5 @@ export interface QueryEffect extends QueryEffectHKTBase {
 
 export class Database extends Context.Service<
   Database,
-  SQLiteEffectDatabase<QueryEffect, [], typeof relations>
+  SQLiteEffectDatabase<QueryEffect, unknown, typeof relations>
 >()("@durablehooks/sqlite/Database") {}

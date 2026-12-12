@@ -14,14 +14,14 @@ and proves little.
 
 Skip this step if the person named a mistake.
 
-Use one `Explore` subagent to read, and keep only its summary:
+Read the following and keep a short evidence summary. If delegation is
+authorized, a read-only research agent can collect the evidence.
 
 - `git log` on `main`: commits that fix something a commit before them did
   ("never", "again", "only", "instead"), and files fixed more than once.
-- Review comments on merged PRs (`gh pr list --state merged`,
-  `gh api repos/{owner}/{repo}/pulls/<n>/comments`) that say the same thing
+- Review comments on merged PRs through the available PR tools that say the same thing
   twice.
-- AGENTS.md's "Things that will trip you up": each entry is a mistake
+- [Runtime constraints](../../../docs/pitfalls.md): each entry is a mistake
   someone made at least once.
 - The project's memory notes on how the person wants work done.
 

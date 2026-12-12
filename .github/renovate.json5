@@ -89,7 +89,7 @@
       // Never Alchemy. `patches/` holds patches of it, keyed in
       // `patchedDependencies` to the exact version the catalog pins, and
       // each must be made again by hand with `bun patch` for a new one
-      // (AGENTS.md, `patches/` under "Where things go").
+      // (docs/architecture.md, `patches/` under "Where things go").
       description: "Alchemy is upgraded by hand, with its patches",
       matchPackageNames: ["alchemy", "@alchemy.run/**"],
       enabled: false,
@@ -97,7 +97,7 @@
     {
       // Never Effect UI. It is pinned to snapshots of one commit of
       // Effect-TS/ui, moved by hand, all three to the same commit
-      // (AGENTS.md, "Vendored repositories").
+      // (docs/references.md, "Vendored repositories").
       description: "Effect UI is moved to a new commit by hand",
       matchPackageNames: [
         "@effect/ui",

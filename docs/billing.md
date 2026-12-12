@@ -142,7 +142,7 @@ refused.
 ## Retention
 
 Retention is the delivery context's, the same with billing or without
-(docs/definition.md, "Retention"; AGENTS.md, "How a webhook moves", step
+(docs/definition.md, "Retention"; docs/architecture.md, "How a webhook moves", step
 13): `Pruning` on the object's alarm, as its fourth asker (`retention`
 in `AlarmTimes.ts`), deleting a bounded batch of requests received too
 long ago in one transaction, each once none of its deliveries is pending

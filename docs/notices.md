@@ -916,7 +916,7 @@ Acme, the canary (`acme/`), says what it finds wrong with the service in
 Slack itself, with code of its own, not through the notifier. Two reasons.
 It is the one part of the system outside the service, so when the service
 is down, Acme can still say so, where the notifier may be down with it.
-And it imports nothing of the service (AGENTS.md, "Dependency rules"), so
+And it imports nothing of the service (docs/architecture.md, "Dependency rules"), so
 it cannot use `contexts/notices` or `adapters/slack`: its port is
 `acme/src/application/Slack.ts`, its adapter `acme/src/adapters/SlackHttp.ts`,
 its rules `acme/src/domain/Reach.ts` and `Troubles.ts`, its words
