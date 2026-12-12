@@ -416,9 +416,10 @@ describe("OverviewPage", () => {
           "href",
           `/env/${environmentId}/sources/stripe`,
         );
-        s.expect(Locator.inside(table, Locator.text("Verified"))).toExist();
+        s.expect(Locator.inside(table, Locator.text("Enforced"))).toExist();
+        s.expect(Locator.inside(table, Locator.text("Verified"))).toBeAbsent();
         s.expect(
-          Locator.inside(table, Locator.text("Not in routing")),
+          Locator.inside(table, Locator.text("Not connected")),
         ).toExist();
         // Counted in the window: received and how much was delivered.
         s.expect(row("stripe")).toHaveText(/8,214/);

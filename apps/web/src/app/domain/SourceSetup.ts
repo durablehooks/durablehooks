@@ -322,7 +322,7 @@ export interface Standing {
 
 export const standing = (source: SourceOverview): Standing => {
   if (!source.inRouting) {
-    return { tone: "none", label: "Not in routing", fix: "route" };
+    return { tone: "none", label: "Not connected", fix: "route" };
   }
   if (source.verify === null) {
     return { tone: "none", label: "Not verified", fix: "verify" };
@@ -330,7 +330,11 @@ export const standing = (source: SourceOverview): Standing => {
   const alert = alertOf(source);
   switch (alert?._tag) {
     case undefined:
-      return { tone: "success", label: "Verified", fix: null };
+      // These totals include our own test events, so they only tell us
+      // which rule is enabled. A provider event is evidence separately.
+      return source.verify.mode === "report"
+        ? { tone: "none", label: "Report only", fix: null }
+        : { tone: "success", label: "Enforced", fix: null };
     case "Unsecured":
       return { tone: "destructive", label: "No secret", fix: "secret" };
     case "Failing":
@@ -345,19 +349,19 @@ export const standing = (source: SourceOverview): Standing => {
 };
 
 /**
- * How a source stands on its own screen, where its steps are read: until
- * a webhook from its sender has verified, nothing it shows is a verified
- * one, so a standing that would say "Verified" (no alert, which a test
- * event or no traffic at all gives) says "Not verified yet" instead.
+ * Only the detail page knows which requests came from outside the test
+ * tool. Until that read completes, keep the configured policy. A failing
+ * or held source still needs attention even if it verified once.
  */
 export const standingWhileSetUp = (
   standing: Standing,
   steps: ReadonlyArray<Step> | undefined,
-): Standing =>
-  standing.tone === "success" &&
-  steps?.some((step) => step.id === "verified" && !step.done) === true
-    ? { tone: "none", label: "Not verified yet", fix: null }
-    : standing;
+): Standing => {
+  if (standing.fix !== null || steps === undefined) return standing;
+  return steps.some((step) => step.id === "verified" && step.done)
+    ? { tone: "success", label: "Verified", fix: null }
+    : { tone: "none", label: "Awaiting verification", fix: null };
+};
 
 /**
  * A fix in words: short where a line has little room (the Overview, the
@@ -368,7 +372,7 @@ export const fixWords = (fix: Fix, room: "short" | "whole"): string => {
     case "verify":
       return room === "short" ? "Set up" : "Set up verification";
     case "secret":
-      return "Set its secret";
+      return "Set secret";
     case "open":
       return "Open";
     case "route":

@@ -693,7 +693,13 @@ describe("a source's screen", () => {
       ingest,
       local,
       freshness: "polling",
-    });
+    }).pipe(
+      Effect.tap((scene) =>
+        Effect.sync(() => {
+          scene.loaded("routing", routing());
+        }),
+      ),
+    );
   const failedPage = {
     items: [
       new RequestListEntry({
@@ -774,12 +780,12 @@ describe("a source's screen", () => {
           .loaded("failures", failedPage)
           .loaded("recent", failedPage);
         s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
-          "Every webhook is held Set its secret",
+          "Every webhook is held Set secret",
         );
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "source-alert"),
-            HtmlLocator.role("link", { name: "Set its secret" }),
+            HtmlLocator.role("link", { name: "Set secret" }),
           ),
         ).toHaveAttribute("href", "#secret");
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
@@ -933,7 +939,7 @@ describe("a source's screen", () => {
         ).toExist();
         // Nothing from Stripe has verified: the head never says it has.
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
-          "Not verified yet",
+          "Awaiting verification",
         );
         s.expect(Locator.attr("data-slot", "last-from-sender")).toBeAbsent();
         s.expect(
@@ -979,6 +985,41 @@ describe("a source's screen", () => {
         s.expect(
           Locator.inside(newest, Locator.attr("data-verdict", "held")),
         ).toExist();
+      }),
+  );
+
+  it.effect(
+    "a source on a laptop offers the right listener command even before the first request",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("stripe", false);
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", { verify: "stripe", secret: sourceSecret() }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded(
+            "routing",
+            routing({
+              destinations: {
+                billing: { url: "http://localhost:3000/hook", via: "listen" },
+              },
+              connections: [{ source: "stripe", destination: "billing" }],
+            }),
+          );
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Enforced",
+        );
+        s.expect(Locator.text("billing via dh listen")).toExist();
+        s.expect(Locator.text(`dh listen -e ${environmentId}`)).toExist();
+        s.loaded("recent", { items: [], next: null });
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Awaiting verification",
+        );
+        s.loaded("routing", routing());
+        s.expect(Locator.text(`dh listen -e ${environmentId}`)).toBeAbsent();
       }),
   );
 
@@ -1744,7 +1785,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           /^stripe\s*12 received(To billing, audit)?$/,
         );
         s.expect(Locator.attr("data-source", "github")).toHaveText(
-          /Verified\s*Report/,
+          /Report only/,
         );
         for (const line of [
           "stripe billing",
@@ -1842,9 +1883,11 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(Locator.attr("data-health", "Healthy")).toHaveCount(2);
         s.expect(Locator.attr("data-unrouted")).toHaveCount(0);
         s.expect(Locator.text("Add to config")).toBeAbsent();
-        for (const name of ["stripe", "github"]) {
-          s.expect(Locator.attr("data-source", name)).toHaveText(/Verified/);
-        }
+        s.expect(Locator.attr("data-source", "stripe")).toHaveText(/Enforced/);
+        s.expect(Locator.attr("data-source", "github")).toHaveText(
+          /Report only/,
+        );
+        s.expect(Locator.text("Verified")).toBeAbsent();
       }),
   );
 
@@ -1881,7 +1924,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         // Not a route: no line from it.
         s.expect(Locator.attr("data-line")).toHaveCount(3);
         s.expect(Locator.attr("data-source", "shopify")).toHaveText(
-          /Not in routing/,
+          /Not connected/,
         );
         s.expect(
           Locator.inside(
@@ -2033,7 +2076,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(
           Locator.inside(
             Locator.attr("data-source", "shopify"),
-            HtmlLocator.role("link", { name: "Set its secret" }),
+            HtmlLocator.role("link", { name: "Set secret" }),
           ),
         ).toHaveAttribute(
           "href",
@@ -2098,21 +2141,21 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(
           Locator.inside(
             Locator.attr("data-route", "github"),
-            Locator.text("Not in routing"),
+            Locator.text("Not connected"),
           ),
         ).toBeAbsent();
         s.expect(Locator.attr("data-unrouted", "github")).toBeAbsent();
         s.expect(
           Locator.inside(
             Locator.attr("data-source", "github"),
-            Locator.text("Not in routing"),
+            Locator.text("Not connected"),
           ),
         ).toBeAbsent();
         s.expect(Locator.attr("data-unrouted", "shopify")).toExist();
         s.expect(
           Locator.inside(
             Locator.attr("data-source", "shopify"),
-            Locator.text("Not in routing"),
+            Locator.text("Not connected"),
           ),
         ).toExist();
       }),
@@ -2426,12 +2469,12 @@ describe("the Overview, where sources verify", () => {
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "source-alert"),
-            HtmlLocator.role("link", { name: "Set its secret" }),
+            HtmlLocator.role("link", { name: "Set secret" }),
           ),
         ).toHaveAttribute("href", `/env/${environmentId}/sources/github`);
         // The Sources table says it too, beside github.
         s.expect(Locator.attr("data-source", "github")).toHaveText(
-          /No secret · Set its secret/,
+          /No secret · Set secret/,
         );
       }),
   );

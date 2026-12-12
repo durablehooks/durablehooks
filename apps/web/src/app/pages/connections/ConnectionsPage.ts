@@ -592,7 +592,7 @@ export const ConnectionsPageNoDeps = Html.component({
             starts === 0 && destinations.length === 0
               ? State(h, {
                   title: "No connections",
-                  text: "Webhooks are stored, not delivered.",
+                  text: "Connect a provider to deliver webhooks to your app.",
                 })
               : RouteMap(h).children(
                   RouteSide(h).children(
@@ -725,6 +725,7 @@ export const ConnectionsPageNoDeps = Html.component({
                   ),
                 }).children(Dot(h, { tone: standing.tone }), standing.label),
                 source.verify?.mode === "report" &&
+                  standing.fix !== null &&
                   Badge(h, { variant: "warning" }).children("Report"),
               ),
               source.verify !== null &&
@@ -1148,7 +1149,7 @@ export const ConnectionsPageNoDeps = Html.component({
                 .children(
                   State(h, {
                     title: "No connections",
-                    text: "Webhooks are stored, not delivered.",
+                    text: "Connect a provider to deliver webhooks to your app.",
                     action: newConnection(),
                   }),
                 ),

@@ -484,13 +484,21 @@ describe("a source", () => {
 
   test("its own screen says Verified only once a webhook from its sender has", () => {
     const set = source("stripe", { verify: "stripe", secret: sourceSecret() });
-    const verified = SourceSetup.standing(set);
-    expect(verified.label).toBe("Verified");
+    const configured = SourceSetup.standing(set);
+    expect(configured.label).toBe("Enforced");
     expect(
-      SourceSetup.standingWhileSetUp(verified, SourceSetup.steps(set, [])),
-    ).toEqual({ tone: "none", label: "Not verified yet", fix: null });
-    // Every step done: the steps are not drawn, and it stands as it is.
-    expect(SourceSetup.standingWhileSetUp(verified, undefined)).toBe(verified);
+      SourceSetup.standingWhileSetUp(configured, SourceSetup.steps(set, [])),
+    ).toEqual({ tone: "none", label: "Awaiting verification", fix: null });
+    // An unresolved request query cannot prove verification.
+    expect(SourceSetup.standingWhileSetUp(configured, undefined)).toBe(
+      configured,
+    );
+    const proof = SourceSetup.steps(set, [
+      request(1, { verification: verdict(passed()) }),
+    ]);
+    expect(SourceSetup.standingWhileSetUp(configured, proof).label).toBe(
+      "Verified",
+    );
     // Something to put right is said as it is.
     const unsecured = SourceSetup.standing(
       source("stripe", { verify: "stripe" }),
@@ -997,7 +1005,7 @@ describe("a source's standing, and what puts it right", () => {
     [
       "not in routing",
       source("shopify", { inRouting: false, destinations: [] }),
-      { tone: "none", label: "Not in routing", fix: "route" },
+      { tone: "none", label: "Not connected", fix: "route" },
     ],
     [
       "does not verify",
@@ -1035,7 +1043,16 @@ describe("a source's standing, and what puts it right", () => {
         secret: sourceSecret(),
         counts: { received: 3, verified: 3 },
       }),
-      { tone: "success", label: "Verified", fix: null },
+      { tone: "success", label: "Enforced", fix: null },
+    ],
+    [
+      "report mode records failures without blocking delivery",
+      source("github", {
+        verify: "github",
+        mode: "report",
+        secret: sourceSecret(),
+      }),
+      { tone: "none", label: "Report only", fix: null },
     ],
   ] as const)("%s", (_, overview, expected) => {
     expect(SourceSetup.standing(overview)).toEqual(expected);
@@ -1044,7 +1061,7 @@ describe("a source's standing, and what puts it right", () => {
   test.each([
     ["verify", "short", "Set up"],
     ["verify", "whole", "Set up verification"],
-    ["secret", "whole", "Set its secret"],
+    ["secret", "whole", "Set secret"],
     ["open", "short", "Open"],
     ["route", "whole", "Add to config"],
   ] as const)("%s, with %s room, is %s", (fix, room, words) => {

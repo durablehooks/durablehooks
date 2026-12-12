@@ -81,6 +81,7 @@ import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Verdict from "../../domain/Verdict.ts";
+import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
@@ -125,6 +126,12 @@ export const SourcePageNoDeps = Html.component({
   model: Schema.Struct({}),
   message: Schema.Never,
   queries: {
+    routing: {
+      query: GetRouting,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
+    },
     sources: {
       query: GetSources,
       args: ({ props }) => ({
@@ -497,6 +504,13 @@ export const SourcePageNoDeps = Html.component({
     // What the head does not say: the tolerance, where it goes, and the
     // day's count, with what failed beside it when anything did. How it
     // verifies, its mode and what it holds are the head's badges.
+    const listeners = new Set(
+      AsyncResult.isSuccess(h.queries.routing)
+        ? Object.entries(h.queries.routing.value.definition.destinations)
+            .filter(([, destination]) => destination.via === "listen")
+            .map(([name]) => name)
+        : [],
+    );
     const facts = (source: SourceOverview) =>
       Details(h).children(
         // The newest webhook from the provider, never a test event: its
@@ -518,10 +532,20 @@ export const SourcePageNoDeps = Html.component({
           value:
             source.destinations.length === 0
               ? "Nowhere"
-              : source.destinations.join(", "),
+              : source.destinations
+                  .map((destination) =>
+                    listeners.has(destination)
+                      ? `${destination} via dh listen`
+                      : destination,
+                  )
+                  .join(", "),
+          class: cn(
+            "grid-cols-1 gap-1 [&_dd>span]:whitespace-normal [&_dd>span]:break-words",
+          ),
         }),
         Detail(h, {
           label: "Last day",
+          class: cn("grid-cols-1 gap-1 [&_dd>span]:whitespace-normal"),
           value: [
             `${Format.count(source.counts.received)} received`,
             source.counts.failed > 0 &&
@@ -567,6 +591,17 @@ export const SourcePageNoDeps = Html.component({
     const terminal = (source: SourceOverview) =>
       CliCommands(h, {
         commands: [
+          ...(source.destinations.some((destination) =>
+            listeners.has(destination),
+          )
+            ? [
+                {
+                  key: "listen",
+                  text: `dh listen${SignatureCommands.targetFlags(target)}`,
+                  label: "Copy the command to forward webhooks to your machine",
+                },
+              ]
+            : []),
           ...(source.heldNow.count > 0
             ? [
                 {
@@ -631,7 +666,7 @@ export const SourcePageNoDeps = Html.component({
         steps?.some((step) => step.id === "address" && !step.done) === true;
       const standing = SourceSetup.standingWhileSetUp(
         SourceSetup.standing(source),
-        steps,
+        read?.steps,
       );
       const setupOf = () =>
         verify === null
@@ -668,6 +703,7 @@ export const SourcePageNoDeps = Html.component({
                   .attrs({ "data-slot": "provider", title: "Verifies with" })
                   .children(SourceSetup.schemeTitle(verify)),
             verify?.mode === "report" &&
+              (standing.fix !== null || read !== undefined) &&
               Badge(h, { variant: "warning" }).children("Report mode"),
             // How it stands, in Connections' words.
             Status(h, {
@@ -713,7 +749,9 @@ export const SourcePageNoDeps = Html.component({
             h.div.class(cn("flex min-w-0 flex-1 flex-col gap-4")).children(
               failuresFirst && held(source).key("failures"),
               setupOf(),
-              verify?.mode === "report" && reportMode(source).key("report"),
+              verify?.mode === "report" &&
+                (standing.fix !== null || read !== undefined) &&
+                reportMode(source).key("report"),
               signable(source) &&
                 TestEventSection(h, {
                   key: "test-event",
@@ -764,7 +802,7 @@ export const SourcePageNoDeps = Html.component({
           // name: one left out may well have sent webhooks today.
           return source === undefined && overview.unlisted > 0
             ? State(h, {
-                title: "Not in routing",
+                title: "Not connected",
                 text: "Only the busiest sources outside routing are shown here.",
                 action: h.a
                   .class(buttonVariants({ variant: "outline", size: "sm" }))
@@ -782,7 +820,7 @@ export const SourcePageNoDeps = Html.component({
             : source === undefined
               ? State(h, {
                   title: "No such source",
-                  text: "Not in routing, and nothing received in the last day.",
+                  text: "No connection or recent requests for this source.",
                   action: h.a
                     .class(buttonVariants({ variant: "outline", size: "sm" }))
                     .attr("href", connections)
@@ -796,5 +834,5 @@ export const SourcePageNoDeps = Html.component({
 });
 
 export const SourcePage = SourcePageNoDeps.pipe(
-  Component.provide([GetSources.layer, ListRequests.layer]),
+  Component.provide([GetRouting.layer, GetSources.layer, ListRequests.layer]),
 );
