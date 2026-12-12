@@ -743,6 +743,12 @@ test(
           ),
         );
         expect(response.status).toBe(400);
+        if (body === oldTarget) {
+          expect(yield* response.json).toMatchObject({
+            _tag: "InvalidConnection",
+            message: expect.stringContaining("Get started"),
+          });
+        }
       }
       expect(yield* version).toBe(0);
 

@@ -39,7 +39,12 @@ import {
   whereLine,
 } from "../Dh.ts";
 import { version } from "../Version.ts";
-import { noCheck, setupInput, Verification } from "./Connections.ts";
+import {
+  connectError,
+  noCheck,
+  setupInput,
+  Verification,
+} from "./Connections.ts";
 
 const tools = Toolkit.make(
   Tool.make("list_deliveries", {
@@ -351,6 +356,7 @@ export const mcp = Command.make(
         ),
       connect_custom: ({ verify, ...target }) =>
         api.routing.connect({ params, payload: { target, verify } }).pipe(
+          Effect.mapError(connectError),
           Effect.tap(() => changed),
           Effect.map((r) => ({
             environmentId,

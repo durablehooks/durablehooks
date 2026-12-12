@@ -27,6 +27,10 @@ describe("Connections.read", () => {
       url: "https://app.example.com",
     };
     expect(Schema.is(ConnectPayload)(target)).toBe(false);
+    expect(refusal(read(target))).toMatchObject({
+      _tag: "InvalidConnection",
+      message: expect.stringContaining("Get started"),
+    });
     expect(Schema.is(ConnectPayload)({ target })).toBe(false);
     const request = { target, verify: "stripe" };
     expect(Schema.is(ConnectPayload)(request)).toBe(true);

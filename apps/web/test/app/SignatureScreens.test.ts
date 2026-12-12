@@ -57,6 +57,7 @@ import {
 } from "../../src/app/pages/sources/CheckHeldSection.ts";
 import {
   doneText,
+  RefreshVerification,
   RemoveSourceSecret,
   SecretSectionMessage,
   SecretSectionNoDeps,
@@ -1221,6 +1222,11 @@ describe("a source's secret", () => {
         s.expect(HtmlLocator.role("status")).toHaveText(
           "Refreshing verification…",
         );
+        s.click(HtmlLocator.role("button", { name: "Refresh" })).expectExact(
+          RefreshVerification,
+        );
+        s.resolve(RefreshVerification, Component.noop);
+        s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
       }),
   );
 

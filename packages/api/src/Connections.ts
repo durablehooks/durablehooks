@@ -77,6 +77,17 @@ export const ConnectPayload = Schema.Struct({
 });
 export type ConnectPayload = typeof ConnectPayload.Type;
 
+/** Decode the flat form only to give earlier clients an actionable 400.
+ * It is never a valid instruction to change routing. */
+export const ConnectBody = Schema.Union([
+  ConnectPayload,
+  ConnectTarget.annotate({
+    description:
+      "Legacy clients only. Always refused with InvalidConnection. Use target and verify.",
+  }),
+]);
+export type ConnectBody = typeof ConnectBody.Type;
+
 /** A connection read: the request routing takes, its preset known. */
 export type Connect = Omit<ConnectRequest, "verify" | "exclusive"> & {
   readonly verify?: PresetName;
@@ -136,12 +147,21 @@ export const readTarget = (
 
 /** The connection asked for, read; or the first thing in it refused. */
 export const read = (
-  payload: ConnectPayload,
+  payload: ConnectBody,
 ): Result.Result<
   Connect,
   InvalidConnection | InvalidDestination | InvalidVerify
-> =>
-  Result.flatMap(readTarget(payload.target), (target) => {
+> => {
+  if (!("target" in payload)) {
+    return Result.fail(
+      new InvalidConnection({
+        field: "source",
+        message:
+          "Choose how to verify this source in Get started on the dashboard. For CLI access, update dh to a version with dh connect --verify. API clients must send target and verify.",
+      }),
+    );
+  }
+  return Result.flatMap(readTarget(payload.target), (target) => {
     if (payload.verify === "none") {
       return Result.succeed(target);
     }
@@ -155,3 +175,4 @@ export const read = (
         )
       : Result.succeed({ ...target, verify: verify.value });
   });
+};

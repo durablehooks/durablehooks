@@ -22,6 +22,7 @@ import * as NextCommand from "../NextCommand.ts";
 import * as Ingest from "../Ingest.ts";
 import { Config, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { HttpClientError } from "effect/http";
 import {
   actedOnEnvironment,
   client,
@@ -36,6 +37,18 @@ import {
 export const Verification = Schema.Literals([...Presets.presetNames, "none"]);
 export const noCheck =
   "No signature check added. Existing checks stay in effect. Authenticate new senders in your app.";
+
+// A server predating protected connections cannot decode the new body.
+// Ordinary input errors already arrive as typed failures with guidance.
+export const connectError = <E>(error: E): E | SetupError =>
+  HttpClientError.isHttpClientError(error) &&
+  error.reason._tag === "StatusCodeError" &&
+  error.reason.response.status === 400
+    ? new SetupError({
+        message:
+          "The API rejected the connection format. Update the Durablehooks server and CLI together, or use Get started in the dashboard.",
+      })
+    : error;
 
 export const setupInput = Effect.fn("Connections.setupInput")(function* (
   input: Omit<Setup, "token">,
@@ -247,18 +260,20 @@ export const connect = Command.make(
         environmentId,
         (yield* target).api.local,
       );
-      const result = yield* api.routing.connect({
-        params: { environmentId },
-        payload: {
-          target: {
-            source: name,
-            destination,
-            ...(Option.isSome(url) ? { url: url.value } : {}),
-            ...(listen ? { via: "listen" } : {}),
+      const result = yield* api.routing
+        .connect({
+          params: { environmentId },
+          payload: {
+            target: {
+              source: name,
+              destination,
+              ...(Option.isSome(url) ? { url: url.value } : {}),
+              ...(listen ? { via: "listen" } : {}),
+            },
+            verify: choice,
           },
-          verify: choice,
-        },
-      });
+        })
+        .pipe(Effect.mapError(connectError));
       yield* actedOnEnvironment(environmentId);
       return yield* show(
         Schema.Struct({

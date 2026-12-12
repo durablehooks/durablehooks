@@ -320,7 +320,9 @@ browserJourney(
       expect((yield* send(key)).status).toBe(401);
       yield* page.fill("[data-slot=secret-form] input[name=secret]", key);
       yield* page.click("[data-slot=secret-form] button[type=submit]");
-      yield* page.says("Secret set · ending 6a19");
+      // Wait for the saved secret in the refreshed source, not transient
+      // feedback from the form that submitted it.
+      yield* page.says("Ending 6a19");
       expect((yield* send("whsec_wrong_key")).status).toBe(401);
       expect((yield* acme.received(receiver)).count).toBe(0);
 

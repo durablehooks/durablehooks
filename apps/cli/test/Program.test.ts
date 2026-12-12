@@ -117,6 +117,17 @@ beforeAll(async () => {
         if (
           Schema.is(
             Schema.Struct({
+              target: Schema.Struct({
+                destination: Schema.Literal("outdated"),
+              }),
+            }),
+          )(input)
+        ) {
+          return new Response(null, { status: 400 });
+        }
+        if (
+          Schema.is(
+            Schema.Struct({
               target: Schema.Struct({ destination: Schema.Literal("taken") }),
             }),
           )(input)
@@ -419,6 +430,26 @@ describe("dh, run as a person runs it", () => {
           verify: "shopify",
         },
       ]);
+    } finally {
+      ingest = undefined;
+    }
+  });
+
+  test("an API that cannot decode protected connections needs an upgrade", async () => {
+    ingest = "https://in.example.test";
+    try {
+      const result = await run([
+        "connect",
+        "stripe",
+        "--destination",
+        "outdated",
+        "--url",
+        "https://example.test/new",
+        "--local",
+      ]);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Update the Durablehooks server");
+      expect(result.stdout).toBe("");
     } finally {
       ingest = undefined;
     }
@@ -777,6 +808,18 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
       { method: "notifications/initialized" },
       { id: 2, method: "tools/list", params: {} },
       {
+        id: 14,
+        method: "tools/call",
+        params: {
+          name: "connect_custom",
+          arguments: {
+            source: "billing",
+            destination: "outdated",
+            verify: "stripe",
+          },
+        },
+      },
+      {
         id: 8,
         method: "tools/call",
         params: {
@@ -951,6 +994,9 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     "destination signing secret",
   );
   expect(messages.find((m) => m.id === 13)).toHaveProperty("error");
+  expect(JSON.stringify(messages.find((m) => m.id === 14)?.result)).toContain(
+    "Update the Durablehooks server",
+  );
   expect(connected).not.toContainEqual(
     expect.objectContaining({
       target: expect.objectContaining({ source: "unchecked" }),

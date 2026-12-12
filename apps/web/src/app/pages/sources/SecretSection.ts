@@ -76,7 +76,16 @@ export const SecretSectionMessage = UiSchema.TaggedEnum({
   ClickedConfirmRemoveSecret: {},
   CompletedRemoveSecret: { message: Schema.NullOr(Schema.String) },
   ClickedDismissSet: {},
+  ClickedRefreshVerification: {},
 });
+
+/** Retry just the read if the live update after setup is delayed. */
+export class RefreshVerification extends Command.Service<RefreshVerification>()(
+  "secrets/RefreshVerification",
+  { invalidates: () => [VerificationTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
 
 const decodeSource = Schema.decodeUnknownEffect(SourceName);
 
@@ -251,6 +260,7 @@ export const SecretSectionNoDeps = Html.component({
     busy: null,
   }),
   update: {
+    ClickedRefreshVerification: ($) => $.run(RefreshVerification.make()),
     SubmittedSecretForm: ($, { secret, keepSeconds }) => {
       if (
         $.model.busy !== null ||
@@ -474,10 +484,20 @@ export const SecretSectionNoDeps = Html.component({
           .attrs({
             id: "secret",
             "data-slot": "secret-section",
-            role: "status",
           })
-          .class(cn("mt-2 text-sm text-muted-foreground"))
-          .children("Refreshing verification…");
+          .class(
+            cn(
+              "mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground",
+            ),
+          )
+          .children(
+            h.span.attr("role", "status").children("Refreshing verification…"),
+            Button(h, {
+              variant: "outline",
+              size: "sm",
+              onPress: SecretSectionMessage.ClickedRefreshVerification(),
+            }).children("Refresh"),
+          );
       }
       return h.div
         .attrs({ id: "secret", "data-slot": "secret-section" })
@@ -549,5 +569,9 @@ export const SecretSectionNoDeps = Html.component({
 });
 
 export const SecretSection = SecretSectionNoDeps.pipe(
-  Component.provide([SetSourceSecret.layer, RemoveSourceSecret.layer]),
+  Component.provide([
+    SetSourceSecret.layer,
+    RemoveSourceSecret.layer,
+    RefreshVerification.layer,
+  ]),
 );

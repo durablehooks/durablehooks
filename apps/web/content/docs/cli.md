@@ -280,8 +280,9 @@ change routing and send events to real destinations.
 
    For a custom source, check `tools/list` **before connecting**. If
    `connect_custom` doesn't require `verify`, use **Get started** in the
-   [dashboard](/app). CLI 0.0.3 ignores this argument. With a compatible
-   server, pass a preset such as `"stripe"` and confirm the result includes
+   [dashboard](/app). CLI 0.0.3 drops this argument, so the hosted API
+   refuses the request. With an updated CLI, pass a preset such as
+   `"stripe"` and confirm the result includes
    the same `verify` value. Requests are held until the developer sets the
    secret in a terminal. Choose `"none"` only with approval to add no check.
 

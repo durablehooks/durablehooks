@@ -131,7 +131,7 @@ import {
   Setup,
   SetupError,
 } from "./Providers.ts";
-import { ConnectPayload, InvalidConnection } from "./Connections.ts";
+import { ConnectBody, InvalidConnection } from "./Connections.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
 import { AlertsChange, AlertsView, MailNotOffered } from "./Alerts.ts";
@@ -974,7 +974,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
         params: { environmentId: EnvironmentId },
         // Plain, so a name or URL refused is answered with what is wrong
         // (`Connections.ts`), not an empty 400.
-        payload: ConnectPayload,
+        payload: ConnectBody,
         success: CheckedAppliedRouting,
         error: [
           SourceExists.pipe(HttpApiSchema.status(409)),

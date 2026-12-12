@@ -73,10 +73,7 @@ import * as OAuth from "./ProviderOAuth.ts";
 import { connect as previewConnection } from "@durablehooks/routing/domain/Connect";
 import * as ProviderHooks from "./ProviderHooks.ts";
 import * as Connections from "@durablehooks/api/Connections";
-import type {
-  ConnectPayload,
-  ConnectTarget,
-} from "@durablehooks/api/Connections";
+import type { ConnectBody, ConnectTarget } from "@durablehooks/api/Connections";
 import * as RequestFields from "@durablehooks/api/RequestFields";
 import * as RequestSearch from "@durablehooks/api/RequestSearch";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
@@ -949,7 +946,7 @@ export default ApiWorker.make(
                 onNone: () => Effect.succeed(read),
               })
             : Effect.succeed(read);
-        const connection = (payload: ConnectPayload) =>
+        const connection = (payload: ConnectBody) =>
           Effect.flatMap(
             Effect.fromResult(Connections.read(payload)),
             addressed,
