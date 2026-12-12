@@ -31,11 +31,11 @@ and merging require their own authorization.
 
 ## Waiting and handoff
 
-[CodeRabbit](../../../.coderabbit.yaml) normally reviews once on opening,
-outside required checks. Look for a completed review or explicit no-findings
-result. A walkthrough or progress comment alone is insufficient. If every
-path is excluded or the bot explicitly skips review, report why. After a
-fix, check for new feedback without expecting another automatic review.
+[CodeRabbit](../../../.coderabbit.yaml) reviews a PR when it opens and
+reviews new changes on each push, outside required checks. Look for a
+completed review or explicit no-findings result for the latest push.
+A walkthrough or progress comment alone is insufficient. If every path
+is excluded or the bot explicitly skips review, report why.
 
 - While CI or review is pending, finish available work, then use the host
   watcher. In T3 call `watch_pull_request` with `until: "merged"` so the
