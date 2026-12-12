@@ -1,5 +1,9 @@
 # Contributing
 
+Check [the licence map](LICENSING.md) before contributing. Changes to a
+file use that file’s licence. Keep hosted-only paths in [cloud.json](cloud.json)
+and check that the [self-hosted export](SELFHOST.md) builds independently.
+
 The repository uses [Bun](https://bun.sh) for packages, tests, formatting,
 linting and typechecking. Browser journeys use [e2e](https://e2e.com) on Bun.
 There is no `typescript` dependency.

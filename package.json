@@ -2,7 +2,7 @@
   "name": "durablehooks-monorepo",
   "private": true,
   "description": "Durablehooks: webhooks on Durable Objects.",
-  "license": "Apache-2.0",
+  "license": "Apache-2.0 AND Elastic-2.0",
   "type": "module",
   "packageManager": "bun@1.4.5-canary.20261126.1",
   "workspaces": {
@@ -47,6 +47,7 @@
     }
   },
   "scripts": {
+    "selfhost": "bun scripts/selfhost.ts",
     "verify": "bun fmt --check && bun lint && bun check && bun run test && bun run test:integration && bun run test:harness && bun run test:e2e",
     "verify:changed": "bun scripts/verify-changed.ts",
     "verify:fast": "bun fmt --check && bun lint && bun check && bun run test",

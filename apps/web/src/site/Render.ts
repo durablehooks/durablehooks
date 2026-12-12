@@ -88,8 +88,7 @@ export interface Meta {
  * A page's canonical address, its Markdown alternate, and its Open Graph
  * and Twitter card tags. The canonical address and `og:url` are whole
  * addresses on the site's origin, so with no origin known they are left
- * out rather than guessed. There is no image yet, so the card is the
- * plain `summary` and no `og:image` is claimed.
+ * out rather than guessed. The preview image also needs an absolute URL.
  */
 export const metaTags = (meta: Meta, origin: Option.Option<string>): string =>
   [
@@ -109,12 +108,19 @@ export const metaTags = (meta: Meta, origin: Option.Option<string>): string =>
     `<meta property="og:type" content="${meta.type}" />`,
     `<meta property="og:site_name" content="Durablehooks" />`,
     ...Option.match(origin, {
-      onNone: () => [],
-      onSome: (site) => [
-        `<meta property="og:url" content="${Head.escape(`${site}${meta.path}`)}" />`,
-      ],
+      onNone: () => [`<meta name="twitter:card" content="summary" />`],
+      onSome: (site) => {
+        const image = Head.escape(`${site}/assets/social.png`);
+        return [
+          `<meta property="og:url" content="${Head.escape(`${site}${meta.path}`)}" />`,
+          `<meta property="og:image" content="${image}" />`,
+          `<meta property="og:image:alt" content="Durablehooks" />`,
+          `<meta name="twitter:card" content="summary_large_image" />`,
+          `<meta name="twitter:image" content="${image}" />`,
+          `<meta name="twitter:image:alt" content="Durablehooks" />`,
+        ];
+      },
     }),
-    `<meta name="twitter:card" content="summary" />`,
   ].join("\n    ");
 
 /**

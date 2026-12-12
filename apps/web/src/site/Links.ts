@@ -69,7 +69,7 @@ export const make = (
   signUp: "/app/sign-up",
   docs: "/docs",
   github: repo,
-  licence: `${repo}/blob/main/LICENSE`,
+  licence: `${repo}/blob/main/LICENSING.md`,
   cli: "/docs/cli",
   config: `${repo}/blob/main/durablehooks.config.ts`,
   apiKeys: "/docs/api-keys",

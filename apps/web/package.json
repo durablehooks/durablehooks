@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Everything a browser opens: the public site, the dashboard, and the Worker that serves both and passes the API's paths on to the API Worker.",
-  "license": "Apache-2.0",
+  "license": "Apache-2.0 AND Elastic-2.0",
   "type": "module",
   "sideEffects": false,
   "exports": {

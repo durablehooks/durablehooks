@@ -125,7 +125,7 @@ import { ConnectPayload, InvalidConnection } from "./Connections.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
 import { AlertsChange, AlertsView, MailNotOffered } from "./Alerts.ts";
-import { Paid } from "@durablehooks/billing/domain/Subscription";
+import { Paid } from "@durablehooks/billing/domain/Paid";
 import {
   BillingLink,
   BillingConflict,

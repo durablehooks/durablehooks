@@ -1,5 +1,12 @@
 # Who may do what
 
+The Apache self-hosted build requires sign-in and verification mail on
+deployment. Only a signed-in operator whose email is verified can create
+its sole workspace. The API writes the organization and owner together in
+one native D1 batch. The fixed unique slug prevents concurrent creates. The sign-in system's direct organization
+create and update routes are disabled there. Membership and environment
+access follow the same rules as the hosted build.
+
 Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
 tests set. The API, ingest and admin Workers all read that switch.
 

@@ -11,7 +11,7 @@ import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import * as Icons from "#ui/icons";
-import { Mark } from "#ui/logo";
+import { Orbit } from "#ui/logo";
 import { headerActions, nav } from "../Content.ts";
 import type { LinkName, Links } from "../Links.ts";
 
@@ -41,10 +41,10 @@ export const SiteHeader = <M>(
         .attr("href", links.home)
         .class(
           cn(
-            "flex items-center gap-2.5 text-base font-semibold tracking-tight text-foreground no-underline",
+            "flex items-center gap-1.5 text-base font-semibold tracking-tight text-foreground no-underline",
           ),
         )
-        .children(Mark(h), "Durablehooks"),
+        .children(Orbit(h, 24, true), "Durablehooks"),
       h.nav
         .attr("aria-label", "Site")
         .class(cn("ml-3.5 flex gap-0.5 max-md:ml-0 max-sm:hidden"))

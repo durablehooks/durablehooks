@@ -1,9 +1,8 @@
 /**
  * `WorkspaceRepository` on the sign-in system: a workspace is a Better Auth
  * organization. Its reads go straight to the sign-in system's tables in the
- * control database (`WorkspaceMembership.ts`); creating one is the sign-in
- * system's own to do, so the Worker that hosts it hands this its way of
- * creating an organization.
+ * control database (`WorkspaceMembership.ts`). The Worker supplies either
+ * Better Auth's organization plugin or the single-workspace D1 batch.
  *
  * That is taken as a function rather than as Better Auth itself, so this
  * adapter knows the control database and nothing of the sign-in library,

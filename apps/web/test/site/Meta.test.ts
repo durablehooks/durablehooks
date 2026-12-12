@@ -57,10 +57,11 @@ describe("with the site's origin", () => {
         path.startsWith("/docs") ? "article" : "website",
       ]);
       expect(meta(head, "og:site_name")).toEqual(["Durablehooks"]);
-      expect(meta(head, "twitter:card")).toEqual(["summary"]);
-      // No image yet: none is claimed.
-      expect(head).not.toContain("og:image");
-      expect(head).not.toContain("twitter:image");
+      expect(meta(head, "twitter:card")).toEqual(["summary_large_image"]);
+      expect(meta(head, "og:image")).toEqual([`${origin}/assets/social.png`]);
+      expect(meta(head, "twitter:image")).toEqual([
+        `${origin}/assets/social.png`,
+      ]);
     });
   }
 
@@ -81,6 +82,9 @@ describe("with no origin known", () => {
 
       expect(head).not.toContain('rel="canonical"');
       expect(meta(head, "og:url")).toEqual([]);
+      expect(meta(head, "og:image")).toEqual([]);
+      expect(meta(head, "twitter:image")).toEqual([]);
+      expect(meta(head, "twitter:card")).toEqual(["summary"]);
       expect(meta(head, "og:title")).toEqual([titleOf(head)]);
       expect(meta(head, "og:site_name")).toEqual(["Durablehooks"]);
     });

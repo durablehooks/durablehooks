@@ -34,8 +34,7 @@ export interface Reply {
 
 /**
  * The pages' policy: no script at all, the stylesheet from this origin,
- * and Geist from Google Fonts. The tab icon is written into the document,
- * hence `data:` images. No inline style, no framing, no plugins, and
+ * and Geist from Google Fonts. No inline style, no framing, no plugins, and
  * nothing to connect to.
  */
 export const contentSecurityPolicy = [
