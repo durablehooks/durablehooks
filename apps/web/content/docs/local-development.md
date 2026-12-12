@@ -133,7 +133,7 @@ with `--dev`. Other managed commands keep their usual API target.
 
 ## Receive real webhooks
 
-Managed access is by invitation. With access, sign in and create or open your
+[Sign in or create an account](/app/sign-up), then open your
 [local environment](/docs/local-development#your-local-environment).
 For [Polar or GitHub](/docs/cli#provider-connections), use the built-in setup.
 For a custom sender, authenticate the sender **before** connecting your app.

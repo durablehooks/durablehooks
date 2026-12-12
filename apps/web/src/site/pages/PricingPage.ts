@@ -73,9 +73,7 @@ export const PricingPage = Html.component({
           Lede(h).children(pricing.lede),
           h.p
             .class(cn("mt-3 text-sm text-muted-foreground"))
-            .children(
-              "Managed access is by invitation. Prices are in USD before tax.",
-            ),
+            .children("Prices are in USD before tax."),
           h.p
             .class(cn("mt-3 text-sm font-medium"))
             .children(billing ? pricing.live : pricing.preview),
@@ -99,7 +97,7 @@ export const PricingPage = Html.component({
                 h.p
                   .class(cn("text-muted-foreground"))
                   .children(
-                    "One webhook of up to 64 KiB sent to three destinations counts as three deliveries. Retries and test events are free. We bill extra deliveries individually.",
+                    "One webhook of up to 64 KiB sent to three destinations counts as three deliveries. Retries and test events are free. On paid plans, we bill extra deliveries individually.",
                   ),
                 h.a
                   .attr("href", links.plansAndUsage)

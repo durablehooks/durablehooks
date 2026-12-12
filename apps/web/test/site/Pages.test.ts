@@ -255,7 +255,7 @@ describe("the home page", () => {
   test("starts with a local test and carries it into managed delivery", () => {
     const text = home.replace(/<[^>]+>/g, "");
     const headings = [
-      "Webhooks from localhost to production.",
+      "The webhook platform for developers.",
       "Test against your own app",
       "Connect your webhook providers",
       "Verify incoming webhooks",
@@ -334,8 +334,10 @@ describe("the home page", () => {
       "dh dev stripe --to localhost:3000/billing",
       "dh trigger stripe invoice.paid",
       "dh replay latest",
-      "Managed access is by invitation.",
-      "Polar and GitHub",
+      "open-source CLI",
+      "same handler",
+      "10,000 deliveries per month",
+      "Polar or GitHub",
       "Automatic retries",
       "Signature mismatch",
       "Order #842 unchanged",
@@ -358,10 +360,7 @@ describe("the home page", () => {
       expect(rendered.pages.has(url.split("#")[0] ?? "")).toBe(true);
     }
     expect(text).not.toContain("npm install");
-    const local = (rendered.pages.get("/docs/local-development") ?? "").replace(
-      /<[^>]+>/g,
-      "",
-    );
+    const local = rendered.markdown.get("/docs/local-development.md")?.body;
     expect(local).toContain("dh demo");
     expect(local).toContain("dh trigger stripe invoice.paid --dev");
     expect(local).toContain("dh replay latest");
@@ -537,7 +536,7 @@ describe("the pricing page", () => {
         HtmlLocator.role("link", { name: "Open dashboard" }),
       ).toBeAbsent();
       s.expect(
-        Locator.text("Preview only. Paid checkout is unavailable."),
+        Locator.text("Plan preview. Paid checkout is unavailable."),
       ).toExist();
     }),
   );
@@ -575,6 +574,9 @@ describe("the pricing page", () => {
       expect(pricing).toContain(text);
     expect(pricing).not.toContain("$49");
     expect(pricing).not.toContain("Most popular");
+    expect(pricing).toContain(
+      "On paid plans, we bill extra deliveries individually.",
+    );
     const guide = rendered.pages.get("/docs/plans-and-usage");
     expect(guide).toContain("275,000");
     expect(guide).toContain("$31");

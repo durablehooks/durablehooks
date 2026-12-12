@@ -119,19 +119,19 @@ export const footerLinks: ReadonlyArray<NavItem> = [
 
 /** The site's introduction, also used by answer engines. */
 export const tagline =
-  "Test signed webhooks on localhost with the CLI or your coding agent. Durablehooks verifies, stores and retries webhooks in production.";
+  "Build webhook integrations with an open-source CLI and take the same handler to production with managed delivery from Durablehooks.";
 
 export const homeHead = {
-  title: "Durablehooks · Webhook testing and delivery",
+  title: "Durablehooks · Test webhooks locally and deliver them reliably",
   description: tagline,
 } as const;
 
 /** The diagram shows both sides of the same delivery. */
 export const hero = {
-  headline: "Webhooks from localhost ",
-  accent: "to production.",
-  lede: "Test signed webhooks with the CLI or your coding agent.",
-  scope: "Durablehooks stores incoming webhooks and retries failed deliveries.",
+  headline: "The webhook platform ",
+  accent: "for developers.",
+  lede: "Build and test locally with our open-source CLI.",
+  scope: "Go live with the same handler. We take care of delivery.",
   start: { label: "Try it locally", link: "localDocs" },
   setup: { label: "Set up with an agent", link: "agent" },
   note: "Free local testing. No account required.",
@@ -144,7 +144,7 @@ export const hero = {
 
 export const providersHeading = "Connect your webhook providers";
 export const providersNote =
-  "Connect Polar and GitHub with sign-in, or give any webhook sender a Durablehooks URL.";
+  "Sign in with Polar or GitHub, or give any webhook sender a Durablehooks URL.";
 
 /** An abbreviated transcript of two attempts at the same local delivery. */
 export const tools = {
@@ -174,7 +174,7 @@ export interface Reason {
 /** "Ready for real traffic": what it is built on, and that it is open source. */
 export const production = {
   heading: "Managed or self-hosted",
-  lede: "Keep the same HTTP handler whichever you choose.",
+  lede: "The CLI, dashboard, API and delivery engine are open source. Choose who runs them.",
   reasons: [
     {
       brand: "cloudflare",
@@ -189,7 +189,7 @@ export const production = {
     {
       brand: "github",
       title: "Open-source core",
-      body: "The core is licensed under Apache 2.0. Cloud features use the Elastic License 2.0.",
+      body: "Run the Apache 2.0 core on Cloudflare. Hosted features use the Elastic License 2.0.",
       items: [
         "Source code on GitHub",
         "Dashboard, API and CLI",
@@ -199,10 +199,10 @@ export const production = {
   ] satisfies ReadonlyArray<Reason>,
 } as const;
 
-/** The local path is open to everyone. The hosted path needs an invite. */
+/** The next step after local testing is connecting a hosted app. */
 export const closing = {
   heading: "Connect your first webhook",
-  note: "Managed access is by invitation.",
+  note: "The free plan includes 10,000 deliveries per month.",
   start: { label: "Connect your app", link: "quickstart" } satisfies Action,
   pricing: { label: "View pricing", link: "pricing" } satisfies Action,
 } as const;
@@ -465,7 +465,7 @@ export interface Plan {
 export const pricing = {
   heading: "Webhook delivery pricing",
   lede: "Test locally for free. Managed plans include storage, retries and replay. Usage is shared across your workspace.",
-  preview: "Preview only. Paid checkout is unavailable.",
+  preview: "Plan preview. Paid checkout is unavailable.",
   live: "Workspace owners can choose a plan in Settings → Usage.",
 } as const;
 

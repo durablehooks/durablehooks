@@ -67,6 +67,22 @@ export const next: ReadonlyArray<string> = [
   "dh mcp --dev",
 ];
 
+// The Boolean flag primitive accepts a separate literal or no value.
+// Its literal schemas are internal to Effect.
+const booleanValue = Schema.is(
+  Schema.Literals([
+    "true",
+    "yes",
+    "on",
+    "1",
+    "y",
+    "false",
+    "no",
+    "off",
+    "0",
+    "n",
+  ]),
+);
 const sharedValueFlags = new Set([
   "--api-url",
   "--environment",
@@ -84,6 +100,11 @@ export const requested = (argv: ReadonlyArray<string>): boolean => {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
     if (sharedValueFlags.has(arg)) i++;
+    else if (
+      (arg === "--local" || arg === "--json") &&
+      booleanValue(argv[i + 1])
+    )
+      i++;
     else if (!arg.startsWith("-")) return arg === "demo";
   }
   return false;

@@ -76,7 +76,7 @@ test("the home page leads to a local test or a copyable agent prompt without sig
 }) => {
   await app.open("/");
   await expect(
-    screen.getByRole("heading", "Webhooks from localhost to production."),
+    screen.getByRole("heading", "The webhook platform for developers."),
   ).toBeVisible();
   expect(
     await browser.evaluate(

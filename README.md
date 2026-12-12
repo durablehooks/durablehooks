@@ -9,10 +9,9 @@
 
 **Test webhooks locally. Keep them moving in production.**
 
-Test signed webhooks on localhost with the CLI or a coding agent. In
-production, Durablehooks stores incoming webhooks, checks signatures
-when configured and retries failed deliveries. Inspect each attempt and
-replay the event to the destination that missed it.
+Build and test on localhost with the open-source CLI, in your terminal or
+with a coding agent. Take the same handler to production with managed
+delivery, or [run the open-source stack yourself](SELFHOST.md).
 
 **[durablehooks.com](https://durablehooks.com)** · [Docs](https://durablehooks.com/docs) · [Quickstart](https://durablehooks.com/docs/quickstart)
 
@@ -49,11 +48,17 @@ dh demo
 The demo starts a temporary app, replays a signed event after a 503 and
 checks duplicate and tampered requests. It leaves your project untouched.
 
-To try your own app, run `dh dev` from its project directory, then start
-the app with the development signing key that command points to.
+To try your own app, point the CLI at its webhook handler from the project
+directory. Adjust the port and path to match your app.
 
 ```bash
 dh dev stripe --to localhost:3000/billing
+```
+
+Run the `export STRIPE_WEBHOOK_SECRET=…` line it prints, then start your
+app in that shell. In a second terminal in the same project, run
+
+```bash
 dh trigger stripe invoice.paid --dev
 dh replay latest
 dh inspect latest --json

@@ -36,6 +36,13 @@ const noConfigDirectory = Layer.succeed(Path.Path)(
 test("only dh demo leaves out the update check", () => {
   expect(Demo.requested(["demo"])).toBe(true);
   expect(Demo.requested(["--json", "demo"])).toBe(true);
+  expect(Demo.requested(["--local", "demo"])).toBe(true);
+  expect(Demo.requested(["--local", "false", "demo"])).toBe(true);
+  expect(Demo.requested(["--json", "true", "demo"])).toBe(true);
+  expect(Demo.requested(["--json", "yes", "--local", "off", "demo"])).toBe(
+    true,
+  );
+  expect(Demo.requested(["--json", "true", "dev", "demo"])).toBe(false);
   expect(Demo.requested(["--api-url", "http://x", "demo", "--json"])).toBe(
     true,
   );
