@@ -20,6 +20,7 @@ import { BunRuntime } from "@effect/platform-bun";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { Console, Effect, Fiber, Option } from "effect";
+import { stackStatus } from "./support/Diagnostics.ts";
 import * as Instances from "./support/Instances.ts";
 import * as Reaper from "./support/Reaper.ts";
 import * as Repository from "./support/Repository.ts";
@@ -31,6 +32,15 @@ const args = process.argv
   .slice(browserOnly ? 3 : 2)
   .map((arg) => (arg.startsWith("./") ? arg.slice(2) : arg));
 const paths = args.filter((arg) => arg.startsWith("e2e/"));
+
+// Flags belong to one runner. Without a path, Bun used to be able to
+// report success without running any of the browser journeys.
+if (!browserOnly && args.length > 0 && paths.length === 0) {
+  console.error(
+    "test:e2e needs an explicit journey path with Bun flags. Use test:browser for browser flags or test:e2e without arguments for both suites.",
+  );
+  process.exit(2);
+}
 
 /** The stacks the journeys asked for need. */
 const stacks = Instances.stacksFor(paths);
@@ -181,6 +191,12 @@ const journeys = Effect.fn("Run.journeys")(function* (
       false,
       Instances.attachedStack(instances.open, false).webUrl,
     );
+    if (code !== 0 && process.env["CI"]) {
+      yield* Console.error(
+        "e2e: stack status after browser failure",
+        JSON.stringify(yield* stackStatus(instances)),
+      );
+    }
     result = Math.max(result, code);
   }
   return result;

@@ -2,9 +2,53 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { Acme } from "./Acme.ts";
+import * as Instances from "./Instances.ts";
 import { HostedStack, OpenStack } from "./LocalStack.ts";
 import { RunDirectory } from "./RunDirectory.ts";
+
+/**
+ * Probe the same endpoints used at startup before the outer runner stops
+ * them. Only fixed service names and status codes go into the CI job log.
+ * Neither stack output nor response bodies, headers or errors are safe.
+ */
+export const stackStatus = (
+  instances: Pick<Instances.Instances, "acme" | "open" | "hosted">,
+) => {
+  const status = (url: string) =>
+    HttpClient.get(url).pipe(
+      Effect.timeout("2 seconds"),
+      Effect.map((response) => response.status),
+      Effect.orElseSucceed(() => "unreachable"),
+    );
+  const probe = (stack: Instances.Instances["open"], signIn: boolean) => {
+    const urls = Instances.attachedStack(stack, signIn);
+    return Effect.all(
+      {
+        api: status(urls.apiUrl + (signIn ? "/api/auth/ok" : "/v1/whoami")),
+        ingest: status(urls.ingestUrl + "/"),
+        web: status(urls.webUrl + "/app"),
+        admin: status(urls.adminUrl + "/"),
+      },
+      { concurrency: "unbounded" },
+    );
+  };
+  return Effect.all(
+    {
+      acme: status(instances.acme.url + "/health"),
+      open: probe(instances.open, false),
+      hosted:
+        instances.hosted === null
+          ? Effect.succeed(null)
+          : probe(instances.hosted, true),
+    },
+    { concurrency: "unbounded" },
+  ).pipe(
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    Effect.provide(FetchHttpClient.layer),
+  );
+};
 
 const indent = (text: string) =>
   text

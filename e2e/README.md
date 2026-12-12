@@ -70,7 +70,9 @@ the Workers.
 
 - Bun runs `*.test.ts`, local and hosted at once when given no paths, up to
   four workers each. Named paths use one Bun process with up to six workers.
-  Tests of a file may run concurrently.
+  Tests of a file may run concurrently. Give Bun flags an explicit path,
+  for example `bun run test:e2e e2e/journeys/local/receive.test.ts --timeout 120000`.
+  Flags alone are rejected so they cannot silently skip the browser suite.
 - e2e runs `*.e2e.ts`, up to four workers. Files run in parallel and tests of
   one file run in order, each with fresh browser state. Pass runner flags
   with `bun run test:browser`, for example `bun run test:browser --grep passkey`.
@@ -140,6 +142,9 @@ and prints the path. Browser failures also leave the runner's trace in
 and screen text. The next run replaces these results. Treat them as
 sensitive, since a test can reveal a key. CI prints browser test names,
 status and failure locations and leaves browser artifacts off the upload.
+If the browser runner fails, the CI job log also records HTTP status codes
+for Acme and each running stack just before cleanup. An unreachable endpoint
+is marked as such. No response bodies or headers are included.
 
 ### The real browser
 
