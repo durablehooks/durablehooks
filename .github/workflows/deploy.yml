@@ -87,6 +87,7 @@ jobs:
     # which runs only on the version branch.
     permissions:
       contents: read
+      actions: read # job timing summary
       statuses: write
     uses: $/.github/workflows/ci.yml
 

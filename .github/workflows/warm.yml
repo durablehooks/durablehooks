@@ -1,0 +1,47 @@
+# PR caches are scoped to the PR. Deploy often reuses verified trees, so
+# warm on main independently of production, with no deployment credentials.
+name: Warm CI caches
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "adapters/**"
+      - "contexts/**"
+      - "packages/**"
+      - "**/package.json"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "patches/**"
+      - "alchemy.run.ts"
+      - ".github/actions/setup/**"
+      - ".github/workflows/warm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+        with:
+          save: "true"
+          bundles: "true"
+      # One small lane starts the whole local stack and refreshes changed
+      # inputs. No production bindings, artifacts or PR code are imported.
+      - run: bun run test:integration --lane=destinations --logs="$RUNNER_TEMP/warm"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .alchemy/bundle-cache
+          key: bundles-${{ runner.os }}-${{ github.sha }}

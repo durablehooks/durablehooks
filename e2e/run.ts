@@ -19,7 +19,7 @@
 import { BunRuntime } from "@effect/platform-bun";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { Console, Effect, Option } from "effect";
+import { Console, Effect, Fiber, Option } from "effect";
 import * as Instances from "./support/Instances.ts";
 import * as Reaper from "./support/Reaper.ts";
 import * as Repository from "./support/Repository.ts";
@@ -163,7 +163,8 @@ const program = Effect.gen(function* () {
   const startedAt = Date.now();
   const reaped = yield* Reaper.reap();
   const running = yield* Instances.find;
-  const cli = yield* bundleCli;
+  // Bundle while the stacks start. Attached runs use the same bundle.
+  const cli = yield* Effect.forkChild(bundleCli);
   let code: number;
   if (Option.isSome(running) && !Instances.serves(running.value, stacks)) {
     code = yield* lacking(running.value);
@@ -172,7 +173,7 @@ const program = Effect.gen(function* () {
       `e2e: attached to the instances of \`bun run e2e:up\` (pid ${running.value.runner.pid}) in ${Date.now() - startedAt}ms.`,
     );
     if (reaped.length > 0) yield* Console.error(Reaper.describe(reaped));
-    code = yield* journeys(cli);
+    code = yield* journeys(yield* Fiber.join(cli));
   } else {
     yield* Console.log(
       "e2e: no instances are up (`bun run e2e:up` keeps some): starting this run's own...",
@@ -187,7 +188,7 @@ const program = Effect.gen(function* () {
         yield* Console.log(
           `e2e: started in ${(instances.startedInMillis / 1000).toFixed(1)}s.`,
         );
-        return yield* journeys(cli);
+        return yield* journeys(yield* Fiber.join(cli));
       }),
     ).pipe(
       // Someone claimed the instances between the look and the start:
@@ -207,7 +208,7 @@ const program = Effect.gen(function* () {
           yield* Console.log(
             `e2e: attached to the instances pid ${claimed.pid} was starting.`,
           );
-          return yield* journeys(cli);
+          return yield* journeys(yield* Fiber.join(cli));
         }),
       ),
     );

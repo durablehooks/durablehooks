@@ -36,7 +36,7 @@
  * Mail is the one thing lanes share: the local simulator writes every
  * lane's to one folder. It is removed here, once every lane has ended.
  */
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { defaultStage } from "@alchemy.run/test/Bun";
@@ -295,6 +295,26 @@ if (keeping) {
     );
   }
   console.error(`  total ${(total / 1000).toFixed(1)} s; logs in ${logs}`);
+}
+
+const summary = process.env["GITHUB_STEP_SUMMARY"];
+if (summary) {
+  appendFileSync(
+    summary,
+    [
+      "### Integration lanes",
+      "",
+      "| Lane | Files | Result | Seconds |",
+      "|---|---:|---|---:|",
+      ...ended.map(
+        ({ lane, files, code, millis }) =>
+          `| ${lane} | ${files} | ${code === 0 ? "pass" : "fail"} | ${(millis / 1000).toFixed(1)} |`,
+      ),
+      "",
+      `Elapsed ${(total / 1000).toFixed(1)}s with up to ${concurrency} lanes at once.`,
+      "",
+    ].join("\n"),
+  );
 }
 
 if (args.updateTimings) {

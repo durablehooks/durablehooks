@@ -284,6 +284,13 @@ const startOnce = (options: Options) =>
       args: ["alchemy", "dev", "--stage", stage],
       cwd: Repository.root,
       env: Supervised.scrubbedEnvironment({
+        // Independent Alchemy processes otherwise contend for 1337 and
+        // wait out the allocator's grace period for each internal Worker.
+        // Keep the two ranges disjoint and below integration's 20000.
+        ALCHEMY_DEV_PORT: String(
+          (options.signIn ? 15000 : 10000) +
+            20 * Math.floor(Math.random() * 249),
+        ),
         DURABLEHOOKS_AUTH: options.signIn ? "true" : "false",
         DURABLEHOOKS_DEV_INGEST_PORT: String(ingestPort),
         DURABLEHOOKS_DEV_API_PORT: String(apiPort),
