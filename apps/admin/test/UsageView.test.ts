@@ -55,13 +55,23 @@ const series = range.buckets.map(
   (start, n) =>
     new UsageBucket({
       start,
-      meters: n === 23 ? { requests: 3, request_bytes: 66 } : {},
+      meters:
+        n === 23
+          ? { requests: 3, request_bytes: 66 }
+          : n === 0
+            ? { requests: 2 }
+            : {},
     }),
 );
 
 const encodedSeries = range.buckets.map((start, n) => ({
   start: DateTime.formatIso(start),
-  meters: n === 23 ? { requests: 3, request_bytes: 66 } : {},
+  meters:
+    n === 23
+      ? { requests: 3, request_bytes: 66 }
+      : n === 0
+        ? { requests: 2 }
+        : {},
 }));
 
 /** The directory has Acme and its production environment, nothing else. */
@@ -96,7 +106,7 @@ const names = UsageView.namesOf(
 );
 
 describe("UsageView.environment", () => {
-  test("copies the totals, the previous window's, the series, the reading and the reports", () => {
+  test("sums the displayed buckets and copies the previous window's totals, the series, the reading and the reports", () => {
     const view = UsageView.environment({
       window: "24h",
       range,
@@ -122,7 +132,7 @@ describe("UsageView.environment", () => {
       grain: "hour",
       from: "2026-11-29T13:00:00.000Z",
       until: "2026-11-30T13:00:00.000Z",
-      totals: { requests: 3, request_bytes: 66 },
+      totals: { requests: 5, request_bytes: 66 },
       previousTotals: { requests: 1 },
       series: encodedSeries,
       storage: { bytes: 8192, readAt: "2026-11-30T12:30:00.000Z" },
@@ -291,13 +301,13 @@ describe("UsageView.overview", () => {
     readonly deadLetters: unknown;
   };
 
-  test("copies the totals, the previous window's, the series, the counts and the directory's sizes", () => {
+  test("sums the displayed buckets and copies the previous window's totals, the series, the counts and the directory's sizes", () => {
     expect(encoded).toMatchObject({
       window: "24h",
       grain: "hour",
       from: "2026-11-29T13:00:00.000Z",
       until: "2026-11-30T13:00:00.000Z",
-      totals: { requests: 13, failed: 2 },
+      totals: { requests: 5, request_bytes: 66 },
       previousTotals: { requests: 5 },
       series: encodedSeries,
       active: { environments: 3, workspaces: 1 },
@@ -412,7 +422,7 @@ describe("UsageView.workspaceDetail", () => {
       grain: "hour",
       from: "2026-11-29T13:00:00.000Z",
       until: "2026-11-30T13:00:00.000Z",
-      totals: { requests: 5 },
+      totals: { requests: 5, request_bytes: 66 },
       previousTotals: {},
       series: encodedSeries,
       environments: [
