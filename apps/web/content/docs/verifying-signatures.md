@@ -27,9 +27,13 @@ to deliver it.
 ## Turning it on for a source
 
 When you connect a new source, pick the provider in **Get started** or
-a signing method under **Connections** → **New connection** → **Custom webhook**.
+a signing method under **Connections** → **New connection** → **Other provider**.
 For Stripe, [connect from the CLI](/docs/cli#connect-your-provider) with `dh connect stripe --url https://example.com/webhooks`.
 Until you [set the secret](#setting-the-secret), the source holds incoming events.
+
+**Enforced** in Connections or Overview describes a rule. **Verified**
+on the request means the signature passed. A **Test** event checks your
+handler. Send an event from the provider to verify the full setup.
 
 To change an existing check or define your own, use a [routing file](/docs/routing#setting-routing).
 Include the rest of your routing when applying a file. This example starts

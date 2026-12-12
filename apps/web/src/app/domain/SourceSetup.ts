@@ -23,7 +23,7 @@ import type { SourceOverview, SourceVerify } from "@durablehooks/api/Sources";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { titles } from "@durablehooks/signatures/domain/Patterns";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
-import { type DateTime, Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import * as Format from "#lib/format";
 
 /** How a source verifies, after its name: `Verifies as Stripe`. */
@@ -70,7 +70,13 @@ export const alertOf = (source: SourceOverview): Alert | undefined => {
     return { _tag: "Unsecured" };
   }
   const { counts } = source;
-  if (counts.failed > 0 && counts.verified === 0) {
+  // A rejection that preceded setup is still held. It says nothing about
+  // whether requests can verify with the secret the person just entered.
+  const beforeSetup =
+    source.lastFailure !== null &&
+    DateTime.toEpochMillis(source.lastFailure.at) <
+      DateTime.toEpochMillis(source.secret.setAt);
+  if (counts.failed > 0 && counts.verified === 0 && !beforeSetup) {
     return { _tag: "Failing", failed: counts.failed };
   }
   if (source.heldNow.count > 0) {
@@ -315,7 +321,7 @@ export type Fix = "verify" | "secret" | "open" | "route";
  * alike.
  */
 export interface Standing {
-  readonly tone: "success" | "destructive" | "none";
+  readonly tone: "success" | "destructive" | "warning" | "none";
   readonly label: string;
   readonly fix: Fix | null;
 }
@@ -341,7 +347,7 @@ export const standing = (source: SourceOverview): Standing => {
       return { tone: "destructive", label: "Failing", fix: "open" };
     case "Held":
       return {
-        tone: "destructive",
+        tone: "warning",
         label: `Held ${Format.capped(alert)}`,
         fix: "open",
       };

@@ -937,6 +937,9 @@ describe("a source's screen", () => {
             Locator.text("Waiting for Stripe…"),
           ),
         ).toExist();
+        s.expect(Locator.attr("data-slot", "test-explanation")).toHaveText(
+          /Send a webhook from Stripe/,
+        );
         // Nothing from Stripe has verified: the head never says it has.
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
           "Awaiting verification",
@@ -1012,7 +1015,18 @@ describe("a source's screen", () => {
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
           "Enforced",
         );
+        s.expect(
+          HtmlLocator.role("link", { name: "Signing secret for billing" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/connections#destination-billing`,
+        );
         s.expect(Locator.text("billing via dh listen")).toExist();
+        s.expect(
+          Locator.text(
+            `export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination billing -e ${environmentId})"`,
+          ),
+        ).toExist();
         s.expect(Locator.text(`dh listen -e ${environmentId}`)).toExist();
         s.loaded("recent", { items: [], next: null });
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
@@ -2240,8 +2254,8 @@ describe("a destination's signing secret", () => {
           lookup: "failed",
           pushed: false,
         });
-        s.expect(Locator.text("Not made yet")).toBeAbsent();
-        s.expect(Locator.text("Could not be read just now")).toExist();
+        s.expect(Locator.text("Not generated yet")).toBeAbsent();
+        s.expect(Locator.text("Unavailable")).toExist();
         s.expect(
           HtmlLocator.role("button", { name: "Reveal app's signing secret" }),
         ).toExist();

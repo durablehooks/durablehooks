@@ -716,7 +716,7 @@ by slot): they cannot say what is retrying per slot, so it draws none.
 Destinations and Sources are health tables: a destination's name (where
 it goes is Connections'), its state, its last response with the next try
 under it, and delivered of its total; a source's count, its verification
-(Not verified · Set up, Verified, Held N, No secret, Not in routing) and
+(Not verified · Set up, Enforced, Report only, Held N, No secret, Not connected) and
 its share delivered. What a destination waits on comes from the
 activity's `retrying`, `nextAttemptAt` and `lastAttempt`
 (docs/definition.md, "Counts"); routing is read only on the person's own

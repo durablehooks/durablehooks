@@ -5,7 +5,10 @@
  * key, credentials, a private path or a query never should.
  */
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { SourceName } from "@durablehooks/routing/domain/Names";
+import {
+  SourceName,
+  DestinationName,
+} from "@durablehooks/routing/domain/Names";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { Option, Schema } from "effect";
 import type { Inputs } from "./Target.ts";
@@ -38,6 +41,12 @@ export const forEnvironment = (
     setSecret: (source: string) =>
       target !== undefined && Schema.is(SourceName)(source)
         ? `dh secrets set ${source} ${target}`
+        : undefined,
+    // Load a destination key privately in the shell that starts the app,
+    // even when the developer connected it after starting dh listen.
+    loadDestination: (name: string) =>
+      target !== undefined && Schema.is(DestinationName)(name)
+        ? `export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination ${name} ${target})"`
         : undefined,
     manual: `Set the signing secret on the same API in environment ${id}.`,
   };

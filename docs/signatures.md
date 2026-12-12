@@ -328,6 +328,14 @@ signatures until the old one ends.
   link to that docs page; the variable is `DURABLEHOOKS_SIGNING_SECRET`,
   never the secret.
 - **A source** (`/env/:id/sources/:source`, under the Connections tab):
+  Connections and Overview show the policy (**Enforced** or **Report
+  only**), never inferring a verified provider from test-inclusive counts.
+  The detail page checks the newest 25 requests for a verified non-test
+  event. A rejection before the current secret was configured can still be
+  held but does not establish that the current secret is failing. Each
+  destination links to its signing secret. For a machine destination the
+  CLI section includes the commands to load the key and start `dh listen`.
+
   the steps to connect its provider, drawn as `ConnectMachine`'s are and
   marked done from what the environment can see (`domain/SourceSetup.ts`),
   first in the main column, each open step with what it needs: the
@@ -358,6 +366,7 @@ signatures until the old one ends.
   `dh` commands for what its buttons do (check again, trigger once it can
   be signed, set or roll the secret) are in one folded `CLI` disclosure
   at the foot of the screen.
+
 - **Overview.** The **Held** figure shows where a source verifies or
   anything was held, in the window or now, with how many are held now
   (none held in the window is "No webhooks held in this window", never

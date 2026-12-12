@@ -172,10 +172,17 @@ dh secrets set analytics -e "$ENV_ID"
 dh listen -e "$ENV_ID"
 ```
 
-Keep the listener running. Replace the development key in your app with
-the **destination signing secret** from `dh listen` for Standard Webhooks
-(`DURABLEHOOKS_SIGNING_SECRET`). Keep keys out of logs and chat. If your
-handler checks `Stripe-Signature` directly, use the Stripe endpoint secret
+Keep the listener running. In the terminal where you start the handler,
+use the same environment ID and load the **destination signing secret**
+for Standard Webhooks. This also works if the listener was running before
+you added the destination.
+
+```bash
+export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination analytics-app -e "$ENV_ID")"
+```
+
+Keep keys out of logs and chat. If your handler checks `Stripe-Signature`
+directly, use the Stripe endpoint secret
 in `STRIPE_WEBHOOK_SECRET` instead.
 
 Send a sandbox event from the provider. In **Requests**, look for

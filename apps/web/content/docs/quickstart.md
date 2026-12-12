@@ -37,7 +37,7 @@ and shows how to run `dh listen`. Leave it running while testing.
 - For **Polar** or **GitHub**, [sign in to your provider](/docs/routing#connecting-polar-or-github)
   if offered. Review the events and approve access. Durablehooks registers
   the webhook and saves the signing secret. **Manual** lets you do this yourself.
-- For **Stripe**, choose **Create protected endpoint**. Copy your new
+- For **Stripe**, choose **Create source**. Copy your new
   Durablehooks URL into Stripe's webhook settings. Return to Durablehooks
   and set the signing secret for that endpoint. Until then, incoming events
   are held.
@@ -47,6 +47,11 @@ and shows how to run `dh listen`. Leave it running while testing.
   your app must authenticate the sender itself.
 
 ### See it delivered
+
+If your app verifies the provider signature, configure the endpoint's
+signing secret in your app. To verify [Durablehooks signatures](/docs/signed-deliveries),
+follow **Signing secret** under **Sends to** on the source page and select
+**Reveal** beside your destination. Store this key privately in your app.
 
 Send a sandbox event from the provider. In **Requests**, open that event.
 **Verified** means the signature matched. Check the delivery for your
@@ -114,8 +119,8 @@ dh secrets set stripe -e "$ENV_ID"
 dh listen -e "$ENV_ID"
 ```
 
-Keep `dh listen` running and send a sandbox event from Stripe. If your
+Keep `dh listen` running in a separate terminal. If your
 handler checks `Stripe-Signature`, replace the development key with the
 Stripe endpoint's signing secret. If it checks [Durablehooks signatures](/docs/signed-deliveries),
 use the destination signing secret from `dh listen`. Restart the handler
-after changing its configuration.
+after changing its configuration, then send a Stripe sandbox event.

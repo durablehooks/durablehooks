@@ -349,7 +349,12 @@ describe("dh, run as a person runs it", () => {
       expect(result.code).toBe(0);
       const flags = `-e ${environment} --api-url ${origin}`;
       expect(result.stdout).toContain(`dh secrets set events ${flags}`);
+      const key = `export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination app ${flags})"`;
+      expect(result.stdout).toContain(key);
       expect(result.stdout).toContain(`dh listen ${flags}`);
+      expect(result.stdout.indexOf(key)).toBeLessThan(
+        result.stdout.indexOf(`dh listen ${flags}`),
+      );
       expect(result.stdout).not.toContain("--list");
       expect(result.stdout).not.toContain(notYours);
       expect(result.stdout).toContain("sandbox");
@@ -811,6 +816,7 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
           name: "connect_custom",
           arguments: {
             source: "incoming",
+            via: "listen",
             verify: "none",
             destination: "app",
             url: "https://example.test",
@@ -926,6 +932,9 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
       next: expect.stringContaining("No signature check added."),
     },
   });
+  expect(JSON.stringify(messages.find((m) => m.id === 6)?.result)).toContain(
+    "destination signing secret",
+  );
   expect(messages.find((m) => m.id === 13)).toHaveProperty("error");
   expect(connected).not.toContainEqual({
     source: "unchecked",

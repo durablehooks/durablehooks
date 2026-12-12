@@ -242,14 +242,14 @@ export const DestinationSecretNoDeps = Html.component({
               "title",
               lookup === "failed"
                 ? "Reveal still shows it."
-                : "Made the first time a delivery is signed, or it is revealed.",
+                : "Generated on first delivery or when you select Reveal.",
             )
             .children(
               lookup === "failed"
-                ? "Could not be read just now"
+                ? "Unavailable"
                 : lookup === "reading"
                   ? "…"
-                  : "Not made yet",
+                  : "Not generated yet",
             )
         : h.span
             .class(cn("text-xs whitespace-nowrap text-muted-foreground"))

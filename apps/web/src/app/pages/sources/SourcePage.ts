@@ -328,6 +328,17 @@ export const SourcePageNoDeps = Html.component({
                       }),
                     ),
                     !step.done && stepBody(source, step, newest, failuresFirst),
+                    step.id === "verified" &&
+                      !step.done &&
+                      source.secret !== null &&
+                      AsyncResult.isSuccess(h.queries.recent) &&
+                      h.queries.recent.value.items[0]?.test &&
+                      h.p
+                        .attr("data-slot", "test-explanation")
+                        .class(cn("mt-2 text-sm text-muted-foreground"))
+                        .children(
+                          `Test events check your handler. Send a webhook from ${SourceSetup.providerOf(source.verify)} to finish setup.`,
+                        ),
                   );
               }),
             ),
@@ -532,13 +543,24 @@ export const SourcePageNoDeps = Html.component({
           value:
             source.destinations.length === 0
               ? "Nowhere"
-              : source.destinations
-                  .map((destination) =>
-                    listeners.has(destination)
-                      ? `${destination} via dh listen`
-                      : destination,
-                  )
-                  .join(", "),
+              : source.destinations.map((destination) =>
+                  h.span
+                    .key(destination)
+                    .class(cn("flex flex-wrap items-center gap-x-2"))
+                    .children(
+                      h.span.children(
+                        listeners.has(destination)
+                          ? `${destination} via dh listen`
+                          : destination,
+                      ),
+                      TextLink(h, {
+                        href: `${connections}#destination-${destination}`,
+                        class: cn("text-xs"),
+                      })
+                        .attr("aria-label", `Signing secret for ${destination}`)
+                        .children("Signing secret"),
+                    ),
+                ),
           class: cn(
             "grid-cols-1 gap-1 [&_dd>span]:whitespace-normal [&_dd>span]:break-words",
           ),
@@ -591,6 +613,13 @@ export const SourcePageNoDeps = Html.component({
     const terminal = (source: SourceOverview) =>
       CliCommands(h, {
         commands: [
+          ...source.destinations
+            .filter((destination) => listeners.has(destination))
+            .map((destination) => ({
+              key: `key-${destination}`,
+              label: `Copy the command to load the signing secret for ${destination}`,
+              text: `export DURABLEHOOKS_SIGNING_SECRET="$(${SignatureCommands.revealDestination(target, destination)})"`,
+            })),
           ...(source.destinations.some((destination) =>
             listeners.has(destination),
           )

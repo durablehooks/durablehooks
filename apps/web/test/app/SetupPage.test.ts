@@ -152,6 +152,27 @@ const commands = Locator.inside(
 
 describe("Get started", () => {
   it.effect(
+    "a fresh workspace does not flash unrelated sample steps while loading",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(
+          SetupPageNoDeps,
+          props({ signIn: false }),
+        );
+        s.expect(Locator.attr("data-slot", "loading")).toExist();
+        s.expect(Locator.attr("data-step")).toBeAbsent();
+        s.loaded("latest", none)
+          .loaded("newest", none)
+          .loaded("delivered", none)
+          .loaded("routing", nothingRouted);
+        s.expect(Locator.attr("data-slot", "loading")).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("heading", { name: "Connect your first webhook" }),
+        ).toExist();
+      }),
+  );
+
+  it.effect(
     "reads the newest request, delivery and delivered one, each a list of one",
     () =>
       Effect.gen(function* () {
@@ -1010,7 +1031,9 @@ describe("the form that connects", () => {
           .expect(HtmlLocator.role("button", { name: "Create source" }))
           .toExist();
         created
-          .expect(Locator.text("Held until you set the signing secret."))
+          .expect(
+            Locator.text("Webhooks are held until you set the signing secret."),
+          )
           .toExist();
 
         const routed = yield* HtmlScene.make(ConnectFormNoDeps, formProps);
@@ -1018,7 +1041,9 @@ describe("the form that connects", () => {
           .expect(HtmlLocator.role("button", { name: "Connect" }))
           .toExist();
         routed
-          .expect(Locator.text("Held until you set the signing secret."))
+          .expect(
+            Locator.text("Webhooks are held until you set the signing secret."),
+          )
           .toBeAbsent();
       }),
   );

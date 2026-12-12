@@ -209,7 +209,9 @@ export const ProviderFormNoDeps = Html.component({
                 .children(result.events.join(", ")),
             ),
           !result.registered &&
-            h.p.class(hint).children("Held until you set the signing secret."),
+            h.p
+              .class(hint)
+              .children("Webhooks are held until you set the signing secret."),
           h.a
             .class(buttonVariants())
             .attr(
@@ -394,7 +396,7 @@ export const ProviderFormNoDeps = Html.component({
                 ? "We create the webhook at " +
                     info.title +
                     " and keep only its signing secret. "
-                : "Held until you set the signing secret. ",
+                : "Webhooks are held until you set the signing secret. ",
               docs,
             ),
         ),

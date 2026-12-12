@@ -325,11 +325,11 @@ answers again), **Unknown** (its last attempt failed, and too many
 deliveries are pending to tell whether its own are retrying),
 **Healthy**, or **No deliveries**; what it last answered
 and when it is next tried; and how many were delivered, such as `0 of 12`.
-**Sources** says what each sent, how it stands with verification (**Not
-verified** with **Set up**, **Verified**, **Held** and how many, **No
-secret**, **Failing** when everything it sent in the last day failed
-verification, or **Not in routing** for a source routing does not name), and
-how many of its deliveries were delivered.
+**Sources** shows incoming volume, the verification policy and delivery
+counts. **Enforced** and **Report only** describe how signatures are
+checked. Open an individual request for its verdict. **Held** counts
+webhooks awaiting review, including ones received before you set a secret.
+A source without a route is **Not connected**.
 
 ## From the terminal
 

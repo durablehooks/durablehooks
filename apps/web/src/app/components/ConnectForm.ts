@@ -343,7 +343,7 @@ export const ConnectFormNoDeps = Html.component({
           ),
         isPreset(verify) &&
           Hint(h, { class: cn("mt-2") }).children(
-            "Held until you set the signing secret.",
+            "Webhooks are held until you set the signing secret.",
           ),
         errorOf("source"),
         errorOf("url"),

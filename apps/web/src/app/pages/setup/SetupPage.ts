@@ -31,6 +31,7 @@ import { TextLink } from "#ui/link";
 import { Page, PageHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Dot, Status } from "#ui/status";
+import { Loading } from "#ui/state";
 import { Step, StepBody, StepResult, Steps, StepTitle } from "#ui/steps";
 import { InfoTip } from "#ui/tooltip";
 import { ConnectForm } from "../../components/ConnectForm.ts";
@@ -848,11 +849,6 @@ export const SetupPageNoDeps = Html.component({
       !AsyncResult.isInitial(h.queries.routing) &&
       !AsyncResult.isInitial(h.queries.delivered);
 
-    const picking =
-      way === "provider" &&
-      newest === undefined &&
-      chosen === undefined &&
-      !other;
     const target =
       (newest === undefined ||
         connected === undefined ||
@@ -883,64 +879,64 @@ export const SetupPageNoDeps = Html.component({
             ),
         ],
       }),
-      !picking && target,
+      target,
       Card(h).children(
         CardContent(h, { class: cn("py-5") }).children(
-          loaded &&
-            way === "provider" &&
-            (newest === undefined || chosen !== undefined || other)
-            ? providerControl()
-            : Steps(h, { label: "Get started" }).children(
-                all.map((step, index) => {
-                  const open =
-                    loaded && Setup.isOpen(step, now_, model.reopened);
-                  const upcoming = !step.done && step.id !== now_;
-                  return Step(h, {
-                    number: index + 1,
-                    done: step.done,
-                    upcoming,
+          !loaded
+            ? Loading(h, { shape: "detail" })
+            : way === "provider" &&
+                (newest === undefined || chosen !== undefined || other)
+              ? providerControl()
+              : Steps(h, { label: "Get started" }).children(
+                  all.map((step, index) => {
+                    const open = Setup.isOpen(step, now_, model.reopened);
+                    const upcoming = !step.done && step.id !== now_;
+                    return Step(h, {
+                      number: index + 1,
+                      done: step.done,
+                      upcoming,
+                    })
+                      .key(step.id)
+                      .attr("data-step", step.id)
+                      .children(
+                        StepBody(h).children(
+                          h.div.class(cn("flex items-center gap-1.5")).children(
+                            StepTitle(h, {
+                              title: step.title,
+                              done: step.done,
+                              upcoming,
+                            }),
+                            step.id === "listen" &&
+                              InfoTip(h, {
+                                key: "listen-tip",
+                                props: {
+                                  text: Local.listenTip,
+                                  label: "About dh listen",
+                                },
+                              }),
+                          ),
+                          step.done && result(step.id),
+                          open && control(step.id),
+                        ),
+                      );
+                  }),
+                  Step(h, {
+                    number: all.length + 1,
+                    upcoming: now_ !== undefined,
                   })
-                    .key(step.id)
-                    .attr("data-step", step.id)
+                    .key("next")
+                    .attr("data-step", "next")
                     .children(
                       StepBody(h).children(
-                        h.div.class(cn("flex items-center gap-1.5")).children(
-                          StepTitle(h, {
-                            title: step.title,
-                            done: step.done,
-                            upcoming,
-                          }),
-                          step.id === "listen" &&
-                            InfoTip(h, {
-                              key: "listen-tip",
-                              props: {
-                                text: Local.listenTip,
-                                label: "About dh listen",
-                              },
-                            }),
-                        ),
-                        step.done && result(step.id),
-                        open && control(step.id),
+                        StepTitle(h, {
+                          title: "Next",
+                          upcoming: now_ !== undefined,
+                        }),
+                        // As any step: nothing of it before it is reached.
+                        now_ === undefined && nextLinks,
                       ),
-                    );
-                }),
-                Step(h, {
-                  number: all.length + 1,
-                  upcoming: now_ !== undefined,
-                })
-                  .key("next")
-                  .attr("data-step", "next")
-                  .children(
-                    StepBody(h).children(
-                      StepTitle(h, {
-                        title: "Next",
-                        upcoming: now_ !== undefined,
-                      }),
-                      // As any step: nothing of it before it is reached.
-                      loaded && now_ === undefined && nextLinks,
                     ),
-                  ),
-              ),
+                ),
           // Said under the steps, not in one: routing may not yet say
           // connected when the replay after connecting fails.
           model.replayError !== null &&
@@ -950,8 +946,6 @@ export const SetupPageNoDeps = Html.component({
               .children(model.replayError),
         ),
       ),
-      // The banner carries its own space below, none above.
-      picking && target && h.div.class(cn("mt-4")).children(target),
     );
   },
 });

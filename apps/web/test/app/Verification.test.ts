@@ -7,7 +7,7 @@
  */
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { describe, expect, test } from "bun:test";
-import { Redacted, Schema } from "effect";
+import { DateTime, Redacted, Schema } from "effect";
 import * as CheckAgain from "../../src/app/domain/CheckAgain.ts";
 import { keepOf } from "../../src/app/domain/Rolling.ts";
 import * as RoutingCommands from "../../src/app/domain/RoutingCommands.ts";
@@ -394,6 +394,26 @@ describe("a source", () => {
     ],
   ] as const)("%s", (_, overview, alert) => {
     expect(SourceSetup.alertOf(overview)?._tag).toBe(alert);
+  });
+
+  test("requests held before the current secret stay actionable without labelling the new secret as failing", () => {
+    const earlier = source("stripe", {
+      verify: "stripe",
+      secret: sourceSecret(),
+      counts: { received: 1, failed: 1, held: 1 },
+      lastFailure: {
+        at: DateTime.makeUnsafe("2026-11-27T10:59:00Z"),
+        requestId: request(1).id,
+        reason: "NoSecret",
+        held: true,
+      },
+      heldNow: { count: 1, more: false },
+    });
+    expect(SourceSetup.alertOf(earlier)?._tag).toBe("Held");
+    expect(SourceSetup.standing(earlier)).toMatchObject({
+      tone: "warning",
+      label: "Held 1",
+    });
   });
 
   test("says what needs attention as what becomes of its webhooks", () => {
@@ -1034,7 +1054,7 @@ describe("a source's standing, and what puts it right", () => {
         counts: { received: 9, verified: 7, failed: 2 },
         heldNow: { count: 100, more: true },
       }),
-      { tone: "destructive", label: "Held 100+", fix: "open" },
+      { tone: "warning", label: "Held 100+", fix: "open" },
     ],
     [
       "verified",

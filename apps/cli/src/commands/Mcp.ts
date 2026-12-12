@@ -252,6 +252,8 @@ export const mcp = Command.make(
         " Never paste a signing secret into chat."
       );
     };
+    const onMachine =
+      "Before sending, have the developer load the destination signing secret privately from Connections if their app verifies Durablehooks signatures, then run dh listen in this environment.";
     const changed = Console.error(whereLine(apiUrl, environmentId));
     const params = { environmentId };
     const sources = api.sources.list({ params });
@@ -334,10 +336,15 @@ export const mcp = Command.make(
           Effect.tap(() => changed),
           Effect.map((r) => ({
             ...r,
-            ...(r.registered
+            ...(r.registered && input.via !== "listen"
               ? {}
               : {
-                  next: secretHint(r.source),
+                  next: [
+                    !r.registered && secretHint(r.source),
+                    input.via === "listen" && onMachine,
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
                 }),
           })),
           Effect.mapError(safeError),
@@ -351,10 +358,14 @@ export const mcp = Command.make(
               environmentId,
               version: r.version,
               verify,
-              next:
+              next: [
                 verify === "none"
                   ? noCheck
                   : NextCommand.held(verify) + " " + secretHint(target.source),
+                target.via === "listen" && onMachine,
+              ]
+                .filter(Boolean)
+                .join(" "),
             })),
             Effect.mapError(safeError),
           ),

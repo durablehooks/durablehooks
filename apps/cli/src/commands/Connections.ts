@@ -190,6 +190,16 @@ export const connect = Command.make(
       });
     const environmentId = yield* environment;
     const next = NextCommand.forEnvironment(environmentId, yield* dh);
+    const load = next.loadDestination(destination);
+    const listener =
+      listen && load && next.target
+        ? [
+            "If your app verifies Durablehooks signatures, load the destination key before starting the app",
+            load,
+            "Keep one listener running for this environment",
+            `dh listen ${next.target}`,
+          ]
+        : [];
     const help = (
       source: string,
       verify: Presets.PresetName,
@@ -202,7 +212,7 @@ export const connect = Command.make(
         ...(manual
           ? ["If the secret is missing, set it in your terminal", secret]
           : []),
-        ...(listen ? [`dh listen ${next.target}`] : []),
+        ...listener,
         "Send a sandbox event from your provider to check the connection.",
         ...(Fixtures.forProvider(verify).length > 0
           ? [
@@ -266,12 +276,7 @@ export const connect = Command.make(
           [
             "Webhook URL: " + r.endpoint,
             ...(r.verify === "none"
-              ? [
-                  noCheck,
-                  ...(listen && next.target
-                    ? [`dh listen ${next.target}`]
-                    : []),
-                ]
+              ? [noCheck, ...listener]
               : [
                   NextCommand.held(r.verify),
                   "Register this URL with the provider.",

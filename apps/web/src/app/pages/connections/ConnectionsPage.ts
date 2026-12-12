@@ -811,7 +811,7 @@ export const ConnectionsPageNoDeps = Html.component({
         marked: state !== null && DestinationHealth.needsPerson(state),
       })
         .key(name)
-        .attr("data-destination", name)
+        .attrs({ "data-destination": name, id: `destination-${name}` })
         .children(
           TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("flex min-w-0 items-center gap-2")).children(

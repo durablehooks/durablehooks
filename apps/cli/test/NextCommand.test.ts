@@ -16,6 +16,10 @@ test("hosted trigger examples bypass local projects, but --local stands alone", 
   );
   expect(hosted.trigger).toBe(`-e ${sandbox} --hosted`);
   expect(hosted.setSecret("not a name")).toBeUndefined();
+  expect(hosted.loadDestination("dest;echo")).toBeUndefined();
+  expect(hosted.loadDestination("my-app")).toBe(
+    `export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination my-app -e ${sandbox})"`,
+  );
   const stack = forEnvironment(sandbox, { local: true, apiUrl: Option.none() });
   expect(stack.trigger).toBe(`-e ${sandbox} --local`);
   const custom = forEnvironment(sandbox, {
@@ -40,6 +44,7 @@ test("an API override with credentials, a path or shell syntax never becomes a c
       apiUrl: Option.some(url),
     });
     expect(next.setSecret("billing")).toBeUndefined();
+    expect(next.loadDestination("app")).toBeUndefined();
     expect(next.trigger).toBeUndefined();
     expect(next.target).toBeUndefined();
     expect(next.manual).toContain(sandbox);
