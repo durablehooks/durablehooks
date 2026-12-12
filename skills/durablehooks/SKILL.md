@@ -23,9 +23,10 @@ Check `dh --help` and the project's existing handler and test conventions.
    handler and replay a local ID with `dh replay <dev_id> --json`.
 4. For managed work, confirm the environment and destinations using
    `dh routing -e <env> --json`. Use `dh providers` for automated setup
-   or `dh connect custom` for a manually registered source. Before connecting
-   a custom source or sharing its URL, require sender verification and prove
-   invalid requests are held. Keep side effects off until both sender and
+   or `dh connect custom --source <name> --verify <preset> --url <url>`
+   for a manually registered source. In MCP pass `verify` to `connect_custom`.
+   Have the developer enter the source secret with `dh secrets set <name>`
+   in a terminal. Check that invalid requests are held. Keep side effects off until both sender and
    destination authentication work. Hand browser
    approval to the user. Tests and replays may trigger real side effects.
 5. Before testing managed delivery, replace the local key with the destination

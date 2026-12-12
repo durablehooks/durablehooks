@@ -26,10 +26,14 @@ to deliver it.
 
 ## Turning it on for a source
 
-How a source verifies is part of its routing, which is set from the
-config file with `dh apply`: the dashboard cannot change it yet (see
-[Routing](/docs/routing#setting-routing)). Name the provider under
-`sources`:
+When you connect a new source, pick the provider in **Get started** or
+a signing method under **Connections** → **New connection** → **Custom webhook**.
+The CLI equivalent is `dh connect custom --source billing --verify stripe --url https://example.com/webhooks`.
+Until you [set the secret](#setting-the-secret), the source holds incoming events.
+
+To change an existing check or define your own, use a [routing file](/docs/routing#setting-routing).
+Include the rest of your routing when applying a file. This example starts
+with an empty environment.
 
 ```ts [durablehooks.config.ts]
 import { defineConfig } from "durablehooks/config";

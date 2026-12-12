@@ -91,13 +91,14 @@ You can also [connect from the CLI or MCP](/docs/cli#provider-connections).
 The dashboard adds a destination and connects a source to it, one at a
 time, beside the routing in force: nothing else changes.
 
-- **New connection** → **Custom webhook**, at the top of **Connections**, asks for a source and
-  your app's URL. **Connect** adds the destination and connects the source
-  to it.
+- **New connection** → **Custom webhook**, at the top of **Connections**, asks how to verify the sender, the source name and your app's URL.
+  Choose a [signing preset](/docs/verifying-signatures#providers) to hold
+  invalid requests from the start. **No check at Durablehooks** leaves verification
+  to your handler. **Connect** adds the destination and connects the source.
 - **Connect**, on a source **Not in routing**, does the same for that
   source.
-- **Get started**, on a new environment, connects the source of its first
-  webhook (see [Quickstart](/docs/quickstart)).
+- **Get started** lets you [connect a provider](/docs/quickstart) before the
+  first webhook arrives. **On my machine** opens your local environment.
 
 The destination is named for you: `app`, then `app-2`, `app-3`. A URL
 routing already has is the destination it already is, so connecting

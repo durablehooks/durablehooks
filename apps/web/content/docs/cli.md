@@ -70,14 +70,16 @@ Select a handler with `dh dev` first. Agents can list events, read examples,
 trigger, run scenarios, inspect and replay. A local tool cannot change the
 handler address.
 
-Before connecting a custom source, [configure and test sender authentication](/docs/local-development#receive-real-webhooks).
-A destination signature alone cannot verify the original sender.
-The example assumes `billing` already enforces verification.
+For a manually registered source, require a [signing preset](/docs/verifying-signatures#providers)
+with `--verify`. The route and its check take effect together. Register the
+returned URL with your provider and enter its secret in the terminal when
+prompted. Choose a test environment before running these examples.
 
 ```bash
-dh environments local --json
-dh connect custom --source billing --url https://example.com/billing
-dh trigger billing --hosted --data @sample.json --wait --json
+dh whoami
+dh connect custom --source billing --verify stripe --url https://example.com/billing
+dh secrets set billing
+dh trigger billing invoice.paid --hosted --wait --json
 dh timeline <request-id> --summary --json
 dh attempt <delivery-id> <attempt-id>
 dh deliveries count --status failed
@@ -86,9 +88,10 @@ dh deliveries get <delivery-id> --json
 ```
 
 Confirm your environment with `dh whoami` or use `-e <environment>`.
-A custom connection returns an ingress address to register with the sender
-and leaves sender verification to you. A test on a managed source reaches
-its real destinations.
+Use `--verify` with the same enforced preset when reusing a source. A conflicting
+check or an existing unchecked source is refused. Omitting `--verify` preserves
+an existing check and creates a new source without one. A test on a managed
+source reaches its real destinations.
 
 `dh trigger --wait` observes the first attempt on each new delivery for
 up to 12 seconds per delivery. The command exits 1 when there are no
@@ -247,8 +250,9 @@ change routing and send events to real destinations.
    For manual setup use `connect_provider`, finish in the provider console
    and use `dh secrets set` in a terminal. For unattended registration set
    `register` to true with the provider token configured in the server
-   process. Keep secrets out of chat. `connect_custom` adds a route without
-   setting up verification.
+   process. Keep secrets out of chat. For a manually registered source,
+   pass `verify` to `connect_custom`, for example `"stripe"`. The route
+   holds requests until the developer sets the secret in a terminal.
 3. Choose a test event from `list_connections`. Run `test_connection` with
    `source` and `event`, then `get_delivery` with a returned `deliveryId`.
 
