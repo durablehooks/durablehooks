@@ -1,6 +1,7 @@
 ---
 name: writing-tests
-description: How to judge a test in this repo: keep tests that check what a caller can see, rewrite those pinned to internals, and never drop one that guards security or privacy. Use when writing, changing, deleting or reviewing tests at any layer (unit, integration, end-to-end, dashboard scenes and stories).
+description: >-
+  How to judge a test in this repo: keep tests that check what a caller can see, rewrite those pinned to internals, and never drop one that guards security or privacy. Use when writing, changing, deleting or reviewing tests at any layer (unit, integration, end-to-end, dashboard scenes and stories).
 ---
 
 # Writing tests
@@ -35,7 +36,8 @@ delete the rest.
 - A new test is seen failing once: break the code it guards, run it, put the
   code back.
 - Use cases run against real SQLite (`adapters/sqlite/test`), never fakes;
-  this repo's layers and their commands are in AGENTS.md, "Tests".
+  this repo's layers and their commands are in [the test guide](../../../test/AGENTS.md).
+- Use [the environment harness](../../../apps/environment/AGENTS.md) for object decisions. Its calls are serial. Put races across awaits in the SQLite adapter tests. Use [the verification map](../../../docs/verification.md) for real Worker boundaries and register new integration files in their lane.
 
 ## Time, and which layer
 

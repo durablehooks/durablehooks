@@ -42,11 +42,11 @@ const withNpm = <A, E>(
         command: [command.command, ...args].join(" "),
         options: command.options,
       });
+      const code = ChildProcessSpawner.ExitCode(reply.exitCode ?? 0);
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(
-          ChildProcessSpawner.ExitCode(reply.exitCode ?? 0),
-        ),
+        exitCode: Effect.succeed(code),
+        exitStatus: Effect.succeed({ _tag: "Exited", code }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,

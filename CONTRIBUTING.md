@@ -11,6 +11,7 @@ with `npm install --global bun@<that version>`.
 ```bash
 bun install
 bun run verify    # format check, lint, typecheck, all three test layers
+bun run verify:changed  # fast checks and targeted checks for the diff
 bun run verify:fast  # format check, lint, typecheck, unit tests: seconds
 bun fmt           # format
 bun lint --fix    # lint and apply fixes
@@ -32,6 +33,13 @@ command runs only its own files:
 | End-to-end  | `bun run test:e2e`         | `e2e/journeys/`                                                           | `e2e/bunfig.toml`              |
 | Harness     | `bun run test:harness`     | `e2e/harness/`                                                            | `e2e/harness/bunfig.toml`      |
 
+Run `bun run verify:changed --dry-run` to inspect checks for the diff
+against the merge base with `origin/main`, including uncommitted and
+untracked files. Pass `--base <ref>` to compare with another branch.
+Omit `--dry-run` to run the plan. Selection is by path. Use the
+[verification map](docs/verification.md) for additional behaviour-specific
+checks and live screen checks. CI still runs every layer.
+
 The integration tests boot the stack in-process with `@alchemy.run/test`
 and call it with the API's typed client. They run in lanes
 (`test/integration/Lanes.ts`): the files of a lane share one stack,
@@ -40,7 +48,7 @@ stage and ports of its own, in about a minute in all. Every stack under
 test runs its waits near zero (retries, queue batches, the usage flush),
 and no test at either stack layer waits on the clock: a lint refuses a
 sleep there, and an integration test that takes over three seconds fails
-(AGENTS.md, "Tests"). The end-to-end tests treat
+([test conventions](test/AGENTS.md)). The end-to-end tests treat
 Durablehooks as a black box: they start `alchemy dev` as a process, send
 webhooks over HTTP, run `dh` as a command, and use the dashboard in a
 browser. With `bun run e2e:up` running in another terminal, a run attaches
@@ -127,7 +135,7 @@ shows after the stack is restarted.
 
 `bun lint` also checks the design: every class is written through
 `cn(...)`, and may only name a colour, size or shadow the theme has. See
-"Design" in [AGENTS.md](AGENTS.md).
+[Design](apps/web/AGENTS.md#design).
 
 Wait for it to print `Done`, then, in a second terminal, start something to
 deliver to:
@@ -189,7 +197,7 @@ bun run devtools:dispatch   # the same, and agents may also act on a screen
 
 `.mcp.json` names it `effect-ui`. With `dispatch`, an agent can send a
 screen the messages a click or a form would, and they run for real against
-the stack the page is on. AGENTS.md says how agents use the devtools. The page works without it, and keeps
+the stack the page is on. [The web guide](apps/web/AGENTS.md#the-devtools) covers agent access. The page works without it, and keeps
 trying to connect until it is up. Nothing of the devtools is deployed:
 `alchemy deploy` refuses `DURABLEHOOKS_DEVTOOLS`, and every other way of
 starting the stack leaves it off.
@@ -230,7 +238,7 @@ It is retried after 30 seconds, then at longer waits, for about a day.
 separated by commas: `DURABLEHOOKS_RETRY_SECONDS=2,5 bun run dev` tries
 three times in seven seconds, and an empty value turns retries off. A local
 stack may give fractions of a second; the integration and end-to-end tests
-run on `0.02,0.02`, with every other wait near zero too (AGENTS.md, "A
+run on `0.02,0.02`, with every other wait near zero too (docs/pitfalls.md, "A
 stack under test runs every wait near zero").
 
 `DURABLEHOOKS_RETENTION_DAYS` keeps each environment's requests for so
@@ -657,7 +665,7 @@ Use Node 22.14 or later with npm 11.15 or later for
 
 ## Layout
 
-See [AGENTS.md](AGENTS.md) for where things go and the dependency rules, and
+See [the architecture map](docs/architecture.md) for where things go and the dependency rules, and
 [docs/definition.md](docs/definition.md) for what was decided and why.
 
 Workspace packages are consumed as source: a package's `exports` point at

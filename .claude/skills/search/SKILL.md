@@ -1,6 +1,7 @@
 ---
 name: search
-description: Keep the public site and docs findable by search engines and answer engines (Google, ChatGPT, Claude, Perplexity, coding agents), for the tasks people would use Durablehooks for, such as handling Stripe webhooks. Audits what is published against the code and against what people ask, and says what to add, edit and remove, then does what the person picks as one PR. Use as /search, optionally with a mode (audit, new, refresh <page>, write <topic>), or whenever the person asks about SEO, AEO, guides, landing pages, or why the site does not show up.
+description: Keep the public site and docs findable by search engines and answer engines (Google, ChatGPT, Claude, Perplexity, coding agents), for the tasks people would use Durablehooks for, such as handling Stripe webhooks. Audits what is published against the code and against what people ask, and says what to add, edit and remove, then does what the person picks as one PR. Use as /search, optionally with a mode (audit, new, refresh PAGE, write TOPIC), only on explicit request.
+disable-model-invocation: true
 ---
 
 # Search
@@ -77,8 +78,7 @@ a label quoted from the dashboard against `apps/web/src/app`, a command
 or flag against `apps/cli`, a header, algorithm or secret's place against
 the preset, a payload against the fixture, a limit against its constant.
 A claim the code does not support is an Edit, with the file and line that
-shows it. Use one `Explore` subagent when more than a few pages drifted,
-and keep only its list.
+shows it. Group related pages and keep the evidence for each correction.
 
 Also an Edit, for answer engines:
 
@@ -113,7 +113,7 @@ Look in this order, and give each Add the evidence that it is asked:
 4. **Search Console, when the person gives it** (an export, or access):
    queries with impressions where our page ranks past the first page, or
    lands on the wrong page. The site carries no analytics script, by
-   design (AGENTS.md, the content security policy), so this is the only
+   design ([browser constraints](../../../docs/pitfalls.md#browser-docs-and-sessions)), so this is the only
    measure of search; never propose adding a script for it.
 
 Rank Adds by how often the task comes up, how near it is to a reason to
@@ -140,7 +140,7 @@ within each list. Then ask which to do. Nothing more until they answer.
 
 ## 6. Doing it
 
-As one PR, from a branch, following "Add a docs page" in AGENTS.md, with
+As one PR, from a branch, following [Add a docs page](../../../apps/web/AGENTS.md#add-a-docs-page), with
 these for guides:
 
 - **Where.** Guides are docs pages under `apps/web/content/docs/guides/`

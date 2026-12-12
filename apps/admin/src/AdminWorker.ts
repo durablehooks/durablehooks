@@ -1373,7 +1373,6 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
               const { window, range } = yield* usageRange(query.window);
               const read = yield* Effect.all(
                 {
-                  totals: usageReads.totals(UsageScope.all, range),
                   previousTotals: usageReads.totals(
                     UsageScope.all,
                     range.previous,
@@ -1452,7 +1451,6 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
               const scope = UsageScope.workspace(params.workspaceId);
               const read = yield* Effect.all(
                 {
-                  totals: usageReads.totals(scope, range),
                   previousTotals: usageReads.totals(scope, range.previous),
                   series: usageReads.series(scope, range),
                   environments: usageReads.environments(range, {

@@ -48,7 +48,7 @@ import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Effect, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { Cookies, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as RelaySocket from "./RelaySocket.ts";
@@ -1164,9 +1164,7 @@ test(
       );
     const signedIn = yield* signIn(webUrl);
     const fromElsewhere = yield* signIn("https://elsewhere.example");
-    const cookie = Object.entries(signedIn.cookies.cookies)
-      .map(([name, { value }]) => `${name}=${value}`)
-      .join("; ");
+    const cookie = Cookies.toCookieHeader(signedIn.cookies);
     const get = (path: string, withCookie: boolean) =>
       HttpClient.execute(
         HttpClientRequest.get(`${webUrl}${path}`).pipe(
@@ -1436,9 +1434,7 @@ test(
         }),
       ),
     );
-    const cookie = Object.entries(signedIn.cookies.cookies)
-      .map(([name, { value }]) => `${name}=${value}`)
-      .join("; ");
+    const cookie = Cookies.toCookieHeader(signedIn.cookies);
     const path = `/v1/environments/${mine.id}/relay?${RelaySocket.watchQuery("now")}`;
     const ws = (base: string) => `${base.replace(/^http/, "ws")}${path}`;
     const elsewhere = "https://elsewhere.example";

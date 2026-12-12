@@ -170,9 +170,11 @@ const tenantEnvironment = (name: string) =>
     expect(
       (yield* admin(cookie, "/v1/sign-up/addresses", { email })).status,
     ).toBe(200);
-    expect((yield* signUp(email)).status).toBe(200);
+    // With mail off, sign-up already opens the tenant's session.
+    const created = yield* signUp(email);
+    expect(created.status).toBe(200);
     const { token } = yield* Schema.decodeUnknownEffect(SignedIn)(
-      json(yield* signIn(apiUrl, email)),
+      json(created),
     );
     const api = yield* HttpApiClient.make(Api, {
       baseUrl: apiUrl,
@@ -356,15 +358,17 @@ test(
       reason: "runaway destination",
     });
     const refused = yield* post(environment.slug);
-    const requests = yield* api.requests.list({ params, query: {} });
-    const pending = yield* api.deliveries.list({
-      params,
-      query: { status: "pending" },
-    });
-    const seen = yield* api.environments.get({ params });
-    const listed = yield* api.environments.list({
-      params: { workspaceId: workspace.id },
-    });
+    const { requests, pending, seen, listed } = yield* Effect.all(
+      {
+        requests: api.requests.list({ params, query: {} }),
+        pending: api.deliveries.list({ params, query: { status: "pending" } }),
+        seen: api.environments.get({ params }),
+        listed: api.environments.list({
+          params: { workspaceId: workspace.id },
+        }),
+      },
+      { concurrency: "unbounded" },
+    );
     const reapplied = yield* api.routing.apply({
       query: {},
       params,
