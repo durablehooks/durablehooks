@@ -1061,7 +1061,7 @@ describe("the form that connects", () => {
           '"bad name" is not a source name.',
         );
         s.expect(
-          HtmlLocator.role("textbox", { name: "Source" }),
+          HtmlLocator.role("textbox", { name: "Source name" }),
         ).toHaveAttribute("aria-invalid", "true");
       }),
   );

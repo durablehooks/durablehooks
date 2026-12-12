@@ -51,6 +51,7 @@ const onMyMachine = HtmlLocator.role("button", { name: "On my machine" });
 describe("the search it keeps", () => {
   test.each([
     ["provider", "polar", { way: "provider", provider: "polar" }],
+    ["provider", "other", { way: "provider", provider: "other" }],
     ["provider", "stripe", { way: "provider", provider: "stripe" }],
     ["test", "stripe", { way: "test", provider: "stripe" }],
     ["provider", undefined, { way: "provider" }],

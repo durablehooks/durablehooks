@@ -1,7 +1,7 @@
 /**
  * Connecting one source to one destination from the dashboard, as Get
  * started's second step does it (and Connections, in a dialog): the
- * source (fixed, or a field), `→`, the address of the app, and **Connect**.
+ * source, how to check its signature and the address of the app.
  * It calls the API's connect endpoint (`api.routing.connect`), which adds
  * the destination when it is new and connects the source to it, merged
  * into the routing in force.
@@ -288,42 +288,50 @@ export const ConnectFormNoDeps = Html.component({
         h.div
           .class(
             cn(
-              "flex flex-wrap items-center gap-2 max-sm:flex-col max-sm:items-stretch",
+              "flex flex-wrap items-end gap-3 max-sm:flex-col max-sm:items-stretch",
             ),
           )
           .children(
             source === null
-              ? h.input
-                  .class(inputVariants({ class: cn("w-40 max-sm:w-full") }))
-                  .attrs({
-                    name: "source",
-                    value: isPreset(verify) ? verify : undefined,
-                    required: "",
-                    "aria-label": "Source",
-                    placeholder: "Source name",
-                    "aria-invalid":
-                      model.error?.field === "source" ? "true" : undefined,
-                  })
-              : Code(h).attr("data-slot", "connect-source").children(source),
-            h.span
-              .attr("aria-hidden", "true")
-              .class(cn("text-muted-foreground max-sm:hidden"))
-              .children("→"),
-            h.input
-              .class(inputVariants({ class: cn("min-w-0 flex-1 basis-64") }))
-              .attrs({
-                name: "url",
-                required: "",
-                inputmode: "url",
-                "aria-label": "Your app's URL",
-                placeholder:
-                  via === "listen"
-                    ? Local.exampleApp
-                    : "https://example.com/webhooks",
-                autocomplete: "off",
-                "aria-invalid":
-                  model.error?.field === "url" ? "true" : undefined,
-              }),
+              ? h.label
+                  .class(
+                    cn("grid w-40 gap-1.5 text-sm font-medium max-sm:w-full"),
+                  )
+                  .children(
+                    "Source name",
+                    h.input.class(inputVariants()).attrs({
+                      name: "source",
+                      value: isPreset(verify) ? verify : undefined,
+                      required: "",
+                      placeholder: "e.g. billing",
+                      "aria-invalid":
+                        model.error?.field === "source" ? "true" : undefined,
+                    }),
+                  )
+              : Code(h, { class: cn("self-center max-sm:self-start") })
+                  .attr("data-slot", "connect-source")
+                  .children(source),
+            h.label
+              .class(
+                cn(
+                  "grid min-w-0 gap-1.5 text-sm font-medium sm:flex-1 sm:basis-60",
+                ),
+              )
+              .children(
+                via === "listen" ? "Your local app's URL" : "Your app's URL",
+                h.input.class(inputVariants()).attrs({
+                  name: "url",
+                  required: "",
+                  inputmode: "url",
+                  placeholder:
+                    via === "listen"
+                      ? Local.exampleApp
+                      : "https://example.com/webhooks",
+                  autocomplete: "off",
+                  "aria-invalid":
+                    model.error?.field === "url" ? "true" : undefined,
+                }),
+              ),
             Button(h, {
               loading: connecting,
               props: { type: "submit" },

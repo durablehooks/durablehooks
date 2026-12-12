@@ -831,6 +831,20 @@ export const SetupPageNoDeps = Html.component({
       !AsyncResult.isInitial(h.queries.routing) &&
       !AsyncResult.isInitial(h.queries.delivered);
 
+    const picking =
+      way === "provider" &&
+      newest === undefined &&
+      chosen === undefined &&
+      !other;
+    const target =
+      h.props.localWorkspace !== undefined &&
+      SetupTarget(h, {
+        props: {
+          workspaceId: h.props.localWorkspace,
+          way,
+          provider: route.search.provider,
+        },
+      });
     return Page(h, { width: "readable" }).children(
       PageHeader(h, {
         title: "Get started",
@@ -847,14 +861,7 @@ export const SetupPageNoDeps = Html.component({
             ),
         ],
       }),
-      h.props.localWorkspace !== undefined &&
-        SetupTarget(h, {
-          props: {
-            workspaceId: h.props.localWorkspace,
-            way,
-            provider: route.search.provider,
-          },
-        }),
+      !picking && target,
       Card(h).children(
         CardContent(h, { class: cn("py-5") }).children(
           loaded &&
@@ -921,6 +928,7 @@ export const SetupPageNoDeps = Html.component({
               .children(model.replayError),
         ),
       ),
+      picking && target,
     );
   },
 });

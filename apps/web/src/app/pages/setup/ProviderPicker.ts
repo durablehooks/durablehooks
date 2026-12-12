@@ -26,6 +26,15 @@ export const setupLink = (
     }),
   );
 
+// Keep the guided integrations beside Stripe, then show the remaining
+// schemes in registry order.
+const first = (provider: Setup.Provider) =>
+  ["stripe", "github", "polar"].includes(provider.name);
+const choices = [
+  ...Setup.providers.filter(first),
+  ...Setup.providers.filter((provider) => !first(provider)),
+];
+
 export const ProviderPicker = <M>(
   h: Html.H<M>,
   environmentId: EnvironmentId,
@@ -55,7 +64,7 @@ export const ProviderPicker = <M>(
             .class(cn("text-sm text-muted-foreground"))
             .children(
               senders.size === 0
-                ? "Choose who sends the event. We’ll help you verify it and deliver it to your app."
+                ? "Choose a sender to verify its webhooks and deliver them to your app."
                 : "Open a source to check its URL, signing secret and first event.",
             ),
         ),
@@ -88,8 +97,8 @@ export const ProviderPicker = <M>(
           h.h3
             .class(cn("text-sm font-medium"))
             .children("Connect another provider"),
-        h.div.class(cn("grid grid-cols-2 gap-2 sm:grid-cols-3")).children(
-          Setup.providers.map((each) =>
+        h.div.class(cn("grid grid-cols-2 gap-2 lg:grid-cols-4")).children(
+          choices.map((each) =>
             h.a
               .key(each.name)
               .class(option)

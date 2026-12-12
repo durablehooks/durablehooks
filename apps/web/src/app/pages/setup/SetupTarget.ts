@@ -1,5 +1,5 @@
 /**
- * Get started's way to the person's own machine: a line above the steps of
+ * Get started's way to the person's own machine: a shortcut on
  * a hosted environment, for a developer whose app runs on `localhost`.
  * A destination there is out of the cloud's reach, and on a hosted
  * environment the connect form cannot send through a machine, so the
@@ -147,17 +147,17 @@ export const SetupTargetNoDeps = Html.component({
               .children("App on localhost?"),
             InfoTip(h, {
               props: {
-                text: "Opens your own local environment. This one and its destinations stay as they are: switch back from the environment menu",
+                text: "Opens a separate environment for your machine. Switch back from the environment menu at any time.",
                 label: "About On my machine",
               },
             }),
           ),
           h.p.class(cn("mt-0.5")).children(
-            "Your local environment relays real events to it with ",
+            "Forward real events with ",
             Code(h, {
               class: cn("whitespace-nowrap text-foreground"),
             }).children("dh listen"),
-            ". Simulate them offline, free, with ",
+            ", or test offline with ",
             TextLink(h, { href: docsPage }).children(
               Code(h, { class: cn("whitespace-nowrap") }).children("dh dev"),
             ),

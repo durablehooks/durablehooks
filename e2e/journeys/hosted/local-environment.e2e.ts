@@ -351,11 +351,8 @@ browserJourney(
               { what: "the local environment to open", within: "30 seconds" },
             );
             const url = new URL(address, hosted.webUrl);
-            // Only the way and the provider, as they were.
-            expect([...url.searchParams]).toEqual([
-              ["way", "provider"],
-              ["provider", provider],
-            ]);
+            // Provider is the default way and the router omits defaults.
+            expect([...url.searchParams]).toEqual([["provider", provider]]);
             // Opening it wrote one thing: the local environment, made or
             // found. Nothing of the hosted one.
             const writes = (yield* page.requests)
