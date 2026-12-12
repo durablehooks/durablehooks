@@ -200,3 +200,80 @@ journey(
     expect(named.stderr).toContain("Log in (dh login)");
   }),
 );
+
+// The CLI can prepare an isolated hosted environment, then use the same
+// saved filters, workspace and usage APIs as the dashboard.
+journey(
+  "an owner opens a development environment without switching and manages a saved view from dh",
+  Effect.gen(function* () {
+    const { cli, production, workspace } = yield* Owner.once();
+    const dh = yield* cli();
+    const personal = yield* dh.json(
+      Schema.Struct({ id: Schema.String }),
+      "environments",
+      "local",
+      "--workspace",
+      workspace.id,
+    );
+    expect(personal.id).not.toBe(production.id);
+    const id = yield* dh.run(
+      "environments",
+      "local",
+      "--id",
+      "--workspace",
+      workspace.id,
+    );
+    expect(id.stdout.trim()).toBe(personal.id);
+    const unattended = yield* dh.run(
+      "billing",
+      "change",
+      "pro",
+      "--workspace",
+      workspace.id,
+    );
+    expect(unattended.code).toBe(1);
+    expect(unattended.stderr).toContain("interactive terminal");
+    expect((yield* dh.json(WhoAmI, "whoami")).environmentId).toBe(
+      production.id,
+    );
+    for (const args of [["invitations", "list"], ["usage"]]) {
+      const result = yield* dh.run(
+        ...args,
+        "--workspace",
+        workspace.id,
+        "--json",
+      );
+      expect(result.code, result.stderr).toBe(0);
+    }
+    const view = yield* dh.json(
+      Schema.Struct({ id: Schema.String }),
+      "views",
+      "create",
+      "deliveries",
+      "Failures",
+      "--search",
+      "status=failed",
+      "-e",
+      personal.id,
+    );
+    const renamed = yield* dh.run(
+      "views",
+      "update",
+      view.id,
+      "--name",
+      "Review",
+      "-e",
+      personal.id,
+    );
+    expect(renamed.code, renamed.stderr).toBe(0);
+    expect(
+      (yield* dh.run("views", "list", "-e", personal.id, "--json")).stdout,
+    ).toContain("Review");
+    expect(
+      (yield* dh.run("views", "remove", view.id, "-e", personal.id)).code,
+    ).toBe(0);
+    expect(
+      (yield* dh.run("views", "list", "-e", personal.id, "--json")).stdout,
+    ).not.toContain("Review");
+  }),
+);

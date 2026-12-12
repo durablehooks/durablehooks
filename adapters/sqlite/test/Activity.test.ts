@@ -12,7 +12,7 @@ import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Duration, Effect } from "effect";
+import { DateTime, Duration, Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { receiveInput, TestLayer, testLayerWith } from "./support.ts";
 
@@ -49,20 +49,23 @@ const settle = (
     }
     const deliveries = yield* Deliveries;
     // As a dispatcher does: it reports only what it claimed.
-    yield* deliveries.claim(deliveryId);
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: startedAt ?? (yield* DateTime.now),
-        durationMillis,
-        outcome: new Responded({
-          status,
-          contentType: null,
-          bodyExcerpt: new Uint8Array(),
-        }),
-      },
-      "dispatch",
-    );
+    const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId: job.claimId,
+          startedAt: startedAt ?? (yield* DateTime.now),
+          durationMillis,
+          outcome: new Responded({
+            status,
+            contentType: null,
+            bodyExcerpt: new Uint8Array(),
+          }),
+        },
+        "dispatch",
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 const noon = Date.UTC(2026, 10, 26, 12, 0, 0);

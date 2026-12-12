@@ -122,6 +122,16 @@ describe("connect", () => {
     expect(connected.definition).toBe(definition);
   });
 
+  test("an explicit listener cannot reuse a cloud destination by name", () => {
+    const result = connect(
+      definition,
+      request({ source: "github", destination: "billing", via: "listen" }),
+    );
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "DestinationExists",
+    });
+  });
+
   test("an existing destination is never changed: another URL or sender is refused", () => {
     const otherUrl = connect(
       definition,

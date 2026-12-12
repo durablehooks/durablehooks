@@ -3,9 +3,13 @@ title: Introduction
 description: What Durablehooks does, the few words it uses, and the ways to use it.
 ---
 
-Durablehooks receives webhooks from the services you use, stores every one,
-and delivers it to your apps. You can see each webhook as it arrived, and
-what came of sending it on.
+Test a webhook handler on localhost, then use the same HTTP route in
+production. Durablehooks stores incoming events, checks signatures when
+configured, and retries failed deliveries.
+
+- [Test locally](/docs/local-development) with a signed example or your own JSON. No account required.
+- [Give a coding agent the setup prompt](/docs/local-development#with-a-coding-agent) to implement and test a handler in your project.
+- [Receive your first hosted webhook](/docs/quickstart) and follow it through to your app.
 
 ## The words
 
@@ -39,7 +43,7 @@ what came of sending it on.
 
 ## Three ways in
 
-- **The dashboard**, at [/app](/app), is where to start. It shows what each
+- **The dashboard**, at [/app](/app), shows what each
   environment received and delivered, and holds its settings.
 - **The CLI**, `dh`, does the same from a terminal or a CI job. See
   [the CLI reference](/docs/cli).

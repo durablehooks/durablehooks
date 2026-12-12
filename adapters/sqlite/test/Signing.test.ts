@@ -250,6 +250,7 @@ describe("Signing a delivery as it is handed out, on SQLite", () => {
         yield* deliveries.recordAttempt(
           {
             deliveryId: id,
+            claimId: job.claimId,
             startedAt: yield* DateTime.now,
             durationMillis: 5,
             outcome: new Responded({

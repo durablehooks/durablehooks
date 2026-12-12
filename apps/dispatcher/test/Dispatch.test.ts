@@ -6,6 +6,7 @@
  * says why.
  */
 import { describe, expect } from "bun:test";
+import { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
@@ -25,7 +26,9 @@ import * as Dispatch from "../src/Dispatch.ts";
 const environmentId = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
 const deliveryId = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
 
+const claimId = ClaimId.make("clm_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
 const job = new DispatchJob({
+  claimId,
   deliveryId,
   requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
   url: "https://acme.test/hooks",
@@ -136,7 +139,7 @@ describe("Dispatch", () => {
         message,
         Effect.succeed(Option.some(job)),
       );
-      expect(recorded).toEqual([{ deliveryId, ...sent }]);
+      expect(recorded).toEqual([{ deliveryId, claimId, ...sent }]);
       expect(settled).toEqual(["ack"]);
       // The assertion below rests on this one: sends are counted.
       expect(
@@ -154,7 +157,7 @@ describe("Dispatch", () => {
           Effect.succeed(Option.some(job)),
           Effect.fail(new DeliveryNotFound({ id: deliveryId })),
         );
-        expect(recorded).toEqual([{ deliveryId, ...sent }]);
+        expect(recorded).toEqual([{ deliveryId, claimId, ...sent }]);
         expect(settled).toEqual(["ack"]);
       }),
   );
@@ -179,6 +182,7 @@ describe("Dispatch", () => {
       expect(recorded).toEqual([
         {
           deliveryId,
+          claimId,
           startedAt: DateTime.makeUnsafe("2026-11-28T12:00:00Z"),
           durationMillis: 0,
           outcome: new Unreachable({
@@ -200,7 +204,7 @@ describe("Dispatch", () => {
           url === job.url ? Option.none() : Option.some("not this one"),
       );
       expect(sends).toBe(1);
-      expect(recorded).toEqual([{ deliveryId, ...sent }]);
+      expect(recorded).toEqual([{ deliveryId, claimId, ...sent }]);
       expect(settled).toEqual(["ack"]);
     }),
   );

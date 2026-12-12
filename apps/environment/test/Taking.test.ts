@@ -21,6 +21,7 @@ import {
   Take,
   UpFrame,
 } from "@durablehooks/api/Relay";
+import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { it } from "@durablehooks/testing/it";
@@ -75,9 +76,9 @@ const listen = (h: ObjectHarness.ObjectHarness) =>
   });
 
 /** Sends `Take` and returns the answer, which must be a `Job`. */
-const takeJob = (socket: Sockets.Client) =>
+const takeJob = (socket: Sockets.Client, claims?: true) =>
   Effect.gen(function* () {
-    yield* socket.send(encodeUp(new Take({})));
+    yield* socket.send(encodeUp(new Take({ claims })));
     const answer: Down = yield* socket.nextFrame;
     expect(answer._tag).toBe("Job");
     return (answer as Job).job;
@@ -87,7 +88,16 @@ const outcomeFor = (
   deliveryId: DeliveryId,
   outcome: Responded = ok,
   durationMillis = 42,
-) => encodeUp(new Outcome({ deliveryId, durationMillis, outcome }));
+  claimId?: ClaimId,
+) =>
+  encodeUp(
+    new Outcome({
+      deliveryId,
+      durationMillis,
+      outcome,
+      ...(claimId === undefined ? {} : { claimId }),
+    }),
+  );
 
 it.effect(
   "a webhook for the machine: Waiting, Take gives the request to make, Outcome settles it",
@@ -371,8 +381,8 @@ it.effect(
       // Replayed and delivered by the machine: the issue is resolved.
       yield* h.client.replayDelivery(deliveryId, "anyone");
       expect((yield* socket.nextFrame)._tag).toBe("Waiting");
-      yield* takeJob(socket);
-      yield* socket.send(outcomeFor(deliveryId));
+      const replay = yield* takeJob(socket, true);
+      yield* socket.send(outcomeFor(deliveryId, ok, 42, replay.claimId));
       expect(yield* socket.nextFrame).toMatchObject({
         _tag: "Settled",
         status: "delivered",
@@ -404,8 +414,8 @@ it.effect(
 
       const replayed = yield* h.client.replayDelivery(deliveryId, "anyone");
       expect((yield* socket.nextFrame)._tag).toBe("Waiting");
-      const job = yield* takeJob(socket);
-      yield* socket.send(outcomeFor(deliveryId));
+      const job = yield* takeJob(socket, true);
+      yield* socket.send(outcomeFor(deliveryId, ok, 42, job.claimId));
       const settled = yield* socket.nextFrame;
       const after = yield* h.client.getDelivery(deliveryId);
 
@@ -414,5 +424,118 @@ it.effect(
       expect(job.headers["x-durablehooks-attempt"]).toBe("2");
       expect(settled).toMatchObject({ _tag: "Settled", status: "delivered" });
       expect(after.attempts.map((attempt) => attempt.number)).toEqual([1, 2]);
+    }),
+);
+
+it.effect(
+  "an old listener can reconnect and finish once, but cannot claim a replay or settle its successor",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* setUp();
+      const old = yield* listen(h);
+      const {
+        deliveries: [id],
+      } = yield* h.receive("/stripe");
+      expect((yield* old.nextFrame)._tag).toBe("Waiting");
+      yield* old.send('{"_tag":"Take"}');
+      const first = yield* old.nextFrame;
+      expect(first._tag).toBe("Job");
+      expect((first as Job).job.claimId).toBeUndefined();
+      yield* old.close();
+      const again = yield* listen(h);
+      const legacy = outcomeFor(id!, failedWith(500));
+      expect(legacy).not.toContain("claimId");
+      yield* again.send(legacy);
+      expect(yield* again.nextFrame).toMatchObject({
+        _tag: "Settled",
+        status: "failed",
+      });
+      yield* h.client.replayDelivery(id!, "anyone");
+      expect((yield* again.nextFrame)._tag).toBe("Waiting");
+      yield* again.send('{"_tag":"Take"}');
+      expect(again.closed()?.code).toBe(4002);
+      expect(
+        (yield* h.client.getDelivery(id!)).delivery.claimedUntil,
+      ).toBeNull();
+
+      const current = yield* listen(h);
+      const job = yield* takeJob(current, true);
+      expect(job.claimId).toBeDefined();
+      yield* current.send(legacy);
+      expect(yield* current.nextFrame).toMatchObject({
+        _tag: "Settled",
+        status: "pending",
+        ignored: true,
+      });
+      expect((yield* h.client.getDelivery(id!)).attempts).toHaveLength(1);
+      yield* current.send(outcomeFor(id!, ok, 42, job.claimId));
+      expect(yield* current.nextFrame).toMatchObject({
+        _tag: "Settled",
+        claimId: job.claimId,
+        status: "delivered",
+      });
+      expect((yield* h.client.getDelivery(id!)).attempts).toHaveLength(2);
+    }),
+);
+
+it.effect(
+  "pipelined Takes let an old listener finish every active job before requiring an upgrade",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* setUp();
+      const socket = yield* listen(h);
+      const start = Effect.gen(function* () {
+        yield* h.receive("/stripe");
+        expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+        return (yield* takeJob(socket)).deliveryId;
+      });
+      const original = yield* start;
+      yield* socket.send(outcomeFor(original));
+      expect((yield* socket.nextFrame)._tag).toBe("Settled");
+
+      const running = [yield* start, yield* start];
+      yield* h.client.replayDelivery(original, "anyone");
+      expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+      for (const deliveryId of running) {
+        yield* socket.send('{"_tag":"Take"}');
+        expect(socket.closed()).toBeNull();
+        expect((yield* socket.nextFrame)._tag).toBe("Nothing");
+        yield* socket.send(outcomeFor(deliveryId));
+        expect(yield* socket.nextFrame).toMatchObject({
+          _tag: "Settled",
+          deliveryId,
+          status: "delivered",
+        });
+        expect((yield* h.client.getDelivery(deliveryId)).attempts).toHaveLength(
+          1,
+        );
+      }
+
+      expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+      yield* socket.send('{"_tag":"Take"}');
+      expect(socket.closed()?.code).toBe(4002);
+      expect(
+        (yield* h.client.getDelivery(original)).delivery.claimedUntil,
+      ).toBeNull();
+      const upgraded = yield* listen(h);
+      expect((yield* takeJob(upgraded, true)).deliveryId).toBe(original);
+    }),
+);
+
+it.effect(
+  "an abandoned legacy job stops blocking the upgrade when its lease expires",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* setUp();
+      yield* h.receive("/stripe");
+      const original = yield* listen(h);
+      const job = yield* takeJob(original);
+      yield* original.close();
+      yield* h.advance("90 seconds");
+      const replacement = yield* listen(h);
+      yield* replacement.send('{"_tag":"Take"}');
+      expect(replacement.closed()?.code).toBe(4002);
+      const upgraded = yield* listen(h);
+      expect((yield* takeJob(upgraded, true)).deliveryId).toBe(job.deliveryId);
     }),
 );

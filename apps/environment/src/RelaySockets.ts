@@ -235,12 +235,20 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
    * one. Only the listener may take, so a socket on its way out (displaced,
    * aged) is never handed work; it is not answered at all.
    */
-  const take = Effect.fn("RelaySockets.take")(function* (socket: Socket) {
+  const take = Effect.fn("RelaySockets.take")(function* (
+    socket: Socket,
+    claims: boolean,
+  ) {
     if (!(yield* isListener(socket))) {
       return yield* Effect.logInfo("relay: a Take from a socket not listening");
     }
     const deliveries = yield* Deliveries;
-    const job = yield* deliveries.take.pipe(
+    const job = yield* (claims ? deliveries.take : deliveries.takeLegacy).pipe(
+      Effect.catchTag("ListenerUpgradeRequired", () =>
+        Effect.map(deliveries.legacyUpgradeReady, (ready) =>
+          ready ? ("upgrade" as const) : Option.none(),
+        ),
+      ),
       // `Nothing` sets the machine waiting for `Waiting`, which the sweep
       // sends again once the delivery falls due.
       Effect.catch((error) =>
@@ -249,6 +257,13 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
         ),
       ),
     );
+    if (job === "upgrade") {
+      return yield* close(
+        socket,
+        CloseCode.unsupported,
+        "Update dh to take a delivery again.",
+      );
+    }
     yield* send(
       socket,
       Option.match(job, {
@@ -270,6 +285,8 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
   ) {
     const deliveries = yield* Deliveries;
     const { durationMillis } = reported;
+    const correlation =
+      reported.claimId === undefined ? {} : { claimId: reported.claimId };
     const startedAt = DateTime.subtractDuration(
       yield* DateTime.now,
       Duration.millis(durationMillis),
@@ -278,6 +295,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       .recordAttempt(
         {
           deliveryId: reported.deliveryId,
+          ...correlation,
           startedAt,
           durationMillis,
           outcome: reported.outcome,
@@ -286,12 +304,17 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       )
       .pipe(
         Effect.map(
-          (delivery): Down | undefined =>
-            new Settled({ deliveryId: delivery.id, status: delivery.status }),
+          ({ delivery, ignored }): Down | undefined =>
+            new Settled({
+              deliveryId: delivery.id,
+              ...correlation,
+              status: delivery.status,
+              ...(ignored ? { ignored: true as const } : {}),
+            }),
         ),
         Effect.catchTag("DeliveryNotFound", (error) =>
           Effect.succeed<Down | undefined>(
-            new Forgotten({ deliveryId: error.id }),
+            new Forgotten({ deliveryId: error.id, ...correlation }),
           ),
         ),
         // Unanswered, the machine keeps the outcome and sends it again on
@@ -304,6 +327,23 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       );
     if (answer !== undefined) {
       yield* send(socket, answer);
+      // Nothing puts a pipelined listener to sleep. Wake it after the
+      // final acknowledgement so the next Take can request the upgrade.
+      if (
+        reported.claimId === undefined &&
+        answer._tag === "Settled" &&
+        !answer.ignored
+      ) {
+        const ready = yield* deliveries.legacyUpgradeReady.pipe(
+          Effect.catch((error) =>
+            Effect.logError(
+              "relay: could not check for a listener upgrade",
+              error,
+            ).pipe(Effect.as(false)),
+          ),
+        );
+        if (ready) yield* send(socket, new Waiting({}));
+      }
     }
   });
 
@@ -422,7 +462,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       }
       switch (frame.value._tag) {
         case "Take":
-          return yield* take(socket);
+          return yield* take(socket, frame.value.claims === true);
         case "Outcome":
           return yield* outcome(socket, frame.value);
       }

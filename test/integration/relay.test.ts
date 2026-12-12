@@ -208,16 +208,13 @@ const setUpRouted = (options: { readonly alsoDispatched?: boolean } = {}) =>
   });
 
 /** Sends `Take` and returns the answer, which must be a `Job`. */
-const takeJob = (socket: RelaySocket.RelaySocket) =>
+const takeJob = (socket: RelaySocket.RelaySocket, claims?: true) =>
   Effect.gen(function* () {
-    yield* socket.send(encodeUp(new Take({})));
+    yield* socket.send(encodeUp(new Take({ claims })));
     const answer: Down = yield* socket.nextFrame;
     expect(answer._tag).toBe("Job");
     return (answer as Job).job;
   });
-
-const outcomeFor = (deliveryId: DeliveryId, durationMillis = 42) =>
-  encodeUp(new Outcome({ deliveryId, durationMillis, outcome: ok }));
 
 test(
   "Welcome is the first frame, and presence shows the machine online, as anyone",
@@ -284,6 +281,21 @@ test(
     expect(job.deliveryId).toBe(received.deliveries[0]!);
     expect(job.body.byteLength).toBe(body.byteLength);
     expect(job.body).toEqual(body);
+    // A protocol 1 listener from before claim IDs uses the original frames.
+    expect(job.claimId).toBeUndefined();
+    yield* socket.send(
+      encodeUp(
+        new Outcome({
+          deliveryId: job.deliveryId,
+          durationMillis: 42,
+          outcome: ok,
+        }),
+      ),
+    );
+    expect(yield* socket.nextFrame).toMatchObject({
+      _tag: "Settled",
+      status: "delivered",
+    });
   }).pipe(Effect.scoped),
   timeout,
 );
@@ -323,7 +335,8 @@ test(
     const taken = yield* taking.post(new TextEncoder().encode("{}"));
     const deliveryId = taken.deliveries[0]!;
     expect((yield* machine.nextFrame)._tag).toBe("Waiting");
-    yield* takeJob(machine);
+    const job = yield* takeJob(machine, true);
+    expect(job.claimId).toBeDefined();
 
     // A watcher's socket, welcomed.
     const watching = yield* setUp;
@@ -371,10 +384,20 @@ test(
     expect(yield* socket.nextText).toBe(pong);
 
     // The machine's Outcome, after the eviction: recorded once.
-    yield* machine.send(outcomeFor(deliveryId));
+    yield* machine.send(
+      encodeUp(
+        new Outcome({
+          deliveryId,
+          claimId: job.claimId,
+          durationMillis: 42,
+          outcome: ok,
+        }),
+      ),
+    );
     expect(yield* machine.nextFrame).toMatchObject({
       _tag: "Settled",
       deliveryId,
+      claimId: job.claimId,
       status: "delivered",
     });
     expect(yield* taking.starts).toBe(before.taking + 1);

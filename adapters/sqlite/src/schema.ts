@@ -256,6 +256,12 @@ export const deliveries = sqliteTable(
     /** A dispatcher has the delivery to itself until this time. */
     claimedUntil: integer("claimed_until"),
     /**
+     * Last hand-out, even after its lease ends. Only a new row ("fresh")
+     * can be handed to an unversioned listener. NULL includes older rows
+     * whose hand-out history we cannot prove.
+     */
+    lastClaim: text("last_claim"),
+    /**
      * What its last hand-out sent beside the request's own headers, a
      * signature described and never its value (`SentHeaders`), written
      * with the claim. The attempt that claim comes to takes it, and it is

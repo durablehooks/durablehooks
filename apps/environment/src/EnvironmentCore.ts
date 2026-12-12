@@ -1283,7 +1283,11 @@ export const make = (options: Options) =>
       recordAttempt: (input, by) =>
         deliveries
           .recordAttempt(input, by)
-          .pipe(Effect.tap(milestones.attempted)),
+          .pipe(
+            Effect.tap(({ delivery, ignored }) =>
+              ignored ? Effect.void : milestones.attempted(delivery),
+            ),
+          ),
     });
 
     /**
@@ -1889,11 +1893,17 @@ export const make = (options: Options) =>
             Effect.flatMap(encodeAttemptDetail),
           ),
         ),
-      claimDelivery: (id: unknown) =>
+      claimDelivery: (id: unknown, supportsClaims?: unknown) =>
         published(
           refuseIfPurged(
             decodeDeliveryId(id).pipe(
-              Effect.flatMap(deliveries.claim),
+              // An older dispatcher cannot echo a claim ID. Leave the job
+              // pending for the sweep instead of making an unrecordable send.
+              Effect.flatMap((deliveryId) =>
+                supportsClaims === true
+                  ? deliveries.claim(deliveryId)
+                  : Effect.succeed(Option.none()),
+              ),
               Effect.flatMap(
                 Option.match({
                   onNone: () => Effect.succeed(null),
@@ -1910,7 +1920,9 @@ export const make = (options: Options) =>
               // Only the dispatcher calls this; a machine reports over the
               // relay's socket.
               Effect.flatMap((attempt) =>
-                attempts.recordAttempt(attempt, "dispatch"),
+                attempts
+                  .recordAttempt(attempt, "dispatch")
+                  .pipe(Effect.map((report) => report.delivery)),
               ),
               Effect.tap(() => counted),
               Effect.flatMap(encodeDelivery),

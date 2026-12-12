@@ -5,6 +5,7 @@
  * a sender whose claim had lapsed (the hand-out model's
  * `LateAttemptIgnored`).
  */
+import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Cancels } from "@durablehooks/delivery/application/Cancels";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
@@ -83,25 +84,29 @@ const report = (
   deliveryId: DeliveryId,
   outcome: AttemptOutcome,
   by: DeliveryVia = "dispatch",
+  claimId?: ClaimId,
 ) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis: 42,
-        outcome,
-      },
-      by,
-    );
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 42,
+          outcome,
+        },
+        by,
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** Claims a delivery as the dispatcher would, and reports an attempt. */
 const attempt = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
   Effect.gen(function* () {
-    yield* (yield* Deliveries).claim(deliveryId);
-    return yield* report(deliveryId, outcome);
+    const job = Option.getOrThrow(yield* (yield* Deliveries).claim(deliveryId));
+    return yield* report(deliveryId, outcome, "dispatch", job.claimId);
   });
 
 /** What was queued since the last time this was asked, and forgets it. */
@@ -194,7 +199,7 @@ describe("A delivery cancelled by hand", () => {
         const deliveries = yield* Deliveries;
         yield* TestClock.setTime(start);
         const deliveryId = yield* deliveryFor(billing);
-        yield* deliveries.claim(deliveryId);
+        const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
         const before = (yield* (yield* DeliveryReads).get(deliveryId)).delivery;
 
         const refused = yield* Effect.flip(cancels.cancel(deliveryId));
@@ -207,7 +212,9 @@ describe("A delivery cancelled by hand", () => {
           (yield* (yield* DeliveryReads).get(deliveryId)).delivery,
         ).toEqual(before);
         // The attempt under way settles it, as ever.
-        expect((yield* report(deliveryId, ok)).status).toBe("delivered");
+        expect(
+          (yield* report(deliveryId, ok, "dispatch", job.claimId)).status,
+        ).toBe("delivered");
       }).pipe(Effect.provide(TestLayer)),
   );
 
@@ -344,8 +351,10 @@ describe("A delivery cancelled by hand", () => {
 
         expect(replayed.status).toBe("pending");
         expect(yield* queued).toEqual([deliveryId]);
-        expect(Option.isSome(yield* deliveries.claim(deliveryId))).toBe(true);
-        expect((yield* report(deliveryId, ok)).status).toBe("delivered");
+        const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+        expect(
+          (yield* report(deliveryId, ok, "dispatch", job.claimId)).status,
+        ).toBe("delivered");
         const replayedEvent = (yield* loggedAbout(deliveryId)).find(
           (row) => row.kind === "DeliveryReplayed",
         )?.payload as { readonly previousStatus: string };
@@ -386,20 +395,32 @@ describe("A delivery cancelled by hand", () => {
         const db = yield* Database;
         yield* TestClock.setTime(start);
         const deliveryId = yield* deliveryFor(billing);
-        yield* deliveries.claim(deliveryId);
+        const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
         yield* TestClock.adjust(claimLease);
 
         const cancelled = yield* cancels.cancel(deliveryId);
         expect(cancelled.claimedUntil).toBeNull();
-        const late = yield* report(deliveryId, serverError);
+        const late = yield* report(
+          deliveryId,
+          serverError,
+          "dispatch",
+          job.claimId,
+        );
 
         expect(late).toEqual(cancelled);
         expect(yield* db.select().from(attempts)).toEqual([]);
         // And a replay of it is not settled by that sender's report either.
         yield* (yield* Replays).replay(deliveryId);
-        const after = yield* report(deliveryId, ok);
+        const replacement = Option.getOrThrow(
+          yield* deliveries.claim(deliveryId),
+        );
+        const after = yield* report(deliveryId, ok, "dispatch", job.claimId);
         expect(after.status).toBe("pending");
         expect(after.attemptCount).toBe(0);
+        expect(
+          (yield* report(deliveryId, ok, "dispatch", replacement.claimId))
+            .status,
+        ).toBe("delivered");
       }).pipe(Effect.provide(TestLayer)),
   );
 
@@ -411,11 +432,11 @@ describe("A delivery cancelled by hand", () => {
         const deliveries = yield* Deliveries;
         yield* TestClock.setTime(start);
         const deliveryId = yield* deliveryFor(mine);
-        expect(Option.isSome(yield* deliveries.take)).toBe(true);
+        const job = Option.getOrThrow(yield* deliveries.take);
         yield* TestClock.adjust(Duration.sum(claimLease, Duration.seconds(1)));
 
         yield* cancels.cancel(deliveryId);
-        const late = yield* report(deliveryId, ok, "listen");
+        const late = yield* report(deliveryId, ok, "listen", job.claimId);
 
         expect(late.status).toBe("cancelled");
         expect(late.attemptCount).toBe(0);

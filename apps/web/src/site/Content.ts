@@ -101,11 +101,11 @@ export interface Action {
 /** The header's two ways in, after its links. */
 export const headerActions = {
   signIn: { label: "Sign in", link: "signIn" },
-  signUp: { label: "Get started", link: "signUp" },
+  signUp: { label: "Get started", link: "localDocs" },
 } as const satisfies Record<string, Action>;
 
 /** The footer's line, after the mark. */
-export const footerTagline = "Webhooks on Durable Objects.";
+export const footerTagline = "Webhook testing and delivery.";
 
 /** The footer's links, after its tagline. */
 export const footerLinks: ReadonlyArray<NavItem> = [
@@ -119,29 +119,33 @@ export const footerLinks: ReadonlyArray<NavItem> = [
 
 /** What Durablehooks is, in one line: under the headline, and the page's description. */
 export const tagline =
-  "Webhook infrastructure on Cloudflare with an open-source core. Store every webhook you receive, check the provider's signature, and deliver it to your app.";
+  "Test signed webhooks on localhost with your coding agent or CLI. Receive, verify, retry and replay production deliveries with Durablehooks.";
 
 /** The home page's title and description, for a browser and a search engine. */
 export const homeHead = {
-  title: "Durablehooks: receive and deliver webhooks, reliably",
+  title: "Durablehooks · Test webhooks locally and deliver them reliably",
   description: tagline,
 } as const;
 
 /** The invitation to start, on the hero, the closing band and the Free plan. */
-export const startFree: Action = { label: "Start for free", link: "signUp" };
+export const startFree: Action = {
+  label: "Connect your app",
+  link: "quickstart",
+};
 
 /** What starting costs, under each invitation to start. */
-export const startFreeNote = "Free to start. No credit card required.";
+export const startFreeNote =
+  "Managed accounts are by invitation. Local testing is open to everyone.";
 
 /** The diagram shows both sides of the same delivery. */
 export const hero = {
-  headline: "Webhooks, ",
-  accent: "handled.",
-  lede: "Receive, deliver and debug webhooks in one place.",
-  scope: "From localhost to production.",
-  start: startFree,
-  setup: { label: "Set up with an agent", link: "setup" },
-  note: "10,000 webhooks free each month · No credit card required",
+  headline: "Webhooks you can ",
+  accent: "replay.",
+  lede: "Test a signed webhook on localhost. Fix your handler. Replay the event.",
+  scope: "In production, we store each webhook and retry failed deliveries.",
+  start: { label: "Try it locally", link: "localDocs" },
+  setup: { label: "Set up with an agent", link: "agent" },
+  note: "No account needed locally · Managed access by invitation",
   shortcuts: [
     { icon: "ChartGantt", label: "Trace deliveries", link: "inspect" },
     { icon: "Replay", label: "Replay failures", link: "deliver" },
@@ -150,8 +154,8 @@ export const hero = {
   proof: [
     {
       icon: "Globe",
-      title: "Stored before the 2xx",
-      body: "Accept webhooks while your app is down.",
+      title: "Stored before we acknowledge",
+      body: "Your provider gets a response even when your app is down.",
       link: "receiving",
     },
     {
@@ -163,7 +167,7 @@ export const hero = {
     {
       icon: "Refresh",
       title: "Automatic retries",
-      body: "Nine retries by default for your API.",
+      body: "Recover from downtime, then replay any misses.",
       link: "retries",
     },
   ],
@@ -173,52 +177,54 @@ export const setupMethods = [
   {
     title: "Coding agent",
     steps: [
-      "Open Get started and choose Copy agent prompt.",
-      "Paste it into your coding agent to add a signed webhook route.",
-      "Send a test event and connect the route. Set the signing secret in your app’s environment, then replay the event to check the response.",
+      "Give your agent the local setup prompt and the event you want to handle.",
+      "Ask it to test a valid signature, a tampered body and a duplicate. Check the result in your app.",
+      "For a hosted route, choose Copy agent prompt in Get started and review the destination before going live.",
     ],
-    link: "quickstart",
-    action: "Read the quickstart",
+    link: "agent",
+    action: "Get the local setup prompt",
+  },
+  {
+    title: "Terminal",
+    steps: [
+      "Point dh dev at your local handler and choose a sample with dh events.",
+      "Trigger the event, check the response and replay it after each change.",
+      "When you need real events, connect a hosted source and run dh listen.",
+    ],
+    link: "localDocs",
+    action: "Test your handler",
   },
   {
     title: "Dashboard",
     steps: [
       "In Get started, choose Test event, then Send test event.",
       "Enter your public URL and choose Connect.",
-      "Open the timeline to see your app’s response.",
+      "Open the timeline to see your app’s response. Choose Copy for agent to share the delivery status without the payload.",
     ],
     link: "quickstart",
     action: "Follow the dashboard steps",
   },
-  {
-    title: "Terminal",
-    steps: [
-      "Choose curl in Get started.",
-      "Copy the command and run it in your terminal.",
-      "Open the request in the dashboard to inspect the JSON and headers.",
-    ],
-    link: "receiving",
-    action: "See how to post a webhook",
-  },
 ] as const;
 
-/** The heading over the row of providers' logos. */
-export const providersHeading = "Works with every provider";
+export const providersHeading = "Bring your own webhook source";
+export const providersNote =
+  "Connect Polar or GitHub with browser approval. For other services, register your Durablehooks URL with the provider and configure its signature check.";
 
-/** An example in a local environment already connected to a Stripe source. */
+/** An abbreviated transcript of two attempts at the same local delivery. */
 export const tools = {
-  heading: "Stripe webhooks on localhost.",
-  lede: "Test your payment handler before you deploy. Forward live events to your laptop or trigger a test event.",
-  more: { label: "Set up local forwarding", link: "localDocs" },
+  heading: "Reproduce the failure on localhost.",
+  lede: "Trigger a signed Stripe invoice without making a payment. Use a built-in example or your own JSON. Your agent can inspect the response and rerun the same event after a fix.",
+  more: { label: "Try the local walkthrough", link: "localDocs" },
   resources: [
-    { label: "Routing as code", link: "config" },
-    { label: "API keys", link: "apiKeys" },
+    { label: "Agent setup", link: "agent" },
     { label: "CLI reference", link: "cli" },
+    { label: "Routing as code", link: "config" },
   ],
-  command: "$ dh listen",
-  event: "stripe · invoice.paid",
-  route: "POST /billing",
-  response: "200 OK · 84 ms",
+  command: "$ dh dev stripe --to localhost:3000/billing",
+  event: "$ dh trigger stripe invoice.paid --dev",
+  first: "Attempt 1   503   12ms",
+  replay: "$ dh replay latest",
+  response: "Attempt 2   200   84ms",
 } as const;
 
 /** One reason Durablehooks is safe to depend on, under its brand's logo. */
@@ -231,13 +237,13 @@ export interface Reason {
 
 /** "Ready for real traffic": what it is built on, and that it is open source. */
 export const production = {
-  heading: "Ready for real traffic",
-  lede: "Built on Cloudflare Workers and Durable Objects.",
+  heading: "Keep receiving while your app is down.",
+  lede: "Point the provider at Durablehooks and keep the same HTTP handler in production.",
   reasons: [
     {
       brand: "cloudflare",
-      title: "Dependable at the edge",
-      body: "Every webhook is written to durable storage before it is acknowledged.",
+      title: "Managed delivery",
+      body: "Cloudflare Durable Objects store each request before we acknowledge it.",
       items: [
         "Accepts webhooks while your app is down",
         "Isolated storage for every environment",
@@ -259,7 +265,7 @@ export const production = {
 
 /** The last band of the home page: one more invitation to start. */
 export const closing = {
-  heading: "Receive your first webhook.",
+  heading: "Ready for real webhooks?",
   note: startFreeNote,
   start: startFree,
   pricing: { label: "View pricing", link: "pricing" } satisfies Action,
@@ -276,7 +282,7 @@ export const notFound = {
   home: { label: "Back to home", link: "home" } satisfies Action,
 } as const;
 
-/** "Works with every provider". */
+/** Examples of services that can post to an HTTP source. */
 export const providers: ReadonlyArray<BrandKey> = [
   "stripe",
   "github",
@@ -379,7 +385,7 @@ export const receive: FeatureBand = {
   id: "receive",
   direction: "in",
   kicker: { icon: "ArrowDownLeft", text: "Receive" },
-  heading: "Stop forged webhooks.",
+  heading: "Verify before you deliver.",
   lede: "Turn on signature checks for Stripe, GitHub or Shopify. Hold invalid requests for review before they can change an order.",
   tiles: [
     {
@@ -529,7 +535,7 @@ export interface Plan {
 
 export const pricing = {
   heading: "Start free, scale as you grow",
-  lede: "Choose a plan per workspace. All environments share one delivery allowance. Prices are in USD before tax.",
+  lede: "Local testing is free without an account. Managed access is by invitation and includes storage, retries and replay. Environments share the workspace allowance. Prices are in USD before tax.",
   preview: "Plan preview. Paid checkout is unavailable on this deployment.",
   live: "Workspace owners can choose a plan in Settings → Usage.",
 } as const;

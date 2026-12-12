@@ -68,3 +68,41 @@ test("a reader searches the docs and copies a command", async ({
     .poll(() => browser.evaluate(() => navigator.clipboard.readText()))
     .toBe(command);
 });
+
+test("the home page leads to a local test or a copyable agent prompt without signing in", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await expect(
+    screen.getByRole("heading", "Webhooks you can replay."),
+  ).toBeVisible();
+  expect(
+    await browser.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await screen.getByRole("link", "Try it locally").tap();
+  await expect(browser).toHaveURL("/docs/local-development");
+  await expect(
+    screen.getByRole("heading", "Try a failed delivery"),
+  ).toBeVisible();
+  await app.open("/");
+  await screen.getByRole("link", "Set up with an agent").tap();
+  await expect(browser).toHaveURL(
+    "/docs/local-development#with-a-coding-agent",
+  );
+  await expect(
+    screen.getByRole("heading", "With a coding agent"),
+  ).toBeVisible();
+  expect(
+    await browser.evaluate(() =>
+      Array.from(document.querySelectorAll("[data-docs-code] pre code")).some(
+        (code) =>
+          code.textContent?.includes("Build a local handler") &&
+          code.textContent.includes("--fault tampered"),
+      ),
+    ),
+  ).toBe(true);
+});

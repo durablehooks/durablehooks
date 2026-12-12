@@ -29,7 +29,7 @@ import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { it } from "@durablehooks/testing/it";
 import { asc } from "drizzle-orm";
-import { DateTime, Duration, Effect, Random, Ref } from "effect";
+import { DateTime, Duration, Effect, Random, Ref, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { attempts, changeLog, issueDeliveries, issues } from "../src/schema.ts";
@@ -87,20 +87,21 @@ const attempt = (
 ) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    if (by === "dispatch") {
-      yield* deliveries.claim(deliveryId);
-    } else {
-      yield* deliveries.take;
-    }
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis: 42,
-        outcome,
-      },
-      by,
-    );
+    const claimed = yield* by === "dispatch"
+      ? deliveries.claim(deliveryId)
+      : deliveries.take;
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId: Option.getOrThrow(claimed).claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 42,
+          outcome,
+        },
+        by,
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** Every issue stored, the newest opened first. */
@@ -311,13 +312,16 @@ describe("Issues on SQLite", () => {
         // Both handed out, then the environment is paused while they are
         // under way.
         yield* TestClock.adjust("2 seconds");
-        yield* deliveries.claim(toBilling);
-        yield* deliveries.claim(toAudit);
+        const jobs = [
+          Option.getOrThrow(yield* deliveries.claim(toBilling)),
+          Option.getOrThrow(yield* deliveries.claim(toAudit)),
+        ];
         yield* pauses.pause;
-        for (const id of [toBilling, toAudit]) {
+        for (const { deliveryId, claimId } of jobs) {
           yield* deliveries.recordAttempt(
             {
-              deliveryId: id,
+              deliveryId,
+              claimId,
               startedAt: yield* DateTime.now,
               durationMillis: 42,
               outcome: answered(503),

@@ -13,15 +13,14 @@
  * it with what they were built with.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { DateTime, type Duration, Effect, Random } from "effect";
+import { DateTime, type Duration, Effect, Option, Random } from "effect";
 import { Attempt, asKept, succeeded } from "../domain/Attempt.ts";
 import * as AttemptId from "../domain/AttemptId.ts";
-import type { Delivery } from "../domain/Delivery.ts";
 import { AttemptRecorded } from "../domain/DeliveryEvent.ts";
 import * as IssueId from "../domain/IssueId.ts";
 import * as IssueStep from "../domain/IssueStep.ts";
 import * as RetrySchedule from "../domain/RetrySchedule.ts";
-import type { DeliveryRepository } from "./DeliveryRepository.ts";
+import type { DeliveryRepository, WithClaim } from "./DeliveryRepository.ts";
 import type { IssueListener } from "./IssueListener.ts";
 import type { IssueRepository } from "./IssueRepository.ts";
 import type { RecordAttemptInput } from "./RecordAttemptInput.ts";
@@ -54,14 +53,15 @@ export interface Settling {
  * Settles `delivery`, which the caller has just read and found pending,
  * with the attempt described by `input`: delivered, failed, or pending
  * until its retry, when it has one left. Answers the delivery as the
- * attempt left it. It needs `SecureRandom`, for the attempt's identifier
+ * attempt left it, or None if a competing write won. It needs `SecureRandom`, for the attempt's identifier
  * and an issue's.
  */
 export const settle = Effect.fnUntraced(function* (
   { repository, wakeup, waits, retriesOf, issues, listener, paused }: Settling,
-  delivery: Delivery,
+  before: WithClaim,
   input: Omit<RecordAttemptInput, "deliveryId">,
 ) {
+  const { delivery } = before;
   const attempt = new Attempt({
     id: yield* AttemptId.generate,
     deliveryId: delivery.id,
@@ -103,13 +103,15 @@ export const settle = Effect.fnUntraced(function* (
     newId: yield* IssueId.generate,
     paused,
   });
-  yield* repository.recordAttempt(
+  const stored = yield* repository.recordAttempt(
+    before,
     settled,
     attempt,
     now,
     [AttemptRecorded.of(settled, attempt, now)],
     step,
   );
+  if (!stored) return Option.none();
   if (step.events.length > 0) {
     yield* listener.heard(step.events);
   }
@@ -118,5 +120,5 @@ export const settle = Effect.fnUntraced(function* (
     // queues it, as it does any pending delivery that fell due.
     yield* wakeup.noLaterThan(settled.readyAt);
   }
-  return settled;
+  return Option.some(settled);
 });

@@ -2,6 +2,7 @@
  * Deliveries, run for real against SQLite in memory: created with their
  * request, claimed by a dispatcher, retried after a failed attempt, settled.
  */
+import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import { describe, expect } from "bun:test";
@@ -96,12 +97,15 @@ const attempt = (
 ) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    if (by === "dispatch") {
-      yield* deliveries.claim(deliveryId);
-    } else {
-      yield* deliveries.take;
-    }
-    return yield* report(deliveryId, outcome, by);
+    const claimed = yield* by === "dispatch"
+      ? deliveries.claim(deliveryId)
+      : deliveries.take;
+    return yield* report(
+      deliveryId,
+      outcome,
+      by,
+      Option.getOrUndefined(claimed)?.claimId,
+    );
   });
 
 /** Reports an attempt with no claim before it, as a late copy would be. */
@@ -109,18 +113,22 @@ const report = (
   deliveryId: DeliveryId,
   outcome: AttemptOutcome,
   by: DeliveryVia = "dispatch",
+  claimId?: ClaimId,
 ) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis: 42,
-        outcome,
-      },
-      by,
-    );
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 42,
+          outcome,
+        },
+        by,
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** The time the environment last asked to be woken at, as ISO text. */
@@ -138,6 +146,48 @@ const after = (duration: Duration.Input) =>
   ).toISOString();
 
 describe("Deliveries on SQLite", () => {
+  for (const target of [billing, mine]) {
+    it.effect(
+      `a late ${target.via} report cannot settle a replacement claim`,
+      () =>
+        Effect.gen(function* () {
+          const deliveries = yield* Deliveries;
+          const reads = yield* DeliveryReads;
+          const { deliveryId } = yield* receiveFor(target);
+          const take =
+            target.via === "dispatch"
+              ? deliveries.claim(deliveryId)
+              : deliveries.take;
+          const first = Option.getOrThrow(yield* take);
+          yield* TestClock.adjust(claimLease);
+          const next = Option.getOrThrow(yield* take);
+          const finish = (job: DispatchJob, outcome: AttemptOutcome) =>
+            Effect.flatMap(DateTime.now, (startedAt) =>
+              deliveries.recordAttempt(
+                {
+                  deliveryId,
+                  claimId: job.claimId,
+                  startedAt,
+                  durationMillis: 42,
+                  outcome,
+                },
+                target.via,
+              ),
+            );
+
+          yield* finish(first, new TimedOut({ afterMillis: 42 }));
+          expect((yield* reads.get(deliveryId)).attempts).toHaveLength(0);
+          expect(next.claimId).toBeDefined();
+          expect(next.claimId).not.toBe(first.claimId);
+          yield* TestClock.adjust(claimLease);
+          expect((yield* finish(next, ok)).delivery.status).toBe("delivered");
+          expect(
+            (yield* reads.get(deliveryId)).attempts.map((a) => a.outcome),
+          ).toEqual([ok]);
+        }).pipe(Effect.provide(TestLayer)),
+    );
+  }
+
   it.effect(
     "a request gets one pending delivery per target, and each is queued",
     () =>
@@ -260,6 +310,8 @@ describe("Deliveries on SQLite", () => {
         yield* report(
           testJob.deliveryId,
           new Unreachable({ reason: "connection refused" }),
+          "dispatch",
+          testJob.claimId,
         );
         yield* TestClock.adjust("2 hours");
         const retry = Option.getOrThrow(
@@ -455,7 +507,12 @@ describe("The sweep for deliveries left pending", () => {
         yield* sweep.run;
 
         const job = yield* deliveries.claim(deliveryId);
-        yield* attempt(deliveryId, ok);
+        yield* report(
+          deliveryId,
+          ok,
+          "dispatch",
+          Option.getOrThrow(job).claimId,
+        );
         yield* Ref.set(queue.messages, []);
         yield* TestClock.adjust("1 hour");
         const swept = yield* sweep.run;
@@ -948,11 +1005,21 @@ describe("A machine takes its deliveries", () => {
         const reads = yield* DeliveryReads;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(mine);
-        yield* deliveries.take;
+        const job = Option.getOrThrow(yield* deliveries.take);
 
-        const fromDispatcher = yield* attempt(deliveryId, ok, "dispatch");
+        const fromDispatcher = yield* report(
+          deliveryId,
+          ok,
+          "dispatch",
+          job.claimId,
+        );
         const before = yield* reads.get(deliveryId);
-        const fromMachine = yield* attempt(deliveryId, ok, "listen");
+        const fromMachine = yield* report(
+          deliveryId,
+          ok,
+          "listen",
+          job.claimId,
+        );
         const afterwards = yield* reads.get(deliveryId);
 
         expect(fromDispatcher.status).toBe("pending");
@@ -968,16 +1035,16 @@ describe("A machine takes its deliveries", () => {
       const deliveries = yield* Deliveries;
       const reads = yield* DeliveryReads;
       const { deliveryId } = yield* receiveFor(billing);
-      yield* deliveries.claim(deliveryId);
+      const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
 
-      const fromMachine = yield* attempt(deliveryId, ok, "listen");
+      const fromMachine = yield* report(deliveryId, ok, "listen", job.claimId);
       const detail = yield* reads.get(deliveryId);
 
       expect(fromMachine.status).toBe("pending");
       expect(detail.attempts).toEqual([]);
-      expect((yield* attempt(deliveryId, ok, "dispatch")).status).toBe(
-        "delivered",
-      );
+      expect(
+        (yield* report(deliveryId, ok, "dispatch", job.claimId)).status,
+      ).toBe("delivered");
     }).pipe(Effect.provide(TestLayer)),
   );
 });
@@ -1160,14 +1227,11 @@ describe("The sweep, while the queue is waited on", () => {
 
         yield* Ref.set(
           queue.meanwhile,
-          deliveries
-            .claim(deliveryId)
-            .pipe(
-              Effect.andThen(attempt(deliveryId, ok)),
-              Effect.provideService(Deliveries, deliveries),
-              Effect.orDie,
-              Effect.asVoid,
-            ),
+          attempt(deliveryId, ok).pipe(
+            Effect.provideService(Deliveries, deliveries),
+            Effect.orDie,
+            Effect.asVoid,
+          ),
         );
         yield* sweep.run;
         const stored = yield* reads.get(deliveryId);
@@ -1193,16 +1257,11 @@ describe("The sweep, while the queue is waited on", () => {
 
         yield* Ref.set(
           queue.meanwhile,
-          deliveries
-            .claim(deliveryId)
-            .pipe(
-              Effect.andThen(
-                attempt(deliveryId, new Unreachable({ reason: "refused" })),
-              ),
-              Effect.provideService(Deliveries, deliveries),
-              Effect.orDie,
-              Effect.asVoid,
-            ),
+          attempt(deliveryId, new Unreachable({ reason: "refused" })).pipe(
+            Effect.provideService(Deliveries, deliveries),
+            Effect.orDie,
+            Effect.asVoid,
+          ),
         );
         const swept = yield* sweep.run;
         const stored = yield* reads.get(deliveryId);
@@ -1277,10 +1336,15 @@ describe("What is stored together", () => {
         const reads = yield* DeliveryReads;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
-        yield* deliveries.claim(deliveryId);
+        const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
         yield* refuseChangeLog;
 
-        const failure = yield* attempt(deliveryId, ok).pipe(Effect.flip);
+        const failure = yield* report(
+          deliveryId,
+          ok,
+          "dispatch",
+          job.claimId,
+        ).pipe(Effect.flip);
         const detail = yield* reads.get(deliveryId);
 
         expect(failure._tag).toBe("PersistenceError");
@@ -1420,7 +1484,12 @@ describe("A failed delivery is retried", () => {
           "2",
         );
 
-        const delivered = yield* report(deliveryId, ok);
+        const delivered = yield* report(
+          deliveryId,
+          ok,
+          "dispatch",
+          Option.getOrThrow(job).claimId,
+        );
         const detail = yield* reads.get(deliveryId);
         expect(delivered.status).toBe("delivered");
         expect(delivered.attemptCount).toBe(2);
@@ -1522,11 +1591,16 @@ describe("A failed delivery is retried", () => {
       const deliveries = yield* Deliveries;
       yield* TestClock.setTime(start);
       const { deliveryId } = yield* receiveFor(mine);
-      yield* deliveries.take;
+      const job = Option.getOrThrow(yield* deliveries.take);
       // As a machine reporting after it reconnected, its claim long gone.
       yield* TestClock.adjust("10 minutes");
 
-      const failed = yield* attempt(deliveryId, serverError, "listen");
+      const failed = yield* report(
+        deliveryId,
+        serverError,
+        "listen",
+        job.claimId,
+      );
 
       expect(failed.status).toBe("failed");
       expect(failed.retries).toBe(0);
@@ -1574,7 +1648,7 @@ describe("A delivery goes where its destination points when it is sent", () => {
         yield* routingHas(moved);
         yield* TestClock.adjust("1 second");
         const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
-        yield* report(deliveryId, ok);
+        yield* report(deliveryId, ok, "dispatch", job.claimId);
         const detail = yield* reads.get(deliveryId);
 
         expect(job.url).toBe(moved.url);

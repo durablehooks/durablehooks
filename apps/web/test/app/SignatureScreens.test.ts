@@ -1171,6 +1171,26 @@ describe("sending a test event", () => {
       }),
   );
 
+  it.effect("a custom test body stays private in command diagnostics", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
+      s.expect(Locator.attr("name", "body")).toExist();
+      s.fire(Locator.attr("data-slot", "test-event-form"), "submit", {
+        entries: [["body", "sensitive-payload"]],
+      }).expectExact(SendTestEvent);
+      const args = s.pending[0]?.command.args;
+      expect(JSON.stringify(args)).not.toContain("sensitive-payload");
+      expect(args).toMatchObject({ body: Redacted.make("sensitive-payload") });
+      s.resolve(
+        SendTestEvent,
+        TestEventSectionMessage.SucceededSendTestEvent({
+          event: "custom",
+          received: testEvent(verdict(passed())),
+        }),
+      );
+    }),
+  );
+
   it.effect(
     "one that failed in report mode, and was delivered, is never to be checked again",
     () =>

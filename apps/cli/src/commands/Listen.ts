@@ -39,6 +39,12 @@ import * as Stopping from "../Stopping.ts";
 /** The JSON form of an `Outcome`, as the relay's contract encodes it. */
 const encodeOutcome = Schema.encodeSync(Schema.toCodecJson(Outcome));
 
+/** Keep the relay's claim correlation out of the public CLI output. */
+const outcomeLine = ({ deliveryId, durationMillis, outcome }: Outcome) =>
+  JSON.stringify(
+    encodeOutcome(new Outcome({ deliveryId, durationMillis, outcome })),
+  );
+
 /**
  * Says, on stderr, when nothing in the environment's routing is sent by
  * `dh listen`: it would listen and never be given anything. Only a hint,
@@ -187,7 +193,7 @@ export const listen = Command.make(
         case "Settled":
           return Console.log(
             root.json
-              ? JSON.stringify(encodeOutcome(event.report.outcome))
+              ? outcomeLine(event.report.outcome)
               : DeliveryFormat.sentLine({
                   deliveryId: event.report.outcome.deliveryId,
                   status: event.status,
@@ -196,6 +202,10 @@ export const listen = Command.make(
                   outcome: event.report.outcome.outcome,
                   verified: ListenSigning.verifiedWords(event.report.verified),
                 }),
+          );
+        case "Ignored":
+          return Console.error(
+            `Skipped late result for ${event.deliveryId}. Its claim is no longer current.`,
           );
         case "Forgotten":
           return Console.error(

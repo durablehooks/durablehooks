@@ -55,6 +55,7 @@ export type Event =
       readonly ending: RelayRules.Ending;
       readonly retryInMillis: number;
     }
+  | { readonly _tag: "Ignored"; readonly deliveryId: DeliveryId }
   /** The environment recorded what came of sending a delivery. */
   | {
       readonly _tag: "Settled";
@@ -165,6 +166,7 @@ const send = Effect.fnUntraced(function* (
     : yield* HttpSender.send(job);
   return new Outcome({
     deliveryId: job.deliveryId,
+    ...(job.claimId === undefined ? {} : { claimId: job.claimId }),
     durationMillis: sent.durationMillis,
     outcome: sent.outcome,
   });
@@ -195,6 +197,7 @@ const sendOrReport = (
         : Effect.succeed(
             new Outcome({
               deliveryId: job.deliveryId,
+              ...(job.claimId === undefined ? {} : { claimId: job.claimId }),
               durationMillis: 0,
               outcome: new Unreachable({
                 reason: `dh could not make the request: ${whyBroken(cause)}`,
@@ -259,6 +262,9 @@ export const run = <E, R>(options: Options, check: Effect.Effect<void, E, R>) =>
                 report: action.report,
                 status: action.status,
               });
+              break;
+            case "Ignored":
+              yield* options.report(action);
               break;
             case "Forgotten":
               yield* options.report({

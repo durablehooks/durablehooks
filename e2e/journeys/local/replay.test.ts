@@ -298,6 +298,31 @@ journey(
     expect(
       (yield* dh.json(Page, "requests", "list", "--deliveries", "none")).items,
     ).toEqual([]);
+    // Acceptance leaves a failed delivery's previous answer intact.
+    // Read the new outcome separately and check the receiver itself.
+    yield* acme.script(receiver, { status: 500 });
+    const [broken = ""] = (yield* send("orders")).deliveries;
+    yield* untilStatus(broken, "failed");
+    arrived += attemptsUntilFailed;
+    yield* acme.script(receiver, { status: 200 });
+    const accepted = yield* dh.run("deliveries", "replay", broken, "--json");
+    expect(accepted.code, accepted.stderr).toBe(0);
+    expect(JSON.parse(accepted.stdout)).toMatchObject({
+      id: broken,
+      status: "pending",
+      attemptCount: attemptsUntilFailed,
+      responseStatus: 500,
+    });
+    const recovered = yield* untilStatus(broken, "delivered");
+    expect(recovered.attempts).toHaveLength(attemptsUntilFailed + 1);
+    expect(recovered.attempts.at(-1)?.outcome).toMatchObject({
+      _tag: "Responded",
+      status: 200,
+    });
+    arrived++;
+    expect(yield* arrivalsOf(broken, arrived)).toHaveLength(
+      attemptsUntilFailed + 1,
+    );
     // And nothing was sent but what was asked for.
     expect((yield* acme.received(receiver)).count).toBe(arrived);
   }),

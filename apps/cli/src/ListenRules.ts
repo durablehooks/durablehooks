@@ -38,6 +38,7 @@ import {
   type Waiting,
 } from "@durablehooks/api/Relay";
 import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
+import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Option } from "effect";
@@ -158,8 +159,8 @@ export interface Hands {
   readonly running: number;
   /** Told `Nothing`: no `Take` until `Waiting` or a new connection. */
   readonly idle: boolean;
-  /** Outcomes not yet answered, by delivery, in the order reported. */
-  readonly unanswered: ReadonlyMap<DeliveryId, Report>;
+  /** Outcomes not yet answered, by claim (by delivery on old relays). */
+  readonly unanswered: ReadonlyMap<ClaimId | DeliveryId, Report>;
 }
 
 export const empty: Hands = {
@@ -185,6 +186,7 @@ export type Action =
   | { readonly _tag: "Send"; readonly frame: Up }
   /** Make this request, then say `Finished`. */
   | { readonly _tag: "Run"; readonly job: DispatchJob }
+  | { readonly _tag: "Ignored"; readonly deliveryId: DeliveryId }
   /** The environment recorded this outcome: say so on stdout. */
   | {
       readonly _tag: "Settled";
@@ -204,17 +206,17 @@ const ask = (hands: Hands): readonly [Hands, ReadonlyArray<Action>] => {
     { ...hands, asking: hands.asking + room },
     Array.from({ length: room }, () => ({
       _tag: "Send" as const,
-      frame: new Take({}),
+      frame: new Take({ claims: true }),
     })),
   ];
 };
 
 const without = (
-  unanswered: ReadonlyMap<DeliveryId, Report>,
-  deliveryId: DeliveryId,
-): ReadonlyMap<DeliveryId, Report> => {
+  unanswered: ReadonlyMap<ClaimId | DeliveryId, Report>,
+  key: ClaimId | DeliveryId,
+): ReadonlyMap<ClaimId | DeliveryId, Report> => {
   const rest = new Map(unanswered);
-  rest.delete(deliveryId);
+  rest.delete(key);
   return rest;
 };
 
@@ -242,7 +244,7 @@ export const onDelivery = (
         ...hands,
         running: Math.max(0, hands.running - 1),
         unanswered: new Map(hands.unanswered).set(
-          event.report.outcome.deliveryId,
+          event.report.outcome.claimId ?? event.report.outcome.deliveryId,
           event.report,
         ),
       };
@@ -273,18 +275,21 @@ const onDeliveryFrame = (
       ];
     case "Settled":
     case "Forgotten": {
-      const report = hands.unanswered.get(frame.deliveryId);
+      const key = frame.claimId ?? frame.deliveryId;
+      const report = hands.unanswered.get(key);
       const [next, takes] = ask({
         ...hands,
-        unanswered: without(hands.unanswered, frame.deliveryId),
+        unanswered: without(hands.unanswered, key),
       });
       // An answer to an outcome sent twice comes twice; it is said once.
       const said: ReadonlyArray<Action> =
         report === undefined
           ? []
-          : frame._tag === "Settled"
-            ? [{ _tag: "Settled", report, status: frame.status }]
-            : [{ _tag: "Forgotten", deliveryId: frame.deliveryId }];
+          : frame._tag === "Forgotten"
+            ? [{ _tag: "Forgotten", deliveryId: frame.deliveryId }]
+            : frame.ignored
+              ? [{ _tag: "Ignored", deliveryId: frame.deliveryId }]
+              : [{ _tag: "Settled", report, status: frame.status }];
       return [next, [...said, ...takes]];
     }
   }

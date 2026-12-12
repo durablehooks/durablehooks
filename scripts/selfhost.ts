@@ -43,6 +43,7 @@ export async function exportSources(root: string) {
         "LICENSE",
         "NOTICE",
         "SELFHOST.md",
+        "skills/durablehooks/SKILL.md",
         "package.json",
         "bun.lock",
         "bunfig.toml",

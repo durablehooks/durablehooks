@@ -292,6 +292,17 @@ journey(
     ).toBe("ok");
 
     // One made to fail: held, and why; what was asked for, so exit 0.
+    const completed = yield* dh.run(
+      "trigger",
+      "stripe",
+      "invoice.paid",
+      "--wait",
+      "--json",
+    );
+    expect(completed.code).toBe(0);
+    expect(completed.stdout).toContain('"delivered"');
+    expect(completed.stdout).not.toContain("whsec_");
+
     const tampered = yield* dh.run(
       "trigger",
       "stripe",

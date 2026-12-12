@@ -15,7 +15,7 @@ import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { receiveInput, testLayerWith } from "./support.ts";
 
@@ -67,16 +67,19 @@ const settle = (
     }
     const deliveries = yield* Deliveries;
     // As a dispatcher does: it reports only what it claimed.
-    yield* deliveries.claim(deliveryId);
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis,
-        outcome,
-      },
-      "dispatch",
-    );
+    const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId: job.claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis,
+          outcome,
+        },
+        "dispatch",
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** The identifier of one of a received request's deliveries, as text. */

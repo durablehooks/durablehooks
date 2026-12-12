@@ -8,6 +8,7 @@ import {
   problem,
   Setup,
 } from "@durablehooks/api/Providers";
+import * as Ingest from "../Ingest.ts";
 import { Config, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import {
@@ -88,7 +89,7 @@ export const providers = Command.make(
 export const connect = Command.make(
   "connect",
   {
-    provider: Argument.Literals("provider", Provider.literals),
+    provider: Argument.Literals("provider", [...Provider.literals, "custom"]),
     source: Flag.String("source").pipe(
       Flag.withDescription("Source name (defaults to provider)"),
       Flag.optional,
@@ -148,6 +149,47 @@ export const connect = Command.make(
       });
     const environmentId = yield* environment;
     const api = yield* client;
+    if (provider === "custom") {
+      if (
+        Option.isNone(source) ||
+        oauth ||
+        register ||
+        events.length ||
+        Option.isSome(repository) ||
+        Option.isSome(mode)
+      )
+        return yield* new SetupError({
+          message:
+            "Use dh connect custom --source <name> --url <url> without provider flags.",
+        });
+      const origin = yield* Ingest.originOf(api);
+      const address = yield* Ingest.addressOf(
+        api,
+        environmentId,
+        (yield* target).api.local,
+      );
+      const result = yield* api.routing.connect({
+        params: { environmentId },
+        payload: {
+          source: source.value,
+          destination,
+          ...(Option.isSome(url) ? { url: url.value } : {}),
+          ...(listen ? { via: "listen" } : {}),
+        },
+      });
+      yield* actedOnEnvironment(environmentId);
+      return yield* show(
+        Schema.Struct({ endpoint: Schema.String, version: Schema.Number }),
+        {
+          endpoint: origin + "/in/" + address + "/" + source.value,
+          version: result.version,
+        },
+        (r) =>
+          "Webhook URL: " +
+          r.endpoint +
+          "\nNo provider signature check configured by this command.",
+      );
+    }
     const payload = yield* setupInput(
       {
         provider,
@@ -204,6 +246,6 @@ export const connect = Command.make(
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Prepare a verified Polar or GitHub source. Use --oauth to approve in a browser, or --register for unattended setup.",
+    "Connect a custom webhook with --source and --url. For Polar and GitHub use --oauth for browser approval or --register for unattended setup.",
   ),
 );

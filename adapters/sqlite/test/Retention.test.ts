@@ -130,16 +130,19 @@ const receive = (
 const attempt = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
   Effect.gen(function* () {
     const use = yield* Deliveries;
-    yield* use.claim(deliveryId);
-    return yield* use.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis: 42,
-        outcome,
-      },
-      "dispatch",
-    );
+    const job = Option.getOrThrow(yield* use.claim(deliveryId));
+    return yield* use
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId: job.claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 42,
+          outcome,
+        },
+        "dispatch",
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** How many rows each table that retention prunes holds now. */

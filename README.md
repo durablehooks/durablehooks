@@ -7,7 +7,7 @@
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/durablehooks/durablehooks/badge)](https://scorecard.dev/viewer/?uri=github.com/durablehooks/durablehooks)
 
-Webhook infrastructure on Cloudflare with an open-source core.
+**Test webhooks locally. Keep them moving in production.**
 
 Durablehooks receives the webhooks other services send you, stores every
 one, checks the provider's signature, and delivers it to your app, retrying
@@ -15,6 +15,53 @@ when it fails. You can see each webhook as it arrived and what happened
 when it was sent on.
 
 **[durablehooks.com](https://durablehooks.com)** · [Docs](https://durablehooks.com/docs) · [Quickstart](https://durablehooks.com/docs/quickstart)
+
+## Try a failed delivery
+
+From this checkout with [the pinned Bun version](package.json), run
+
+```sh
+bun install --filter durablehooks --frozen-lockfile --ignore-scripts
+bun examples/polar-slack/sandbox.js
+```
+
+Watch a signed [Polar subscription](examples/polar-slack/README.md) reach a
+handler, fail during a simulated Slack outage and succeed on replay. Another
+replay produces no second notification. No account or provider keys are needed.
+
+## Try the CLI
+
+With Node.js 22.18 or later, npm and Git, paste this block into a POSIX shell.
+It uses the project's pinned Bun to build just the CLI, then installs
+`dh` globally. No cloud credentials or local stack are needed.
+
+```bash
+(
+  set -e
+  cd "$(mktemp -d)"
+  git clone --depth 1 https://github.com/durablehooks/durablehooks.git .
+  npm exec --yes --package="$(node -p 'require("./package.json").packageManager')" -- sh -c 'bun install --filter durablehooks --frozen-lockfile --ignore-scripts && bun run build:dh'
+  npm install --global ./apps/cli/dist-npm --install-links
+)
+dh dev --help
+```
+
+In the same shell, point it at a running handler. For a signed source,
+configure your app with the development key file printed by `dh dev`.
+
+```bash
+dh dev stripe --to localhost:3000/billing
+dh trigger stripe invoice.paid --dev
+dh replay latest
+dh inspect latest --json
+dh dev --stop
+```
+
+No handler yet? [Run the disposable test server](https://durablehooks.com/docs/local-development)
+to reproduce a failure from your terminal.
+[PostHog](examples/posthog/README.md) shows how to use your own event
+shape. Agents can use [the skill](skills/durablehooks/SKILL.md) or
+`dh mcp --dev` in the same working directory.
 
 ## What it does
 

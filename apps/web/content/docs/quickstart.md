@@ -3,6 +3,9 @@ title: Quickstart
 description: Receive your first webhook, connect its source to your app, and see it delivered.
 ---
 
+This walkthrough needs a managed account. New accounts are by invitation. To test a handler without an account, [start on localhost](/docs/local-development) or
+[use a coding agent](/docs/local-development#with-a-coding-agent).
+
 :::Steps
 
 ### Sign in

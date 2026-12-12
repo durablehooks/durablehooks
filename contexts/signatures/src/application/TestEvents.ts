@@ -115,121 +115,134 @@ export class TestEvents extends Context.Service<
     TestEvents,
     Effect.gen(function* () {
       const verification = yield* Verification;
-      const mac = yield* Mac.Mac;
-      const random = yield* SecureRandom.SecureRandom;
-      const withRandom = Effect.provideService(
-        SecureRandom.SecureRandom,
-        random,
-      );
-
-      /** A key no source has: a fresh secret, made a key by the scheme. */
-      const randomKey = Effect.fnUntraced(function* (scheme: Scheme) {
-        const fresh = yield* withRandom(SigningSecret.generate());
-        // A scheme that reads `user:password` makes no key of the bare
-        // secret: given as a password, it makes one.
-        const tried = [
-          fresh,
-          SigningSecret.make(`durablehooks:${Redacted.value(fresh)}`),
-        ];
-        for (const secret of tried) {
-          const made = scheme.key(secret, "current");
-          if (Result.isSuccess(made)) {
-            return Option.some(made.success);
-          }
-        }
-        return Option.none<Key>();
-      });
-
-      /** A fresh value for one a scheme signs and does not make. */
-      const freshValue = Effect.map(
-        withRandom(
-          Effect.flatMap(SecureRandom.SecureRandom, (r) => r.randomBytes(12)),
-        ),
-        (bytes) => `msg_${Hex.encode(bytes)}`,
-      );
-
-      const sign = Effect.fn("TestEvents.sign")(function* (
-        input: SignTestInput,
-      ) {
-        const { scheme, fault, request, source } = input;
-        yield* Effect.annotateCurrentSpan({
-          "durablehooks.source.name": source,
-          "durablehooks.test.fault": fault ?? "none",
-        });
-        if (scheme === undefined) {
-          if (fault !== null) {
-            return yield* new TestEventRefused({
-              source,
-              message: `${source} does not verify, so a fault has nothing to fail. Send without a fault, or set its verify in the config file.`,
-            });
-          }
-          return request;
-        }
-        if (fault === "unsigned") {
-          return request;
-        }
-        if (fault === "stale" && scheme.toleranceSeconds === undefined) {
-          return yield* new TestEventRefused({
-            source,
-            message: `${scheme.name} signs no time, so its signature cannot be stale. Try another fault.`,
-          });
-        }
-        const signWith = Option.getOrUndefined(scheme.sign);
-        if (signWith === undefined) {
-          return yield* new TestEventRefused({
-            source,
-            message: `${scheme.name} signatures cannot be made here. Send without a fault.`,
-          });
-        }
-        const keys = yield* verification.keys({
-          environmentId: input.environmentId,
-          source,
-          scheme,
-        });
-        // No secret: nothing to sign with, and its check fails `NoSecret`
-        // whatever was asked.
-        if (!Arr.isReadonlyArrayNonEmpty(keys)) {
-          return request;
-        }
-        let signing: Arr.NonEmptyReadonlyArray<Key> = keys;
-        if (fault === "wrong-secret") {
-          const wrong = yield* randomKey(scheme);
-          if (Option.isNone(wrong)) {
-            return yield* new TestEventRefused({
-              source,
-              message: `No other secret could be made for ${scheme.name}. Try another fault.`,
-            });
-          }
-          signing = [wrong.value];
-        }
-        let headers = request.headers;
-        for (const at of scheme.requires) {
-          headers = withValue(headers, at, yield* freshValue);
-        }
-        const signedAt =
-          fault === "stale"
-            ? DateTime.subtract(input.at, {
-                seconds: staleTolerances * (scheme.toleranceSeconds ?? 0),
-              })
-            : input.at;
-        const signature = yield* signWith(
-          { headers, body: request.body },
-          signing,
-          signedAt,
-        ).pipe(
-          Effect.provideService(Mac.Mac, mac),
-          Effect.mapError(
-            (cannot) =>
-              new TestEventRefused({ source, message: cannot.message }),
-          ),
-        );
-        return {
-          headers: { ...headers, ...signature },
-          body: fault === "tampered" ? tamper(request.body) : request.body,
-        };
-      });
-
-      return TestEvents.of({ sign });
+      return TestEvents.of({ sign: yield* makeSigner(verification.keys) });
     }),
   );
 }
+
+/** The same signing and fault injection also runs offline, using a local key. */
+export const makeSigner = <E>(
+  readKeys: (
+    input: Parameters<Verification["Service"]["keys"]>[0],
+  ) => Effect.Effect<ReadonlyArray<Key>, E>,
+) =>
+  Effect.gen(function* () {
+    const mac = yield* Mac.Mac;
+    const random = yield* SecureRandom.SecureRandom;
+    const withRandom = Effect.provideService(SecureRandom.SecureRandom, random);
+
+    /** A key no source has: a fresh secret, made a key by the scheme. */
+    const randomKey = Effect.fnUntraced(function* (scheme: Scheme) {
+      const fresh = yield* withRandom(SigningSecret.generate());
+      // A scheme that reads `user:password` makes no key of the bare
+      // secret: given as a password, it makes one.
+      const tried = [
+        fresh,
+        SigningSecret.make(`durablehooks:${Redacted.value(fresh)}`),
+      ];
+      for (const secret of tried) {
+        const made = scheme.key(secret, "current");
+        if (Result.isSuccess(made)) {
+          return Option.some(made.success);
+        }
+      }
+      return Option.none<Key>();
+    });
+
+    /** A fresh value for one a scheme signs and does not make. */
+    const freshValue = Effect.map(
+      withRandom(
+        Effect.flatMap(SecureRandom.SecureRandom, (r) => r.randomBytes(12)),
+      ),
+      (bytes) => `msg_${Hex.encode(bytes)}`,
+    );
+
+    const sign = Effect.fn("TestEvents.sign")(function* (input: SignTestInput) {
+      const { scheme, fault, request, source } = input;
+      yield* Effect.annotateCurrentSpan({
+        "durablehooks.source.name": source,
+        "durablehooks.test.fault": fault ?? "none",
+      });
+      if (scheme === undefined) {
+        if (fault !== null) {
+          return yield* new TestEventRefused({
+            source,
+            message: `${source} does not verify, so a fault has nothing to fail. Send without a fault, or set its verify in the config file.`,
+          });
+        }
+        return request;
+      }
+      if (fault === "unsigned") {
+        // Caller-provided headers may include a genuine token or signature.
+        const reads = new Set(scheme.reads.map((name) => name.toLowerCase()));
+        return {
+          ...request,
+          headers: Object.fromEntries(
+            Object.entries(request.headers).filter(
+              ([name]) => !reads.has(name.toLowerCase()),
+            ),
+          ),
+        };
+      }
+      if (fault === "stale" && scheme.toleranceSeconds === undefined) {
+        return yield* new TestEventRefused({
+          source,
+          message: `${scheme.name} signs no time, so its signature cannot be stale. Try another fault.`,
+        });
+      }
+      const signWith = Option.getOrUndefined(scheme.sign);
+      if (signWith === undefined) {
+        return yield* new TestEventRefused({
+          source,
+          message: `${scheme.name} signatures cannot be made here. Send without a fault.`,
+        });
+      }
+      const keys = yield* readKeys({
+        environmentId: input.environmentId,
+        source,
+        scheme,
+      });
+      // No secret: nothing to sign with, and its check fails `NoSecret`
+      // whatever was asked.
+      if (!Arr.isReadonlyArrayNonEmpty(keys)) {
+        return request;
+      }
+      let signing: Arr.NonEmptyReadonlyArray<Key> = keys;
+      if (fault === "wrong-secret") {
+        const wrong = yield* randomKey(scheme);
+        if (Option.isNone(wrong)) {
+          return yield* new TestEventRefused({
+            source,
+            message: `No other secret could be made for ${scheme.name}. Try another fault.`,
+          });
+        }
+        signing = [wrong.value];
+      }
+      let headers = request.headers;
+      for (const at of scheme.requires) {
+        headers = withValue(headers, at, yield* freshValue);
+      }
+      const signedAt =
+        fault === "stale"
+          ? DateTime.subtract(input.at, {
+              seconds: staleTolerances * (scheme.toleranceSeconds ?? 0),
+            })
+          : input.at;
+      const signature = yield* signWith(
+        { headers, body: request.body },
+        signing,
+        signedAt,
+      ).pipe(
+        Effect.provideService(Mac.Mac, mac),
+        Effect.mapError(
+          (cannot) => new TestEventRefused({ source, message: cannot.message }),
+        ),
+      );
+      return {
+        headers: { ...headers, ...signature },
+        body: fault === "tampered" ? tamper(request.body) : request.body,
+      };
+    });
+
+    return sign;
+  });

@@ -152,17 +152,17 @@ export class Sweep extends Context.Service<
         now: DateTime.Utc,
         machineListening: boolean,
       ) {
-        const found = yield* deliveries.findById(id);
-        if (Option.isNone(found) || !found.value.isDue(now)) {
+        const found = yield* deliveries.findWithClaim(id);
+        if (Option.isNone(found) || !found.value.delivery.isDue(now)) {
           return false;
         }
-        const action = found.value.whenDue(now, machineListening);
+        const action = found.value.delivery.whenDue(now, machineListening);
         if (action._tag !== "GiveUp") {
           return false;
         }
         // Read again: the nudge was waited on, and a pause may have landed.
         const isPaused = yield* paused;
-        yield* settle(
+        const settled = yield* settle(
           {
             repository: deliveries,
             wakeup,
@@ -178,7 +178,7 @@ export class Sweep extends Context.Service<
             outcome: new Unreachable({ reason: action.reason }),
           },
         ).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
-        return true;
+        return Option.isSome(settled);
       });
 
       const run = Effect.gen(function* () {

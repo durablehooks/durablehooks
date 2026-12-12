@@ -5,11 +5,11 @@ description: dh, the command-line client of Durablehooks. Every command, and the
 
 `dh` does what the dashboard does, from a terminal or a CI job. Its output
 keeps to two rules: standard output is only the result, so `--json` prints
-exactly what the API answered, and a command that changes something says on
+a structured result, and a command that changes something says on
 standard error where it acted, as one line (`→ staging (env_01...) at
 https://api...`). `dh <command> --help` describes each command and flag.
 
-How to install `dh` is not covered here yet.
+For local testing, [install the CLI](#install-the-cli) and [try a failed delivery](/docs/local-development). You can skip sign-in.
 
 ## Signing in
 
@@ -39,6 +39,84 @@ With `--json`, each prints one object:
 | `dh whoami` | `principal`, who the API takes you for, as the API answers it; `apiUrl`, where commands go; `environmentId`, or `null` when none is chosen |
 | `dh login`  | `apiUrl`; `signedIn`, `false` when the API has sign-in off; `email`; `environment`, the one selected, or `null`                            |
 | `dh logout` | `apiUrl`, the API it signed out of; `signedOut`, `false` with no session; `endedOnApi`, whether the API ended the session too              |
+
+## Install the CLI
+
+The development CLI is available from [source](https://github.com/durablehooks/durablehooks#try-the-cli).
+Follow the installation steps there, then run `dh dev --help` to check your version.
+
+[Try a failed delivery and replay it](/docs/local-development).
+
+## Development and delivery results
+
+Follow [Local development](/docs/local-development) for `dh dev`,
+`events`, `example`, `trigger`, `scenario`, `inspect`, `replay` and
+`fixtures save`. These use a project directory for local simulation.
+Run `dh mcp --dev` in the same directory for the local MCP tools.
+Select a handler with `dh dev` first. Agents can list events, read examples,
+trigger, run scenarios, inspect and replay. A local tool cannot change the
+handler address.
+
+Before connecting a custom source, [configure and test sender authentication](/docs/local-development#receive-real-webhooks).
+A destination signature alone cannot verify the original sender.
+The example assumes `billing` already enforces verification.
+
+```bash
+dh environments local --json
+dh connect custom --source billing --url https://example.com/billing
+dh trigger billing --hosted --data @sample.json --wait --json
+dh timeline <request-id> --summary --json
+dh attempt <delivery-id> <attempt-id>
+dh deliveries count --status failed
+dh deliveries replay <delivery-id> --json
+dh deliveries get <delivery-id> --json
+```
+
+Confirm your environment with `dh whoami` or use `-e <environment>`.
+A custom connection returns an ingress address to register with the sender
+and leaves sender verification to you. A test on a managed source reaches
+its real destinations.
+
+`dh trigger --wait` observes the first attempt on each new delivery for
+up to 12 seconds per delivery. The command exits 1 when there are no
+destinations, a wait expires or a destination has yet to succeed.
+Managed retries can continue. A held request reports the verification
+result instead.
+
+Managed replay confirms the service accepted the request. The CLI returns
+the reopened delivery, which can still contain its previous response.
+The MCP tool `replay_delivery` returns `accepted` and `deliveryId`.
+With a delivery ID, use `get_delivery` for the current status, attempt count
+and latest recorded outcome. To see individual attempts, run
+`dh deliveries get <delivery-id>` or pass the `requestId` returned by
+`get_delivery` or `list_deliveries` to `get_timeline`. Confirm the effect
+in your handler before replaying again.
+
+Read a full timeline or attempt privately,
+as it can include URLs and response data.
+
+## Saved views and workspace commands
+
+```bash
+dh views create deliveries "Failures" --search 'status=failed'
+dh views list
+dh views update <view-id> --name "Recent failures" --search 'status=failed&since=24h'
+dh views remove <view-id>
+dh invitations list
+dh invitations invite teammate@example.com --role member
+dh invitations get <invitation-id>
+dh invitations resend <invitation-id>
+dh invitations revoke <invitation-id>
+dh invitations accept <invitation-id>
+dh invitations decline <invitation-id>
+dh usage --json
+dh billing portal
+dh billing checkout pro
+```
+
+Use `--workspace` to specify a workspace for usage, billing and invitation
+management. Keep billing links private. `dh billing change <plan>` requires
+`--workspace` and confirmation in an interactive terminal because upgrades can charge immediately. Agents can request a checkout or portal link for the owner to review.
 
 ## Choosing where commands go
 
@@ -160,6 +238,20 @@ change routing and send events to real destinations.
    setting up verification.
 3. Choose a test event from `list_connections`. Run `test_connection` with
    `source` and `event`, then `get_delivery` with a returned `deliveryId`.
+
+For a custom body, start `dh mcp --allow-custom-test` and pass `confirmed: true` to `test_custom` after reviewing the destinations. The service signs tests with the source secret. Read outcomes with `list_deliveries`
+and `get_delivery`. For a request ID, `get_timeline` returns the same summary as
+`dh timeline <request-id> --summary --json`. It includes response codes,
+durations and the count of any omitted attempts, without URLs, headers
+or payloads. Managed replay requires starting the server with
+`dh mcp --allow-replay` and confirming the action in `replay_delivery`.
+A replay can repeat external side effects.
+
+Each flag grants the connected client that capability for the server's
+lifetime. The client supplies `confirmed: true` itself. Anyone who needs to
+approve each action separately should leave these flags off, check the
+current routing and run individual commands in their terminal. Routes can
+change between review and dispatch.
 
 ## Sending a test webhook
 
@@ -333,6 +425,12 @@ and connects again if its connection drops. One machine listens to an
 environment at a time: a second `dh listen` takes over, and the first
 stops, saying which machine took over. On a stack running with sign-in
 off, add `--local`. See [Developing on your machine](/docs/local-development).
+
+If a connection drops, `dh listen` resends any results that went
+unacknowledged. If another attempt has taken over, the CLI warns you and
+discards the late result. An older CLI may ask you to update before it
+can take a replay. Update `dh` and start `dh listen` again. The delivery
+stays pending until a listener takes it or its one-hour wait ends.
 
 Once listening, it prints on standard error the signing secret of each
 destination it sends to, and for each source connected to one that

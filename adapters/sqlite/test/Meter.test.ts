@@ -24,7 +24,7 @@ import {
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { it } from "@durablehooks/testing/it";
 import { asc } from "drizzle-orm";
-import { DateTime, Duration, Effect } from "effect";
+import { DateTime, Duration, Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { usageHours } from "../src/schema.ts";
@@ -86,20 +86,21 @@ const attempt = (
       return yield* Effect.die(new Error("no delivery was created"));
     }
     const deliveries = yield* Deliveries;
-    if (by === "dispatch") {
-      yield* deliveries.claim(deliveryId);
-    } else {
-      yield* deliveries.take;
-    }
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis,
-        outcome,
-      },
-      by,
-    );
+    const claimed = yield* by === "dispatch"
+      ? deliveries.claim(deliveryId)
+      : deliveries.take;
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId: Option.getOrThrow(claimed).claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis,
+          outcome,
+        },
+        by,
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 /** Every hour of the meter, oldest first, as stored. */

@@ -9,6 +9,8 @@ import {
   Setup,
 } from "@durablehooks/api/Providers";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as TimelineSummary from "../TimelineSummary.ts";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import { SourceName } from "@durablehooks/routing/domain/Names";
@@ -22,7 +24,9 @@ import {
   Schema,
 } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
-import { Command } from "effect/cli";
+import * as DeliveryResult from "../DeliveryResult.ts";
+import * as DevelopmentTools from "../DevelopmentTools.ts";
+import { Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import {
   clientFor,
@@ -36,6 +40,41 @@ import { version } from "../Version.ts";
 import { setupInput } from "./Connections.ts";
 
 const tools = Toolkit.make(
+  Tool.make("list_deliveries", {
+    description:
+      "List recent delivery outcomes and their request IDs for get_timeline. No URLs, headers or payloads.",
+    parameters: Tool.EmptyParams,
+    success: Schema.Struct({ items: Schema.Array(DeliveryResult.Result) }),
+    failure: Schema.String,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("replay_delivery", {
+    description:
+      "Replay one delivery only after explicit approval. May duplicate side effects. Returns acceptance only. Check status with get_delivery and confirm the effect in your handler.",
+    parameters: Schema.Struct({
+      deliveryId: DeliveryId,
+      confirmed: Schema.Literal(true),
+    }),
+    success: Schema.Struct({
+      deliveryId: DeliveryId,
+      accepted: Schema.Literal(true),
+    }),
+    failure: Schema.String,
+  }),
+  Tool.make("test_custom", {
+    description:
+      "Send a custom test body to the source's real destinations. Confirm targets first.",
+    parameters: Schema.Struct({
+      source: SourceName,
+      body: Schema.String,
+      confirmed: Schema.Literal(true),
+    }),
+    success: Schema.Struct({
+      id: Schema.String,
+      held: Schema.Boolean,
+      deliveries: Schema.Array(DeliveryId),
+    }),
+    failure: Schema.String,
+  }),
   Tool.make("list_providers", {
     failure: Schema.String,
     success: Schema.Struct({
@@ -97,7 +136,7 @@ const tools = Toolkit.make(
       version: Schema.Number,
     }),
     description:
-      "Route a source to a new URL or existing destination. This does not configure signature checks. Use connect_provider for Polar or GitHub.",
+      "Route a source to a new URL or existing destination. Verify sender authentication before connecting. This tool cannot configure it. Use connect_provider for Polar or GitHub.",
     parameters: ConnectPayload,
   }),
   Tool.make("test_connection", {
@@ -112,14 +151,18 @@ const tools = Toolkit.make(
       "Send one signed example to all destinations on a source. Use an event from list_connections.",
     parameters: Schema.Struct({ source: SourceName, event: Schema.String }),
   }),
+  Tool.make("get_timeline", {
+    failure: Schema.String,
+    success: TimelineSummary.Summary,
+    description:
+      "Inspect verification, delivery states and HTTP attempt history by request ID. No URLs, headers or payloads.",
+    parameters: Schema.Struct({ requestId: RequestId }),
+  }).annotate(Tool.Readonly, true),
   Tool.make("get_delivery", {
     failure: Schema.String,
-    success: Schema.Struct({
-      deliveryId: DeliveryId,
-      status: Schema.String,
-      attempts: Schema.Number,
-    }),
-    description: "Check the status and attempt count of a delivery.",
+    success: DeliveryResult.Result,
+    description:
+      "Check the status, attempt count and latest recorded outcome by delivery ID. For individual attempts, pass the returned requestId to get_timeline.",
     parameters: Schema.Struct({ deliveryId: DeliveryId }),
   }).annotate(Tool.Readonly, true),
 );
@@ -146,8 +189,42 @@ const safeError = (error: unknown) => {
 };
 export const mcp = Command.make(
   "mcp",
-  {},
-  Effect.fn(function* () {
+  {
+    allowCustomTest: Flag.Boolean("allow-custom-test").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Allow custom test bodies to reach managed destinations with real side effects.",
+      ),
+    ),
+    allowReplay: Flag.Boolean("allow-replay").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Allow replay of managed deliveries. This can repeat real side effects.",
+      ),
+    ),
+    dev: Flag.Boolean("dev").pipe(
+      Flag.withDescription(
+        "Local simulation tools only, using this project’s dh dev session",
+      ),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ dev, allowReplay, allowCustomTest }) {
+    if (dev)
+      return yield* Layer.launch(
+        McpServer.layerStdio({
+          name: "durablehooks-dev",
+          version,
+          protocols: [
+            McpProtocol.v2025_11_25,
+            McpProtocol.v2025_06_18,
+            McpProtocol.v2025_03_26,
+            McpProtocol.v2024_11_05,
+          ],
+          onStdinEnd: "drain",
+          registrations: DevelopmentTools.registrations,
+        }),
+      ).pipe(Effect.provideService(Logger.LogToStderr, true), Effect.orDie);
     const where = yield* target;
     const apiUrl = where.api.url;
     const api = yield* clientFor(apiUrl, tokenOf(where.credential));
@@ -156,6 +233,51 @@ export const mcp = Command.make(
     const params = { environmentId };
     const sources = api.sources.list({ params });
     const handlers = tools.toLayer({
+      get_timeline: ({ requestId }) =>
+        api.timeline
+          .request({ params: { environmentId, requestId } })
+          .pipe(
+            Effect.map(TimelineSummary.describe),
+            Effect.mapError(safeError),
+          ),
+      list_deliveries: () =>
+        api.deliveries.list({ params, query: { limit: 20 } }).pipe(
+          Effect.map((page) => ({
+            items: page.items.map(DeliveryResult.describe),
+          })),
+          Effect.mapError(safeError),
+        ),
+      replay_delivery: ({ deliveryId }) =>
+        !allowReplay
+          ? Effect.fail(
+              "Managed replay disabled. Start dh mcp with --allow-replay to opt in.",
+            )
+          : api.deliveries
+              .replay({ params: { environmentId, deliveryId } })
+              .pipe(
+                Effect.tap(() => changed),
+                Effect.map((d) => ({
+                  deliveryId: d.id,
+                  accepted: true as const,
+                })),
+                Effect.mapError(safeError),
+              ),
+      test_custom: ({ source, body }) =>
+        !allowCustomTest
+          ? Effect.fail(
+              "Custom tests disabled. Start dh mcp with --allow-custom-test to opt in.",
+            )
+          : api.sources
+              .test({ params: { environmentId, source }, payload: { body } })
+              .pipe(
+                Effect.tap(() => changed),
+                Effect.map((r) => ({
+                  id: r.id,
+                  held: r.held,
+                  deliveries: r.deliveries,
+                })),
+                Effect.mapError(safeError),
+              ),
       list_providers: () =>
         api.routing.providers({ params }).pipe(
           Effect.map((providers) => ({ environmentId, providers })),
@@ -238,11 +360,7 @@ export const mcp = Command.make(
         }),
       get_delivery: ({ deliveryId }) =>
         api.deliveries.get({ params: { environmentId, deliveryId } }).pipe(
-          Effect.map(({ delivery, attempts }) => ({
-            deliveryId,
-            status: delivery.status,
-            attempts: attempts.length,
-          })),
+          Effect.map(({ delivery }) => DeliveryResult.describe(delivery)),
           Effect.mapError(safeError),
         ),
     });

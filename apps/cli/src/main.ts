@@ -46,6 +46,18 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { Effect, Layer } from "effect";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
+import {
+  dev,
+  events,
+  example,
+  inspect,
+  replay,
+  scenario,
+  fixtures,
+} from "./commands/Development.ts";
+import { invitations, usage, billing } from "./commands/Account.ts";
+import { views } from "./commands/Views.ts";
+import { timeline, attempt } from "./commands/Timeline.ts";
 import { activity } from "./commands/Activity.ts";
 import { alerts } from "./commands/Alerts.ts";
 import { providers, connect } from "./commands/Connections.ts";
@@ -96,6 +108,13 @@ dh.pipe(
   Command.withSubcommands([
     send,
     trigger,
+    dev,
+    events,
+    example,
+    inspect,
+    replay,
+    scenario,
+    fixtures,
     providers,
     connect,
     mcp,
@@ -118,6 +137,12 @@ dh.pipe(
     alerts,
     listen,
     listener,
+    invitations,
+    usage,
+    billing,
+    views,
+    timeline,
+    attempt,
   ]),
   Command.run({ version: Version.version }),
   Failures.handled,

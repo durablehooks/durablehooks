@@ -13,6 +13,7 @@ import { describe, expect } from "bun:test";
 import { ServiceUnavailable } from "@durablehooks/api/Api";
 import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import * as Relay from "@durablehooks/api/Relay";
+import { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -170,10 +171,16 @@ const welcomes = (events: ReadonlyArray<Listen.Event>) =>
 
 const deliveryId = (n: number) =>
   DeliveryId.make(`dlv_01M8F0TE5CYABT9AWXMDS4RY${String(n).padStart(2, "0")}`);
-const jobFor = (n: number, url = `http://localhost:9/hooks/${n}`) =>
+const claimId = ClaimId.make("clm_01M8F0TE5CYABT9AWXMDS4RYV2");
+const jobFor = (
+  n: number,
+  url = `http://localhost:9/hooks/${n}`,
+  claim?: ClaimId,
+) =>
   new Relay.Job({
     job: new DispatchJob({
       deliveryId: deliveryId(n),
+      claimId: claim,
       requestId: RequestId.make("req_01M8F0TE5CYABT9AWXMDS4RYV2"),
       url,
       timeoutSeconds: 10,
@@ -381,7 +388,7 @@ describe("Listen.run", () => {
               connection.socket.send(
                 encodeDown(
                   index === 0 && jobs++ === 0
-                    ? jobFor(1, `http://localhost:${app.port}/hook`)
+                    ? jobFor(1, `http://localhost:${app.port}/hook`, claimId)
                     : new Relay.Nothing({}),
                 ),
               );
@@ -391,6 +398,7 @@ describe("Listen.run", () => {
                 encodeDown(
                   new Relay.Settled({
                     deliveryId: frame.deliveryId,
+                    claimId: frame.claimId,
                     status: "delivered",
                   }),
                 ),
@@ -425,6 +433,7 @@ describe("Listen.run", () => {
         expect(decodeUp(first)).toMatchObject({
           _tag: "Outcome",
           deliveryId: deliveryId(1),
+          claimId,
           outcome: { _tag: "Responded", status: 200 },
         });
         yield* Fiber.interrupt(fiber);
@@ -451,6 +460,7 @@ describe("Listen.run", () => {
                 encodeDown(
                   new Relay.Settled({
                     deliveryId: frame.deliveryId,
+                    claimId: frame.claimId,
                     status: "failed",
                   }),
                 ),

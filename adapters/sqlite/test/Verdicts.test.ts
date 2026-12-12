@@ -16,7 +16,7 @@ import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { it } from "@durablehooks/testing/it";
 import { asc, eq } from "drizzle-orm";
-import { DateTime, Effect, Ref } from "effect";
+import { DateTime, Effect, Ref, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { changeLog, requests as requestsTable } from "../src/schema.ts";
@@ -79,10 +79,11 @@ const failDelivery = (deliveryId: DeliveryId | undefined) =>
       return yield* Effect.die(new Error("no delivery was created"));
     }
     const deliveries = yield* Deliveries;
-    yield* deliveries.claim(deliveryId);
+    const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
     yield* deliveries.recordAttempt(
       {
         deliveryId,
+        claimId: job.claimId,
         startedAt: yield* DateTime.now,
         durationMillis: 5,
         outcome: new Responded({

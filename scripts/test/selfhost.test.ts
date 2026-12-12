@@ -24,6 +24,7 @@ test("the Apache distribution replaces hosted wiring and excludes the control pl
       expect(existsSync(join(root, path))).toBe(false);
     for (const path of [
       "apps/cli/src/main.ts",
+      "skills/durablehooks/SKILL.md",
       "apps/web/src/app/main.ts",
       "apps/api/src/ApiWorker.ts",
       "LICENSE",
