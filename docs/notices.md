@@ -174,11 +174,15 @@ the choice. `PUT /v1/settings/slack` takes the default channel's ID in
 `expectedRevision` from the choice shown when editing began (zero for
 the first save). A form missing any field must be reloaded. A stale save
 returns 409 so the operator can review the new routes before trying again.
-The Worker asks Slack for the channels again first, and refuses (400,
-saying which and why) one Slack does not list (it does not exist, is
-archived, or is private without the app in it) or one the app is not in:
-invite the app there first. Then it writes the choice inside the operator
-log, as `slack.channels`, so the operator audit tells it (below).
+To stop deploy notices when another channel has become unavailable,
+set only Deploys to Off. The Worker checks the revision and keeps the
+other three destinations exactly as saved, including unavailable channels.
+Clearing Usage or Alerts would send those notices to Default.
+
+For every other save, the Worker asks Slack for the channels again and
+refuses a channel that is missing or lacks the app (400). Invite the app
+there first. Both paths record the reason and revision in the operator
+log as `slack.channels` and check the revision again at write time.
 
 The choice is the service's own setting, so it is kept in the control
 database, `notice_channels` (`adapters/d1/src/ChannelChoicesD1.ts`): one

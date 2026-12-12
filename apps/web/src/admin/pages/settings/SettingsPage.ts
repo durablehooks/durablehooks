@@ -14,8 +14,8 @@
  * Worker would refuse it.
  *
  * Saving asks first, with a reason the log keeps, as every change does.
- * The Worker asks Slack for the channels again before it records the
- * choice, and a channel it refuses is said beside the drop-downs, with the
+ * Unless only Deploys is being switched off, the Worker checks the
+ * channels with Slack. A refusal appears beside the drop-downs, with the
  * one refused marked, and the question closed: the answer is another
  * channel, not another try. Any other failure stays in the question.
  *
@@ -501,7 +501,8 @@ export const SettingsPageNoDeps = Html.component({
         description:
           "Notices go to them within 30 seconds, starting with this change.",
         points: [
-          "A channel the app is not in is refused, and nothing changes.",
+          "Turning off Deploys alone keeps the other channels as saved.",
+          "For any other change, the app must be in every selected channel.",
           "Nothing already posted moves.",
         ],
         confirm: "Save channels",

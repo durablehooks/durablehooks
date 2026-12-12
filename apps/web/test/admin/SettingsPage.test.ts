@@ -421,6 +421,58 @@ describe("SettingsPage: the channels", () => {
 
 describe("SettingsPage: choosing the channels", () => {
   it.effect(
+    "turning off Deploys submits the saved ID of an unlisted Usage channel",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(SettingsPageNoDeps, props);
+        story.loaded(
+          "settings",
+          settings({
+            choice: new OperatorSlackChoice({
+              ...choice,
+              usage: { id: "C0USAGE001", name: "usage" },
+              deploys: { id: alerts.id, name: alerts.name },
+            }),
+          }),
+        );
+        story.loaded("history", none);
+        story
+          .send(
+            SettingsPageMessage.PickedChannel({
+              channel: "deploys",
+              value: "off",
+            }),
+          )
+          .send(SettingsPageMessage.ClickedSave())
+          .send(
+            SettingsPageMessage.SubmittedSaveForm({ reason: "Stop deploys" }),
+          )
+          .expectExact(ChooseSlack);
+        expect(story.pending[0]?.command.args).toEqual({
+          expectedRevision: 1,
+          growth: growth.id,
+          alerts: null,
+          usage: "C0USAGE001",
+          deploys: null,
+          reason: "Stop deploys",
+        });
+        const saved = new OperatorSlackChoice({
+          ...choice,
+          revision: 2,
+          usage: { id: "C0USAGE001", name: "usage" },
+          deploys: null,
+        });
+        story.resolve(
+          ChooseSlack,
+          SettingsPageMessage.SucceededChooseSlack({ choice: saved }),
+        );
+        story.loaded("settings", settings({ choice: saved }));
+        story.loaded("history", none);
+        expect(story.model.asking).toBe(false);
+      }),
+  );
+
+  it.effect(
     "asks first, with a reason, then saves the picks and reads them again",
     () =>
       Effect.gen(function* () {

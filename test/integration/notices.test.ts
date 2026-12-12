@@ -98,6 +98,7 @@ const outsideChannel = "C0OUTSIDE1";
  * two pages: an archived one is never listed, as Slack leaves it out when
  * asked.
  */
+let usageListed = true;
 const channelPages = [
   [
     { id: usageChannel, name: "usage", is_private: true, is_member: true },
@@ -160,7 +161,9 @@ const slack = Bun.serve({
       const page = form.get("cursor") === "page-2" ? 1 : 0;
       return Response.json({
         ok: true,
-        channels: channelPages[page],
+        channels: channelPages[page]?.filter(
+          (channel) => usageListed || channel.id !== usageChannel,
+        ),
         response_metadata: { next_cursor: page === 0 ? "page-2" : "" },
       });
     }
@@ -1516,6 +1519,70 @@ test(
       ),
     ).toHaveLength(0);
     expect(messagesAbout(runId).at(-1)?.text).toContain("failed to deploy");
+  }),
+  timeout,
+);
+
+test(
+  "turning off only Deploys preserves a missing Usage channel and records the change",
+  Effect.gen(function* () {
+    const cookie = yield* operatorSignedIn("chooser@example.test");
+    const stop = {
+      expectedRevision: 4,
+      growth: launchesChannel,
+      alerts: null,
+      usage: usageChannel,
+      deploys: null,
+    };
+    usageListed = false;
+    try {
+      const before = decodeSettings(
+        (yield* toAdmin("/v1/settings/slack", { cookie })).text,
+      );
+      expect(
+        before.channels.channels?.some(
+          (channel) => channel.id === usageChannel,
+        ),
+      ).toBe(false);
+      if (before.choice === null) return yield* Effect.die("No saved channels");
+      expect(before.choice.deploys?.id).toBe(growthChannel);
+      // Changing another route must still validate all selected channels.
+      expect(
+        (yield* choose(cookie, { ...stop, growth: growthChannel })).status,
+      ).toBe(400);
+      expect(
+        (yield* choose(cookie, { ...stop, usage: outsideChannel })).status,
+      ).toBe(400);
+      const stopped = yield* choose(cookie, stop, "Pause deployment updates");
+      expect(stopped.status).toBe(200);
+      expect((yield* choose(cookie, stop)).status).toBe(409);
+      const after = decodeSettings(
+        (yield* toAdmin("/v1/settings/slack", { cookie })).text,
+      );
+      expect(after.choice).toEqual({
+        ...before.choice,
+        revision: 5,
+        deploys: null,
+      });
+      const log = yield* toAdmin("/v1/log?action=slack.channels", { cookie });
+      expect(log.text).toContain("Pause deployment updates");
+      expect(log.text).toContain(
+        "v5 #launches, alerts there too, usage to #usage, deploys off",
+      );
+      const runId = "12345678903";
+      yield* handOver(deployNotice("started", "", runId));
+      yield* handOver(deployNotice("ended", "success", runId));
+      expect(postsAbout(runId)).toEqual([]);
+      expect(
+        (yield* choose(cookie, {
+          ...stop,
+          expectedRevision: 5,
+          deploys: deploysChannel,
+        })).status,
+      ).toBe(400);
+    } finally {
+      usageListed = true;
+    }
   }),
   timeout,
 );

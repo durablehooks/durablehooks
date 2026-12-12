@@ -254,6 +254,8 @@ edge).
   use the default channel unless given their own. Deploy notices are off
   until an operator chooses a channel for them. Each save records all four
   routes as a revision and rejects edits based on an older choice.
+  Turning off Deploys alone preserves the other saved channels even
+  when the app has lost access to them.
   Channel names and the reason for the change stay in the operator log.
   Older workers lose access to the original route at cutover. If a
   deploy changes channels mid-run, the original post stays unchanged.

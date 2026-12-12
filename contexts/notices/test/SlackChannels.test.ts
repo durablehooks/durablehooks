@@ -17,6 +17,7 @@ import {
   ListedChannel,
   refusalWords,
   SlackChannelId,
+  stopDeploysOnly,
 } from "../src/domain/SlackChannels.ts";
 
 const at = DateTime.makeUnsafe("2026-12-01T12:04:31Z");
@@ -89,6 +90,63 @@ describe("channelIdOf", () => {
       null,
       "C0GROWTH01",
     ]);
+  });
+});
+
+describe("stopDeploysOnly", () => {
+  const current = new ChannelChoice({
+    revision: 1,
+    growth,
+    alerts,
+    usage,
+    deploys,
+    at,
+    by: "op@example.com",
+  });
+  const stop = {
+    growth: growth.id,
+    alerts: alerts.id,
+    usage: usage.id,
+    deploys: null,
+  };
+
+  test("retains saved destinations even if the app no longer sees them", () => {
+    expect(stopDeploysOnly(current, stop)).toEqual({
+      _tag: "Chosen",
+      growth,
+      alerts,
+      usage,
+      deploys: null,
+    });
+    const defaults = new ChannelChoice({
+      ...current,
+      alerts: null,
+      usage: null,
+    });
+    expect(
+      stopDeploysOnly(defaults, { ...stop, alerts: null, usage: null }),
+    ).toEqual({
+      _tag: "Chosen",
+      growth,
+      alerts: null,
+      usage: null,
+      deploys: null,
+    });
+  });
+
+  test("first saves, no-ops and changes to any audience still require Slack validation", () => {
+    expect(stopDeploysOnly(null, stop)).toBeNull();
+    expect(
+      stopDeploysOnly(new ChannelChoice({ ...current, deploys: null }), stop),
+    ).toBeNull();
+    for (const change of [
+      { growth: alerts.id },
+      { alerts: null },
+      { usage: null },
+      { deploys: usage.id },
+    ]) {
+      expect(stopDeploysOnly(current, { ...stop, ...change })).toBeNull();
+    }
   });
 });
 
