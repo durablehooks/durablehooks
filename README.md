@@ -17,39 +17,28 @@ delivery, or [run the open-source stack yourself](SELFHOST.md).
 
 ## Try a failed delivery
 
-From this checkout with [the pinned Bun version](package.json), run
+With Node.js 22.18 or later and npm, run
 
-```sh
-bun install --filter durablehooks --frozen-lockfile --ignore-scripts
-bun examples/polar-slack/sandbox.js
+```bash
+npx durablehooks@latest demo
 ```
 
-Watch a signed [Polar subscription](examples/polar-slack/README.md) reach a
-handler, fail during a simulated Slack outage and succeed on replay. Another
-replay produces no second notification. No account or provider keys are needed.
+A temporary handler receives a signed Polar event and returns 503.
+Replay succeeds, the handler ignores a duplicate, and a tampered event
+gets 401. The demo needs no account, app or provider credentials.
+
+The [Polar to Slack example](examples/polar-slack/README.md) has the
+handler code and a simulated Slack outage you can reproduce locally.
 
 ## Try the CLI
 
-With Node.js 22.18 or later, npm and Git, paste this block into a POSIX shell.
-It uses the project's pinned Bun to build just the CLI, then installs
-`dh` globally. No cloud credentials or local stack are needed.
+Install `dh` to use it in your own project.
 
 ```bash
-(
-  set -e
-  cd "$(mktemp -d)"
-  git clone --depth 1 https://github.com/durablehooks/durablehooks.git .
-  npm exec --yes --package="$(node -p 'require("./package.json").packageManager')" -- sh -c 'bun install --filter durablehooks --frozen-lockfile --ignore-scripts && bun run build:dh'
-  npm install --global ./apps/cli/dist-npm --install-links
-)
-dh demo
+npm install -g durablehooks
 ```
 
-The demo starts a temporary app, replays a signed event after a 503 and
-checks duplicate and tampered requests. It leaves your project untouched.
-
-To try your own app, point the CLI at its webhook handler from the project
-directory. Adjust the port and path to match your app.
+From the project directory, choose a provider and your handler's local URL.
 
 ```bash
 dh dev stripe --to localhost:3000/billing
@@ -72,16 +61,16 @@ shape. Agents can use [the skill](skills/durablehooks/SKILL.md) or
 
 ## What it does
 
-- **Receive.** Give a provider an address and every webhook posted to it is
-  stored, byte for byte, before it is acknowledged, so nothing is lost
-  while your app is down.
+- **Receive.** Give your provider a webhook URL that keeps accepting events
+  during deploys and outages. Durablehooks records each accepted request
+  before acknowledging it.
 - **Verify.** Have a source check signatures from Stripe, GitHub, Shopify,
   Standard Webhooks and others, and hold back what fails.
 - **Deliver.** Route each source to one or more destinations, sign what is
   delivered, and retry failures on a schedule (ten attempts over about a
   day).
-- **Inspect and replay.** Search what arrived, follow each delivery's
-  attempts, and send anything again.
+- **Inspect and replay.** Find a request, inspect each endpoint's response
+  and replay a failed delivery without resending to the other endpoints.
 - **Develop locally.** `dh listen` delivers to an app on your own machine,
   and `dh trigger` sends signed test events.
 - **Config as code.** Routing lives in one TypeScript file in your repo:

@@ -331,6 +331,7 @@ describe("the home page", () => {
     const text = home.replace(/<[^>]+>/g, " ");
     for (const label of [
       "Free local testing. No account required.",
+      "npx durablehooks@latest demo",
       "dh dev stripe --to localhost:3000/billing",
       "dh trigger stripe invoice.paid",
       "dh replay latest",
@@ -340,9 +341,14 @@ describe("the home page", () => {
       "Polar or GitHub",
       "Automatic retries",
       "Signature mismatch",
-      "Order #842 unchanged",
-      "Replay billing",
-      "Both destinations delivered",
+      "View payload",
+      "Stripe-Signature",
+      "No deliveries",
+      "Replay delivery",
+      "Retry one endpoint without resending to the others.",
+      "2 of 2 delivered",
+      "dh mcp --dev",
+      "get_delivery",
     ]) {
       expect(text).toContain(label);
     }
@@ -361,10 +367,30 @@ describe("the home page", () => {
     }
     expect(text).not.toContain("npm install");
     const local = rendered.markdown.get("/docs/local-development.md")?.body;
-    expect(local).toContain("dh demo");
+    expect(local).toContain("npx durablehooks@latest demo");
+    expect(local).toContain("npm install -g durablehooks");
+    const cli = rendered.markdown.get("/docs/cli.md")?.body;
+    expect(cli).toContain("npm install -g durablehooks");
+    expect(cli).not.toContain("available from [source]");
     expect(local).toContain("dh trigger stripe invoice.paid --dev");
     expect(local).toContain("dh replay latest");
   });
+
+  it.effect(
+    "a visitor can inspect the request and replay the failed delivery on the page",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(HomePage, { links });
+        s.expect(
+          HtmlLocator.role("link", { name: "Inspect a request" }),
+        ).toHaveAttribute("href", links.receive);
+        s.expect(
+          HtmlLocator.role("link", { name: "Try a replay" }),
+        ).toHaveAttribute("href", links.deliver);
+        s.expect(Locator.attr("data-slot", "example-request")).toHaveCount(1);
+        s.expect(Locator.attr("data-slot", "example-delivery")).toHaveCount(1);
+      }),
+  );
 
   it.effect("draws the diagram, with a pulse on every wire", () =>
     Effect.gen(function* () {

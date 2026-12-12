@@ -4,12 +4,14 @@ Agreed on 2026-11-26, before the first line of product code. This is the
 reference for what Durablehooks is and why it is shaped the way it is. Change
 it in the same pull request as any change that contradicts it.
 
+See the [product direction](product.md) for who we serve, what makes
+managed delivery worth paying for and how we evaluate a change.
+
 ## What it is
 
-Durablehooks is a webhook platform built natively on Cloudflare: it receives
-webhooks, stores them, routes them and delivers them, retries the ones that
-fail and replays any of them on request. It runs whole on your own machine
-for development, and as a hosted service for real traffic.
+Durablehooks is a webhook platform for developers. Test signed events on
+localhost with the open-source CLI, then run the same handler in production
+with managed delivery or a self-hosted deployment.
 
 Start with an ordinary HTTP handler. A developer or their agent can send
 an example, inspect a failed attempt, fix the handler and replay the event

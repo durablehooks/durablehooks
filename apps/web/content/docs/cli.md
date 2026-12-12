@@ -9,7 +9,27 @@ a structured result, and a command that changes something says on
 standard error where it acted, as one line (`→ staging (env_01...) at
 https://api...`). `dh <command> --help` describes each command and flag.
 
-For local testing, [install the CLI](#install-the-cli) and [try a failed delivery](/docs/local-development). You can skip sign-in.
+## Install the CLI
+
+With Node.js 22.18 or later, install `dh` from npm.
+
+```bash
+npm install -g durablehooks
+```
+
+To try the demo first, run `npx durablehooks@latest demo`. No account or
+global installation is required.
+
+`dh demo` starts a temporary local handler, delivers a signed Polar event,
+replays it after a failure and checks duplicate and tampered requests. The
+handler uses a temporary directory and closes after the checks. It needs
+no account and leaves your project's `dh dev` session alone.
+
+`dh demo --json` returns `ok`, the source, event, temporary handler URL,
+steps, notifications and suggested commands. Each step has a delivery ID,
+HTTP status and handler outcome. The demo removes its history when it ends,
+so these IDs can't be used with `dh inspect`. A failed check exits with 1.
+[Try it with your own app](/docs/local-development#test-a-handler-without-an-account).
 
 ## Signing in
 
@@ -39,22 +59,6 @@ With `--json`, each prints one object:
 | `dh whoami` | `principal`, who the API takes you for, as the API answers it; `apiUrl`, where commands go; `environmentId`, or `null` when none is chosen |
 | `dh login`  | `apiUrl`; `signedIn`, `false` when the API has sign-in off; `email`; `environment`, the one selected, or `null`                            |
 | `dh logout` | `apiUrl`, the API it signed out of; `signedOut`, `false` with no session; `endedOnApi`, whether the API ended the session too              |
-
-## Install the CLI
-
-The development CLI is available from [source](https://github.com/durablehooks/durablehooks#try-the-cli).
-Follow the installation steps there, then run `dh demo` to try a delivery.
-
-`dh demo` starts a temporary local handler, delivers a signed Polar event,
-replays it after a failure and checks duplicate and tampered requests. The
-handler uses a temporary directory and closes after the checks. It needs
-no account and leaves your project's `dh dev` session alone.
-
-`dh demo --json` returns `ok`, the source, event, temporary handler URL,
-steps, notifications and suggested commands. Each step has a delivery ID,
-HTTP status and handler outcome. The demo removes its history when it ends,
-so these IDs can't be used with `dh inspect`. A failed check exits with 1.
-[Try it with your own app](/docs/local-development#test-a-handler-without-an-account).
 
 ## Development and delivery results
 

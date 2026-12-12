@@ -59,8 +59,21 @@ export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
             .children(hero.setup.label),
         ),
         h.div
-          .class(cn("mt-3.5 text-xs text-balance text-muted-foreground"))
-          .children(hero.note),
+          .class(
+            cn(
+              "mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-xs text-muted-foreground",
+            ),
+          )
+          .children(
+            h.code
+              .class(
+                cn(
+                  "rounded-md border bg-background px-2.5 py-1.5 text-foreground select-all",
+                ),
+              )
+              .children(hero.demo),
+            hero.note,
+          ),
         Diagram(h, options.links),
       ),
     );

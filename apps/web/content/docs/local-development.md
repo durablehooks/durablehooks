@@ -5,10 +5,10 @@ description: Simulate webhooks offline, then deliver real events to your app thr
 
 ## Try a failed delivery
 
-[Install the CLI](/docs/cli#install-the-cli) with Node.js 22.18 or later, then run
+With Node.js 22.18 or later and npm, run
 
 ```bash
-dh demo
+npx durablehooks@latest demo
 ```
 
 A temporary app on your machine receives a signed Polar subscription event.
@@ -22,7 +22,17 @@ You don't need a public URL, an account or a provider key.
 | 401      | The app rejected a request with a changed body.                         |
 
 The demo uses its own development key and history and removes them when it
-finishes. Run `dh demo --json` to check the results from a script.
+finishes. Add `--json` for a script.
+
+## Use dh in a project
+
+The demo runs once through `npx`. To use the `dh` commands below, install
+the CLI and open a terminal in your app's directory.
+
+```bash
+npm install -g durablehooks
+```
+
 [Try your own handler](#test-a-handler-without-an-account) or
 [use a coding agent](#with-a-coding-agent).
 
