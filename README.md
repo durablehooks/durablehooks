@@ -51,7 +51,7 @@ nothing. The service is written in TypeScript with [Effect](https://effect.websi
 and deployed with [Alchemy](https://alchemy.run).
 
 [docs/definition.md](docs/definition.md) records the design and the
-reasoning behind it, and [AGENTS.md](AGENTS.md) maps the code.
+reasoning behind it, and [the architecture guide](docs/architecture.md) maps the code.
 
 ## Running it locally
 

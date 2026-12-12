@@ -26,7 +26,7 @@
  * person asks again, as the page says to.
  *
  * The page is the dashboard's, which may connect only to its own origin
- * (AGENTS.md, "The dashboard runs under a content security policy"), so
+ * (docs/pitfalls.md, "The dashboard runs under a content security policy"), so
  * apart from its font it must fetch nothing from anywhere else.
  *
  * Proven a layer down: the page's headers refuse framing and its policy

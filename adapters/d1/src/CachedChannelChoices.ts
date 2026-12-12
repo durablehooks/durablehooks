@@ -9,7 +9,7 @@
  * it lasts as long as the isolate. It keeps only finished answers: each
  * request that finds it stale reads the database itself, rather than wait
  * on another request's read, since workerd does not let one request finish
- * I/O that another started (AGENTS.md, "A request never waits on work
+ * I/O that another started (docs/pitfalls.md, "A request never waits on work
  * another request started"). So an isolate may read more than once in 30
  * seconds; the bound on how stale the choice is still holds.
  *

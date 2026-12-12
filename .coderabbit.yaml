@@ -1,5 +1,5 @@
-# CodeRabbit reviews beside CI, never in its way (AGENTS.md, "To finish,
-# push and read CI"). A pull request merges when CI passes; what CodeRabbit
+# CodeRabbit reviews beside CI, never in its way (.claude/skills/ship/SKILL.md).
+# A pull request merges when CI passes; what CodeRabbit
 # finds is put right in a follow-up. Its findings have been worth having
 # (a prod secret overwritten from a .env, an invitation's role replaced
 # from below, a code's guess limit not held), but a review takes about ten

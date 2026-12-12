@@ -810,7 +810,7 @@ So each handler gets a test that reaches it.
 Two things to stay away from. `Alchemy.makeCallback` and `scheduleEvent`
 keep their own jobs on the object's native alarm **[read]**: used in the
 environment object they would move the sweep's wake-up, which is the thing
-AGENTS.md forbids. And Alchemy's RPC transport insists on owning the
+docs/pitfalls.md forbids. And Alchemy's RPC transport insists on owning the
 auto-response pair **[read]**, so it cannot share an object with this
 heartbeat.
 
