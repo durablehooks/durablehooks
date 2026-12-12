@@ -117,104 +117,40 @@ export const footerLinks: ReadonlyArray<NavItem> = [
 
 // ---- Home page ----
 
-/** What Durablehooks is, in one line: under the headline, and the page's description. */
+/** The site's introduction, also used by answer engines. */
 export const tagline =
-  "Test signed webhooks on localhost with your coding agent or CLI. Receive, verify, retry and replay production deliveries with Durablehooks.";
+  "Test signed webhooks on localhost with the CLI or your coding agent. Durablehooks verifies, stores and retries webhooks in production.";
 
-/** The home page's title and description, for a browser and a search engine. */
 export const homeHead = {
-  title: "Durablehooks · Test webhooks locally and deliver them reliably",
+  title: "Durablehooks · Webhook testing and delivery",
   description: tagline,
 } as const;
 
-/** The invitation to start, on the hero, the closing band and the Free plan. */
-export const startFree: Action = {
-  label: "Connect your app",
-  link: "quickstart",
-};
-
-/** What starting costs, under each invitation to start. */
-export const startFreeNote =
-  "Managed accounts are by invitation. Local testing is open to everyone.";
-
 /** The diagram shows both sides of the same delivery. */
 export const hero = {
-  headline: "Webhooks you can ",
-  accent: "replay.",
-  lede: "Test a signed webhook on localhost. Fix your handler. Replay the event.",
-  scope: "In production, we store each webhook and retry failed deliveries.",
+  headline: "Webhooks from localhost ",
+  accent: "to production.",
+  lede: "Test signed webhooks with the CLI or your coding agent.",
+  scope: "Durablehooks stores incoming webhooks and retries failed deliveries.",
   start: { label: "Try it locally", link: "localDocs" },
   setup: { label: "Set up with an agent", link: "agent" },
-  note: "No account needed locally · Managed access by invitation",
+  note: "Free local testing. No account required.",
   shortcuts: [
-    { icon: "ChartGantt", label: "Trace deliveries", link: "inspect" },
-    { icon: "Replay", label: "Replay failures", link: "deliver" },
-    { icon: "Terminal", label: "Test locally", link: "local" },
-  ],
-  proof: [
-    {
-      icon: "Globe",
-      title: "Stored before we acknowledge",
-      body: "Your provider gets a response even when your app is down.",
-      link: "receiving",
-    },
-    {
-      icon: "ShieldCheck",
-      title: "Signature checks",
-      body: "Block forged events before they reach your app.",
-      link: "verification",
-    },
-    {
-      icon: "Refresh",
-      title: "Automatic retries",
-      body: "Recover from downtime, then replay any misses.",
-      link: "retries",
-    },
+    { icon: "ChartGantt", label: "Inspect a request", link: "inspect" },
+    { icon: "Replay", label: "Try a replay", link: "deliver" },
+    { icon: "Terminal", label: "See the CLI", link: "local" },
   ],
 } as const;
 
-export const setupMethods = [
-  {
-    title: "Coding agent",
-    steps: [
-      "Give your agent the local setup prompt and the event you want to handle.",
-      "Ask it to test a valid signature, a tampered body and a duplicate. Check the result in your app.",
-      "For a hosted route, choose Copy agent prompt in Get started and review the destination before going live.",
-    ],
-    link: "agent",
-    action: "Get the local setup prompt",
-  },
-  {
-    title: "Terminal",
-    steps: [
-      "Point dh dev at your local handler and choose a sample with dh events.",
-      "Trigger the event, check the response and replay it after each change.",
-      "When you need real events, connect a hosted source and run dh listen.",
-    ],
-    link: "localDocs",
-    action: "Test your handler",
-  },
-  {
-    title: "Dashboard",
-    steps: [
-      "In Get started, choose Test event, then Send test event.",
-      "Enter your public URL and choose Connect.",
-      "Open the timeline to see your app’s response. Choose Copy for agent to share the delivery status without the payload.",
-    ],
-    link: "quickstart",
-    action: "Follow the dashboard steps",
-  },
-] as const;
-
-export const providersHeading = "Bring your own webhook source";
+export const providersHeading = "Connect your webhook providers";
 export const providersNote =
-  "Connect Polar or GitHub with browser approval. For other services, register your Durablehooks URL with the provider and configure its signature check.";
+  "Connect Polar and GitHub with sign-in, or give any webhook sender a Durablehooks URL.";
 
 /** An abbreviated transcript of two attempts at the same local delivery. */
 export const tools = {
-  heading: "Reproduce the failure on localhost.",
-  lede: "Trigger a signed Stripe invoice without making a payment. Use a built-in example or your own JSON. Your agent can inspect the response and rerun the same event after a fix.",
-  more: { label: "Try the local walkthrough", link: "localDocs" },
+  heading: "Test against your own app",
+  lede: "Send a signed Stripe event to localhost without making a payment. Fix the handler, then replay the same event.",
+  more: { label: "Try the demo", link: "localDocs" },
   resources: [
     { label: "Agent setup", link: "agent" },
     { label: "CLI reference", link: "cli" },
@@ -237,43 +173,41 @@ export interface Reason {
 
 /** "Ready for real traffic": what it is built on, and that it is open source. */
 export const production = {
-  heading: "Keep receiving while your app is down.",
-  lede: "Point the provider at Durablehooks and keep the same HTTP handler in production.",
+  heading: "Managed or self-hosted",
+  lede: "Keep the same HTTP handler whichever you choose.",
   reasons: [
     {
       brand: "cloudflare",
       title: "Managed delivery",
-      body: "Cloudflare Durable Objects store each request before we acknowledge it.",
+      body: "We save the webhook before replying to the provider, even when your app is offline.",
       items: [
-        "Accepts webhooks while your app is down",
-        "Isolated storage for every environment",
+        "Automatic retries and manual replay",
+        "Separate storage for each environment",
         "At-least-once delivery",
       ],
     },
     {
       brand: "github",
       title: "Open-source core",
-      body: "Self-host the Apache-2.0 core on Cloudflare. Cloud features use the Elastic License 2.0.",
+      body: "The core is licensed under Apache 2.0. Cloud features use the Elastic License 2.0.",
       items: [
-        "Every line on GitHub",
-        "The same dashboard, API and CLI",
-        "No lock-in",
+        "Source code on GitHub",
+        "Dashboard, API and CLI",
+        "Routing in a TypeScript config file",
       ],
     },
   ] satisfies ReadonlyArray<Reason>,
 } as const;
 
-/** The last band of the home page: one more invitation to start. */
+/** The local path is open to everyone. The hosted path needs an invite. */
 export const closing = {
-  heading: "Ready for real webhooks?",
-  note: startFreeNote,
-  start: startFree,
+  heading: "Connect your first webhook",
+  note: "Managed access is by invitation.",
+  start: { label: "Connect your app", link: "quickstart" } satisfies Action,
   pricing: { label: "View pricing", link: "pricing" } satisfies Action,
 } as const;
 
-// ---- Not found ----
-
-/** The page for any address the site does not have. */
+/** A missing page offers a route back home. */
 export const notFound = {
   title: "Page not found · Durablehooks",
   kicker: "404",
@@ -303,7 +237,7 @@ export const providers: ReadonlyArray<BrandKey> = [
 ];
 
 /**
- * Where a failure alert is sent, in the "Get alerted on failures" tile:
+ * Where a failure alert is sent, in the "Failure alerts" tile:
  * the workspace's members by mail, and a Slack incoming webhook.
  */
 export const alertChannels: ReadonlyArray<Mark> = [
@@ -385,13 +319,13 @@ export const receive: FeatureBand = {
   id: "receive",
   direction: "in",
   kicker: { icon: "ArrowDownLeft", text: "Receive" },
-  heading: "Verify before you deliver.",
-  lede: "Turn on signature checks for Stripe, GitHub or Shopify. Hold invalid requests for review before they can change an order.",
+  heading: "Verify incoming webhooks",
+  lede: "Check the provider’s signature before the event reaches your app. Invalid requests stay on hold for review.",
   tiles: [
     {
       icon: "Split",
-      title: "Route and fan out",
-      body: "Send each source to one destination or to many.",
+      title: "Route by source",
+      body: "Send Stripe events to your API and audit log, and GitHub events to your deploy service.",
       preview: lines(
         line(bold("stripe"), arrow, clip("api.acme.dev")),
         line(bold("stripe"), arrow, clip("audit.acme.dev")),
@@ -400,8 +334,8 @@ export const receive: FeatureBand = {
     },
     {
       icon: "Search",
-      title: "Search every payload",
-      body: "Find a webhook by a value in its body or headers.",
+      title: "Find a webhook",
+      body: "Search request bodies and headers for an order or customer ID.",
       preview: lines(
         line(clip("data.object.customer:cus_8x2f")),
         line(
@@ -421,7 +355,7 @@ export const receive: FeatureBand = {
     {
       icon: "ScanSearch",
       title: "Inspect every request",
-      body: "Payload, headers, response and timing, live.",
+      body: "See what arrived, how your app responded and how long it took.",
       preview: { _: "live" },
     },
   ],
@@ -431,15 +365,15 @@ export const deliver: FeatureBand = {
   id: "deliver",
   direction: "out",
   kicker: { icon: "ArrowUpRight", text: "Deliver" },
-  heading: "Replay only what failed.",
-  lede: "Billing went down, but the audit log got the event. After the fix, replay billing without writing to the log twice.",
+  heading: "Replay a failed delivery",
+  lede: "Billing was down when Stripe sent an invoice. Send it to billing again and leave the audit log alone.",
   tiles: [
     {
       icon: "Refresh",
-      title: "Retry failures automatically",
+      title: "Automatic retries",
       // The schedule's waits run from 30 seconds to 8 hours, nine in a day
       // (`RetrySchedule.ts`); a destination may set its own count, 0 to 20.
-      body: "Nine retries over a day, or as many as a destination sets. Retry-After is respected.",
+      body: "Set a retry limit for each destination. We respect Retry-After.",
       preview: lines(
         line(
           dot("failed"),
@@ -467,22 +401,17 @@ export const deliver: FeatureBand = {
     {
       icon: "Signature",
       title: "Signed deliveries",
-      body: "A secret per destination, so your app knows it came from us.",
+      body: "Use a separate signing secret for each destination.",
       preview: lines(
         line(clip("webhook-signature")),
         line(clip("v1,K5oZfzN95Z9UVu1EsfQmfVNQ…")),
-        line(
-          dot("delivered"),
-          bold("Signed"),
-          spacer,
-          faint("secret rolls without downtime"),
-        ),
+        line(dot("delivered"), bold("Signed"), spacer, faint("Key rotation")),
       ),
     },
     {
       icon: "BellRing",
-      title: "Get alerted on failures",
-      body: "Failures grouped into issues, sent by email and to Slack.",
+      title: "Failure alerts",
+      body: "Group related failures into one issue and get alerts by email or in Slack.",
       preview: lines(
         line(
           dot("failed"),
@@ -534,9 +463,9 @@ export interface Plan {
 }
 
 export const pricing = {
-  heading: "Start free, scale as you grow",
-  lede: "Local testing is free without an account. Managed access is by invitation and includes storage, retries and replay. Environments share the workspace allowance. Prices are in USD before tax.",
-  preview: "Plan preview. Paid checkout is unavailable on this deployment.",
+  heading: "Webhook delivery pricing",
+  lede: "Test locally for free. Managed plans include storage, retries and replay. Usage is shared across your workspace.",
+  preview: "Preview only. Paid checkout is unavailable.",
   live: "Workspace owners can choose a plan in Settings → Usage.",
 } as const;
 
@@ -571,7 +500,7 @@ const card = (plan: Billing.Plan, name: string, blurb: string): Plan => ({
   ],
 });
 export const plans: ReadonlyArray<Plan> = [
-  card(Billing.free, "Free", "For trying out a webhook integration."),
-  card(Billing.pro, "Pro", "For teams running webhooks in production."),
-  card(Billing.scale, "Scale", "For high volume and longer history."),
+  card(Billing.free, "Free", "For your first integration."),
+  card(Billing.pro, "Pro", "For production apps."),
+  card(Billing.scale, "Scale", "For higher volume and longer history."),
 ];

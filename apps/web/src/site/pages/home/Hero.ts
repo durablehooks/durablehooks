@@ -27,7 +27,7 @@ export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
           .children(
             hero.headline,
             h.span
-              .class(cn("spectrum bg-clip-text text-transparent"))
+              .class(cn("spectrum bg-clip-text text-transparent md:block"))
               .children(hero.accent),
           ),
         h.p

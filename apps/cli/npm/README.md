@@ -15,11 +15,12 @@ This installs `dh` (and the same command as `durablehooks`).
 
 ## Try a local handler
 
-`dh demo` runs the whole loop on a temporary handler of its own: a signed
-event fails, is replayed, notifies once, and a duplicate and a tampered
-body are turned away. It needs no account or network and keeps nothing.
+Run `dh demo` to replay a signed Polar event after a simulated outage.
+The temporary app sends one notification, ignores a duplicate and rejects
+a tampered event. The demo runs offline without an account.
 
-Then start your HTTP handler, then run these commands from your project.
+To test your own HTTP handler, start it on port 3000 and run these commands
+from your project.
 
 ```bash
 dh dev demo --to localhost:3000/webhooks

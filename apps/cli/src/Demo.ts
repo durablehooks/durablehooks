@@ -61,7 +61,7 @@ export type Report = typeof Report.Type;
 /** What to run next, against the person's own handler and for their agent. */
 export const next: ReadonlyArray<string> = [
   "dh dev polar --to localhost:3000/webhooks",
-  "dh trigger polar subscription.active",
+  "dh trigger polar subscription.active --dev",
   "dh inspect latest",
   "dh replay latest",
   "dh mcp --dev",
@@ -116,7 +116,14 @@ const notifies = Schema.decodeUnknownOption(Schema.fromJsonString(Notifies));
 const bodyOf = (request: IncomingMessage) =>
   new Promise<Uint8Array>((resolve, reject) => {
     const chunks: Array<Buffer> = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    // The fixture is small. Bound the listener even if another local
+    // process sends an unrelated request while the demo is running.
+    let bytes = 0;
+    request.on("data", (chunk: Buffer) => {
+      bytes += chunk.byteLength;
+      if (bytes > 64 * 1024) request.destroy(new Error("Demo body too large"));
+      else chunks.push(chunk);
+    });
     request.on("end", () => resolve(Buffer.concat(chunks)));
     request.on("error", reject);
   });
@@ -145,7 +152,11 @@ export const handler = Effect.fn("Demo.handler")(
       for (const [name, value] of Object.entries(request.headers))
         if (typeof value === "string") headers[name] = value;
       const check = await run(
-        scheme.verify({ headers, body }, [key.success], DateTime.nowUnsafe()),
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            scheme.verify({ headers, body }, [key.success], now),
+          ),
+        ),
       );
       if (check.verdict._tag !== "Verified") return "rejected";
       const id = headers["webhook-id"] ?? "";
@@ -167,6 +178,10 @@ export const handler = Effect.fn("Demo.handler")(
       rejected: 401,
     };
     const server = createServer((request, response) => {
+      if (request.method !== "POST" || request.url !== "/webhooks") {
+        response.writeHead(404).end();
+        return;
+      }
       decide(request).then(
         (handled) => {
           state.handled.push(handled);
@@ -191,8 +206,8 @@ export const handler = Effect.fn("Demo.handler")(
       }),
       () =>
         Effect.callback<void>((resume) => {
-          server.closeAllConnections();
           server.close(() => resume(Effect.void));
+          server.closeAllConnections();
         }),
     );
     return {
@@ -233,18 +248,18 @@ export const run = Effect.fn("Demo.run")(function* (parent: string) {
     });
   });
   const first = yield* Dev.send({ source, event }, project);
-  yield* take("Handler down, signed delivery recorded", first);
+  yield* take("App unavailable. Saved the signed event.", first);
   yield* app.restore;
   yield* take(
-    "Handler restored, same delivery replayed and notified",
+    "App back online. Replayed the event and sent one notification.",
     yield* Dev.replay(first.id, project),
   );
   yield* take(
-    "Same delivery replayed again, duplicate ignored",
+    "Replayed again. The app ignored the duplicate.",
     yield* Dev.replay(first.id, project),
   );
   yield* take(
-    "Tampered body, signature rejected",
+    "Changed the body. The app rejected the signature.",
     yield* Dev.send({ source, event, fault: "tampered" }, project),
   );
   const notifications = yield* app.notifications;
@@ -255,6 +270,7 @@ export const run = Effect.fn("Demo.run")(function* (parent: string) {
     [401, "rejected"],
   ];
   const ok =
+    steps.length === expected.length &&
     notifications.length === 1 &&
     steps.every(
       (step, i) =>

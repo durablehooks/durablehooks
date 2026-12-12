@@ -52,6 +52,7 @@ test("passes without the config directory, and leaves nothing in its parent dire
       Demo.run(parent).pipe(Effect.provide(noConfigDirectory)),
     );
     expect(report.ok).toBe(true);
+    expect(report.next).toContain("dh trigger polar subscription.active --dev");
     expect(report.notifications).toHaveLength(1);
     expect(await readdir(parent)).toEqual([]);
     expect(await refused(report.handler)).toBe(true);

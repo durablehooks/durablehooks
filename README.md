@@ -9,10 +9,10 @@
 
 **Test webhooks locally. Keep them moving in production.**
 
-Durablehooks receives the webhooks other services send you, stores every
-one, checks the provider's signature, and delivers it to your app, retrying
-when it fails. You can see each webhook as it arrived and what happened
-when it was sent on.
+Test signed webhooks on localhost with the CLI or a coding agent. In
+production, Durablehooks stores incoming webhooks, checks signatures
+when configured and retries failed deliveries. Inspect each attempt and
+replay the event to the destination that missed it.
 
 **[durablehooks.com](https://durablehooks.com)** · [Docs](https://durablehooks.com/docs) · [Quickstart](https://durablehooks.com/docs/quickstart)
 
@@ -43,11 +43,14 @@ It uses the project's pinned Bun to build just the CLI, then installs
   npm exec --yes --package="$(node -p 'require("./package.json").packageManager')" -- sh -c 'bun install --filter durablehooks --frozen-lockfile --ignore-scripts && bun run build:dh'
   npm install --global ./apps/cli/dist-npm --install-links
 )
-dh dev --help
+dh demo
 ```
 
-In the same shell, point it at a running handler. For a signed source,
-configure your app with the development key file printed by `dh dev`.
+The demo starts a temporary app, replays a signed event after a 503 and
+checks duplicate and tampered requests. It leaves your project untouched.
+
+To try your own app, run `dh dev` from its project directory, then start
+the app with the development signing key that command points to.
 
 ```bash
 dh dev stripe --to localhost:3000/billing
@@ -57,8 +60,7 @@ dh inspect latest --json
 dh dev --stop
 ```
 
-No handler yet? [Run the disposable test server](https://durablehooks.com/docs/local-development)
-to reproduce a failure from your terminal.
+[Local development](https://durablehooks.com/docs/local-development) covers signatures, failure cases and replay.
 [PostHog](examples/posthog/README.md) shows how to use your own event
 shape. Agents can use [the skill](skills/durablehooks/SKILL.md) or
 `dh mcp --dev` in the same working directory.

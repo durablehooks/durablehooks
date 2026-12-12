@@ -368,6 +368,9 @@ describe.skipIf(skipped)("the package npm would install", () => {
         expect(duplicate?.delivery).toBe(failed?.delivery ?? "");
         expect(tampered?.delivery).not.toBe(failed?.delivery);
         expect(result.notifications).toHaveLength(1);
+        expect(result.next).toContain(
+          "dh trigger polar subscription.active --dev",
+        );
         expect(result.next.join("\n")).toContain(
           "dh dev polar --to localhost:3000/webhooks",
         );
@@ -383,6 +386,11 @@ describe.skipIf(skipped)("the package npm would install", () => {
       expect(human).toContain("401");
       expect(human).toContain("dh dev polar --to localhost:3000/webhooks");
       expect(human).toContain("dh mcp --dev");
+      expect(human).toContain("dh trigger polar subscription.active --dev");
+      expect(human).toContain("DURABLEHOOKS_SIGNING_SECRET");
+      expect(
+        human.split("\n").filter((line) => line.trim().startsWith("dh ")),
+      ).toContain("  dh dev polar --to localhost:3000/webhooks");
       expect(contacted).toEqual([]);
       expect(await snapshot()).toEqual(before);
       expect(await readdir(temporary)).toEqual([]);

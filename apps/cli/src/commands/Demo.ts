@@ -14,19 +14,16 @@ const describe = (r: Demo.Report) =>
     "",
     ...r.steps.map((step) => String(step.status ?? "—").padEnd(5) + step.says),
     "",
-    r.notifications.length === 1
-      ? "One notification: " + r.notifications[0]
-      : r.notifications.length + " notifications, expected one.",
     r.ok
-      ? "Demo passed. Its handler, key and history are gone."
-      : "Demo failed. Its handler, key and history are gone.",
+      ? "Demo passed. One notification, no duplicates."
+      : "Demo failed. Expected one notification and the four responses above.",
     "",
-    "Next, with your handler on port 3000:",
-    "  " + r.next[0] + "   prints the key to verify with",
+    "Try it with your own handler on port 3000",
+    "  " + r.next[0],
+    "  # Start your app with the DURABLEHOOKS_SIGNING_SECRET export from dh dev.",
     ...r.next.slice(1, 4).map((line) => "  " + line),
-    "For an agent in that project: " +
-      r.next[4] +
-      ", or --json on any command.",
+    "",
+    "For a coding agent, run " + r.next[4] + " in the same project.",
   ].join("\n");
 
 export const demo = Command.make(
@@ -34,7 +31,7 @@ export const demo = Command.make(
   {},
   Effect.fn(function* () {
     yield* Console.error(
-      "Local demo in a temporary directory: no account, project files or network.",
+      "Local demo · Temporary handler and signing key · No account needed",
     );
     const report = yield* Demo.run(tmpdir());
     yield* show(Demo.Report, report, describe);
@@ -42,6 +39,6 @@ export const demo = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "See a signed webhook fail, replay and notify once, on a local handler of its own",
+    "Try a signed webhook, failure and replay on a temporary local handler",
   ),
 );
