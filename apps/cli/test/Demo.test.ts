@@ -52,6 +52,34 @@ test("only dh demo leaves out the update check", () => {
   expect(Demo.requested([])).toBe(false);
 });
 
+test("the next steps never replay a delivery that may have succeeded", () => {
+  // Against a person's own handler the trigger can pass, and replaying a
+  // pass runs its side effects again. A failed send names its own replay.
+  expect(Demo.next.join("\n")).not.toContain("dh replay");
+  expect(Demo.next).toContain("dh trigger polar subscription.active --dev");
+  expect(Demo.next).toContain(
+    "dh trigger polar subscription.active --dev --fault tampered",
+  );
+});
+
+test("run through npx, the demo knows dh is not installed", () => {
+  const global = "/usr/local/lib/node_modules/durablehooks/main.js";
+  const fetched =
+    "/Users/a/.npm/_npx/99b1dbc73013906e/node_modules/durablehooks/main.js";
+  expect(Demo.fromNpx({ npm_command: "exec" }, fetched)).toBe(true);
+  expect(Demo.fromNpx({ npm_lifecycle_event: "npx" }, global)).toBe(true);
+  expect(Demo.fromNpx({}, fetched)).toBe(true);
+  expect(
+    Demo.fromNpx(
+      {},
+      "C:\\Users\\a\\AppData\\Local\\npm-cache\\_npx\\1\\node_modules\\durablehooks\\main.js",
+    ),
+  ).toBe(true);
+  expect(Demo.fromNpx({}, global)).toBe(false);
+  expect(Demo.fromNpx({ npm_lifecycle_event: "test" }, global)).toBe(false);
+  expect(Demo.fromNpx({}, undefined)).toBe(false);
+});
+
 test("passes without the config directory, and leaves nothing in its parent directory", async () => {
   const parent = await mkdtemp(join(tmpdir(), "dh-demo-test-"));
   try {

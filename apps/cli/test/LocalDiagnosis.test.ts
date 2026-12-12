@@ -18,21 +18,20 @@ const facts = (
   ...over,
 });
 
-test("a 503 says the handler is not ready and suggests reading its answer on a terminal only", () => {
+test("a 503 says the handler is not ready and points at its logs, not at another send", () => {
   const found = LocalDiagnosis.diagnose(facts());
   expect(found.hint).toContain("not ready");
+  expect(found.hint).toContain("logs");
+  // The replay is the retry once the handler is ready. It runs the
+  // handler again, so it is never offered as the way to read why.
   expect(found.next).toBe("dh replay " + id);
-  expect(LocalDiagnosis.forTerminal(found.next, facts())).toBe(
-    "dh replay " + id + " --response",
-  );
 });
 
-test("a status whose answer rarely explains it does not suggest reading the answer", () => {
+test("a missing route asks for the right address", () => {
   const gone = facts({ attempts: [{ status: 404, error: null }] });
   const found = LocalDiagnosis.diagnose(gone);
   expect(found.hint).toContain("localhost:3000/billing");
   expect(found.next).toBe("dh dev");
-  expect(LocalDiagnosis.forTerminal(found.next, gone)).toBe("dh dev");
 });
 
 test("a refused signature points at the key for a signed source and the preset for an unsigned one", () => {
@@ -63,16 +62,55 @@ test("the latest attempt decides, so a fixed handler is not told about an earlie
   );
 });
 
-test("a pass moves the test on: a duplicate when unsigned, the control after a faulted pass", () => {
-  expect(
+test("a pass is never followed by replaying it, which would run its side effects again", () => {
+  const passes: ReadonlyArray<Partial<LocalDiagnosis.Facts>> = [
+    { preset: null },
+    { preset: null, event: "custom" },
+    { preset: "standard-webhooks", source: "analytics", event: "custom" },
+    { preset: "stripe" },
+    { preset: "gitlab", source: "gitlab", event: "push" },
+    { fault: "tampered", attempts: [{ status: 401, error: null }] },
+    {
+      fault: "tampered",
+      event: "custom",
+      attempts: [{ status: 401, error: null }],
+    },
+  ];
+  for (const over of passes) {
+    const next = LocalDiagnosis.diagnose(
+      facts({ ok: true, attempts: [{ status: 204, error: null }], ...over }),
+    ).next;
+    expect(next ?? "", JSON.stringify(over)).not.toContain("dh replay");
+  }
+});
+
+test("a pass moves the test on: a stated duplicate when unsigned, a bad signature when signed", () => {
+  const pass = (over: Partial<LocalDiagnosis.Facts>) =>
     LocalDiagnosis.diagnose(
-      facts({
-        ok: true,
-        preset: null,
-        attempts: [{ status: 204, error: null }],
-      }),
-    ).next,
-  ).toBe("dh replay " + id);
+      facts({ ok: true, attempts: [{ status: 204, error: null }], ...over }),
+    ).next;
+  // The duplicate is a new event sent twice, so the command says what it tests.
+  expect(pass({ preset: null })).toBe(
+    "dh trigger stripe invoice.paid --dev --repeat 2",
+  );
+  // A custom body is not kept in a command, and an unsigned sample has no
+  // identity a handler could deduplicate on.
+  expect(pass({ preset: null, event: "custom" })).toBeUndefined();
+  // A signed custom source is checked with a sample body: the signature is
+  // refused before the body matters.
+  expect(
+    pass({
+      preset: "standard-webhooks",
+      source: "analytics",
+      event: "custom",
+    }),
+  ).toBe(
+    `dh trigger analytics --dev --data '{"hello":"world"}' --fault tampered`,
+  );
+  // A token covers no body, so tampering proves nothing for it.
+  expect(pass({ preset: "gitlab", source: "gitlab", event: "push" })).toBe(
+    "dh trigger gitlab push --dev --fault unsigned",
+  );
   expect(
     LocalDiagnosis.diagnose(
       facts({
@@ -113,7 +151,5 @@ test("a connection error or a fault is not explained twice", () => {
   });
   const found = LocalDiagnosis.diagnose(faulted);
   expect(found.hint).toBeUndefined();
-  expect(LocalDiagnosis.forTerminal(found.next, faulted)).toBe(
-    "dh replay " + id,
-  );
+  expect(found.next).toBe("dh replay " + id);
 });

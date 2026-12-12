@@ -9,7 +9,6 @@ import { bind, nearest, selectCommand } from "../DevelopmentProject.ts";
 import * as Dev from "../Development.ts";
 import { problem } from "../CommandResult.ts";
 import * as LocalAnswer from "../LocalAnswer.ts";
-import * as LocalDiagnosis from "../LocalDiagnosis.ts";
 import * as Project from "../ProjectFixtures.ts";
 import {
   show,
@@ -29,18 +28,10 @@ const target = Effect.flatMap(nearest, ({ root }) =>
   Console.error("Local simulation in " + root),
 );
 // Each thing once, for people who hear every line: the hint and sent header
-// names only when the result failed, and one next command.
-// With the answer already shown below, the next command is the plain one.
-const describe = (r: Dev.Summary, answered = false) => {
+// names only when the result failed, and one next command
+// (`LocalDiagnosis.ts`), the same one --json and the agent tools give.
+const describe = (r: Dev.Summary) => {
   const last = r.attempts.at(-1);
-  const next = answered
-    ? r.next
-    : LocalDiagnosis.forTerminal(r.next, {
-        id: r.id,
-        fault: r.fault ?? null,
-        ok: r.ok,
-        attempts: r.attempts,
-      });
   return [
     r.source + " · " + r.event + " · " + r.id,
     ...(r.fault === undefined
@@ -64,7 +55,7 @@ const describe = (r: Dev.Summary, answered = false) => {
     ...(!r.ok && last?.sentHeaders !== undefined
       ? ["Sent headers: " + last.sentHeaders.join(", ")]
       : []),
-    ...(next === undefined ? [] : ["Next: " + next]),
+    ...(r.next === undefined ? [] : ["Next: " + r.next]),
   ].join("\n");
 };
 /** `--response`: a developer's request to read one local answer. */
@@ -92,9 +83,7 @@ export const report = Effect.fn("Development.report")(function* (
 ) {
   const r = run.summary;
   yield* Console.error("Local simulation → " + new URL(to).href);
-  yield* show(Dev.Summary, r, (shown) =>
-    describe(shown, run.answer !== undefined),
-  );
+  yield* show(Dev.Summary, r, describe);
   if (run.answer !== undefined)
     yield* Console.log(
       LocalAnswer.describe(r.attempts.at(-1)?.status ?? null, run.answer),

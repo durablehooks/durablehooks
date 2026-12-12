@@ -26,9 +26,11 @@ from your project.
 dh dev demo --to localhost:3000/webhooks
 dh trigger --dev --data '{"type":"hello"}'
 dh inspect latest --json
-dh replay latest
 dh dev --stop
 ```
+
+If the handler fails, fix it and run `dh replay latest`. A replay runs the
+handler again.
 
 For signed examples, use `dh dev polar --to localhost:3000/webhooks`
 and give your handler the development key file it prints. Try

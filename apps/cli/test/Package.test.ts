@@ -393,6 +393,12 @@ describe.skipIf(skipped)("the package npm would install", () => {
         installed("dh", ["demo", "--json"], env),
         installed("dh", ["demo", "--json"], env),
         installed("dh", ["demo"], env),
+        // As npx runs it: dh is not on the PATH afterwards.
+        installed("dh", ["demo"], {
+          ...env,
+          npm_command: "exec",
+          npm_lifecycle_event: "npx",
+        }),
       ]);
       for (const run of runs) {
         expect(run.code, run.stderr).toBe(0);
@@ -448,6 +454,15 @@ describe.skipIf(skipped)("the package npm would install", () => {
       expect(human).toContain("dh mcp --dev");
       expect(human).toContain("dh trigger polar subscription.active --dev");
       expect(human).toContain("DURABLEHOOKS_SIGNING_SECRET");
+      expect(human).not.toContain("npm install");
+      const fetched = runs[3]?.stdout ?? "";
+      for (const shown of [human, fetched])
+        expect(shown).not.toContain("dh replay");
+      const lines = fetched.split("\n").map((line) => line.trim());
+      expect(lines.indexOf("npm install -g durablehooks")).toBeGreaterThan(-1);
+      expect(lines.indexOf("npm install -g durablehooks")).toBeLessThan(
+        lines.indexOf("dh dev polar --to localhost:3000/webhooks"),
+      );
       expect(
         human.split("\n").filter((line) => line.trim().startsWith("dh ")),
       ).toContain("  dh dev polar --to localhost:3000/webhooks");

@@ -8,9 +8,15 @@
  * Everything here is worked out from what dh already keeps: the status,
  * the fault and the selected target. It never reads the handler's answer,
  * which only `--response` shows (`LocalAnswer.ts`). A faulted result is
- * explained by `FaultOutcome.note` instead. */
+ * explained by `FaultOutcome.note` instead.
+ *
+ * Every send runs the handler, and a handler that answered may already have
+ * acted. So a replay is offered only for a failure, as the retry a provider
+ * would make, never for a pass and never as the way to read why it failed:
+ * a replay's answer is its own, and the handler's logs already say why the
+ * first send failed. */
 import type { Fault } from "@durablehooks/signatures/domain/Fault";
-import type { PresetName } from "@durablehooks/signatures/domain/Presets";
+import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { address } from "./DevelopmentProject.ts";
 
 export interface Facts {
@@ -18,7 +24,7 @@ export interface Facts {
   readonly source: string;
   readonly event: string;
   readonly to: string;
-  readonly preset: PresetName | null;
+  readonly preset: Presets.PresetName | null;
   readonly fault: Fault | null;
   readonly ok: boolean;
   readonly attempts: ReadonlyArray<{
@@ -31,10 +37,6 @@ export interface Diagnosis {
   readonly hint?: string;
   readonly next?: string;
 }
-
-/** Statuses whose answer usually says why, so a person investigating can
- * replay with `--response` to read it. Never suggested to an agent. */
-const answerExplains: ReadonlyArray<number> = [400, 422, 500, 503];
 
 const isRedirect = (status: number) => status >= 300 && status < 400;
 
@@ -131,15 +133,30 @@ const hintFor = (
   }
 };
 
-/** The next test after a pass: a duplicate for an unsigned source, a bad
- * signature for a signed one, or for a faulted pass the unfaulted control
- * `FaultOutcome.note` asks for. */
+/** The body `dh dev` suggests for a source without examples. */
+const sample = `--data '{"hello":"world"}'`;
+
+/** The next test after a pass, always a new send that says what it tests:
+ * a bad signature for a signed source, a duplicate for an unsigned one, or
+ * for a faulted pass the unfaulted control `FaultOutcome.note` asks for. A
+ * custom body is not repeated in a command, where it would be shown and
+ * kept in shell history. */
 const afterPass = (facts: Facts): string | undefined => {
   const named = facts.event !== "custom";
-  const trigger = "dh trigger " + facts.source + " " + facts.event + " --dev";
+  const trigger =
+    "dh trigger " + facts.source + (named ? " " + facts.event : "") + " --dev";
   if (facts.fault !== null) return named ? trigger : undefined;
-  if (facts.preset !== null && named) return trigger + " --fault tampered";
-  return "dh replay " + facts.id;
+  if (facts.preset !== null) {
+    // A token or basic credential covers no body, so only a missing or
+    // wrong one shows that the handler checks it.
+    const fault =
+      Presets.resolve(facts.preset).pattern === "hmac"
+        ? "tampered"
+        : "unsigned";
+    return (named ? trigger : trigger + " " + sample) + " --fault " + fault;
+  }
+  // An unsigned sample has no identity a handler could deduplicate on.
+  return named ? trigger + " --repeat 2" : undefined;
 };
 
 export const diagnose = (facts: Facts): Diagnosis => {
@@ -165,21 +182,4 @@ export const diagnose = (facts: Facts): Diagnosis => {
     hint: found.hint,
     next: found.next === "select" ? "dh dev" : replay,
   };
-};
-
-/** The next command as a person at a terminal reads it: where the answer
- * usually says why, the replay asks to show it. */
-export const forTerminal = (
-  next: string | undefined,
-  facts: Pick<Facts, "id" | "fault" | "ok" | "attempts">,
-): string | undefined => {
-  const status = facts.attempts.at(-1)?.status;
-  return next === "dh replay " + facts.id &&
-    !facts.ok &&
-    facts.fault === null &&
-    status !== undefined &&
-    status !== null &&
-    answerExplains.includes(status)
-    ? next + " --response"
-    : next;
 };

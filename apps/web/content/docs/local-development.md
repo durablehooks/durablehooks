@@ -74,9 +74,12 @@ From a second terminal in the same project, run
 ```bash
 dh trigger polar subscription.active --dev --json
 dh inspect latest
-dh replay latest
 dh scenario polar subscription-lifecycle
 ```
+
+If a delivery fails, read your handler's logs, fix it and run
+`dh replay latest`. A pass is not replayed for you, because a replay runs
+your handler again.
 
 `dh dev` remembers a loopback HTTP target for each source in this
 directory and exits. Subdirectories inherit the nearest active session,
@@ -113,11 +116,14 @@ Each local trigger sends a POST directly to the handler. A non-2xx response
 or a connection failure exits 1. The JSON result includes a `dev_` ID and
 attempts, with no payload, header values or response body. Each attempt
 lists the names of the headers it sent in `sentHeaders`. A failed result
-adds a `hint` for its status and `next`, the one command to run next.
+adds a `hint` for its status. Results include `next`, the one command to run
+next. After a failure it is the replay, or `dh dev` when the address or
+signing needs changing. After a pass it is a new test, such as a bad
+signature or a duplicate, never a replay of the pass.
 
-To read why your handler failed, replay with `--response` in your own
-terminal, for example `dh replay latest --response`. It also works with
-`dh trigger --dev`. The CLI shows the start of the handler's text answer
+To read your handler's answer, add `--response` to `dh trigger --dev` or
+`dh replay` in your own terminal. It shows the answer to that send, not an
+earlier one. The CLI shows the start of the handler's text answer
 below the result: at most 2 KiB and 30 lines, read for up to 2 seconds.
 Terminal control characters are shown as text. Values the CLI sent in
 headers and the development key are replaced with `[redacted]`. The answer
