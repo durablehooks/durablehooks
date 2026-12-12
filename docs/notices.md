@@ -105,8 +105,7 @@ JSON form (`Schema.toCodecJson(Notice)`).
   is logged as an error and dropped. There is no dead-letter queue: a
   notice that late is not worth keeping. Once a post in a batch is
   answered with a 429 and `Retry-After`, the remaining Slack posts,
-  including error reports, wait at least that long. Database cleanup
-  requests in the same batch continue without calling Slack.
+  including error reports, wait at least that long.
 - **Dropping.** A message that is not a notice is logged as an error and
   acknowledged. So is a post Slack refused for good (any other code of
   an `ok: false` answer, such as `invalid_auth`, `token_revoked`,
@@ -126,7 +125,7 @@ Operators choose four destinations in Settings.
 Usage and Alerts each use Default unless given their own channel. Deploys
 is off until explicitly set. Existing choices keep their original Default
 and Alerts channels. The notifier acknowledges unrouted deploys without
-posting them. An outcome still closes a start posted before a change.
+posting them. Only the current destination can receive a reply or edit.
 Choosing a destination later does not replay missed notices.
 
 The notifier posts as a Slack app, through Slack's Web API
@@ -206,6 +205,9 @@ existing destinations in place until old requests have drained and the
 original `slack` key to `slack:1` and blocks writes to the old key, even
 on a fresh database. An old notifier reading after cutover sees no
 channels. During mixed operation it can acknowledge and drop notices.
+If the previous notifier posted "Deploying" for the cutover itself,
+follow that post's GitHub Actions link for the result. The new notifier
+leaves messages in the previous channel untouched.
 
 Reload Settings and compare the four destinations with the intended
 Slack audiences before saving. Check a real usage notice and the next
@@ -927,10 +929,8 @@ posted, and nothing is kept.
 
 ### Clean-up
 
-The hourly job forgets ordinary thread keys after 30 days
-(`threadLife` in `Threading.ts`). Pending edits under `retire:*` are
-exempt because the original start can already be 30 days old when the
-edit becomes due. After that, a milestone or a
+The hourly job forgets thread keys after 30 days
+(`threadLife` in `Threading.ts`). After that, a milestone or a
 finding's end is a message of its own, which is fine. A finding's end
 forgets its key at once, and an error forgotten forgets its own.
 
@@ -1027,9 +1027,9 @@ on the notices queue, which the notifier posts like any other:
 
 - Before the deploy, "Tell the notifier the deploy started" puts
   `DeployStarted`: the stage, the short commit, its message's first line,
-  who pushed it, and the run's ID and address. Posted as "Deploying prod:
+  who pushed it, and the run's ID and address. Posted as "Deployment to prod started:
   3f9c2a1 Fix the pager, pushed by ada" (the commit set as code), with a
-  link to the run, it starts the thread `deploy:<runId>`. On reruns CI
+  "Check deployment status" link, it starts the thread `deploy:<runId>`. On reruns CI
   appends `:<attempt>` to both notices' run IDs so a late outcome from
   another attempt cannot close the new thread.
 - After it, whatever happened, "Tell the notifier how it ended" puts
@@ -1045,26 +1045,17 @@ on the notices queue, which the notifier posts like any other:
   may lack a permission and the bootstrap may need running
   (`bootstrap/src/CiDeployToken.ts`).
 
-Both notices bypass the channel cache. If the destination changes during
-a run, the notifier saves a neutral edit for the original Slack message
-before posting the outcome to the current channel. If the lookup or save
-fails, the queue retries before anything is posted. The edit keeps the
-original run link and says tracking ended there. It stays inactive until
-Slack accepts the result or the operator has turned Deploys off. A skipped
-or refused post leaves the original thread intact.
+Both notices bypass the channel cache. A start records when the deploy
+began and links to the run for live status. If Deploys changes mid-run,
+the result is a standalone message in the current channel. If Deploys
+is off, the notifier does nothing. Neither path replies in or edits the
+former channel, even on redelivery. There is no follow-up edit to retry.
 
-The notifier activates the edit in D1 and tries it immediately. If
-activation fails after delivery, it queues a `RetireDeploy` request with
-a one-use ticket. D1 holds only the ticket's hash and the staged edit.
-The request can activate that edit even if a newer start has replaced
-the original. Unknown and spent tickets do nothing. Inactive snapshots
-expire with ordinary threads. If both activation and queue recovery
-fail and the immediate edit fails too, the old start can remain open.
-
-The five-minute job retries pending edits in batches of ten without
-repeating the outcome. A missing bot token leaves the edit pending.
-After an edit succeeds or Slack permanently refuses it, cleanup removes
-only deploy records for that exact channel and message timestamp.
+After posting the outcome, the notifier forgets the thread key only if
+it still points to the start it read. A replacement start keeps its key.
+A failed delete never retries the outcome. Unused keys expire with other
+threads. As with other notices, the queue can redeliver an outcome if the
+Worker stops after Slack accepts it but before the queue acknowledgment.
 
 Each step finds the queue by its name with Cloudflare's API
 (`GET /accounts/<account>/queues`) and sends with

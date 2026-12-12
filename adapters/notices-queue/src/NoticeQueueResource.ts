@@ -30,7 +30,6 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Notice } from "@durablehooks/notices/domain/Notice";
-import { RetireDeploy } from "@durablehooks/notices/domain/RetireDeploy";
 import { Stage } from "alchemy";
 import { Effect, Option, Schema } from "effect";
 
@@ -48,8 +47,5 @@ export const NoticeQueue = Cloudflare.Queues.Queue(
   })),
 );
 
-/** Cleanup uses the same queue and cannot be rendered as a notice. */
-export const NoticeMessage = Schema.toCodecJson(
-  Schema.Union([Notice, RetireDeploy]),
-);
-export type NoticeMessage = typeof NoticeMessage.Type;
+/** A notice as a message carries it: its JSON form. */
+export const NoticeMessage = Schema.toCodecJson(Notice);

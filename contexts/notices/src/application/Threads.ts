@@ -9,12 +9,11 @@
  * workspaces'), and every key of one message carries the same notes.
  *
  * Each method is one statement: the control database holds no
- * transaction. Deploy outcomes require a successful lookup and, when the
- * channel changes, a snapshot of the old start before posting.
+ * transaction. Deploy outcomes retry an unreadable thread before posting.
+ * Other notices can stand alone if their thread cannot be read.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, Effect, Layer, Option } from "effect";
-import type { RetireDeploy, StagedKey } from "../domain/RetireDeploy.ts";
 import type { SlackMessage } from "../domain/SlackMessage.ts";
 import type { SlackRef } from "../domain/SlackRef.ts";
 
@@ -27,10 +26,6 @@ export interface Thread {
   /** The lines its replies added to the first message, oldest first. */
   readonly notes: ReadonlyArray<string>;
 }
-
-/** A pending edit belongs to one Slack message, even across reruns. */
-export const retirementKey = (ref: SlackRef) =>
-  `retire:${ref.channel}:${ref.ts}`;
 
 export class Threads extends Context.Service<
   Threads,
@@ -68,14 +63,6 @@ export class Threads extends Context.Service<
       line: string,
     ) => Effect.Effect<Option.Option<ReadonlyArray<string>>, PersistenceError>;
 
-    /** Activate the staged edit once. Unknown or consumed tickets do nothing. */
-    readonly retire: (key: StagedKey) => Effect.Effect<void, PersistenceError>;
-    /** Forget only deploy keys still pointing at the edited start. */
-    readonly completeRetirement: (
-      ref: SlackRef,
-    ) => Effect.Effect<void, PersistenceError>;
-    /** A bounded batch of uncompleted edits. */
-    readonly retiring: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>;
     /** With a ref, remove only keys still pointing at that message. */
     readonly forget: (
       keys: ReadonlyArray<string>,
@@ -83,7 +70,7 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<void, PersistenceError>;
 
     /**
-     * Forgets every ordinary thread key opened before `at`: given its thread then. A
+     * Forgets every key opened before `at`: given its thread then. A
      * thread's keys may have been opened at different times (a person's
      * at sign-up, a workspace's when it was made), and each goes in its
      * own time.
@@ -93,13 +80,6 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<void, PersistenceError>;
   }
 >()("@durablehooks/notices/application/Threads") {
-  /** Immediate and deferred moves consume the same ticket. */
-  static readonly resumeRetirement = (job: RetireDeploy) =>
-    Effect.gen(function* () {
-      const threads = yield* Threads;
-      yield* threads.retire(yield* job.stagedKey);
-    });
-
   /** Keeps nothing: every notice is a message of its own. */
   static readonly none = Layer.succeed(
     Threads,
@@ -108,9 +88,6 @@ export class Threads extends Context.Service<
       findMany: () => Effect.succeed(new Map()),
       open: () => Effect.void,
       note: () => Effect.succeed(Option.none()),
-      retire: () => Effect.void,
-      completeRetirement: () => Effect.void,
-      retiring: Effect.succeed([]),
       forget: () => Effect.void,
       forgetOpenedBefore: () => Effect.void,
     }),

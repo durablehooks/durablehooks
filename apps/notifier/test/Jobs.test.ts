@@ -23,7 +23,6 @@ import {
   Alerting,
   type CheckRun,
 } from "@durablehooks/notices/application/Alerting";
-import { Announcer } from "@durablehooks/notices/application/Announcer";
 import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import { Threads } from "@durablehooks/notices/application/Threads";
@@ -123,7 +122,7 @@ const world = (
   } = {},
 ) => {
   /** The hourly job's three steps after its checks, in the order asked. */
-  const steps: Array<"raise" | "rollUp" | "forget" | "retryEdits"> = [];
+  const steps: Array<"raise" | "rollUp" | "forget"> = [];
   const step = (name: (typeof steps)[number]) =>
     Effect.sync(() => steps.push(name));
   const runs: Array<CheckRun> = [];
@@ -132,10 +131,6 @@ const world = (
   const sent: Array<Notice> = [];
   const asked: Asked = { windows: [] };
   const layer = Layer.mergeAll(
-    Layer.succeed(
-      Announcer,
-      only<Announcer["Service"]>({ retryRetirements: step("retryEdits") }),
-    ),
     Layer.succeed(
       Alerting,
       Alerting.of({
@@ -530,9 +525,8 @@ describe("the five-minute job", () => {
     "on a deployment with no canary, checks only the operators' list",
     () =>
       Effect.gen(function* () {
-        const { run, runs, steps } = world();
+        const { run, runs } = world();
         yield* run(Jobs.everyFiveMinutes);
-        expect(steps).toContain("retryEdits");
         expect(runs).toEqual([{ ran: ["operators"], found: [] }]);
       }),
   );

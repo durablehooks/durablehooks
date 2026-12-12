@@ -19,22 +19,16 @@ import {
   Section,
   SlackMessage,
 } from "@durablehooks/notices/domain/SlackMessage";
-import { RetireDeploy } from "@durablehooks/notices/domain/RetireDeploy";
 import { SlackRef } from "@durablehooks/notices/domain/SlackRef";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect, Layer, Option, Redacted } from "effect";
-import { Digest } from "effect/crypto";
+import { DateTime, Effect, Layer, Option } from "effect";
 import * as ThreadsD1 from "../src/ThreadsD1.ts";
 import { TestDatabase } from "./support.ts";
 
-const layer = Layer.merge(
-  Digest.layerWebCrypto,
-  ThreadsD1.layer.pipe(Layer.provide(TestDatabase)),
-);
+const layer = ThreadsD1.layer.pipe(Layer.provide(TestDatabase));
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
-const job = new RetireDeploy({ ticket: Redacted.make("A".repeat(43)) });
 const signUp = new SlackRef({ channel: "C0GROWTH01", ts: "1764504271.000100" });
 const other = new SlackRef({ channel: "C0GROWTH01", ts: "1764504999.000200" });
 
@@ -71,8 +65,6 @@ describe("ThreadsD1", () => {
         };
         yield* threads.open({ ...start, ref: signUp });
         yield* threads.open({ ...start, ref: other });
-        yield* threads.retire(yield* job.stagedKey);
-        expect(yield* threads.retiring).toEqual([]);
         yield* threads.forget(keys, signUp);
         expect(
           Option.getOrThrow(yield* threads.find("deploy:42:2")).ref,
@@ -81,46 +73,6 @@ describe("ThreadsD1", () => {
         expect(yield* threads.find("deploy:42:2")).toEqual(Option.none());
       }).pipe(Effect.provide(layer)),
   );
-  it.effect(
-    "a pending edit survives a replacement and clears only its own message",
-    () =>
-      Effect.gen(function* () {
-        const threads = yield* Threads;
-        const key = "deploy:42:2";
-        const start = {
-          keys: [key],
-          message,
-          notes: [],
-          at: at("2026-12-01T10:00:00Z"),
-        };
-        yield* threads.open({ ...start, ref: signUp });
-        yield* threads.open({
-          ...start,
-          keys: [yield* job.stagedKey],
-          ref: signUp,
-        });
-        yield* threads.retire(
-          yield* new RetireDeploy({ ticket: Redacted.make("B".repeat(43)) })
-            .stagedKey,
-        );
-        expect(yield* threads.retiring).toEqual([]);
-        yield* threads.open({
-          ...start,
-          ref: other,
-          at: at("2027-01-04T12:00:00Z"),
-        });
-        yield* threads.retire(yield* job.stagedKey);
-        yield* threads.forgetOpenedBefore(at("2027-01-03T12:00:00Z"));
-        expect(yield* threads.retiring).toEqual([
-          { ref: signUp, message, notes: [] },
-        ]);
-        yield* threads.completeRetirement(signUp);
-        yield* threads.retire(yield* job.stagedKey);
-        expect(yield* threads.retiring).toEqual([]);
-        expect(Option.getOrThrow(yield* threads.find(key)).ref).toEqual(other);
-      }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("finds a thread by each of its keys, as it was kept", () =>
     Effect.gen(function* () {
       const threads = yield* Threads;

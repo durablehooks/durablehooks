@@ -44,8 +44,8 @@
  * and what kept happening is one message an hour, most first; in the
  * error's own thread, only how many more times.
  *
- * A deploy (growth) says which commit, its message's first line, who
- * pushed it and a link to the run: "Deploying prod: `abc1234` Fix the
+ * A deploy (deploys) says which commit, its message's first line, who
+ * pushed it and a link to the run: "Deployment to prod started: `abc1234` Fix the
  * pager, pushed by ada"; its end says how it ended in the same words, and
  * when Cloudflare refused part of it, that CI's token may lack a
  * permission.
@@ -976,23 +976,13 @@ const cloudflareRefused =
 const deployCommit = (notice: DeployStarted | DeployEnded): string =>
   `${code(notice.commit)} ${escape(notice.subject)}, pushed by ${escape(notice.actor)}`;
 
+// A routing change can leave this as the only post in this channel.
+// Record a dated event and link to live status from the start.
 const deployStarted = (notice: DeployStarted): SlackMessage =>
-  message(`Deploying ${escape(notice.stage)}: ${deployCommit(notice)}`, [
-    link(notice.runUrl, "The run"),
-    when(notice.at),
-  ]);
-
-/** Keep only the original run link and time when the audience changed. */
-export const deployTrackingEnded = (start: SlackMessage): SlackMessage => {
-  const text = "Tracking ended in this channel. See the run for the result.";
-  return new SlackMessage({
-    text,
-    blocks: [
-      new Section({ text }),
-      ...start.blocks.filter((block) => block._tag === "Context"),
-    ],
-  });
-};
+  message(
+    `Deployment to ${escape(notice.stage)} started: ${deployCommit(notice)}`,
+    [link(notice.runUrl, "Check deployment status"), when(notice.at)],
+  );
 
 const deployEnded = (notice: DeployEnded): SlackMessage => {
   const line = `${escape(notice.stage)} ${deployWords[notice.outcome]}: ${deployCommit(notice)}`;

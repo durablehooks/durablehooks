@@ -76,6 +76,6 @@ export class Slack extends Context.Service<
     readonly update: (
       ref: SlackRef,
       message: SlackMessage,
-    ) => Effect.Effect<"Updated" | "Skipped", SlackUnavailable | SlackRejected>;
+    ) => Effect.Effect<void, SlackUnavailable | SlackRejected>;
   }
 >()("@durablehooks/notices/application/Slack") {}

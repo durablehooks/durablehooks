@@ -19,7 +19,6 @@ import {
   type Thread,
   Threads,
 } from "@durablehooks/notices/application/Threads";
-import type { StagedKey } from "@durablehooks/notices/domain/RetireDeploy";
 import { SlackMessage } from "@durablehooks/notices/domain/SlackMessage";
 import { SlackRef } from "@durablehooks/notices/domain/SlackRef";
 import { and, eq, lt, sql } from "drizzle-orm";
@@ -144,42 +143,6 @@ export const layer = Layer.effect(
 
     const pointsTo = (ref: SlackRef) =>
       and(eq(noticeThreads.channel, ref.channel), eq(noticeThreads.ts, ref.ts));
-    const retire = Effect.fn("Threads.retire")(function* (
-      stagedKey: StagedKey,
-    ) {
-      // Duplicate deliveries for the same start share a single pending edit.
-      yield* db.run(sql`
-        UPDATE OR REPLACE notice_threads
-        SET key = 'retire:' || channel || ':' || ts
-        WHERE key = ${stagedKey}
-      `);
-    }, failAs("Threads.retire"));
-
-    const completeRetirement = Effect.fn("Threads.completeRetirement")(
-      function* (ref: SlackRef) {
-        yield* db.delete(noticeThreads).where(
-          and(
-            pointsTo(ref),
-            sql`(${noticeThreads.key} GLOB 'deploy:*'
-          OR ${noticeThreads.key} GLOB 'retire:*'
-          OR ${noticeThreads.key} GLOB 'stage-deploy:*')`,
-          ),
-        );
-      },
-      failAs("Threads.completeRetirement"),
-    );
-
-    const retiring = Effect.gen(function* () {
-      const rows = yield* decodeRows(
-        yield* db
-          .select(columns)
-          .from(noticeThreads)
-          .where(sql`${noticeThreads.key} GLOB 'retire:*'`)
-          .limit(10),
-      );
-      return rows.map(threadOf);
-    }).pipe(failAs("Threads.retiring"), Effect.withSpan("Threads.retiring"));
-
     const forget = Effect.fn("Threads.forget")(function* (
       keys: ReadonlyArray<string>,
       ref?: SlackRef,
@@ -201,12 +164,7 @@ export const layer = Layer.effect(
       function* (at: DateTime.Utc) {
         yield* db
           .delete(noticeThreads)
-          .where(
-            and(
-              lt(noticeThreads.openedAt, DateTime.toEpochMillis(at)),
-              sql`${noticeThreads.key} NOT GLOB 'retire:*'`,
-            ),
-          );
+          .where(lt(noticeThreads.openedAt, DateTime.toEpochMillis(at)));
       },
       failAs("Threads.forgetOpenedBefore"),
     );
@@ -216,9 +174,6 @@ export const layer = Layer.effect(
       findMany,
       open,
       note,
-      retire,
-      completeRetirement,
-      retiring,
       forget,
       forgetOpenedBefore,
     });

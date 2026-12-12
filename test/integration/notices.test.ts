@@ -1317,7 +1317,11 @@ const noticeQueueName = () => {
 };
 
 /** What CI's script prints for a deploy's notice, with these values. */
-const deployNotice = (kind: "started" | "ended", outcome = "") => {
+const deployNotice = (
+  kind: "started" | "ended",
+  outcome = "",
+  runId = "12345678901",
+) => {
   const ran = Bun.spawnSync(
     [
       "bash",
@@ -1332,9 +1336,8 @@ const deployNotice = (kind: "started" | "ended", outcome = "") => {
         SHA: "3f9c2a17b0e4d5c6a7b8c9d0e1f2a3b4c5d6e7f8",
         SUBJECT: "Fix the pager <!here>",
         ACTOR: "ada",
-        RUN_ID: "12345678901",
-        RUN_URL:
-          "https://github.com/durablehooks/durablehooks/actions/runs/12345678901",
+        RUN_ID: runId,
+        RUN_URL: `https://github.com/durablehooks/durablehooks/actions/runs/${runId}`,
         AT: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
         OUTCOME: outcome,
         HINT: "",
@@ -1379,13 +1382,13 @@ test(
       "the deploy's start",
       (post) =>
         post.method === "chat.postMessage" &&
-        post.text.startsWith("Deploying prod"),
+        post.text.startsWith("Deployment to prod started"),
     );
     if (first === undefined) return yield* Effect.die("nothing posted");
     expect([first.channel, first.threadTs, first.text]).toEqual([
       deploysChannel,
       undefined,
-      "Deploying prod: `3f9c2a1` Fix the pager &lt;!here&gt;, pushed by ada",
+      "Deployment to prod started: `3f9c2a1` Fix the pager &lt;!here&gt;, pushed by ada",
     ]);
 
     yield* handOver(deployNotice("ended", "success"));
@@ -1405,7 +1408,7 @@ test(
     expect(edit?.channel).toBe(deploysChannel);
     // One message for the deploy in the channel.
     expect(
-      messagesAbout("Deploying prod").filter(
+      messagesAbout("Deployment to prod started").filter(
         (post) => post.threadTs === undefined,
       ),
     ).toHaveLength(1);
@@ -1471,4 +1474,48 @@ test(
     expect(signedUp?.channel).toBe(launchesChannel);
   }),
   { timeout: 180_000 },
+);
+
+test(
+  "a deploy that changes channels posts its result only in the new channel and leaves the old start untouched",
+  Effect.gen(function* () {
+    const cookie = yield* operatorSignedIn("chooser@example.test");
+    const route = (expectedRevision: number, deploys: string) =>
+      choose(cookie, {
+        expectedRevision,
+        growth: launchesChannel,
+        alerts: null,
+        usage: usageChannel,
+        deploys,
+      });
+    expect((yield* route(2, deploysChannel)).status).toBe(200);
+    const runId = "12345678902";
+    yield* handOver(deployNotice("started", "", runId));
+    const [start] = yield* callsWhere(
+      "start with a link to live status",
+      (post) =>
+        post.body.includes(runId) &&
+        post.body.includes("Check deployment status"),
+    );
+    expect(start?.channel).toBe(deploysChannel);
+    expect((yield* route(3, growthChannel)).status).toBe(200);
+    yield* handOver(deployNotice("ended", "failure", runId));
+    expect(
+      postsAbout(runId).map((post) => [
+        post.method,
+        post.channel,
+        post.threadTs,
+      ]),
+    ).toEqual([
+      ["chat.postMessage", deploysChannel, undefined],
+      ["chat.postMessage", growthChannel, undefined],
+    ]);
+    expect(
+      posted.filter(
+        (post) => post.method === "chat.update" && post.ts === start?.ts,
+      ),
+    ).toHaveLength(0);
+    expect(messagesAbout(runId).at(-1)?.text).toContain("failed to deploy");
+  }),
+  timeout,
 );

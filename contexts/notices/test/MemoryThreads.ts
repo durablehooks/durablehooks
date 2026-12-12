@@ -8,11 +8,7 @@
  */
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { DateTime, Effect, Layer, Option, Ref } from "effect";
-import {
-  type Thread,
-  Threads,
-  retirementKey,
-} from "../src/application/Threads.ts";
+import { type Thread, Threads } from "../src/application/Threads.ts";
 
 /** A row: a key's thread, and when it was opened. */
 export interface Row extends Thread {
@@ -81,39 +77,6 @@ export const make = Effect.gen(function* () {
         }
         return [after, next] as const;
       }).pipe(guard("note")),
-    retire: (stagedKey) =>
-      Ref.update(rows, (all) => {
-        const next = new Map(all);
-        const row = next.get(stagedKey);
-        if (row !== undefined) {
-          next.delete(stagedKey);
-          next.set(retirementKey(row.ref), row);
-        }
-        return next;
-      }).pipe(guard("retire")),
-    completeRetirement: (ref) =>
-      Ref.update(rows, (all) => {
-        const next = new Map(all);
-        for (const [key, row] of all) {
-          if (
-            row.ref.channel === ref.channel &&
-            row.ref.ts === ref.ts &&
-            ["deploy:", "retire:", "stage-deploy:"].some((prefix) =>
-              key.startsWith(prefix),
-            )
-          )
-            next.delete(key);
-        }
-        return next;
-      }).pipe(guard("completeRetirement")),
-    retiring: Ref.get(rows).pipe(
-      Effect.map((all) =>
-        [...all]
-          .filter(([key]) => key.startsWith("retire:"))
-          .map(([, row]) => row),
-      ),
-      guard("retiring"),
-    ),
     forget: (keys, ref) =>
       Ref.update(rows, (all) => {
         const next = new Map(all);
@@ -131,10 +94,7 @@ export const make = Effect.gen(function* () {
       Ref.update(rows, (all) => {
         const next = new Map(all);
         for (const [key, row] of all) {
-          if (
-            !key.startsWith("retire:") &&
-            DateTime.toEpochMillis(row.openedAt) < DateTime.toEpochMillis(at)
-          )
+          if (DateTime.toEpochMillis(row.openedAt) < DateTime.toEpochMillis(at))
             next.delete(key);
         }
         return next;

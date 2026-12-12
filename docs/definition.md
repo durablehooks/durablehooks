@@ -256,15 +256,17 @@ edge).
   routes as a revision and rejects edits based on an older choice.
   Channel names and the reason for the change stay in the operator log.
   Older workers lose access to the original route at cutover. If a
-  deploy changes channels mid-run, the old start links to the run and
-  only the current channel receives the outcome. Producers never
+  deploy changes channels mid-run, the original post stays unchanged.
+  It records when the deploy started and links to the run for live status.
+  Only the current channel receives the outcome. Producers never
   call Slack, so a request never waits on it and objects still make no
   outgoing calls; only the notifier posts with the Slack app's token (the
   admin Worker holds it too, only to list the channels operators choose
   from, in the control plane's Settings; the choice is kept in the control
   database and changes with no deploy). A notice carries
   identifiers, names, counts and times, never a tenant's data. When enabled,
-  each deploy of `prod` gets one message, edited to its outcome. CI puts
+  each deploy of `prod` gets one message, edited to its outcome while
+  the channel stays the same. CI puts
   its start and end on the notices queue, and holds no Slack token.
   Notices are threaded: a person's sign-up starts a thread that their
   workspaces and each workspace's milestones reply in, its first message
@@ -272,9 +274,6 @@ edge).
   reply in; a new error starts one that its hourly roll-up replies in.
   The notifier keeps each thread's first message by key for 30 days in
   the control database (`notice_threads`, docs/notices.md, "Threads").
-  Pending edits to old deploy messages survive this purge and a missing
-  Slack token. A newer start cannot redirect an edit. Its retries never
-  resend the deployment outcome.
 
 - The notifier also checks the service on cron triggers of its own:
   every five minutes, whether the operators' list can be read and the
