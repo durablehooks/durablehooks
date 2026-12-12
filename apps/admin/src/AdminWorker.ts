@@ -72,6 +72,9 @@
  *   the dashboard's sign-up, and an operator can have that mail sent again
  *   (`SignUpAllowlist`, `InvitationMails`). With no mail neither is bound
  *   and nothing is sent.
+ * - **Open sign-up.** Whether the deployment opened sign-up to anyone
+ *   (`DURABLEHOOKS_SIGNUP_OPEN`, read as the API Worker reads it) is shown
+ *   on the Sign-up screen, and is changed only by a deploy.
  * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
  *   so there are no operators, and every request is refused.
  * - **The canary.** If the deployment has one (`DURABLEHOOKS_CANARY_URL`
@@ -202,6 +205,7 @@ import {
   SignupAllowlist,
   SignupPolicy,
 } from "@durablehooks/tenancy/domain/SignupPolicy";
+import * as SignUpOpen from "@durablehooks/tenancy/domain/SignUpOpen";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Ledger } from "@durablehooks/usage/application/Ledger";
@@ -646,6 +650,9 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     // mail and the stack said where the dashboard is: bound here, where
     // Alchemy binds what a Worker's outer Effect reads.
     const mailer = yield* AccountMailer.bind;
+    // Whether sign-up is open to anyone: only shown here. The API Worker
+    // decides, and refuses it without mail (`OpenSignUp.ts` there).
+    const signUpOpen = yield* SignUpOpen.config;
     const dashboard = yield* DashboardOrigin.dashboardOrigin;
     const InvitationMailsLive: Layer.Layer<never, never, ControlDatabase> =
       Option.isSome(mailer) && Option.isSome(dashboard)
@@ -854,6 +861,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             Effect.succeed(
               new SignUpMailing({
                 mail: Option.isSome(mailer) && Option.isSome(dashboard),
+                open: signUpOpen,
               }),
             ),
           ),

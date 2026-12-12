@@ -1,6 +1,10 @@
 /**
  * The Sign-up screen: the addresses that may create an account. Sign-up is
- * closed to everyone else.
+ * closed to everyone else, unless the deployment opened it to anyone
+ * (`DURABLEHOOKS_SIGNUP_OPEN`, said by `GetSignUpMailing`): then the title
+ * says so, and the list says who is let in for a reason of their own,
+ * which is what their sign-up is announced with. Only a deploy opens or
+ * closes it, so nothing here changes it.
  *
  * An address is allowed in one of two ways. The deployment's list
  * (`DURABLEHOOKS_SIGNUP_ALLOWLIST`) only a deploy changes, so those are
@@ -347,6 +351,10 @@ export const SignUpPageNoDeps = Html.component({
     // Mail can be sent again only where mail is sent at all.
     const mailing =
       AsyncResult.isSuccess(h.queries.mailing) && h.queries.mailing.value.mail;
+    // Open or closed, once the deployment has said which.
+    const open = AsyncResult.isSuccess(h.queries.mailing)
+      ? h.queries.mailing.value.open
+      : null;
 
     const row = (address: AllowedAddress) => {
       // Only an operator's addition can be taken back here; an address the
@@ -428,7 +436,14 @@ export const SignUpPageNoDeps = Html.component({
     // A list, so the whole width, as every list is; the form to add to it
     // stays as wide as a form reads well.
     return Page(h, { width: "full" }).children(
-      PageHeader(h, { title: "Sign-up" }),
+      PageHeader(h, {
+        title: "Sign-up",
+        beside:
+          open === true &&
+          Badge(h)
+            .attr("title", "Set by DURABLEHOOKS_SIGNUP_OPEN")
+            .children("Open to anyone"),
+      }),
       model.notice !== null &&
         Banner(h, {
           variant: model.notice.tone,
@@ -495,7 +510,12 @@ export const SignUpPageNoDeps = Html.component({
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.length === 0
-              ? State(h, { title: "Nobody may sign up" })
+              ? State(h, {
+                  title:
+                    open === false
+                      ? "Nobody may sign up"
+                      : "No addresses listed",
+                })
               : Table(h).children(
                   TableHeader(h).children(
                     h.tr.children(

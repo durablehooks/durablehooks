@@ -247,7 +247,7 @@ test(
     });
 
     expect(before.status).toBe(403);
-    expect(json(mailing)).toEqual({ mail: false });
+    expect(json(mailing)).toEqual({ mail: false, open: false });
     expect(json(allowed)).toMatchObject({ email: added, mail: null });
     expect(again.status).toBe(404);
     expect(json(again)).toMatchObject({ _tag: "MailOff" });

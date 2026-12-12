@@ -429,10 +429,12 @@ export const controlPlaneLayerWith = <R = never>(
   operatorList: Layer.Layer<OperatorList>,
   /** What sends invitation mail, if the deployment sends mail. */
   mail: Layer.Layer<never, never, ControlDatabase | R> = Layer.empty,
+  /** Whether sign-up is open to anyone (`DURABLEHOOKS_SIGNUP_OPEN`). */
+  signUp: { readonly open: boolean } = { open: false },
 ) =>
   Layer.mergeAll(
     SignUpAllowlist.layer(configuredAllowlist),
-    SignInPolicy.layer(configuredAllowlist),
+    SignInPolicy.layer(configuredAllowlist, signUp),
     People.layer,
     TenantDirectory.layer,
     SecretsKeyRotation.layer,
@@ -504,4 +506,11 @@ export const invitationMailLayer = InvitationMails.layer(dashboard).pipe(
 /** The control plane, with the operators in `operatorsList`. */
 export const controlPlaneLayer = controlPlaneLayerWith(
   OperatorList.fixed(operatorsList),
+);
+
+/** The same, on a deployment whose sign-up is open to anyone. */
+export const openSignUpLayer = controlPlaneLayerWith(
+  OperatorList.fixed(operatorsList),
+  Layer.empty,
+  { open: true },
 );

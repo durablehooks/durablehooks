@@ -22,8 +22,9 @@ import { Failure } from "../../src/admin/services/Failure.ts";
 import { added, both, configured, now, rowWith } from "./fixtures.ts";
 
 const props = { now };
-const mailOff = new SignUpMailing({ mail: false });
-const mailOn = new SignUpMailing({ mail: true });
+const mailOff = new SignUpMailing({ mail: false, open: false });
+const mailOn = new SignUpMailing({ mail: true, open: false });
+const openToAnyone = new SignUpMailing({ mail: true, open: true });
 
 describe("SignUpPage", () => {
   it.effect(
@@ -200,6 +201,44 @@ describe("SignUpPage", () => {
           "No operator added this address.",
         );
       }),
+  );
+
+  it.effect(
+    "says sign-up is open to anyone where the deployment opened it, and not that nobody may",
+    () =>
+      Effect.gen(function* () {
+        const open = yield* HtmlScene.make(SignUpPageNoDeps, props);
+        open.loaded("mailing", openToAnyone);
+        open.loaded("addresses", []);
+
+        open.expect(Locator.text("Open to anyone")).toExist();
+        open.expect(Locator.text("Nobody may sign up")).toBeAbsent();
+        open.expect(Locator.text("No addresses listed")).toExist();
+
+        const closed = yield* HtmlScene.make(SignUpPageNoDeps, props);
+        closed.loaded("mailing", mailOn);
+        closed.loaded("addresses", []);
+
+        closed.expect(Locator.text("Open to anyone")).toBeAbsent();
+        closed.expect(Locator.text("Nobody may sign up")).toExist();
+      }),
+  );
+
+  it.effect("when it cannot tell whether sign-up is open, says neither", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SignUpPageNoDeps, props);
+      s.loadFailed(
+        "mailing",
+        new Failure({
+          reason: "unreachable",
+          message: "The service could not be reached. Try again.",
+        }),
+      );
+      s.loaded("addresses", []);
+
+      s.expect(Locator.text("Open to anyone")).toBeAbsent();
+      s.expect(Locator.text("Nobody may sign up")).toBeAbsent();
+    }),
   );
 
   it.effect("says when the list could not be read", () =>

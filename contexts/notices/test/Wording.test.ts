@@ -77,6 +77,12 @@ describe("a sign-up", () => {
     ]);
   });
 
+  test("says a sign-up nothing but open sign-up let in", () => {
+    expect(
+      messageOf(signedUp({ admission: null, open: true }), Facts.none).text,
+    ).toBe("New sign-up: ada@example.com (Ada Lovelace), through open sign-up");
+  });
+
   test("leaves out a name that was not given", () => {
     expect(
       [null, "", "   "].map(

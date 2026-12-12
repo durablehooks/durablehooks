@@ -42,6 +42,7 @@ import { TestClock } from "effect/testing";
 import {
   controlPlaneLayer,
   controlPlaneLayerWith,
+  openSignUpLayer,
   operator,
   signInSystem,
   TestStore,
@@ -301,6 +302,120 @@ describe("Who may sign up", () => {
           ),
         ),
       ),
+  );
+
+  it.effect(
+    "with sign-up open, an address nothing else allows may sign up, said as open, and the others keep their own reason",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+        const allowlist = yield* SignUpAllowlist;
+        yield* allowlist.allow(operator, { email: "new@example.test" });
+        const now = yield* Clock.currentTimeMillis;
+        yield* signInSystem.user({
+          id: "usr_inviter",
+          email: "inviter@example.test",
+          at: now,
+        });
+        yield* signInSystem.organization({
+          id: "org_invites",
+          name: "Invites",
+          at: now,
+        });
+        yield* signInSystem.invitation({
+          id: "inv_1",
+          organizationId: "org_invites",
+          email: "teammate@example.test",
+          role: "member",
+          inviterId: "usr_inviter",
+          at: now,
+          expiresAt: now + 48 * hour,
+          status: "pending",
+        });
+
+        const answers = yield* Effect.forEach(
+          [
+            "Listed@example.test",
+            "new@example.test",
+            "teammate@example.test",
+            "founder@example.test",
+            " Stranger@Example.test",
+          ],
+          policy.admission,
+        );
+
+        expect(answers).toEqual([
+          Option.some("listed"),
+          Option.some("added"),
+          Option.some("invited"),
+          Option.some("operator"),
+          Option.some("open"),
+        ]);
+        expect(yield* policy.mayCreateAccount("stranger@example.test")).toBe(
+          true,
+        );
+      }).pipe(Effect.provide(openSignUpLayer)),
+  );
+
+  it.effect(
+    "with sign-up closed, as it is unless the deployment opens it, a stranger may not sign up",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+
+        expect(yield* policy.admission("stranger@example.test")).toEqual(
+          Option.none(),
+        );
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "with sign-up open, an operators' list that cannot be read is still never a yes",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+
+        const stranger = yield* policy
+          .mayCreateAccount("stranger@example.test")
+          .pipe(Effect.flip);
+
+        expect(stranger).toBe(unreadable);
+        expect(yield* policy.mayCreateAccount("listed@example.test")).toBe(
+          true,
+        );
+      }).pipe(
+        Effect.provide(
+          controlPlaneLayerWith(
+            Layer.succeed(
+              OperatorList,
+              OperatorList.of({ read: Effect.fail(unreadable) }),
+            ),
+            Layer.empty,
+            { open: true },
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "with sign-up open, a disabled account still may not start a session, and signing up made nobody an operator",
+    () =>
+      Effect.gen(function* () {
+        const people = yield* People;
+        const policy = yield* SignInPolicy;
+        const mara = UserId.make("user_mara");
+        yield* threePeople;
+
+        expect(yield* policy.admission("mara@example.test")).toEqual(
+          Option.some("open"),
+        );
+        yield* people.disable(operator, { userId: mara, reason });
+
+        expect(yield* policy.mayStartSession(mara)).toBe(false);
+        expect(
+          (yield* people.operators(operator)).map((entry) => entry.email),
+        ).not.toContain("mara@example.test");
+      }).pipe(Effect.provide(openSignUpLayer)),
   );
 
   it.effect("allowing an address twice keeps the first addition", () =>

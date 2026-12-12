@@ -75,7 +75,10 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   signing in; `invitations.test.ts` is invitations on such a stack (a
   teammate invited, signing up, accepting; who learns nothing from an
   invitation's identifier; the limits; an operator's mail to an address
-  let in); `passkeys.test.ts` is passkeys on a stack on `localhost`
+  let in); `signup-open.test.ts` is sign-up opened to anyone
+  (`DURABLEHOOKS_SIGNUP_OPEN`) on such a stack, in a lane of its own (a
+  stranger confirmed by code, refused by the control plane, disabled, and
+  still limited per client address); `passkeys.test.ts` is passkeys on a stack on `localhost`
   (adding one and signing in with it, through a software authenticator,
   `Authenticator.ts`; what is refused; the limits; an operator's passkey
   on the control plane, and anyone else's); `admin.test.ts` is the

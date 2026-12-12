@@ -13,7 +13,9 @@
  * What a lane's files cannot share is why there are several:
  *
  * - `open` is sign-in off, `hosted` sign-in on without mail, `mail` with
- *   it: settings the stack reads when it is deployed.
+ *   it: settings the stack reads when it is deployed. `signup-open` is
+ *   mail with sign-up open to anyone, which would let in every stranger
+ *   another file sees refused.
  * - `notices` hears every notice its stack makes, in a stand-in for Slack,
  *   so nothing else may make one there; `canary` is the only stack that
  *   reads a canary (a stand-in the file starts).
@@ -88,6 +90,7 @@ export const owned: ReadonlyArray<string> = [
   "DURABLEHOOKS_AUTH",
   "DURABLEHOOKS_MAIL_FROM",
   "DURABLEHOOKS_SIGNUP_ALLOWLIST",
+  "DURABLEHOOKS_SIGNUP_OPEN",
   "DURABLEHOOKS_OPERATORS",
   "DURABLEHOOKS_SECRETS_KEYRING",
   "DURABLEHOOKS_CANARY_URL",
@@ -192,6 +195,16 @@ export const lanes = {
         ...invitationOwners.map((who) => person("invitations", who)),
         person("alerts", "owner"),
       ),
+    },
+  },
+  "signup-open": {
+    files: ["signup-open.test.ts"],
+    settings: {
+      DURABLEHOOKS_AUTH: "true",
+      // Open sign-up needs mail: the stack refuses it without.
+      DURABLEHOOKS_MAIL_FROM: "noreply@mail.example.test",
+      DURABLEHOOKS_SIGNUP_OPEN: "true",
+      DURABLEHOOKS_OPERATORS: person("signup-open", "operator"),
     },
   },
   notices: {

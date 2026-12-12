@@ -12,6 +12,14 @@
  * a teammate gets in: once it is accepted, declined, revoked or past its
  * time, it lets nobody else sign up.
  *
+ * On a deployment whose sign-up is open (`SignUpOpen`, off unless the
+ * deployment says so), an address none of those let in may sign up too,
+ * and its admission is `open`. Every other question is still asked first,
+ * so a sign-up is announced with the reason that let it in, and a store
+ * that cannot answer is still an error rather than a yes. Open sign-up
+ * makes nobody an operator, and changes nothing about who may be signed
+ * in.
+ *
  * The configured list is asked first, since it costs nothing, then the
  * database (the operators' additions, then invitations), then the
  * operators' list. So a list of operators that cannot be
@@ -60,8 +68,14 @@ export class SignInPolicy extends Context.Service<
     ) => Effect.Effect<boolean, PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/SignInPolicy") {
-  /** The policy, with the deployment's own sign-up list. */
-  static readonly layer = (configured: SignupPolicy) =>
+  /**
+   * The policy, with the deployment's own sign-up list, and whether its
+   * sign-up is open to anyone.
+   */
+  static readonly layer = (
+    configured: SignupPolicy,
+    signUp: { readonly open: boolean },
+  ) =>
     Layer.effect(
       SignInPolicy,
       Effect.gen(function* () {
@@ -82,9 +96,10 @@ export class SignInPolicy extends Context.Service<
           if (yield* invited.isInvited(address, yield* DateTime.now)) {
             return Option.some("invited");
           }
-          return (yield* operators.isOperator(email))
-            ? Option.some("operator")
-            : Option.none();
+          if (yield* operators.isOperator(email)) {
+            return Option.some("operator");
+          }
+          return signUp.open ? Option.some("open") : Option.none();
         });
 
         const mayCreateAccount = Effect.fn("SignInPolicy.mayCreateAccount")(
