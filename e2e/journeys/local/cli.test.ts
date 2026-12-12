@@ -128,12 +128,54 @@ journey(
 );
 
 journey(
-  "a custom sender reaches a handler and replay waits for the new attempt",
+  "a custom source rejects unsigned events before connecting and a replay reaches the handler again",
   Effect.gen(function* () {
     const open = yield* OpenStack;
     const acme = yield* Acme;
     const environment = yield* Names.environment;
-    const dh = yield* Dh.make({ local: open, environment });
+    const dh = yield* Dh.make({
+      local: open,
+      environment,
+      env: {
+        ANALYTICS_SECRET:
+          "whsec_" +
+          Buffer.from("local-synthetic-sender-key").toString("base64"),
+      },
+    });
+    yield* dh.write(
+      "durablehooks.config.ts",
+      `export default {
+      sources: {analytics: {verify: "standard-webhooks"}},
+      destinations: {},
+      connections: []
+    };`,
+    );
+    expect((yield* dh.run("apply")).code).toBe(0);
+    expect(
+      (yield* dh.run(
+        "secrets",
+        "set",
+        "analytics",
+        "--from-env",
+        "ANALYTICS_SECRET",
+      )).code,
+    ).toBe(0);
+    const probe = (...flags: string[]) =>
+      dh.run("trigger", "analytics", "--data", "{}", ...flags, "--json");
+    const unsigned = yield* probe("--fault", "unsigned");
+    expect(unsigned.code, unsigned.stderr).toBe(0);
+    expect(JSON.parse(unsigned.stdout)).toMatchObject({
+      held: true,
+      deliveries: [],
+      verification: { status: "failed" },
+    });
+    const signed = yield* probe();
+    expect(signed.code, signed.stderr).toBe(0);
+    expect(JSON.parse(signed.stdout)).toMatchObject({
+      held: false,
+      deliveries: [],
+      verification: { status: "verified" },
+    });
     const receiver = yield* Names.receiver("analytics");
     const connection = yield* dh.run(
       "connect",
@@ -148,6 +190,11 @@ journey(
     expect(connection.stdout).toContain(
       open.ingestUrl + "/in/" + environment + "/analytics",
     );
+    const rejected = yield* probe("--fault", "unsigned");
+    expect(JSON.parse(rejected.stdout)).toMatchObject({
+      held: true,
+      deliveries: [],
+    });
     const result = yield* dh.run(
       "trigger",
       "analytics",
@@ -175,9 +222,9 @@ journey(
     expect(JSON.parse(fixture)).toEqual({ type: "[redacted]" });
     const id = result.stdout.match(/dlv_\w+/)?.[0] ?? "";
     expect(id).not.toBe("");
-    const again = yield* dh.run("deliveries", "replay", id, "--wait", "--json");
+    const again = yield* dh.run("deliveries", "replay", id, "--json");
     expect(again.code).toBe(0);
-    expect(again.stdout).toMatch(/"attempts":\s*2/);
+    expect(JSON.parse(again.stdout)).toMatchObject({ id, status: "pending" });
     const seen = yield* acme.received(receiver, { wait: 2, timeout: 30000 });
     expect(seen.count).toBe(2);
     for (const r of seen.requests)

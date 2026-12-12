@@ -43,11 +43,16 @@ const Attempt = Schema.Struct({
   durationMs: Schema.Number,
   error: Schema.NullOr(Schema.String),
 });
+const Unconfirmed = Schema.Struct({
+  id: Schema.String.check(Schema.isUUID()),
+  at: Schema.String,
+});
 export const Summary = Schema.Struct({
   id: Id,
   source: SourceName,
   event: Schema.String,
   attempts: Schema.Array(Attempt),
+  unconfirmed: Schema.optionalKey(Schema.Array(Unconfirmed)),
   ok: Schema.Boolean,
 });
 export type Summary = typeof Summary.Type;
@@ -205,8 +210,16 @@ export const summary = ({
   source,
   event,
   attempts,
+  unconfirmed,
   ok,
-}: Entry): Summary => ({ id, source, event, attempts, ok });
+}: Entry): Summary => ({
+  id,
+  source,
+  event,
+  attempts,
+  unconfirmed: unconfirmed ?? [],
+  ok,
+});
 const cryptoLayer = Mac.layerWebCrypto.pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
@@ -216,44 +229,52 @@ const refused = (error: unknown) =>
     (error.cause instanceof Error &&
       "code" in error.cause &&
       error.cause.code === "ECONNREFUSED"));
-// Read the latest attempts under the write lock. A pin keeps this record
-// available while competing replays and retention run during HTTP.
-const append = Effect.fn("Development.append")(function* (
+// Save intent before sending. A crash or a failed final write leaves an
+// explicit unknown outcome. Only the sender holding this attempt ID can
+// resolve it, even if another replay starts and finishes in the meantime.
+const record = Effect.fn("Development.record")(function* (
   project: Active,
-  entry: Entry,
-  result: typeof Attempt.Type,
-  ok: boolean,
+  target: Entry | string,
+  marker: typeof Unconfirmed.Type,
+  completed?: { readonly result: typeof Attempt.Type; readonly ok: boolean },
 ) {
-  const path = join(project.folder, entry.id + ".json");
-  // Node filesystem promises may finish after their caller is interrupted.
-  // Wait for them before releasing the shared lock.
+  const id = typeof target === "string" ? target : target.id;
+  const path = join(project.folder, id + ".json");
+  const failure = completed
+    ? "Handler contacted but its result could not be saved. Check the handler before retrying " +
+      id +
+      "."
+    : "Cannot record the attempt. No request was sent.";
   return yield* Effect.acquireUseRelease(
     HistoryLock.acquire(project.folder).pipe(
-      Effect.mapError(() =>
-        problem(
-          "Handler contacted but history is unavailable. Check the delivery before retrying.",
-        ),
-      ),
+      Effect.mapError(() => problem(failure)),
     ),
     () =>
       Effect.gen(function* () {
-        const latest = entry.attempts.length
-          ? yield* inspect(entry.id, project)
-          : entry;
+        const latest =
+          typeof target === "string"
+            ? yield* inspect(target, project).pipe(
+                Effect.mapError(() => problem(failure)),
+              )
+            : target;
+        const pending = latest.unconfirmed ?? [];
         const updated = {
           ...latest,
-          ok,
-          attempts: [...latest.attempts, result].slice(-50),
+          ok: completed?.ok ?? false,
+          unconfirmed: completed
+            ? pending.filter((item) => item.id !== marker.id)
+            : [...pending, marker].slice(-50),
+          attempts: completed
+            ? [...latest.attempts, completed.result].slice(-50)
+            : latest.attempts,
         };
-        yield* io(
-          () => PrivateFile.replaceJson(path, updated),
-          "Handler contacted but its result could not be saved. Check before retrying.",
-        );
+        yield* io(() => PrivateFile.replaceJson(path, updated), failure);
+        if (completed) return updated;
         // Select and prune under the same lock so a refresh cannot race
         // deletion. Retention failures do not change a saved HTTP result.
         yield* io(async () => {
           const others = (await entries(project.folder)).filter(
-            (file) => file.name !== entry.id + ".json",
+            (file) => file.name !== id + ".json",
           );
           if (others.length < 100) return;
           const pinned = await HistoryLock.pinned(project.folder);
@@ -272,7 +293,8 @@ const append = Effect.fn("Development.append")(function* (
 const attempt = Effect.fn("Development.attempt")(function* (
   project: Active,
   entry: Entry,
-  previousOk: boolean = true,
+  fresh: boolean,
+  previousOk: boolean,
 ) {
   const { target, source, headers, body, fault } = entry;
   const dir = project.folder;
@@ -299,6 +321,8 @@ const attempt = Effect.fn("Development.attempt")(function* (
     return yield* problem(
       "Choose a signing preset before injecting a signature fault.",
     );
+  const marker = { id: randomUUID(), at: DateTime.formatIso(at) };
+  yield* record(project, fresh ? entry : entry.id, marker);
   const start = yield* Clock.currentTimeMillis;
   const result = yield* Effect.tryPromise({
     try: async (signal) => {
@@ -352,16 +376,14 @@ const attempt = Effect.fn("Development.attempt")(function* (
   const durationMs = (yield* Clock.currentTimeMillis) - start;
   const ok =
     result.status !== null && result.status >= 200 && result.status < 300;
-  return yield* append(
-    project,
-    entry,
-    { at: DateTime.formatIso(at), durationMs, ...result },
-    previousOk && ok,
-  );
+  return yield* record(project, entry.id, marker, {
+    result: { at: marker.at, durationMs, ...result },
+    ok: previousOk && ok,
+  });
 }, Effect.provide(cryptoLayer));
 
-// Protect a replay from lookup to append, and repeats from the first POST
-// to the last. Only the lookup and pin creation need the project lock.
+// Protect the history from lookup through the last write. Release the
+// project lock while waiting for HTTP so other commands can still run.
 const runPinned = Effect.fn("Development.runPinned")(function* (
   project: Active,
   initial: Entry | string,
@@ -386,7 +408,12 @@ const runPinned = Effect.fn("Development.runPinned")(function* (
       Effect.gen(function* () {
         let current = entry;
         for (let i = 0; i < count; i++)
-          current = yield* attempt(project, current, i === 0 || current.ok);
+          current = yield* attempt(
+            project,
+            current,
+            i === 0 && typeof initial !== "string",
+            i === 0 || current.ok,
+          );
         return summary(current);
       }),
     ({ unpin }) => unpin,
@@ -465,7 +492,6 @@ export const send = Effect.fn("Development.send")(function* (
   const project = active ?? (yield* required);
   const entry = yield* prepareEntry(project, input);
   const count = input.repeat ?? 1;
-  if (count === 1) return summary(yield* attempt(project, entry));
   return yield* runPinned(project, entry, count);
 });
 export const runScenario = Effect.fn("Development.runScenario")(function* (
@@ -483,10 +509,10 @@ export const runScenario = Effect.fn("Development.runScenario")(function* (
   );
   const results: Summary[] = [];
   for (const entry of pending) {
-    const completed = yield* Effect.result(attempt(project, entry));
+    const completed = yield* Effect.result(runPinned(project, entry, 1));
     if (Result.isFailure(completed))
       return { results, error: completed.failure.message };
-    results.push(summary(completed.success));
+    results.push(completed.success);
   }
   return { results, error: undefined };
 });

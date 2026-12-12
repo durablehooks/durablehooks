@@ -48,12 +48,15 @@ const tools = Toolkit.make(
   }).annotate(Tool.Readonly, true),
   Tool.make("replay_delivery", {
     description:
-      "Replay one delivery only after explicit approval. May duplicate side effects. Reports delivery state. A late response from an earlier attempt or another replay can update it. Confirm the effect in your handler.",
+      "Replay one delivery only after explicit approval. May duplicate side effects. Returns acceptance only. Use get_delivery to inspect history and confirm the effect in your handler.",
     parameters: Schema.Struct({
       deliveryId: DeliveryId,
       confirmed: Schema.Literal(true),
     }),
-    success: DeliveryResult.Observation,
+    success: Schema.Struct({
+      deliveryId: DeliveryId,
+      accepted: Schema.Literal(true),
+    }),
     failure: Schema.String,
   }),
   Tool.make("test_custom", {
@@ -132,7 +135,7 @@ const tools = Toolkit.make(
       version: Schema.Number,
     }),
     description:
-      "Route a source to a new URL or existing destination. This does not configure signature checks. Use connect_provider for Polar or GitHub.",
+      "Route a source to a new URL or existing destination. Verify sender authentication before connecting. This tool cannot configure it. Use connect_provider for Polar or GitHub.",
     parameters: ConnectPayload,
   }),
   Tool.make("test_connection", {
@@ -251,14 +254,10 @@ export const mcp = Command.make(
               .replay({ params: { environmentId, deliveryId } })
               .pipe(
                 Effect.tap(() => changed),
-                Effect.flatMap((d) =>
-                  DeliveryResult.wait(
-                    api,
-                    environmentId,
-                    deliveryId,
-                    d.attemptCount,
-                  ),
-                ),
+                Effect.map((d) => ({
+                  deliveryId: d.id,
+                  accepted: true as const,
+                })),
                 Effect.mapError(safeError),
               ),
       test_custom: ({ source, body }) =>

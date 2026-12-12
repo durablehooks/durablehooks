@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { catalogue, Intent } from "@durablehooks/api/Providers";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import {
@@ -27,7 +29,7 @@ import {
   noEnvironment,
 } from "@durablehooks/tenancy/application/Access";
 import { knownGap } from "@durablehooks/testing/KnownGap";
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
 
 /** A stack trace's frames, as Bun and Effect print them. */
 const stackFrame = /^\s+at .+[:(]/m;
@@ -40,7 +42,7 @@ const notYours = "env_01M8F9MCJBW473FFFN7ETJA5S1";
 
 let directory = "";
 let dh = "";
-/** The stand-in API: every request and delivery is one it does not have. */
+/** The stand-in accepts a replay but cannot report on later attempts. */
 let api: ReturnType<typeof Bun.serve>;
 /** A port nothing listens on. */
 let nowhere = 0;
@@ -122,6 +124,36 @@ beforeAll(async () => {
             new RequestNotFound({ id: RequestId.make(requestId) }),
           ),
           { status: 404 },
+        );
+      }
+      if (
+        request.method === "POST" &&
+        path ===
+          `/v1/environments/${environment}/deliveries/${deliveryId}/replay`
+      ) {
+        const at = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+        const delivery = new Delivery({
+          id: DeliveryId.make(deliveryId),
+          environmentId: EnvironmentId.make(environment),
+          requestId: RequestId.make(requestId),
+          source: "billing",
+          destination: "app",
+          url: "https://example.test/webhooks",
+          timeoutSeconds: 10,
+          status: "pending",
+          createdAt: at,
+          completedAt: null,
+          readyAt: at,
+          attemptCount: 1,
+          retries: 0,
+          lastOutcome: "Responded",
+          lastDurationMillis: 22,
+          responseStatus: 500,
+          dueAt: at,
+          claimedUntil: null,
+        });
+        return Response.json(
+          Schema.encodeSync(Schema.toCodecJson(Delivery))(delivery),
         );
       }
       if (path === `/v1/environments/${environment}/deliveries/${deliveryId}`) {
@@ -578,3 +610,63 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     },
   });
 }, 15000);
+
+test("managed MCP replay acknowledges acceptance without passing off a prior response as a new one", async () => {
+  const input =
+    [
+      {
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "dh-test", version: "1" },
+        },
+      },
+      { method: "notifications/initialized" },
+      {
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "replay_delivery",
+          arguments: { deliveryId, confirmed: true },
+        },
+      },
+    ]
+      .map((m) => JSON.stringify({ jsonrpc: "2.0", ...m }))
+      .join("\n") + "\n";
+  const child = Bun.spawn(
+    [process.execPath, dh, "mcp", "--local", "--allow-replay"],
+    {
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        DURABLEHOOKS_CONFIG_DIR: join(directory, "config"),
+        DURABLEHOOKS_DEV_API_PORT: String(api.port),
+        DURABLEHOOKS_ENVIRONMENT: environment,
+      },
+      stdin: Buffer.from(input),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  expect(code, stderr).toBe(0);
+  const replies = stdout
+    .trim()
+    .split("\n")
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          id: number;
+          result: { structuredContent?: unknown };
+        },
+    );
+  expect(replies.find((r) => r.id === 2)?.result.structuredContent).toEqual({
+    accepted: true,
+    deliveryId,
+  });
+});

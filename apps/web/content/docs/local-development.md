@@ -114,7 +114,12 @@ sending the first event. It sends events in order and reports each
 response. If a later send cannot start, the results already recorded are
 still returned. Real deliveries can arrive out of order.
 
-Local history keeps the last 50 attempts for each of 100 deliveries per
+Before each local send, the CLI saves an entry in `unconfirmed`. It removes
+that entry when it saves the result. If a process stops between those
+writes, the handler may already have acted. Check the effect in the app
+before replaying, even if you see an earlier success.
+
+Local history keeps the last 50 results and 50 unconfirmed entries for each of 100 deliveries per
 directory. Active replays and repeats keep their records until they finish,
 so the count can temporarily exceed 100. Original bodies and supplied headers are stored on disk
 under the CLI configuration directory in `development/`. Use synthetic
@@ -131,25 +136,61 @@ with `--dev`. Other managed commands keep their usual API target.
 
 Managed access is by invitation. With access, sign in and create or open your
 [local environment](/docs/local-development#your-local-environment).
-To connect a provider yourself, run
+For [Polar or GitHub](/docs/cli#provider-connections), use the built-in setup.
+For a custom sender, authenticate the sender **before** connecting your app.
+The Durablehooks destination signature verifies the delivery from
+Durablehooks. It cannot authenticate the original sender.
+
+The example below assumes the sender uses Standard Webhooks and you have
+its signing secret. For another scheme, choose a matching
+[signature check](/docs/verifying-signatures). If your sender has no
+supported check, keep the handler inactive until it can independently
+authenticate the original request and reject invalid requests.
+
+In an empty test environment, start with a source that has no destination.
+Save this as `durablehooks.config.ts`. In an existing environment, add the
+source to your current config instead. `dh apply` replaces the whole routing
+configuration.
+
+```ts
+export default {
+  sources: { analytics: { verify: "standard-webhooks" } },
+  destinations: {},
+  connections: [],
+};
+```
 
 ```bash
 dh login
 export ENV_ID="$(dh environments local --id)"
+dh apply -e "$ENV_ID"
+dh secrets set analytics -e "$ENV_ID"
+dh trigger analytics --hosted -e "$ENV_ID" --data '{}' --fault unsigned --json
+dh trigger analytics --hosted -e "$ENV_ID" --data '{}' --json
+```
+
+Enter the sender's signing secret at the hidden prompt. Check that the
+unsigned request is held and the signed test is verified. Stop if either
+check fails. If the provider only issues a secret after registration,
+enable verification in blocking mode with no destination first. Confirm
+unsigned requests are held before registering, then set the secret and
+repeat both tests. Keep report mode off.
+
+Now connect the verified source. `dh connect custom` preserves its checks
+but cannot set them up for you. Keep your handler stopped during setup.
+
+```bash
 dh connect custom --source analytics --listen --url http://127.0.0.1:3000/hook -e "$ENV_ID"
+dh routing -e "$ENV_ID"
 dh listen -e "$ENV_ID"
 ```
 
-Keep the listener running. For Standard Webhooks verification, replace
-the local development key in your app with the **destination signing secret**
-printed by `dh listen` (`DURABLEHOOKS_SIGNING_SECRET`). If you check Stripe's
-own signature, use the **provider endpoint secret** configured on the
-verified Stripe source. Restart the handler after changing its environment.
-Keep secrets out of logs and agent prompts.
-
-Register the printed ingress URL with the sender. Custom setup does not
-configure sender verification. Configure [signature checks](/docs/verifying-signatures)
-before trusting events. For Polar or GitHub, see [provider connections](/docs/cli#provider-connections).
+Confirm the source still enforces verification. For Standard Webhooks,
+replace your app's local development key with the **destination signing
+secret** printed by `dh listen` (`DURABLEHOOKS_SIGNING_SECRET`). Keep secrets
+out of logs and agent prompts. Start the handler with delivery verification
+enabled, then register the ingress URL if you haven't already. For a verified
+Stripe source, check Stripe's own signature using its provider endpoint secret.
 
 From another terminal, set `ENV_ID` with the same export command and run a test through managed delivery.
 

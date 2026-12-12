@@ -298,32 +298,31 @@ journey(
     expect(
       (yield* dh.json(Page, "requests", "list", "--deliveries", "none")).items,
     ).toEqual([]);
-    // A waited replay must report the new answer even though the failed
-    // delivery still carries its last 500 when replay is first scheduled.
+    // Acceptance leaves a failed delivery's previous answer intact.
+    // Read the new outcome separately and check the receiver itself.
     yield* acme.script(receiver, { status: 500 });
     const [broken = ""] = (yield* send("orders")).deliveries;
     yield* untilStatus(broken, "failed");
     arrived += attemptsUntilFailed;
     yield* acme.script(receiver, { status: 200 });
-    const recovered = yield* dh.run(
-      "deliveries",
-      "replay",
-      broken,
-      "--wait",
-      "--json",
-    );
-    expect(recovered.code, recovered.stderr).toBe(0);
-    expect(JSON.parse(recovered.stdout)).toMatchObject({
-      results: [
-        {
-          deliveryId: broken,
-          status: "delivered",
-          attempts: attemptsUntilFailed + 1,
-          responseStatus: 200,
-        },
-      ],
+    const accepted = yield* dh.run("deliveries", "replay", broken, "--json");
+    expect(accepted.code, accepted.stderr).toBe(0);
+    expect(JSON.parse(accepted.stdout)).toMatchObject({
+      id: broken,
+      status: "pending",
+      attemptCount: attemptsUntilFailed,
+      responseStatus: 500,
+    });
+    const recovered = yield* untilStatus(broken, "delivered");
+    expect(recovered.attempts).toHaveLength(attemptsUntilFailed + 1);
+    expect(recovered.attempts.at(-1)?.outcome).toMatchObject({
+      _tag: "Responded",
+      status: 200,
     });
     arrived++;
+    expect(yield* arrivalsOf(broken, arrived)).toHaveLength(
+      attemptsUntilFailed + 1,
+    );
     // And nothing was sent but what was asked for.
     expect((yield* acme.received(receiver)).count).toBe(arrived);
   }),

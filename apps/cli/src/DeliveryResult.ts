@@ -1,5 +1,5 @@
-/** A bounded wait for one new attempt per destination. Replays keep the old
- * response on the delivery until another attempt, so use its sequence. */
+/** Observe the first attempt of a new test delivery. A managed replay can
+ * receive a late report from an earlier claim, so it never uses this wait. */
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -16,7 +16,7 @@ export const Result = Schema.Struct({
 });
 // The API identifies a delivery, not the operation that advanced it. A
 // cancellation and another replay can both occur between two reads.
-export const Observation = Schema.Struct({
+const Observation = Schema.Struct({
   ...Result.fields,
   scope: Schema.Literal("delivery"),
   claimAttribution: Schema.Literal("unavailable"),
@@ -52,13 +52,12 @@ export const wait = Effect.fn("DeliveryResult.wait")(function* (
   api: ApiClient,
   environmentId: EnvironmentId,
   deliveryId: DeliveryId,
-  after: number = 0,
 ) {
   const read = api.deliveries.get({ params: { environmentId, deliveryId } });
   return yield* Effect.gen(function* () {
     while (true) {
       const { delivery } = yield* read;
-      const result = afterAttempt(delivery, after);
+      const result = afterAttempt(delivery, 0);
       if (result) return result;
       yield* Effect.sleep("250 millis");
     }
@@ -71,7 +70,7 @@ export const wait = Effect.fn("DeliveryResult.wait")(function* (
           deliveryId,
           destination: "",
           status: "timed-out",
-          attempts: after,
+          attempts: 0,
           responseStatus: null,
           durationMs: null,
           outcome: null,

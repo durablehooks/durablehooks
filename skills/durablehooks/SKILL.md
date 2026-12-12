@@ -16,13 +16,17 @@ Check `dh --help` and the project's existing handler and test conventions.
    A custom source without a preset sends unsigned requests. Keep secrets out
    of chat, command arguments and commits. Start the handler.
 3. Run `dh trigger <source> <event> --dev --json`, then `dh inspect latest --json`.
-   Check the app's actual side effect. Test duplicates with `--repeat 2`
+   If `unconfirmed` contains entries, the handler may already have acted.
+   Check the app's actual side effect before replaying. Test duplicates with `--repeat 2`
    and rejection with `--fault tampered` for signed bodies. Use `--fault unsigned`
    for token checks such as GitLab. Fix the
    handler and replay a local ID with `dh replay <dev_id> --json`.
 4. For managed work, confirm the environment and destinations using
    `dh routing -e <env> --json`. Use `dh providers` for automated setup
-   or `dh connect custom` for a manually registered source. Hand browser
+   or `dh connect custom` for a manually registered source. Before connecting
+   a custom source or sharing its URL, require sender verification and prove
+   invalid requests are held. Keep side effects off until both sender and
+   destination authentication work. Hand browser
    approval to the user. Tests and replays may trigger real side effects.
 5. Before testing managed delivery, replace the local key with the destination
    signing secret from `dh listen` for Standard Webhooks. For a verified Stripe

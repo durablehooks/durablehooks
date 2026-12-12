@@ -57,6 +57,10 @@ Select a handler with `dh dev` first. Agents can list events, read examples,
 trigger, run scenarios, inspect and replay. A local tool cannot change the
 handler address.
 
+Before connecting a custom source, [configure and test sender authentication](/docs/local-development#receive-real-webhooks).
+A destination signature alone cannot verify the original sender.
+The example assumes `billing` already enforces verification.
+
 ```bash
 dh environments local --json
 dh connect custom --source billing --url https://example.com/billing
@@ -64,24 +68,29 @@ dh trigger billing --hosted --data @sample.json --wait --json
 dh timeline <request-id> --summary --json
 dh attempt <delivery-id> <attempt-id>
 dh deliveries count --status failed
-dh deliveries replay <delivery-id> --wait --json
+dh deliveries replay <delivery-id> --json
+dh deliveries get <delivery-id> --json
 ```
 
 Confirm your environment with `dh whoami` or use `-e <environment>`.
 A custom connection returns an ingress address to register with the sender
 and leaves sender verification to you. A test on a managed source reaches
-its real destinations. For a trigger or a single delivery replay, `--wait`
-waits up to 12 seconds per delivery for a new attempt. The CLI and the
-managed `replay_delivery` tool report the delivery state they observe
-(`"scope": "delivery"`). If a sender takes over after a timeout, the service
-can record a late response from the previous sender. A concurrent replay
-can also change the status between checks. The result includes
-`"claimAttribution": "unavailable"` because the service cannot identify
-which send produced that response. Verify the effect in your handler before
-acting on the exit code. The command exits 1
-when there are no destinations, a wait expires or a destination has yet
-to succeed. Managed retries can continue. A held request reports the
-verification result instead. Read a full timeline or attempt privately,
+its real destinations.
+
+`dh trigger --wait` observes the first attempt on each new delivery for
+up to 12 seconds per delivery. The command exits 1 when there are no
+destinations, a wait expires or a destination has yet to succeed.
+Managed retries can continue. A held request reports the verification
+result instead.
+
+Managed replay confirms the service accepted the request. The CLI returns
+the reopened delivery, which can still contain its previous response.
+The MCP tool `replay_delivery` returns `accepted` and `deliveryId`.
+Use `dh deliveries get` or `get_delivery` to inspect the history.
+A late response from an earlier send can update a later attempt, so confirm
+the effect in your handler before taking further action.
+
+Read a full timeline or attempt privately,
 as it can include URLs and response data.
 
 ## Saved views and workspace commands

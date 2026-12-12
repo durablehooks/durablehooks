@@ -11,7 +11,6 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { Ago } from "../Ago.ts";
-import * as DeliveryResult from "../DeliveryResult.ts";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
 import {
   actedOnEnvironment,
@@ -117,12 +116,6 @@ const replay = Command.make(
       Argument.withSchema(DeliveryId),
       Argument.optional,
     ),
-    wait: Flag.Boolean("wait").pipe(
-      Flag.withDefault(false),
-      Flag.withDescription(
-        "Observe the delivery after a new attempt, including other retries or replays",
-      ),
-    ),
     failed: Flag.Boolean("failed").pipe(
       Flag.withDescription("Replay every failed delivery"),
       Flag.withDefault(false),
@@ -149,15 +142,6 @@ const replay = Command.make(
         params: { environmentId, deliveryId: chosen.id },
       });
       yield* actedOnEnvironment(environmentId);
-      if (input.wait)
-        return yield* DeliveryResult.report(delivery.id, [
-          yield* DeliveryResult.wait(
-            api,
-            environmentId,
-            delivery.id,
-            delivery.attemptCount,
-          ),
-        ]);
       return yield* show(
         answerOf(endpoints.replay),
         delivery,
@@ -165,10 +149,6 @@ const replay = Command.make(
       );
     }
 
-    if (input.wait)
-      return yield* new Replay.ReplayUsage({
-        message: "--wait requires one delivery ID.",
-      });
     // A batch at a time, until the API says none is left. Each batch
     // starts below the last one's oldest, so it ends.
     const from = yield* Paging.sinceTime(chosen.since);

@@ -38,6 +38,9 @@ const describe = (r: Dev.Summary) =>
         a.durationMs +
         "ms",
     ),
+    ...(r.unconfirmed ?? []).map(
+      (a) => a.at + "   Outcome unknown. Check the handler before replaying.",
+    ),
     "Inspect: dh inspect " + r.id + "    Replay: dh replay " + r.id,
   ].join("\n");
 export const report = Effect.fn("Development.report")(function* (

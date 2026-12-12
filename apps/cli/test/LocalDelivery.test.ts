@@ -33,8 +33,8 @@ const fixture = async (
     },
   });
   const to = listener.url.origin + "/handler";
-  const run = async (...args: string[]) => {
-    const child = Bun.spawn(
+  const start = (...args: string[]) =>
+    Bun.spawn(
       [
         process.execPath,
         resolve(import.meta.dir, "../src/main.ts"),
@@ -56,6 +56,8 @@ const fixture = async (
         stderr: "pipe",
       },
     );
+  const run = async (...args: string[]) => {
+    const child = start(...args);
     const [code, out, err] = await Promise.all([
       child.exited,
       new Response(child.stdout).text(),
@@ -74,6 +76,7 @@ const fixture = async (
   };
   return {
     root,
+    start,
     run,
     setup,
     to,
@@ -308,3 +311,51 @@ test("a long-lived owner retries cleanup after its marker becomes removable", as
   await Effect.runPromise(again);
   expect(await readdir(app.root)).not.toContain("history.lock");
 });
+
+test("interrupted sends and replays leave distinct unconfirmed attempts", async () => {
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  await using app = await fixture(async (_, n) => {
+    if (n <= 2) {
+      (n === 1 ? first : second).resolve();
+      await reply.promise;
+    }
+    return new Response(null, { status: 204 });
+  });
+  await app.setup("demo");
+  const interrupt = async (received: Promise<void>, ...args: string[]) => {
+    const child = app.start(...args);
+    await Promise.race([
+      received,
+      child.exited.then(() => {
+        throw new Error("CLI exited before sending");
+      }),
+    ]);
+    child.kill("SIGKILL");
+    await child.exited;
+    const record = await app.run("inspect", "latest");
+    expect(record.code, record.err).toBe(0);
+    return summary(record.out);
+  };
+  try {
+    const sent = await interrupt(
+      first.promise,
+      "trigger",
+      "--dev",
+      "--data",
+      "{}",
+    );
+    expect(sent.ok).toBe(false);
+    expect(sent.unconfirmed).toHaveLength(1);
+    const again = await interrupt(second.promise, "replay", sent.id);
+    expect(again.unconfirmed).toHaveLength(2);
+    expect(again.attempts).toHaveLength(0);
+    const done = await app.run("replay", sent.id);
+    expect(done.code, done.err).toBe(0);
+    expect(summary(done.out).unconfirmed).toEqual(again.unconfirmed);
+    expect(summary(done.out).attempts.map((a) => a.status)).toEqual([204]);
+  } finally {
+    reply.resolve();
+  }
+}, 15000);
