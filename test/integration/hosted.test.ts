@@ -595,7 +595,10 @@ test(
     // A member of the workspace connects, adding the destination.
     const byMember = yield* owner.routing.connect({
       params: { environmentId: mine.id },
-      payload: { source: "stripe", destination: "app", url: app },
+      payload: {
+        target: { source: "stripe", destination: "app", url: app },
+        verify: "none",
+      },
     });
     expect(byMember.version).toBe(1);
 
@@ -603,7 +606,10 @@ test(
     const program = yield* apiAs(apiUrl, ownKey.secret);
     const byKey = yield* program.routing.connect({
       params: { environmentId: mine.id },
-      payload: { source: "github", destination: "app" },
+      payload: {
+        target: { source: "github", destination: "app" },
+        verify: "none",
+      },
     });
     expect(byKey.version).toBe(2);
 
@@ -629,7 +635,10 @@ test(
       const connecting = yield* tag(
         api.routing.connect({
           params: { environmentId: mine.id },
-          payload: { source: "shopify", destination: "theirs", url: app },
+          payload: {
+            target: { source: "shopify", destination: "theirs", url: app },
+            verify: "none",
+          },
         }),
       );
       const reading = yield* tag(
@@ -713,14 +722,28 @@ test(
         (yield* apiAs(apiUrl, otherKey.secret)).routing.connect({
           params: { environmentId },
           payload: {
-            source: "billing",
-            destination: "app",
-            url,
+            target: { source: "billing", destination: "app", url },
             verify: "stripe",
           },
         }),
       );
       expect(refused).toBe("Forbidden");
+      expect(yield* version).toBe(0);
+
+      // The 0.0.3 agent tool silently dropped unknown verification
+      // fields. Such a request must fail without creating an open route.
+      const oldTarget = { source: "billing", destination: "app", url };
+      for (const body of [oldTarget, { target: oldTarget }]) {
+        const response = yield* HttpClient.execute(
+          HttpClientRequest.post(
+            `${apiUrl}/v1/environments/${environmentId}/routing/connections`,
+          ).pipe(
+            HttpClientRequest.bearerToken(ownKey.secret),
+            HttpClientRequest.bodyJsonUnsafe(body),
+          ),
+        );
+        expect(response.status).toBe(400);
+      }
       expect(yield* version).toBe(0);
 
       // The environment's own key connects: the route and its preset are
@@ -729,9 +752,7 @@ test(
         program.routing.connect({
           params: { environmentId },
           payload: {
-            source: "billing",
-            destination: "app",
-            url,
+            target: { source: "billing", destination: "app", url },
             verify: "strip",
           },
         }),
@@ -744,9 +765,7 @@ test(
       const connected = yield* program.routing.connect({
         params: { environmentId },
         payload: {
-          source: "billing",
-          destination: "app",
-          url,
+          target: { source: "billing", destination: "app", url },
           verify: "stripe",
         },
       });
@@ -760,7 +779,10 @@ test(
       // routing stays as it was.
       yield* program.routing.connect({
         params: { environmentId },
-        payload: { source: "open", destination: "app" },
+        payload: {
+          target: { source: "open", destination: "app" },
+          verify: "none",
+        },
       });
       for (const [source, verify] of [
         ["open", "stripe"],
@@ -770,7 +792,7 @@ test(
           yield* tag(
             program.routing.connect({
               params: { environmentId },
-              payload: { source, destination: "app", verify },
+              payload: { target: { source, destination: "app" }, verify },
             }),
           ),
         ).toBe("SourceExists");

@@ -139,7 +139,12 @@ journey(
     const connected = yield* Http.send(
       "POST",
       `${open.apiUrl}/v1/environments/${environment}/routing/connections`,
-      { json: { source: "github", destination: "billing", url: billing } },
+      {
+        json: {
+          target: { source: "github", destination: "billing", url: billing },
+          verify: "none",
+        },
+      },
     );
     expect(connected.status).toBe(200);
     const ahead = yield* dh.json(Routing, "routing");
@@ -174,7 +179,12 @@ journey(
     const again = yield* Http.send(
       "POST",
       `${open.apiUrl}/v1/environments/${environment}/routing/connections`,
-      { json: { source: "shopify", destination: "billing" } },
+      {
+        json: {
+          target: { source: "shopify", destination: "billing" },
+          verify: "none",
+        },
+      },
     );
     expect(again.status).toBe(200);
     expect((yield* dh.run("apply", "--config", kept)).code).toBe(1);

@@ -569,7 +569,7 @@ Why a check fails, one reason each:
 
 | Reason             | Said as                                                                         |
 | ------------------ | ------------------------------------------------------------------------------- |
-| `NoSecret`         | The source verifies and has no secret.                                          |
+| `NoSecret`         | No signing secret was configured for this check.                                |
 | `MissingHeader`    | No `<header>` header. Is this sender `<the provider>`?                          |
 | `MalformedHeader`  | The `<header>` header could not be read as `<the provider>` writes it: problem. |
 | `TimestampOutside` | Signed N minutes before (or after) it arrived; M allowed.                       |

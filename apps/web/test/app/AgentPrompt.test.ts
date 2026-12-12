@@ -43,7 +43,18 @@ describe("the agent prompt", () => {
     (source, event, variable) => {
       const text = AgentPrompt.build({ origin, source });
       expect(text).toContain("dh dev " + source + " ");
-      expect(text).toContain("dh trigger " + source + " " + event + " --dev");
+      if (source === "github" || source === "shopify") {
+        // dh 0.0.3 looks for the named event under the signing scheme.
+        // Standard Webhooks has no such examples.
+        expect(text).toContain("dh dev " + source + " --as standard-webhooks");
+        expect(text).toContain("dh trigger " + source + " --data '");
+        expect(text).toContain(
+          source === "github" ? "refs/heads/main" : "financial_status",
+        );
+        expect(text).not.toContain("dh trigger " + source + " " + event);
+      } else {
+        expect(text).toContain("dh trigger " + source + " " + event + " --dev");
+      }
       expect(text).toContain(variable);
       expect(text).toContain("dh replay");
       expect(forProvider(source).some((f) => f.event === event)).toBe(true);

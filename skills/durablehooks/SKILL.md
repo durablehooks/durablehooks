@@ -26,7 +26,9 @@ Check `dh --help` and the project's existing handler and test conventions.
    or `dh connect stripe --url <url> -e <env>` to register Stripe by hand.
    Check `dh connect --help` for supported names. For other senders use
    `dh connect custom --source <name> --verify <preset> --url <url> -e <env>`.
-   In MCP pass `verify` to `connect_custom`. Never select `none` without explicit
+   In MCP first check that `tools/list` requires `verify` on `connect_custom`.
+   If missing, use Get started in the dashboard. Otherwise pass the preset
+   and confirm the same `verify` in the result. Never select `none` without explicit
    permission and an independent check of the sender's identity.
    Have the developer enter the source secret with `dh secrets set <name>`
    in a terminal. Check that invalid requests are held. Keep side effects off until both sender and

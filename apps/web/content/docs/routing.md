@@ -80,8 +80,9 @@ time, beside the routing in force: nothing else changes.
   instructions to register the URL and set the signing secret.
 - For **Other provider**, name the source and choose **Verify with**.
   A [signing preset](/docs/verifying-signatures#providers) holds invalid
-  requests from the start. Choose **Don't verify** only if your app
-  authenticates the sender itself.
+  requests from the start. **Add no check** keeps a source's existing
+  verification. For a new source, use it only if your app authenticates
+  the sender itself.
 - For a source marked **Not connected**, use **Connect** to add the
   destination.
 - To receive real events on localhost, open **Get started** and choose

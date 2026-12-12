@@ -116,7 +116,7 @@ describe("RequestFormat", () => {
       "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  POST     /stripe  2B  application/json  held",
     );
     expect(RequestFormat.arrivalLine(summary)).toBe(
-      "2026-11-26T12:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  POST     /stripe  2B  application/json  held: The source verifies and has no secret.",
+      "2026-11-26T12:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  POST     /stripe  2B  application/json  held: No signing secret was configured for this check.",
     );
     expect(
       RequestFormat.detail(request(text("{}"), "", held))
@@ -128,7 +128,7 @@ describe("RequestFormat", () => {
       "Verification  held",
       "",
       "",
-      "  Not verified as stripe: The source verifies and has no secret.",
+      "  Not verified as stripe: No signing secret was configured for this check.",
     ]);
   });
 });
@@ -193,7 +193,7 @@ describe("RequestFormat, after verdicts could be checked again", () => {
       "2026-11-26T13:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  checked again: released (source no longer verifies), 2 deliveries",
     );
     expect(line("held", held, 0)).toBe(
-      "2026-11-26T13:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  checked again: still held: The source verifies and has no secret.",
+      "2026-11-26T13:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  checked again: still held: No signing secret was configured for this check.",
     );
   });
 

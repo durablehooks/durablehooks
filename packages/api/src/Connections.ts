@@ -14,8 +14,8 @@
  * `verify` names a signing preset to enforce on a source this connection
  * adds, so a custom sender's route is never open before it is checked:
  * until the source's secret is set, what it sends is held. It is only ever
- * a preset's bare name, which is enforce mode, so connecting cannot add
- * report mode or settings. A preset no one has is refused with
+ * a preset's bare name or an explicit `none` to add no new check. It
+ * cannot add report mode or settings. A preset no one has is refused with
  * `InvalidVerify`, as routing applied whole is. Provider setup reads only
  * `ConnectTarget`: its preset is the provider's, never the caller's.
  */
@@ -59,15 +59,21 @@ export const ConnectTarget = Schema.Struct({
 });
 export type ConnectTarget = typeof ConnectTarget.Type;
 
-/** What the endpoint takes. */
+/**
+ * Older clients drop a verification choice they do not know. Older APIs
+ * ignore extra fields on the flat target. Require both parts, with the
+ * target nested, so a mixed-version request fails in either direction
+ * before it can create an unchecked route.
+ */
 export const ConnectPayload = Schema.Struct({
-  ...ConnectTarget.fields,
+  target: ConnectTarget,
   /**
    * A signing preset (`PresetName`) the source must be signed with, for a
    * source this adds or one that already enforces it. Plain, so a name no
-   * preset has is answered with the presets there are.
+   * preset has is answered with the presets there are. "none" explicitly
+   * preserves the current check or adds a source without one.
    */
-  verify: Schema.optionalKey(Schema.String),
+  verify: Schema.String,
 });
 export type ConnectPayload = typeof ConnectPayload.Type;
 
@@ -135,8 +141,8 @@ export const read = (
   Connect,
   InvalidConnection | InvalidDestination | InvalidVerify
 > =>
-  Result.flatMap(readTarget(payload), (target) => {
-    if (payload.verify === undefined) {
+  Result.flatMap(readTarget(payload.target), (target) => {
+    if (payload.verify === "none") {
       return Result.succeed(target);
     }
     const verify = decodePreset(payload.verify);

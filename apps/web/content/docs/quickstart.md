@@ -43,8 +43,9 @@ and shows how to run `dh listen`. Leave it running while testing.
   are held.
 - For **Other provider**, name the source and select how the sender signs.
   For a [custom HMAC or shared token](/docs/verifying-signatures#a-sender-of-your-own),
-  configure verification in code before connecting. If you skip verification,
-  your app must authenticate the sender itself.
+  configure verification in code first. Enter that source's exact name and
+  choose **Add no check** to keep its existing check. On a new source this
+  leaves verification to your app.
 
 ### See it delivered
 

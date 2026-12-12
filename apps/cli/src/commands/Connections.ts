@@ -32,11 +32,8 @@ import {
   show,
 } from "../Dh.ts";
 
-// The wire contract also serves callers connecting a source with an
-// existing check. Only the UI, CLI and MCP ask for the explicit choice.
+// Keep the choice explicit all the way to the API, including "none".
 export const Verification = Schema.Literals([...Presets.presetNames, "none"]);
-export const checkFor = (choice: typeof Verification.Type) =>
-  choice === "none" ? {} : { verify: choice };
 export const noCheck =
   "No signature check added. Existing checks stay in effect. Authenticate new senders in your app.";
 
@@ -253,11 +250,13 @@ export const connect = Command.make(
       const result = yield* api.routing.connect({
         params: { environmentId },
         payload: {
-          source: name,
-          destination,
-          ...(Option.isSome(url) ? { url: url.value } : {}),
-          ...(listen ? { via: "listen" } : {}),
-          ...checkFor(choice),
+          target: {
+            source: name,
+            destination,
+            ...(Option.isSome(url) ? { url: url.value } : {}),
+            ...(listen ? { via: "listen" } : {}),
+          },
+          verify: choice,
         },
       });
       yield* actedOnEnvironment(environmentId);

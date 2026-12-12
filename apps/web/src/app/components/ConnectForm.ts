@@ -140,8 +140,8 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
           .connect({
             params: { environmentId },
             payload: {
-              ...payloadOf({ source, destination, url, via, existing }),
-              ...(verify === undefined ? {} : { verify }),
+              target: payloadOf({ source, destination, url, via, existing }),
+              verify: verify ?? "none",
             },
           })
           .pipe(
@@ -271,11 +271,11 @@ export const ConnectFormNoDeps = Html.component({
                       .attr("value", preset.name)
                       .children(preset.title),
                   ),
-                  h.option.attr("value", "unsigned").children("Don’t verify"),
+                  h.option.attr("value", "unsigned").children("Add no check"),
                 ),
             ),
             Hint(h).children(
-              "Unverified, anyone with the URL can send to your app. ",
+              "Existing checks stay in place. If you add no check to a new source, authenticate the sender in your app. ",
               TextLink(h, { href: "/docs/verifying-signatures" }).children(
                 "Custom HMAC or token",
               ),

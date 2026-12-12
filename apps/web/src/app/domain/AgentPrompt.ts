@@ -20,13 +20,14 @@ export interface Input {
 }
 
 const isPreset = Schema.is(PresetName);
-// Use provider payloads even when a new handler checks the destination
-// signature. The fixture registry is checked in tests, not bundled here.
+// dh 0.0.3 looks up fixtures under the signing scheme. Use synthetic
+// bodies when the sender and destination schemes differ, so the prompt
+// works even before the developer upgrades their CLI.
 const examples: Partial<Record<PresetName, string>> = {
   stripe: "invoice.paid",
   polar: "subscription.active",
-  github: "push",
-  shopify: "orders/paid",
+  github: `--data '{"ref":"refs/heads/main","repository":{"full_name":"example/app"}}'`,
+  shopify: `--data '{"id":1001,"financial_status":"paid"}'`,
 };
 
 export const build = (input: Input): string => {

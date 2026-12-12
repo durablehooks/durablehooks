@@ -988,7 +988,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
       },
     ).annotateMerge(
       summary(
-        "Send a source's webhooks to a destination, adding the destination when it is new, without replacing routing. A destination already there is never changed. With verify, a new source enforces that signing preset and holds its webhooks until its secret is set; a source already there must enforce the same preset",
+        "Send a source's webhooks to a destination, adding the destination when it is new, without replacing routing. A destination already there is never changed. Give target and verify. Choose a signing preset to hold requests until the secret is set and the signature passes. An existing source must enforce that preset. Choose none to keep any existing check and add no new one",
       ),
     ),
   )

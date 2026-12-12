@@ -115,9 +115,11 @@ beforeAll(async () => {
       ) {
         const input: unknown = await request.json();
         if (
-          Schema.is(Schema.Struct({ destination: Schema.Literal("taken") }))(
-            input,
-          )
+          Schema.is(
+            Schema.Struct({
+              target: Schema.Struct({ destination: Schema.Literal("taken") }),
+            }),
+          )(input)
         )
           return Response.json(
             {
@@ -283,9 +285,11 @@ describe("dh, run as a person runs it", () => {
       expect(result.code).toBe(0);
       expect(connected.slice(before)).toEqual([
         {
-          source: "billing",
-          destination: "app",
-          url: "https://example.test",
+          target: {
+            source: "billing",
+            destination: "app",
+            url: "https://example.test",
+          },
           verify: "stripe",
         },
       ]);
@@ -398,16 +402,20 @@ describe("dh, run as a person runs it", () => {
       });
       expect(connected.slice(before)).toEqual([
         {
-          source: "stripe",
-          destination: "app",
-          url: "https://example.test",
+          target: {
+            source: "stripe",
+            destination: "app",
+            url: "https://example.test",
+          },
           verify: "stripe",
         },
         {
-          source: "orders",
-          destination: "shop",
-          via: "listen",
-          url: "http://localhost:3000/shop",
+          target: {
+            source: "orders",
+            destination: "shop",
+            via: "listen",
+            url: "http://localhost:3000/shop",
+          },
           verify: "shopify",
         },
       ]);
@@ -458,7 +466,14 @@ describe("dh, run as a person runs it", () => {
       const result = await run([...args, "--verify", "none"]);
       expect(result.code).toBe(0);
       expect(connected.slice(before)).toEqual([
-        { source: "open", destination: "app", url: "https://example.test" },
+        {
+          target: {
+            source: "open",
+            destination: "app",
+            url: "https://example.test",
+          },
+          verify: "none",
+        },
       ]);
       expect(result.stdout).toContain("No signature check added.");
     } finally {
@@ -936,10 +951,11 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     "destination signing secret",
   );
   expect(messages.find((m) => m.id === 13)).toHaveProperty("error");
-  expect(connected).not.toContainEqual({
-    source: "unchecked",
-    destination: "app",
-  });
+  expect(connected).not.toContainEqual(
+    expect.objectContaining({
+      target: expect.objectContaining({ source: "unchecked" }),
+    }),
+  );
   expect(messages.find((m) => m.id === 11)?.result).toMatchObject({
     structuredContent: {
       environmentId: environment,

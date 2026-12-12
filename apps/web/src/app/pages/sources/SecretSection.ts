@@ -252,7 +252,10 @@ export const SecretSectionNoDeps = Html.component({
   }),
   update: {
     SubmittedSecretForm: ($, { secret, keepSeconds }) => {
-      if ($.model.busy !== null) {
+      if (
+        $.model.busy !== null ||
+        ($.props.embedded && $.model.done !== null)
+      ) {
         return $.evolve({});
       }
       const problem = typedProblem(Redacted.value(secret));
@@ -463,9 +466,19 @@ export const SecretSectionNoDeps = Html.component({
           .children(model.error),
     ];
 
-    // Removing needs a secret, so an embedded section, which has none,
-    // never opens the question.
+    // The parent replaces the embedded form as soon as it sees the
+    // secret. A live update may arrive after this command succeeds.
     if (embedded) {
+      if (model.done !== null) {
+        return h.div
+          .attrs({
+            id: "secret",
+            "data-slot": "secret-section",
+            role: "status",
+          })
+          .class(cn("mt-2 text-sm text-muted-foreground"))
+          .children("Refreshing verification…");
+      }
       return h.div
         .attrs({ id: "secret", "data-slot": "secret-section" })
         .class(cn("mt-2 flex flex-col gap-3"))

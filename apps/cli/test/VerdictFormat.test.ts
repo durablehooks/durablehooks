@@ -117,7 +117,7 @@ describe("VerdictFormat.tailSuffix", () => {
       VerdictFormat.tailSuffix(
         verdict("failed", "enforce", failed([], new NoSecret())),
       ),
-    ).toBe("  held: The source verifies and has no secret.");
+    ).toBe("  held: No signing secret was configured for this check.");
     expect(
       VerdictFormat.tailSuffix(verdict("verified", "enforce", passed)),
     ).toBe("  verified");

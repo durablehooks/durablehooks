@@ -82,7 +82,7 @@ describe("why a check failed, and what to do", () => {
   test.each([
     [
       "NoSecret",
-      "The source verifies and has no secret.",
+      "No signing secret was configured for this check.",
       undefined,
       /^Set the source's secret\. Copy the signing secret from Stripe: Developers, Webhooks/,
       true,

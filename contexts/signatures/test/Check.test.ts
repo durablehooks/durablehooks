@@ -27,7 +27,7 @@ const previous = new KeyLabel({ lastFour: "1a2b", standing: "previous" });
 describe("the sentence a person reads", () => {
   test("says each reason, as the design's table does", () => {
     expect(sentence(new NoSecret())).toBe(
-      "The source verifies and has no secret.",
+      "No signing secret was configured for this check.",
     );
     expect(sentence(new MissingHeader({ header: "stripe-signature" }))).toBe(
       "No stripe-signature header. Is this sender the provider the source names?",

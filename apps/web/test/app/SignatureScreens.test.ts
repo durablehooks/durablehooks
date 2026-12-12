@@ -1215,6 +1215,33 @@ describe("a source's secret", () => {
           SetSourceSecret,
           SecretSectionMessage.SucceededSetSecret({ summary }),
         );
+        // Live updates can take a moment. Never offer a second first set
+        // or contradict the page's old "No secret" in the meantime.
+        s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
+        s.expect(HtmlLocator.role("status")).toHaveText(
+          "Refreshing verification…",
+        );
+      }),
+  );
+
+  it.effect(
+    "ignores a second setup submission while the parent refreshes",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(SecretSectionNoDeps, {
+          ...props,
+          embedded: true,
+        });
+        const submit = SecretSectionMessage.SubmittedSecretForm({
+          secret: Redacted.make("whsec_right"),
+          keepSeconds: 0,
+        });
+        story.send(submit).expectExact(SetSourceSecret);
+        story.resolve(
+          SetSourceSecret,
+          SecretSectionMessage.SucceededSetSecret({ summary }),
+        );
+        story.send(submit).expectNone();
       }),
   );
 
@@ -1509,7 +1536,7 @@ describe("sending a test event", () => {
         // Why, with what to do behind its ⓘ (`Verdict.reasonTip`), which
         // never says to check it again.
         s.expect(Locator.attr("data-slot", "reason")).toHaveText(
-          "The source verifies and has no secret.",
+          "No signing secret was configured for this check.",
         );
         s.expect(Locator.text("check this request again")).toBeAbsent();
       }),

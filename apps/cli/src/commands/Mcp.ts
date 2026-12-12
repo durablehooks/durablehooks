@@ -39,7 +39,7 @@ import {
   whereLine,
 } from "../Dh.ts";
 import { version } from "../Version.ts";
-import { checkFor, noCheck, setupInput, Verification } from "./Connections.ts";
+import { noCheck, setupInput, Verification } from "./Connections.ts";
 
 const tools = Toolkit.make(
   Tool.make("list_deliveries", {
@@ -350,25 +350,23 @@ export const mcp = Command.make(
           Effect.mapError(safeError),
         ),
       connect_custom: ({ verify, ...target }) =>
-        api.routing
-          .connect({ params, payload: { ...target, ...checkFor(verify) } })
-          .pipe(
-            Effect.tap(() => changed),
-            Effect.map((r) => ({
-              environmentId,
-              version: r.version,
-              verify,
-              next: [
-                verify === "none"
-                  ? noCheck
-                  : NextCommand.held(verify) + " " + secretHint(target.source),
-                target.via === "listen" && onMachine,
-              ]
-                .filter(Boolean)
-                .join(" "),
-            })),
-            Effect.mapError(safeError),
-          ),
+        api.routing.connect({ params, payload: { target, verify } }).pipe(
+          Effect.tap(() => changed),
+          Effect.map((r) => ({
+            environmentId,
+            version: r.version,
+            verify,
+            next: [
+              verify === "none"
+                ? noCheck
+                : NextCommand.held(verify) + " " + secretHint(target.source),
+              target.via === "listen" && onMachine,
+            ]
+              .filter(Boolean)
+              .join(" "),
+          })),
+          Effect.mapError(safeError),
+        ),
       test_connection: ({ source, event }) =>
         Effect.gen(function* () {
           const overview = (yield* sources.pipe(

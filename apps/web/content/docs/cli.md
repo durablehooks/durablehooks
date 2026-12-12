@@ -276,10 +276,15 @@ change routing and send events to real destinations.
    For manual setup use `connect_provider`, finish in the provider console
    and use `dh secrets set` in a terminal. For unattended registration set
    `register` to true with the provider token configured in the server
-   process. Keep secrets out of chat. For a manually registered source,
-   `connect_custom` requires a `verify` choice such as `"stripe"`. The route
-   holds requests until the developer sets the secret in a terminal.
-   Choose `"none"` only with approval to add no check.
+   process. Keep secrets out of chat.
+
+   For a custom source, check `tools/list` **before connecting**. If
+   `connect_custom` doesn't require `verify`, use **Get started** in the
+   [dashboard](/app). CLI 0.0.3 ignores this argument. With a compatible
+   server, pass a preset such as `"stripe"` and confirm the result includes
+   the same `verify` value. Requests are held until the developer sets the
+   secret in a terminal. Choose `"none"` only with approval to add no check.
+
 3. Choose a test event from `list_connections`. Run `test_connection` with
    `source` and `event`, then `get_delivery` with a returned `deliveryId`.
 

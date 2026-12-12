@@ -150,9 +150,12 @@ test(
       .connect({
         params: { environmentId: connecting },
         payload: {
-          source: "stripe",
-          destination: "app",
-          url: `${local}/connected`,
+          target: {
+            source: "stripe",
+            destination: "app",
+            url: `${local}/connected`,
+          },
+          verify: "none",
         },
       })
       .pipe(Effect.flip);
@@ -169,10 +172,13 @@ test(
     const connectedListen = yield* api.routing.connect({
       params: { environmentId: connecting },
       payload: {
-        source: "stripe",
-        destination: "app",
-        url: `${local}/connected`,
-        via: "listen",
+        target: {
+          source: "stripe",
+          destination: "app",
+          url: `${local}/connected`,
+          via: "listen",
+        },
+        verify: "none",
       },
     });
     expect(connectedListen.definition.destinations[app]?.via).toBe("listen");

@@ -1097,6 +1097,8 @@ describe("the form that connects", () => {
         verify: "choose",
       });
       s.expect(Locator.attr("name", "verify")).toHaveAttribute("required", "");
+      s.expect(Locator.attr("value", "unsigned")).toHaveText("Add no check");
+      s.expect(Locator.text("Existing checks stay in place")).toExist();
       for (const option of ["", "typo", "standard-webhooks"]) {
         s.fire(Locator.attr("data-slot", "connect-form"), "submit", {
           entries: [

@@ -131,7 +131,7 @@ const noMatch = (reason: NoMatch): string => {
 const said = (reason: FailureReason, about: About | undefined): string => {
   switch (reason._tag) {
     case "NoSecret":
-      return "The source verifies and has no secret.";
+      return "No signing secret was configured for this check.";
     case "MissingHeader":
       return `No ${reason.header} header. Is this sender ${about === undefined ? "the provider the source names" : about.title}?`;
     case "MalformedHeader":
