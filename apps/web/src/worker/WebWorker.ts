@@ -190,12 +190,13 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
           HttpClientRequest.prependUrl(request, "https://api.internal"),
         ),
     );
-    const headersOnly = AppShell.make({ devtools });
-    const dashboard = yield* Effect.cached(
+    const fallback = AppShell.make({ devtools });
+    const dashboard = yield* AppShell.cached(
       AppShell.render.pipe(
         Effect.provideService(HttpClient.HttpClient, publicApi),
         Effect.map((html) => AppShell.make({ devtools, html })),
       ),
+      fallback,
     );
     // This Worker's own address, which Alchemy binds into it, as the API
     // Worker reads its own: the sitemap's addresses are whole. While the
@@ -275,7 +276,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         const shell =
           request.method === "GET" && AppShell.matches(url.pathname)
             ? yield* dashboard
-            : headersOnly;
+            : fallback;
         const app = shell.respond({
           method: request.method,
           path: url.pathname,

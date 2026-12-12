@@ -79,6 +79,34 @@ describe("the dashboard's document", () => {
     expect(body).not.toContain("GetSignInMethods");
   });
 
+  it("can mount in the browser after a render defect and caches the next successful render", async () => {
+    let renders = 0;
+    const dashboard = await Effect.runPromise(
+      AppShell.cached(
+        Effect.sync(() => {
+          if (++renders === 1) throw new Error("dashboard render failed");
+          return shell;
+        }),
+        AppShell.make(),
+      ),
+    );
+    const get = async () =>
+      (await Effect.runPromise(dashboard)).respond({
+        method: "GET",
+        path: "/app",
+      });
+    const first = await get();
+    expect(first?.status).toBe(200);
+    expect(first?.body).toContain('<div id="app"></div>');
+    expect(first?.body).toContain(
+      '<script type="module" src="/assets/main.js"></script>',
+    );
+    expect(first?.body).not.toContain("dashboard-state");
+    expect((await get())?.body).toBe(html);
+    expect((await get())?.body).toBe(html);
+    expect(renders).toBe(2);
+  });
+
   it("loads the stylesheet the public site loads, and Geist", () => {
     const body = open("/app")?.body ?? "";
 

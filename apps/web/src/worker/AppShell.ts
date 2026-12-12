@@ -8,7 +8,7 @@
  * stylesheet is the public site's too: `Head.ts` holds what both load.
  */
 import { HtmlServer } from "@effect/ui/html";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { launch } from "../app/Launch.ts";
 import { Opening } from "#ui/opening";
 import * as DevTools from "../DevTools.ts";
@@ -152,3 +152,23 @@ export const make = (
     },
   };
 };
+
+/**
+ * Share a successful render for the lifetime of the isolate. Recover outside
+ * the cache so a defect serves the browser-only shell for this request and
+ * the next request can try rendering again.
+ */
+export const cached = (rendered: Effect.Effect<AppShell>, fallback: AppShell) =>
+  Effect.gen(function* () {
+    const read = yield* Effect.cachedWithTTL(rendered, (exit) =>
+      Exit.isSuccess(exit) ? "Infinity" : 0,
+    );
+    return read.pipe(
+      Effect.catchDefect(() =>
+        Effect.as(
+          Effect.logError("Dashboard render failed, using browser rendering"),
+          fallback,
+        ),
+      ),
+    );
+  });
