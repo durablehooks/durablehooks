@@ -13,7 +13,7 @@ import {
 } from "@durablehooks/routing/domain/Names";
 import { DestinationUrl } from "@durablehooks/routing/domain/RoutingDefinition";
 import { it } from "@durablehooks/testing/it";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import * as Destinations from "./support/Destinations.ts";
 import * as ObjectHarness from "./support/ObjectHarness.ts";
 import { routing, routingTo, urlOf } from "./support/Routes.ts";
@@ -105,5 +105,52 @@ it.effect(
       expect(forced.version).toBe(5);
       expect(Object.keys(forced.definition.destinations)).toEqual(["app"]);
       expect(forced.added.connections).toEqual([]);
+    }),
+);
+
+it.effect(
+  "a provider reservation enforces verification immediately and survives a stale config",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const input = {
+        ...connect("sales", "billing", urlOf("billing")),
+        verify: "polar" as const,
+        exclusive: true,
+      };
+      const applied = yield* h.client.connectDestination(input);
+      expect((yield* h.receive("/sales")).held).toBe(true);
+      expect(
+        (yield* Effect.flip(h.client.connectDestination(input)))._tag,
+      ).toBe("SourceExists");
+      const changed = yield* Effect.flip(
+        h.client.connectDestination({
+          ...input,
+          exclusive: false,
+          verify: "github",
+        }),
+      );
+      expect(changed._tag).toBe("SourceExists");
+      const old = routing({ ...applied.definition, sources: {} });
+      expect(yield* Effect.flip(h.client.applyRouting(old))).toMatchObject({
+        _tag: "RoutingAhead",
+        sources: [{ name: "sales", verify: "polar" }],
+      });
+      const secret = {
+        source: "sales",
+        secret: Redacted.make(
+          "whsec_" + Buffer.alloc(32, 1).toString("base64"),
+        ),
+        keepPreviousSeconds: 0,
+        initial: true,
+        setBy: "anyone",
+      };
+      yield* h.client.setSourceSecret(secret);
+      expect((yield* Effect.flip(h.client.setSourceSecret(secret)))._tag).toBe(
+        "InvalidSecret",
+      );
+      expect(
+        (yield* h.client.applyRouting(applied.definition)).added.sources,
+      ).toBeUndefined();
     }),
 );

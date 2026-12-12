@@ -2068,6 +2068,7 @@ export const make = (options: Options) =>
               const summary = yield* secrets.setSource({
                 environmentId: id,
                 name: source,
+                ...(setting.initial ? { initial: true } : {}),
                 secret,
                 keepPreviousSeconds: setting.keepPreviousSeconds,
                 setBy: setting.setBy,

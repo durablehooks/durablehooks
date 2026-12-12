@@ -90,6 +90,77 @@ pass `--force` to remove them. See
 [Routing](/docs/routing#when-the-config-file-is-behind) and
 [Config file](/docs/config-file).
 
+## Provider connections
+
+`dh providers --json` lists the supported events, defaults and required
+permissions. To prepare a verified source and register it yourself, run
+
+```sh
+dh connect polar --source sales --url https://example.com/billing
+dh secrets set sales
+dh trigger sales subscription.active
+```
+
+Between the first and second commands, add the URL and selected events
+at the provider. Enter the endpoint signing secret at the hidden prompt.
+The last command sends a signed example to your app.
+
+To register a webhook, choose the hosted environment first. Check
+`dh providers` for browser approval. Each command prints a private link
+that expires in ten minutes. Open it in a browser signed in to the same
+Durablehooks account, then approve webhook access at the provider.
+
+```sh
+dh connect polar --oauth --mode sandbox --url https://example.com/billing
+dh connect github --oauth --repo owner/repo --event push --destination app
+dh routing
+```
+
+For unattended setup, replace `--oauth` with `--register` and supply
+`DURABLEHOOKS_POLAR_TOKEN` (organization token with `webhooks:write`) or
+`DURABLEHOOKS_GITHUB_TOKEN` (repository webhooks read and write) through
+your secret manager. Keep credentials out of command arguments.
+
+Use `--mode production` for live Polar events. Repeat `--event` for each
+event you want, or omit it for the defaults. The source defaults to the
+provider name and the destination to `app`. Omit `--url` to reuse an existing
+destination. Add `--listen` for a new destination reached through `dh listen`.
+Use `--json` for the approval link and lifetime with `--oauth`, or the
+endpoint, events, registration status and instructions otherwise.
+
+### MCP server
+
+Start `dh mcp` as a stdio server in your MCP client. For example, after
+`dh login` and `dh use`, a client that reads `mcpServers` can use
+
+```json
+{
+  "mcpServers": {
+    "durablehooks": { "command": "dh", "args": ["mcp"] }
+  }
+}
+```
+
+The server uses the selected environment at startup. For automation, pass
+an environment-scoped `DURABLEHOOKS_API_KEY` to the process. Restart after
+switching environments. Only grant access to a trusted client. Tools can
+change routing and send events to real destinations.
+
+1. Call `list_providers` and `list_connections` to see the environment,
+   supported events, current routes and verification status.
+2. Call `authorize_provider` with `provider`, `source`, `destination` and,
+   for a new destination, `url`. Include `repository` for GitHub or `sandbox`
+   for Polar. Open the returned link in your signed-in browser. For an API
+   key, a member with environment access must review the destination and
+   approve. Call `list_connections` again after approval.
+   For manual setup use `connect_provider`, finish in the provider console
+   and use `dh secrets set` in a terminal. For unattended registration set
+   `register` to true with the provider token configured in the server
+   process. Keep secrets out of chat. `connect_custom` adds a route without
+   setting up verification.
+3. Choose a test event from `list_connections`. Run `test_connection` with
+   `source` and `event`, then `get_delivery` with a returned `deliveryId`.
+
 ## Sending a test webhook
 
 :::CodeGroup
@@ -305,7 +376,7 @@ dh verify --as stripe --secret-env STRIPE_WEBHOOK_SECRET \
 `dh trigger <source> [<event>]` sends a test event from a source: the
 service signs it with the source's own secret, as its provider signs, and
 receives it as any webhook, marked as a test. A source that verifies as
-Stripe, GitHub or Shopify is offered that provider's events (`--list`
+Stripe, GitHub, Polar or Shopify is offered that provider's events (`--list`
 lists them, as does naming none); `--as` chooses whose events for any
 other source; with neither, it sends a small sample. `--fault` is
 `tampered`, `stale`, `unsigned` or `wrong-secret`. `-d` replaces the body

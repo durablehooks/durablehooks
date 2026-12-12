@@ -7,6 +7,7 @@
  */
 import { Console, DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as ProviderConsent from "./ProviderConsent.ts";
 import * as Emit from "./Emit.ts";
 import * as Providers from "./Providers.ts";
 import { Receivers } from "./Receivers.ts";
@@ -164,6 +165,7 @@ export const routes = HttpRouter.addAll(
   Effect.gen(function* () {
     const receivers = yield* Receivers;
     return [
+      ...ProviderConsent.routes(),
       HttpRouter.route("GET", "/health", Effect.succeed(json({ ok: true }))),
       HttpRouter.route(
         "POST",

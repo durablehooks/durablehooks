@@ -43,7 +43,9 @@ export const of = (applied: AppliedRouting): NotInConfig => {
     definition.connections.some(
       (connection) => !added.connections.some(same(connection)),
     ) ||
-    Object.keys(definition.sources ?? {}).length > 0;
+    Object.keys(definition.sources ?? {}).some(
+      (name) => !added.sources?.some((s) => s.name === name),
+    );
   if (!fromFile) {
     return none;
   }

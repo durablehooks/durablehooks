@@ -384,6 +384,7 @@ export const make = <Stub extends EnvironmentStub>(
      * it. `setBy` is a short label of who asked.
      */
     setSourceSecret: (input: {
+      readonly initial?: boolean;
       readonly source: string;
       readonly secret: SigningSecret;
       readonly keepPreviousSeconds: number;

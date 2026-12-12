@@ -25,7 +25,7 @@ import IngestWorker from "@durablehooks/ingest/IngestWorker";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
 import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
-import { Effect, Layer, Option } from "effect";
+import { Config, Effect, Layer, Option } from "effect";
 
 /** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
 export const productionStage = "prod";
@@ -73,6 +73,17 @@ export const core = (admin: boolean) =>
     if (reach === "any" && !local) {
       return yield* Effect.die(
         `${DestinationAddress.setting}=any is for a local stack only: a deployed stage sends only to public addresses. Unset it to deploy.`,
+      );
+    }
+    const hooksSimulator = yield* Config.option(
+      Config.String("DURABLEHOOKS_CONNECTION_SIMULATOR"),
+    ).pipe(Effect.orDie);
+    if (
+      Option.isSome(hooksSimulator) &&
+      (!local || !/^http:\/\/127\.0\.0\.1:\d+$/.test(hooksSimulator.value))
+    ) {
+      return yield* Effect.die(
+        "The connection simulator requires a loopback address on a local stack",
       );
     }
     // A stack under test runs its waits near zero, so no test waits on the

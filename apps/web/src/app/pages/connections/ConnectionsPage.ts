@@ -4,9 +4,9 @@
  *
  * - The head says which version of routing is in force (it counts every
  *   change, applied with `dh apply` or connected here), copies the command
- *   that applies the config file, and offers **Add destination**: a dialog
- *   with `ConnectForm` and a source to type, which adds the destination and
- *   connects the source to it, merged into the routing in force. On a
+ *   that applies the config file, and offers **New connection**: a dialog
+ *   with guided setup for supported providers and a custom source form.
+ *   Both merge the new route into the routing in force. On a
  *   member's own local environment on a hosted stack it is added for a
  *   machine (`Setup.viaOf`, as Get started adds it).
  * - **Where webhooks go**: each source routing names, each destination,
@@ -100,7 +100,10 @@ import { BadgeTip } from "#ui/tooltip";
 import { ConnectForm } from "../../components/ConnectForm.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
-import { SourceMark } from "../../components/Provider.ts";
+import { Provider, catalogue } from "@durablehooks/api/Providers";
+import { GetProviders } from "../../queries/GetProviders.ts";
+import { ProviderForm } from "./ProviderForm.ts";
+import { SourceMark, ProviderMark } from "../../components/Provider.ts";
 import * as DestinationHealth from "../../domain/DestinationHealth.ts";
 import * as NotInConfig from "../../domain/NotInConfig.ts";
 import * as RoutingCommands from "../../domain/RoutingCommands.ts";
@@ -191,8 +194,9 @@ export const routedBy = (
 };
 
 export const ConnectionsPageMessage = UiSchema.TaggedEnum({
-  /** **Add destination**: the dialog, with a source to type. */
+  /** **New connection**: the dialog, with a source to type. */
   ClickedAddDestination: {},
+  ChoseProvider: { provider: Schema.NullOr(Provider) },
   /** **Connect** on a source routing does not name: the dialog, fixed to it. */
   ClickedConnect: { source: Schema.String },
   ClosedConnect: {},
@@ -233,13 +237,22 @@ export const ConnectionsPageNoDeps = Html.component({
      * field to type it in.
      */
     connecting: Schema.NullOr(
-      Schema.Struct({ source: Schema.NullOr(Schema.String) }),
+      Schema.Struct({
+        source: Schema.NullOr(Schema.String),
+        provider: Schema.optionalKey(Schema.NullOr(Provider)),
+      }),
     ),
   }),
   message: ConnectionsPageMessage,
   // An open dialog is not worth keeping on Back.
   restore: false,
   queries: {
+    providers: {
+      query: GetProviders,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
+    },
     routing: {
       query: GetRouting,
       args: ({ props }) => ({
@@ -271,6 +284,8 @@ export const ConnectionsPageNoDeps = Html.component({
   init: () => ({ connecting: null }),
   update: {
     ClickedAddDestination: ($) => $.evolve({ connecting: { source: null } }),
+    ChoseProvider: ($, { provider }) =>
+      $.evolve({ connecting: { source: null, provider } }),
     ClickedConnect: ($, { source }) => $.evolve({ connecting: { source } }),
     ClosedConnect: ($) => $.evolve({ connecting: null }),
     Connected: ($) => $.evolve({ connecting: null }),
@@ -364,7 +379,9 @@ export const ConnectionsPageNoDeps = Html.component({
             Button(h, {
               size: "sm",
               onPress: ConnectionsPageMessage.ClickedAddDestination(),
-            }).children(Icons.Plus(h, 14), "Add destination"),
+            })
+              .attr("data-slot", "new-connection")
+              .children(Icons.Plus(h, 14), "New connection"),
         ),
       });
 
@@ -862,6 +879,10 @@ export const ConnectionsPageNoDeps = Html.component({
                         },
                       ]
                     : [],
+                  sources:
+                    applied.added.sources?.filter((s) =>
+                      notInConfig.connections.some((c) => c.source === s.name),
+                    ) ?? [],
                   connections: notInConfig.connections,
                   local,
                 },
@@ -938,12 +959,14 @@ export const ConnectionsPageNoDeps = Html.component({
     };
 
     /**
-     * The connect dialog: **Add destination**, with a source to type, or
+     * The connect dialog: **New connection**, with a source to type, or
      * **Connect** for one source. Drawn once routing is read, which the
      * form names its destination by (`Setup.destinationName`).
      */
     const connectDialog = (applied: AppliedRouting) => {
       const source = model.connecting?.source ?? null;
+      const provider = model.connecting?.provider;
+      const choosing = source === null && provider === undefined;
       return AlertDialog(h, {
         props: { open: model.connecting !== null },
         onEmit: {
@@ -960,36 +983,109 @@ export const ConnectionsPageNoDeps = Html.component({
               AlertDialogViewport(h, alertDialog).children(
                 AlertDialogPopup(h, alertDialog, {
                   // Wide enough for the form to stay one row.
-                  class: cn("max-w-2xl data-[ending-style]:transition-none"),
+                  class: cn(
+                    "max-w-2xl overflow-y-auto data-[ending-style]:transition-none",
+                  ),
                 })
                   .attr("data-slot", "connect-dialog")
                   .children(
                     AlertDialogHeader(h).children(
                       AlertDialogTitle(h, alertDialog).children(
                         source === null
-                          ? "Add destination"
+                          ? "New connection"
                           : `Connect ${source}`,
                       ),
                     ),
-                    ConnectForm(h, {
-                      key: `connect:${source ?? ""}`,
-                      props: {
-                        environmentId,
-                        source,
-                        via,
-                        destinations: Setup.destinationsOf(applied),
-                        pushed,
-                      },
-                      onEmit: {
-                        Connected: () => ConnectionsPageMessage.Connected(),
-                      },
-                    }),
-                    AlertDialogFooter(h).children(
+                    provider &&
                       Button(h, {
-                        variant: "outline",
+                        variant: "ghost",
+                        size: "icon-sm",
+                        class: cn("absolute top-4 right-4"),
                         onPress: ConnectionsPageMessage.ClosedConnect(),
-                      }).children("Cancel"),
-                    ),
+                      })
+                        .attr("aria-label", "Close")
+                        .children(Icons.X(h)),
+                    source === null &&
+                      h.div.class(cn("grid grid-cols-3 gap-2")).children(
+                        ...catalogue.map((item) =>
+                          Button(h, {
+                            variant:
+                              provider === item.name ? "secondary" : "outline",
+                            class: cn(
+                              "h-auto min-w-0 flex-col gap-2 px-1 py-3 sm:flex-row",
+                              provider === item.name && "border-foreground",
+                            ),
+                            onPress: ConnectionsPageMessage.ChoseProvider({
+                              provider: item.name,
+                            }),
+                          })
+                            .attr(
+                              "aria-pressed",
+                              provider === item.name ? "true" : "false",
+                            )
+                            .attr("data-provider", item.name)
+                            .children(ProviderMark(h, item), item.title),
+                        ),
+                        Button(h, {
+                          variant: provider === null ? "secondary" : "outline",
+                          class: cn(
+                            "h-auto min-w-0 flex-col gap-2 px-1 py-3 whitespace-normal sm:flex-row",
+                            provider === null && "border-foreground",
+                          ),
+                          onPress: ConnectionsPageMessage.ChoseProvider({
+                            provider: null,
+                          }),
+                        })
+                          .attr(
+                            "aria-pressed",
+                            provider === null ? "true" : "false",
+                          )
+                          .children(Icons.Globe(h, 16), "Custom webhook"),
+                      ),
+                    choosing
+                      ? h.p
+                          .class(cn("text-sm text-muted-foreground"))
+                          .children(
+                            "Choose a provider for signed webhooks, or use a custom webhook to route any source.",
+                          )
+                      : provider
+                        ? ProviderForm(h, {
+                            key: provider,
+                            props: {
+                              provider,
+                              environmentId,
+                              via,
+                              destinations: Setup.destinationsOf(applied),
+                              oauth:
+                                !local &&
+                                AsyncResult.isSuccess(h.queries.providers)
+                                  ? (h.queries.providers.value.find(
+                                      (item) => item.name === provider,
+                                    )?.oauth ?? [])
+                                  : [],
+                            },
+                          })
+                        : ConnectForm(h, {
+                            key: `connect:${source ?? ""}`,
+                            props: {
+                              environmentId,
+                              source,
+                              via,
+                              destinations: Setup.destinationsOf(applied),
+                              pushed,
+                            },
+                            onEmit: {
+                              Connected: () =>
+                                ConnectionsPageMessage.Connected(),
+                            },
+                          }),
+                    !provider &&
+                      AlertDialogFooter(h).children(
+                        Button(h, {
+                          variant: "outline",
+                          onPress: ConnectionsPageMessage.ClosedConnect(),
+                        }).children("Cancel"),
+                      ),
                   ),
               ),
             ),
@@ -1007,6 +1103,14 @@ export const ConnectionsPageNoDeps = Html.component({
             : undefined;
           return [
             head(applied),
+            route.search.approval === "cancelled" &&
+              model.connecting === null &&
+              h.p
+                .attr("role", "status")
+                .class(cn("text-sm text-muted-foreground"))
+                .children(
+                  "Authorization cancelled. No connection was created.",
+                ),
             mapSection(applied, sources),
             AsyncResult.match(h.queries.sources, {
               onInitial: () =>
@@ -1033,6 +1137,7 @@ export const ConnectionsPageNoDeps = Html.component({
 
 export const ConnectionsPage = ConnectionsPageNoDeps.pipe(
   Component.provide([
+    GetProviders.layer,
     GetRouting.layer,
     GetSources.layer,
     ListSecrets.layer,

@@ -396,3 +396,74 @@ test(
   }),
   timeout,
 );
+
+test(
+  "provider setup protects both sources, reuses destinations and refuses remote writes on a development stack",
+  Effect.gen(function* () {
+    const { api, environmentId, apiUrl } = yield* setUp;
+    const params = { environmentId };
+    const catalogue = yield* api.routing.providers({ params });
+    expect(catalogue.map((each) => each.name)).toEqual(["polar", "github"]);
+    const refused = yield* Effect.flip(
+      api.routing.setup({
+        params,
+        payload: {
+          provider: "polar",
+          sandbox: true,
+          source: "sales",
+          destination: "app",
+          token: secretOf("never-forward-this"),
+        },
+      }),
+    );
+    expect(refused._tag).toBe("SetupError");
+    expect(JSON.stringify(refused)).not.toContain("never-forward-this");
+    expect(
+      (yield* api.routing.get({ params })).definition.connections,
+    ).toHaveLength(1);
+    for (const { name, defaults } of catalogue) {
+      const payload = { provider: name, destination: "app", source: name };
+      const bad = yield* Effect.flip(
+        api.routing.setup({
+          params,
+          payload: { ...payload, events: ["not.an.event"] },
+        }),
+      );
+      expect(bad._tag).toBe("SetupError");
+      const setup = yield* api.routing.setup({ params, payload });
+      expect(setup).toMatchObject({ registered: false, events: defaults });
+      expect(setup.endpoint.endsWith("/in/" + environmentId + "/" + name)).toBe(
+        true,
+      );
+      const source = SourceName.make(name);
+      const summary = (yield* api.sources.list({ params })).sources.find(
+        (s) => s.name === name,
+      );
+      expect(summary?.verify?.mode).toBe("enforce");
+      expect(summary?.verify?.preset?.name).toBe(name);
+      expect(summary?.secret).toBeNull();
+      yield* api.secrets.setSource({
+        params: { environmentId, source },
+        payload: {
+          secret: secretOf(
+            name === "polar"
+              ? "whsec_" + Buffer.alloc(32, 2).toString("base64")
+              : "github-fixture-secret",
+          ),
+        },
+      });
+      const sent = yield* api.sources.test({
+        params: { environmentId, source },
+        payload: { body: "{}", headers: {}, fault: undefined },
+      });
+      expect(sent.held).toBe(false);
+      expect(sent.verification?.status).toBe("verified");
+      expect(sent.deliveries).toHaveLength(1);
+    }
+    const response = yield* HttpClient.get(
+      apiUrl + "/v1/environments/" + environmentId + "/routing/providers",
+    );
+    expect(response.headers["cache-control"]).toBe("no-store");
+  }),
+  timeout,
+);

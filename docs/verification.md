@@ -24,6 +24,10 @@ bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 working inside one package, `bun test <dir or file>` and `bun check <dir>`
 are quicker still.
 
+For Polar and GitHub connections run `bun run connections:e2e`. It requires
+Chrome and runs the [mock provider and manual journeys](provider-connections.md#local-verification).
+Use `bun run connections:poc` for offline SDK, signature and retry checks.
+
 **Then the slow layers, only where you touched them, one file at a time:**
 
 - `contexts/` (`contexts/signatures` included), `adapters/`,

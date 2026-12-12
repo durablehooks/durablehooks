@@ -101,9 +101,11 @@ import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { SourceExists } from "@durablehooks/routing/application/SourceExists";
 import { DestinationExists } from "@durablehooks/routing/application/DestinationExists";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
 import { RoutingAhead } from "@durablehooks/routing/application/RoutingAhead";
+import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import { ConnectRequest } from "@durablehooks/routing/domain/Connect";
 import {
   SecretsKeyUnavailable,
@@ -145,7 +147,11 @@ export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
 export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
 /** One source to connect to one destination, and who asked. */
 export const ConnectWire = Schema.toCodecJson(
-  Schema.Struct({ ...ConnectRequest.fields, by: Schema.String }),
+  Schema.Struct({
+    ...ConnectRequest.fields,
+    verify: Schema.optionalKey(PresetName),
+    by: Schema.String,
+  }),
 );
 export const PresenceWire = Schema.toCodecJson(Presence);
 export const ReplayQueryWire = Schema.toCodecJson(ReplayDeliveriesQuery);
@@ -170,6 +176,7 @@ export const SecretSummariesWire = Schema.toCodecJson(
 export const SetSourceSecretWire = Schema.Struct({
   source: Schema.String,
   secret: Schema.NonEmptyString,
+  initial: Schema.optionalKey(Schema.Boolean),
   keepPreviousSeconds: KeepPreviousSeconds,
   setBy: Schema.String,
 });
@@ -492,7 +499,10 @@ export interface EnvironmentRpc {
   readonly connectDestination: (
     environmentId: EnvironmentId,
     input: (typeof ConnectWire)["Encoded"],
-  ) => Call<typeof AppliedRoutingWire, DestinationNotFound | DestinationExists>;
+  ) => Call<
+    typeof AppliedRoutingWire,
+    DestinationNotFound | DestinationExists | SourceExists
+  >;
 
   /** The routing in force. */
   readonly getRouting: () => Call<typeof AppliedRoutingWire>;

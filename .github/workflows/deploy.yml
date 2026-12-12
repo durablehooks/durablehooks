@@ -230,6 +230,10 @@ jobs:
           # Leave checkout and plan enforcement off until the live catalog
           # has been verified. Only this step receives provider credentials.
           DURABLEHOOKS_BILLING: ${{ vars.DURABLEHOOKS_BILLING || 'false' }}
+          DURABLEHOOKS_CONNECTION_OAUTH: ${{ secrets.DURABLEHOOKS_CONNECTION_OAUTH }}
+          DURABLEHOOKS_CONNECTION_GITHUB: ${{ secrets.DURABLEHOOKS_CONNECTION_GITHUB }}
+          DURABLEHOOKS_CONNECTION_POLAR: ${{ secrets.DURABLEHOOKS_CONNECTION_POLAR }}
+          DURABLEHOOKS_CONNECTION_POLAR_SANDBOX: ${{ secrets.DURABLEHOOKS_CONNECTION_POLAR_SANDBOX }}
           DURABLEHOOKS_POLAR_SANDBOX: "false"
           DURABLEHOOKS_POLAR_CATALOG: ${{ vars.DURABLEHOOKS_POLAR_CATALOG }}
           DURABLEHOOKS_POLAR_ACCESS_TOKEN: ${{ secrets.DURABLEHOOKS_POLAR_ACCESS_TOKEN }}

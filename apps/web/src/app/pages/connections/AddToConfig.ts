@@ -49,6 +49,11 @@ export const AddToConfig = Html.component({
         via: Schema.optional(Schema.Literal("listen")),
       }),
     ),
+    sources: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({ name: Schema.String, verify: Schema.String }),
+      ),
+    ),
     /** Connections to add to `connections`. */
     connections: Schema.Array(
       Schema.Struct({ source: Schema.String, destination: Schema.String }),
@@ -118,6 +123,19 @@ export const AddToConfig = Html.component({
                       ),
                     ),
                     h.div.children(
+                      h.props.sources &&
+                        h.props.sources.length > 0 &&
+                        Copyable(h, {
+                          key: "sources",
+                          name: "sources",
+                          label: "Copy the lines to add to sources",
+                          text: h.props.sources
+                            .map(
+                              (s) =>
+                                `    ${JSON.stringify(s.name)}: { verify: ${JSON.stringify(s.verify)} },`,
+                            )
+                            .join("\n"),
+                        }),
                       destinations.length > 0 &&
                         Copyable(h, {
                           key: "destinations",

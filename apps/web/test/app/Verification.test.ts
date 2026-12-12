@@ -579,7 +579,7 @@ describe("every command the dashboard prints about verification", () => {
       '  sources: { "stripe": { verify: "stripe" } },',
     );
     expect(SignatureCommands.verifySnippet("orders")).toBe(
-      '  sources: { "orders": { verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab>" } },',
+      '  sources: { "orders": { verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab | polar>" } },',
     );
     expect(SignatureCommands.enforceSnippet("payments", "github")).toBe(
       '  sources: { "payments": { verify: "github" } },',

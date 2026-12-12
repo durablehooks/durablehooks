@@ -226,7 +226,7 @@ describe("what a person is told", () => {
       'Warning: routing does not verify stripe yet. Add sources: { "stripe": { verify: "stripe" } } to the config file, then dh apply',
     );
     expect(Secrets.notVerified("billing")).toContain(
-      'verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab>"',
+      'verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab | polar>"',
     );
     // A name with `-` is still a key the config file reads.
     expect(Secrets.notVerified("stripe-prod")).toContain(

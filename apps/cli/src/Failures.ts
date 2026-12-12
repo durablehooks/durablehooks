@@ -21,6 +21,10 @@ import type { RequestNotFound } from "@durablehooks/delivery/application/Request
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
 import type { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
 import type { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import type { InvalidConnection } from "@durablehooks/api/Connections";
+import type { SetupError } from "@durablehooks/api/Providers";
+import type { SourceExists } from "@durablehooks/routing/application/SourceExists";
+import type { DestinationExists } from "@durablehooks/routing/application/DestinationExists";
 import type { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import type { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
 import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
@@ -102,6 +106,10 @@ export type Failure =
   | TooManySecrets
   | InvalidSecret
   | InvalidVerify
+  | SetupError
+  | SourceExists
+  | InvalidConnection
+  | DestinationExists
   | InvalidDestination
   | InvalidField
   | InvalidSearch
@@ -195,6 +203,10 @@ export const handled = <A, R>(
         exitWith(
           `Routing refused (unchanged): source ${error.source} has a verify that cannot be read.\n${error.message}`,
         ),
+      SetupError: (error) => exitWith(error.message),
+      InvalidConnection: (error) => exitWith(error.message),
+      SourceExists: (error) => exitWith(error.message),
+      DestinationExists: (error) => exitWith(error.message),
       InvalidDestination: (error) => exitWith(destinationRefused(error)),
       InvalidField: (error) => exitWith(error.message),
       InvalidSearch: (error) => exitWith(error.message),

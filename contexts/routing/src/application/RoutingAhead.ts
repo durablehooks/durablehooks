@@ -16,6 +16,11 @@ export class RoutingAhead extends Schema.TaggedError<RoutingAhead>()(
   {
     /** The version of routing in force, which stays. */
     version: Schema.Int,
+    sources: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({ name: Schema.String, verify: Schema.String }),
+      ),
+    ),
     /** Each destination the definition lacks, as routing in force has it. */
     destinations: Schema.Array(
       Schema.Struct({

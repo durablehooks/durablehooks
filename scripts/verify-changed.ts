@@ -36,6 +36,11 @@ interface Route {
 
 /** First match per file, with narrower rules before each package fallback. */
 export const routes: readonly Route[] = [
+  {
+    path: /^(apps\/api\/src\/Provider(Hooks|OAuth)|packages\/api\/src\/(Providers|catalogue)|apps\/web\/src\/app\/(queries\/GetProviders|pages\/connections\/ProviderForm)|apps\/cli\/src\/commands\/(Connections|Mcp))/,
+    journey: "hosted/provider-oauth",
+    note: "Run bun run connections:e2e to require Chrome and include manual setup.",
+  },
   { path: /^apps\/ingest\//, integration: "receive", journey: "local/receive" },
   { path: /^apps\/dispatcher\//, integration: "deliver" },
   { path: /^apps\/meter\//, integration: "usage" },

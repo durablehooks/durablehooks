@@ -475,6 +475,11 @@ whether Slack is set. Alchemy prefers `CLOUDFLARE_API_TOKEN` and
 `GITHUB_TOKEN` in the shell to the profile, so leave them unset unless
 they are meant.
 
+For [connection OAuth apps](docs/provider-connections.md#provision-the-hosted-clients),
+the separate `bootstrap:connections` stack registers Polar production and
+sandbox clients and can import a GitHub OAuth App. This runs independently
+of the billing setup below.
+
 For [Polar setup](docs/billing.md#set-up-polar), supply both
 `DURABLEHOOKS_POLAR_SETUP_TOKEN` and `DURABLEHOOKS_POLAR_ACCESS_TOKEN`
 in the shell alongside the usual inputs. The plan only reads Polar. Apply

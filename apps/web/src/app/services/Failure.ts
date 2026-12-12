@@ -61,6 +61,8 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
     messageOf(error) ?? "That is not a source or destination name.",
   InvalidDestination: (error) =>
     messageOf(error) ?? "That address cannot be sent to.",
+  SetupError: (error) => messageOf(error) ?? "Could not connect this provider.",
+  SourceExists: (error) => messageOf(error) ?? "Choose a new source name.",
   DestinationExists: (error) =>
     messageOf(error) ?? "A destination of that name goes somewhere else.",
   PayloadTooLarge: () => "The body is larger than a webhook may be.",

@@ -59,6 +59,7 @@ for a source routing does not verify yet.
 | Provider          | `verify`              | What is checked                                                                 | Its secret, and where the provider shows it                                                                                                                                        |
 | ----------------- | --------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Stripe            | `"stripe"`            | `stripe-signature`, signed within 5 minutes                                     | **Signing secret**, `whsec_...`: Developers, Webhooks, your endpoint, Signing secret                                                                                               |
+| Polar             | `"polar"`             | Standard Webhooks signature and timestamp within 5 minutes                      | **Signing secret** from the endpoint under Settings → Webhooks. Use a Standard Webhooks endpoint.                                                                                  |
 | GitHub            | `"github"`            | `x-hub-signature-256`                                                           | **Secret**, the text you typed when you made the webhook: the repository's or organization's Settings, Webhooks, your webhook, Secret                                              |
 | Shopify           | `"shopify"`           | `x-shopify-hmac-sha256`                                                         | **Client secret**: for an app, its Client credentials in the Dev Dashboard; for a webhook made in the store's admin, Settings, Notifications, Webhooks, under the list of webhooks |
 | Standard Webhooks | `"standard-webhooks"` | `webhook-id`, `webhook-timestamp`, `webhook-signature`, signed within 5 minutes | **Signing secret**, `whsec_...`: where the sender shows the endpoint's signing secret                                                                                              |
@@ -311,7 +312,7 @@ your own sets it in `timestamp`.
 **Send test event** on a source's screen sends a webhook that Durablehooks
 signs with the source's own secret, as its provider would, so you can see
 the whole path work with nothing set up at the provider. For Stripe,
-GitHub and Shopify choose one of their events under **Event**: each is
+GitHub, Polar and Shopify choose one of their events under **Event**: each is
 built with fresh identifiers, as that provider shapes it. Any other
 source is sent a small sample.
 

@@ -905,6 +905,7 @@ describe("ConnectionsPage", () => {
       Effect.tap((s) =>
         Effect.sync(() =>
           s
+            .loaded("providers", [])
             .loaded("sources", sources())
             .loaded("secrets", [])
             .loaded("activity", activity({ destinations: [] })),

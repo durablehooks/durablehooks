@@ -15,6 +15,7 @@ import { AppliedRouting } from "../domain/AppliedRouting.ts";
 import { connect as connectTo, ConnectRequest } from "../domain/Connect.ts";
 import { Connection, RoutingDefinition } from "../domain/RoutingDefinition.ts";
 import { RoutingApplied } from "../domain/RoutingEvent.ts";
+import type { SourceExists } from "./SourceExists.ts";
 import type { DestinationExists } from "./DestinationExists.ts";
 import type { DestinationNotFound } from "./DestinationNotFound.ts";
 import { RoutingAhead } from "./RoutingAhead.ts";
@@ -72,7 +73,7 @@ export class Routing extends Context.Service<
       input: ConnectInput,
     ) => Effect.Effect<
       AppliedRouting,
-      DestinationNotFound | DestinationExists | PersistenceError
+      DestinationNotFound | DestinationExists | SourceExists | PersistenceError
     >;
 
     /** The routing in force. */
@@ -116,6 +117,7 @@ export class Routing extends Context.Service<
       const ahead = (previous: AppliedRouting, out: Added.LeftOut) =>
         new RoutingAhead({
           version: previous.version,
+          ...(out.sources.length ? { sources: out.sources } : {}),
           destinations: out.destinations.flatMap((name) => {
             const target = previous.definition.target(name);
             return target === undefined
@@ -127,6 +129,7 @@ export class Routing extends Context.Service<
             destination: connection.destination,
           })),
           message: `The definition leaves out what was added since routing was last applied whole: ${[
+            ...out.sources.map((s) => `verification for ${s.name}`),
             ...out.destinations.map((name) => `destination ${name}`),
             ...out.connections.map(
               (connection) =>
@@ -187,6 +190,8 @@ export class Routing extends Context.Service<
         });
         const request = {
           source: input.source,
+          ...(input.verify !== undefined ? { verify: input.verify } : {}),
+          ...(input.exclusive ? { exclusive: true } : {}),
           destination: input.destination,
           ...(input.url === undefined ? {} : { url: input.url }),
           ...(input.via === undefined ? {} : { via: input.via }),

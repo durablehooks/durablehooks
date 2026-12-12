@@ -1,0 +1,244 @@
+/** A stdio server bound to one dh environment. Only expose setup and delivery
+ * summaries. In particular, never offer raw requests, responses, keys or tokens. */
+import { ConnectPayload } from "@durablehooks/api/Connections";
+import {
+  Approval,
+  Intent,
+  Catalogue,
+  ConnectionResult,
+  Setup,
+} from "@durablehooks/api/Providers";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import * as Fixtures from "@durablehooks/fixtures/Fixtures";
+import { SourceName } from "@durablehooks/routing/domain/Names";
+import { Effect, Layer, Logger, Option, Predicate, Schema } from "effect";
+import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
+import { Command } from "effect/cli";
+import { SecureRandom } from "effect/crypto";
+import { client, environment, sessionEnded, target } from "../Dh.ts";
+import { version } from "../Version.ts";
+import { setupInput } from "./Connections.ts";
+
+const tools = Toolkit.make(
+  Tool.make("list_providers", {
+    failure: Schema.String,
+    success: Schema.Struct({
+      environmentId: EnvironmentId,
+      providers: Catalogue,
+    }),
+    description:
+      "Discover supported webhook providers, events, permissions and setup instructions.",
+    parameters: Tool.EmptyParams,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("list_connections", {
+    failure: Schema.String,
+    success: Schema.Struct({
+      environmentId: EnvironmentId,
+      sources: Schema.Array(
+        Schema.Struct({
+          source: Schema.String,
+          destinations: Schema.Array(Schema.String),
+          provider: Schema.optional(Schema.String),
+          mode: Schema.optional(Schema.String),
+          secretSet: Schema.Boolean,
+          held: Schema.Number,
+          tests: Schema.Array(Schema.String),
+        }),
+      ),
+    }),
+    description:
+      "List this environment's sources, destinations, verification, held counts and available test events.",
+    parameters: Tool.EmptyParams,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("authorize_provider", {
+    parameters: Intent,
+    success: Approval,
+    failure: Schema.String,
+    description:
+      "Preferred setup for Polar and GitHub. Return a short-lived approval URL for the user to open in their signed-in browser. GitHub needs repository as owner/repo. Polar needs sandbox true or false. After approval call list_connections, then test_connection. Never request a provider credential.",
+  }),
+  Tool.make("connect_provider", {
+    failure: Schema.String,
+    success: Schema.Struct({
+      ...ConnectionResult.fields,
+      next: Schema.optionalKey(Schema.String),
+    }),
+    description:
+      "Use authorize_provider for browser sign-in. For manual or unattended setup create a verified source. Omit url for an existing destination. By default return manual setup steps. With explicit approval register=true creates a remote webhook using a preconfigured provider token. Supply repository (owner/repo) for GitHub or sandbox (true or false) for Polar. Never ask for credentials in chat.",
+    parameters: Schema.Struct({
+      ...ConnectPayload.fields,
+      provider: Setup.fields.provider,
+      repository: Setup.fields.repository,
+      sandbox: Setup.fields.sandbox,
+      events: Setup.fields.events,
+      register: Schema.optionalKey(Schema.Boolean),
+    }),
+  }),
+  Tool.make("connect_custom", {
+    failure: Schema.String,
+    success: Schema.Struct({
+      environmentId: EnvironmentId,
+      version: Schema.Number,
+    }),
+    description:
+      "Route a source to a new URL or existing destination. This does not configure signature checks. Use connect_provider for Polar or GitHub.",
+    parameters: ConnectPayload,
+  }),
+  Tool.make("test_connection", {
+    failure: Schema.String,
+    success: Schema.Struct({
+      id: Schema.String,
+      held: Schema.Boolean,
+      verification: Schema.optional(Schema.String),
+      deliveries: Schema.Array(Schema.String),
+    }),
+    description:
+      "Send one signed example to all destinations on a source. Use an event from list_connections.",
+    parameters: Schema.Struct({ source: SourceName, event: Schema.String }),
+  }),
+  Tool.make("get_delivery", {
+    failure: Schema.String,
+    success: Schema.Struct({
+      deliveryId: DeliveryId,
+      status: Schema.String,
+      attempts: Schema.Number,
+    }),
+    description: "Check the status and attempt count of a delivery.",
+    parameters: Schema.Struct({ deliveryId: DeliveryId }),
+  }).annotate(Tool.Readonly, true),
+);
+const safeError = (error: unknown) => {
+  // DestinationExists includes the existing URL, which may contain a key.
+  if (Predicate.isTagged(error, "DestinationExists"))
+    return "This destination already points elsewhere. Choose a new name or omit the URL to reuse it.";
+  if (Predicate.isTagged(error, "DestinationNotFound"))
+    return "Provide a URL for a new destination.";
+
+  if (
+    Predicate.isTagged(error, "SetupError") ||
+    Predicate.isTagged(error, "SourceExists") ||
+    Predicate.isTagged(error, "InvalidDestination") ||
+    Predicate.isTagged(error, "InvalidConnection")
+  ) {
+    if (
+      Predicate.hasProperty(error, "message") &&
+      typeof error.message === "string"
+    )
+      return error.message;
+  }
+  return "Request failed. Check dh authentication, environment and input.";
+};
+export const mcp = Command.make(
+  "mcp",
+  {},
+  Effect.fn(function* () {
+    const api = yield* client;
+    const environmentId = yield* environment;
+    const apiUrl = (yield* target).api.url;
+    const params = { environmentId };
+    const sources = api.sources.list({ params });
+    const handlers = tools.toLayer({
+      list_providers: () =>
+        api.routing.providers({ params }).pipe(
+          Effect.map((providers) => ({ environmentId, providers })),
+          Effect.mapError(safeError),
+        ),
+      list_connections: () =>
+        sources.pipe(
+          Effect.map((list) => ({
+            environmentId,
+            sources: list.sources.map((s) => ({
+              source: s.name,
+              destinations: s.destinations,
+              provider: s.verify?.preset?.name,
+              mode: s.verify?.mode,
+              secretSet: s.secret !== null,
+              held: s.heldNow.count,
+              tests: Fixtures.forProvider(s.verify?.preset?.name ?? "").map(
+                (f) => f.event,
+              ),
+            })),
+          })),
+          Effect.mapError(safeError),
+        ),
+      authorize_provider: (payload) =>
+        api.routing
+          .authorize({ params, payload })
+          .pipe(Effect.mapError(safeError)),
+      connect_provider: ({ register, ...input }) =>
+        setupInput(input, register === true, apiUrl).pipe(
+          Effect.flatMap((payload) => api.routing.setup({ params, payload })),
+          Effect.map((r) => ({
+            ...r,
+            ...(r.registered
+              ? {}
+              : {
+                  next:
+                    "Run dh secrets set " +
+                    r.source +
+                    " in a terminal. Never paste a signing secret into chat.",
+                }),
+          })),
+          Effect.mapError(safeError),
+        ),
+      connect_custom: (payload) =>
+        api.routing.connect({ params, payload }).pipe(
+          Effect.map((r) => ({ environmentId, version: r.version })),
+          Effect.mapError(safeError),
+        ),
+      test_connection: ({ source, event }) =>
+        Effect.gen(function* () {
+          const overview = (yield* sources.pipe(
+            Effect.mapError(safeError),
+          )).sources.find((s) => s.name === source);
+          const fixture = Fixtures.find(
+            overview?.verify?.preset?.name ?? "",
+            event,
+          );
+          if (Option.isNone(fixture) || !overview?.secret)
+            return yield* Effect.fail(
+              "Choose a listed test event on a source with a secret.",
+            );
+          const { body, headers } = yield* Fixtures.build(fixture.value).pipe(
+            Effect.provide(SecureRandom.layerWebCrypto),
+          );
+          const r = yield* api.sources
+            .test({
+              params: { environmentId, source },
+              payload: { body, headers, fault: undefined },
+            })
+            .pipe(Effect.mapError(safeError));
+          return {
+            id: r.id,
+            held: r.held,
+            verification: r.verification?.status,
+            deliveries: r.deliveries,
+          };
+        }),
+      get_delivery: ({ deliveryId }) =>
+        api.deliveries.get({ params: { environmentId, deliveryId } }).pipe(
+          Effect.map(({ delivery, attempts }) => ({
+            deliveryId,
+            status: delivery.status,
+            attempts: attempts.length,
+          })),
+          Effect.mapError(safeError),
+        ),
+    });
+    yield* Layer.launch(
+      McpServer.layerStdio({
+        name: "durablehooks",
+        version,
+        protocols: [
+          McpProtocol.v2025_11_25,
+          McpProtocol.v2025_06_18,
+          McpProtocol.v2025_03_26,
+          McpProtocol.v2024_11_05,
+        ],
+        onStdinEnd: "drain",
+        registrations: McpServer.toolkit(tools).pipe(Layer.provide(handlers)),
+      }),
+    ).pipe(Effect.provideService(Logger.LogToStderr, true), Effect.orDie);
+  }, sessionEnded),
+).pipe(Command.withDescription("Serve connection tools over MCP on stdio"));

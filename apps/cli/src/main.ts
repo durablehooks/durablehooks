@@ -48,6 +48,8 @@ import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { activity } from "./commands/Activity.ts";
 import { alerts } from "./commands/Alerts.ts";
+import { providers, connect } from "./commands/Connections.ts";
+import { mcp } from "./commands/Mcp.ts";
 import { deliveries } from "./commands/Deliveries.ts";
 import { issues } from "./commands/Issues.ts";
 import { environments } from "./commands/Environments.ts";
@@ -94,6 +96,9 @@ dh.pipe(
   Command.withSubcommands([
     send,
     trigger,
+    providers,
+    connect,
+    mcp,
     verify,
     tail,
     requests,
