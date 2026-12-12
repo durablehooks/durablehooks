@@ -245,7 +245,9 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
     const deliveries = yield* Deliveries;
     const job = yield* (claims ? deliveries.take : deliveries.takeLegacy).pipe(
       Effect.catchTag("ListenerUpgradeRequired", () =>
-        Effect.succeed("upgrade" as const),
+        Effect.map(deliveries.legacyUpgradeReady, (ready) =>
+          ready ? ("upgrade" as const) : Option.none(),
+        ),
       ),
       // `Nothing` sets the machine waiting for `Waiting`, which the sweep
       // sends again once the delivery falls due.
@@ -325,6 +327,23 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       );
     if (answer !== undefined) {
       yield* send(socket, answer);
+      // Nothing puts a pipelined listener to sleep. Wake it after the
+      // final acknowledgement so the next Take can request the upgrade.
+      if (
+        reported.claimId === undefined &&
+        answer._tag === "Settled" &&
+        !answer.ignored
+      ) {
+        const ready = yield* deliveries.legacyUpgradeReady.pipe(
+          Effect.catch((error) =>
+            Effect.logError(
+              "relay: could not check for a listener upgrade",
+              error,
+            ).pipe(Effect.as(false)),
+          ),
+        );
+        if (ready) yield* send(socket, new Waiting({}));
+      }
     }
   });
 

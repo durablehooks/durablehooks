@@ -760,6 +760,19 @@ export const layer = Layer.effect(
       failAs("DeliveryRepository.oldestForMachine"),
     );
 
+    const hasLegacyInFlight = Effect.fn("DeliveryRepository.hasLegacyInFlight")(
+      function* (now: DateTime.Utc) {
+        const rows = yield* db.all<{ id: string }>(sql`
+          SELECT id FROM deliveries INDEXED BY deliveries_pending_listen_id
+          WHERE status = 'pending' AND via = 'listen'
+            AND last_claim IS NULL AND claimed_until > ${DateTime.toEpochMillis(now)}
+          LIMIT 1
+        `);
+        return rows.length !== 0;
+      },
+      failAs("DeliveryRepository.hasLegacyInFlight"),
+    );
+
     const pendingForMachine = Effect.gen(function* () {
       const rows = yield* pendingForMachineQuery(db);
       const decoded = yield* decodeDeliveryRows(rows);
@@ -1067,6 +1080,7 @@ export const layer = Layer.effect(
       lastAttemptTo,
       due,
       oldestForMachine,
+      hasLegacyInFlight,
       pendingForMachine,
       nextDue,
       save,

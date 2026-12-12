@@ -184,7 +184,8 @@ cancellation or replay invalidates the old result. The identifier stays
 between the sender and the environment, separate from the stable delivery
 ID the destination receives. An older listener can take a new delivery
 once and report it after reconnecting. If a prior hand-out cannot be
-ruled out, the relay asks it to upgrade before sending (docs/relay.md).
+ruled out, the relay leaves that delivery unclaimed and lets the listener
+finish its active jobs before asking it to upgrade (docs/relay.md).
 
 ### Known limits, and the way out of each
 

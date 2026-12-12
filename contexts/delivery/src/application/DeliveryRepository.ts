@@ -160,6 +160,11 @@ export class DeliveryRepository extends Context.Service<
       now: DateTime.Utc,
     ) => Effect.Effect<Option.Option<WithClaim>, PersistenceError>;
 
+    /** Whether a listener still holds an unexpired job without a claim ID. */
+    readonly hasLegacyInFlight: (
+      now: DateTime.Utc,
+    ) => Effect.Effect<boolean, PersistenceError>;
+
     /**
      * Every pending delivery a machine sends, oldest first, whoever holds
      * it and however long it has waited. They are few: a machine takes

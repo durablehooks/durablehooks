@@ -217,9 +217,12 @@ stores `fresh` only on creation, then the last claim ID, or NULL for a
 legacy hand-out. NULL also covers existing rows at migration, so a report
 already in flight can still finish. Replays and cancellations preserve
 this history. If an older listener asks for work that might have been
-handed out before, the socket closes with 4002 (update dh) before the
-object claims or sends anything. An untagged result can never answer a
-job with a claim ID.
+handed out before, the object leaves it unclaimed. While other legacy
+jobs have active leases, it answers `Nothing` so the listener can finish
+them. After the last `Settled`, a `Waiting` prompts another `Take` if the
+upgrade is still needed. That `Take` closes the socket with 4002 (update
+dh). An abandoned lease stops blocking the upgrade after 90 seconds.
+An untagged result can never answer a job with a claim ID.
 
 `Outcome` has no `startedAt`. The object stamps it when the outcome
 arrives, as that moment less the duration: a laptop's clock is not trusted

@@ -477,3 +477,65 @@ it.effect(
       expect((yield* h.client.getDelivery(id!)).attempts).toHaveLength(2);
     }),
 );
+
+it.effect(
+  "pipelined Takes let an old listener finish every active job before requiring an upgrade",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* setUp();
+      const socket = yield* listen(h);
+      const start = Effect.gen(function* () {
+        yield* h.receive("/stripe");
+        expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+        return (yield* takeJob(socket)).deliveryId;
+      });
+      const original = yield* start;
+      yield* socket.send(outcomeFor(original));
+      expect((yield* socket.nextFrame)._tag).toBe("Settled");
+
+      const running = [yield* start, yield* start];
+      yield* h.client.replayDelivery(original, "anyone");
+      expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+      for (const deliveryId of running) {
+        yield* socket.send('{"_tag":"Take"}');
+        expect(socket.closed()).toBeNull();
+        expect((yield* socket.nextFrame)._tag).toBe("Nothing");
+        yield* socket.send(outcomeFor(deliveryId));
+        expect(yield* socket.nextFrame).toMatchObject({
+          _tag: "Settled",
+          deliveryId,
+          status: "delivered",
+        });
+        expect((yield* h.client.getDelivery(deliveryId)).attempts).toHaveLength(
+          1,
+        );
+      }
+
+      expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+      yield* socket.send('{"_tag":"Take"}');
+      expect(socket.closed()?.code).toBe(4002);
+      expect(
+        (yield* h.client.getDelivery(original)).delivery.claimedUntil,
+      ).toBeNull();
+      const upgraded = yield* listen(h);
+      expect((yield* takeJob(upgraded, true)).deliveryId).toBe(original);
+    }),
+);
+
+it.effect(
+  "an abandoned legacy job stops blocking the upgrade when its lease expires",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* setUp();
+      yield* h.receive("/stripe");
+      const original = yield* listen(h);
+      const job = yield* takeJob(original);
+      yield* original.close();
+      yield* h.advance("90 seconds");
+      const replacement = yield* listen(h);
+      yield* replacement.send('{"_tag":"Take"}');
+      expect(replacement.closed()?.code).toBe(4002);
+      const upgraded = yield* listen(h);
+      expect((yield* takeJob(upgraded, true)).deliveryId).toBe(job.deliveryId);
+    }),
+);

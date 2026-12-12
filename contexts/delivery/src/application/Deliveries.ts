@@ -123,6 +123,9 @@ export class Deliveries extends Context.Service<
       SigningUnavailable | PersistenceError | ListenerUpgradeRequired
     >;
 
+    /** A legacy listener needs an upgrade and has no more active jobs to finish. */
+    readonly legacyUpgradeReady: Effect.Effect<boolean, PersistenceError>;
+
     /**
      * Records an attempt and settles the delivery: delivered if the attempt
      * succeeded; if not, pending until its next attempt when the schedule
@@ -357,6 +360,21 @@ export class Deliveries extends Context.Service<
           : Effect.fail(new ListenerUpgradeRequired({})),
       );
 
+      // Older listeners pipeline Takes. Closing on the first refusal would
+      // interrupt unrelated HTTP requests. Leases survive a reconnect or
+      // object eviction, but an abandoned job cannot block an upgrade forever.
+      const legacyUpgradeReady = Effect.gen(function* () {
+        if (yield* paused) return false;
+        const now = yield* DateTime.now;
+        const next = yield* deliveries.oldestForMachine(now);
+        return (
+          Option.isSome(next) &&
+          next.value.lastClaim !== "fresh" &&
+          next.value.delivery.isTakeable(now) &&
+          !(yield* deliveries.hasLegacyInFlight(now))
+        );
+      }).pipe(Effect.withSpan("Deliveries.legacyUpgradeReady"));
+
       const recordAttempt = Effect.fn("Deliveries.recordAttempt")(function* (
         input: RecordAttemptInput,
         by: DeliveryVia,
@@ -412,7 +430,13 @@ export class Deliveries extends Context.Service<
         return { delivery: settled.value, ignored: false };
       });
 
-      return Deliveries.of({ claim, take, takeLegacy, recordAttempt });
+      return Deliveries.of({
+        claim,
+        take,
+        takeLegacy,
+        legacyUpgradeReady,
+        recordAttempt,
+      });
     }),
   );
 }
