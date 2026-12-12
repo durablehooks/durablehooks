@@ -43,6 +43,18 @@ export const ProviderMessage = UiSchema.TaggedEnum({
   Failed: { message: Schema.String },
 });
 
+const navigationFailed = ProviderMessage.Failed({
+  message: "If sign-in didn’t open, try again or choose Manual.",
+});
+
+// A navigation can be cancelled or leave this page in the back/forward
+// cache. The form must also recover when the browser never unloads it.
+export const AwaitProviderNavigation = Command.make(
+  "routing/AwaitProviderNavigation",
+  { mode: "switch" },
+  () => Effect.as(Effect.sleep("5 seconds"), navigationFailed),
+);
+
 export class SetupProvider extends Command.Service<SetupProvider>()(
   "routing/SetupProvider",
   {
@@ -64,8 +76,12 @@ export class SetupProvider extends Command.Service<SetupProvider>()(
           ? api.routing.authorize({ params: { environmentId }, payload }).pipe(
               Effect.match({
                 onSuccess: (link) => {
-                  globalThis.location.assign(link.url);
-                  return ProviderMessage.Redirecting();
+                  try {
+                    globalThis.location.assign(link.url);
+                    return ProviderMessage.Redirecting();
+                  } catch {
+                    return navigationFailed;
+                  }
                 },
                 onFailure: (error) =>
                   ProviderMessage.Failed({
@@ -102,8 +118,6 @@ export const ProviderFormNoDeps = Html.component({
   }),
   model: Schema.Struct({
     automatic: Schema.Boolean,
-    // The approval address went to the browser, which has yet to leave.
-    redirecting: Schema.Boolean,
     result: Schema.NullOr(ConnectionResult),
     error: Schema.NullOr(Schema.String),
   }),
@@ -112,14 +126,13 @@ export const ProviderFormNoDeps = Html.component({
 }).make({
   init: () => ({
     automatic: true,
-    redirecting: false,
     result: null,
     error: null,
   }),
   update: {
-    ChoseMode: ($, { automatic }) =>
-      $.evolve({ automatic, redirecting: false, error: null }),
-    Redirecting: ($) => $.evolve({ redirecting: true, error: null }),
+    ChoseMode: ($, { automatic }) => $.evolve({ automatic, error: null }),
+    Redirecting: ($) =>
+      $.evolve({ error: null }).run(AwaitProviderNavigation.make()),
     Submitted: ($, { payload, automatic }) => {
       const error = problem(payload, automatic);
       // Keep a manual submission manual even if the automatic setup lookup
@@ -134,8 +147,7 @@ export const ProviderFormNoDeps = Html.component({
       );
     },
     Connected: ($, { result }) => $.evolve({ result, error: null }),
-    Failed: ($, { message }) =>
-      $.evolve({ redirecting: false, error: message }),
+    Failed: ($, { message }) => $.evolve({ error: message }),
   },
   view: (h, model) => {
     const { provider, environmentId, destinations, via } = h.props;
@@ -144,7 +156,8 @@ export const ProviderFormNoDeps = Html.component({
     const oauth = typeof options === "string" ? [] : options;
     const automatic = model.automatic && oauth.length > 0;
     const info = providers[provider];
-    const busy = h.isRunning(SetupProvider) || model.redirecting;
+    const busy =
+      h.isRunning(SetupProvider) || h.isRunning(AwaitProviderNavigation);
     const line = cn("grid min-w-0 gap-1.5 text-sm font-medium");
     const hint = cn("text-xs leading-relaxed text-muted-foreground");
     const docs = h.a

@@ -29,6 +29,7 @@ import {
   ConnectionsPageNoDeps,
 } from "../../src/app/pages/connections/ConnectionsPage.ts";
 import {
+  AwaitProviderNavigation,
   ProviderForm,
   ProviderMessage,
   SetupProvider,
@@ -523,11 +524,22 @@ describe("a provider's sign-in", () => {
 
           // The address is handed to the browser: until it leaves, the button
           // says where it is going, so a second press is not invited.
-          s.resolve(SetupProvider, ProviderMessage.Redirecting());
+          s.resolve(SetupProvider, ProviderMessage.Redirecting()).expectExact(
+            AwaitProviderNavigation,
+          );
           s.expect(
             HtmlLocator.role("button", { name: "Opening " + title + "…" }),
           ).toHaveAttribute("data-loading", "");
           s.expect(signIn).toBeAbsent();
+          s.resolve(
+            AwaitProviderNavigation,
+            ProviderMessage.Failed({ message: "Try sign-in again." }),
+          );
+          s.expect(alert).toHaveText("Try sign-in again.");
+          s.expect(signIn).toHaveAttribute("data-loading", false);
+          s.expect(
+            HtmlLocator.role("button", { name: "Manual" }),
+          ).toHaveAttribute("disabled", false);
         }),
     );
 
