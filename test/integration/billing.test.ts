@@ -39,7 +39,7 @@ import { Api } from "@durablehooks/api/Api";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
-import { DateTime, Effect, Redacted, Schedule, Schema } from "effect";
+import { DateTime, Effect, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
@@ -50,11 +50,16 @@ import * as Stack from "./Stack.ts";
 /** Addresses no other file or run used, so no mail but this file's names them. */
 const address = (who: string) => Lanes.person("billing", who);
 const owner = address("owner");
+const buyer = address("buyer");
+const subscriber = address("subscriber");
+const operator = address("operator");
 const limited = address("limited");
 const filled = address("filled");
 
-let customer: string | undefined;
-let product: string | undefined;
+// Each workspace has its own team and subscription, even when a queue
+// message from a previous scenario is still in flight.
+const customers = new Set<string>();
+const products = new Map<string, string>();
 const polar = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -69,37 +74,56 @@ const polar = Bun.serve({
       request.method === "GET"
         ? {}
         : ((await request.json()) as Record<string, unknown>);
-    if (url.pathname === "/v1/customers/" && payload["type"] === "team")
-      customer = String(payload["external_id"]);
-    if (url.pathname.startsWith("/v1/customers/"))
-      return customer
+    const path = url.pathname;
+    const last = path.split("/").at(-1) ?? "";
+    const missing = () => new Response(null, { status: 404 });
+    if (path.startsWith("/v1/customers/")) {
+      const creating = path === "/v1/customers/" && payload["type"] === "team";
+      const workspace = creating
+        ? payload["external_id"]
+        : path.startsWith("/v1/customers/external/")
+          ? last
+          : last.replace(/^team-/, "");
+      if (typeof workspace !== "string") return missing();
+      if (creating) customers.add(workspace);
+      return customers.has(workspace)
         ? Response.json({
-            id: "team",
+            id: "team-" + workspace,
             organization_id: "organization",
             type: "team",
-            external_id: customer,
+            external_id: workspace,
           })
-        : new Response(null, { status: 404 });
-    if (url.pathname === "/v1/checkouts/" && payload["customer_id"] === "team")
-      return Response.json({
-        customer_id: "team",
-        url: url.origin + "/checkout",
-      });
-    if (
-      url.pathname === "/v1/customer-sessions/" &&
-      payload["external_customer_id"] === customer
-    )
-      return Response.json({ customer_portal_url: url.origin + "/portal" });
-    if (url.pathname.startsWith("/v1/subscriptions/")) {
+        : missing();
+    }
+    if (path === "/v1/checkouts/") {
+      const id = payload["customer_id"];
       if (
-        request.method === "PATCH" &&
-        payload["proration_behavior"] === "invoice"
+        typeof id !== "string" ||
+        !id.startsWith("team-") ||
+        !customers.has(id.slice(5))
       )
-        product = String(payload["product_id"]);
+        return missing();
+      return Response.json({ customer_id: id, url: url.origin + "/checkout" });
+    }
+    if (path === "/v1/customer-sessions/") {
+      const workspace = payload["external_customer_id"];
+      if (typeof workspace !== "string" || !customers.has(workspace))
+        return missing();
+      return Response.json({ customer_portal_url: url.origin + "/portal" });
+    }
+    if (path.startsWith("/v1/subscriptions/")) {
+      const patch = request.method === "PATCH";
+      const workspace = patch
+        ? last.replace(/^sub-/, "")
+        : url.searchParams.get("customer_id")?.replace(/^team-/, "");
+      if (!workspace || !customers.has(workspace)) return missing();
+      if (patch && payload["proration_behavior"] === "invoice")
+        products.set(workspace, String(payload["product_id"]));
+      const product = products.get(workspace);
       const subscription = {
-        id: "sub",
+        id: "sub-" + workspace,
         product_id: product,
-        customer_id: "team",
+        customer_id: "team-" + workspace,
         status: "active",
         cancel_at_period_end: false,
         pending_update: null,
@@ -107,7 +131,7 @@ const polar = Bun.serve({
         current_period_end: "2027-01-11T10:13:20Z",
       };
       return Response.json(
-        request.method === "PATCH"
+        patch
           ? subscription
           : {
               items: product ? [subscription] : [],
@@ -121,7 +145,7 @@ const polar = Bun.serve({
 afterAll(() => polar.stop(true));
 const { test, stack } = Stack.make({
   polar: polar.url.origin,
-  signUp: [owner, limited, filled],
+  signUp: [owner, buyer, subscriber, operator, limited, filled],
 });
 
 const password = "correct horse battery staple";
@@ -244,6 +268,102 @@ const webhook = (slug: string) =>
     });
   });
 
+// Each unrouted webhook counts once. Wait for the meter's settle to
+// reach ingest, rejecting any unexpected response along the way.
+const reachRefusal = (slug: string) =>
+  Effect.gen(function* () {
+    for (let n = 0; n < refusedFrom; n++)
+      expect((yield* webhook(slug)).status).toBe(200);
+    return yield* Stack.eventually(
+      webhook(slug),
+      (response) => {
+        expect([200, 429]).toContain(response.status);
+        return response.status === 429;
+      },
+      "Free refuses after the meter settles",
+    );
+  });
+
+const activation = (workspaceId: string) =>
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const body = JSON.stringify({
+      type: "subscription.active",
+      data: {
+        customer: {
+          external_id: workspaceId,
+          organization_id: "organization",
+        },
+      },
+    });
+    const timestamp = String(
+      Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
+    );
+    const signature = (id: string) =>
+      createHmac(
+        "sha256",
+        Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8"),
+      )
+        .update(id + "." + timestamp + "." + body)
+        .digest("base64");
+    const send = (text: string, id = "msg-" + workspaceId) =>
+      Effect.promise(
+        async () =>
+          (
+            await fetch(apiUrl + "/v1/billing/polar", {
+              method: "POST",
+              body: text,
+              headers: {
+                "webhook-id": id,
+                "webhook-timestamp": timestamp,
+                "webhook-signature": "v1," + signature(id),
+              },
+            })
+          ).status,
+      );
+
+    return { body, send };
+  });
+
+const asOperator = (email: string) =>
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    const admin = yield* Effect.promise(async () => {
+      const login = await fetch(adminUrl + "/api/auth/sign-in/email", {
+        method: "POST",
+        headers: { origin: adminUrl, "content-type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      expect(login.status).toBe(200);
+      const cookie = login.headers
+        .getSetCookie()
+        .map((c) => c.split(";")[0])
+        .join("; ");
+      return (path: string, payload?: object) =>
+        fetch(adminUrl + "/v1/" + path, {
+          method: payload ? "POST" : "GET",
+          headers: {
+            cookie,
+            origin: adminUrl,
+            "content-type": "application/json",
+          },
+          ...(payload ? { body: JSON.stringify(payload) } : {}),
+        });
+    });
+    const grant = (id: string, plan: string) =>
+      Effect.promise(
+        async () =>
+          (
+            await admin("directory/usage/workspaces/" + id + "/grant", {
+              reason: "Sandbox evaluation",
+              days: 30,
+              plan,
+            })
+          ).status,
+      );
+    return { admin, grant };
+  });
+
 test(
   "a Free workspace past 110% of its allowance is refused at ingest until the month ends; a test event still goes through",
   Effect.gen(function* () {
@@ -264,24 +384,7 @@ test(
       payload: { name: "production" },
     });
 
-    // Routed nowhere, each webhook is one billable delivery: up to 110%
-    // nothing is refused, since nothing past it has been counted.
-    for (let n = 0; n < refusedFrom; n++) {
-      expect((yield* webhook(environment.slug)).status).toBe(200);
-    }
-    // Once the meter has recorded them and told the environment, ingest
-    // refuses. Until then each webhook is taken and counted, which only
-    // takes the workspace further past.
-    const refused = yield* webhook(environment.slug).pipe(
-      Effect.flatMap((sent) =>
-        sent.status === 429
-          ? Effect.succeed(sent)
-          : sent.status === 200
-            ? Effect.fail("not refused yet")
-            : Effect.die(`ingest answered ${sent.status}`),
-      ),
-      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 160 }),
-    );
+    const refused = yield* reachRefusal(environment.slug);
 
     expect(refused.status).toBe(429);
     expect(String(refused.body["error"])).toStartWith("Allowance reached");
@@ -365,6 +468,23 @@ test(
       ),
     ).toBe("Forbidden");
     expect(yield* outcome(asKey.usage.portal({ params }))).toBe("Forbidden");
+  }),
+  timeout,
+);
+
+test(
+  "a verified Polar activation releases refused ingest and opens the owner's portal",
+  Effect.gen(function* () {
+    const api = yield* signedIn(buyer);
+    const workspace = yield* api.workspaces.create({
+      payload: { name: "Buyer Ltd" },
+    });
+    const params = { workspaceId: workspace.id };
+    const environment = yield* api.environments.create({
+      params,
+      payload: { name: "production" },
+    });
+    yield* reachRefusal(environment.slug);
     const link = yield* api.usage.checkout({
       params,
       payload: { plan: "pro" },
@@ -373,43 +493,9 @@ test(
     expect(
       yield* outcome(api.usage.checkout({ params, payload: { plan: "pro" } })),
     ).toBe("BillingConflict");
-    expect(customer).toBe(workspace.id);
-    product = "prod-pro";
-    const { apiUrl } = yield* stack;
-    const body = JSON.stringify({
-      type: "subscription.active",
-      data: {
-        customer: {
-          external_id: workspace.id,
-          organization_id: "organization",
-        },
-      },
-    });
-    const timestamp = String(
-      Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
-    );
-    const signature = (id: string) =>
-      createHmac(
-        "sha256",
-        Buffer.from("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "utf8"),
-      )
-        .update(id + "." + timestamp + "." + body)
-        .digest("base64");
-    const send = (text: string, id = "msg") =>
-      Effect.promise(
-        async () =>
-          (
-            await fetch(apiUrl + "/v1/billing/polar", {
-              method: "POST",
-              body: text,
-              headers: {
-                "webhook-id": id,
-                "webhook-timestamp": timestamp,
-                "webhook-signature": "v1," + signature(id),
-              },
-            })
-          ).status,
-      );
+    expect(customers.has(workspace.id)).toBe(true);
+    products.set(workspace.id, "prod-pro");
+    const { body, send } = yield* activation(workspace.id);
     expect(yield* send(body + " ")).toBe(403);
     expect(yield* send(body)).toBe(202);
     expect(yield* send(body)).toBe(202);
@@ -426,47 +512,59 @@ test(
     expect((yield* api.usage.portal({ params })).url).toBe(
       polar.url.origin + "/portal",
     );
+  }),
+  timeout,
+);
+
+test(
+  "a paid workspace rejects grants, upgrades to Scale and keeps history after a lapse",
+  Effect.gen(function* () {
+    const api = yield* signedIn(subscriber);
+    const workspace = yield* api.workspaces.create({
+      payload: { name: "Subscriber Ltd" },
+    });
+    const params = { workspaceId: workspace.id };
+    yield* api.usage.checkout({ params, payload: { plan: "pro" } });
+    products.set(workspace.id, "prod-pro");
+    const { body, send } = yield* activation(workspace.id);
+    expect(yield* send(body)).toBe(202);
+    yield* Stack.eventually(
+      api.usage.workspace({ params }),
+      (r) => r.billing && r.plan.name === "pro",
+      "Pro is active",
+    );
     yield* api.usage.change({ params, payload: { plan: "scale" } });
     yield* Stack.eventually(
       api.usage.workspace({ params }),
       (r) => r.billing && r.plan.name === "scale",
       "Scale upgrade",
     );
-    const { adminUrl } = yield* stack;
-    const admin = yield* Effect.promise(async () => {
-      const login = await fetch(adminUrl + "/api/auth/sign-in/email", {
-        method: "POST",
-        headers: { origin: adminUrl, "content-type": "application/json" },
-        body: JSON.stringify({ email: owner, password }),
-      });
-      expect(login.status).toBe(200);
-      const cookie = login.headers
-        .getSetCookie()
-        .map((c) => c.split(";")[0])
-        .join("; ");
-      return (path: string, payload?: object) =>
-        fetch(adminUrl + "/v1/" + path, {
-          method: payload ? "POST" : "GET",
-          headers: {
-            cookie,
-            origin: adminUrl,
-            "content-type": "application/json",
-          },
-          ...(payload ? { body: JSON.stringify(payload) } : {}),
-        });
-    });
-    const grant = (id: string, plan: string) =>
-      Effect.promise(
-        async () =>
-          (
-            await admin("directory/usage/workspaces/" + id + "/grant", {
-              reason: "Sandbox evaluation",
-              days: 30,
-              plan,
-            })
-          ).status,
-      );
+    const { grant } = yield* asOperator(subscriber);
     expect(yield* grant(workspace.id, "pro")).toBe(409);
+    products.delete(workspace.id);
+    // An old activation delivered after revocation only triggers a fresh read.
+    expect(yield* send(body, "late")).toBe(202);
+    yield* Stack.eventually(
+      api.usage.workspace({ params }),
+      (r) =>
+        r.billing &&
+        r.plan.name === "free" &&
+        r.plan.historyDays === 90 &&
+        !!r.payment?.graceUntil,
+      "a lapsed subscription retains only its former history",
+    );
+  }),
+  timeout,
+);
+
+test(
+  "an operator grants and revokes Pro with both reasons in the log",
+  Effect.gen(function* () {
+    const api = yield* signedIn(operator);
+    const quiet = yield* api.workspaces.create({
+      payload: { name: "Evaluation Ltd" },
+    });
+    const { admin, grant } = yield* asOperator(operator);
     expect(yield* grant(quiet.id, "pro")).toBe(200);
     const granted = yield* api.usage.workspace({
       params: { workspaceId: quiet.id },
@@ -477,7 +575,7 @@ test(
         "directory/usage/workspaces/" + quiet.id + "?window=7d",
       );
       expect(response.status).toBe(200);
-      return response.json();
+      return (await response.json()) as unknown;
     });
     expect(detail).toMatchObject({ billing: { name: "pro", source: "grant" } });
     expect(yield* grant(quiet.id, "free")).toBe(200);
@@ -490,18 +588,6 @@ test(
     expect(log).toContain("workspace.revoke-grant");
     expect(log).toContain("Sandbox evaluation");
     expect(log).not.toContain("test-token");
-    product = undefined;
-    // An old activation delivered after revocation only triggers a fresh read.
-    expect(yield* send(body, "late")).toBe(202);
-    yield* Stack.eventually(
-      api.usage.workspace({ params }),
-      (r) =>
-        r.billing &&
-        r.plan.name === "free" &&
-        r.plan.historyDays === 90 &&
-        !!r.payment?.graceUntil,
-      "a lapsed subscription retains only its former history",
-    );
   }),
   timeout,
 );

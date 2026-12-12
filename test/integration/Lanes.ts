@@ -255,11 +255,21 @@ export const lanes = {
       DURABLEHOOKS_POLAR_SCALE_PRODUCT: "prod-scale",
       DURABLEHOOKS_POLAR_PRO_EVENT: "pro-usage",
       DURABLEHOOKS_POLAR_SCALE_EVENT: "scale-usage",
-      DURABLEHOOKS_OPERATORS: person("billing", "owner"),
+      DURABLEHOOKS_OPERATORS: list(
+        person("billing", "operator"),
+        person("billing", "subscriber"),
+      ),
       // So 110% of it is the sixth billable delivery.
       DURABLEHOOKS_FREE_ALLOWANCE: "5",
       DURABLEHOOKS_SIGNUP_ALLOWLIST: list(
-        ...["owner", "limited", "filled"].map((who) => person("billing", who)),
+        ...[
+          "owner",
+          "buyer",
+          "subscriber",
+          "operator",
+          "limited",
+          "filled",
+        ].map((who) => person("billing", who)),
       ),
     },
   },
