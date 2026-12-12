@@ -14,7 +14,8 @@ import {
 import { join, resolve, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
+import * as HistoryLock from "../src/HistoryLock.ts";
 import { Summary } from "../src/Development.ts";
 
 const summary = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
@@ -211,7 +212,7 @@ test("a later signing failure preserves the completed scenario delivery", async 
   expect(app.seen).toHaveLength(1);
 });
 
-test("replay keeps the original and new attempts when another send evicts the original", async () => {
+test("two replays retain both results while other sends cross the history limit", async () => {
   const received = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   await using app = await fixture(async (_, n) => {
@@ -235,13 +236,23 @@ test("replay keeps the original and new attempts when another send evicts the or
   const replay = app.run("replay", first.id);
   await received.promise;
   try {
+    const fast = await app.run("replay", first.id);
+    expect(fast.code, fast.err).toBe(0);
+    expect(summary(fast.out).attempts.map((a) => a.status)).toEqual([201, 203]);
+    // Make the freshly saved attempt oldest again, as if a burst arrived.
+    await utimes(file, 1, 1);
     expect((await send()).code).toBe(0);
+    const retained = await app.run("inspect", first.id);
+    expect(retained.code, retained.err).toBe(0);
+    expect(summary(retained.out).attempts).toEqual(summary(fast.out).attempts);
   } finally {
     finish.resolve();
   }
   const result = await replay;
   expect(result.code, result.err).toBe(0);
-  expect(summary(result.out).attempts.map((a) => a.status)).toEqual([201, 202]);
+  expect(summary(result.out).attempts.map((a) => a.status)).toEqual([
+    201, 203, 202,
+  ]);
   const saved = await app.run("inspect", first.id);
   expect(summary(saved.out).attempts).toEqual(summary(result.out).attempts);
   expect(
@@ -249,6 +260,10 @@ test("replay keeps the original and new attempts when another send evicts the or
       (name) => name.startsWith("dev_") && name.endsWith(".json"),
     ),
   ).toHaveLength(100);
+  // No live operation remains. Retention must be able to evict it again.
+  await utimes(file, 1, 1);
+  expect((await send()).code).toBe(0);
+  expect(await readdir(dir)).not.toContain(first.id + ".json");
 }, 15000);
 
 test("replay records its result after a writer dies holding the history lock", async () => {
@@ -267,8 +282,29 @@ test("replay records its result after a writer dies holding the history lock", a
     { cwd: resolve(import.meta.dir, ".."), stderr: "pipe" },
   );
   expect(await writer.exited, await new Response(writer.stderr).text()).toBe(0);
+  expect(await readdir(dir)).toContain("history.lock");
   const replay = await app.run("replay", id);
   expect(replay.code, replay.err).toBe(0);
+  expect(await readdir(dir)).not.toContain("history.lock");
   expect(summary(replay.out).attempts.map((a) => a.status)).toEqual([204, 204]);
   expect(app.seen).toHaveLength(2);
 }, 15000);
+
+test("a long-lived owner retries cleanup after its marker becomes removable", async () => {
+  await using app = await fixture(() => new Response());
+  const lock = join(app.root, "history.lock");
+  const release = await Effect.runPromise(HistoryLock.acquire(app.root));
+  const [owner] = await readdir(lock);
+  if (!owner) throw new Error("Expected an owner marker");
+  const blocker = join(lock, owner, "busy");
+  await mkdir(blocker);
+  await Effect.runPromise(release);
+  expect(await readdir(lock)).toContain(owner);
+  await expect(
+    Effect.runPromise(HistoryLock.retryCleanup(app.root)),
+  ).rejects.toThrow("cleanup is blocked");
+  await rm(blocker, { recursive: true });
+  const again = await Effect.runPromise(HistoryLock.acquire(app.root));
+  await Effect.runPromise(again);
+  expect(await readdir(app.root)).not.toContain("history.lock");
+});

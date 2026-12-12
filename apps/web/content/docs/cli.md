@@ -73,8 +73,12 @@ and leaves sender verification to you. A test on a managed source reaches
 its real destinations. For a trigger or a single delivery replay, `--wait`
 waits up to 12 seconds per delivery for a new attempt. The CLI and the
 managed `replay_delivery` tool report the delivery state they observe
-(`"scope": "delivery"`). Another retry or replay can update it between
-checks, so a 200 does not prove which replay reached the handler. The command exits 1
+(`"scope": "delivery"`). If a sender takes over after a timeout, the service
+can record a late response from the previous sender. A concurrent replay
+can also change the status between checks. The result includes
+`"claimAttribution": "unavailable"` because the service cannot identify
+which send produced that response. Verify the effect in your handler before
+acting on the exit code. The command exits 1
 when there are no destinations, a wait expires or a destination has yet
 to succeed. Managed retries can continue. A held request reports the
 verification result instead. Read a full timeline or attempt privately,

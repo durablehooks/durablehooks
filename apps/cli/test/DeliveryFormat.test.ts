@@ -83,6 +83,7 @@ test("replay cancelled before dispatch does not report the previous 200", () => 
   });
   expect(afterAttempt(cancelled, 1)).toMatchObject({
     scope: "delivery",
+    claimAttribution: "unavailable",
     status: "cancelled",
     responseStatus: null,
     durationMs: null,
@@ -90,6 +91,7 @@ test("replay cancelled before dispatch does not report the previous 200", () => 
   });
   expect(afterAttempt(cancelled, 0)).toMatchObject({
     scope: "delivery",
+    claimAttribution: "unavailable",
     responseStatus: 200,
   });
 });

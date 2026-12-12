@@ -169,7 +169,7 @@ const entries = async (dir: string) => {
     .filter((item) => item !== undefined)
     .sort((a, b) => b.mtime - a.mtime);
 };
-const findEntry = Effect.fn("Development.findEntry")(function* (
+export const inspect = Effect.fn("Development.inspect")(function* (
   id: string,
   project?: Active,
 ) {
@@ -195,18 +195,7 @@ const findEntry = Effect.fn("Development.findEntry")(function* (
       entry.target.preset === session.preset
     )
       return entry;
-    if (id !== "latest")
-      return yield* problem(
-        "No matching delivery for this project's current development target.",
-      );
   }
-});
-export const inspect = Effect.fn("Development.inspect")(function* (
-  id: string,
-  project?: Active,
-) {
-  const entry = yield* findEntry(id, project);
-  if (entry) return entry;
   return yield* problem(
     "No matching delivery for this project's current development target.",
   );
@@ -227,8 +216,8 @@ const refused = (error: unknown) =>
     (error.cause instanceof Error &&
       "code" in error.cause &&
       error.cause.code === "ECONNREFUSED"));
-// Only lock after the HTTP call. A concurrent replay may have added attempts,
-// or retention may have evicted the record while the handler was responding.
+// Read the latest attempts under the write lock. A pin keeps this record
+// available while competing replays and retention run during HTTP.
 const append = Effect.fn("Development.append")(function* (
   project: Active,
   entry: Entry,
@@ -239,11 +228,17 @@ const append = Effect.fn("Development.append")(function* (
   // Node filesystem promises may finish after their caller is interrupted.
   // Wait for them before releasing the shared lock.
   return yield* Effect.acquireUseRelease(
-    HistoryLock.acquire(project.folder),
+    HistoryLock.acquire(project.folder).pipe(
+      Effect.mapError(() =>
+        problem(
+          "Handler contacted but history is unavailable. Check the delivery before retrying.",
+        ),
+      ),
+    ),
     () =>
       Effect.gen(function* () {
         const latest = entry.attempts.length
-          ? ((yield* findEntry(entry.id, project)) ?? entry)
+          ? yield* inspect(entry.id, project)
           : entry;
         const updated = {
           ...latest,
@@ -260,8 +255,14 @@ const append = Effect.fn("Development.append")(function* (
           const others = (await entries(project.folder)).filter(
             (file) => file.name !== entry.id + ".json",
           );
-          for (const stale of others.slice(99))
+          if (others.length < 100) return;
+          const pinned = await HistoryLock.pinned(project.folder);
+          let excess = others.length - 99;
+          for (const stale of others.reverse()) {
+            if (pinned.has(stale.name)) continue;
             await rm(join(project.folder, stale.name), { force: true });
+            if (--excess === 0) break;
+          }
         }).pipe(Effect.ignore);
         return updated;
       }),
@@ -275,6 +276,7 @@ const attempt = Effect.fn("Development.attempt")(function* (
 ) {
   const { target, source, headers, body, fault } = entry;
   const dir = project.folder;
+  yield* HistoryLock.retryCleanup(dir);
   const at = yield* DateTime.now;
   const request = { headers, body: new TextEncoder().encode(body) };
   let outgoing: TestRequest = request;
@@ -358,12 +360,45 @@ const attempt = Effect.fn("Development.attempt")(function* (
   );
 }, Effect.provide(cryptoLayer));
 
+// Protect a replay from lookup to append, and repeats from the first POST
+// to the last. Only the lookup and pin creation need the project lock.
+const runPinned = Effect.fn("Development.runPinned")(function* (
+  project: Active,
+  initial: Entry | string,
+  count: number,
+) {
+  const reserve = Effect.acquireUseRelease(
+    HistoryLock.acquire(project.folder),
+    () =>
+      Effect.gen(function* () {
+        const entry =
+          typeof initial === "string"
+            ? yield* inspect(initial, project)
+            : initial;
+        const unpin = yield* HistoryLock.pin(project.folder, entry.id);
+        return { entry, unpin };
+      }),
+    (unlock) => unlock,
+  );
+  return yield* Effect.acquireUseRelease(
+    reserve,
+    ({ entry }) =>
+      Effect.gen(function* () {
+        let current = entry;
+        for (let i = 0; i < count; i++)
+          current = yield* attempt(project, current, i === 0 || current.ok);
+        return summary(current);
+      }),
+    ({ unpin }) => unpin,
+  );
+});
+
 export const replay = Effect.fn("Development.replay")(function* (
   id: string,
   active?: Active,
 ) {
   const project = active ?? (yield* required);
-  return summary(yield* attempt(project, yield* inspect(id, project)));
+  return yield* runPinned(project, id, 1);
 });
 export interface Input {
   readonly source: string;
@@ -428,10 +463,10 @@ export const send = Effect.fn("Development.send")(function* (
   active?: Active,
 ) {
   const project = active ?? (yield* required);
-  let entry = yield* prepareEntry(project, input);
-  for (let i = 0; i < (input.repeat ?? 1); i++)
-    entry = yield* attempt(project, entry, i === 0 || entry.ok);
-  return summary(entry);
+  const entry = yield* prepareEntry(project, input);
+  const count = input.repeat ?? 1;
+  if (count === 1) return summary(yield* attempt(project, entry));
+  return yield* runPinned(project, entry, count);
 });
 export const runScenario = Effect.fn("Development.runScenario")(function* (
   source: string,

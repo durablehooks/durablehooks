@@ -19,8 +19,12 @@ export const Result = Schema.Struct({
 export const Observation = Schema.Struct({
   ...Result.fields,
   scope: Schema.Literal("delivery"),
+  claimAttribution: Schema.Literal("unavailable"),
 });
-const scope = "delivery" as const;
+const observation = {
+  scope: "delivery",
+  claimAttribution: "unavailable",
+} as const;
 export const describe = (d: Delivery) => ({
   deliveryId: d.id,
   destination: d.destination,
@@ -33,11 +37,12 @@ export const describe = (d: Delivery) => ({
 // A cancellation can settle a replay before dispatch. Only report a
 // response if a new attempt has happened since the replay was requested.
 export const afterAttempt = (delivery: Delivery, after: number) => {
-  if (delivery.attemptCount > after) return { ...describe(delivery), scope };
+  if (delivery.attemptCount > after)
+    return { ...describe(delivery), ...observation };
   if (delivery.status === "pending") return undefined;
   return {
     ...describe(delivery),
-    scope,
+    ...observation,
     responseStatus: null,
     durationMs: null,
     outcome: null,
@@ -62,7 +67,7 @@ export const wait = Effect.fn("DeliveryResult.wait")(function* (
       duration: "12 seconds",
       orElse: () =>
         Effect.succeed({
-          scope,
+          ...observation,
           deliveryId,
           destination: "",
           status: "timed-out",
@@ -85,7 +90,9 @@ export const report = Effect.fn("DeliveryResult.report")(function* (
       [
         r.id,
         ...(r.results.length
-          ? ["Observed delivery status (includes other retries and replays)"]
+          ? [
+              "Observed delivery status. A late response can belong to an earlier attempt.",
+            ]
           : []),
         ...r.results.map((d) =>
           [

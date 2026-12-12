@@ -29,6 +29,8 @@ Check `dh --help` and the project's existing handler and test conventions.
    source, check `Stripe-Signature` with the provider endpoint secret. Restart
    the handler after changing its secret configuration.
 6. With authorization, use `dh trigger <source> <event> --hosted -e <env> --wait --json`
-   and `dh timeline <request> -e <env> --summary --json`. Report IDs,
+   and `dh timeline <request> -e <env> --summary --json`. Check the effect in
+   the handler before claiming success. A late response from a previous send
+   can update the delivery even after a replay. Report IDs,
    response codes and unresolved failures. Never paste payloads, URLs with
    credentials or billing links into chat. Confirm before production replay.
