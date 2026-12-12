@@ -26,7 +26,7 @@ it.effect(
             : Response.json({ inserted: 0, duplicates: 1 }),
         );
       });
-      const send = provider.push("workspace", "id", "scale", 42);
+      const send = provider.push("team", "id", "scale", 42);
       const failure = yield* Effect.flip(send);
       expect(failure.operation).toBe("usage");
       expect(JSON.stringify(failure)).not.toContain("private");
@@ -36,7 +36,7 @@ it.effect(
           {
             name: "scale-extra",
             external_id: "id",
-            external_customer_id: "workspace",
+            customer_id: "team",
             metadata: { quantity: 42 },
           },
         ],
@@ -84,6 +84,7 @@ it.effect("an unpaid subscription has ended", () =>
                   {
                     id: "sub",
                     status: "unpaid",
+                    ended_at: "2026-12-10T00:00:00Z",
                     customer_id: "team",
                     product_id: "pro",
                     current_period_start: "2026-11-12T01:00:00Z",
@@ -97,6 +98,9 @@ it.effect("an unpaid subscription has ended", () =>
         ),
       ),
     );
-    expect(yield* polar.current("team", "ws")).toBeNull();
+    expect(yield* polar.current("team", "ws", "sub")).toEqual({
+      subscription: null,
+      endedAt: Date.UTC(2026, 11, 10),
+    });
   }),
 );

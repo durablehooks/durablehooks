@@ -60,6 +60,7 @@ const filled = address("filled");
 // message from a previous scenario is still in flight.
 const customers = new Set<string>();
 const products = new Map<string, string>();
+const ended = new Map<string, string>();
 const polar = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -122,9 +123,10 @@ const polar = Bun.serve({
       const product = products.get(workspace);
       const subscription = {
         id: "sub-" + workspace,
-        product_id: product,
+        product_id: product ?? "prod-scale",
         customer_id: "team-" + workspace,
-        status: "active",
+        status: product ? "active" : "canceled",
+        ended_at: ended.get(workspace) ?? null,
         cancel_at_period_end: false,
         pending_update: null,
         current_period_start: "2026-12-11T10:13:20Z",
@@ -134,7 +136,7 @@ const polar = Bun.serve({
         patch
           ? subscription
           : {
-              items: product ? [subscription] : [],
+              items: product || ended.has(workspace) ? [subscription] : [],
               pagination: { max_page: 1 },
             },
       );
@@ -564,6 +566,8 @@ test(
     );
     const { grant } = yield* asOperator(subscriber);
     expect(yield* grant(workspace.id, "pro")).toBe(409);
+    const lapse = DateTime.toEpochMillis(yield* DateTime.now) - 2 * 86400000;
+    ended.set(workspace.id, new Date(lapse).toISOString());
     products.delete(workspace.id);
     // An old activation delivered after revocation only triggers a fresh read.
     expect(yield* send(body, "late")).toBe(202);
@@ -576,6 +580,12 @@ test(
         !!r.payment?.graceUntil,
       "a lapsed subscription retains only its former history",
     );
+    const after = yield* api.usage.workspace({ params });
+    expect(after.billing && after.payment?.graceUntil).toEqual(
+      DateTime.makeUnsafe(lapse + 14 * 86400000),
+    );
+    yield* api.usage.checkout({ params, payload: { plan: "pro" } });
+    expect(customers.has(workspace.id + ":cycle-1")).toBe(true);
   }),
   timeout,
 );
