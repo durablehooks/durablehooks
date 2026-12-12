@@ -4,7 +4,7 @@
   "description": "Durablehooks: webhooks on Durable Objects.",
   "license": "Apache-2.0",
   "type": "module",
-  "packageManager": "bun@1.4.5-canary.20261126.1",
+  "packageManager": "bun@1.4.5",
   "workspaces": {
     "packages": [
       "apps/*",
