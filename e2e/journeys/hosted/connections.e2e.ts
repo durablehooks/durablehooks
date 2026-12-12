@@ -103,7 +103,9 @@ browserJourney(
       );
       yield* page.shows('tr[data-destination="app"]', "30 seconds");
       yield* press(page, "Add destination");
-      yield* page.shows("[data-slot=connect-dialog] input[name=source]");
+      // The dialog focuses its first field on the next frame. Starting
+      // earlier can redirect the URL into the source field mid-fill.
+      yield* page.shows("[data-slot=connect-dialog] input[name=source]:focus");
       yield* page.fill(
         "[data-slot=connect-dialog] input[name=source]",
         "github",
