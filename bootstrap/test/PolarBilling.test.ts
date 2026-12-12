@@ -223,6 +223,26 @@ test("an unrelated bootstrap needs neither token, and one shared or partial toke
   }
 });
 
+test("one sandbox access token works locally but cannot configure a live deployment", async () => {
+  const { send, api } = fake("https://sandbox-api.polar.sh");
+  const shared = await run(credentials("", setup, "sandbox"));
+  expect(shared).toBeDefined();
+  if (!shared) throw new Error("Expected sandbox credentials");
+  expect(Redacted.value(shared.access)).toBe(setup);
+  const plan = await run(inspect(shared, send, "https://local.example"));
+  expect(plan.missing).toHaveLength(5);
+  expect(api.writes).toHaveLength(0);
+  expect(await run(Effect.flip(credentials("", setup)))).toBeDefined();
+  const refused = await run(
+    Effect.flip(
+      inspect(shared, () => {
+        throw new Error("No live calls expected");
+      }),
+    ),
+  );
+  expect(refused.message).toContain("distinct");
+});
+
 test("the Alchemy resource survives runs without credentials and refuses switching organizations", async () => {
   const { api, send, plan } = fake();
   let enabled = false;
