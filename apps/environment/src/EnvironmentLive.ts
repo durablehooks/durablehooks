@@ -6,7 +6,7 @@
  * well as when an instance is constructed, it binds the migrations, the
  * dispatch, usage and alerts queues, the notices queue and the secrets
  * keys, and reads the deployment's settings: what is read there is what
- * Alchemy binds to the deployed Worker (AGENTS.md, "A `Config` a Worker
+ * Alchemy binds to the deployed Worker (docs/pitfalls.md, "A `Config` a Worker
  * needs must be read in its outer Effect"). In the inner Effect, once per
  * instance, it makes the core's ports of the instance's state
  * (`ObjectStorage`, `AlarmStore`, `ObjectSockets`) and of the queues

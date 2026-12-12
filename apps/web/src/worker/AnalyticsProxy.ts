@@ -26,7 +26,7 @@
  * this origin and never PostHog's content served from it.
  *
  * Each request makes its own call. Nothing is shared between requests, so
- * none waits on another's (AGENTS.md, "A request never waits on work
+ * none waits on another's (docs/pitfalls.md, "A request never waits on work
  * another request started").
  */
 import { Duration, Effect, Schema, Stream } from "effect";

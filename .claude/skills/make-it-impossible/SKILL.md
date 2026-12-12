@@ -1,6 +1,6 @@
 ---
 name: make-it-impossible
-description: Turn a rule written in prose into a check that fails the build. Use before adding an entry to AGENTS.md (above all "Things that will trip you up"), a "never"/"must"/"do not" comment, or a second review comment that says the same thing; after fixing a bug a past commit already fixed once; and when reviewing comments in a diff.
+description: Turn a rule written in prose into a check that fails the build. Use before adding an entry to AGENTS.md (including area guides), a "never"/"must"/"do not" comment, or a second review comment that says the same thing; after fixing a bug a past commit already fixed once; and when reviewing comments in a diff.
 ---
 
 # Make it impossible
@@ -48,7 +48,9 @@ A check you have never seen fail proves nothing. Before you trust it:
 
 ## Then delete the prose
 
-The instruction is the symptom. Once the check holds, remove or shorten the
+Check existing lint, types and tests first. If one already covers the past
+mistake, prove it and remove duplicate instructions from the area guide or
+[runtime notes](../../../docs/pitfalls.md). Once the check holds, remove or shorten the
 AGENTS.md entry or comment it replaces, in the same PR. Keep a one-line
 pointer only where a reader needs to know why the check exists.
 

@@ -315,7 +315,7 @@ sweep runs, as it always has, and the report runs only if usage's own time
 has come, so an environment busy with retries does not report on every
 sweep. Each one's time is cleared before it runs, and each asks again for
 what it still needs. It is the only code that touches the alarm, which is
-the rule already (AGENTS.md, and Cloudflare's "Avoid letting independent
+the rule already (docs/pitfalls.md, and Cloudflare's "Avoid letting independent
 timer owners overwrite the same object's alarm" **[read]**). When an
 instance starts it asks for both (`Sweep.schedule`, `Metering.schedule`).
 

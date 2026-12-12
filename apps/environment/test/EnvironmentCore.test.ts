@@ -12,7 +12,7 @@
  * And no module under `src/` imports the dispatcher. This app declares it
  * only so its tests can drive the object with the real dispatch loop
  * (`support/ObjectHarness.ts`); apps do not otherwise import each other
- * (AGENTS.md, "Dependency rules"), and the dispatcher imports this app,
+ * (docs/architecture.md, "Dependency rules"), and the dispatcher imports this app,
  * so one import of it here would tie the two Workers into a cycle.
  */
 import { describe, expect, test } from "bun:test";
