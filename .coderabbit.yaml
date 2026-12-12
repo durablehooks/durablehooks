@@ -3,8 +3,7 @@
 #
 # - No check run and no commit status: with either, a pull request shows a
 #   pending `CodeRabbit` check, and whoever waits for checks waits for it.
-# - One review per pull request, when it is opened. Ask for another with
-#   `@coderabbitai review`.
+# - Review pull requests when opened and review new changes on each push.
 # - Reviews continue if someone merges early. Flag any follow-up.
 # - Acme, the skills, the design docs and the end-to-end journeys are left
 #   out: they took the most rounds and put the least at risk in prod.
@@ -16,7 +15,7 @@ reviews:
   abort_on_close: false
   auto_review:
     enabled: true
-    auto_incremental_review: false
+    auto_incremental_review: true
   path_filters:
     - "!acme/**"
     - "!.claude/**"
