@@ -53,18 +53,20 @@
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
+import * as ClaimId from "../domain/ClaimId.ts";
 import type { Delivery, DeliveryVia } from "../domain/Delivery.ts";
 import { DeliveryRetargeted } from "../domain/DeliveryEvent.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
 import { forwardedHeaders, ourHeaders } from "../domain/ForwardedHeaders.ts";
 import * as SentHeaders from "../domain/SentHeaders.ts";
 import { DeliveryNotFound } from "./DeliveryNotFound.ts";
-import { DeliveryRepository } from "./DeliveryRepository.ts";
+import { DeliveryRepository, type WithClaim } from "./DeliveryRepository.ts";
 import { DeliverySigning } from "./DeliverySigning.ts";
 import { Destinations } from "./Destinations.ts";
 import { DispatchJob } from "./DispatchJob.ts";
 import { IssueListener } from "./IssueListener.ts";
 import { IssueRepository } from "./IssueRepository.ts";
+import { ListenerUpgradeRequired } from "./ListenerUpgradeRequired.ts";
 import { PauseRepository } from "./PauseRepository.ts";
 import type { RecordAttemptInput } from "./RecordAttemptInput.ts";
 import { RequestRepository } from "./RequestRepository.ts";
@@ -72,6 +74,12 @@ import { RetryPolicy } from "./RetryPolicy.ts";
 import { settle } from "./settle.ts";
 import type { SigningUnavailable } from "./SigningUnavailable.ts";
 import { Wakeup } from "./Wakeup.ts";
+
+/** A duplicate is acknowledged again. A superseded sender must discard its result. */
+export interface AttemptReport {
+  readonly delivery: Delivery;
+  readonly ignored: boolean;
+}
 
 export class Deliveries extends Context.Service<
   Deliveries,
@@ -109,6 +117,12 @@ export class Deliveries extends Context.Service<
       SigningUnavailable | PersistenceError
     >;
 
+    /** A legacy listener can safely take only a delivery with no prior hand-out. */
+    readonly takeLegacy: Effect.Effect<
+      Option.Option<DispatchJob>,
+      SigningUnavailable | PersistenceError | ListenerUpgradeRequired
+    >;
+
     /**
      * Records an attempt and settles the delivery: delivered if the attempt
      * succeeded; if not, pending until its next attempt when the schedule
@@ -116,13 +130,12 @@ export class Deliveries extends Context.Service<
      * only the sender the delivery belongs to is listened to: an attempt
      * from the other, or for a delivery that is no longer pending, is
      * ignored, and the delivery is returned as it is. So is a report for a
-     * delivery nobody has claimed since its last attempt or its replay: a
-     * late copy of a report already recorded.
+     * delivery whose current claim differs from the one reported.
      */
     readonly recordAttempt: (
       input: RecordAttemptInput,
       by: DeliveryVia,
-    ) => Effect.Effect<Delivery, DeliveryNotFound | PersistenceError>;
+    ) => Effect.Effect<AttemptReport, DeliveryNotFound | PersistenceError>;
   }
 >()("@durablehooks/delivery/application/Deliveries") {
   static readonly layer = Layer.effect(
@@ -189,6 +202,10 @@ export class Deliveries extends Context.Service<
         };
       });
 
+      const nextClaim = ClaimId.generate.pipe(
+        Effect.provideService(SecureRandom.SecureRandom, random),
+      );
+
       /**
        * Signs, then claims, a delivery its sender may take now, and builds
        * the job: the one way a delivery is handed out, by `claim` and `take`
@@ -198,8 +215,9 @@ export class Deliveries extends Context.Service<
        * replay landed) or the environment was paused meanwhile.
        */
       const handOut = Effect.fnUntraced(function* (
-        found: Delivery,
+        { delivery: found, lastClaim }: WithClaim,
         now: DateTime.Utc,
+        claimId: ClaimId.ClaimId | null,
       ) {
         const request = yield* requests.findById(found.requestId);
         if (Option.isNone(request)) {
@@ -250,7 +268,7 @@ export class Deliveries extends Context.Service<
             read: found,
             next: delivery.claimed(claimedAt),
             events,
-            handedOut: sent,
+            handedOut: { headers: sent, claimId, previous: lastClaim },
           },
         ]);
         if (claimed.length === 0) {
@@ -258,6 +276,7 @@ export class Deliveries extends Context.Service<
         }
         return Option.some(
           new DispatchJob({
+            ...(claimId === null ? {} : { claimId }),
             deliveryId: delivery.id,
             requestId: request.value.id,
             url: delivery.url,
@@ -278,17 +297,17 @@ export class Deliveries extends Context.Service<
           return Option.none<DispatchJob>();
         }
         const now = yield* DateTime.now;
-        const found = yield* deliveries.findById(id);
+        const found = yield* deliveries.findWithClaim(id);
         // A machine's delivery is never the dispatcher's to send, so a
         // stray queue message cannot send it from the cloud.
         if (
           Option.isNone(found) ||
-          !found.value.isDispatched ||
-          !found.value.isClaimable(now)
+          !found.value.delivery.isDispatched ||
+          !found.value.delivery.isClaimable(now)
         ) {
           return Option.none<DispatchJob>();
         }
-        return yield* handOut(found.value, now);
+        return yield* handOut(found.value, now, yield* nextClaim);
       });
 
       /**
@@ -298,29 +317,45 @@ export class Deliveries extends Context.Service<
        */
       const takeTries = 3;
 
-      const take = Effect.gen(function* () {
-        for (let tried = 0; tried < takeTries; tried++) {
-          if (yield* paused) {
-            return Option.none<DispatchJob>();
+      const takeFor = <E>(
+        identify: (row: WithClaim) => Effect.Effect<ClaimId.ClaimId | null, E>,
+      ) =>
+        Effect.gen(function* () {
+          for (let tried = 0; tried < takeTries; tried++) {
+            if (yield* paused) {
+              return Option.none<DispatchJob>();
+            }
+            const now = yield* DateTime.now;
+            const found = yield* deliveries.oldestForMachine(now);
+            // The query finds it; the delivery's own rule decides. The two say
+            // the same, and should they ever not, nothing is handed out that
+            // the rule forbids.
+            if (Option.isNone(found) || !found.value.delivery.isTakeable(now)) {
+              return Option.none<DispatchJob>();
+            }
+            yield* Effect.annotateCurrentSpan({
+              "durablehooks.delivery.id": found.value.delivery.id,
+            });
+            const job = yield* handOut(
+              found.value,
+              now,
+              yield* identify(found.value),
+            );
+            if (Option.isSome(job)) {
+              return job;
+            }
           }
-          const now = yield* DateTime.now;
-          const found = yield* deliveries.oldestForMachine(now);
-          // The query finds it; the delivery's own rule decides. The two say
-          // the same, and should they ever not, nothing is handed out that
-          // the rule forbids.
-          if (Option.isNone(found) || !found.value.isTakeable(now)) {
-            return Option.none<DispatchJob>();
-          }
-          yield* Effect.annotateCurrentSpan({
-            "durablehooks.delivery.id": found.value.id,
-          });
-          const job = yield* handOut(found.value, now);
-          if (Option.isSome(job)) {
-            return job;
-          }
-        }
-        return Option.none<DispatchJob>();
-      }).pipe(Effect.withSpan("Deliveries.take"));
+          return Option.none<DispatchJob>();
+        }).pipe(Effect.withSpan("Deliveries.take"));
+
+      const take = takeFor(() => nextClaim);
+      // A legacy Outcome names only the delivery. Never grant a second
+      // such hand-out, even after cancellation, replay or a cold start.
+      const takeLegacy = takeFor(({ lastClaim }) =>
+        lastClaim === "fresh"
+          ? Effect.succeed(null)
+          : Effect.fail(new ListenerUpgradeRequired({})),
+      );
 
       const recordAttempt = Effect.fn("Deliveries.recordAttempt")(function* (
         input: RecordAttemptInput,
@@ -330,25 +365,22 @@ export class Deliveries extends Context.Service<
           "durablehooks.delivery.id": input.deliveryId,
           "durablehooks.attempt.by": by,
         });
-        const found = yield* deliveries.findById(input.deliveryId);
+        const found = yield* deliveries.findWithClaim(input.deliveryId);
         if (Option.isNone(found)) {
           return yield* new DeliveryNotFound({ id: input.deliveryId });
         }
-        const delivery = found.value;
-        // The sender that never had the delivery cannot have sent it: such a
-        // report is a bug or a forgery, and changes nothing.
-        if (!delivery.isPending || delivery.via !== by) {
-          return delivery;
+        const { delivery, lastClaim } = found.value;
+        // A lapsed lease still accepts its own report until replaced. No
+        // timestamp or attempt number can distinguish two such hand-outs.
+        if (delivery.via !== by || lastClaim !== (input.claimId ?? null)) {
+          return { delivery, ignored: true };
         }
-        // A sender reports only what it claimed, and an attempt or a replay
-        // ends the claim. Between attempts a delivery is pending and
-        // unclaimed, so a late copy of a report already recorded would
-        // otherwise count as another attempt. A machine's delivery is
-        // pending after its attempt only once it is replayed, and the same
-        // holds for it then. A claim that has lapsed is not ended: a
-        // machine may report after reconnecting, when it has (docs/relay.md).
-        if (delivery.claimedUntil === null) {
-          return delivery;
+        if (!delivery.isPending || delivery.claimedUntil === null) {
+          // A listener resends on reconnect if it missed the acknowledgement.
+          return {
+            delivery,
+            ignored: delivery.isPending || delivery.status === "cancelled",
+          };
         }
 
         // An attempt under way when the environment was paused is still
@@ -365,16 +397,22 @@ export class Deliveries extends Context.Service<
             listener,
             paused: isPaused,
           },
-          delivery,
+          found.value,
           input,
         ).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+        if (Option.isNone(settled)) {
+          const current = yield* deliveries.findById(input.deliveryId);
+          if (Option.isNone(current))
+            return yield* new DeliveryNotFound({ id: input.deliveryId });
+          return { delivery: current.value, ignored: true };
+        }
         yield* Effect.annotateCurrentSpan({
-          "durablehooks.delivery.status": settled.status,
+          "durablehooks.delivery.status": settled.value.status,
         });
-        return settled;
+        return { delivery: settled.value, ignored: false };
       });
 
-      return Deliveries.of({ claim, take, recordAttempt });
+      return Deliveries.of({ claim, take, takeLegacy, recordAttempt });
     }),
   );
 }

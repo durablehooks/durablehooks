@@ -216,6 +216,25 @@ browserJourney(
         createHmac("sha256", secret).update(`${t}.${arrived}`).digest("hex"),
       ).toBe(v1);
 
+      // Override a built-in event with a custom body. The served bytes are signed and marked as a test.
+      const custom = '{"type":"custom.event","example":true}';
+      yield* page.navigate(`${dashboard}/sources/stripe`);
+      yield* page.shows("[data-slot=test-event-form]", "20 seconds");
+      yield* page.fill(
+        "[data-slot=test-event-form] textarea[name=body]",
+        custom,
+      );
+      yield* page.click("[data-slot=test-event-form] button[type=submit]");
+      yield* page.says("Test event sent · 1 delivery", "20 seconds");
+      const fourth = (yield* acme.received(receiver, {
+        wait: 4,
+        timeout: 30000,
+      })).requests.find((each) => each.number === 4);
+      expect(Buffer.from(fourth?.bodyBase64 ?? "", "base64").toString()).toBe(
+        custom,
+      );
+      expect(fourth?.headers["x-durablehooks-test"]).toBe("true");
+
       // A destination's signing secret, revealed: the one dh prints.
       yield* page.navigate(`${dashboard}/connections`);
       yield* page.shows(

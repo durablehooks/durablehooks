@@ -47,6 +47,7 @@ import {
   AttemptOutcome,
   DurationMillis,
 } from "@durablehooks/delivery/domain/Attempt";
+import { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryEvent } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { IssueEvent } from "@durablehooks/delivery/domain/IssueEvent";
@@ -90,10 +91,12 @@ export class Job extends Schema.TaggedClass<Job>()("Job", {
 /** The answer to `Take` when there is none. */
 export class Nothing extends Schema.TaggedClass<Nothing>()("Nothing", {}) {}
 
-/** The answer to `Outcome`: the attempt is recorded. */
+/** Acknowledges an Outcome, including duplicates and superseded claims. */
 export class Settled extends Schema.TaggedClass<Settled>()("Settled", {
   deliveryId: DeliveryId,
+  claimId: Schema.optional(ClaimId),
   status: DeliveryStatus,
+  ignored: Schema.optionalKey(Schema.Literal(true)),
 }) {}
 
 /**
@@ -102,6 +105,7 @@ export class Settled extends Schema.TaggedClass<Settled>()("Settled", {
  */
 export class Forgotten extends Schema.TaggedClass<Forgotten>()("Forgotten", {
   deliveryId: DeliveryId,
+  claimId: Schema.optional(ClaimId),
 }) {}
 
 /** Another machine is the listener now. The socket closes after this. */
@@ -123,7 +127,10 @@ export type Down = typeof Down.Type;
 // From the machine to the object.
 
 /** Give me the oldest delivery that is waiting for a machine. */
-export class Take extends Schema.TaggedClass<Take>()("Take", {}) {}
+export class Take extends Schema.TaggedClass<Take>()("Take", {
+  /** A listener that echoes the job claim and correlates acknowledgements by it. */
+  claims: Schema.optional(Schema.Literal(true)),
+}) {}
 
 /**
  * What came of sending a job. No `startedAt`: the object stamps the attempt
@@ -132,6 +139,7 @@ export class Take extends Schema.TaggedClass<Take>()("Take", {}) {}
  */
 export class Outcome extends Schema.TaggedClass<Outcome>()("Outcome", {
   deliveryId: DeliveryId,
+  claimId: Schema.optional(ClaimId),
   /**
    * An attempt never takes less than no time, but a `dh` that timed one on
    * a wall clock that stepped back could say it did. Such a frame is read

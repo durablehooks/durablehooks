@@ -217,6 +217,11 @@ export const buildPackage = async (
   );
   await rm(scratch, { recursive: true, force: true });
 
+  await mkdir(join(directory, "skills", "durablehooks"), { recursive: true });
+  await copyFile(
+    join(repository, "skills/durablehooks/SKILL.md"),
+    join(directory, "skills/durablehooks/SKILL.md"),
+  );
   await copyFile(join(root, "npm/README.md"), join(directory, "README.md"));
   await copyFile(join(repository, "LICENSE"), join(directory, "LICENSE"));
   await copyFile(join(repository, "NOTICE"), join(directory, "NOTICE"));
@@ -240,6 +245,7 @@ export const buildPackage = async (
     },
     files: [
       "dh.js",
+      "skills/durablehooks/SKILL.md",
       "config.js",
       "config.d.ts",
       "README.md",

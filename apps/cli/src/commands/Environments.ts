@@ -4,7 +4,7 @@
  */
 import { EnvironmentsGroup } from "@durablehooks/api/Api";
 import { Effect } from "effect";
-import { Command } from "effect/cli";
+import { Command, Flag } from "effect/cli";
 import {
   actedOn,
   answerOf,
@@ -54,8 +54,34 @@ const create = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Create an environment"));
 
+const personal = Command.make(
+  "local",
+  {
+    workspace: workspaceFlag,
+    id: Flag.Boolean("id").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Print just the environment ID for shell scripts"),
+    ),
+  },
+  Effect.fn(function* ({ workspace, id }) {
+    const api = yield* client;
+    const workspaceId = yield* workspaceOf(workspace);
+    const value = yield* api.environments.local({ params: { workspaceId } });
+    yield* actedOn(`workspace ${workspaceId}`);
+    yield* show(
+      answerOf(endpoints.local),
+      value,
+      id ? (env) => env.id : TenancyFormat.environmentLine,
+    );
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Open or create your hosted development environment, without switching targets",
+  ),
+);
+
 export const environments = Command.make("environments").pipe(
   Command.withDescription("Manage environments"),
   Command.withAlias("envs"),
-  Command.withSubcommands([list, create]),
+  Command.withSubcommands([list, create, personal]),
 );

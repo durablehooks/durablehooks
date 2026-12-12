@@ -43,14 +43,22 @@ export const Tools = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
               ),
             )
             .children(Icon(h, "Terminal", 16), "localhost:3000"),
-          CodeBlock(h, { class: cn("p-6 text-sm leading-loose") }).children(
+          CodeBlock(h, {
+            class: cn(
+              "p-6 text-sm leading-loose whitespace-pre-wrap break-words max-sm:p-4 max-sm:text-xs",
+            ),
+          }).children(
             tools.command,
-            "\n\n↓ ",
-            tools.event,
-            "\n→ ",
-            tools.route,
             "\n",
-            h.strong.children("✓ ", tools.response),
+            tools.event,
+            "\n",
+            h.span.class(cn("text-background/70")).children(tools.first),
+            "\n\n",
+            tools.replay,
+            "\n",
+            h.span.class(cn("text-background/70")).children(tools.first),
+            "\n",
+            h.strong.children(tools.response),
           ),
         ),
     ),

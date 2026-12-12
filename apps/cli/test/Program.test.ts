@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { catalogue, Intent } from "@durablehooks/api/Providers";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import {
@@ -27,7 +29,7 @@ import {
   noEnvironment,
 } from "@durablehooks/tenancy/application/Access";
 import { knownGap } from "@durablehooks/testing/KnownGap";
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
 
 /** A stack trace's frames, as Bun and Effect print them. */
 const stackFrame = /^\s+at .+[:(]/m;
@@ -35,12 +37,13 @@ const stackFrame = /^\s+at .+[:(]/m;
 const environment = "env_01M8F9MCJBW473FFFN7ETJA5S0";
 const requestId = "req_01M8F9MCJBW473FFFN7ETJA5S0";
 const deliveryId = "dlv_01M8F9MCJBW473FFFN7ETJA5S0";
+const listedId = "dlv_01M8F9MCJBW473FFFN7ETJA5S1";
 /** An environment the caller may not reach: every call about it is refused. */
 const notYours = "env_01M8F9MCJBW473FFFN7ETJA5S1";
 
 let directory = "";
 let dh = "";
-/** The stand-in API: every request and delivery is one it does not have. */
+/** The stand-in accepts a replay but cannot report on later attempts. */
 let api: ReturnType<typeof Bun.serve>;
 /** A port nothing listens on. */
 let nowhere = 0;
@@ -124,6 +127,46 @@ beforeAll(async () => {
           { status: 404 },
         );
       }
+      if (
+        (request.method === "POST" &&
+          path ===
+            `/v1/environments/${environment}/deliveries/${deliveryId}/replay`) ||
+        path === `/v1/environments/${environment}/deliveries` ||
+        path === `/v1/environments/${environment}/deliveries/${listedId}`
+      ) {
+        const at = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+        const delivery = new Delivery({
+          id: DeliveryId.make(
+            request.method === "POST" ? deliveryId : listedId,
+          ),
+          environmentId: EnvironmentId.make(environment),
+          requestId: RequestId.make(requestId),
+          source: "billing",
+          destination: "app",
+          url: "https://example.test/webhooks",
+          timeoutSeconds: 10,
+          status: "pending",
+          createdAt: at,
+          completedAt: null,
+          readyAt: at,
+          attemptCount: 1,
+          retries: 0,
+          lastOutcome: "Responded",
+          lastDurationMillis: 22,
+          responseStatus: 500,
+          dueAt: at,
+          claimedUntil: null,
+        });
+        const encoded = Schema.encodeSync(Schema.toCodecJson(Delivery))(
+          delivery,
+        );
+        if (request.method === "POST") return Response.json(encoded);
+        return Response.json(
+          path.endsWith(listedId)
+            ? { delivery: encoded, attempts: [] }
+            : { items: [encoded], next: null },
+        );
+      }
       if (path === `/v1/environments/${environment}/deliveries/${deliveryId}`) {
         return Response.json(
           Schema.encodeSync(DeliveryNotFound)(
@@ -181,6 +224,22 @@ const run = async (
 };
 
 describe("dh, run as a person runs it", () => {
+  test("custom connection refuses to mutate routing without the public ingress origin", async () => {
+    const before = changes.length;
+    const result = await run([
+      "connect",
+      "custom",
+      "--source",
+      "analytics",
+      "--url",
+      "https://example.test",
+      "--local",
+      "--json",
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(changes.length).toBe(before);
+  });
   test("an identifier that names nothing exits non-zero with a plain message", async () => {
     const cases = [
       [
@@ -346,6 +405,13 @@ describe("dh --help", () => {
     expect(groups).toEqual([
       "send",
       "trigger",
+      "dev",
+      "events",
+      "example",
+      "inspect",
+      "replay",
+      "scenario",
+      "fixtures",
       "providers",
       "connect",
       "mcp",
@@ -368,6 +434,12 @@ describe("dh --help", () => {
       "alerts",
       "listen",
       "listener",
+      "invitations",
+      "usage",
+      "billing",
+      "views",
+      "timeline",
+      "attempt",
     ]);
 
     const groupHelp = await Promise.all(
@@ -414,6 +486,22 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
       { method: "notifications/initialized" },
       { id: 2, method: "tools/list", params: {} },
       {
+        id: 8,
+        method: "tools/call",
+        params: {
+          name: "test_custom",
+          arguments: { source: "sales", body: "{}", confirmed: true },
+        },
+      },
+      {
+        id: 7,
+        method: "tools/call",
+        params: {
+          name: "replay_delivery",
+          arguments: { deliveryId, confirmed: true },
+        },
+      },
+      {
         id: 3,
         method: "tools/call",
         params: { name: "list_providers", arguments: {} },
@@ -457,6 +545,16 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
           },
         },
       },
+      {
+        id: 9,
+        method: "tools/call",
+        params: { name: "list_deliveries", arguments: {} },
+      },
+      {
+        id: 10,
+        method: "tools/call",
+        params: { name: "get_delivery", arguments: { deliveryId: listedId } },
+      },
     ]
       .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
       .join("\n") + "\n";
@@ -498,12 +596,22 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     "connect_custom",
     "connect_provider",
     "get_delivery",
+    "get_timeline",
     "list_connections",
+    "list_deliveries",
     "list_providers",
+    "replay_delivery",
     "test_connection",
+    "test_custom",
   ]);
   expect(JSON.stringify(tools?.map((t) => t.inputSchema))).not.toMatch(
     /token|secret|credential/i,
+  );
+  expect(JSON.stringify(messages.find((m) => m.id === 7)?.result)).toContain(
+    "--allow-replay",
+  );
+  expect(JSON.stringify(messages.find((m) => m.id === 8)?.result)).toContain(
+    "--allow-custom-test",
   );
   const providers = JSON.stringify(messages.find((m) => m.id === 3)?.result);
   expect(providers).toContain("structuredContent");
@@ -512,6 +620,15 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
   expect(messages.find((m) => m.id === 6)?.result).toMatchObject({
     structuredContent: { environmentId: environment, version: 1 },
   });
+  expect(new Set(messages.map((m) => m.id)).size).toBe(messages.length);
+  const summary = { deliveryId: listedId, requestId, attempts: 1 };
+  expect(messages.find((m) => m.id === 9)?.result).toMatchObject({
+    structuredContent: { items: [summary] },
+  });
+  expect(messages.find((m) => m.id === 10)?.result).toMatchObject({
+    structuredContent: summary,
+  });
+  expect(stdout).not.toContain("https://example.test/webhooks");
   expect(stderr.trim()).toBe(
     `→ ${environment} at http://localhost:${api.port}`,
   );
@@ -523,3 +640,63 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     },
   });
 }, 15000);
+
+test("managed MCP replay acknowledges acceptance without passing off a prior response as a new one", async () => {
+  const input =
+    [
+      {
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "dh-test", version: "1" },
+        },
+      },
+      { method: "notifications/initialized" },
+      {
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "replay_delivery",
+          arguments: { deliveryId, confirmed: true },
+        },
+      },
+    ]
+      .map((m) => JSON.stringify({ jsonrpc: "2.0", ...m }))
+      .join("\n") + "\n";
+  const child = Bun.spawn(
+    [process.execPath, dh, "mcp", "--local", "--allow-replay"],
+    {
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        DURABLEHOOKS_CONFIG_DIR: join(directory, "config"),
+        DURABLEHOOKS_DEV_API_PORT: String(api.port),
+        DURABLEHOOKS_ENVIRONMENT: environment,
+      },
+      stdin: Buffer.from(input),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  expect(code, stderr).toBe(0);
+  const replies = stdout
+    .trim()
+    .split("\n")
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          id: number;
+          result: { structuredContent?: unknown };
+        },
+    );
+  expect(replies.find((r) => r.id === 2)?.result.structuredContent).toEqual({
+    accepted: true,
+    deliveryId,
+  });
+});

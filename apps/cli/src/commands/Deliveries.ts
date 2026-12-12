@@ -62,6 +62,34 @@ const list = Command.make(
   Command.withAlias("ls"),
 );
 
+const count = Command.make(
+  "count",
+  {
+    status: Flag.Literals("status", DeliveryStatus.literals),
+    destination: Flag.String("destination").pipe(Flag.optional),
+    since: Paging.since,
+  },
+  Effect.fn(function* ({ status, destination, since }) {
+    const api = yield* client;
+    const value = yield* api.deliveries.count({
+      params: { environmentId: yield* environment },
+      query: {
+        status,
+        destination: Option.getOrUndefined(destination),
+        since: yield* Paging.sinceTime(since),
+      },
+    });
+    yield* show(
+      answerOf(endpoints.count),
+      value,
+      (r) => String(r.count) + (r.more ? "+" : ""),
+    );
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Count deliveries in a state, up to the service limit",
+  ),
+);
 const get = Command.make(
   "get",
   {
@@ -175,5 +203,5 @@ const cancel = Command.make(
 
 export const deliveries = Command.make("deliveries").pipe(
   Command.withDescription("Inspect, replay and cancel deliveries"),
-  Command.withSubcommands([list, get, replay, cancel]),
+  Command.withSubcommands([list, count, get, replay, cancel]),
 );

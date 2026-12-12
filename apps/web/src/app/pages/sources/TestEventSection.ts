@@ -29,7 +29,7 @@ import { SourceName } from "@durablehooks/routing/domain/Names";
 import { Fault } from "@durablehooks/signatures/domain/Fault";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { DateTime, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { cn } from "#lib/cn";
 import { Button, buttonVariants } from "#ui/button";
@@ -137,8 +137,13 @@ export const providerOf = (verify: SourceVerify | null): string | undefined => {
     : undefined;
 };
 
+const customBody = Schema.optionalKey(Schema.Redacted(Schema.String));
 export const TestEventSectionMessage = UiSchema.TaggedEnum({
-  SubmittedTestEvent: { event: Schema.String, fault: Schema.String },
+  SubmittedTestEvent: {
+    body: customBody,
+    event: Schema.String,
+    fault: Schema.String,
+  },
   SucceededSendTestEvent: {
     event: Schema.String,
     received: TestEventReceived,
@@ -170,6 +175,7 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
       source: Schema.String,
       provider: Schema.NullOr(Schema.String),
       event: Schema.String,
+      body: customBody,
       fault: Schema.NullOr(Fault),
       /** The page is Live: what this changes is pushed to it. */
       pushed: Schema.Boolean,
@@ -182,7 +188,7 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, source, provider, event, fault }) =>
+      return ({ environmentId, source, provider, event, fault, body }) =>
         Effect.gen(function* () {
           const name = yield* decodeSource(source);
           const fixture =
@@ -196,7 +202,7 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
           return yield* api.sources.test({
             params: { environmentId, source: name },
             payload: {
-              body: built.body,
+              body: body === undefined ? built.body : Redacted.value(body),
               headers: { ...built.headers },
               ...(fault === null ? {} : { fault }),
             },
@@ -206,7 +212,7 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
           Effect.match({
             onSuccess: (received) =>
               TestEventSectionMessage.SucceededSendTestEvent({
-                event,
+                event: body === undefined ? event : "custom",
                 received,
               }),
             onFailure: (error) =>
@@ -271,13 +277,14 @@ export const TestEventSectionNoDeps = Html.component({
 }).make({
   init: () => ({ sent: null, error: null }),
   update: {
-    SubmittedTestEvent: ($, { event, fault }) =>
+    SubmittedTestEvent: ($, { event, fault, body }) =>
       $.evolve({ error: null }).run(
         SendTestEvent.make({
           environmentId: $.props.environmentId,
           source: $.props.source,
           provider: providerOf($.props.verify) ?? null,
           event,
+          ...(body === undefined ? {} : { body }),
           fault: isFault(fault) ? fault : null,
           pushed: $.props.pushed,
         }),
@@ -376,6 +383,9 @@ export const TestEventSectionNoDeps = Html.component({
               TestEventSectionMessage.SubmittedTestEvent({
                 event: field(entries, "event") || sampleEvent,
                 fault: field(entries, "fault"),
+                ...(field(entries, "body") === ""
+                  ? {}
+                  : { body: Redacted.make(field(entries, "body")) }),
               }),
             )
             .children(
@@ -394,6 +404,27 @@ export const TestEventSectionNoDeps = Html.component({
                       ),
                     ),
                 ),
+              Label(h).children(
+                "Custom body (optional)",
+                h.textarea
+                  .class(
+                    inputVariants({
+                      class: cn("h-auto min-h-18 py-2 font-mono text-xs"),
+                    }),
+                  )
+                  .attrs({
+                    name: "body",
+                    rows: "3",
+                    spellcheck: "false",
+                    autocomplete: "off",
+                    placeholder: fixtures.length
+                      ? "Leave blank to use the selected event"
+                      : "Leave blank to send a sample",
+                  }),
+                Hint(h).children(
+                  "Replaces the body. Test events go to connected destinations and can cause real changes.",
+                ),
+              ),
               // The faults as one segmented row of radios, each a name; what
               // it does is its tooltip.
               faults.length > 0 &&

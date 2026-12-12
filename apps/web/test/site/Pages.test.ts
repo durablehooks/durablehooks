@@ -91,7 +91,7 @@ describe("every page", () => {
               header,
               HtmlLocator.role("link", { name: "Get started" }),
             ),
-          ).toHaveAttribute("href", "/app/sign-up");
+          ).toHaveAttribute("href", links.localDocs);
 
           const site = HtmlLocator.role("navigation", { name: "Site" });
           const inSite = (label: string) =>
@@ -252,17 +252,17 @@ describe("every page", () => {
 });
 
 describe("the home page", () => {
-  test("has the mockup's sections, in order", () => {
+  test("starts with a local test and carries it into managed delivery", () => {
     const text = home.replace(/<[^>]+>/g, "");
     const headings = [
-      "Webhooks, handled.",
-      "Works with every provider",
-      "Stop forged webhooks.",
+      "Webhooks you can replay.",
+      "Reproduce the failure on localhost.",
+      "Bring your own webhook source",
+      "Verify before you deliver.",
       "Inspect every request",
       "Replay only what failed.",
-      "Stripe webhooks on localhost.",
-      "Ready for real traffic",
-      "Receive your first webhook.",
+      "Keep receiving while your app is down.",
+      "Ready for real webhooks?",
     ];
     const positions = headings.map((heading) => text.indexOf(heading));
 
@@ -275,17 +275,17 @@ describe("the home page", () => {
       const s = yield* HtmlScene.make(HomePage, { links });
 
       for (const name of [
-        "Stop forged webhooks.",
+        "Verify before you deliver.",
         "Replay only what failed.",
-        "Stripe webhooks on localhost.",
-        "Ready for real traffic",
-        "Receive your first webhook.",
+        "Reproduce the failure on localhost.",
+        "Keep receiving while your app is down.",
+        "Ready for real webhooks?",
       ]) {
         s.expect(HtmlLocator.role("region", { name })).toExist();
       }
       s.expect(
         HtmlLocator.role("region", {
-          name: "Stop forged webhooks.",
+          name: "Verify before you deliver.",
         }),
       ).toHaveAttribute("id", "receive");
       s.expect(
@@ -301,11 +301,14 @@ describe("the home page", () => {
       const s = yield* HtmlScene.make(HomePage, { links });
 
       s.expect(
-        HtmlLocator.role("link", { name: "Start for free" }),
-      ).toHaveCount(2);
+        HtmlLocator.role("link", { name: "Connect your app" }),
+      ).toHaveAttribute("href", links.quickstart);
+      s.expect(
+        HtmlLocator.role("link", { name: "Try it locally" }),
+      ).toHaveAttribute("href", links.localDocs);
       s.expect(
         HtmlLocator.role("link", { name: "Set up with an agent" }),
-      ).toHaveAttribute("href", "#setup");
+      ).toHaveAttribute("href", "/docs/local-development#with-a-coding-agent");
       s.expect(
         HtmlLocator.role("link", { name: "View pricing" }),
       ).toHaveAttribute("href", "/pricing");
@@ -327,6 +330,10 @@ describe("the home page", () => {
   test("links to real workflows and explains both outcomes of each demo", () => {
     const text = home.replace(/<[^>]+>/g, " ");
     for (const label of [
+      "No account needed locally",
+      "dh dev stripe --to localhost:3000/billing",
+      "dh trigger stripe invoice.paid",
+      "dh replay latest",
       "Copy agent prompt",
       "Send test event",
       "Signature mismatch",

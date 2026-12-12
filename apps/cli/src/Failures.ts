@@ -49,6 +49,28 @@ import type { SignInError } from "./DeviceSignIn.ts";
 import { localStack, type SessionEnded } from "./Dh.ts";
 import type { CheckAgainUsage } from "./CheckAgain.ts";
 import type { ReplayUsage } from "./Replay.ts";
+import { printable } from "./Printable.ts";
+import type { TooManyRequests } from "@durablehooks/api/Api";
+import type { BillingConflict } from "@durablehooks/api/Billing";
+import type {
+  InvitationNotFound,
+  AddressNotConfirmed,
+  AlreadyMember,
+  InvitationNotPending,
+} from "@durablehooks/tenancy/application/Invitations";
+import type { InvitedRecently } from "@durablehooks/tenancy/application/InvitationMails";
+import type {
+  AddressNotInvitable,
+  InvitedMeanwhile,
+} from "@durablehooks/tenancy/application/InvitationRepository";
+import type { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import type {
+  InvalidSavedView,
+  TooManySavedViews,
+  SavedViewNotFound,
+} from "@durablehooks/tenancy/domain/SavedView";
+import type { AttemptNotFound } from "@durablehooks/delivery/application/AttemptNotFound";
+import type { CommandProblem } from "./CommandResult.ts";
 import type { TriggerUsage } from "./Trigger.ts";
 import type { SecretsUsage } from "./Secrets.ts";
 import {
@@ -135,6 +157,21 @@ export type Failure =
   | VerifyUsage
   | ReplayUsage
   | CheckAgainUsage
+  | TooManyRequests
+  | BillingConflict
+  | InvitationNotFound
+  | AddressNotConfirmed
+  | AlreadyMember
+  | InvitationNotPending
+  | InvitedRecently
+  | AddressNotInvitable
+  | InvitedMeanwhile
+  | MailOff
+  | InvalidSavedView
+  | TooManySavedViews
+  | SavedViewNotFound
+  | AttemptNotFound
+  | CommandProblem
   | TriggerUsage
   | TestEventRefused
   | EnvironmentPaused
@@ -239,6 +276,23 @@ export const handled = <A, R>(
       VerifyUsage: (error) => exitWith(error.message),
       ReplayUsage: (error) => exitWith(error.message),
       CheckAgainUsage: (error) => exitWith(error.message),
+      TooManyRequests: (error) => exitWith(printable(error.message)),
+      BillingConflict: (error) => exitWith(printable(error.message)),
+      InvitationNotFound: (error) => exitWith(printable(error.message)),
+      AddressNotConfirmed: (error) => exitWith(printable(error.message)),
+      AlreadyMember: (error) => exitWith(printable(error.message)),
+      InvitationNotPending: (error) => exitWith(printable(error.message)),
+      InvitedRecently: (error) => exitWith(printable(error.message)),
+      AddressNotInvitable: (error) => exitWith(printable(error.message)),
+      InvitedMeanwhile: (error) => exitWith(printable(error.message)),
+      MailOff: (error) => exitWith(printable(error.message)),
+      InvalidSavedView: (error) => exitWith(printable(error.message)),
+      TooManySavedViews: (error) => exitWith(printable(error.message)),
+      SavedViewNotFound: () =>
+        exitWith("No saved view with that ID in this environment."),
+      AttemptNotFound: () =>
+        exitWith("No attempt with that ID on this delivery."),
+      CommandProblem: (error) => exitWith(error.message),
       TriggerUsage: (error) => exitWith(error.message),
       TestEventRefused: (error) => exitWith(`Not sent: ${error.message}`),
       EnvironmentPaused: () =>

@@ -103,6 +103,7 @@ const sendOnce = (id: DeliveryId, outcome: Responded, duration = 120) =>
     yield* deliveries.recordAttempt(
       {
         deliveryId: id,
+        claimId: job.claimId,
         startedAt: yield* DateTime.now,
         durationMillis: duration,
         outcome,
@@ -411,10 +412,11 @@ describe("an attempt read whole", () => {
       const [id] = received.deliveries;
       if (id === undefined) throw new Error("no delivery");
 
-      jobOf(yield* deliveries.take);
+      const job = jobOf(yield* deliveries.take);
       yield* deliveries.recordAttempt(
         {
           deliveryId: id,
+          claimId: job.claimId,
           startedAt: yield* DateTime.now,
           durationMillis: 30,
           outcome: answered(200),
@@ -452,12 +454,13 @@ describe("an attempt read whole", () => {
         const [id] = received.deliveries;
         if (id === undefined) throw new Error("no delivery");
 
-        jobOf(yield* deliveries.take);
+        const job = jobOf(yield* deliveries.take);
         // What a client of the relay may send: more headers than are kept,
         // a cookie's value, and no word that anything was left out.
         yield* deliveries.recordAttempt(
           {
             deliveryId: id,
+            claimId: job.claimId,
             startedAt: yield* DateTime.now,
             durationMillis: 30,
             outcome: new Responded({

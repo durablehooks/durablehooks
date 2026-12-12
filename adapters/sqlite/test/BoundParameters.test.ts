@@ -17,7 +17,7 @@ import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
 import { count, inArray } from "drizzle-orm";
-import { DateTime, Effect, Exit } from "effect";
+import { DateTime, Effect, Exit, Option } from "effect";
 import {
   chunks,
   columnsOf,
@@ -32,11 +32,11 @@ import { receiveInput, testLayerWith } from "./support.ts";
 const NoRetries = testLayerWith([]);
 
 /**
- * Receives requests to `count` destinations in all, five each: few enough
+ * Receives requests to `count` destinations in all, four each: few enough
  * that each is stored in one statement, so what a test then does is the
  * first thing to write many rows at once. Returns their deliveries.
  */
-const receiveFiveAtATime = (
+const receiveFourAtATime = (
   count: number,
   via: DeliveryTarget["via"] = "dispatch",
 ) =>
@@ -44,9 +44,9 @@ const receiveFiveAtATime = (
     const requests = yield* Requests;
     const all = targets(count, via);
     const received = [];
-    for (let start = 0; start < count; start += 5) {
+    for (let start = 0; start < count; start += 4) {
       const { deliveries } = yield* requests.receive(
-        receiveInput({ targets: all.slice(start, start + 5) }),
+        receiveInput({ targets: all.slice(start, start + 4) }),
       );
       received.push(...deliveries);
     }
@@ -104,7 +104,7 @@ describe("chunks", () => {
   });
 
   test("counts a row as one value per column of its table", () => {
-    expect(columnsOf(deliveries)).toBe(20);
+    expect(columnsOf(deliveries)).toBe(21);
     expect(columnsOf(changeLog)).toBe(5);
   });
 });
@@ -194,12 +194,13 @@ describe("Each use case at the most it can be given", () => {
         const requests = yield* Requests;
         const deliveriesOf = yield* Deliveries;
         const replays = yield* Replays;
-        const received = yield* receiveFiveAtATime(replayBatchSize);
+        const received = yield* receiveFourAtATime(replayBatchSize);
         for (const deliveryId of received) {
-          yield* deliveriesOf.claim(deliveryId);
+          const job = Option.getOrThrow(yield* deliveriesOf.claim(deliveryId));
           yield* deliveriesOf.recordAttempt(
             {
               deliveryId,
+              claimId: job.claimId,
               startedAt: yield* DateTime.now,
               durationMillis: 1,
               outcome: serverError,
@@ -238,7 +239,7 @@ describe("Each use case at the most it can be given", () => {
       Effect.gen(function* () {
         const requests = yield* Requests;
         const pauses = yield* Pauses;
-        yield* receiveFiveAtATime(250, "listen");
+        yield* receiveFourAtATime(250, "listen");
         yield* pauses.pause;
         const before = yield* rowsIn(changeLog);
 

@@ -126,15 +126,18 @@ export class Job extends Schema.TaggedClass<Job>()("Job", {
 /** The answer to `Take` when there is none. */
 export class Nothing extends Schema.TaggedClass<Nothing>()("Nothing", {}) {}
 
-/** The answer to `Outcome`: the attempt is recorded. */
+/** Acknowledges an outcome, even when its claim was replaced. */
 export class Settled extends Schema.TaggedClass<Settled>()("Settled", {
   deliveryId: DeliveryId,
+  claimId: Schema.optional(ClaimId),
   status: DeliveryStatus,
+  ignored: Schema.optionalKey(Schema.Literal(true)),
 }) {}
 
 /** The answer to `Outcome` for a delivery the environment does not have. */
 export class Forgotten extends Schema.TaggedClass<Forgotten>()("Forgotten", {
   deliveryId: DeliveryId,
+  claimId: Schema.optional(ClaimId),
 }) {}
 
 /** Another machine is the listener now. The socket closes after this. */
@@ -155,11 +158,14 @@ export const Down = Schema.Union([
 // From the machine to the object.
 
 /** Give me the oldest delivery that is waiting for a machine. */
-export class Take extends Schema.TaggedClass<Take>()("Take", {}) {}
+export class Take extends Schema.TaggedClass<Take>()("Take", {
+  claims: Schema.optional(Schema.Literal(true)),
+}) {}
 
 /** What came of sending a job. */
 export class Outcome extends Schema.TaggedClass<Outcome>()("Outcome", {
   deliveryId: DeliveryId,
+  claimId: Schema.optional(ClaimId),
   durationMillis: Schema.Int,
   outcome: AttemptOutcome,
 }) {}
@@ -195,11 +201,25 @@ outstanding and requests running together, as the dispatcher's limit is.
 Told `Nothing`, it stops asking until it is told `Waiting` or connects
 again.
 
-Only the listener's own socket may take: a `Take` on a socket that is on
-its way out is not answered. An `Outcome` is honoured from any accepted
-socket, because it is true whichever socket carries it, and a request can
-finish after a takeover. An `Outcome` for a delivery the environment does
-not have is answered `Forgotten`, so the machine stops sending it.
+Only the active listener can take a job. It sends `Take` with
+`claims: true`. The job carries a fresh `claimId` alongside the stable
+`deliveryId`. The machine echoes both in `Outcome`, even when reconnecting
+on a different socket. A matching claim can settle after its lease lapses
+until a new job replaces it. The object echoes both IDs on `Settled` or,
+if the delivery is gone, `Forgotten`. A superseded outcome gets `Settled`
+with `ignored: true` and the current status. The CLI drops just that report
+and warns on stderr. A duplicate of a recorded result is acknowledged again.
+
+**Rolling upgrades.** These additions keep protocol 1. New listeners
+accept jobs without a claim ID from older servers. Older listeners send
+`Take` without `claims` and can receive a new delivery once. The object
+stores `fresh` only on creation, then the last claim ID, or NULL for a
+legacy hand-out. NULL also covers existing rows at migration, so a report
+already in flight can still finish. Replays and cancellations preserve
+this history. If an older listener asks for work that might have been
+handed out before, the socket closes with 4002 (update dh) before the
+object claims or sends anything. An untagged result can never answer a
+job with a claim ID.
 
 `Outcome` has no `startedAt`. The object stamps it when the outcome
 arrives, as that moment less the duration: a laptop's clock is not trusted
@@ -256,13 +276,13 @@ a second machine.
 
 Nothing is resumed, because nothing is kept on the connection:
 
-| What was in flight when the socket dropped | What happens                                                                                                                                                                                      |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A `Waiting` that never arrived             | The machine sends `Take` when it is welcomed.                                                                                                                                                     |
-| A request to `localhost`, still running    | The machine finishes it, keeps the outcome, and sends `Outcome` on the next connection. It is recorded if the delivery is still pending, and ignored if not, as `recordAttempt` does. **[spike]** |
-| An `Outcome` sent, no `Settled` seen       | The machine sends it again on the next connection. Same rule.                                                                                                                                     |
-| A `Job` that never arrived                 | The claim lapses after 90 seconds and the delivery is offered again. The same cost as a dispatcher that stops after claiming.                                                                     |
-| A reconnect that takes longer than a claim | The delivery is taken and sent a second time. Delivery is at least once, here as everywhere; `x-durablehooks-delivery-id` tells a repeat.                                                         |
+| What was in flight when the socket dropped | What happens                                                                                                                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A `Waiting` that never arrived             | The machine sends `Take` when it is welcomed.                                                                                                                                  |
+| A request to `localhost`, still running    | The machine finishes it, keeps the outcome, and sends `Outcome` on the next connection. It is recorded only if the delivery is still pending under the same claim. **[spike]** |
+| An `Outcome` sent, no `Settled` seen       | The machine sends it again on the next connection. Same rule.                                                                                                                  |
+| A `Job` that never arrived                 | The claim lapses after 90 seconds and the delivery is offered again. The same cost as a dispatcher that stops after claiming.                                                  |
+| A reconnect that takes longer than a claim | The delivery is taken and sent a second time. Delivery is at least once, here as everywhere; `x-durablehooks-delivery-id` tells a repeat.                                      |
 
 How the socket closes tells the machine what to do:
 
@@ -550,8 +570,7 @@ What the delivery context learns:
   from the cloud.
 - **An attempt is recorded only from the sender the delivery belongs to.**
   `recordAttempt` is told who reports, the dispatcher or a machine, and
-  ignores the wrong one as it ignores an attempt for a delivery already
-  settled.
+  checks that the outcome belongs to the current claim before recording it.
 
 The query behind `take` names its partial index (`INDEXED BY`). Without
 statistics, which an object never gathers, SQLite's planner preferred a

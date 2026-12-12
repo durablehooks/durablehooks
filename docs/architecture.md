@@ -1188,7 +1188,12 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    webhook a check again releases is taken then, and may be the first.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
-   (`recordAttempt`). A job whose URL is not a public address
+   (`recordAttempt`). Each job carries a new `claimId`. The environment
+   saves it with the outgoing header summary in `deliveries.last_claim`
+   and `handed_out_headers`, respectively. The transaction recording an
+   attempt checks the claim again before taking those headers. A dispatcher
+   that cannot echo claim IDs gets no new jobs during rollout. The sweep
+   requeues pending work. A job whose URL is not a public address
    (`DestinationAddress.refusal`, on any deployed stage) is not sent: its
    attempt is recorded `Unreachable` with the reason (`Delivery.notSent`,
    which the meters count as no attempt, `sentNothing`), and retried on
@@ -1261,7 +1266,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    as `Unreachable` an hour after it was last ready (created, replayed,
    or its environment resumed). It is never retried: its one attempt settles it. An attempt
    is taken only from the sender a delivery belongs to, and only for a
-   delivery claimed since its last attempt.
+   delivery whose current claim matches the report (docs/relay.md).
 7. A replay (`Replays.replay`, `replayMatching`, `replayRequest`) reopens
    a delivery by hand, whatever its status: pending, ready now, at the
    start of its retry schedule, and told to its sender as a new one is

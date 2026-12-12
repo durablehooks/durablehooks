@@ -103,9 +103,9 @@ export const PricingPage = Html.component({
               ),
             h.div.class(cn("flex flex-wrap gap-3")).children(
               h.a
-                .attr("href", links.signUp)
+                .attr("href", links.localDocs)
                 .class(buttonVariants({ size: "lg" }))
-                .children("Start for free"),
+                .children("Try it locally"),
               billing &&
                 h.a
                   .attr("href", links.dashboard)

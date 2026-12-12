@@ -21,7 +21,7 @@ import { SqliteClient } from "@effect/sql-sqlite-bun";
 import { sql as drizzleSql } from "drizzle-orm";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
 import { migrationsFolder } from "../src/migrations.ts";
@@ -68,16 +68,19 @@ const receiveFor = (...targets: ReadonlyArray<DeliveryTarget>) =>
 const attempt = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    yield* deliveries.claim(deliveryId);
-    return yield* deliveries.recordAttempt(
-      {
-        deliveryId,
-        startedAt: yield* DateTime.now,
-        durationMillis: 42,
-        outcome,
-      },
-      "dispatch",
-    );
+    const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+    return yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId,
+          claimId: job.claimId,
+          startedAt: yield* DateTime.now,
+          durationMillis: 42,
+          outcome,
+        },
+        "dispatch",
+      )
+      .pipe(Effect.map((report) => report.delivery));
   });
 
 describe("A count of deliveries in a state now", () => {

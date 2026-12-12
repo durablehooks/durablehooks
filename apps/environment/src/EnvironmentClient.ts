@@ -296,7 +296,7 @@ export const make = <Stub extends EnvironmentStub>(
 
     /** `None` when the delivery is not pending: there is nothing to send. */
     claimDelivery: (id: DeliveryId) =>
-      reachable(stub.claimDelivery(id)).pipe(
+      reachable(stub.claimDelivery(id, true)).pipe(
         Effect.flatMap((wire) =>
           wire === null
             ? Effect.succeed(Option.none())

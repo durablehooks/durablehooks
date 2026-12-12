@@ -41,6 +41,7 @@ const migrationsBefore = (name: string) => {
   return folder;
 };
 
+const beforeClaims = migrationsBefore("_delivery_claims");
 const before = migrationsBefore("_delivery_timeout");
 const beforeReads = migrationsBefore("_dashboard_reads");
 const beforeVia = migrationsBefore("_delivery_via");
@@ -51,6 +52,7 @@ const beforeVerification = migrationsBefore("_verification");
 const beforeSourceVerdicts = migrationsBefore("_source_verdicts");
 const beforeEventType = migrationsBefore("_event_type");
 afterAll(() => {
+  rmSync(beforeClaims, { recursive: true, force: true });
   rmSync(beforeEventType, { recursive: true, force: true });
   rmSync(beforeSourceVerdicts, { recursive: true, force: true });
   rmSync(beforeVerification, { recursive: true, force: true });
@@ -94,6 +96,44 @@ const planOf = (db: Database["Service"], statement: SQL) =>
 const deliveryId = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
 
 describe("Migrations", () => {
+  it.effect(
+    "an in-flight legacy listener keeps its lease and cannot be mistaken for a fresh delivery",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder: beforeClaims });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+        INSERT INTO deliveries
+          (id, environment_id, request_id, destination, url, via, status, created_at, due_at, claimed_until)
+        VALUES
+          (${deliveryId}, 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC', 'req_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+           'app', 'http://localhost:3000/hooks', 'listen', 'pending', 1764158400000, 1764158490000, 1764158490000)
+      `;
+        yield* migrate(db, { migrationsFolder });
+        const stored = yield* Effect.flatMap(DeliveryRepository, (repository) =>
+          repository.findWithClaim(deliveryId),
+        ).pipe(
+          Effect.provide(
+            DeliveryRepositorySqlite.layer.pipe(
+              Layer.provide(Layer.succeed(Database, db)),
+            ),
+          ),
+        );
+        const { delivery, lastClaim } = Option.getOrThrow(stored);
+        expect(lastClaim).toBeNull();
+        expect(delivery.claimedUntil).toEqual(
+          DateTime.makeUnsafe(1764158490000),
+        );
+        expect(delivery.isTakeable(DateTime.makeUnsafe(1764158489999))).toBe(
+          false,
+        );
+        expect(delivery.isTakeable(DateTime.makeUnsafe(1764158490000))).toBe(
+          true,
+        );
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect(
     "a delivery stored before destinations had a timeout has 30 seconds",
     () =>

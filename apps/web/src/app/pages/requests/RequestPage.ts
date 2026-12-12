@@ -1516,7 +1516,41 @@ export const RequestPageNoDeps = Html.component({
             return [
               TimelineCard(h, {
                 ...options,
-                beside: Freshness(h, freshness),
+                beside: h.div
+                  .class(cn("flex flex-wrap items-center gap-2"))
+                  .children(
+                    Freshness(h, freshness),
+                    CopyButton(h, {
+                      key: "agent",
+                      props: {
+                        label: "Copy for agent",
+                        caption: "Copy for agent",
+                        // Only typed IDs, enums and counts. A path, URL or event name can contain private or untrusted text.
+                        text: [
+                          "Investigate Durablehooks request " +
+                            requestId +
+                            ". Verification: " +
+                            (request.verification?.status ?? "off") +
+                            ". Held: " +
+                            request.held +
+                            ".",
+                          ...shown.lanes.map(
+                            (lane) =>
+                              lane.deliveryId +
+                              " " +
+                              lane.status +
+                              " (" +
+                              lane.attempts +
+                              " attempts)",
+                          ),
+                          "Inspect without replaying: dh timeline " +
+                            requestId +
+                            SignatureCommands.targetFlags(target) +
+                            " --summary --json",
+                        ].join("\n"),
+                      },
+                    }),
+                  ),
               }).key("timeline"),
               laneFailure !== undefined &&
                 model.deliveryError !== null &&

@@ -110,6 +110,7 @@ journey(
       ["requests", "list"],
       ["requests", "list", "--deliveries", "failed", "--since", "24h"],
       ["deliveries", "list"],
+      ["deliveries", "count", "--status", "failed"],
       ["deliveries", "list", "--status", "failed", "--destination", "app"],
       ["activity"],
       ["activity", "--window", "7d"],
@@ -123,5 +124,112 @@ journey(
       });
       expect(isJson(result.stdout)).toBe(true);
     }
+  }),
+);
+
+journey(
+  "a custom source rejects unsigned events before connecting and a replay reaches the handler again",
+  Effect.gen(function* () {
+    const open = yield* OpenStack;
+    const acme = yield* Acme;
+    const environment = yield* Names.environment;
+    const dh = yield* Dh.make({
+      local: open,
+      environment,
+      env: {
+        ANALYTICS_SECRET:
+          "whsec_" +
+          Buffer.from("local-synthetic-sender-key").toString("base64"),
+      },
+    });
+    yield* dh.write(
+      "durablehooks.config.ts",
+      `export default {
+      sources: {analytics: {verify: "standard-webhooks"}},
+      destinations: {},
+      connections: []
+    };`,
+    );
+    expect((yield* dh.run("apply")).code).toBe(0);
+    expect(
+      (yield* dh.run(
+        "secrets",
+        "set",
+        "analytics",
+        "--from-env",
+        "ANALYTICS_SECRET",
+      )).code,
+    ).toBe(0);
+    const probe = (...flags: string[]) =>
+      dh.run("trigger", "analytics", "--data", "{}", ...flags, "--json");
+    const unsigned = yield* probe("--fault", "unsigned");
+    expect(unsigned.code, unsigned.stderr).toBe(0);
+    expect(JSON.parse(unsigned.stdout)).toMatchObject({
+      held: true,
+      deliveries: [],
+      verification: { status: "failed" },
+    });
+    const signed = yield* probe();
+    expect(signed.code, signed.stderr).toBe(0);
+    expect(JSON.parse(signed.stdout)).toMatchObject({
+      held: false,
+      deliveries: [],
+      verification: { status: "verified" },
+    });
+    const receiver = yield* Names.receiver("analytics");
+    const connection = yield* dh.run(
+      "connect",
+      "custom",
+      "--source",
+      "analytics",
+      "--url",
+      acme.hook(receiver),
+      "--json",
+    );
+    expect(connection.code).toBe(0);
+    expect(connection.stdout).toContain(
+      open.ingestUrl + "/in/" + environment + "/analytics",
+    );
+    const rejected = yield* probe("--fault", "unsigned");
+    expect(JSON.parse(rejected.stdout)).toMatchObject({
+      held: true,
+      deliveries: [],
+    });
+    const result = yield* dh.run(
+      "trigger",
+      "analytics",
+      "--data",
+      '{"type":"custom.test"}',
+      "--wait",
+      "--json",
+    );
+    expect(result.code).toBe(0);
+    const requestId = result.stdout.match(/req_\w+/)?.[0] ?? "";
+    const captured = yield* dh.run(
+      "fixtures",
+      "capture",
+      requestId,
+      "--name",
+      "regression",
+      "--json",
+    );
+    expect(captured.code, captured.stderr).toBe(0);
+    expect(captured.stdout).not.toContain("custom.test");
+    const fixture = readFileSync(
+      join(dh.workDir, ".durablehooks/fixtures/analytics/regression.json"),
+      "utf8",
+    );
+    expect(JSON.parse(fixture)).toEqual({ type: "[redacted]" });
+    const id = result.stdout.match(/dlv_\w+/)?.[0] ?? "";
+    expect(id).not.toBe("");
+    const again = yield* dh.run("deliveries", "replay", id, "--json");
+    expect(again.code).toBe(0);
+    expect(JSON.parse(again.stdout)).toMatchObject({ id, status: "pending" });
+    const seen = yield* acme.received(receiver, { wait: 2, timeout: 30000 });
+    expect(seen.count).toBe(2);
+    for (const r of seen.requests)
+      expect(Buffer.from(r.bodyBase64, "base64").toString()).toBe(
+        '{"type":"custom.test"}',
+      );
   }),
 );

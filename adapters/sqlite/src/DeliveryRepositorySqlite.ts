@@ -1,5 +1,9 @@
 /** `DeliveryRepository` on the environment database. */
-import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
+import {
+  DeliveryRepository,
+  type HandOut,
+  type WithClaim,
+} from "@durablehooks/delivery/application/DeliveryRepository";
 import {
   Attempt,
   AttemptOutcome,
@@ -7,6 +11,7 @@ import {
   Responded,
   ResponseHeaders,
 } from "@durablehooks/delivery/domain/Attempt";
+import { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import {
   Delivery,
@@ -73,6 +78,17 @@ const DeliveryRow = Schema.Struct({
   dueAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
   claimedUntil: Schema.NullOr(Schema.DateTimeUtcFromMillis),
 });
+
+const decodeWithClaim = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      ...DeliveryRow.fields,
+      lastClaim: Schema.NullOr(
+        Schema.Union([ClaimId, Schema.Literal("fresh")]),
+      ),
+    }),
+  ),
+);
 
 const AttemptRow = Schema.Struct({
   id: AttemptId,
@@ -178,6 +194,7 @@ export const deliveryRow = (
   responseStatus: delivery.responseStatus,
   dueAt: millisOrNull(delivery.dueAt),
   claimedUntil: millisOrNull(delivery.claimedUntil),
+  lastClaim: "fresh",
 });
 
 /**
@@ -535,19 +552,29 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* Database;
 
-    const findById = Effect.fn("DeliveryRepository.findById")(function* (
-      id: DeliveryId,
-    ) {
-      const rows = yield* db
-        .select()
-        .from(deliveries)
-        .where(eq(deliveries.id, id))
-        .limit(1);
-      const [row] = yield* decodeDeliveryRows(rows);
-      return row === undefined
-        ? Option.none<Delivery>()
-        : Option.some(toDelivery(row));
-    }, failAs("DeliveryRepository.findById"));
+    const findWithClaim = Effect.fn("DeliveryRepository.findWithClaim")(
+      function* (id: DeliveryId) {
+        const rows = yield* db
+          .select()
+          .from(deliveries)
+          .where(eq(deliveries.id, id))
+          .limit(1);
+        const [row] = yield* decodeWithClaim(rows);
+        return row === undefined
+          ? Option.none<WithClaim>()
+          : Option.some({
+              delivery: toDelivery(row),
+              lastClaim: row.lastClaim,
+            });
+      },
+      failAs("DeliveryRepository.findWithClaim"),
+    );
+
+    const findById = (id: DeliveryId) =>
+      Effect.map(
+        findWithClaim(id),
+        Option.map((row) => row.delivery),
+      );
 
     const attemptsOf = Effect.fn("DeliveryRepository.attemptsOf")(function* (
       id: DeliveryId,
@@ -722,10 +749,13 @@ export const layer = Layer.effect(
     const oldestForMachine = Effect.fn("DeliveryRepository.oldestForMachine")(
       function* (now: DateTime.Utc) {
         const rows = yield* oldestForMachineQuery(db, now);
-        const [row] = yield* decodeDeliveryRows(rows);
+        const [row] = yield* decodeWithClaim(rows);
         return row === undefined
-          ? Option.none<Delivery>()
-          : Option.some(toDelivery(row));
+          ? Option.none<WithClaim>()
+          : Option.some({
+              delivery: toDelivery(row),
+              lastClaim: row.lastClaim,
+            });
       },
       failAs("DeliveryRepository.oldestForMachine"),
     );
@@ -777,21 +807,27 @@ export const layer = Layer.effect(
           readonly read: Delivery;
           readonly next: Delivery;
           readonly events: ReadonlyArray<DeliveryEvent>;
-          readonly handedOut?: SentHeaders;
+          readonly handedOut?: HandOut;
         }>,
       ) {
-        const withLog = yield* Effect.forEach(changed, (change) =>
-          Effect.all({
+        const withLog = yield* Effect.forEach(changed, (change) => {
+          const { handedOut } = change;
+          return Effect.all({
             logRows: ChangeLog.rows(change.events, {
               encode: encodeEvent,
               subjectId,
             }),
             handedOut:
-              change.handedOut === undefined
+              handedOut === undefined
                 ? Effect.succeed(undefined)
-                : encodeSentHeaders(change.handedOut),
-          }).pipe(Effect.map((encoded) => ({ ...change, ...encoded }))),
-        );
+                : encodeSentHeaders(handedOut.headers).pipe(
+                    Effect.map((headers) => ({
+                      ...handedOut,
+                      headers,
+                    })),
+                  ),
+          }).pipe(Effect.map((encoded) => ({ ...change, ...encoded })));
+        });
 
         return yield* db.transaction((tx) =>
           Effect.gen(function* () {
@@ -803,7 +839,11 @@ export const layer = Layer.effect(
                 .set(
                   handedOut === undefined
                     ? changes(next)
-                    : { ...changes(next), handedOutHeaders: handedOut },
+                    : {
+                        ...changes(next),
+                        handedOutHeaders: handedOut.headers,
+                        lastClaim: handedOut.claimId,
+                      },
                 )
                 .where(
                   and(
@@ -816,6 +856,9 @@ export const layer = Layer.effect(
                     sql`coalesce(${deliveries.readyAt}, ${deliveries.createdAt}) = ${DateTime.toEpochMillis(read.readyAt)}`,
                     sql`${deliveries.dueAt} IS ${millisOrNull(read.dueAt)}`,
                     sql`${deliveries.claimedUntil} IS ${millisOrNull(read.claimedUntil)}`,
+                    handedOut === undefined
+                      ? undefined
+                      : sql`${deliveries.lastClaim} IS ${handedOut.previous}`,
                   ),
                 )
                 .returning({ id: deliveries.id });
@@ -911,6 +954,7 @@ export const layer = Layer.effect(
 
     const recordAttempt = Effect.fn("DeliveryRepository.recordAttempt")(
       function* (
+        before: WithClaim,
         delivery: Delivery,
         attempt: Attempt,
         at: DateTime.Utc,
@@ -928,8 +972,23 @@ export const layer = Layer.effect(
           subjectId,
         });
 
-        yield* db.transaction((tx) =>
+        return yield* db.transaction((tx) =>
           Effect.gen(function* () {
+            // Check inside the transaction that takes this claim's headers
+            // and records the attempt, issues, counts and log together.
+            const [current] = yield* tx
+              .select({ headers: deliveries.handedOutHeaders })
+              .from(deliveries)
+              .where(
+                and(
+                  eq(deliveries.id, delivery.id),
+                  eq(deliveries.status, "pending"),
+                  eq(deliveries.attemptCount, before.delivery.attemptCount),
+                  sql`${deliveries.claimedUntil} IS ${millisOrNull(before.delivery.claimedUntil)}`,
+                  sql`${deliveries.lastClaim} IS ${before.lastClaim}`,
+                ),
+              );
+            if (current === undefined) return false;
             yield* tx.insert(attempts).values({
               id: attempt.id,
               deliveryId: attempt.deliveryId,
@@ -943,7 +1002,7 @@ export const layer = Layer.effect(
               // no machine took sent nothing, whatever a lapsed take did.
               sentHeaders: sentNothing(delivery, attempt)
                 ? null
-                : sql`(SELECT ${deliveries.handedOutHeaders} FROM ${deliveries} WHERE ${deliveries.id} = ${delivery.id})`,
+                : current.headers,
               responseHeaders,
             });
             yield* tx
@@ -987,6 +1046,7 @@ export const layer = Layer.effect(
             // What it did to its destination's issues, its events after
             // the attempt's in the log.
             yield* IssueRows.write(tx, issueStep, delivery.id);
+            return true;
           }),
         );
       },
@@ -995,6 +1055,7 @@ export const layer = Layer.effect(
 
     return DeliveryRepository.of({
       findById,
+      findWithClaim,
       attemptsOf,
       attempt,
       list,
