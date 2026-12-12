@@ -14,10 +14,11 @@ bun run dev
 Open http://localhost:4402/app. The development command disables sign-in
 and uses a local environment. Keep it on your own machine.
 
-For local sign-in, set DURABLEHOOKS_OPERATORS to your email and run
-`bun alchemy dev --stage dev_team` instead. Create the first workspace
-with your account before allowing anyone else to sign up. Invitations
-require mail. The admin site, subscriptions and billing are absent.
+For local sign-in, set `DURABLEHOOKS_OPERATORS` to your email and
+`DURABLEHOOKS_MAIL_FROM` to `noreply@mail.example.test`, then run
+`bun alchemy dev --stage dev_team`. The local simulator writes verification
+codes to `.alchemy/local/email/text/`. Only a verified operator can create
+the first workspace. The admin site, subscriptions and billing are absent.
 Use a separate Cloudflare account or fresh stage for this stack. Do not
 point it at a hosted service database.
 
@@ -31,8 +32,12 @@ account’s `default_secrets_store` before deploying.
   characters. Store a secure backup. Changing this value can make existing
   webhook credentials unreadable.
 
+Before the first deployment, set `DURABLEHOOKS_MAIL_FROM` to a sender on a
+domain verified for Cloudflare Email Sending. The stack refuses deployment
+without sign-in and mail. Confirm the operator address with its emailed
+code, create the workspace, then invite teammates.
+
 Use a Cloudflare profile for your own account. From the exported directory,
 run `bun alchemy deploy --stage team --profile <your-profile>`. Keep the
-local Alchemy state for that stage. Leave sign-in enabled and configure
-`DURABLEHOOKS_MAIL_FROM` with a verified sender to invite teammates.
+local Alchemy state for that stage.
 The repository’s hosted bootstrap and deployment workflows are excluded.

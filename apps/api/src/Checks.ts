@@ -1,4 +1,5 @@
 /** The checks each edition supplies to the API and sign-in system. */
+import type { Forbidden } from "@durablehooks/tenancy/application/Access";
 import type { PlanLimitReached } from "@durablehooks/api/Billing";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
@@ -11,7 +12,9 @@ export interface Checks {
   readonly enabled: boolean;
   readonly checkWorkspace: boolean;
   /** A new workspace owned by this person. */
-  readonly workspace: (userId: UserId) => Effect.Effect<void, Refused>;
+  readonly workspace: (
+    userId: UserId,
+  ) => Effect.Effect<void, Refused | Forbidden>;
   /** A new environment in this workspace, not a member's local one. */
   readonly environment: (
     workspaceId: WorkspaceId,

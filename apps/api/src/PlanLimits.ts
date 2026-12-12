@@ -44,7 +44,7 @@ export const make = (options: {
   readonly enabled: boolean;
   readonly plans: Plans["Service"];
   readonly sizes: WorkspaceSizes["Service"];
-}): Checks => {
+}) => {
   const { enabled, plans, sizes } = options;
   /** Runs a check only with billing on. */
   const held = <A extends ReadonlyArray<unknown>>(
@@ -128,5 +128,5 @@ export const make = (options: {
           yield* refuse(Limits.retries(yield* plans.of(workspaceId), given));
         }),
     ),
-  };
+  } satisfies Checks;
 };

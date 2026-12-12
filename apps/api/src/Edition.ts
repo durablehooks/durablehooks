@@ -1,4 +1,7 @@
 /** Hosted workspace provisioning, plan checks and subscription routes. */
+import type { Organizations } from "@durablehooks/d1/WorkspaceRepositoryD1";
+import type { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
+import type { Checks } from "./Checks.ts";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Api, CurrentPrincipal } from "@durablehooks/api/Api";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
@@ -26,9 +29,12 @@ import { BillingQueue } from "@durablehooks/environment/BillingQueueResource";
 import * as WorkspaceUsage from "./WorkspaceUsage.ts";
 
 export const disabledPaths: string[] = [];
-export const slug = (generated: string) => generated;
+export const organizations = (plugin: Organizations) => Effect.succeed(plugin);
 
-export const limitsFor = (db: ControlDatabase["Service"]) =>
+export const limitsFor = (
+  db: ControlDatabase["Service"],
+  _operators: OperatorList["Service"],
+) =>
   Effect.gen(function* () {
     const control = Layer.succeed(ControlDatabase, db);
     // A person's workspaces held to Free's limit on how many they own, with
@@ -50,13 +56,14 @@ export const limitsFor = (db: ControlDatabase["Service"]) =>
 export const api = (
   db: ControlDatabase["Service"],
   web: Option.Option<string>,
+  limits: Checks,
 ) =>
   Effect.gen(function* () {
     const caller = Effect.service(CurrentPrincipal);
     const catalog = yield* BillingSettings.catalog;
     // The ledger, for what a workspace used; read nowhere else here.
     const usage = yield* UsageDatabaseResource.bind;
-    const limits = yield* limitsFor(db);
+
     const reads = yield* Effect.provide(
       UsageReads,
       UsageReads.layer.pipe(
@@ -130,5 +137,5 @@ export const api = (
       }),
     );
 
-    return { limits, webhook, usageGroup };
+    return { webhook, usageGroup };
   });

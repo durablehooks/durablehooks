@@ -787,7 +787,7 @@ const make = Effect.gen(function* () {
       Layer.provide(control),
     ),
   );
-  const limits = yield* Edition.limitsFor(db);
+  const limits = yield* Edition.limitsFor(db, operatorList);
   const mail = Option.isSome(mailer)
     ? withMail(
         yield* Effect.provide(
@@ -1021,6 +1021,7 @@ const make = Effect.gen(function* () {
   });
   return {
     ...auth,
+    limits,
     /** Whether this deployment sends account mail. */
     mail: mail !== undefined,
     /** Whether a passkey can sign in here. */

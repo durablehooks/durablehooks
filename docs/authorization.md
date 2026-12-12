@@ -1,8 +1,9 @@
 # Who may do what
 
-The Apache self-hosted build supports one workspace. Its API checks for an
-existing workspace before creation and uses a fixed unique organization
-slug to prevent concurrent creates. The sign-in system's direct organization
+The Apache self-hosted build requires sign-in and verification mail on
+deployment. Only a signed-in operator whose email is verified can create
+its sole workspace. The API writes the organization and owner together in
+one native D1 batch. The fixed unique slug prevents concurrent creates. The sign-in system's direct organization
 create and update routes are disabled there. Membership and environment
 access follow the same rules as the hosted build.
 

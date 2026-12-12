@@ -238,16 +238,16 @@ export default ApiWorker.make(
     // upgrade both send on it.
     const notices = yield* Notices;
 
-    // Workspaces are the sign-in system's organizations: it creates them,
-    // and membership is read from its tables.
-    const WorkspaceRepositoryLive = WorkspaceRepositoryD1.layer({
-      create: (body) =>
-        auth.api
-          .createOrganization({
-            body: { ...body, slug: Edition.slug(body.slug) },
-          })
-          .pipe(Effect.provide(RuntimeContext.phantom)),
-    });
+    // Hosted creation uses the organization plugin. Self-hosted creation
+    // writes the sole organization and owner in one D1 batch.
+    const WorkspaceRepositoryLive = WorkspaceRepositoryD1.layer(
+      yield* Edition.organizations({
+        create: (body) =>
+          auth.api
+            .createOrganization({ body })
+            .pipe(Effect.provide(RuntimeContext.phantom)),
+      }),
+    );
 
     /**
      * The request being answered, as the sign-in system reads a caller:
@@ -349,7 +349,8 @@ export default ApiWorker.make(
       Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
     );
 
-    const { limits, usageGroup, webhook } = yield* Edition.api(db, web);
+    const { limits } = auth;
+    const { usageGroup, webhook } = yield* Edition.api(db, web, limits);
 
     const principals = { signIn, auth };
 
