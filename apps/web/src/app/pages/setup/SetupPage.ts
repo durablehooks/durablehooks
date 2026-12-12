@@ -37,6 +37,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { DateTime, Effect, Layer, Schema } from "effect";
@@ -75,6 +76,7 @@ import { Clipboard } from "../../services/Clipboard.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
 import { sampleBody } from "../sources/TestEventSection.ts";
+import { SetupTarget } from "./SetupTarget.ts";
 
 const SetupRoute = AppRoute.subset(["Setup"]);
 
@@ -278,6 +280,12 @@ export const SetupPageNoDeps = Html.component({
         api: Schema.NullOr(Schema.String),
       }),
     ),
+    /**
+     * The workspace whose own local environment **On my machine** opens
+     * (`SetupTarget.ts`): given on a shared environment of a signed-in
+     * person, and on no other.
+     */
+    localWorkspace: Schema.optional(WorkspaceId),
   }),
   model: Schema.Struct({
     /** A done step whose control the person opened again. */
@@ -761,6 +769,14 @@ export const SetupPageNoDeps = Html.component({
             ),
         ],
       }),
+      h.props.localWorkspace !== undefined &&
+        SetupTarget(h, {
+          props: {
+            workspaceId: h.props.localWorkspace,
+            way,
+            provider: route.search.provider,
+          },
+        }),
       Card(h).children(
         CardContent(h, { class: cn("py-5") }).children(
           Steps(h, { label: "Get started" }).children(
