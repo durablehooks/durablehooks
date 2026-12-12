@@ -5,8 +5,8 @@
  * on the web Worker's origin.
  *
  * - `dist/`, for the web Worker. At its root, `favicon.ico`, the mark as
- *   an icon file for what asks for that address blindly (`FaviconIco.ts`).
- *   Under `assets/`, four files: the stylesheet,
+ *   an icon file for what asks for that address blindly.
+ *   Under `assets/`, the icons and social preview, the stylesheet,
  *   which the public site, the docs and the dashboard share; the
  *   dashboard's script; the docs' script (`docs.js`, the kit's browser
  *   entry: search, copying code, the outline); and the docs' search index
@@ -51,11 +51,11 @@ import {
 import { buildIndex } from "@durablehooks/docs-kit/Search";
 import tailwind from "bun-plugin-tailwind";
 import { Effect } from "effect";
-import * as FaviconIco from "./FaviconIco.ts";
 import { site } from "./site/Docs.ts";
 import * as Favicon from "./worker/Favicon.ts";
 
 const root = new URL("..", import.meta.url).pathname;
+const brand = `${root}brand`;
 const source = `${root}src`;
 
 /** The web Worker's static assets, under this package. */
@@ -240,10 +240,24 @@ const bundleInto = async (
 export const build = async (options: Options = {}): Promise<Built> => {
   const into = (options.into ?? root).replace(/\/+$/, "");
   const docs = await buildDocs(into);
-  await Bun.write(
-    `${into}/${webDirectory}/${Favicon.fileName}`,
-    FaviconIco.ico(),
+  // Only the public site advertises a social card. Both origins use the same icons.
+  const asset = async (name: string) => Bun.file(join(brand, name)).bytes();
+  await writeChanged(
+    join(into, webDirectory, Favicon.fileName),
+    await asset(Favicon.fileName),
   );
+  await writeChanged(
+    join(webAssets(into), "social.png"),
+    await asset("social.png"),
+  );
+  for (const directory of [webDirectory, adminDirectory]) {
+    const assets = join(into, directory, "assets");
+    await writeChanged(join(assets, "orbit.svg"), await asset("favicon.svg"));
+    await writeChanged(
+      join(assets, "apple-touch-icon.png"),
+      await asset("apple-touch-icon.png"),
+    );
+  }
   const [web, admin] = await Promise.all([
     bundle({
       scripts: [`${source}/app/main.ts`, docsScript],
@@ -295,7 +309,7 @@ if (import.meta.main) {
   await report();
   if (process.argv.includes("--watch")) {
     let pending: ReturnType<typeof setTimeout> | undefined;
-    for (const directory of [source, docsContent]) {
+    for (const directory of [source, docsContent, brand]) {
       watch(directory, { recursive: true }, () => {
         clearTimeout(pending);
         pending = setTimeout(() => void report(), 100);

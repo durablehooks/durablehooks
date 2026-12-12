@@ -23,10 +23,6 @@ export const stylesheet = "/assets/admin.css";
 const fonts =
   "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap";
 
-/** The tab icon, as `Head.ts` has it: written into the document, so a `data:` image. */
-const tabIcon =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23171717'/%3E%3Cg transform='translate(6 6) scale(1.25)' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 3.2v6.3a3 3 0 0 0 6 0V8.2'/%3E%3Ccircle cx='6' cy='3.2' r='.6' fill='%23fff'/%3E%3C/g%3E%3C/svg%3E";
-
 /**
  * As strict as the dashboard's policy, and no looser in development: the
  * control plane carries no devtools. Scripts, stylesheets and connections
@@ -75,7 +71,8 @@ export const document = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <meta name="robots" content="noindex, nofollow" />
-    <link rel="icon" href="${tabIcon}" />
+    <link rel="icon" href="/assets/orbit.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="${fonts.replaceAll("&", "&amp;")}" />

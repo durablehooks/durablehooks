@@ -11,7 +11,7 @@
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
-import * as Icons from "#ui/icons";
+import { Orbit } from "#ui/logo";
 import type { BrandKey, IconName } from "../../Content.ts";
 import { Icon } from "../../components/Icon.ts";
 import { logoColour, logoId } from "../../components/Logo.ts";
@@ -183,8 +183,8 @@ export const Diagram = <M>(h: Html.H<M>) => {
       h.rect
         .attrs({ x: "392", y: "107", width: "76", height: "76", rx: "20" })
         .class(cn("fill-primary")),
-      Icons.Hook(h, 36)
-        .attrs({ x: "412", y: "127" })
+      Orbit(h, 56)
+        .attrs({ x: "402", y: "117" })
         .class(cn("text-primary-foreground")),
       h.svgText
         .attrs({ x: "430", y: "210", "text-anchor": "middle" })

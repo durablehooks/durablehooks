@@ -16,7 +16,6 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Build from "../src/Build.ts";
-import * as FaviconIco from "../src/FaviconIco.ts";
 
 const into = mkdtempSync(join(tmpdir(), "durablehooks-build-"));
 const web = join(into, Build.webDirectory, "assets");
@@ -45,12 +44,15 @@ const read = (directory: string, name: string) =>
 describe("the build", () => {
   test("writes the site's and the dashboard's files for the web Worker", () => {
     expect(readdirSync(web).sort()).toEqual([
+      "apple-touch-icon.png",
       "docs-search.json",
       "docs.js",
       "docs.js.map",
       "main.css",
       "main.js",
       "main.js.map",
+      "orbit.svg",
+      "social.png",
     ]);
   });
 
@@ -73,11 +75,12 @@ describe("the build", () => {
       "assets",
       "favicon.ico",
     ]);
+    const sizes = [16, 32, 48];
     // An icon (type 1), with a PNG at each size it carries.
     expect(view.getUint16(0, true)).toBe(0);
     expect(view.getUint16(2, true)).toBe(1);
-    expect(view.getUint16(4, true)).toBe(FaviconIco.sizes.length);
-    FaviconIco.sizes.forEach((size, index) => {
+    expect(view.getUint16(4, true)).toBe(sizes.length);
+    sizes.forEach((size, index) => {
       const entry = 6 + 16 * index;
       const offset = view.getUint32(entry + 12, true);
       expect(view.getUint8(entry)).toBe(size);
@@ -89,17 +92,18 @@ describe("the build", () => {
     });
   });
 
-  test("draws the mark: a dark rounded square with a light stroke", () => {
-    const size = 32;
-    const rgba = FaviconIco.pixels(size);
-    const at = (x: number, y: number) =>
-      Array.from(rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4));
-
-    // The corners are rounded off, the square is #171717.
-    expect(at(0, 0)).toEqual([0, 0, 0, 0]);
-    expect(at(28, 4)).toEqual([0x17, 0x17, 0x17, 255]);
-    // The stroke's upright, at x = 6 + 6 × 1.25 = 13.5, is white.
-    expect(at(13, 14)).toEqual([255, 255, 255, 255]);
+  test("both origins serve Orbit and the public preview is a 2:1 PNG", () => {
+    for (const directory of [web, admin]) {
+      expect(read(directory, "orbit.svg")).toContain(
+        'circle cx="32" cy="36" r="7.5"',
+      );
+      const touch = readFileSync(join(directory, "apple-touch-icon.png"));
+      expect([touch.readUInt32BE(16), touch.readUInt32BE(20)]).toEqual([
+        180, 180,
+      ]);
+    }
+    const card = readFileSync(join(web, "social.png"));
+    expect([card.readUInt32BE(16), card.readUInt32BE(20)]).toEqual([1280, 640]);
   });
 
   test("writes the control plane's files for the admin Worker, apart", () => {
@@ -107,6 +111,8 @@ describe("the build", () => {
       "admin.css",
       "admin.js",
       "admin.js.map",
+      "apple-touch-icon.png",
+      "orbit.svg",
     ]);
   });
 

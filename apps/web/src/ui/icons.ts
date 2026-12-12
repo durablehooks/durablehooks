@@ -16,15 +16,6 @@ const frame = (size: number, viewBox = "0 0 16 16", width = size) => ({
   "aria-hidden": "true",
 });
 
-/** The mark: a hook. */
-export const Hook = <M>(h: Html.H<M>, size = 15) =>
-  h.svg
-    .attrs({ ...frame(size), "stroke-width": "1.8" })
-    .children(
-      h.path.attr("d", "M6 3.2v6.3a3 3 0 0 0 6 0V8.2"),
-      h.circle.attrs({ cx: "6", cy: "3.2", r: "0.6", fill: "currentColor" }),
-    );
-
 /** Up and down chevrons: this opens a list to choose from. */
 export const Chevrons = <M>(h: Html.H<M>, size = 14) =>
   h.svg

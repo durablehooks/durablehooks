@@ -1,4 +1,9 @@
-# Durablehooks
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/brand/logo-dark.svg">
+    <img src="apps/web/brand/logo.svg" width="278" alt="Durablehooks">
+  </picture>
+</h1>
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/durablehooks/durablehooks/badge)](https://scorecard.dev/viewer/?uri=github.com/durablehooks/durablehooks)
 
