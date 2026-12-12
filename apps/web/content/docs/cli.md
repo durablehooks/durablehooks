@@ -235,7 +235,10 @@ change routing and send events to real destinations.
    `source` and `event`, then `get_delivery` with a returned `deliveryId`.
 
 For a custom body, start `dh mcp --allow-custom-test` and pass `confirmed: true` to `test_custom` after reviewing the destinations. The service signs tests with the source secret. Read outcomes with `list_deliveries`
-and `get_delivery`. Managed replay requires starting the server with
+and `get_delivery`. For a request ID, `get_timeline` returns the same summary as
+`dh timeline <request-id> --summary --json`. It includes response codes,
+durations and the count of any omitted attempts, without URLs, headers
+or payloads. Managed replay requires starting the server with
 `dh mcp --allow-replay` and confirming the action in `replay_delivery`.
 A replay can repeat external side effects.
 

@@ -1,9 +1,11 @@
 /** Find the closest user-selected session above a command. A repository
  * cannot select a handler by checking in its own session file. */
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Effect } from "effect";
+import { SourceName } from "@durablehooks/routing/domain/Names";
+import { PresetName } from "@durablehooks/signatures/domain/Presets";
+import { Effect, Schema } from "effect";
 import { directory } from "./Credentials.ts";
 import { problem } from "./CommandResult.ts";
 
@@ -26,8 +28,11 @@ export const nearest = Effect.gen(function* () {
       for (;;) {
         const candidate = location(config, root);
         try {
-          await stat(join(candidate.folder, "session.json"));
-          return candidate;
+          const raw = await readFile(
+            join(candidate.folder, "session.json"),
+            "utf8",
+          );
+          return { ...candidate, raw };
         } catch (error) {
           if (!(
             error instanceof Error &&
@@ -37,10 +42,47 @@ export const nearest = Effect.gen(function* () {
             throw error;
         }
         const parent = dirname(root);
-        if (parent === root) return location(config, process.cwd());
+        if (parent === root)
+          return { ...location(config, process.cwd()), raw: undefined };
         root = parent;
       }
     },
     catch: () => problem("Cannot check for a local development session."),
   });
+});
+
+const loopback = Schema.String.check(
+  Schema.makeFilter(
+    (raw) => {
+      if (!URL.canParse(raw)) return false;
+      const u = new URL(raw);
+      return (
+        u.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) &&
+        !u.username &&
+        !u.password &&
+        !u.hash &&
+        !u.search
+      );
+    },
+    { expected: "HTTP loopback URL without credentials, query or fragment" },
+  ),
+);
+export const Session = Schema.Struct({
+  source: SourceName,
+  to: loopback,
+  preset: Schema.NullOr(PresetName),
+});
+export type Session = typeof Session.Type;
+
+export const current = Effect.gen(function* () {
+  const { raw } = yield* nearest;
+  if (raw === undefined) return undefined;
+  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Session))(
+    raw,
+  ).pipe(
+    Effect.mapError(() =>
+      problem("Invalid development session. Run dh dev again."),
+    ),
+  );
 });

@@ -171,6 +171,33 @@ browserJourney(
       );
       expect(summary.code).toBe(0);
       expect(summary.stdout).toContain("delivered");
+      const trace = Schema.decodeUnknownSync(
+        Schema.fromJsonString(
+          Schema.Struct({
+            deliveries: Schema.Array(
+              Schema.Struct({
+                attempts: Schema.Int,
+                omittedAttempts: Schema.Int,
+                history: Schema.Array(
+                  Schema.Struct({
+                    number: Schema.Int,
+                    responseStatus: Schema.Int,
+                    durationMs: Schema.Number,
+                  }),
+                ),
+              }),
+            ),
+          }),
+        ),
+      )(summary.stdout);
+      const retried = trace.deliveries.find((d) => d.attempts === 2);
+      expect(retried?.omittedAttempts).toBe(0);
+      expect(retried?.history.map((a) => [a.number, a.responseStatus])).toEqual(
+        [
+          [1, 500],
+          [2, 200],
+        ],
+      );
       expect(summary.stdout).not.toContain("http");
       expect(summary.stdout).not.toContain("invoice.paid");
       const axis = "[data-slot=timeline-axis]";

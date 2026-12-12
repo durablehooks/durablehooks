@@ -167,6 +167,21 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
     expect((await run(other, "example", "books", "../books/paid")).code).toBe(
       1,
     );
+    // A project can name a source after its purpose, just like managed setup.
+    await ok(other, "dev", "books", "--as", "polar", "--to", server.url.href);
+    const events = await ok(sub, "events", "books");
+    expect(events).toContain("subscription.active");
+    expect(events).toContain("paid");
+    expect(await ok(sub, "example", "books", "subscription.active")).toContain(
+      "subscription.active",
+    );
+    const invoice = decode(
+      await ok(sub, "trigger", "books", "subscription.active", "--dev"),
+    );
+    expect(String(invoice.source)).toBe("books");
+    expect(seen.at(-1)?.signature).toStartWith("v1,");
+    await ok(other, "scenario", "books", "subscription-lifecycle");
+    expect(seen.at(-1)?.body).toContain("subscription.revoked");
     await ok(other, "dev", "--stop");
     expect((await run(other, "inspect", "latest")).code).toBe(1);
   } finally {

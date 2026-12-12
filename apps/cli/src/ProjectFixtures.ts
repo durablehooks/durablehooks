@@ -14,7 +14,7 @@ import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import * as Fresh from "@durablehooks/fixtures/Fresh";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { DateTime, Effect, Option, Schema } from "effect";
-import { nearest } from "./DevelopmentProject.ts";
+import { nearest, current } from "./DevelopmentProject.ts";
 import { problem } from "./CommandResult.ts";
 // Provider topics such as orders/paid are external identifiers. Only project
 // filenames need the narrower grammar, enforced again at the I/O boundary.
@@ -33,6 +33,12 @@ const Events = Schema.Array(Event).check(
   Schema.isMaxLength(30),
 );
 export const json = Schema.fromJsonString(Schema.Json);
+// Only the active source inherits its signing preset's bundled examples.
+// Files and scenarios still belong to the project's own source name.
+const providerFor = (source: string) =>
+  Effect.map(current, (session) =>
+    session?.source === source ? (session.preset ?? source) : source,
+  );
 const projectHome = Effect.map(nearest, ({ root }) =>
   join(root, ".durablehooks"),
 );
@@ -79,7 +85,7 @@ export const list = Effect.fn("ProjectFixtures.list")(function* (
     try: async () => ((await realpath(dir)) === dir ? readdir(dir) : []),
     catch: () => problem("Cannot read fixtures."),
   }).pipe(Effect.orElseSucceed(() => [] as string[]));
-  const builtin = Fixtures.forProvider(source).map(
+  const builtin = Fixtures.forProvider(yield* providerFor(source)).map(
     ({ event, description }) => ({ event, description }),
   );
   return [
@@ -97,7 +103,7 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
   event: string,
   seed?: string,
 ) {
-  const fixture = Fixtures.find(source, event);
+  const fixture = Fixtures.find(yield* providerFor(source), event);
   if (Option.isSome(fixture)) {
     const bytes =
       seed === undefined
@@ -120,7 +126,10 @@ export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
   source: string,
   name: string,
 ) {
-  if (source === "polar" && name === "subscription-lifecycle")
+  if (
+    (yield* providerFor(source)) === "polar" &&
+    name === "subscription-lifecycle"
+  )
     return [
       "subscription.created",
       "subscription.active",
@@ -147,7 +156,7 @@ export const save = Effect.fn("ProjectFixtures.save")(function* (
   if (
     !Schema.is(SourceName)(source) ||
     !Schema.is(Name)(name) ||
-    Option.isSome(Fixtures.find(source, name))
+    Option.isSome(Fixtures.find(yield* providerFor(source), name))
   )
     return yield* problem("Choose a new project fixture name.");
   const data = yield* Schema.decodeUnknownEffect(json)(body).pipe(

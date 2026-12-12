@@ -527,6 +527,7 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     "connect_custom",
     "connect_provider",
     "get_delivery",
+    "get_timeline",
     "list_connections",
     "list_deliveries",
     "list_providers",

@@ -9,6 +9,8 @@ import {
   Setup,
 } from "@durablehooks/api/Providers";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as TimelineSummary from "../TimelineSummary.ts";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import { SourceName } from "@durablehooks/routing/domain/Names";
@@ -145,6 +147,13 @@ const tools = Toolkit.make(
       "Send one signed example to all destinations on a source. Use an event from list_connections.",
     parameters: Schema.Struct({ source: SourceName, event: Schema.String }),
   }),
+  Tool.make("get_timeline", {
+    failure: Schema.String,
+    success: TimelineSummary.Summary,
+    description:
+      "Inspect verification, delivery states and HTTP attempt history by request ID. No URLs, headers or payloads.",
+    parameters: Schema.Struct({ requestId: RequestId }),
+  }).annotate(Tool.Readonly, true),
   Tool.make("get_delivery", {
     failure: Schema.String,
     success: DeliveryResult.Result,
@@ -219,6 +228,13 @@ export const mcp = Command.make(
     const params = { environmentId };
     const sources = api.sources.list({ params });
     const handlers = tools.toLayer({
+      get_timeline: ({ requestId }) =>
+        api.timeline
+          .request({ params: { environmentId, requestId } })
+          .pipe(
+            Effect.map(TimelineSummary.describe),
+            Effect.mapError(safeError),
+          ),
       list_deliveries: () =>
         api.deliveries.list({ params, query: { limit: 20 } }).pipe(
           Effect.map((page) => ({

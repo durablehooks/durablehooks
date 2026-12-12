@@ -61,7 +61,12 @@ export const dev = Command.make(
         "Deselect this project's local target, retaining history and keys",
       ),
     ),
-    as: Flag.Literals("as", PresetName.literals).pipe(Flag.optional),
+    as: Flag.Literals("as", PresetName.literals).pipe(
+      Flag.withDescription(
+        "Use this signing preset and its built-in examples for your source",
+      ),
+      Flag.optional,
+    ),
   },
   Effect.fn(function* ({ source, to, as, stop }) {
     if (stop) {

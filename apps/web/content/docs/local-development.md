@@ -74,6 +74,11 @@ dh scenario polar subscription-lifecycle
 `dh dev` remembers one loopback HTTP target for this working directory
 and exits. Subdirectories inherit the nearest active session, including its fixtures. Run `dh dev` again to see the current target. With `dh trigger --dev`, a missing session fails before any API call. Use it in scripts and agent prompts. Setup prints the path to a private development key for a signing
 preset. Give that key to your handler through your local secret configuration.
+You can name the source after its role. For example, `dh dev billing --as polar --to localhost:3000/polar`
+makes Polar examples available through `dh events billing`, `dh trigger billing subscription.active --dev`
+and `dh scenario billing subscription-lifecycle`. Your own files still live under
+`.durablehooks/fixtures/billing/`.
+
 An unfamiliar source sends unsigned requests unless you select a signing
 preset such as `dh dev analytics --as standard-webhooks --to localhost:3000/hook`.
 

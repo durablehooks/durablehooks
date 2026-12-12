@@ -17,6 +17,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import * as DeliveryResult from "../DeliveryResult.ts";
+import { current } from "../DevelopmentProject.ts";
 import * as Dev from "../Development.ts";
 import { problem } from "../CommandResult.ts";
 import * as Project from "../ProjectFixtures.ts";
@@ -138,9 +139,7 @@ export const trigger = Command.make(
     if ((flags.local && hosted) || (dev && (hosted || flags.local)))
       return yield* problem("Choose one of --dev, --local or --hosted.");
     const session =
-      flags.local || hosted
-        ? undefined
-        : yield* dev ? Dev.required : Dev.current;
+      flags.local || hosted ? undefined : yield* dev ? Dev.required : current;
     if (session) {
       if (wait)
         return yield* problem(

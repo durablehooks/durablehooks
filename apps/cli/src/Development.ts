@@ -32,33 +32,10 @@ import {
   Schema,
 } from "effect";
 import { Mac, SecureRandom } from "effect/crypto";
-import { here, nearest } from "./DevelopmentProject.ts";
+import { here, nearest, Session, current } from "./DevelopmentProject.ts";
 import { problem } from "./CommandResult.ts";
 import * as Project from "./ProjectFixtures.ts";
 
-const loopback = Schema.String.check(
-  Schema.makeFilter(
-    (raw) => {
-      if (!URL.canParse(raw)) return false;
-      const u = new URL(raw);
-      return (
-        u.protocol === "http:" &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) &&
-        !u.username &&
-        !u.password &&
-        !u.hash &&
-        !u.search
-      );
-    },
-    { expected: "HTTP loopback URL without credentials, query or fragment" },
-  ),
-);
-const Session = Schema.Struct({
-  source: SourceName,
-  to: loopback,
-  preset: Schema.NullOr(Presets.PresetName),
-});
-export type Session = typeof Session.Type;
 export const Id = Schema.String.check(Schema.isPattern(/^dev_[0-9a-f-]{36}$/));
 const Attempt = Schema.Struct({
   at: Schema.String,
@@ -102,18 +79,6 @@ const atomic = async (file: string, value: unknown) => {
   await rename(next, file);
 };
 const keyFile = (dir: string, source: string) => join(dir, source + ".key");
-export const current = Effect.gen(function* () {
-  const dir = yield* folder;
-  const raw = yield* io(() => readOptional(join(dir, "session.json")));
-  if (raw === undefined) return undefined;
-  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Session))(
-    raw,
-  ).pipe(
-    Effect.mapError(() =>
-      problem("Invalid development session. Run dh dev again."),
-    ),
-  );
-});
 export const stop = Effect.gen(function* () {
   const dir = yield* folder;
   yield* io(() => rm(join(dir, "session.json"), { force: true }));
