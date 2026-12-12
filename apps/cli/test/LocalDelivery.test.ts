@@ -8,8 +8,11 @@ import {
   writeFile,
   readFile,
   symlink,
+  utimes,
+  readdir,
 } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { Schema } from "effect";
 import { Summary } from "../src/Development.ts";
@@ -207,3 +210,65 @@ test("a later signing failure preserves the completed scenario delivery", async 
   expect(rows[0]?.attempts[0]?.status).toBe(204);
   expect(app.seen).toHaveLength(1);
 });
+
+test("replay keeps the original and new attempts when another send evicts the original", async () => {
+  const received = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  await using app = await fixture(async (_, n) => {
+    if (n === 2) {
+      received.resolve();
+      await finish.promise;
+    }
+    return new Response(null, { status: 200 + n });
+  });
+  const dir = dirname((await app.setup("polar")) ?? "");
+  const send = () => app.run("trigger", "--dev", "--data", "{}");
+  const first = summary((await send()).out);
+  const file = join(dir, first.id + ".json");
+  // Put this delivery at the retention boundary without sending 99 requests.
+  await utimes(file, 1, 1);
+  const raw = await readFile(file, "utf8");
+  for (let i = 0; i < 99; i++) {
+    const id = "dev_" + randomUUID();
+    await writeFile(join(dir, id + ".json"), raw.replace(first.id, id));
+  }
+  const replay = app.run("replay", first.id);
+  await received.promise;
+  try {
+    expect((await send()).code).toBe(0);
+  } finally {
+    finish.resolve();
+  }
+  const result = await replay;
+  expect(result.code, result.err).toBe(0);
+  expect(summary(result.out).attempts.map((a) => a.status)).toEqual([201, 202]);
+  const saved = await app.run("inspect", first.id);
+  expect(summary(saved.out).attempts).toEqual(summary(result.out).attempts);
+  expect(
+    (await readdir(dir)).filter(
+      (name) => name.startsWith("dev_") && name.endsWith(".json"),
+    ),
+  ).toHaveLength(100);
+}, 15000);
+
+test("replay records its result after a writer dies holding the history lock", async () => {
+  await using app = await fixture(() => new Response(null, { status: 204 }));
+  const dir = dirname((await app.setup("polar")) ?? "");
+  const sent = await app.run("trigger", "--dev", "--data", "{}");
+  const id = summary(sent.out).id;
+  // Abandon a real lock without its finalizer, just as an abrupt exit would.
+  const writer = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      'import { Effect } from "effect"; import { acquire } from "./src/HistoryLock.ts"; await Effect.runPromise(acquire(process.argv[1]));',
+      dir,
+    ],
+    { cwd: resolve(import.meta.dir, ".."), stderr: "pipe" },
+  );
+  expect(await writer.exited, await new Response(writer.stderr).text()).toBe(0);
+  const replay = await app.run("replay", id);
+  expect(replay.code, replay.err).toBe(0);
+  expect(summary(replay.out).attempts.map((a) => a.status)).toEqual([204, 204]);
+  expect(app.seen).toHaveLength(2);
+}, 15000);

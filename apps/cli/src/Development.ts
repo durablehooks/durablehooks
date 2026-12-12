@@ -2,7 +2,7 @@
  * directory. Commands can be short-lived, even when started by separate agents.
  * Neither project files nor the last cloud login can change the target. */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rmdir, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { local } from "@durablehooks/kernel/EnvironmentId";
@@ -24,6 +24,7 @@ import {
   Schema,
 } from "effect";
 import { Mac, SecureRandom } from "effect/crypto";
+import * as HistoryLock from "./HistoryLock.ts";
 import * as PrivateFile from "./PrivateFile.ts";
 import {
   here,
@@ -168,7 +169,7 @@ const entries = async (dir: string) => {
     .filter((item) => item !== undefined)
     .sort((a, b) => b.mtime - a.mtime);
 };
-export const inspect = Effect.fn("Development.inspect")(function* (
+const findEntry = Effect.fn("Development.findEntry")(function* (
   id: string,
   project?: Active,
 ) {
@@ -194,7 +195,18 @@ export const inspect = Effect.fn("Development.inspect")(function* (
       entry.target.preset === session.preset
     )
       return entry;
+    if (id !== "latest")
+      return yield* problem(
+        "No matching delivery for this project's current development target.",
+      );
   }
+});
+export const inspect = Effect.fn("Development.inspect")(function* (
+  id: string,
+  project?: Active,
+) {
+  const entry = yield* findEntry(id, project);
+  if (entry) return entry;
   return yield* problem(
     "No matching delivery for this project's current development target.",
   );
@@ -215,8 +227,8 @@ const refused = (error: unknown) =>
     (error.cause instanceof Error &&
       "code" in error.cause &&
       error.cause.code === "ECONNREFUSED"));
-// Serialize just the append across CLI processes. Reload inside the lock:
-// two replays can both have completed HTTP requests from the same snapshot.
+// Only lock after the HTTP call. A concurrent replay may have added attempts,
+// or retention may have evicted the record while the handler was responding.
 const append = Effect.fn("Development.append")(function* (
   project: Active,
   entry: Entry,
@@ -224,31 +236,14 @@ const append = Effect.fn("Development.append")(function* (
   ok: boolean,
 ) {
   const path = join(project.folder, entry.id + ".json");
-  const lock = path + ".lock";
-  const acquire = Effect.gen(function* () {
-    for (let i = 0; i < 200; i++) {
-      const won = yield* io(async () => {
-        try {
-          await mkdir(lock, { mode: 0o700 });
-          return true;
-        } catch (e) {
-          if (PrivateFile.hasCode(e, "EEXIST")) return false;
-          throw e;
-        }
-      });
-      if (won) return;
-      yield* Effect.sleep("10 millis");
-    }
-    return yield* problem(
-      "Handler contacted but history is locked. Check the delivery before retrying.",
-    );
-  });
-  const next = yield* Effect.acquireUseRelease(
-    acquire,
+  // Node filesystem promises may finish after their caller is interrupted.
+  // Wait for them before releasing the shared lock.
+  return yield* Effect.acquireUseRelease(
+    HistoryLock.acquire(project.folder),
     () =>
       Effect.gen(function* () {
         const latest = entry.attempts.length
-          ? yield* inspect(entry.id, project)
+          ? ((yield* findEntry(entry.id, project)) ?? entry)
           : entry;
         const updated = {
           ...latest,
@@ -259,16 +254,19 @@ const append = Effect.fn("Development.append")(function* (
           () => PrivateFile.replaceJson(path, updated),
           "Handler contacted but its result could not be saved. Check before retrying.",
         );
+        // Select and prune under the same lock so a refresh cannot race
+        // deletion. Retention failures do not change a saved HTTP result.
+        yield* io(async () => {
+          const others = (await entries(project.folder)).filter(
+            (file) => file.name !== entry.id + ".json",
+          );
+          for (const stale of others.slice(99))
+            await rm(join(project.folder, stale.name), { force: true });
+        }).pipe(Effect.ignore);
         return updated;
       }),
-    () => io(() => rmdir(lock)).pipe(Effect.ignore),
-  );
-  // Cleanup is best effort. An independent stale record cannot undo a POST.
-  yield* io(async () => {
-    for (const stale of (await entries(project.folder)).slice(100))
-      await rm(join(project.folder, stale.name), { force: true });
-  }).pipe(Effect.ignore);
-  return next;
+    (release) => release,
+  ).pipe(Effect.uninterruptible);
 });
 const attempt = Effect.fn("Development.attempt")(function* (
   project: Active,

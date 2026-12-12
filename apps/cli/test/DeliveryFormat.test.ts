@@ -82,12 +82,16 @@ test("replay cancelled before dispatch does not report the previous 200", () => 
     lastDurationMillis: 50,
   });
   expect(afterAttempt(cancelled, 1)).toMatchObject({
+    scope: "delivery",
     status: "cancelled",
     responseStatus: null,
     durationMs: null,
     outcome: null,
   });
-  expect(afterAttempt(cancelled, 0)?.responseStatus).toBe(200);
+  expect(afterAttempt(cancelled, 0)).toMatchObject({
+    scope: "delivery",
+    responseStatus: 200,
+  });
 });
 describe("DeliveryFormat", () => {
   test("a summary line has the identifier, time, status, response and destination", () => {

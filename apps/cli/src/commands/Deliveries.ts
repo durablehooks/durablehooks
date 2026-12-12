@@ -119,7 +119,9 @@ const replay = Command.make(
     ),
     wait: Flag.Boolean("wait").pipe(
       Flag.withDefault(false),
-      Flag.withDescription("Wait for the next attempt on a single delivery"),
+      Flag.withDescription(
+        "Observe the delivery after a new attempt, including other retries or replays",
+      ),
     ),
     failed: Flag.Boolean("failed").pipe(
       Flag.withDescription("Replay every failed delivery"),

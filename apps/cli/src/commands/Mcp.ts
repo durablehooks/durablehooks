@@ -48,12 +48,12 @@ const tools = Toolkit.make(
   }).annotate(Tool.Readonly, true),
   Tool.make("replay_delivery", {
     description:
-      "Replay one delivery only after explicit approval. May duplicate side effects.",
+      "Replay one delivery only after explicit approval. May duplicate side effects. Returns the observed delivery state, which may reflect another retry or replay.",
     parameters: Schema.Struct({
       deliveryId: DeliveryId,
       confirmed: Schema.Literal(true),
     }),
-    success: DeliveryResult.Result,
+    success: DeliveryResult.Observation,
     failure: Schema.String,
   }),
   Tool.make("test_custom", {

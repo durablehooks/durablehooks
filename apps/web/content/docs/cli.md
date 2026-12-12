@@ -71,7 +71,10 @@ Confirm your environment with `dh whoami` or use `-e <environment>`.
 A custom connection returns an ingress address to register with the sender
 and leaves sender verification to you. A test on a managed source reaches
 its real destinations. For a trigger or a single delivery replay, `--wait`
-waits up to 12 seconds per delivery for a new attempt. The command exits 1
+waits up to 12 seconds per delivery for a new attempt. The CLI and the
+managed `replay_delivery` tool report the delivery state they observe
+(`"scope": "delivery"`). Another retry or replay can update it between
+checks, so a 200 does not prove which replay reached the handler. The command exits 1
 when there are no destinations, a wait expires or a destination has yet
 to succeed. Managed retries can continue. A held request reports the
 verification result instead. Read a full timeline or attempt privately,

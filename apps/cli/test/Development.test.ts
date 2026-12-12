@@ -94,6 +94,23 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
     const nested = join(root, "nested");
     await mkdir(nested);
     expect(await ok(nested, "dev")).toContain(session.signingKeyFile);
+    for (const target of [
+      ["-e", "env_00000000000000000000000000"],
+      ["--api-url", "http://127.0.0.1:1"],
+    ]) {
+      const conflict = await run(
+        nested,
+        "trigger",
+        "polar",
+        ...target,
+        "--data",
+        "{}",
+      );
+      expect(conflict.err).toContain("--hosted");
+      expect(conflict.err).toContain("--dev");
+      expect(conflict.code).toBe(1);
+    }
+    expect(seen).toHaveLength(0);
     expect(
       (await run(nested, "trigger", "--wait", "--data", "{}")).err,
     ).toContain("--wait");

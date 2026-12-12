@@ -14,6 +14,13 @@ export const Result = Schema.Struct({
   durationMs: Schema.NullOr(Schema.Number),
   outcome: Schema.NullOr(Schema.String),
 });
+// The API identifies a delivery, not the operation that advanced it. A
+// cancellation and another replay can both occur between two reads.
+export const Observation = Schema.Struct({
+  ...Result.fields,
+  scope: Schema.Literal("delivery"),
+});
+const scope = "delivery" as const;
 export const describe = (d: Delivery) => ({
   deliveryId: d.id,
   destination: d.destination,
@@ -26,10 +33,11 @@ export const describe = (d: Delivery) => ({
 // A cancellation can settle a replay before dispatch. Only report a
 // response if a new attempt has happened since the replay was requested.
 export const afterAttempt = (delivery: Delivery, after: number) => {
-  if (delivery.attemptCount > after) return describe(delivery);
+  if (delivery.attemptCount > after) return { ...describe(delivery), scope };
   if (delivery.status === "pending") return undefined;
   return {
     ...describe(delivery),
+    scope,
     responseStatus: null,
     durationMs: null,
     outcome: null,
@@ -54,6 +62,7 @@ export const wait = Effect.fn("DeliveryResult.wait")(function* (
       duration: "12 seconds",
       orElse: () =>
         Effect.succeed({
+          scope,
           deliveryId,
           destination: "",
           status: "timed-out",
@@ -67,14 +76,17 @@ export const wait = Effect.fn("DeliveryResult.wait")(function* (
 });
 export const report = Effect.fn("DeliveryResult.report")(function* (
   id: string,
-  results: readonly (typeof Result.Type)[],
+  results: readonly (typeof Observation.Type)[],
 ) {
   yield* show(
-    Schema.Struct({ id: Schema.String, results: Schema.Array(Result) }),
+    Schema.Struct({ id: Schema.String, results: Schema.Array(Observation) }),
     { id, results },
     (r) =>
       [
         r.id,
+        ...(r.results.length
+          ? ["Observed delivery status (includes other retries and replays)"]
+          : []),
         ...r.results.map((d) =>
           [
             d.destination,

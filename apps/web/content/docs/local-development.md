@@ -119,6 +119,8 @@ The local history keeps up to 100 deliveries per directory with the last
 under the CLI configuration directory in `development/`. Use synthetic
 data. `dh dev --stop` deselects this target and retains the files. While a
 session is active, `dh trigger` uses it even with a configured API key.
+If you also set `--environment`, `--api-url` or their environment variables,
+choose a mode before sending. Use `--dev` to keep the event on this machine.
 Use `--hosted -e <environment>` to explicitly use the API or `--local` for
 a locally running Durablehooks stack. Other managed commands keep their
 usual API target.

@@ -141,6 +141,13 @@ export const trigger = Command.make(
     const active =
       flags.local || hosted ? undefined : yield* dev ? Dev.required : current;
     if (active) {
+      if (
+        !dev &&
+        (Option.isSome(flags.environment) || Option.isSome(flags.apiUrl))
+      )
+        return yield* problem(
+          "This project has a local handler and an API target. Choose --dev for the handler or --hosted for the API.",
+        );
       const { session } = active;
       if (wait)
         return yield* problem(
