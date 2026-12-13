@@ -51,6 +51,12 @@ a new inbox. `init receive --json` returns the URL, expiry in epoch milliseconds
 and request count. `inbox --guest --json` includes the bodies. Keep that output
 out of shared logs. Browser inboxes and CLI inboxes are separate.
 
+To keep the same URL, sign in on the creating machine with `dh login`.
+Before expiry, run `dh inbox --keep -e <environment-id>` against the same API.
+This permanently binds the URL to that environment. Only future webhooks
+enter Activity. Earlier test bodies become inaccessible and expire on their
+original schedule. An API key cannot claim the URL.
+
 ```bash
 npx durablehooks init send --recipient acme --url https://customer.example.com/events --event invoice.paid
 ```
@@ -105,7 +111,11 @@ has no `list_targets`.
 `dh fixtures capture <request-id>` reads an existing managed request, so
 it needs a session or API key for that request's environment, and the
 request must still be kept. It masks the body on this machine, then writes
-the fixture.
+the fixture. Review the JSON keys and replace masked strings and zeroes with
+synthetic values. Run `dh doctor --dev` to check the local signing setup, then
+`dh fixtures test <source> <name>` to exercise that file against the selected
+loopback handler. It refuses remaining `[redacted]` strings and exits nonzero
+on rejection. Check the expected side effect in your app too.
 
 `--response` on `dh trigger --dev` or `dh replay` comes with a new send,
 so your handler runs its side effects again. The answer is not stored and
@@ -250,6 +260,31 @@ To develop against your own app, use your
 [local environment](/docs/local-development) and `dh listen` instead.
 
 ## Routing
+
+### Review a change before applying it
+
+Run these commands from a trusted project. Loading a TypeScript config runs
+its code. Review the deployed URLs in the file and the target in the preview.
+
+```bash
+dh apply -e <environment-id> --preview
+dh apply -e <environment-id> --confirm <code>
+dh doctor -e <environment-id>
+```
+
+The preview reads the current routing without writing. It hides destination
+paths and reports missing source secrets by name. Set them on the same API
+with `dh secrets set <source> -e <environment-id> --from-env <variable>`.
+Keep local signing keys on your machine. Preview again after setting secrets.
+
+Use the confirmation code only after reviewing the changes. Keep the same
+API, environment, file and flags. A change to routing invalidates the code.
+If removal requires `--force`, include it during preview too. An active
+`dh dev` project requires confirmation for remote writes. Outside it, plain
+`dh apply` writes immediately. The doctor checks access, destinations and
+source verification without contacting your handlers.
+
+### Apply directly
 
 ```bash
 dh apply                     # apply durablehooks.config.ts

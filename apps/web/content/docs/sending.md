@@ -60,7 +60,7 @@ export default {
 
 Replace the URL with your customer's public HTTPS endpoint. Routing and
 attempt history show URLs. Keep credentials, including Slack webhook URLs,
-out of them. Run `dh apply` to replace the environment's routing and
+out of them. [Preview the change](/docs/cli#review-a-change-before-applying-it) before replacing routing. Use
 `dh routing` to check it. Keep existing sources and connections in the file.
 For a local stack running with `bun run dev`, use a localhost URL and pass
 `--local` to every command. Publishing requires the API. The standalone
@@ -80,6 +80,59 @@ export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination acme.billi
 on `webhook-id`, which stays the same across retries and manual replay.
 
 ## Publish
+
+### TypeScript
+
+Install `durablehooks` in your server project. Use a version that exports
+`durablehooks/sdk`. Keep the API key in server configuration.
+
+```ts
+import { createClient } from "durablehooks/sdk";
+
+const hooks = createClient<{ "invoice.paid": { amount: number } }>({
+  apiKey: process.env.DURABLEHOOKS_API_KEY!,
+  environmentId: process.env.DURABLEHOOKS_ENVIRONMENT!,
+});
+
+// Once, when onboarding this customer
+await hooks.subscribe({
+  recipient: "acme",
+  url: "https://customer.example.com/events",
+  events: ["invoice.paid"],
+});
+
+// Later, when the invoice is paid
+const receipt = await hooks.publish({
+  recipient: "acme",
+  type: "invoice.paid",
+  id: "inv_42",
+  data: { amount: 4200 },
+});
+```
+
+Check `receipt.deliveries` for matches. On a lost response, retry the same
+event with identical data. Catch `DurablehooksError` and check its `code`
+and `status`. An `EventConflict` means this ID already identifies different
+content. A `DestinationExists` means you should inspect existing routing.
+
+On the receiving server, use the destination secret to verify the original
+bytes before parsing JSON. A bad signature or a timestamp more than five
+minutes from your clock throws. Reject the request if verification fails.
+
+```ts
+import { verifyWebhook } from "durablehooks/sdk";
+
+const body = new Uint8Array(await request.arrayBuffer());
+const deliveryId = await verifyWebhook({
+  headers: request.headers,
+  body,
+  secret,
+});
+```
+
+[Try the Next.js, Hono, Express and Workers examples](https://github.com/durablehooks/durablehooks/tree/main/examples/sdk).
+
+### CLI and HTTP
 
 ```bash
 dh publish invoice.paid --to acme --id inv_42 -d '{"amount":4200}' --json
@@ -142,7 +195,7 @@ test the publisher locally without signing in.
 ```text [Agent prompt]
 Help me publish webhooks from this app using Durablehooks. Find the code
 that records a customer-facing event. Ask which event to use if unclear.
-Follow the project's conventions and add a server-side publisher for
+In TypeScript use durablehooks/sdk if available. Otherwise add a server-side publisher for
 POST /v1/environments/{environmentId}/events with bearer authentication.
 Keep the API key in server configuration. Never log or commit it.
 

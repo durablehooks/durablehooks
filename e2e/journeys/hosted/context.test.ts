@@ -49,31 +49,6 @@ journey(
 
     // 1. By name, slug or identifier, and whoami says so.
     const chosen = yield* environment("chosen");
-    const temporary = yield* dh.run("init", "receive");
-    expect(temporary.code).toBe(0);
-    const post = (body: string) =>
-      Effect.promise(() =>
-        fetch(temporary.stdout.trim(), { method: "POST", body }),
-      );
-    expect((yield* post("private sample")).status).toBe(200);
-    expect((yield* dh.run("inbox", "--keep")).code).toBe(1);
-    const kept = yield* dh.run("inbox", "--keep", "-e", chosen.id);
-    expect(kept.code, kept.stderr).toBe(0);
-    expect(kept.stdout).not.toContain("private sample");
-    expect((yield* post("future traffic")).status).toBe(200);
-    const history = yield* dh.json(
-      Schema.Struct({
-        items: Schema.Array(Schema.Struct({ path: Schema.String })),
-      }),
-      "requests",
-      "list",
-      "-e",
-      chosen.id,
-    );
-    expect(history.items.map((row) => row.path)).toEqual([
-      "/inbox-" +
-        temporary.stdout.trim().split("/").at(-1)?.slice(0, 16).toLowerCase(),
-    ]);
     for (const word of [chosen.name, chosen.slug, chosen.id]) {
       expect((yield* dh.run("use", "production")).code).toBe(0);
       const used = yield* dh.run("use", word);
@@ -165,6 +140,14 @@ journey(
 
     // 5. Signing in again, already signed in: a new session, and the
     // environment chosen kept.
+    const temporary = yield* dh.run("init", "receive");
+    expect(temporary.code).toBe(0);
+    const post = (body: string) =>
+      Effect.promise(() =>
+        fetch(temporary.stdout.trim(), { method: "POST", body }),
+      );
+    expect((yield* post("private sample")).status).toBe(200);
+    expect((yield* dh.run("inbox", "--keep")).code).toBe(1);
     const before = yield* Owner.storedToken(dh, hosted.apiUrl);
     const login = yield* dh.start(
       "--api-url",
@@ -189,6 +172,30 @@ journey(
     const after = yield* Owner.storedToken(dh, hosted.apiUrl);
     expect(after._tag).toBe("Some");
     expect(after).not.toEqual(before);
+
+    // The private reader survives login. Only future traffic enters Activity.
+    const kept = yield* dh.run("inbox", "--keep", "-e", chosen.id);
+    expect(kept.code, kept.stderr).toBe(0);
+    expect(kept.stdout).not.toContain("private sample");
+    expect((yield* post("future traffic")).status).toBe(200);
+    const history = yield* dh.json(
+      Schema.Struct({
+        items: Schema.Array(Schema.Struct({ path: Schema.String })),
+      }),
+      "requests",
+      "list",
+      "-e",
+      chosen.id,
+    );
+    expect(history.items.map((row) => row.path)).toEqual([
+      "/inbox-" +
+        temporary.stdout.trim().split("/").at(-1)?.slice(0, 16).toLowerCase(),
+    ]);
+    expect((yield* dh.run("inbox", "--guest")).code).toBe(1);
+    expect((yield* dh.run("inbox", "--keep", "-e", production.id)).code).toBe(
+      1,
+    );
+
     expect((yield* dh.json(WhoAmI, "whoami")).environmentId).toBe(chosen.id);
   }),
   { timeout: 120_000 },
