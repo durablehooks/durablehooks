@@ -158,7 +158,7 @@ test("a fault passes only when the handler rejects it, and says what that proves
     expect(result.ok).toBe(true);
     expect(result.fault).toBe(fault);
     expect(result.attempts.map((a) => a.status)).toEqual([401]);
-    expect(result.note).toContain("without --fault");
+    expect(result.note).toContain("only --fault removed");
   }
   const replayed = await app.run("replay", "latest");
   expect(replayed.code, replayed.err).toBe(0);
@@ -178,7 +178,7 @@ test("a fault passes only when the handler rejects it, and says what that proves
   expect(read.out).toContain("401");
   expect(read.out).toContain("Fault");
   expect(read.out).toContain("tampered");
-  expect(read.out).toContain("without --fault");
+  expect(read.out).toContain("only --fault removed");
 
   for (const status of [200, 302, 404, 405, 429, 500]) {
     next = status;
@@ -202,6 +202,147 @@ test("a fault passes only when the handler rejects it, and says what that proves
     expect(output.out + output.err).not.toContain(key);
   }
 }, 30000);
+test("a fault on its own body, headers and seed never offers a rebuilt trigger as its control", async () => {
+  // A handler whose route header picks the branch under test: that branch
+  // checks the signature and its dependency is down, and any other request
+  // takes a branch that accepts it.
+  let key = "";
+  await using app = await fixture(async (req) => {
+    const body = await req.text();
+    if (req.headers.get("x-local-route") !== "branch-under-test")
+      return new Response(null, { status: 204 });
+    const header = req.headers.get("stripe-signature") ?? "";
+    const time = /t=(\d+)/.exec(header)?.[1];
+    const mac = createHmac("sha256", key)
+      .update(time + "." + body)
+      .digest("hex");
+    return new Response(null, {
+      status: header === "t=" + time + ",v1=" + mac ? 503 : 401,
+    });
+  });
+  const file = await app.setup("stripe");
+  if (!file) throw new Error("No key");
+  key = await readFile(file, "utf8");
+  const values = ["evt_synthetic_marker", "branch-under-test", "seed-marker"];
+  const input = [
+    "trigger",
+    "stripe",
+    "invoice.paid",
+    "--dev",
+    "--data",
+    '{"id":"evt_synthetic_marker","type":"invoice.paid"}',
+    "-H",
+    "x-local-route: branch-under-test",
+    "--seed",
+    "seed-marker",
+  ];
+
+  const faulted = await app.run(...input, "--fault", "wrong-secret");
+  expect(faulted.code, faulted.err).toBe(0);
+  const result = summary(faulted.out);
+  expect(result.attempts.map((a) => a.status)).toEqual([401]);
+  // Nothing is sent on its own: only the faulted request reached it.
+  expect(app.seen).toHaveLength(1);
+  // `dh trigger stripe invoice.paid --dev` would take the accepting branch
+  // and look like a matching control, so no command is offered as one.
+  expect(result.next).toBeUndefined();
+  expect(result.note).toContain("same body, headers and seed");
+  expect(result.note).toContain("only --fault removed");
+  const [read, heard] = await Promise.all([
+    app.run("inspect", result.id),
+    app.human("inspect", result.id),
+  ]);
+  expect(summary(read.out).next).toBeUndefined();
+  expect(heard.out).not.toContain("Next:");
+  for (const output of [faulted, read, heard]) {
+    expect(output.out).not.toContain("dh trigger");
+    for (const value of values)
+      expect(output.out + output.err).not.toContain(value);
+  }
+  // The real control, the same input without the fault, shows the failure.
+  const control = await app.run(...input);
+  expect(control.code).toBe(1);
+  expect(summary(control.out).attempts.map((a) => a.status)).toEqual([503]);
+
+  // The reverse: a pass on its own seed is not followed by a fault test of
+  // another input, but by the fault added to the same one.
+  const seeded = await app.run(
+    "trigger",
+    "stripe",
+    "invoice.paid",
+    "--dev",
+    "--seed",
+    "seed-marker",
+  );
+  expect(seeded.code, seeded.err).toBe(0);
+  const pass = summary(seeded.out);
+  expect(pass.next).toBeUndefined();
+  expect(pass.hint).toContain("--fault tampered");
+  expect(pass.hint).not.toContain("dh trigger");
+  expect(seeded.out).not.toContain("seed-marker");
+  // A plain trigger is rebuilt the same way, so it keeps its next test.
+  const plain = summary(
+    (await app.run("trigger", "stripe", "invoice.paid", "--dev")).out,
+  );
+  expect(plain.next).toBe(
+    "dh trigger stripe invoice.paid --dev --fault tampered",
+  );
+  expect(app.seen).toHaveLength(4);
+}, 30000);
+test("a tampered request that dh 0.0.3 saved as a pass because it got a 204 reads as accepted", async () => {
+  await using app = await fixture(() => new Response(null, { status: 401 }));
+  const dir = dirname((await app.setup("stripe")) ?? "");
+  const sent = summary(
+    (
+      await app.run(
+        "trigger",
+        "stripe",
+        "invoice.paid",
+        "--dev",
+        "--fault",
+        "tampered",
+      )
+    ).out,
+  );
+  // dh 0.0.3 passed any 2xx and kept no header names.
+  const file = join(dir, sent.id + ".json");
+  const saved = JSON.parse(await readFile(file, "utf8")) as Record<
+    string,
+    unknown
+  >;
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...saved,
+      ok: true,
+      attempts: [
+        {
+          at: "2026-12-01T00:00:00.000Z",
+          status: 204,
+          durationMs: 3,
+          error: null,
+        },
+      ],
+    }),
+  );
+  const [read, heard] = await Promise.all([
+    app.run("inspect", sent.id),
+    app.human("inspect", sent.id),
+  ]);
+  const legacy = summary(read.out);
+  expect(legacy.ok).toBe(false);
+  expect(legacy.note).toContain("Accepted (204)");
+  expect(legacy.next).toBe("dh replay " + sent.id);
+  expect(heard.out).toContain("Accepted (204)");
+  expect(heard.out).not.toContain("as expected");
+  // A replay the handler now rejects is the current result.
+  const replayed = await app.run("replay", sent.id);
+  expect(replayed.code, replayed.err).toBe(0);
+  const now = summary(replayed.out);
+  expect(now.ok).toBe(true);
+  expect(now.attempts.map((a) => a.status)).toEqual([204, 401]);
+  expect(now.note).toContain("Rejected (401)");
+});
 const unavailable = () =>
   fixture(
     () =>
@@ -300,16 +441,22 @@ test("a failed copy fails the batch, and replay starts a new result", async () =
     "2",
   );
   expect(sent.code).toBe(1);
-  expect(summary(sent.out).ok).toBe(false);
+  const failed = summary(sent.out);
+  expect(failed.ok).toBe(false);
+  // The copy that failed explains the batch, not the 204 after it.
+  expect(failed.hint).toContain("not be ready");
+  expect(failed.next).toBe("dh replay " + failed.id);
   expect(app.seen[0]?.get("webhook-id")).toBeTruthy();
   expect(app.seen[0]?.get("webhook-id")).toBe(app.seen[1]?.get("webhook-id"));
   expect(sent.err).toContain(app.to);
   const replay = await app.run("replay", "latest");
   expect(replay.code, replay.err).toBe(0);
   expect(replay.err).toContain(app.to);
-  expect(summary(replay.out).attempts.map((a) => a.status)).toEqual([
-    503, 204, 204,
-  ]);
+  const replayed = summary(replay.out);
+  expect(replayed.attempts.map((a) => a.status)).toEqual([503, 204, 204]);
+  // The replay that passed is the result: the earlier 503 is not explained.
+  expect(replayed.hint ?? "").not.toContain("not be ready");
+  expect(replayed.next ?? "").not.toContain("dh replay");
 });
 test("equivalent handler URLs reuse history but another path cannot replay it", async () => {
   await using app = await fixture(() => new Response());

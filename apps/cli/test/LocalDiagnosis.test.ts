@@ -14,6 +14,9 @@ const facts = (
   preset: "stripe",
   fault: null,
   ok: false,
+  // Sent as `dh trigger stripe invoice.paid --dev`, with no body, header
+  // or seed of its own, so a new trigger of the event sends the same input.
+  plain: true,
   attempts: [{ status: 503, error: null }],
   ...over,
 });
@@ -104,17 +107,16 @@ test("a pass moves the test on: a stated duplicate when unsigned, a bad signatur
   // A custom body is not kept in a command, and an unsigned sample has no
   // identity a handler could deduplicate on.
   expect(pass({ preset: null, event: "custom" })).toBeUndefined();
-  // A signed custom source is checked with a sample body: the signature is
-  // refused before the body matters.
+  // A custom body is never rebuilt with another body, so a signed custom
+  // source is told to add the fault to the same trigger instead.
   expect(
     pass({
       preset: "standard-webhooks",
       source: "analytics",
       event: "custom",
+      plain: false,
     }),
-  ).toBe(
-    `dh trigger analytics --dev --data '{"hello":"world"}' --fault tampered`,
-  );
+  ).toBeUndefined();
   // A token covers no body, so tampering proves nothing for it.
   expect(pass({ preset: "gitlab", source: "gitlab", event: "push" })).toBe(
     "dh trigger gitlab push --dev --fault unsigned",
@@ -139,6 +141,75 @@ test("a pass moves the test on: a stated duplicate when unsigned, a bad signatur
       }),
     ).next,
   ).toBeUndefined();
+});
+
+test("a faulted pass names its control only for a plain trigger, never a rebuilt one", () => {
+  const faulted = (over: Partial<LocalDiagnosis.Facts>) =>
+    LocalDiagnosis.diagnose(
+      facts({
+        ok: true,
+        fault: "wrong-secret",
+        attempts: [{ status: 401, error: null }],
+        ...over,
+      }),
+    );
+  expect(faulted({}).next).toBe("dh trigger stripe invoice.paid --dev");
+  // Sent with its own body, headers or seed, or read back from history or
+  // by an agent, where they are not known: a rebuilt trigger would test
+  // other input, so no command stands in for the control. The fault note
+  // says to run the same input with only the fault removed.
+  const overridden = faulted({ plain: false });
+  expect(overridden.next).toBeUndefined();
+  expect(JSON.stringify(overridden)).not.toContain("dh trigger");
+  const { plain: _, ...unknown } = facts({
+    ok: true,
+    fault: "wrong-secret",
+    attempts: [{ status: 401, error: null }],
+  });
+  expect(LocalDiagnosis.diagnose(unknown).next).toBeUndefined();
+});
+
+test("a pass on overridden input asks for the fault on the same input, never a rebuilt trigger", () => {
+  const pass = (over: Partial<LocalDiagnosis.Facts>) =>
+    LocalDiagnosis.diagnose(
+      facts({
+        ok: true,
+        plain: false,
+        attempts: [{ status: 204, error: null }],
+        ...over,
+      }),
+    );
+  for (const over of [
+    {},
+    { preset: "standard-webhooks" as const, event: "custom" },
+    { preset: "gitlab" as const, source: "gitlab", event: "push" },
+    { preset: null },
+  ]) {
+    const found = pass(over);
+    expect(found.next, JSON.stringify(over)).toBeUndefined();
+    expect(found.hint ?? "", JSON.stringify(over)).not.toContain("dh trigger");
+    expect(found.hint ?? "", JSON.stringify(over)).toContain("same");
+  }
+  expect(pass({}).hint).toContain("--fault tampered");
+  expect(pass({ preset: "gitlab", source: "gitlab" }).hint).toContain(
+    "--fault unsigned",
+  );
+  expect(pass({ preset: null }).hint).toContain("--repeat 2");
+  // An unsigned custom body has no identity a handler could deduplicate on.
+  expect(pass({ preset: null, event: "custom" })).toEqual({});
+});
+
+test("a failed repeat is explained by the copy that failed, not a later copy that passed", () => {
+  const found = LocalDiagnosis.diagnose(
+    facts({
+      attempts: [
+        { status: 503, error: null },
+        { status: 204, error: null },
+      ],
+    }),
+  );
+  expect(found.hint).toContain("not be ready");
+  expect(found.next).toBe("dh replay " + id);
 });
 
 test("a connection error or a fault is not explained twice", () => {

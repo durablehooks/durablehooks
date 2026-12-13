@@ -67,8 +67,10 @@ const Stored = {
 };
 /** A result as commands and tools show it. `ok` means every attempt in the
  * run got what the test asked for: a 2xx, or with `fault` a rejection
- * (`FaultOutcome.ts`). `note` says what a faulted result proves, `hint`
- * what an unfaulted status most likely means, `warning` that the body still
+ * (`FaultOutcome.ts`). A saved `ok` counts only when the latest attempt
+ * agrees, since dh 0.0.3 saved any 2xx as a pass, even with a fault.
+ * `note` says what a faulted result proves, `hint` what an unfaulted status
+ * most likely means or the next test to add, `warning` that the body still
  * has a masked fixture's placeholders and `next` the one command to run
  * next (`LocalDiagnosis.ts`). None of them reads the handler's answer. */
 export const Summary = Schema.Struct({
@@ -382,17 +384,25 @@ export const inspect = Effect.fn("Development.inspect")(function* (
       : "No local delivery " + id + " in this project.",
   );
 });
-export const summary = ({
-  id,
-  source,
-  event,
-  attempts,
-  unconfirmed,
-  ok,
-  fault,
-  target,
-  body,
-}: Entry): Summary => {
+/** `plain` says the send was a named event with no body, header or seed of
+ * its own (`LocalDiagnosis.Facts`). History does not record it. */
+export const summary = (
+  {
+    id,
+    source,
+    event,
+    attempts,
+    unconfirmed,
+    ok: saved,
+    fault,
+    target,
+    body,
+  }: Entry,
+  plain = false,
+): Summary => {
+  const latest = attempts.at(-1);
+  const ok =
+    saved && latest !== undefined && FaultOutcome.passed(fault, latest.status);
   const note = FaultOutcome.note({
     fault,
     preset: target.preset,
@@ -408,6 +418,7 @@ export const summary = ({
     fault,
     ok,
     placeholders: Fixtures.hasPlaceholders(body),
+    plain,
     attempts,
   });
   return {
@@ -619,6 +630,7 @@ const runPinned = Effect.fn("Development.runPinned")(function* (
   initial: Entry | string,
   count: number,
   showAnswer: boolean,
+  plain = false,
 ) {
   const reserve = Effect.acquireUseRelease(
     HistoryLock.acquire(project.folder),
@@ -653,7 +665,7 @@ const runPinned = Effect.fn("Development.runPinned")(function* (
           current = done.entry;
           answer = done.answer;
         }
-        return { summary: summary(current), answer };
+        return { summary: summary(current, plain), answer };
       }),
     ({ unpin }) => unpin,
   );
@@ -738,7 +750,12 @@ export const sendShowing = Effect.fn("Development.sendShowing")(function* (
   const project = active ?? (yield* required);
   const entry = yield* prepareEntry(project, input);
   const count = input.repeat ?? 1;
-  return yield* runPinned(project, entry, count, showAnswer);
+  const plain =
+    input.event !== undefined &&
+    input.data === undefined &&
+    input.seed === undefined &&
+    Object.keys(input.headers ?? {}).length === 0;
+  return yield* runPinned(project, entry, count, showAnswer, plain);
 });
 export const send = (input: Input, active?: Project) =>
   Effect.map(sendShowing(input, active, false), (run) => run.summary);
