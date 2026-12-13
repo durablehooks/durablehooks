@@ -203,6 +203,251 @@ export const steps = (
   ];
 };
 
+/**
+ * Which secret a verified request proves, against the secret in force:
+ *
+ * - `current`: it matched the secret in force (its last four, labelled
+ *   current when it was checked). A held request checked again with it
+ *   counts, whenever it arrived: the sender signed it with that secret.
+ * - `previous`: it arrived after the current secret was set and matched
+ *   one still accepted from before the roll, so the sender has not
+ *   switched yet.
+ * - `earlier`: it matched a secret that is no longer the current one,
+ *   checked before the roll. History, never proof of the secret now.
+ *
+ * `undefined` for a request that did not verify. A check names a key by
+ * its last four only, so two secrets ending alike would read alike.
+ */
+export type Proof = "current" | "previous" | "earlier";
+
+export const proofOf = (
+  secret: NonNullable<SourceOverview["secret"]>,
+  request: RequestListEntry,
+): Proof | undefined => {
+  const verification = request.verification;
+  if (verification?.status !== "verified") return undefined;
+  const verdict = verification.check.verdict;
+  if (verdict._tag !== "Verified") return "earlier";
+  const { key } = verdict;
+  if (key.standing === "current" && key.lastFour === secret.lastFour) {
+    return "current";
+  }
+  const sinceSet =
+    DateTime.toEpochMillis(request.receivedAt) >=
+    DateTime.toEpochMillis(secret.setAt);
+  return sinceSet &&
+    secret.previous.some((previous) => previous.lastFour === key.lastFour)
+    ? "previous"
+    : "earlier";
+};
+
+/** The last four of the key a verified request matched, if it did. */
+export const matchedKey = (request: RequestListEntry): string | undefined => {
+  const verdict = request.verification?.check.verdict;
+  return verdict?._tag === "Verified" ? verdict.key.lastFour : undefined;
+};
+
+/**
+ * Where a verifying source's setup stands, which decides what leads its
+ * screen and the word in its head. Read from the source and the sender's
+ * newest requests (newest first, as `SourceEvents` reads them, with test
+ * events left out). The day's counts include test events, so they never
+ * decide a state; they only tell `Waiting` that something came. Never read
+ * from how the person arrived either: a provider connected by sign-in and
+ * one set up by hand read alike, since neither the address nor the secret
+ * says whether the provider sends to it.
+ *
+ * Only a webhook that verified with the secret in force (`proofOf`)
+ * certifies it. One verified before a roll is history: the provider may
+ * never have been given the new secret.
+ *
+ * - `NeedsSecret`: it has no secret, so every webhook from it fails.
+ *   `arrived` says whether the sender has reached the address yet.
+ * - `Waiting`: it has a secret and nothing from the sender has verified
+ *   with it. `earlier` is the sender's newest, when one came before the
+ *   current secret was set (failed, or verified with an older secret),
+ *   or was not checked; `tests` whether test events have come, which
+ *   never count.
+ * - `Previous`: the sender's newest verified with a previous secret still
+ *   accepted after a roll. It passes until `acceptedUntil`, then fails.
+ * - `Rejected`: the sender's newest arrived with the current secret set
+ *   and failed. `verifiedBefore` says whether an older one passed with
+ *   this secret, so a regression reads apart from a setup never finished.
+ * - `Verified`: a webhook from the sender verified with the current
+ *   secret. `newest` is the sender's newest, which is `proven` only when
+ *   it is that one: one not checked while the check was off, or one from
+ *   before the secret, is never called verified.
+ */
+export type Progress =
+  | { readonly _tag: "NeedsSecret"; readonly arrived: boolean }
+  | {
+      readonly _tag: "Waiting";
+      readonly earlier: RequestListEntry | undefined;
+      readonly tests: boolean;
+    }
+  | {
+      readonly _tag: "Previous";
+      readonly newest: RequestListEntry;
+      readonly lastFour: string;
+      readonly acceptedUntil: DateTime.Utc | undefined;
+    }
+  | {
+      readonly _tag: "Rejected";
+      readonly newest: RequestListEntry;
+      readonly verifiedBefore: boolean;
+    }
+  | {
+      readonly _tag: "Verified";
+      readonly newest: RequestListEntry;
+      readonly proven: boolean;
+    };
+
+export const progress = (
+  source: SourceOverview,
+  recent: ReadonlyArray<RequestListEntry>,
+): Progress => {
+  const sent = recent.filter((request) => !request.test);
+  const secret = source.secret;
+  if (secret === null) return { _tag: "NeedsSecret", arrived: sent.length > 0 };
+  const newest = sent[0];
+  if (newest === undefined) {
+    return {
+      _tag: "Waiting",
+      earlier: undefined,
+      tests:
+        recent.some((request) => request.test) || source.counts.received > 0,
+    };
+  }
+  const proves = (request: RequestListEntry) =>
+    proofOf(secret, request) === "current";
+  // A rejection before the current secret was set says nothing of it.
+  const withThisSecret =
+    DateTime.toEpochMillis(newest.receivedAt) >=
+    DateTime.toEpochMillis(secret.setAt);
+  if (newest.verification?.status === "failed" && withThisSecret) {
+    return {
+      _tag: "Rejected",
+      newest,
+      verifiedBefore: sent.slice(1).some(proves),
+    };
+  }
+  if (proofOf(secret, newest) === "previous") {
+    const lastFour = matchedKey(newest) ?? "";
+    return {
+      _tag: "Previous",
+      newest,
+      lastFour,
+      acceptedUntil: secret.previous.find(
+        (previous) => previous.lastFour === lastFour,
+      )?.acceptedUntil,
+    };
+  }
+  if (sent.some(proves)) {
+    return { _tag: "Verified", newest, proven: proves(newest) };
+  }
+  return {
+    _tag: "Waiting",
+    earlier: newest,
+    tests: recent.some((request) => request.test),
+  };
+};
+
+/**
+ * Whether its setup is done, so what only setting it up needs (the
+ * secret's form, a test event) folds away: a webhook from the sender
+ * verified with the secret in force.
+ */
+export const setUp = (progress: Progress | undefined): boolean =>
+  progress?._tag === "Verified";
+
+/**
+ * Whether every request held now is a test event, so the head never says
+ * `Held` for failures Durablehooks made on purpose: true only when the
+ * newest failures read (`failures`, newest first) include every one held
+ * now, and each held one is a test. Anything not seen is taken as real.
+ */
+export const heldOnlyTests = (
+  source: SourceOverview,
+  failures: ReadonlyArray<RequestListEntry> | undefined,
+): boolean => {
+  if (failures === undefined || source.heldNow.count === 0) return false;
+  if (source.heldNow.more) return false;
+  const held = failures.filter((request) => request.held);
+  return (
+    held.length >= source.heldNow.count && held.every((request) => request.test)
+  );
+};
+
+/**
+ * The checks a person can make at the provider while nothing has come:
+ * where its endpoint is kept, that it sends to this address, signs with
+ * the secret set here, and sends at all. Said as checks, not as steps to
+ * add one: a provider connected by sign-in already has its endpoint, and
+ * a second would send everything twice. Where the preset says where each
+ * is found, that is the check's detail; for a source written out as a
+ * pattern, whose sender is not known, there is none.
+ */
+export interface SenderCheck {
+  /** Stable, for a key and a test. */
+  readonly id: "endpoint" | "secret" | "event";
+  readonly title: string;
+  readonly detail: string | undefined;
+}
+
+/**
+ * Where the provider lists its endpoints, as a check's detail says it:
+ * the preset's `addressAt` up to the control that adds one (`In Polar:
+ * Settings, Webhooks`), so a person who has one is sent to look at it,
+ * not to add another. `undefined` where `addressWhere` is.
+ */
+export const endpointsWhere = (
+  verify: SourceVerify | null,
+): string | undefined => {
+  const preset = verify?.preset ?? null;
+  if (preset === null || !isPresetName(preset.name)) return undefined;
+  const at = Presets.presetOf(preset.name).addressAt;
+  if (at === undefined) return undefined;
+  const parts = at.split(", ");
+  const adds = parts.findIndex((part) => /^(Add|Create)\b/.test(part));
+  const listed = (adds <= 0 ? parts : parts.slice(0, adds)).join(", ");
+  // A parenthesis the cut left open goes, with what it began.
+  const open = listed.indexOf(" (");
+  const place =
+    open >= 0 && !listed.slice(open).includes(")")
+      ? listed.slice(0, open)
+      : listed;
+  return `In ${preset.title}: ${place}`;
+};
+
+export const senderChecks = (
+  verify: SourceVerify | null,
+  secret: NonNullable<SourceOverview["secret"]>,
+): ReadonlyArray<SenderCheck> => {
+  const provider = providerOf(verify);
+  const named = verify?.preset != null;
+  return [
+    {
+      id: "endpoint",
+      title: named
+        ? `One endpoint at ${provider} sends to this address`
+        : "One endpoint sends to this address",
+      detail: endpointsWhere(verify),
+    },
+    {
+      id: "secret",
+      title: `Its ${secretLabel(verify).toLowerCase()} ends ${secret.lastFour}`,
+      detail: secretTip(verify),
+    },
+    {
+      id: "event",
+      title: named
+        ? `${provider} has sent an event to it`
+        : "An event was sent",
+      detail: undefined,
+    },
+  ];
+};
+
 const isPresetName = Schema.is(Presets.PresetName);
 
 /**
@@ -355,18 +600,48 @@ export const standing = (source: SourceOverview): Standing => {
 };
 
 /**
- * Only the detail page knows which requests came from outside the test
- * tool. Until that read completes, keep the configured policy. A failing
- * or held source still needs attention even if it verified once.
+ * A source's standing on its own screen, which alone knows which requests
+ * came from its sender (`progress`) and which held ones are test events
+ * (`heldOnlyTests`). Until those reads complete, the policy's standing.
+ * What routing or a missing secret says is said as it is. Then, most
+ * pressing first: the sender failing with the secret in force, webhooks
+ * from the sender held, a sender still on a previous secret, verified,
+ * and waiting. The day's counts never decide it here: they include test
+ * events, and a fault sent on purpose is not the source failing.
  */
-export const standingWhileSetUp = (
-  standing: Standing,
-  steps: ReadonlyArray<Step> | undefined,
+export const standingOnScreen = (
+  source: SourceOverview,
+  progress: Progress | undefined,
+  heldTests: boolean,
 ): Standing => {
-  if (standing.fix !== null || steps === undefined) return standing;
-  return steps.some((step) => step.id === "verified" && step.done)
-    ? { tone: "success", label: "Verified", fix: null }
-    : { tone: "none", label: "Awaiting verification", fix: null };
+  const policy = standing(source);
+  if (progress === undefined) return policy;
+  if (
+    policy.fix === "route" ||
+    policy.fix === "verify" ||
+    policy.fix === "secret"
+  ) {
+    return policy;
+  }
+  if (progress._tag === "Rejected") {
+    return { tone: "destructive", label: "Failing", fix: "open" };
+  }
+  if (source.heldNow.count > 0 && !heldTests) {
+    return {
+      tone: "warning",
+      label: `Held ${Format.capped(source.heldNow)}`,
+      fix: "open",
+    };
+  }
+  switch (progress._tag) {
+    case "Verified":
+      return { tone: "success", label: "Verified", fix: null };
+    case "Previous":
+      return { tone: "warning", label: "Previous secret", fix: null };
+    case "NeedsSecret":
+    case "Waiting":
+      return { tone: "warning", label: "Awaiting verification", fix: null };
+  }
 };
 
 /**

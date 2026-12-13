@@ -2,6 +2,12 @@
  * A browser talks to Acme as GitHub or Polar, through the real Workers and
  * Distilled. Only the mock provider knows the key obtained at registration.
  * Each provider must reject a changed body and deliver the original once.
+ *
+ * Signing in lands on the source's screen at `#test-event`: the test
+ * event's form is open, nothing is sent by landing, and the screen waits
+ * for the provider, as a test event never counts. Once the provider's
+ * signed webhook arrives, its delivery leads, and the tampered one held
+ * before it stays said in the head.
  */
 import { expect } from "e2e";
 import { Effect, Schema } from "effect";
@@ -119,6 +125,25 @@ for (const provider of ["github", "polar"] as const) {
         expect(yield* page.address).toBe(
           new URL(path).pathname + "/sources/" + provider,
         );
+        // Landed: waiting for the provider, the test event's form open
+        // and nothing sent, and no word of test events, as none came.
+        yield* page.shows("[data-slot=source-waiting]", "20 seconds");
+        yield* page.says(
+          "Waiting for " + (provider === "github" ? "GitHub" : "Polar"),
+        );
+        yield* page.shows("[data-slot=test-event-form]");
+        expect(yield* page.visible("[data-slot=test-event-form]")).toBe(true);
+        expect(yield* page.visible("[data-slot=test-result]")).toBe(false);
+        expect(yield* page.visible("[data-slot=test-explanation]")).toBe(false);
+        expect(yield* page.text("[data-slot=source-standing]")).toBe(
+          "Awaiting verification",
+        );
+        const posted = (yield* page.requests).filter(
+          (request) =>
+            request.method === "POST" &&
+            request.url.includes("/sources/" + provider + "/test"),
+        );
+        expect(posted).toEqual([]);
         expect((yield* emit(true)).status).toBe(401);
         const sent = yield* emit(false);
         expect(sent.status).toBe(200);
@@ -132,6 +157,12 @@ for (const provider of ["github", "polar"] as const) {
           sent.text,
         );
         expect(first?.headers["x-durablehooks-verified"]).toBe("true");
+        // The provider's own signed webhook is what verifies the setup,
+        // and its response leads; the tampered one it sent first is
+        // really held, so the head says so rather than Verified.
+        yield* page.shows("[data-slot=source-delivery]", "30 seconds");
+        yield* page.shows("[data-slot=source-failures]");
+        expect(yield* page.text("[data-slot=source-standing]")).toBe("Held 1");
       }),
     { timeout: 120000 },
   );

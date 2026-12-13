@@ -1,39 +1,61 @@
 /**
  * One source (`/env/:id/sources/:source`, docs/signatures.md, "The
- * dashboard"): where its webhooks come from and how they are verified.
- * Its head is its name, what it verifies as and how it stands, as badges,
- * and the address to give its provider, said once, with a copy button.
+ * dashboard"): what arrived from its sender, what needs fixing, and where
+ * it goes. Its head is its name, what it verifies as and how it stands,
+ * as badges, and the address to give its provider, said once, with a copy
+ * button.
  *
- * - For a source that verifies: the steps that connect its provider,
- *   marked done from what the environment can see (`SourceSetup.steps`),
- *   each open step with what it needs under it, so the next thing to do
- *   is the first thing on the screen, at a phone's width too:
- *   1. the address, with where it goes at the provider (the preset's
- *      `addressAt`), drawn here instead of under the name until a webhook
- *      from the provider has come;
- *   2. the secret's form itself (`SecretSection`, embedded), with where
- *      the provider shows it, while there is none;
- *   3. a webhook from the provider verified: waiting for one, or the
- *      newest that failed and why.
- *   Gone once all three are done. A test event never ticks a step: it is
- *   signed here with the very secret it is checked with, so it says
- *   nothing of what the provider was given. Once the source has a secret,
- *   the secret's section (rolled or removed there) is beside the facts.
- *   **Send test event** (`TestEventSection`) only once it can be signed:
- *   a source with no secret would send it unsigned, to fail. What it
- *   holds, with **Check N again** (`CheckHeldSection`), and its last
- *   failures.
- * - In report mode: the lines that hold failures instead.
- * - For a source that does not verify: what to add to the config file,
- *   and the command that applies it. Verification is routing, and routing
- *   is the config file's: this screen never changes it.
+ * For a source that verifies, what leads the main column is where its
+ * setup stands (`SourceSetup.progress`), read from the sender's newest
+ * requests and never from how the person got here: a provider connected
+ * by sign-in lands on `#test-event`, but neither that, nor the address,
+ * nor a secret says the provider sends to it.
+ *
+ * - No secret: the steps that connect its provider (`SourceSetup.steps`),
+ *   each open step with what it needs under it: the address and where it
+ *   goes at the provider, until the sender has reached it, then the
+ *   secret's form itself (`SecretSection`, embedded). Every webhook fails
+ *   until then, which the secret's step says.
+ * - A secret, and nothing from the sender verified with it: waiting for
+ *   the sender, with the checks a person can make at the provider folded
+ *   under it (`SourceSetup.senderChecks`). They are checks, never "add an
+ *   endpoint": one connected by sign-in already has one, and is told
+ *   nothing untrue. A test event is offered below, never as progress: it
+ *   is signed here with the very secret it is checked with.
+ * - The sender still signing with a previous secret after a roll: until
+ *   when that one is accepted, and the secret to give the provider.
+ * - The sender's newest failing with the secret in force: why, linked to
+ *   it, and the way to put it right, which the failures below do not
+ *   repeat.
+ * - Verified, with the secret in force: the sender's newest, with each
+ *   destination's response (`SourceDelivery.ts`), once it is the one
+ *   that verified. A success before a roll certifies nothing now.
+ *
+ * The head's word is read from the same evidence
+ * (`SourceSetup.standingOnScreen`), never from the day's counts, which
+ * include test events: faults sent on purpose never make it Failing, and
+ * requests held that are all test events never make it Held or lead.
+ *
+ * What the sender's webhooks hold comes next, ahead of a verified newest,
+ * as it is the work:
+ * its last failures, with **Check N again** (`CheckHeldSection`) once there
+ * is a secret to check with. Failures that hold nothing are history, at the
+ * foot. In report mode, the lines that hold failures instead. A source
+ * that does not verify is told what to add to the config file, and the
+ * command that applies it: verification is routing, and this screen never
+ * changes it.
+ *
+ * What only setting up needs folds away, with a control that stays:
+ * **Send test event** (`TestEventSection`), offered once an event can be
+ * signed, and the secret's form behind **Manage secret**. A link to
+ * `#test-event` or `#secret` opens its section (`Linked.ts`), and nothing
+ * more: nothing is sent and no secret is shown.
  *
  * Each fact once: how many are held is the head's standing (and the
  * button's count), how it verifies and in which mode its badges, so the
- * facts beside the sections are only what the head does not say, with the
- * newest webhook from the provider, its verdict and where its deliveries
- * stand, which opens its timeline. The commands that do from `dh` what its
- * buttons do are in one folded `CLI` disclosure at the foot of the screen
+ * facts beside the sections are only what the head and the lead do not
+ * say. The commands that do from `dh` what its buttons do are in one
+ * folded `CLI` disclosure at the foot of the screen
  * (`components/CliCommands.ts`).
  *
  * Everything is read from the sources' overview, its newest requests from
@@ -62,13 +84,14 @@ import { buttonVariants } from "#ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
+import { Disclosure, DisclosureSummary } from "#ui/disclosure";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import { FlowAddress } from "#ui/flow";
 import { TextLink } from "#ui/link";
 import { InfoTip } from "#ui/tooltip";
-import { allDone, Step, StepBody, Steps, StepTitle } from "#ui/steps";
+import { Step, StepBody, Steps, StepTitle } from "#ui/steps";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
 import { CliCommands } from "../../components/CliCommands.ts";
 import { Copyable } from "../../components/Copyable.ts";
@@ -182,26 +205,55 @@ export const SourcePageNoDeps = Html.component({
           }),
         );
 
-    const waiting = (text: string) =>
-      Status(h, { class: cn("text-muted-foreground") }).children(
-        Dot(h, { tone: "warning", class: cn("animate-pulse") }),
-        text,
-      );
-
     const requestHref = (requestId: RequestListEntry["id"]) =>
       href(AppRoute.Request({ params: { environmentId, requestId } }));
 
+    /** Why a request failed, in the signatures context's words. */
+    const whyFailed = (request: RequestListEntry) => {
+      const verification = request.verification;
+      const reason =
+        verification === null
+          ? undefined
+          : Verdict.reasonOf(verification.check);
+      return reason === undefined || verification === null
+        ? "Not verified"
+        : Verdict.reasonText(reason, verification.scheme);
+    };
+
     /**
-     * What an open step needs, under its title. The last waits for the
-     * secret: until it is set, every webhook fails.
+     * A request of the sender's, as a line that opens it: its mark, what
+     * is said of it, and when it came.
      */
-    const stepBody = (
-      source: SourceOverview,
-      step: SourceSetup.Step,
-      newest: RequestListEntry | undefined,
-      failuresFirst: boolean,
-    ) => {
-      const provider = SourceSetup.providerOf(source.verify);
+    const requestLine = (request: RequestListEntry, text: string) =>
+      h.a
+        .attrs({
+          "data-slot": "newest-from-sender",
+          href: requestHref(request.id),
+          title: Format.moment(request.receivedAt),
+        })
+        .class(
+          cn(
+            "flex min-w-0 items-start gap-2 text-sm text-foreground no-underline hover:underline",
+          ),
+        )
+        .children(
+          VerdictMark(h, request.verification, { class: cn("mt-0.5") }),
+          h.span
+            .class(cn("min-w-0 flex-1"))
+            .children(
+              text,
+              h.span
+                .class(cn("text-muted-foreground"))
+                .children(` · ${Format.ago(now, request.receivedAt)}`),
+            ),
+        );
+
+    /**
+     * What an open step needs, under its title: the address and where it
+     * goes, or the secret's form, with what becomes of every webhook
+     * until it is set.
+     */
+    const stepBody = (source: SourceOverview, step: SourceSetup.Step) => {
       switch (step.id) {
         case "address": {
           const where = SourceSetup.addressWhere(source.verify);
@@ -216,8 +268,14 @@ export const SourcePageNoDeps = Html.component({
                 .children(where),
           );
         }
-        case "secret":
+        case "secret": {
+          const alert = SourceSetup.alertOf(source);
           return StepBody(h).children(
+            alert?._tag === "Unsecured" &&
+              h.p
+                .attr("data-slot", "source-alert")
+                .class(cn("mt-0.5 text-sm text-destructive"))
+                .children(SourceSetup.alertText(source, alert)),
             SecretSection(h, {
               key: "step-secret",
               props: {
@@ -231,66 +289,17 @@ export const SourcePageNoDeps = Html.component({
               },
             }),
           );
-        case "verified": {
-          if (source.secret === null) return false;
-          // The newest from the provider failed: why, unless the failures
-          // lead the screen and say it already.
-          if (newest !== undefined) {
-            const verification = newest.verification;
-            const reason =
-              verification === null
-                ? undefined
-                : Verdict.reasonOf(verification.check);
-            return (
-              !failuresFirst &&
-              StepBody(h, { class: cn("mt-2") }).children(
-                h.a
-                  .attrs({
-                    "data-slot": "newest-from-sender",
-                    href: requestHref(newest.id),
-                  })
-                  .class(
-                    cn(
-                      "flex min-w-0 items-start gap-2 text-sm text-foreground no-underline hover:underline",
-                    ),
-                  )
-                  .children(
-                    VerdictMark(h, verification, { class: cn("mt-0.5") }),
-                    h.span
-                      .class(cn("min-w-0 text-muted-foreground"))
-                      .children(
-                        reason === undefined || verification === null
-                          ? "Not verified"
-                          : Verdict.reasonText(reason, verification.scheme),
-                      ),
-                  ),
-              )
-            );
-          }
-          return StepBody(h, { class: cn("mt-2") }).children(
-            h.div
-              .attrs({ role: "status", "aria-live": "polite" })
-              .class(cn("flex min-w-0 flex-wrap items-center gap-1 text-sm"))
-              .children(
-                waiting(`Waiting for ${provider}…`),
-                InfoTip(h, {
-                  key: "tests-tip",
-                  props: {
-                    text: "A test event is signed by Durablehooks with this secret, so it does not show the provider is set up",
-                    label: "Why a test event does not count",
-                  },
-                }),
-              ),
-          );
         }
+        case "verified":
+          // Reached once there is a secret to check with.
+          return false;
       }
     };
 
+    // No secret yet: the steps, the first undone one open.
     const setup = (
       source: SourceOverview,
       steps: ReadonlyArray<SourceSetup.Step>,
-      newest: RequestListEntry | undefined,
-      failuresFirst: boolean,
     ) =>
       Card(h, { class: cn("overflow-hidden") })
         .attr("data-slot", "connect-source")
@@ -307,7 +316,6 @@ export const SourcePageNoDeps = Html.component({
           CardContent(h).children(
             Steps(h, { label: `Connect ${name}` }).children(
               steps.map((step, index) => {
-                // The last is reached once there is a secret to check with.
                 const upcoming =
                   step.id === "verified" && source.secret === null;
                 return Step(h, { number: index + 1, done: step.done, upcoming })
@@ -321,24 +329,193 @@ export const SourcePageNoDeps = Html.component({
                         upcoming,
                       }),
                     ),
-                    !step.done && stepBody(source, step, newest, failuresFirst),
-                    step.id === "verified" &&
-                      !step.done &&
-                      source.secret !== null &&
-                      AsyncResult.isSuccess(h.queries.recent) &&
-                      newest === undefined &&
-                      source.counts.received > 0 &&
-                      h.p
-                        .attr("data-slot", "test-explanation")
-                        .class(cn("mt-2 text-sm text-muted-foreground"))
-                        .children(
-                          `Test events check your handler. Send a webhook from ${SourceSetup.providerOf(source.verify)} to finish setup.`,
-                        ),
+                    !step.done && stepBody(source, step),
                   );
               }),
             ),
           ),
         );
+
+    /**
+     * The checks a person can make at the provider, folded: offered where
+     * nothing from it verifies, as checks a person connected by sign-in
+     * can make too, never as an endpoint to add.
+     */
+    const senderChecks = (
+      source: SourceOverview,
+      secret: NonNullable<SourceOverview["secret"]>,
+    ) =>
+      Disclosure(h, { class: cn("text-sm") })
+        .attr("data-slot", "sender-checks")
+        .children(
+          DisclosureSummary(h).children(
+            `Check the endpoint at ${SourceSetup.providerOf(source.verify)}`,
+          ),
+          h.ul.class(cn("mt-3 flex flex-col gap-2.5 border-l pl-4")).children(
+            SourceSetup.senderChecks(source.verify, secret).map((check) =>
+              h.li
+                .key(check.id)
+                .attr("data-check", check.id)
+                .class(cn("min-w-0"))
+                .children(
+                  h.p.class(cn("text-foreground")).children(check.title),
+                  check.detail !== undefined &&
+                    h.p
+                      .class(cn("mt-0.5 text-xs text-muted-foreground"))
+                      .children(check.detail),
+                ),
+            ),
+          ),
+        );
+
+    /**
+     * A secret, and nothing from the sender verified with it yet: waiting
+     * is the state, said first, and live. What came before the secret is
+     * linked; test events, which never count, are said apart.
+     */
+    const waitingFor = (
+      source: SourceOverview,
+      secret: NonNullable<SourceOverview["secret"]>,
+      progress: Extract<SourceSetup.Progress, { _tag: "Waiting" }>,
+    ) => {
+      const provider = SourceSetup.providerOf(source.verify);
+      const earlier = progress.earlier;
+      return Card(h)
+        .attr("data-slot", "source-waiting")
+        .children(
+          CardHeader(h).children(
+            h.span
+              .attrs({ role: "status", "aria-live": "polite" })
+              .class(cn("flex min-w-0 items-center gap-2"))
+              .children(
+                Dot(h, { tone: "warning", class: cn("animate-pulse") }),
+                CardTitle(h).children(`Waiting for ${provider}`),
+              ),
+            h.span.class(cn("flex-1")),
+            TextLink(h, { href: verifyingDocs, class: cn("text-xs") }).children(
+              "Docs",
+            ),
+          ),
+          CardContent(h, { class: cn("flex flex-col gap-3") }).children(
+            earlier !== undefined && requestLine(earlier, earlierText(earlier)),
+            progress.tests &&
+              h.p
+                .attr("data-slot", "test-explanation")
+                .class(cn("text-sm text-muted-foreground"))
+                .children(
+                  `Test events check your handler. Send a webhook from ${provider} to finish setup.`,
+                ),
+            senderChecks(source, secret),
+          ),
+        );
+    };
+
+    /**
+     * What the sender's newest says while waiting, when it came before
+     * the secret in force: a failure, a success with a secret since
+     * replaced (history, never proof of this one), or not checked.
+     */
+    const earlierText = (earlier: RequestListEntry) => {
+      const key = SourceSetup.matchedKey(earlier);
+      return earlier.verification?.status === "failed"
+        ? "Failed before this secret was set"
+        : earlier.verification?.status === "verified"
+          ? `Verified with ending ${key ?? "…"}, before this secret was set`
+          : "Not checked";
+    };
+
+    /**
+     * The sender's newest verified with the secret this one replaced,
+     * still accepted: it passes until then and fails after, so the
+     * provider is still to be given the new one.
+     */
+    const onPrevious = (
+      source: SourceOverview,
+      secret: NonNullable<SourceOverview["secret"]>,
+      progress: Extract<SourceSetup.Progress, { _tag: "Previous" }>,
+    ) => {
+      const provider = SourceSetup.providerOf(source.verify);
+      return Card(h)
+        .attr("data-slot", "source-previous")
+        .children(
+          CardHeader(h).children(
+            Dot(h, { tone: "warning" }),
+            CardTitle(h).children("Signed with the previous secret"),
+            h.span.class(cn("flex-1")),
+            TextLink(h, { href: verifyingDocs, class: cn("text-xs") }).children(
+              "Docs",
+            ),
+          ),
+          CardContent(h, { class: cn("flex flex-col gap-3") }).children(
+            requestLine(
+              progress.newest,
+              `Verified with previous ending ${progress.lastFour}`,
+            ),
+            h.p
+              .attr("data-slot", "previous-until")
+              .class(cn("text-sm text-muted-foreground"))
+              .children(
+                progress.acceptedUntil === undefined
+                  ? `Give ${provider} the secret ending ${secret.lastFour}.`
+                  : `Accepted until ${Format.moment(progress.acceptedUntil)}. Give ${provider} the secret ending ${secret.lastFour} before then.`,
+              ),
+            senderChecks(source, secret),
+          ),
+        );
+    };
+
+    /**
+     * The sender's newest failed with the secret in force: why, linked to
+     * it, the provider's hint, and the way to put it right.
+     */
+    const rejected = (
+      source: SourceOverview,
+      secret: NonNullable<SourceOverview["secret"]>,
+      progress: Extract<SourceSetup.Progress, { _tag: "Rejected" }>,
+    ) => {
+      const { newest } = progress;
+      const verification = newest.verification;
+      const reason =
+        verification === null
+          ? undefined
+          : Verdict.reasonOf(verification.check);
+      const hint =
+        reason === undefined || verification === null
+          ? undefined
+          : Verdict.hintOf(reason, verification.scheme);
+      return Card(h)
+        .attr("data-slot", "source-rejected")
+        .children(
+          CardHeader(h).children(
+            Dot(h, { tone: "destructive" }),
+            CardTitle(h).children(
+              progress.verifiedBefore
+                ? "Stopped verifying"
+                : "Failing verification",
+            ),
+            h.span.class(cn("flex-1")),
+            TextLink(h, { href: verifyingDocs, class: cn("text-xs") }).children(
+              "Docs",
+            ),
+          ),
+          CardContent(h, { class: cn("flex flex-col gap-3") }).children(
+            requestLine(newest, whyFailed(newest)),
+            hint !== undefined &&
+              h.p
+                .class(cn("text-sm text-muted-foreground"))
+                .children(hint.replaceAll("`", "")),
+            reason !== undefined &&
+              Verdict.secretCouldFix(reason) &&
+              h.div.children(
+                h.a
+                  .class(buttonVariants({ size: "sm" }))
+                  .attrs({ href: "#secret", "data-slot": "fix-secret" })
+                  .children("Roll secret"),
+              ),
+            senderChecks(source, secret),
+          ),
+        );
+    };
 
     // The line to add and the command that applies it: the file's name
     // and the command say what each is.
@@ -464,7 +641,7 @@ export const SourcePageNoDeps = Html.component({
     // Its last failures, held or delivered anyway, each row marked which.
     // How many are held is the head's standing and the button's, so the
     // title carries no count.
-    const held = (source: SourceOverview) =>
+    const held = (source: SourceOverview, shown?: RequestListEntry["id"]) =>
       Card(h, { class: cn("overflow-hidden") })
         .attrs({ id: "failures", "data-slot": "source-failures" })
         .children(
@@ -485,8 +662,11 @@ export const SourcePageNoDeps = Html.component({
               .children("See all"),
           ),
           // Report mode, and a source that no longer verifies, hold
-          // nothing new, but what was held before is still held.
-          (source.verify?.mode === "enforce" || source.heldNow.count > 0) &&
+          // nothing new, but what was held before is still held. With no
+          // secret to check them with, every one would fail again: the
+          // secret's step comes first.
+          (source.verify === null || source.secret !== null) &&
+            (source.verify?.mode === "enforce" || source.heldNow.count > 0) &&
             CheckHeldSection(h, {
               props: {
                 environmentId,
@@ -498,12 +678,16 @@ export const SourcePageNoDeps = Html.component({
           AsyncResult.match(h.queries.failures, {
             onInitial: () => Loading(h, { shape: "table" }),
             onFailure: (failed) => Problem(h, failureOf(failed)),
-            onSuccess: ({ value: page }) =>
-              page.items.length === 0
+            onSuccess: ({ value: page }) => {
+              // The one the lead already says is not said again.
+              const rows = page.items.filter((item) => item.id !== shown);
+              return page.items.length === 0
                 ? State(h, { title: "Nothing has failed" })
-                : Table(h).children(
-                    TableBody(h).children(page.items.map(failureRow)),
-                  ),
+                : rows.length > 0 &&
+                    Table(h).children(
+                      TableBody(h).children(rows.map(failureRow)),
+                    );
+            },
           }),
         );
 
@@ -696,36 +880,91 @@ export const SourcePageNoDeps = Html.component({
     const screen = (source: SourceOverview) => {
       const alert = SourceSetup.alertOf(source);
       const verify = source.verify;
-      // Held or failing, what it held leads the screen: that is the work.
-      const failuresFirst = alert !== undefined && alert._tag !== "Unsecured";
       const recent = h.queries.recent;
-      const newest = AsyncResult.isSuccess(recent)
-        ? SourceSetup.fromSender(recent.value.items)
+      const items = AsyncResult.isSuccess(recent)
+        ? recent.value.items
         : undefined;
+      const newest =
+        items === undefined ? undefined : SourceSetup.fromSender(items);
+      const progress =
+        verify !== null && items !== undefined
+          ? SourceSetup.progress(source, items)
+          : undefined;
       const delivery =
         newest !== undefined &&
         !newest.held &&
         source.destinations.length > 0 &&
-        (verify === null || newest.verification?.status === "verified")
+        (verify === null || (progress?._tag === "Verified" && progress.proven))
           ? newest
           : undefined;
-      const read =
-        verify !== null && AsyncResult.isSuccess(recent)
-          ? SourceSetup.steps(source, recent.value.items)
-          : undefined;
-      const steps = read !== undefined && !allDone(read) ? read : undefined;
       // The address goes in its step while that is open, and is said once.
       const addressInStep =
-        steps?.some((step) => step.id === "address" && !step.done) === true;
-      const standing = SourceSetup.standingWhileSetUp(
-        SourceSetup.standing(source),
-        read,
+        progress?._tag === "NeedsSecret" && !progress.arrived;
+      // Failures sent on purpose are history: the head never says Held
+      // or Failing for test events alone.
+      const heldTests = SourceSetup.heldOnlyTests(
+        source,
+        AsyncResult.isSuccess(h.queries.failures)
+          ? h.queries.failures.value.items
+          : undefined,
       );
-      const setupOf = () =>
-        verify === null
-          ? notVerifying().key("setup")
-          : steps !== undefined &&
-            setup(source, steps, newest, failuresFirst).key("setup");
+      const standing = SourceSetup.standingOnScreen(
+        source,
+        progress,
+        heldTests,
+      );
+      // What the sender's webhooks hold, or the sender failing now, is
+      // the work: it leads.
+      const attention =
+        (source.heldNow.count > 0 && !heldTests) ||
+        progress?._tag === "Rejected";
+      // The request the lead names, which the failures do not repeat.
+      const shown =
+        progress?._tag === "Rejected" ? progress.newest.id : undefined;
+      // Failures that hold nothing are history, said only if there are any.
+      const history =
+        !attention &&
+        AsyncResult.isSuccess(h.queries.failures) &&
+        h.queries.failures.value.items.length > 0;
+      const secret = source.secret;
+      const lead = () => {
+        if (verify === null) return notVerifying().key("setup");
+        if (progress === undefined) return false;
+        switch (progress._tag) {
+          case "NeedsSecret":
+            return setup(source, SourceSetup.steps(source, items ?? [])).key(
+              "setup",
+            );
+          case "Waiting":
+            return (
+              secret !== null &&
+              waitingFor(source, secret, progress).key("waiting")
+            );
+          case "Previous":
+            return (
+              secret !== null &&
+              onPrevious(source, secret, progress).key("previous")
+            );
+          case "Rejected":
+            return (
+              secret !== null &&
+              rejected(source, secret, progress).key("rejected")
+            );
+          case "Verified":
+            return (
+              delivery !== undefined &&
+              deliveredTo(source, delivery).key("delivered")
+            );
+        }
+      };
+      // The newest from the sender in the facts, where nothing above says
+      // it: not while waiting or failing, whose card links it.
+      const latestInFacts =
+        delivery === undefined &&
+        progress?._tag !== "Waiting" &&
+        progress?._tag !== "Previous" &&
+        progress?._tag !== "Rejected" &&
+        progress?._tag !== "NeedsSecret";
       return [
         // The source, what it verifies as and how it stands: the badges
         // say it, and the address under them is the one fact more.
@@ -751,7 +990,7 @@ export const SourcePageNoDeps = Html.component({
                   .attrs({ "data-slot": "provider", title: "Verifies with" })
                   .children(SourceSetup.schemeTitle(verify)),
             verify?.mode === "report" &&
-              (standing.fix !== null || read !== undefined) &&
+              (standing.fix !== null || progress !== undefined) &&
               Badge(h, { variant: "warning" }).children("Report mode"),
             // How it stands, in Connections' words.
             Status(h, {
@@ -762,11 +1001,11 @@ export const SourcePageNoDeps = Html.component({
           ],
         }),
         !addressInStep && addressRow("-mt-2 mb-4").key("address"),
-        // A source with no secret: what becomes of its webhooks, and what
-        // puts it right, which is in the other column. What it holds, or
-        // fails, leads the screen as a section of its own, with its count
-        // and its button, so it has no banner too.
+        // With no secret the steps say what becomes of its webhooks. If
+        // they cannot be drawn, because the sender's history could not be
+        // read, a banner says it, and leads to the form beside.
         alert?._tag === "Unsecured" &&
+          AsyncResult.isFailure(recent) &&
           Banner(h, {
             variant: "destructive",
             class: cn("items-center max-sm:items-start"),
@@ -784,10 +1023,10 @@ export const SourcePageNoDeps = Html.component({
                 .attr("href", "#secret")
                 .children(SourceSetup.fixWords("secret", "whole")),
             ),
-        // Keyed, as is everything around it that comes and goes: the
-        // banner above it goes once a source is put right, and an element
-        // that moved would be drawn anew, its sections with it, and what a
-        // person just did in them (a test event's result) would be gone.
+        // Keyed, as is everything around it that comes and goes: an
+        // element that moved would be drawn anew, its sections with it,
+        // and what a person just did in them (a test event's result)
+        // would be gone.
         h.div
           .key("columns")
           .class(
@@ -795,24 +1034,35 @@ export const SourcePageNoDeps = Html.component({
           )
           .children(
             h.div.class(cn("flex min-w-0 flex-1 flex-col gap-4")).children(
-              delivery !== undefined && deliveredTo(source, delivery),
-              failuresFirst && held(source).key("failures"),
               AsyncResult.isFailure(recent) &&
                 Problem(h, failureOf(recent)).key("sender-error"),
-              setupOf(),
+              // Held ahead of a verified newest: releasing them is the
+              // work, and the newest verifying says they may pass now.
+              attention &&
+                progress?._tag === "Verified" &&
+                held(source).key("failures"),
+              lead(),
+              attention &&
+                progress?._tag !== "Verified" &&
+                held(source, shown).key("failures"),
               verify?.mode === "report" &&
-                (standing.fix !== null || read !== undefined) &&
+                (standing.fix !== null || progress !== undefined) &&
                 reportMode(source).key("report"),
               signable(source) &&
                 TestEventSection(h, {
                   key: "test-event",
-                  props: { environmentId, source: name, verify, pushed },
+                  props: {
+                    environmentId,
+                    source: name,
+                    verify,
+                    recipients: source.destinations.map((destination) => ({
+                      name: destination,
+                      listen: listeners.has(destination),
+                    })),
+                    pushed,
+                  },
                 }),
-              // A source that stopped verifying keeps what it held, and
-              // the way to release it.
-              !failuresFirst &&
-                (verify !== null || source.heldNow.count > 0) &&
-                held(source).key("failures"),
+              history && held(source).key("history"),
               terminal(source),
             ),
             h.div
@@ -820,7 +1070,7 @@ export const SourcePageNoDeps = Html.component({
                 cn("flex w-88 min-w-0 shrink-0 flex-col gap-4 max-md:w-full"),
               )
               .children(
-                facts(source, delivery === undefined),
+                facts(source, latestInFacts),
                 // A missing secret normally goes in step two. If that
                 // history read fails the form must still be reachable.
                 (source.secret !== null ||

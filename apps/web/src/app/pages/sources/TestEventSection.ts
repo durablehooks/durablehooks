@@ -2,29 +2,42 @@
  * **Send test event**, on a source's screen (docs/signatures.md, "What a
  * person does"): one of the provider's events, built here in the browser
  * from its fixture (`@durablehooks/fixtures`), with fresh identifiers and
- * times, and sent to the environment, which signs it with the source's own
- * secret and receives it as any webhook, marked as a test. A fault makes
- * it fail its check on purpose: tampered, stale, unsigned, wrong secret.
+ * times, or a body the person writes, sent to the environment, which signs
+ * it with the source's own secret and receives it as any webhook, marked
+ * as a test. A fault makes it fail its check on purpose: tampered, stale,
+ * unsigned, wrong secret.
  *
- * The form is an event, a fault as a row of names (what each does is its
- * tooltip) and the button; how it is signed, and the header its
- * deliveries carry, are the title's tooltip. The answer is shown as a
- * request's page shows a verdict: its mark, the sentence, why it failed
- * when it did, and the check step by step, with a link to the request. A
- * fault that changed nothing says so; one that failed as asked needs no
- * word beyond the mark. It carries the Test mark, as its row does
- * everywhere: signed with the source's own secret, it passes whatever the
- * provider was given, so it never stands for a webhook from the provider.
+ * What is sent is one explicit choice, the Model's: **Built-in event**
+ * (the selected fixture, or the sample for a provider with none) or
+ * **Custom body**. Only the chosen one is read when the form is sent: a
+ * body typed and then left for an event stays in its field, hidden and
+ * disabled, and is never sent, and a custom body left empty is refused,
+ * never replaced by a sample. A custom body goes as JSON with no
+ * provider headers (`dh trigger -d` and **Edit and send** keep an event's
+ * headers). What is typed stays in the field: never in the Model, a
+ * message or a Command's arguments as plain text, all of which the
+ * devtools show, and the section is never restored with the page.
+ *
+ * Beside the button, before anything is sent, is what sending does: the
+ * destinations it is delivered to by name (or none, when routing sends
+ * it nowhere), held instead with a fault under `enforce`, delivered anyway
+ * under `report`, and that its deliveries are real, marked as a test.
+ * The answer is shown as a request's page shows a verdict: its mark, the
+ * sentence, why it failed when it did, and the check step by step, with a
+ * link to the request. A fault that changed nothing says so. It carries
+ * the Test mark, as its row does everywhere: signed with the source's own
+ * secret, it passes whatever the provider was given, so it never stands
+ * for a webhook from the provider.
  *
  * The source's screen draws this only once the event can be signed: a
- * verifying source with no secret would send it unsigned, to fail.
+ * verifying source with no secret would send it unsigned, to fail. A
+ * source that does not verify takes no fault (there is no check to fail),
+ * and `stale` only a scheme that signs a time.
  *
- * A source whose provider has no fixtures is sent the small sample `dh
- * trigger` sends. A source that does not verify takes no fault (there is
- * no check to fail), and `stale` only a scheme that signs a time.
- *
- * The form is read when it is sent, as every form here is; what came back
- * is kept until another is sent, and is not worth restoring with the page.
+ * It is folded until it is asked for: its head, **Send test event**,
+ * opens it, as does a link to `#test-event` (`Linked.ts`), where a
+ * provider's sign-in lands. Whether it is open is the Model's, so a link
+ * can open it; opening it sends nothing. Folded, it keeps what came back.
  */
 import { SourceVerify } from "@durablehooks/api/Sources";
 import { TestEventReceived } from "@durablehooks/api/TestEvents";
@@ -38,8 +51,8 @@ import { DateTime, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { cn } from "#lib/cn";
 import { Button, buttonVariants } from "#ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
 import { Code } from "#ui/code";
+import { Disclosure, DisclosureSummary } from "#ui/disclosure";
 import { inputVariants } from "#ui/input";
 import { Hint, Label } from "#ui/label";
 import { InfoTip } from "#ui/tooltip";
@@ -60,6 +73,7 @@ import {
 import { AppRoute, href } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
+import { linked } from "./Linked.ts";
 
 /** What the event choice is when the provider has no fixtures. */
 export const sampleEvent = "sample";
@@ -143,18 +157,34 @@ export const providerOf = (verify: SourceVerify | null): string | undefined => {
     : undefined;
 };
 
-const customBody = Schema.optionalKey(Schema.Redacted(Schema.String));
+/** The body of a custom test event: redacted wherever it travels. */
+const CustomBody = Schema.Redacted(Schema.String);
+
+/**
+ * What a person chose to send: one of the provider's events (or the
+ * sample, `sampleEvent`), or a body of their own.
+ */
+export const Payload = Schema.Union([
+  Schema.TaggedStruct("Event", { event: Schema.String }),
+  Schema.TaggedStruct("Custom", { body: CustomBody }),
+]);
+export type Payload = typeof Payload.Type;
+
+/** Which kind of payload the form sends, as the Model keeps the choice. */
+export const PayloadKind = Schema.Literals(["event", "custom"]);
+export type PayloadKind = typeof PayloadKind.Type;
+
 export const TestEventSectionMessage = UiSchema.TaggedEnum({
-  SubmittedTestEvent: {
-    body: customBody,
-    event: Schema.String,
-    fault: Schema.String,
-  },
+  SubmittedTestEvent: { payload: Payload, fault: Schema.String },
   SucceededSendTestEvent: {
     event: Schema.String,
     received: TestEventReceived,
   },
   FailedSendTestEvent: { message: Schema.String },
+  ToggledTestEvent: { open: Schema.Boolean },
+  LinkedTestEvent: {},
+  ChosePayload: { kind: PayloadKind },
+  ChoseFault: { fault: Schema.String },
 });
 
 const decodeSource = Schema.decodeUnknownEffect(SourceName);
@@ -167,11 +197,46 @@ export const sampleBody = (source: string, at: DateTime.Utc): string =>
     sentAt: DateTime.formatIso(at),
   });
 
+/** The headers a custom body is sent with: JSON, and nothing a provider adds. */
+export const customHeaders = { "content-type": "application/json" } as const;
+
 /**
- * Builds the event (a fixture of `provider`'s, with fresh identifiers, or
- * the sample) and sends it: the service signs it and receives it. The
- * request it makes is read again on the screens, pushed while the page is
- * Live, and otherwise by what this invalidates.
+ * Builds what is sent: the provider's fixture of `event`, with fresh
+ * identifiers, or the sample; a custom body as it was typed, with
+ * `customHeaders`. Exported so what reaches the API can be checked.
+ */
+export const buildPayload = Effect.fn("TestEventSection.buildPayload")(
+  function* (options: {
+    readonly source: string;
+    readonly provider: string | null;
+    readonly payload: Payload;
+  }) {
+    const { payload, provider, source } = options;
+    if (payload._tag === "Custom") {
+      return {
+        headers: { ...customHeaders },
+        body: Redacted.value(payload.body),
+      };
+    }
+    const fixture =
+      provider === null
+        ? Option.none()
+        : Fixtures.find(provider, payload.event);
+    if (Option.isSome(fixture)) {
+      const built = yield* Fixtures.build(fixture.value);
+      return { headers: { ...built.headers }, body: built.body };
+    }
+    return {
+      headers: { ...customHeaders },
+      body: sampleBody(source, yield* DateTime.now),
+    };
+  },
+);
+
+/**
+ * Builds the event and sends it: the service signs it and receives it.
+ * The request it makes is read again on the screens, pushed while the
+ * page is Live, and otherwise by what this invalidates.
  */
 export class SendTestEvent extends Command.Service<SendTestEvent>()(
   "sources/SendTestEvent",
@@ -180,8 +245,7 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
       environmentId: EnvironmentId,
       source: Schema.String,
       provider: Schema.NullOr(Schema.String),
-      event: Schema.String,
-      body: customBody,
+      payload: Payload,
       fault: Schema.NullOr(Fault),
       /** The page is Live: what this changes is pushed to it. */
       pushed: Schema.Boolean,
@@ -194,31 +258,20 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, source, provider, event, fault, body }) =>
+      return ({ environmentId, source, provider, payload, fault }) =>
         Effect.gen(function* () {
           const name = yield* decodeSource(source);
-          const fixture =
-            provider === null ? Option.none() : Fixtures.find(provider, event);
-          const built = Option.isSome(fixture)
-            ? yield* Fixtures.build(fixture.value)
-            : {
-                headers: { "content-type": "application/json" },
-                body: sampleBody(source, yield* DateTime.now),
-              };
+          const built = yield* buildPayload({ source, provider, payload });
           return yield* api.sources.test({
             params: { environmentId, source: name },
-            payload: {
-              body: body === undefined ? built.body : Redacted.value(body),
-              headers: { ...built.headers },
-              ...(fault === null ? {} : { fault }),
-            },
+            payload: { ...built, ...(fault === null ? {} : { fault }) },
           });
         }).pipe(
           Effect.provide(SecureRandom.layerWebCrypto),
           Effect.match({
             onSuccess: (received) =>
               TestEventSectionMessage.SucceededSendTestEvent({
-                event: body === undefined ? event : "custom",
+                event: payload._tag === "Custom" ? "custom" : payload.event,
                 received,
               }),
             onFailure: (error) =>
@@ -230,6 +283,38 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
     }),
   ).pipe(Layer.provide(DashboardApi.layer));
 }
+
+/** A destination a test event would reach, and whether `dh listen` takes it. */
+export const Recipient = Schema.Struct({
+  name: Schema.String,
+  listen: Schema.Boolean,
+});
+export type Recipient = typeof Recipient.Type;
+
+/**
+ * What sending does, said before it is sent: where it is delivered, by
+ * name, or why it goes nowhere. A fault under `enforce` is held; under
+ * `report` it is delivered anyway, marked as failed.
+ */
+export const consequence = (options: {
+  readonly recipients: ReadonlyArray<Recipient>;
+  readonly verify: SourceVerify | null;
+  readonly fault: boolean;
+}):
+  | { readonly _tag: "Delivers"; readonly anyway: boolean }
+  | { readonly _tag: "Held" }
+  | { readonly _tag: "Nowhere" } => {
+  const { recipients, verify, fault } = options;
+  if (verify !== null && fault && verify.mode === "enforce") {
+    return { _tag: "Held" };
+  }
+  if (recipients.length === 0) return { _tag: "Nowhere" };
+  return { _tag: "Delivers", anyway: verify !== null && fault };
+};
+
+/** A recipient as the line names it: `app via dh listen`. */
+export const recipientName = (recipient: Recipient): string =>
+  recipient.listen ? `${recipient.name} via dh listen` : recipient.name;
 
 /**
  * What the result's first line says: that it was sent, and how many
@@ -262,16 +347,37 @@ export const faultText = (received: TestEventReceived): string | null => {
     : null;
 };
 
+/** The classes of one choice in a segmented row of radios. */
+const segment = cn(
+  "inline-flex h-7 cursor-pointer items-center rounded-xs px-2.5 text-xs whitespace-nowrap text-muted-foreground",
+  "transition-colors duration-150 hover:text-foreground",
+  "has-checked:bg-accent has-checked:font-medium has-checked:text-foreground",
+  "has-focus-visible:outline-2 has-focus-visible:outline-ring",
+);
+
+/** The classes of a segmented row of radios. */
+const segments = cn(
+  "inline-flex flex-wrap gap-0.5 rounded-md border bg-card p-0.5",
+);
+
 export const TestEventSectionNoDeps = Html.component({
   name: "TestEventSection",
   props: Schema.Struct({
     environmentId: EnvironmentId,
     source: Schema.String,
     verify: Schema.NullOr(SourceVerify),
+    /** Where routing sends the source's webhooks now, by name. */
+    recipients: Schema.Array(Recipient),
     /** The page is Live: what a test event changes is pushed to it. */
     pushed: Schema.Boolean,
   }),
   model: Schema.Struct({
+    /** Unfolded: by its head, or by a link to `#test-event`. */
+    open: Schema.Boolean,
+    /** What the form sends: a built-in event, or a body of one's own. */
+    payload: PayloadKind,
+    /** The fault chosen, by its name; `""` for none. */
+    fault: Schema.String,
     /** The last event sent and what became of it, until another is sent. */
     sent: Schema.NullOr(
       Schema.Struct({ event: Schema.String, received: TestEventReceived }),
@@ -281,31 +387,58 @@ export const TestEventSectionNoDeps = Html.component({
   message: TestEventSectionMessage,
   restore: false,
 }).make({
-  init: () => ({ sent: null, error: null }),
+  init: () => ({
+    open: false,
+    payload: "event" as const,
+    fault: "",
+    sent: null,
+    error: null,
+  }),
+  subscriptions: () => [
+    linked("test-event", TestEventSectionMessage.LinkedTestEvent()),
+  ],
   update: {
-    SubmittedTestEvent: ($, { event, fault, body }) =>
-      $.evolve({ error: null }).run(
+    ToggledTestEvent: ($, { open }) => $.evolve({ open }),
+    LinkedTestEvent: ($) => $.evolve({ open: true }),
+    ChosePayload: ($, { kind }) => $.evolve({ payload: kind, error: null }),
+    ChoseFault: ($, { fault }) => $.evolve({ fault }),
+    SubmittedTestEvent: ($, { payload, fault }) => {
+      // Sent only as chosen: a form drawn for the other choice, or with
+      // another fault, is not what the person sees now.
+      const kind = payload._tag === "Custom" ? "custom" : "event";
+      if (kind !== $.model.payload || fault !== $.model.fault) {
+        return $.evolve({});
+      }
+      if (
+        payload._tag === "Custom" &&
+        Redacted.value(payload.body).trim() === ""
+      ) {
+        return $.evolve({ error: "Enter a body, or choose a built-in event." });
+      }
+      return $.evolve({ error: null }).run(
         SendTestEvent.make({
           environmentId: $.props.environmentId,
           source: $.props.source,
           provider: providerOf($.props.verify) ?? null,
-          event,
-          ...(body === undefined ? {} : { body }),
+          payload,
           fault: isFault(fault) ? fault : null,
           pushed: $.props.pushed,
         }),
-      ),
+      );
+    },
     SucceededSendTestEvent: ($, { event, received }) =>
       $.evolve({ sent: { event, received }, error: null }),
     FailedSendTestEvent: ($, { message }) => $.evolve({ error: message }),
   },
   view: (h, model) => {
-    const { environmentId, verify } = h.props;
+    const { environmentId, verify, recipients } = h.props;
     const provider = providerOf(verify);
     const fixtures =
       provider === undefined ? [] : Fixtures.forProvider(provider);
     const faults = faultsFor(verify);
     const sending = h.isRunning(SendTestEvent);
+    const custom = model.payload === "custom";
+    const fault = model.fault !== "" && isFault(model.fault);
 
     const result = (sent: {
       readonly event: string;
@@ -342,11 +475,14 @@ export const TestEventSectionNoDeps = Html.component({
               .children("Open the request"),
           ),
           h.p
+            .attr("data-slot", "test-sent-as")
             .class(cn("mt-0.5 text-xs text-muted-foreground"))
             .children(
-              Code(h).children(
-                sent.event === sampleEvent ? "sample" : sent.event,
-              ),
+              sent.event === "custom"
+                ? "Custom body"
+                : Code(h).children(
+                    sent.event === sampleEvent ? "sample" : sent.event,
+                  ),
               " as ",
               Code(h).children(received.id),
             ),
@@ -367,117 +503,237 @@ export const TestEventSectionNoDeps = Html.component({
         );
     };
 
-    return Card(h)
-      .attrs({ id: "test-event", "data-slot": "send-test-event" })
+    // What sending does, said before it is sent and beside the button:
+    // where it goes by name, or that it goes nowhere, and that what is
+    // delivered is real.
+    const outcome = consequence({ recipients, verify, fault });
+    const effects = h.div
+      .attrs({ "data-slot": "test-consequence", id: "test-consequence" })
+      .class(cn("flex flex-col gap-0.5 text-sm"))
       .children(
-        CardHeader(h).children(
-          CardTitle(h).children("Send test event"),
-          // How it is sent, said only on asking: the form is the point.
-          InfoTip(h, {
-            key: "how",
-            props: {
-              text:
-                verify === null
-                  ? "Sent unsigned; its deliveries carry x-durablehooks-test: true"
-                  : "Signed with this source's secret; its deliveries carry x-durablehooks-test: true",
-              label: "How a test event is sent",
-            },
-          }),
-        ),
-        CardContent(h).children(
+        h.p
+          .class(cn("min-w-0"))
+          .children(
+            outcome._tag === "Held"
+              ? [
+                  h.span.class(cn("font-medium")).children("Held"),
+                  h.span
+                    .class(cn("text-muted-foreground"))
+                    .children(" · fails verification, delivered nowhere"),
+                ]
+              : outcome._tag === "Nowhere"
+                ? [
+                    h.span.class(cn("font-medium")).children("Not routed"),
+                    h.span
+                      .class(cn("text-muted-foreground"))
+                      .children(" · stored, delivered nowhere"),
+                  ]
+                : [
+                    h.span
+                      .class(cn("text-muted-foreground"))
+                      .children(
+                        outcome.anyway
+                          ? "Fails verification, delivered anyway to "
+                          : "Delivers to ",
+                      ),
+                    h.span
+                      .attr("data-slot", "test-recipients")
+                      .class(cn("font-medium wrap-anywhere"))
+                      .children(recipients.map(recipientName).join(", ")),
+                  ],
+          ),
+        outcome._tag === "Delivers" &&
+          Hint(h, { class: cn("mt-0") }).children(
+            "Your app receives it as a real webhook, with x-durablehooks-test: true",
+          ),
+      );
+
+    // Its head is the line that opens it; what came back is said in the
+    // head too, so a folded section still shows the last result.
+    return Disclosure(h, { variant: "card" })
+      .attrs({ id: "test-event", "data-slot": "send-test-event" })
+      .open(model.open)
+      .on("toggle", ({ open }) =>
+        TestEventSectionMessage.ToggledTestEvent({ open }),
+      )
+      .children(
+        DisclosureSummary(h, { variant: "card" })
+          .attr("data-slot", "test-event-toggle")
+          .children(
+            h.h2.class(cn("text-sm font-semibold")).children("Send test event"),
+            h.span.class(cn("flex-1")),
+            model.sent !== null &&
+              !model.open &&
+              h.span
+                .class(cn("inline-flex items-center gap-1.5 text-xs"))
+                .children(
+                  VerdictMark(h, model.sent.received.verification),
+                  TestMark(h),
+                ),
+          ),
+        h.div.class(cn("p-4")).children(
           h.form
             .attr("data-slot", "test-event-form")
             .class(cn("flex flex-col gap-4"))
+            // Only what was chosen is read: a body left in its hidden
+            // field is never sent with an event.
             .on("submit", ({ entries }) =>
               TestEventSectionMessage.SubmittedTestEvent({
-                event: field(entries, "event") || sampleEvent,
-                fault: field(entries, "fault"),
-                ...(field(entries, "body") === ""
-                  ? {}
-                  : { body: Redacted.make(field(entries, "body")) }),
+                payload: custom
+                  ? {
+                      _tag: "Custom",
+                      body: Redacted.make(field(entries, "body")),
+                    }
+                  : {
+                      _tag: "Event",
+                      event: field(entries, "event") || sampleEvent,
+                    },
+                fault: model.fault,
               }),
             )
             .children(
-              fixtures.length > 0 &&
-                Label(h, { class: cn("max-w-130") }).children(
-                  "Event",
-                  h.select
-                    .class(inputVariants())
-                    .attr("name", "event")
-                    .children(
-                      fixtures.map((fixture) =>
-                        h.option
-                          .key(fixture.event)
-                          .attr("value", fixture.event)
-                          .children(`${fixture.event}: ${fixture.description}`),
-                      ),
+              // What is sent, as one choice, said by its name.
+              h.fieldset
+                .key("payload")
+                .attr("data-slot", "test-payload")
+                .children(
+                  h.legend
+                    .class(cn("mb-1.5 text-sm font-medium"))
+                    .children("Payload"),
+                  h.div.class(segments).children(
+                    (["event", "custom"] as const).map((kind) =>
+                      h.label
+                        .key(kind)
+                        .class(segment)
+                        .children(
+                          h.input
+                            .class(cn("sr-only"))
+                            .attrs({
+                              type: "radio",
+                              name: "payload",
+                              value: kind,
+                            })
+                            .checked(model.payload === kind)
+                            .on("change", () =>
+                              TestEventSectionMessage.ChosePayload({ kind }),
+                            ),
+                          kind === "custom"
+                            ? "Custom body"
+                            : fixtures.length > 0
+                              ? "Built-in event"
+                              : "Sample",
+                        ),
                     ),
+                  ),
                 ),
-              Label(h).children(
-                "Custom body (optional)",
-                h.textarea
-                  .class(
-                    inputVariants({
-                      class: cn("h-auto min-h-18 py-2 font-mono text-xs"),
+              // Both fields are always drawn, the one not chosen hidden and
+              // disabled: the form never changes shape, so what was typed
+              // in the body is there on coming back, and is never sent.
+              fixtures.length > 0 &&
+                Label(h, { class: cn("max-w-130") })
+                  .key("event")
+                  .attrs({ hidden: custom ? "" : undefined })
+                  .children(
+                    "Event",
+                    h.select
+                      .class(inputVariants())
+                      .attrs({
+                        name: "event",
+                        disabled: custom ? "" : undefined,
+                      })
+                      .children(
+                        fixtures.map((fixture) =>
+                          h.option
+                            .key(fixture.event)
+                            .attr("value", fixture.event)
+                            .children(
+                              `${fixture.event}: ${fixture.description}`,
+                            ),
+                        ),
+                      ),
+                  ),
+              h.label
+                .key("custom-body")
+                .attrs({
+                  "data-slot": "custom-body",
+                  hidden: custom ? undefined : "",
+                })
+                .class(cn("flex min-w-0 flex-col gap-1.5 text-sm font-medium"))
+                .children(
+                  "Body",
+                  h.textarea
+                    .class(
+                      inputVariants({
+                        class: cn("h-auto min-h-24 py-2 font-mono text-xs"),
+                      }),
+                    )
+                    .attrs({
+                      name: "body",
+                      rows: "5",
+                      spellcheck: "false",
+                      autocomplete: "off",
+                      placeholder: '{"type": "…"}',
+                      required: custom ? "" : undefined,
+                      disabled: custom ? undefined : "",
                     }),
-                  )
-                  .attrs({
-                    name: "body",
-                    rows: "3",
-                    spellcheck: "false",
-                    autocomplete: "off",
-                    placeholder: fixtures.length
-                      ? "Leave blank to use the selected event"
-                      : "Leave blank to send a sample",
-                  }),
-                Hint(h).children(
-                  "Replaces the body. Test events go to connected destinations and can cause real changes.",
                 ),
-              ),
               // The faults as one segmented row of radios, each a name; what
               // it does is its tooltip.
               faults.length > 0 &&
-                h.fieldset.children(
+                h.fieldset.key("fault").children(
                   h.legend
                     .class(cn("mb-1.5 text-sm font-medium"))
                     .children("Fault"),
-                  h.div
-                    .class(
-                      cn(
-                        "inline-flex flex-wrap gap-0.5 rounded-md border bg-card p-0.5",
-                      ),
-                    )
-                    .children(
-                      [noFault, ...faults].map((choice) =>
-                        h.label
-                          .key(choice.fault === "" ? "none" : choice.fault)
-                          .attr("title", choice.text)
-                          .class(
-                            cn(
-                              "inline-flex h-7 cursor-pointer items-center rounded-xs px-2.5 text-xs whitespace-nowrap text-muted-foreground",
-                              "transition-colors duration-150 hover:text-foreground",
-                              "has-checked:bg-accent has-checked:font-medium has-checked:text-foreground",
-                              "has-focus-visible:outline-2 has-focus-visible:outline-ring",
-                            ),
-                          )
-                          .children(
-                            h.input.class(cn("sr-only")).attrs({
+                  h.div.class(segments).children(
+                    [noFault, ...faults].map((choice) =>
+                      h.label
+                        .key(choice.fault === "" ? "none" : choice.fault)
+                        .attr("title", choice.text)
+                        .class(segment)
+                        .children(
+                          h.input
+                            .class(cn("sr-only"))
+                            .attrs({
                               type: "radio",
                               name: "fault",
                               value: choice.fault,
-                              checked: choice.fault === "" ? "" : undefined,
-                            }),
-                            choice.label,
-                          ),
-                      ),
+                            })
+                            .checked(model.fault === choice.fault)
+                            .on("change", () =>
+                              TestEventSectionMessage.ChoseFault({
+                                fault: choice.fault,
+                              }),
+                            ),
+                          choice.label,
+                        ),
                     ),
+                  ),
                 ),
-              h.div.children(
-                Button(h, {
-                  loading: sending,
-                  props: { type: "submit" },
-                }).children(sending ? "Sending…" : "Send test event"),
-              ),
+              h.div
+                .key("send")
+                .class(cn("flex flex-col gap-3 border-t pt-4"))
+                .children(
+                  effects,
+                  h.div.class(cn("flex flex-wrap items-center gap-2")).children(
+                    Button(h, {
+                      loading: sending,
+                      props: { type: "submit" },
+                    })
+                      .attr("aria-describedby", "test-consequence")
+                      .children(sending ? "Sending…" : "Send test event"),
+                    // How it is signed, said on asking.
+                    InfoTip(h, {
+                      key: "how",
+                      props: {
+                        text:
+                          verify === null
+                            ? "Sent unsigned, as this source checks no signature"
+                            : "Signed with this source's secret, so it checks your handler, not the provider's setup",
+                        label: "How a test event is signed",
+                      },
+                    }),
+                  ),
+                ),
             ),
           model.error !== null &&
             Hint(h, { tone: "destructive", class: cn("mt-2") })
