@@ -199,3 +199,48 @@ test("workflow previews keep the page still", async ({
   ).toBeVisible();
   expect(await top()).toBe(start);
 });
+
+test("the mobile menu stays in reach after scrolling and clears the selected workflow", async ({
+  app,
+  browser,
+}) => {
+  await app.open("/");
+  const menuFits = await browser.evaluate(() => {
+    window.scrollTo(0, window.innerHeight);
+    document.querySelector<HTMLElement>("header summary")?.click();
+    const menu = document
+      .querySelector("header details nav")
+      ?.getBoundingClientRect();
+    return (
+      window.scrollY > 0 &&
+      !!menu &&
+      menu.height > 0 &&
+      menu.top >= 0 &&
+      menu.bottom <= window.innerHeight
+    );
+  });
+  expect(menuFits).toBe(true);
+  await browser.evaluate(() => {
+    document
+      .querySelector<HTMLAnchorElement>('header details a[href="/#receive"]')
+      ?.click();
+    return null;
+  });
+  await expect(browser).toHaveURL("/#receive");
+  expect(
+    await browser.evaluate(() => {
+      const menu = document
+        .querySelector("header details nav")
+        ?.getBoundingClientRect();
+      const workflows = document
+        .querySelector('nav[aria-label="Webhook workflows"]')
+        ?.getBoundingClientRect();
+      return (
+        !!menu &&
+        !!workflows &&
+        workflows.top >= menu.bottom &&
+        workflows.bottom < window.innerHeight
+      );
+    }),
+  ).toBe(true);
+});

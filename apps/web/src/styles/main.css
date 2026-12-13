@@ -314,6 +314,20 @@
     scrollbar-gutter: stable;
   }
 
+  /* Following a fragment link leaves native details open. Reserve its
+     height during the jump without moving the sticky header. */
+  @media (width < 860px) {
+    html:has(.suite-header details[open]) {
+      --menu-space: min(16rem, 40dvh);
+      scroll-padding-top: var(--menu-space);
+    }
+
+    .suite-header details nav {
+      max-height: var(--menu-space);
+      overflow-y: auto;
+    }
+  }
+
   body {
     font-size: 13px;
     line-height: 1.5;
