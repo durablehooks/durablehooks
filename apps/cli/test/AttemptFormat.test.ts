@@ -207,6 +207,41 @@ describe("an attempt's response", () => {
     }
   });
 
+  test("a location on another host without a scheme loses its user name and password", () => {
+    const said = AttemptFormat.detail(
+      detail(
+        responded(bytes(""), {
+          headers: {
+            headers: [
+              {
+                name: "location",
+                value: "//user:pass@example.invalid/path?t=1#fragment",
+              },
+              {
+                name: "content-location",
+                value: "\\\\user:pass@example.invalid/back?t=1",
+              },
+              { name: "location", value: "/\t/user:pass@example.invalid/" },
+              { name: "location", value: "//user:pass@[bad/path?t=1" },
+              { name: "location", value: "next?t=1" },
+            ],
+            cut: false,
+          },
+        }),
+      ),
+    );
+    expect(said).toContain("  location: //***@example.invalid/path?t=***");
+    expect(said).toContain(
+      "  content-location: //***@example.invalid/back?t=***",
+    );
+    expect(said).toContain("  location: //***@example.invalid/\n");
+    expect(said).toContain("  location: //***\n");
+    expect(said).toContain("  location: next?t=***");
+    for (const never of ["pass", "fragment", "t=1", "[bad"]) {
+      expect(said).not.toContain(never);
+    }
+  });
+
   test("headers from before they were kept say so", () => {
     expect(AttemptFormat.detail(detail(responded(bytes("{}"))))).toContain(
       "  headers not recorded for this attempt",

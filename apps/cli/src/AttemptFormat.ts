@@ -74,13 +74,32 @@ export const shownUrl = (url: string): string => {
 const urlHeader = /^(?:content-)?location$/;
 
 /**
+ * Stands in for the URL a relative header would be read against, to tell
+ * a path from a reference to another host written without a scheme.
+ */
+const relativeTo = new URL("http://relative.invalid/");
+
+/**
  * A header's URL without what could let someone in. A relative one, as a
  * redirect may give, keeps its path and loses its query values and
- * fragment.
+ * fragment. One that names a host without a scheme (`//user:pass@host`,
+ * or the backslashes and tabs a URL parser reads the same way) is shown
+ * as `shownUrl` shows it, and as `//***` when its host cannot be read.
  */
 const shownLocation = (value: string): string => {
   if (URL.canParse(value)) {
     return shownUrl(value);
+  }
+  if (!URL.canParse(value, relativeTo)) {
+    return "//***";
+  }
+  const resolved = new URL(value, relativeTo);
+  if (
+    resolved.host !== relativeTo.host ||
+    resolved.username !== "" ||
+    resolved.password !== ""
+  ) {
+    return shownUrl(resolved.href).slice(relativeTo.protocol.length);
   }
   const [path = "", query] = (value.split("#")[0] ?? "").split(/\?(.*)/s);
   if (query === undefined) {
