@@ -334,6 +334,13 @@ const addressOf = (
   return { address, ingest: `${origin}/in/${address}` };
 };
 
+/**
+ * The environment's name, which a replay names as where it goes: with
+ * sign-in off, the one environment the stack has.
+ */
+const nameOf = (here: ReturnType<typeof find>): string =>
+  here?.environment.name ?? "local";
+
 const lists = AppRoute.subset(["Requests", "Deliveries"]);
 
 export const EnvironmentPageNoDeps = Html.component({
@@ -495,6 +502,7 @@ export const EnvironmentPageNoDeps = Html.component({
     const list = {
       now: props.now,
       ingest: addressOf(environmentId, here, queries.addresses).ingest,
+      environment: nameOf(here),
       local,
       freshness: model.freshness,
       workspaceId: here?.place.workspace.id ?? null,
@@ -653,6 +661,7 @@ export const EnvironmentPageNoDeps = Html.component({
         }),
       );
 
+    const environment = nameOf(here);
     const screen = () => {
       // Held until the watcher says the screens may read.
       if (!model.open) {
@@ -685,7 +694,15 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Requests":
           return RequestsPage(h, {
             key,
-            props: { route, now, ingest, local, freshness, workspaceId },
+            props: {
+              route,
+              now,
+              ingest,
+              environment,
+              local,
+              freshness,
+              workspaceId,
+            },
           });
         case "Request":
           return RequestPage(h, {
@@ -694,6 +711,7 @@ export const EnvironmentPageNoDeps = Html.component({
               route,
               now,
               ingest,
+              environment,
               local,
               freshness,
               layout: "page",
@@ -703,7 +721,15 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Deliveries":
           return DeliveriesPage(h, {
             key,
-            props: { route, now, ingest, local, freshness, workspaceId },
+            props: {
+              route,
+              now,
+              ingest,
+              environment,
+              local,
+              freshness,
+              workspaceId,
+            },
           });
         case "Issues":
           return IssuesPage(h, {

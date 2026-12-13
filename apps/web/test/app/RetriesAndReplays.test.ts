@@ -81,6 +81,7 @@ describe("RequestPage", () => {
     }),
     now,
     ingest,
+    environment: "production",
     local: false,
     freshness: "polling" as const,
     layout: "page" as const,
@@ -190,6 +191,23 @@ describe("RequestPage", () => {
           RequestPageMessage.FailedReplayRequest({ message: "No." }),
         );
 
+        // Back to the page restores its Model with no question open, so
+        // the dialog is not asked again, nor anything sent from it.
+        story.send(RequestPageMessage.ClickedReplayRequest());
+        expect(story.model.replayAsked).toBe(requestId(1));
+        const restore = RequestPageNoDeps.definition.restore;
+        if (typeof restore !== "function") {
+          throw new Error("RequestPage saves its Model for Back");
+        }
+        expect(
+          restore({ ...story.model, replayingRequest: true }, props),
+        ).toMatchObject({
+          replayAsked: null,
+          replayingRequest: false,
+          cancelling: null,
+        });
+        story.send(RequestPageMessage.DismissedReplayRequest());
+
         // Asked of one request, a confirm once another is shown replays
         // neither.
         story.send(RequestPageMessage.ClickedReplayRequest());
@@ -217,17 +235,22 @@ describe("RequestPage", () => {
         s.expect(dialog).toBeAbsent();
         s.click(replay).expectNone();
         s.expect(dialog).toExist();
+        // Where it goes: this environment, by routing as it is now.
         s.expect(
-          Locator.inside(dialog, Locator.text("Replay this request?")),
+          Locator.inside(
+            dialog,
+            Locator.text("Replay this request in production?"),
+          ),
         ).toExist();
-        // What it does, from routing as it is now, never a count of
-        // destinations the page cannot know; and the one failed delivery's
-        // own replay, which sends nothing again to api-prod.
+        // What it does: handlers that succeeded run again. Never a count
+        // or a name of the destinations shown, which routing may no longer
+        // send to; and a failed delivery's own replay, which sends nothing
+        // again to api-prod.
         s.expect(
           Locator.inside(
             dialog,
             Locator.text(
-              "It is sent again now to every destination routing sends stripe to, including any already delivered, whose handlers run again.",
+              "Sent now to every destination routing sends stripe to, which may differ from those shown. Handlers that already succeeded run again.",
             ),
           ),
         ).toExist();
@@ -235,10 +258,15 @@ describe("RequestPage", () => {
           Locator.inside(
             dialog,
             Locator.text(
-              "To retry only billing, use Replay delivery on its attempt.",
+              "To retry only a failed delivery, use Replay delivery on its attempt.",
             ),
           ),
         ).toExist();
+        for (const destination of ["billing", "api-prod"]) {
+          s.expect(
+            Locator.inside(dialog, Locator.text(destination)),
+          ).toBeAbsent();
+        }
         // Cancel, Escape or the close: the dialog asks to close.
         s.expect(
           Locator.inside(
@@ -552,6 +580,7 @@ describe("DeliveriesPage", () => {
         route,
         now,
         ingest: "https://in.acme.test/in/k3v8q2x9",
+        environment: "production",
         local: false,
         freshness: "live",
         workspaceId: null,
@@ -709,6 +738,7 @@ describe("DeliveriesPage", () => {
           route,
           now,
           ingest: "https://in.acme.test/in/k3v8q2x9",
+          environment: "production",
           local: false,
           freshness: "live",
           workspaceId: null,

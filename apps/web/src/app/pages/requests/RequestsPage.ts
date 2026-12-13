@@ -267,6 +267,8 @@ export const RequestsPageNoDeps = Html.component({
     now: Schema.DateTimeUtc,
     /** Where this environment's webhooks are sent, for the panel's cURL. */
     ingest: Schema.String,
+    /** The environment's name, which the panel's Replay request names. */
+    environment: Schema.String,
     /** Whether the stack runs with sign-in off, for the panel's commands. */
     local: Schema.Boolean,
     /** How fresh the environment's screens are kept (`EnvironmentPage`). */
@@ -819,6 +821,7 @@ export const RequestsPageNoDeps = Html.component({
                 }),
                 now,
                 ingest,
+                environment: h.props.environment,
                 local,
                 freshness,
                 layout: "panel",

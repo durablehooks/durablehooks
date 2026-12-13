@@ -12,7 +12,7 @@ import { RequestDetail } from "@durablehooks/api/Verdicts";
 import type { Lane, Step } from "@durablehooks/delivery/domain/RequestTimeline";
 import { it } from "@durablehooks/testing/it";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { Component, Query, Router } from "@effect/ui";
+import { Component, Query, Router, type View } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
@@ -67,6 +67,7 @@ const props = (
   route: routeTo(search),
   now,
   ingest,
+  environment: "production",
   local: true,
   freshness: "live" as const,
   workspaceId: workspace,
@@ -96,6 +97,31 @@ const laneWord = (destination: string) =>
     ),
   );
 const attemptCard = Locator.attr("data-slot", "attempt");
+
+/**
+ * Where billing's Replay delivery is in a view, as the renderer matches a
+ * node with the one drawn before: a keyed element by its tag and key, any
+ * other by its tag and place among its siblings. The same path is the same
+ * DOM node, patched; another is a node drawn anew, which takes focus with
+ * it.
+ */
+const replayPath = (
+  view: View.Node<unknown, unknown>,
+): ReadonlyArray<string> | undefined => {
+  if (view._tag !== "Element") return undefined;
+  if (view.attrs["aria-label"] === "Replay delivery to billing") return [];
+  for (const [index, child] of view.children.entries()) {
+    const below = replayPath(child);
+    if (below !== undefined) {
+      const at =
+        child._tag === "Element" && child.elementKey !== undefined
+          ? `${child.tag}[${child.elementKey}]`
+          : `${child._tag === "Element" ? child.tag : child._tag}#${index}`;
+      return [at, ...below];
+    }
+  }
+  return undefined;
+};
 
 const open = (
   timeline: Timeline,
@@ -539,6 +565,38 @@ describe("replaying from a failed delivery", () => {
         ).toHaveCount(1);
       }),
   );
+
+  for (const [where, opened] of [
+    ["on its own page", props()],
+    [
+      "beside Deliveries",
+      { ...props(), layout: "panel" as const, delivery: deliveryId(2) },
+    ],
+  ] as const) {
+    it.effect(
+      `${where}, the replay's attempt that delivered is drawn in the same card, so focus stays on Replay delivery`,
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(RequestPageNoDeps, opened);
+          s.loaded("request", checkedRequest(verdict(passed())))
+            .loaded("timeline", failedToBilling())
+            .loaded("attempt", billingAnswered());
+          s.expect(attemptCard).toHaveText(/Attempt 3 of 3 to billing/);
+          const before = replayPath(s.view);
+          expect(before).toBeDefined();
+
+          // Replayed and delivered: the new attempt is the one chosen, and
+          // the button pressed is the one patched, never drawn anew, which
+          // would drop focus to the page and stop a list's J, K and Esc.
+          s.loaded("timeline", billingReplayed()).loaded(
+            "attempt",
+            billingReplayAnswered(),
+          );
+          s.expect(attemptCard).toHaveText(/Attempt 4 of 4 to billing/);
+          expect(replayPath(s.view)).toEqual(before);
+        }),
+    );
+  }
 });
 
 describe("cancelling a delivery", () => {

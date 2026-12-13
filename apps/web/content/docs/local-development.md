@@ -264,9 +264,11 @@ from Durablehooks alone.
 
 The dashboard shows the same request. On its timeline, **Copy for agent**
 copies IDs, states and a read-only summary command. After a failed
-delivery it adds the steps below: capture, reproduce with `dh trigger --dev`,
-then replay, asking you before it reads a response, saves the body or
-replays. It never includes names, URLs, headers or bodies. Use a separate
+delivery it adds the steps below: capture, fill the placeholders with
+synthetic values, reproduce with `dh dev --as` and `dh trigger --dev`, see
+the same failure before fixing it, then replay and read the result again.
+It asks you before it reads a response, saves the body or replays. It
+never includes names, URLs, headers or bodies. Use a separate
 environment and an HTTPS destination for production retries.
 
 ## Reproduce a managed request locally

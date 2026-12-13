@@ -110,11 +110,15 @@ describe("a failed delivery", () => {
       `   dh attempt ${deliveryId(2)} ${failedAttempt} -e ${environmentId}`,
       "3. Ask the developer before saving the request's body as a fixture",
       `   dh fixtures capture ${requestId(1)} --name ${requestId(1)} -e ${environmentId}`,
-      "4. If the handler runs on this machine",
-      "   dh dev <source> --to localhost:<port>/<path>",
+      "4. Replace the placeholders the handler reads with synthetic values",
+      "5. If the handler runs on this machine",
+      "   dh dev <source> --as <preset> --to localhost:<port>/<path>",
       `   dh trigger --dev <source> ${requestId(1)}`,
-      "5. Fix the handler until that answers 2xx. Then ask the developer before any hosted replay",
+      "6. It must fail as the hosted delivery did, through the same code path, before you change anything.",
+      "Then fix the handler until the same command answers 2xx.",
+      "7. Ask the developer before any hosted replay",
       `   dh deliveries replay ${deliveryId(2)} -e ${environmentId}`,
+      "   Then read the summary again: the delivery must say delivered",
     ];
     const at = steps.map((step) => text.indexOf(step));
     expect(at.every((index) => index >= 0)).toBe(true);
@@ -131,7 +135,57 @@ describe("a failed delivery", () => {
     expect(text).toContain("keys, booleans and structure stay");
     expect(text).not.toContain("--reviewed");
     expect(text).not.toContain("--body");
-    expect(text).toContain("use only the development key dh dev prints");
+    expect(text).toContain("Load only the development key dh dev prints");
+  });
+
+  test("fills the mask with synthetic values that take the failure's branch, never the live ones", () => {
+    expect(text).toContain(
+      "synthetic values that take the failure's branch: the event type and any number it checks",
+    );
+    expect(text).toContain("never copy values from the live request");
+  });
+
+  test("signs the local reproduction as the handler checks, never by the source's name", () => {
+    // A source called billing may be Stripe's: its name is no preset.
+    expect(text).toContain("its name does not say which provider sent it");
+    expect(text).toContain(
+      "the provider's own preset (dh dev --help lists them) if it verifies the provider's header",
+    );
+    expect(text).toContain(
+      "standard-webhooks if it verifies the destination signature",
+    );
+    expect(text).toContain("never weaken the handler's check to pass");
+  });
+
+  test("reproduces the same failure before accepting a 2xx, and checks the managed result after a replay", () => {
+    const failsFirst = text.indexOf("It must fail as the hosted delivery did");
+    const passes = text.indexOf("answers 2xx");
+    const replay = text.indexOf(`dh deliveries replay ${deliveryId(2)}`);
+    const after = text.indexOf("Then read the summary again");
+    expect(failsFirst).toBeGreaterThan(text.indexOf("dh trigger --dev"));
+    expect(passes).toBeGreaterThan(failsFirst);
+    expect(replay).toBeGreaterThan(passes);
+    expect(after).toBeGreaterThan(replay);
+  });
+
+  test("gives no permission to send to a real destination", () => {
+    for (const each of [
+      prompt(failedToBilling()),
+      prompt(failedToBilling(), localStack),
+    ]) {
+      expect(each).toContain("Never replay without their yes.");
+      expect(each).not.toMatch(/--hosted|dh send\b/);
+      // Every test event is the local simulation's.
+      for (const line of each.split("\n")) {
+        if (/^\s+dh trigger\b/.test(line)) expect(line).toContain("--dev");
+      }
+      // The replay follows the question, in the same step.
+      const lines = each.split("\n");
+      const replayAt = lines.findIndex((line) =>
+        line.includes("dh deliveries replay"),
+      );
+      expect(lines[replayAt - 1]).toMatch(/^\d+\. Ask the developer before/);
+    }
   });
 
   test("on a stack with sign-in off, points at the local stack and asks before a replay", () => {
@@ -141,7 +195,7 @@ describe("a failed delivery", () => {
       `dh fixtures capture ${requestId(1)} --name ${requestId(1)} --local`,
     );
     expect(local).toContain(`dh deliveries replay ${deliveryId(2)} --local`);
-    expect(local).toContain("ask the developer before replaying");
+    expect(local).toContain("Ask the developer before replaying");
     expect(local).not.toContain(" -e ");
   });
 

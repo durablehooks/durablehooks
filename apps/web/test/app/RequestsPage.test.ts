@@ -44,6 +44,7 @@ const open = (
     route: route(search),
     now,
     ingest: "https://in.acme.test/in/k3v8q2x9",
+    environment: "production",
     local: false,
     freshness,
     workspaceId: null,

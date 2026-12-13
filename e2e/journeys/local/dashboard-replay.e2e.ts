@@ -230,8 +230,21 @@ browserJourney(
       const asking = () =>
         page.evaluate(`!!document.querySelector("[role=alertdialog]")`);
       yield* page.click(replayRequest);
-      yield* page.says("Replay this request?");
-      yield* page.says("including any already delivered");
+      // Where it goes, and that what succeeded runs again; Cancel first.
+      yield* page.says("Replay this request in local?");
+      yield* page.says("Handlers that already succeeded run again.");
+      yield* eventually(
+        Effect.flatMap(
+          page.evaluate(`document.activeElement?.textContent?.trim() ?? ""`),
+          (focused) =>
+            holds("Cancel to have focus", focused, (text) => text === "Cancel"),
+        ),
+        {
+          what: "Cancel to have focus",
+          within: "5 seconds",
+          every: "100 millis",
+        },
+      );
       yield* page.press("Escape");
       yield* eventually(
         Effect.flatMap(asking(), (open) =>
@@ -244,7 +257,7 @@ browserJourney(
         },
       );
       yield* page.click(replayRequest);
-      yield* page.says("Replay this request?");
+      yield* page.says("Replay this request in local?");
       yield* press(page, "Replay request");
       yield* page.says(
         `Attempt ${attemptsUntilFailed + 2} · 200`,

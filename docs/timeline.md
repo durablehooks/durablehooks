@@ -39,9 +39,11 @@ state in a word on its row, why in its detail.
    of facts under it: the method and path, its size, when it arrived. Copy
    as cURL, Replay request and Edit and send are its actions. Replay
    request asks first, since it sends again to every destination routing
-   names when it runs, those delivered too; the question counts none,
-   since routing may change before it runs, and points a failed delivery
-   to its own Replay delivery.
+   names when it runs, those delivered too, whose handlers run again. The
+   question names the environment and neither counts nor names the
+   destinations, since routing may change before it runs; it points a
+   failed delivery to its own Replay delivery. Cancel has focus first, a
+   second confirm sends nothing more, and Back never asks it again.
 2. **The timeline,** one card, Live in its head. A row per stage
    (Received, Verify, Route), each its mark, its name and its state in a
    word, then under a Deliver heading a lane per delivery, its

@@ -497,6 +497,7 @@ describe("the tester on a request's Verification card", () => {
     }),
     now: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
     ingest: "https://in.acme.test/in/k3x9",
+    environment: "production",
     local: true,
     freshness: "polling" as const,
     workspaceId: null,

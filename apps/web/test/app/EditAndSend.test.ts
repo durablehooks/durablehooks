@@ -412,6 +412,7 @@ describe("Edit and send on a request", () => {
     }),
     now: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
     ingest: "https://in.acme.test/in/k3x9",
+    environment: "production",
     local: true,
     freshness: "polling" as const,
     workspaceId: null,
@@ -498,7 +499,7 @@ describe("Edit and send on a request", () => {
           "edit-and-send",
           EditAndSendEvents.ReplayInstead(),
         ).expectNone();
-        s.expect(Locator.text("Replay this request?")).toExist();
+        s.expect(Locator.text("Replay this request in production?")).toExist();
         s.click(
           Locator.inside(
             HtmlLocator.role("alertdialog"),

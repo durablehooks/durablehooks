@@ -5,9 +5,13 @@
  * - a delivery failed: steps that end with the person's handler fixed, in
  *   the order an agent can take them safely. Read the summary, which holds
  *   no payload; ask before reading an attempt's response or saving the
- *   body; reproduce with a masked fixture against a local handler
- *   (`dh dev`, `dh trigger --dev`), which never reaches a real
- *   destination; ask before replaying.
+ *   body; put synthetic values where the mask left placeholders, so the
+ *   fixture takes the failure's branch; reproduce with it against a local
+ *   handler (`dh dev`, `dh trigger --dev`), which never reaches a real
+ *   destination, signed as the handler checks (`--as`: a source's name,
+ *   such as `billing`, does not say its provider), and see the same
+ *   failure before fixing it; ask before replaying, and read the summary
+ *   again after. Nothing in it permits a send to a real destination.
  * - held: nothing was delivered, so there is nothing to replay. The
  *   secret is the person's to put right; the agent checks it again.
  * - anything else: the states and the read-only summary, and no steps.
@@ -153,21 +157,28 @@ export const build = ({ timeline, target }: Input): string => {
           ...answered,
         ],
     [
-      "Ask the developer before saving the request's body as a fixture, in the handler's project. Strings become [redacted] and numbers 0, and headers are left out, but keys, booleans and structure stay. Never unmask it: replace placeholders with synthetic values.",
+      "Ask the developer before saving the request's body as a fixture, in the handler's project. Strings become [redacted] and numbers 0, and headers are left out, but keys, booleans and structure stay. Never unmask it.",
       `   dh fixtures capture ${requestId} --name ${requestId}${flags}`,
     ],
     [
-      "If the handler runs on this machine, reproduce it there. <source> is the folder the fixture was saved in. Add --as standard-webhooks if the handler checks Durablehooks signatures, and use only the development key dh dev prints.",
-      "   dh dev <source> --to localhost:<port>/<path>",
+      "Replace the placeholders the handler reads with synthetic values that take the failure's branch: the event type and any number it checks. Ask the developer which event it was, or read the handler's branches; never copy values from the live request.",
+    ],
+    [
+      "If the handler runs on this machine, reproduce it there. <source> is the folder the fixture was saved in; its name does not say which provider sent it. <preset> is the signature the handler checks: the provider's own preset (dh dev --help lists them) if it verifies the provider's header, or standard-webhooks if it verifies the destination signature; drop --as if it checks none. Load only the development key dh dev prints, and never weaken the handler's check to pass.",
+      "   dh dev <source> --as <preset> --to localhost:<port>/<path>",
       `   dh trigger --dev <source> ${requestId}`,
     ],
     [
+      "It must fail as the hosted delivery did, through the same code path, before you change anything. Then fix the handler until the same command answers 2xx.",
+    ],
+    [
       target.signIn
-        ? "Fix the handler until that answers 2xx. Then ask the developer before any hosted replay: it sends to the real destination again."
-        : "Fix the handler until that answers 2xx. Then ask the developer before replaying: it sends to the destination again.",
+        ? "Ask the developer before any hosted replay: it sends to the real destination again. Never replay without their yes."
+        : "Ask the developer before replaying: it sends to the destination again. Never replay without their yes.",
       ...failed.map(
         (lane) => `   dh deliveries replay ${lane.deliveryId}${flags}`,
       ),
+      "   Then read the summary again: the delivery must say delivered, and its new attempt 2xx.",
     ],
   ];
   return [

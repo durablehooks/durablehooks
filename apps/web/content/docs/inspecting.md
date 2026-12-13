@@ -148,8 +148,11 @@ request on a page of its own, with the same parts laid out wider, at an
 address you can share.
 
 **Replay request** at the top sends the request again to every
-destination its source is connected to now, including those that already
-delivered it, so it asks first. To retry one failed delivery, use
+destination its source is connected to now in this environment, including
+those that already delivered it, whose handlers run again. So it asks
+first, naming the environment, with **Cancel** selected. Routing may have
+changed since the request arrived, so the question names no destinations
+from the timeline. To retry one failed delivery, use
 **Replay delivery** on its attempt instead: see
 [Deliveries](/docs/deliveries#replay).
 **Copy as cURL** copies a `curl` command that sends the same request to

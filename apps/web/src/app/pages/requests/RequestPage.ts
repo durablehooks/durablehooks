@@ -49,10 +49,12 @@
  * Replay delivery, on a failed delivery's attempt, is the filled button;
  * Replay request never is, since it also sends again to every destination
  * already delivered. For the same reason Replay request asks first, in a
- * dialog that says so without counting destinations: the replay goes
- * where routing sends the source when it runs, which the page cannot know
- * (`replayAsked`). It is sent once: a confirm with no question open, for
- * another request, or while one is on its way sends nothing.
+ * dialog that names the environment and says handlers that succeeded run
+ * again, without counting or naming destinations: the replay goes where
+ * the environment's routing sends the source when it runs, which the page
+ * cannot know (`replayAsked`). Cancel has focus first. It is sent once: a
+ * confirm with no question open, for another request, or while one is on
+ * its way sends nothing, and Back to the page never asks it again.
  */
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import type { Timeline as TimelineData } from "@durablehooks/api/Timeline";
@@ -434,6 +436,11 @@ export const RequestPageNoDeps = Html.component({
     now: Schema.DateTimeUtc,
     /** Where this environment's webhooks are sent, without the source. */
     ingest: Schema.String,
+    /**
+     * The environment's name, which Replay request names in its question:
+     * the replay goes to this environment's routing as it is now.
+     */
+    environment: Schema.String,
     /** Whether the stack runs with sign-in off: its commands say `--local`. */
     local: Schema.Boolean,
     /**
@@ -496,7 +503,14 @@ export const RequestPageNoDeps = Html.component({
   message: RequestPageMessage,
   events: RequestPageEvents,
   // No run outlives the page, so none is on its way once it is restored.
-  restore: (model) => ({ ...model, clock: null, replayingRequest: false }),
+  // Nor is a question open: Back to the page must not ask it again.
+  restore: (model) => ({
+    ...model,
+    clock: null,
+    replayingRequest: false,
+    replayAsked: null,
+    cancelling: null,
+  }),
   queries: {
     request: { query: GetRequest, args: ({ props }) => props.route.params },
     timeline: {
@@ -1310,6 +1324,7 @@ export const RequestPageNoDeps = Html.component({
           deliveryId: lane.deliveryId,
         }),
       })
+        .key("cancel-delivery")
         .attrs({
           "aria-label": `Cancel the delivery to ${lane.destination}`,
           "data-slot": "cancel-delivery",
@@ -1340,6 +1355,10 @@ export const RequestPageNoDeps = Html.component({
                 ),
             );
       return [
+        // Keyed by its delivery, not the attempt: a replay's new attempt
+        // becomes the one chosen, and a card drawn anew would take the
+        // focused Replay delivery with it, focus falling to the page and a
+        // list beside it no longer answering J, K and Esc.
         AttemptCard(h, {
           found,
           detail: h.queries.attempt,
@@ -1361,6 +1380,7 @@ export const RequestPageNoDeps = Html.component({
               // One delivery, to one destination: said apart from Replay
               // request, which sends every one again, in its words and its
               // name, each holding the words shown.
+              .key("replay-delivery")
               .attr("aria-label", `Replay delivery to ${lane.destination}`)
               .children(Icons.Replay(h), "Replay delivery"),
           ],
@@ -1394,7 +1414,7 @@ export const RequestPageNoDeps = Html.component({
                     ),
                   )
               : undefined,
-        }).key(`attempt-${attempt.attemptId}`),
+        }).key(`attempt-${lane.deliveryId}`),
         failure !== null &&
           Hint(h, { tone: "destructive", class: cn("-mt-2 mb-4") })
             .key("replay-failure")
@@ -1676,13 +1696,14 @@ export const RequestPageNoDeps = Html.component({
     });
 
     // Asked of the request shown: once another is, the question goes. It
-    // names no count of destinations, since the replay goes where routing
-    // sends the source when it runs. Where a delivery failed, its own
-    // replay is the way to retry it alone.
+    // names the environment, and neither a count nor a name of the
+    // destinations: the replay goes where this environment's routing sends
+    // the source when it runs, which the lanes shown may no longer be.
+    // Where a delivery failed, its own replay is the way to retry it alone.
     const replayDialog = (request: RequestDetail) => {
-      const failedTo = (timeline?.lanes ?? [])
-        .filter((lane) => lane.status === "failed")
-        .map((lane) => lane.destination);
+      const anyFailed = (timeline?.lanes ?? []).some(
+        (lane) => lane.status === "failed",
+      );
       return AlertDialog(h, {
         key: "replay-request",
         props: { open: model.replayAsked === requestId },
@@ -1704,21 +1725,19 @@ export const RequestPageNoDeps = Html.component({
                 }).children(
                   AlertDialogHeader(h).children(
                     AlertDialogTitle(h, alertDialog).children(
-                      "Replay this request?",
+                      `Replay this request in ${h.props.environment}?`,
                     ),
                     AlertDialogDescription(h, alertDialog).children(
                       request.source === null
-                        ? "It is sent again now to every destination routing matches, including any already delivered, whose handlers run again."
-                        : `It is sent again now to every destination routing sends ${request.source} to, including any already delivered, whose handlers run again.`,
+                        ? "Sent now to every destination routing matches, which may differ from those shown. Handlers that already succeeded run again."
+                        : `Sent now to every destination routing sends ${request.source} to, which may differ from those shown. Handlers that already succeeded run again.`,
                     ),
-                    failedTo.length > 0 &&
+                    anyFailed &&
                       h.p
                         .attr("data-slot", "replay-one")
                         .class(cn("text-sm text-muted-foreground"))
                         .children(
-                          failedTo.length === 1
-                            ? `To retry only ${failedTo[0]}, use Replay delivery on its attempt.`
-                            : "To retry only the failed deliveries, use Replay delivery on each attempt.",
+                          "To retry only a failed delivery, use Replay delivery on its attempt.",
                         ),
                   ),
                   AlertDialogFooter(h).children(
