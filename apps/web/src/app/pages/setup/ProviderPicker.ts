@@ -14,6 +14,11 @@ import { ProviderMark } from "../../components/Provider.ts";
 import * as Setup from "../../domain/Setup.ts";
 import { AppRoute, href } from "../../routes.ts";
 
+/**
+ * Get started's address for a way and provider. A named provider implies
+ * the provider way, so its `way` is left out; `way=provider` alone asks for
+ * the picker.
+ */
 export const setupLink = (
   environmentId: EnvironmentId,
   way: Setup.Way,
@@ -22,7 +27,12 @@ export const setupLink = (
   href(
     AppRoute.Setup({
       params: { environmentId },
-      search: { way, ...(provider === undefined ? {} : { provider }) },
+      search:
+        provider === undefined
+          ? { way }
+          : way === "provider"
+            ? { provider }
+            : { way, provider },
     }),
   );
 

@@ -74,6 +74,7 @@ import { listener } from "./commands/Listener.ts";
 import { login } from "./commands/Login.ts";
 import { logout } from "./commands/Logout.ts";
 import { requests } from "./commands/Requests.ts";
+import { inbox } from "./commands/Inbox.ts";
 import { apply, routing } from "./commands/Routing.ts";
 import { secrets } from "./commands/Secrets.ts";
 import { send } from "./commands/Send.ts";
@@ -145,6 +146,7 @@ dh.pipe(
     activity,
     apply,
     routing,
+    inbox,
     login,
     use,
     logout,

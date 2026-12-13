@@ -98,15 +98,17 @@ export const AppRoute = Route.union({
   }),
   /**
    * Get started: from a new environment to its first delivered webhook.
-   * How the first webhook is sent is in the address (`way`, `provider` when it
-   * does not say), and for a provider, which (`provider`, a preset's name).
+   * How the first webhook is sent is in the address (`way`), and for a
+   * provider, which (`provider`, a preset's name). With no `way` the screen
+   * goes on from where the environment is (the provider picker before
+   * anything arrived, the steps after); `way=provider` asks for the picker
+   * itself, as Webhooks' Connect provider does in an environment already
+   * set up.
    */
   Setup: Route.make("/env/:environmentId/setup", {
     params: environment,
     search: {
-      way: Way.pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed("provider" as const)),
-      ),
+      way: Schema.optional(Way),
       provider: Schema.optional(Schema.String),
     },
   }),

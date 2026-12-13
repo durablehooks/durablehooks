@@ -92,11 +92,12 @@ export const EnvironmentsSectionNoDeps = Html.component({
           )
         : $.evolve({ error: badName });
     },
+    // A new environment opens on its webhooks, as any does.
     SucceededCreateEnvironment: ($, { environmentId }) =>
       $.run(
         Router.push(
           AppRoute,
-          AppRoute.Overview({ params: { environmentId } }),
+          AppRoute.Requests({ params: { environmentId } }),
         ).pipe(Command.asNoop),
       ),
     FailedCreateEnvironment: ($, { message }) => $.evolve({ error: message }),
@@ -141,7 +142,7 @@ export const EnvironmentsSectionNoDeps = Html.component({
                   TableCell(h).children(
                     RowLink(h, {
                       href: href(
-                        AppRoute.Overview({
+                        AppRoute.Requests({
                           params: { environmentId: environment.id },
                         }),
                       ),

@@ -221,7 +221,7 @@ Apply the source with `mode: "report"`, and set its secret.
 **Connections** shows what each source received over the last day, and
 its own screen how many of those failed (**Last day**, such as `9
 received · 3 failed verification`). On
-**Requests**, **Verification**: **Failed** lists what failed, each marked
+**Webhooks**, **Verification**: **Failed** lists what failed, each marked
 **Failed, delivered**.
 
 ### Enforce
@@ -233,7 +233,7 @@ Once nothing fails that should not, take `mode` out (or write
 
 ## Reading why one failed
 
-**Requests** says which webhooks failed their check: a held one says
+**Webhooks** says which webhooks failed their check: a held one says
 **Held** where its deliveries would be, and one delivered under report
 mode is marked **Failed, delivered**. **Verification** narrows the list
 to **Verified**, **Failed** or **Not checked**.
@@ -364,7 +364,7 @@ does on hover:
 The result says it was sent and to how many deliveries (**Test event sent ·
 1 delivery**), marks its verdict (**Verified**, **Held**), shows the check
 step by step, and leads to the request. A test event is an ordinary webhook in every other way: it is
-listed under **Requests**, marked **Test**, and delivered to your app like
+listed under **Webhooks**, marked **Test**, and delivered to your app like
 any other. A source that does not verify is sent the sample unsigned.
 
 Every delivery of a test event carries `x-durablehooks-test: true`, and no

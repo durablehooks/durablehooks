@@ -13,6 +13,12 @@ button to copy it; and on **Get started**, under **Send a webhook**, in the
 `curl` command and, with a source on the end, as the address to give a
 provider.
 
+**Webhooks** offers a **Capture URL** beside its title: the address with a
+source routing does not use yet (`inbox`, or `inbox-2` and so on), ready
+to copy and send anything to. What arrives there is kept and listed as
+**Captured**, not forwarded or verified, until you connect that source.
+`dh inbox` prints the same URL.
+
 Each environment has its own address. It ends in a random name that cannot
 be guessed, and is not a secret: anyone who has it can send the environment
 webhooks, and nothing more.

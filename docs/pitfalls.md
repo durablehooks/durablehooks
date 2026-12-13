@@ -772,7 +772,7 @@ bun alchemy dev --stage dev_<name>`.
   can post to any well-formed source name, and each listed source is two
   reads in the object that also serves ingest (`seenSourcesCap`).
 - **A held request has no delivery,** so it is also listed under
-  `deliveries=none`, the Requests screen's **Not routed** filter included,
+  `deliveries=none`, the Webhooks screen's **Captured** filter included,
   though its row says "Held" there. Narrowed by both, the list is the
   held ones.
 - **A secret set for a source is checked against the scheme routing has
