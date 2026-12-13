@@ -149,7 +149,13 @@ browserJourney(
           { what: "Open timeline to open the request", within: "5 seconds" },
         );
         yield* page.says("Delivered");
-        yield* page.shows(`a[href="/app/env/${environment}/connections"]`);
+        const directory = `/app/env/${environment}/connections`;
+        expect(
+          yield* page.shows(`a[href="${directory}?section=sources"]`),
+        ).toBe("Sources");
+        expect(
+          yield* page.shows(`a[href="${directory}?section=destinations"]`),
+        ).toBe("Destinations");
         expect(yield* has(page, sidebarLink)).toBe(false);
       }),
     ),
