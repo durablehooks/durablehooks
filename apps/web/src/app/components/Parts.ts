@@ -155,7 +155,10 @@ export const responseText = (
 };
 
 /** A delivery's last response, as a list cell shows it. */
-export const Response = <M>(h: Html.H<M>, delivery: Delivery) => {
+export const Response = <M>(
+  h: Html.H<M>,
+  delivery: Parameters<typeof responseText>[0],
+) => {
   const { code, text } = responseText(delivery);
   return code === null
     ? h.span.class(cn("text-muted-foreground")).children(text)

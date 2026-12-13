@@ -56,6 +56,7 @@
  * view", last in the bar, keeps the list as it is narrowed as one of the
  * person's saved views (`components/SaveView.ts`).
  */
+import { EventVolume } from "./EventVolume.ts";
 import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
@@ -111,7 +112,15 @@ import { ColumnsControl } from "../../components/Columns.ts";
 import { Copyable } from "../../components/Copyable.ts";
 import { requestOf } from "../../components/EnvironmentShell.ts";
 import { SaveViewControl } from "../../components/SaveView.ts";
-import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
+import { BrandMark } from "#ui/brand";
+import * as DeliveryState from "../../domain/DeliveryState.ts";
+import {
+  DeliveryStatus,
+  Response,
+  DeliverySummary,
+  failureOf,
+  Problem,
+} from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
@@ -714,7 +723,9 @@ export const RequestsPageNoDeps = Html.component({
               .attr("data-slot", "held")
               .attr("title", "Failed verification: not delivered")
               .children(Dot(h, { tone: "destructive" }), "Held")
-          : DeliverySummary(h, item.deliveries, { brief: true });
+          : item.singleDelivery
+            ? DeliveryStatus(h, DeliveryState.of(item.singleDelivery, now), now)
+            : DeliverySummary(h, item.deliveries, { brief: true });
     const received = (item: RequestListEntry) =>
       h.span
         .attr("title", Format.moment(item.receivedAt))
@@ -750,6 +761,13 @@ export const RequestsPageNoDeps = Html.component({
             ),
           }).children(
             h.div.class(cn("flex min-w-0 items-center gap-2")).children(
+              item.source &&
+                !item.source.startsWith("@") &&
+                BrandMark(h, {
+                  name: item.verification?.scheme ?? item.source,
+                  title: item.source,
+                  size: "sm",
+                }),
               // Its address opens the list with the request beside it, in a
               // tab of its own too; a plain click opens it here, quietly.
               RowLink(h, {
@@ -893,6 +911,21 @@ export const RequestsPageNoDeps = Html.component({
                     : value.text,
               );
           }),
+          columns.length === 0 && [
+            TableCell(h, { class: cn("@max-4xl:hidden max-w-36") }).children(
+              item.singleDelivery?.destination ?? "—",
+            ),
+            TableCell(h, { class: cn("@max-4xl:hidden") }).children(
+              item.singleDelivery ? Response(h, item.singleDelivery) : "—",
+            ),
+            TableCell(h, {
+              class: cn("@max-5xl:hidden tabular-nums"),
+            }).children(
+              item.singleDelivery?.lastDurationMillis == null
+                ? "—"
+                : Format.duration(item.singleDelivery.lastDurationMillis),
+            ),
+          ],
           TableCell(h, { class: cn("max-w-none @max-2xl:hidden") }).children(
             status(item),
           ),
@@ -934,88 +967,94 @@ export const RequestsPageNoDeps = Html.component({
         .attr("data-slot", "first-webhook")
         .class(cn("px-6 py-9 max-md:px-4 max-md:py-6"))
         .children(
-          h.div.class(cn("mx-auto grid max-w-2xl gap-3")).children(
-            subscribersOnly &&
-              h.div
-                .class(
-                  cn(
-                    "flex flex-wrap items-center justify-between gap-2 border-b pb-4",
+          h.div
+            .class(
+              cn(
+                "mx-auto grid max-w-2xl gap-5 rounded-xl border bg-card p-7 shadow-sm max-md:p-4",
+              ),
+            )
+            .children(
+              subscribersOnly &&
+                h.div
+                  .class(
+                    cn(
+                      "flex flex-wrap items-center justify-between gap-2 border-b pb-4",
+                    ),
+                  )
+                  .children(
+                    h.h2
+                      .class(cn("font-medium"))
+                      .children("Your subscribers are ready"),
+                    h.a
+                      .class(buttonVariants({ size: "sm" }))
+                      .attr("href", sendingHref(environmentId))
+                      .children("Publish an event"),
                   ),
-                )
-                .children(
-                  h.h2
-                    .class(cn("font-medium"))
-                    .children("Your subscribers are ready"),
-                  h.a
-                    .class(buttonVariants({ size: "sm" }))
-                    .attr("href", sendingHref(environmentId))
-                    .children("Publish an event"),
-                ),
-            h.div.children(
-              h.h2
-                .class(cn("flex items-center gap-2 font-medium"))
-                .children(
-                  h.span
-                    .class(cn("text-muted-foreground"))
-                    .attr("aria-hidden", "true")
-                    .children(Icons.Inbox(h)),
-                  "Send a webhook to this URL",
-                ),
-              h.p
-                .class(cn("mt-1 text-muted-foreground"))
-                .children(
-                  "Requests appear here. Nothing is forwarded until you choose a handler.",
-                ),
-            ),
-            CaptureAddress(h, capture, { class: cn("md:max-w-none") }),
-            capture._tag === "Ready" &&
-              Copyable(h, {
-                key: "first-curl",
-                text: captureCommands(capture.url).json,
-                label: "Copy the command that sends a webhook",
-                class: cn("mt-0"),
-              }),
-            h.div.class(cn("flex flex-wrap items-center gap-2")).children(
-              h.a
-                .class(buttonVariants({ variant: "default", size: "sm" }))
-                .attrs({ href: setup, "data-slot": "setup-forwarding" })
-                .children("Set up forwarding"),
-              h.a
-                .class(buttonVariants({ variant: "ghost", size: "sm" }))
-                .attrs({
-                  href: setupLink(environmentId, "provider"),
-                  "data-slot": "connect-provider",
-                })
-                .children("Guided setup"),
-              !subscribersOnly &&
+              h.div.children(
+                h.h2
+                  .class(cn("flex items-center gap-2 font-medium"))
+                  .children(
+                    h.span
+                      .class(cn("text-muted-foreground"))
+                      .attr("aria-hidden", "true")
+                      .children(Icons.Inbox(h)),
+                    "Send a webhook to this URL",
+                  ),
+                h.p
+                  .class(cn("mt-1 text-muted-foreground"))
+                  .children(
+                    "Requests appear here. Nothing is forwarded until you choose a handler.",
+                  ),
+              ),
+              CaptureAddress(h, capture, { class: cn("md:max-w-none") }),
+              capture._tag === "Ready" &&
+                Copyable(h, {
+                  key: "first-curl",
+                  text: captureCommands(capture.url).json,
+                  label: "Copy the command that sends a webhook",
+                  class: cn("mt-0"),
+                }),
+              h.div.class(cn("flex flex-wrap items-center gap-3")).children(
                 h.a
-                  .class(buttonVariants({ variant: "outline", size: "sm" }))
-                  .attr("href", sendingHref(environmentId))
-                  .children("Send webhooks to customers"),
-              h.props.localWorkspace === undefined &&
+                  .class(buttonVariants({ variant: "default" }))
+                  .attrs({ href: setup, "data-slot": "setup-forwarding" })
+                  .children("Set up forwarding"),
                 h.a
                   .class(buttonVariants({ variant: "ghost", size: "sm" }))
-                  .attr("href", "/docs/local-development")
-                  .children(Icons.Terminal(h, 14), "Develop locally"),
-            ),
-            h.props.localWorkspace !== undefined &&
-              SetupTarget(h, {
-                props: {
-                  workspaceId: h.props.localWorkspace,
-                  provider: "other",
-                },
+                  .attrs({
+                    href: setupLink(environmentId, "provider"),
+                    "data-slot": "connect-provider",
+                  })
+                  .children("Guided setup"),
+                !subscribersOnly &&
+                  h.a
+                    .class(buttonVariants({ variant: "ghost", size: "sm" }))
+                    .attr("href", sendingHref(environmentId))
+                    .children("Send webhooks to customers"),
+                h.props.localWorkspace === undefined &&
+                  h.a
+                    .class(buttonVariants({ variant: "ghost", size: "sm" }))
+                    .attr("href", "/docs/local-development")
+                    .children(Icons.Terminal(h, 14), "Develop locally"),
+              ),
+              h.props.localWorkspace !== undefined &&
+                SetupTarget(h, {
+                  props: {
+                    workspaceId: h.props.localWorkspace,
+                    provider: "other",
+                  },
+                }),
+              CliCommands(h, {
+                class: cn("mt-1"),
+                commands: [
+                  {
+                    key: "inbox",
+                    text: RoutingCommands.inbox(target),
+                    label: "Copy the command that prints the capture URL",
+                  },
+                ],
               }),
-            CliCommands(h, {
-              class: cn("mt-1"),
-              commands: [
-                {
-                  key: "inbox",
-                  text: RoutingCommands.inbox(target),
-                  label: "Copy the command that prints the capture URL",
-                },
-              ],
-            }),
-          ),
+            ),
         );
 
     // While loading we don't yet know which setup actions belong in the
@@ -1230,6 +1269,9 @@ export const RequestsPageNoDeps = Html.component({
                     .children(termWords(term)),
                 ),
               ),
+      open === undefined &&
+        AsyncResult.isSuccess(h.queries.page) &&
+        EventVolume(h, h.queries.page.value.items),
       // The list's own width, not the window's, decides whether the
       // columns fit: a request open beside it narrows it as a phone does.
       TableFrame(h, {
@@ -1288,6 +1330,17 @@ export const RequestsPageNoDeps = Html.component({
                                   .children(path),
                               ),
                           ),
+                          columns.length === 0 && [
+                            TableHead(h, {
+                              class: cn("@max-4xl:hidden"),
+                            }).children("Destination"),
+                            TableHead(h, {
+                              class: cn("@max-4xl:hidden"),
+                            }).children("Last response"),
+                            TableHead(h, {
+                              class: cn("@max-5xl:hidden"),
+                            }).children("Latency"),
+                          ],
                           TableHead(h, {
                             class: cn("@max-2xl:hidden"),
                           }).children("Status"),

@@ -615,6 +615,14 @@ export const EnvironmentPageNoDeps = Html.component({
       }).key(tag);
     const nav = SidebarSection(h).children(
       item(screens.overview),
+      SidebarItem(h, {
+        href: href(AppRoute.Requests({ params: { environmentId } })),
+        label: "Activity",
+        icon: Icons.History(h),
+        current:
+          (route._tag === "Requests" && route.search.origin === undefined) ||
+          (route._tag === "Deliveries" && route.search.direction === undefined),
+      }).key("activity"),
       item(screens.issues),
     );
     const directory = (

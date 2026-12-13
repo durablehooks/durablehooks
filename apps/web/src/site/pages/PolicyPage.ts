@@ -49,67 +49,124 @@ export const PolicyPage = Html.component({
       links,
       signUpOpen,
       children: Wrap(h).children(
-        h.article.class(cn("mx-auto max-w-2xl pb-20")).children(
-          PageHead(h).children(
-            Kicker(h).children(
-              policy === "status"
-                ? "Live checks · Unknown"
-                : policy === "privacy" || policy === "terms"
-                  ? "Updated 13 December 2026"
-                  : "Durablehooks",
+        h.article
+          .class(
+            cn(
+              "mx-auto pb-20",
+              policy === "changelog" || policy === "status"
+                ? "max-w-4xl"
+                : "max-w-2xl",
             ),
-            PageTitle(h).children(heading),
-            Lede(h).children(description),
-          ),
-          sections.map(([title, ...paragraphs]) =>
-            h.section
-              .key(title)
-              .class(cn("mb-8 space-y-3"))
+          )
+          .children(
+            PageHead(h).children(
+              Kicker(h).children(
+                policy === "status"
+                  ? "Live checks · Unknown"
+                  : policy === "privacy" || policy === "terms"
+                    ? "Updated 13 December 2026"
+                    : "Durablehooks",
+              ),
+              PageTitle(h).children(heading),
+              Lede(h).children(description),
+            ),
+            policy === "status" &&
+              h.p
+                .class(
+                  cn("mb-6 rounded-xl border bg-muted p-5 text-lg font-medium"),
+                )
+                .children("Awaiting service checks"),
+            sections.map(([title, ...paragraphs]) =>
+              policy === "changelog"
+                ? h.section
+                    .key(title)
+                    .class(cn("grid gap-4 border-t py-10 md:grid-cols-3"))
+                    .children(
+                      h.p
+                        .class(cn("text-sm text-muted-foreground"))
+                        .children(title.split(" · ")[0]),
+                      h.div.class(cn("space-y-4 md:col-span-2")).children(
+                        h.h2
+                          .class(cn("text-2xl font-semibold tracking-tight"))
+                          .children(title.split(" · ")[1] ?? title),
+                        paragraphs.map((text) =>
+                          h.p
+                            .key(text)
+                            .class(cn("leading-relaxed text-muted-foreground"))
+                            .children(text),
+                        ),
+                        h.a
+                          .attr(
+                            "href",
+                            title.endsWith("Outgoing webhooks")
+                              ? links.sending
+                              : links.start,
+                          )
+                          .class(
+                            cn(
+                              "block rounded-lg border bg-muted p-5 font-medium text-link hover:underline",
+                            ),
+                          )
+                          .children(
+                            title.endsWith("Outgoing webhooks")
+                              ? "Send a signed webhook →"
+                              : "Get a test URL →",
+                          ),
+                      ),
+                    )
+                : h.section
+                    .key(title)
+                    .class(
+                      cn(
+                        "mb-8 space-y-3",
+                        policy === "status" && "rounded-xl border p-6",
+                      ),
+                    )
+                    .children(
+                      h.h2
+                        .class(cn("text-xl font-semibold tracking-tight"))
+                        .children(title),
+                      paragraphs.map((paragraph) =>
+                        h.p
+                          .key(paragraph)
+                          .class(cn("leading-relaxed text-muted-foreground"))
+                          .children(paragraph),
+                      ),
+                    ),
+            ),
+            policy === "status" &&
+              h.a
+                .attr(
+                  "href",
+                  "mailto:hello@durablehooks.com?subject=Service%20incident",
+                )
+                .class(cn("mb-6 inline-block underline"))
+                .children("Report an incident"),
+            (policy === "security" || policy === "support") &&
+              h.a
+                .attr(
+                  "href",
+                  "https://github.com/durablehooks/durablehooks/security/advisories/new",
+                )
+                .class(cn("underline"))
+                .children("Report a vulnerability privately"),
+            policy === "privacy" && h.div.attr("id", "analytics-choice"),
+            h.p
+              .class(cn("border-t pt-5 text-sm leading-relaxed"))
               .children(
-                h.h2
-                  .class(cn("text-xl font-semibold tracking-tight"))
-                  .children(title),
-                paragraphs.map((paragraph) =>
-                  h.p
-                    .key(paragraph)
-                    .class(cn("leading-relaxed text-muted-foreground"))
-                    .children(paragraph),
-                ),
+                "Questions or requests? Email ",
+                h.a
+                  .attr("href", "mailto:hello@durablehooks.com")
+                  .class(cn("underline"))
+                  .children("hello@durablehooks.com"),
+                ". See ",
+                h.a
+                  .attr("href", links.plansAndUsage)
+                  .class(cn("underline"))
+                  .children("plans and usage"),
+                " for details on limits and retention.",
               ),
           ),
-          policy === "status" &&
-            h.a
-              .attr(
-                "href",
-                "mailto:hello@durablehooks.com?subject=Service%20incident",
-              )
-              .class(cn("underline"))
-              .children("Report an incident"),
-          (policy === "security" || policy === "support") &&
-            h.a
-              .attr(
-                "href",
-                "https://github.com/durablehooks/durablehooks/security/advisories/new",
-              )
-              .class(cn("underline"))
-              .children("Report a vulnerability privately"),
-          policy === "privacy" && h.div.attr("id", "analytics-choice"),
-          h.p
-            .class(cn("border-t pt-5 text-sm leading-relaxed"))
-            .children(
-              "Questions or requests? Email ",
-              h.a
-                .attr("href", "mailto:hello@durablehooks.com")
-                .class(cn("underline"))
-                .children("hello@durablehooks.com"),
-              ". See ",
-              h.a
-                .attr("href", links.plansAndUsage)
-                .class(cn("underline"))
-                .children("plans and usage"),
-              " for details on limits and retention.",
-            ),
-        ),
       ),
     });
   },

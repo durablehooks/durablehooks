@@ -31,7 +31,7 @@ export const StartPage = Html.component({
       links,
       signUpOpen,
       current: "start",
-      children: Wrap(h, { class: cn("max-w-4xl pb-16") }).children(
+      children: Wrap(h, { class: cn("max-w-5xl pb-16") }).children(
         Quickstart(h, links),
       ),
     });

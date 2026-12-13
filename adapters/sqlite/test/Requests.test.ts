@@ -189,6 +189,22 @@ describe("Requests on SQLite", () => {
         });
 
         expect(page.items.map((item) => item.id)).toEqual([wanted.id]);
+        expect(page.items[0]?.singleDelivery).toMatchObject({
+          destination: "billing",
+          status: "pending",
+          attemptCount: 0,
+          responseStatus: null,
+          lastDurationMillis: null,
+        });
+        expect(page.items[0]?.singleDelivery).not.toHaveProperty("url");
+        yield* requests.receive(
+          input({
+            targets: [billing, { ...billing, destination: "analytics" }],
+          }),
+        );
+        const fanout = (yield* requests.list({ limit: 1 })).items[0];
+        expect(fanout?.deliveries.pending).toBe(2);
+        expect(fanout?.singleDelivery).toBeUndefined();
       }).pipe(Effect.provide(TestLayer)),
   );
 

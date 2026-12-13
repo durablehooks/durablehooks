@@ -36,7 +36,7 @@ export const Quickstart = <M>(h: Html.H<M>, links: Links, compact = false) => [
         .class(cn("flex min-w-0 flex-col rounded-xl border bg-background"))
         .children(
           h.div
-            .class(cn("flex flex-1 flex-col items-start p-5 max-sm:p-4"))
+            .class(cn("flex flex-1 flex-col items-start p-6 max-sm:p-4"))
             .children(
               title
                 .attr("id", "start-" + direction)

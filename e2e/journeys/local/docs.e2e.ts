@@ -76,7 +76,7 @@ test("the home page leads to a local test or a copyable agent prompt without sig
 }) => {
   await app.open("/");
   await expect(
-    screen.getByRole("heading", "Webhook infrastructure you can count on."),
+    screen.getByRole("heading", "Webhooks you can replay."),
   ).toBeVisible();
   expect(
     await browser.evaluate(
@@ -403,6 +403,7 @@ test("verify GitHub and Shopify examples locally and catch a changed body", asyn
   screen,
 }) => {
   await app.open("/tools");
+  await screen.getByRole("link", "Signature verifier").tap();
   const page = liveSurface(chromium).page();
   const payload = page.getByLabel("Raw request body");
   const check = screen.getByRole("button", "Check signature");

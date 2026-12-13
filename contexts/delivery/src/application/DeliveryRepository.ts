@@ -11,7 +11,7 @@ import type { Attempt } from "../domain/Attempt.ts";
 import type { ClaimId } from "../domain/ClaimId.ts";
 import type { AttemptId } from "../domain/AttemptId.ts";
 import type { Delivery, DeliveryStatus } from "../domain/Delivery.ts";
-import type { DeliveryCounts } from "../domain/DeliveryCounts.ts";
+import type { RequestDeliveries } from "../domain/DeliveryCounts.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
 import type { IssueStep } from "../domain/IssueStep.ts";
@@ -102,7 +102,7 @@ export class DeliveryRepository extends Context.Service<
     readonly countsByRequest: (
       ids: ReadonlyArray<RequestId>,
     ) => Effect.Effect<
-      ReadonlyMap<RequestId, DeliveryCounts>,
+      ReadonlyMap<RequestId, RequestDeliveries>,
       PersistenceError
     >;
 

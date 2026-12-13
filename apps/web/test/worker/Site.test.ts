@@ -36,6 +36,8 @@ const pages = [
   "/start",
   "/pricing",
   "/tools",
+  "/tools/signature-verifier",
+  "/tools/payload-generator",
   "/compare/hookdeck",
   "/blog/replay",
   "/docs",
@@ -57,7 +59,7 @@ describe("pages", () => {
       expect(reply.headers["content-security-policy"]).toBe(
         /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? Site.docsContentSecurityPolicy
-          : path === "/" || path === "/start" || path === "/tools"
+          : path === "/" || path === "/start" || path.startsWith("/tools")
             ? Site.quickstartContentSecurityPolicy
             : Site.contentSecurityPolicy,
       );
@@ -199,6 +201,8 @@ describe("for crawlers", () => {
         "/start",
         "/pricing",
         "/tools",
+        "/tools/signature-verifier",
+        "/tools/payload-generator",
         "/privacy",
         "/terms",
         "/status",
@@ -427,7 +431,13 @@ it("allows local scripts without network access on quickstart and tools pages", 
     "script-src 'none'",
     "script-src 'self'",
   );
-  for (const path of ["/", "/start", "/tools"]) {
+  for (const path of [
+    "/",
+    "/start",
+    "/tools",
+    "/tools/signature-verifier",
+    "/tools/payload-generator",
+  ]) {
     const reply = get(path);
     expect(reply.headers["content-security-policy"]).toBe(policy);
     expect(

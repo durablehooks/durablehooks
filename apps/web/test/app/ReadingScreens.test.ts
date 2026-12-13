@@ -621,7 +621,12 @@ describe("OverviewPage", () => {
         // Of the whole that waits, and how many retry, capped: never a
         // difference that may count some retrying as pending.
         s.expect(Locator.text("18 of 1,019")).toExist();
-        s.expect(Locator.text("1,000+ retrying")).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "stat"),
+            Locator.text("1,000+"),
+          ),
+        ).toExist();
         s.expect(Locator.text("19 pending")).toBeAbsent();
         s.expect(
           HtmlLocator.role("link", { name: "View pending deliveries" }),
