@@ -1,0 +1,1 @@
+CREATE INDEX `deliveries_failed_completed_at` ON `deliveries` (`completed_at`,`destination`,`source`) WHERE status = 'failed';

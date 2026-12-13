@@ -340,7 +340,11 @@ browserJourney(
       );
       yield* acme.script(receiver, { status: 204 });
       yield* press(page, "Replay delivery");
-      // No replay until the developer confirms the selected destination.
+      // No replay until the developer confirms the selected destination,
+      // named and never its URL: where it goes is decided when it is sent.
+      const question = yield* page.shows("[data-slot=replay-question]");
+      expect(question).toContain("current URL");
+      expect(question).not.toContain(acme.hook(receiver));
       expect((yield* acme.received(receiver)).count).toBe(attemptsUntilFailed);
       yield* press(page, "Confirm replay");
       yield* page.shows("[data-step=deliver][data-done=true]", "30 seconds");

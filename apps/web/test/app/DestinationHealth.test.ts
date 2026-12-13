@@ -20,6 +20,7 @@ const answered = (status: number): LastAttempt => ({
   status,
 });
 
+/** Unless said, every delivery the window saw fail is failed still. */
 const destination = (
   overrides: Partial<DestinationActivity> = {},
 ): DestinationActivity => ({
@@ -32,6 +33,10 @@ const destination = (
   nextAttemptAt: null,
   lastAttempt: null,
   ...overrides,
+  stillFailed:
+    overrides.stillFailed === undefined
+      ? (overrides.failed ?? 0)
+      : overrides.stillFailed,
 });
 
 describe("DestinationHealth.of", () => {
@@ -67,6 +72,36 @@ describe("DestinationHealth.of", () => {
     [
       "failed in the window, and it answers again",
       { failed: 3, delivered: 40, lastAttempt: answered(200) },
+      "Failed",
+    ],
+    [
+      "failed in the window, every one replayed and delivered since",
+      { failed: 1, stillFailed: 0, delivered: 1, lastAttempt: answered(200) },
+      "Healthy",
+    ],
+    [
+      "failed in the window, one of three failed still",
+      { failed: 3, stillFailed: 1, delivered: 2, lastAttempt: answered(200) },
+      "Failed",
+    ],
+    [
+      "failed in the window, replayed, and retrying again",
+      {
+        failed: 1,
+        stillFailed: 0,
+        retrying: 1,
+        lastAttempt: answered(500),
+      },
+      "Failing",
+    ],
+    [
+      "failed in the window, what is failed still not known",
+      {
+        failed: 2,
+        stillFailed: null,
+        delivered: 2,
+        lastAttempt: answered(200),
+      },
       "Failed",
     ],
     [
@@ -210,6 +245,34 @@ describe("DestinationHealth's words", () => {
     ).toEqual({ delivered: 1, of: 3 });
   });
 
+  test("a failure replayed and delivered is counted once, delivered", () => {
+    // Failed, then replayed and delivered: one delivery, all of it
+    // delivered.
+    const recovered = destination({
+      delivered: 1,
+      failed: 1,
+      stillFailed: 0,
+      lastAttempt: answered(200),
+    });
+    expect(DestinationHealth.deliveredOf(recovered)).toEqual({
+      delivered: 1,
+      of: 1,
+    });
+    expect(DestinationHealth.mapLine(recovered)).toBe(
+      "1 of 1 delivered · last answer 200",
+    );
+    // Not known: no whole, since the window's failures would count the
+    // replayed one twice.
+    const unknown = { ...recovered, stillFailed: null };
+    expect(DestinationHealth.deliveredOf(unknown)).toEqual({
+      delivered: 1,
+      of: null,
+    });
+    expect(DestinationHealth.mapLine(unknown)).toBe(
+      "1 delivered · last answer 200",
+    );
+  });
+
   test("the next attempt, ahead or due", () => {
     expect(DestinationHealth.nextAttempt(now, at("2026-11-27T12:02:00Z"))).toBe(
       "in 2 min",
@@ -233,7 +296,7 @@ describe("DestinationHealth's words", () => {
       ),
     ).toEqual({
       title: "billing is failing",
-      text: "503 Service Unavailable · 2m ago · 1 retrying · next attempt in 2 min · 2 failed, not retried",
+      text: "503 Service Unavailable · 2m ago · 1 retrying · next attempt in 2 min · 2 failed",
       actions: [
         { label: "View 1 delivery", status: "pending", destination: "billing" },
         { label: "View 2 failed", status: "failed", destination: "billing" },
@@ -266,11 +329,9 @@ describe("DestinationHealth's words", () => {
         now,
       );
     expect(failed(answered(500))?.text).toBe(
-      "500 Internal Server Error · 2m ago · 1 failed, not retried",
+      "500 Internal Server Error · 2m ago · 1 failed",
     );
-    expect(failed(answered(200))?.text).toBe(
-      "200 OK · 2m ago · 1 failed, not retried",
-    );
+    expect(failed(answered(200))?.text).toBe("200 OK · 2m ago · 1 failed");
     expect(failed(answered(200))?.title).toBe("A delivery to billing failed");
     // Nothing retrying: no link to what waits.
     expect(failed(answered(200))?.actions).toEqual([
@@ -291,7 +352,7 @@ describe("DestinationHealth's words", () => {
     expect(DestinationHealth.of(failed)).toBe("Failed");
     expect(DestinationHealth.alertOf(failed, now)).toEqual({
       title: "Deliveries to billing failed",
-      text: "200 OK · 2m ago · 2 retrying · next attempt in 2 min · 6 failed, not retried",
+      text: "200 OK · 2m ago · 2 retrying · next attempt in 2 min · 6 failed",
       actions: [
         {
           label: "View 3 deliveries",
@@ -308,10 +369,77 @@ describe("DestinationHealth's words", () => {
     });
   });
 
+  test("a failed destination's banner counts what is failed still, not what was replayed", () => {
+    // Three failed; one was replayed and delivered, one replayed and
+    // failed again.
+    const failed = destination({
+      delivered: 1,
+      failed: 4,
+      stillFailed: 2,
+      lastAttempt: answered(200),
+    });
+    expect(DestinationHealth.alertOf(failed, now)).toEqual({
+      title: "Deliveries to billing failed",
+      text: "200 OK · 2m ago · 2 failed",
+      actions: [
+        { label: "View 2 failed", status: "failed", destination: "billing" },
+      ],
+    });
+    expect(
+      DestinationHealth.alertOf({ ...failed, stillFailed: 1 }, now)?.title,
+    ).toBe("A delivery to billing failed");
+  });
+
+  test("when what is failed still is not known, a banner says what the window saw fail, and counts nothing as failed now", () => {
+    const unknown = destination({
+      delivered: 1,
+      failed: 4,
+      stillFailed: null,
+      lastAttempt: answered(200),
+    });
+    expect(
+      DestinationHealth.alertOf(unknown, now, false, "the last hour"),
+    ).toEqual({
+      title: "Deliveries to billing failed",
+      text: "200 OK · 2m ago · 4 failed in the last hour",
+      actions: [
+        {
+          label: "View failed deliveries",
+          status: "failed",
+          destination: "billing",
+        },
+      ],
+    });
+    // Nothing failed in the window: nothing needs a person, known or not.
+    expect(
+      DestinationHealth.alertOf(
+        destination({
+          delivered: 2,
+          failed: 0,
+          stillFailed: null,
+          lastAttempt: answered(200),
+        }),
+        now,
+      ),
+    ).toBeUndefined();
+  });
+
   test("no banner for a destination that needs nobody", () => {
     expect(
       DestinationHealth.alertOf(
         destination({ retrying: 3, lastAttempt: answered(200) }),
+        now,
+      ),
+    ).toBeUndefined();
+    // Every failure replayed and delivered.
+    expect(
+      DestinationHealth.alertOf(
+        destination({
+          delivered: 1,
+          failed: 1,
+          stillFailed: 0,
+          lastAttempt: answered(200),
+        }),
         now,
       ),
     ).toBeUndefined();

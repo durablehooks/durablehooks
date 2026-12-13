@@ -17,6 +17,12 @@
  * whether the folded sidebar is open on a narrow window, so the screens
  * hold none of that.
  *
+ * A keyboard's first stop is "Skip to content", out of sight until it is
+ * focused: it puts focus on the screen (`main`), past the bar and the
+ * sidebar, as the site's pages do. It is a button, not a link to `#main`,
+ * so the Router never sees a change of address. Docs, which opens in a
+ * tab of its own, says so to a screen reader and with an icon.
+ *
  * Below `md` the bar wraps: the mark, the switchers and a menu button on
  * its first line, then the machine's status and the search each on a line
  * of their own, and the sidebar opens under it from the menu button. It is
@@ -152,6 +158,8 @@ export const EnvironmentShellMessage = UiSchema.TaggedEnum({
   ClickedSidebarToggle: {},
   /** Pressed Escape while the folded sidebar was open. */
   PressedCloseSidebar: {},
+  /** Pressed "Skip to content", the first stop for a keyboard. */
+  PressedSkipToContent: {},
 });
 type EnvironmentShellMessage = typeof EnvironmentShellMessage.Type;
 
@@ -274,6 +282,9 @@ const SearchRef = Html.ref("StripSearch", "input");
 
 /** The folded bar's menu button, which Escape gives focus back to. */
 const ToggleRef = sidebarToggleRef("SidebarToggle");
+
+/** The screen, which "Skip to content" gives focus to. */
+const MainRef = Html.ref("EnvironmentMain", "main");
 
 const RequestsRoute = AppRoute.subset(["Requests"]);
 
@@ -446,6 +457,8 @@ export const EnvironmentShellNoDeps = Html.component({
       $.evolve({ navOpenAt: null }).run(
         HtmlCommand.Focus.make({ ref: ToggleRef }).pipe(Command.asNoop),
       ),
+    PressedSkipToContent: ($) =>
+      $.run(HtmlCommand.Focus.make({ ref: MainRef }).pipe(Command.asNoop)),
   },
   // ⌘K, or Ctrl+K, wherever focus is, a field included: it types nothing.
   // Escape closes the folded sidebar while it is open, unless a menu in it
@@ -921,6 +934,15 @@ export const EnvironmentShellNoDeps = Html.component({
       );
 
     return Shell(h).children(
+      h.button
+        .attrs({ type: "button", "data-slot": "skip-to-content" })
+        .on("click", EnvironmentShellMessage.PressedSkipToContent())
+        .class(
+          cn(
+            "absolute -top-12 left-3 z-30 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground focus-visible:top-2.5",
+          ),
+        )
+        .children("Skip to content"),
       ShellBar(h).children(
         h.a
           .class(markVariants())
@@ -964,6 +986,16 @@ export const EnvironmentShellNoDeps = Html.component({
                   label: "Docs",
                   icon: Icons.BookOpen(h),
                   external: true,
+                  trailing: h.span
+                    .class(cn("text-faint-foreground"))
+                    .children(
+                      h.span
+                        .attr("aria-hidden", "true")
+                        .children(Icons.ExternalLink(h, 13)),
+                      h.span
+                        .class(cn("sr-only"))
+                        .children("(opens in a new tab)"),
+                    ),
                 }),
               ),
             ),
@@ -983,7 +1015,12 @@ export const EnvironmentShellNoDeps = Html.component({
               .class(cn("px-8 pt-2 text-xs text-destructive max-md:px-4"))
               .attr("role", "alert")
               .children(model.findError),
-          h.main.children(h.slots.content),
+          // Focused by "Skip to content", and never by Tab.
+          h.main
+            .ref(MainRef)
+            .attrs({ id: "main", tabindex: "-1" })
+            .class(cn("outline-none"))
+            .children(h.slots.content),
         ),
       ),
     );

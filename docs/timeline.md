@@ -37,7 +37,13 @@ state in a word on its row, why in its detail.
 1. **The title:** the event type (or the method and path), with its
    source and **Test** for a test event as badges beside it, and one line
    of facts under it: the method and path, its size, when it arrived. Copy
-   as cURL, Replay and Edit and send are its actions.
+   as cURL, Replay request and Edit and send are its actions. Replay
+   request asks first, since it sends again to every destination routing
+   names when it runs, those delivered too, whose handlers run again. The
+   question names the environment and neither counts nor names the
+   destinations, since routing may change before it runs; it points a
+   failed delivery to its own Replay delivery. Cancel has focus first, a
+   second confirm sends nothing more, and Back never asks it again.
 2. **The timeline,** one card, Live in its head. A row per stage
    (Received, Verify, Route), each its mark, its name and its state in a
    word, then under a Deliver heading a lane per delivery, its
@@ -54,7 +60,13 @@ state in a word on its row, why in its detail.
    is no axis: the stages are rows to choose, as on the axis, and each
    lane a list of its attempts.
 3. **What was chosen,** below the timeline: an attempt's detail (its
-   response, what we sent, and Replay for its delivery), or a stage's (the
+   response, what we sent, and Replay delivery, the filled button when the
+   delivery failed, sent at once; one already delivered, whichever of its
+   attempts is shown, asks first, as Replay request does: "Replay the
+   delivery to billing in production?", saying its handler, which
+   succeeded, runs again, Cancel with focus first, a second confirm or a
+   press while its replay is on its way sending nothing, and Back never
+   asking again), or a stage's (the
    Verify stage's is what the Verification card was: the verdict, every
    check made of it step by step, Check again and Set secret, and the
    commands from the terminal; Route's, each destination and how it came
@@ -62,9 +74,21 @@ state in a word on its row, why in its detail.
    (`?step=verify`, `?step=route`, `?attempt=att_...`), so it can be
    linked to; choosing replaces the address rather than adding to the
    history, so Back leaves the page. Nothing chosen opens on the first
-   thing that went wrong (a check that failed, a source routed nowhere,
-   then the last failed attempt of the first lane that has one), or else
-   on the last attempt.
+   thing that is wrong (a check that failed, a source routed nowhere,
+   then the last attempt of the first lane whose last attempt failed), or
+   else on the last attempt. A lane replayed and delivered since it
+   failed is not wrong: it opens on the attempt that delivered it, its
+   failures and the replay's mark still on the lane before it. A
+   delivery replayed from the page is followed: its latest attempt stays
+   the one shown, in the same card, so focus stays on Replay delivery
+   (and a list beside it answers J, K and Esc), even once another
+   delivery's failure is the first thing wrong, until something else is
+   chosen; on its own page a replay drops the address's choice for it.
+   Beside Deliveries a row is one delivery, and opens on that delivery's
+   own last attempt, never on another destination's failure, or on Route,
+   where it is named, while it has none. A delivery with no attempt is
+   replayed from its lane, whose button goes once it is pending again,
+   so focus moves to what is chosen below the timeline.
 4. **Body and Headers,** as they arrived.
 
 ### The stages
@@ -117,7 +141,7 @@ is the name's title.
 ### An attempt's detail
 
 A card, "Attempt 2 of 6 to `billing`", with its outcome, duration and
-start in its head, and Replay for its delivery.
+start in its head, and Replay delivery for its delivery.
 
 - **When and where:** Sent to (the URL it went to; for an attempt from
   before that was kept, the lane's address, or "Not recorded for this

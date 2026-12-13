@@ -494,10 +494,10 @@ describe("EnvironmentShell", () => {
       s.expect(
         HtmlLocator.role("button", { name: "Account: mara@acme.test" }),
       ).toHaveText(/^ML.*Mara/);
-      s.expect(HtmlLocator.role("link", { name: "Docs" })).toHaveAttribute(
-        "target",
-        "_blank",
-      );
+      // Docs opens in a tab of its own, and says so.
+      s.expect(
+        HtmlLocator.role("link", { name: "Docs (opens in a new tab)" }),
+      ).toHaveAttribute("target", "_blank");
       s.expect(Locator.text("Sign-in off")).toBeAbsent();
     }),
   );
@@ -707,6 +707,22 @@ describe("EnvironmentShell", () => {
       // A plain k is not it.
       s.fireDocument("keydown", { key: "k" }).expectIgnored();
     }),
+  );
+
+  it.effect(
+    "a keyboard's first stop skips to the screen, past the bar and the sidebar",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentShellNoDeps, props);
+        s.keepPending("presence");
+        s.expect(Locator.tag("main")).toHaveAttribute("tabindex", "-1");
+        s.click(HtmlLocator.role("button", { name: "Skip to content" }));
+        s.expectExact(HtmlCommand.Focus);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          ref: { key: "EnvironmentMain" },
+        });
+        s.resolve(HtmlCommand.Focus, { found: true });
+      }),
   );
 
   it.effect("keeps one menu open at a time, and signs out", () =>

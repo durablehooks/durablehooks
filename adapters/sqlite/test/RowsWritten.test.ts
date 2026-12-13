@@ -372,6 +372,11 @@ describe("Rows written", () => {
           // by nothing else here (#70).
           "deliveries_cancelled_id",
           "deliveries_destination_id",
+          // Partial, on failed deliveries alone, as the next two: an entry
+          // in each when a delivery fails for good, and taken out when a
+          // replay reopens it or retention deletes it. A delivery
+          // delivered, first time or on a retry, is in none.
+          "deliveries_failed_completed_at",
           "deliveries_failed_id",
           "deliveries_failed_request_id",
           "deliveries_pending_due_at",

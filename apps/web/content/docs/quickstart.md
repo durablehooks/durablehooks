@@ -23,9 +23,10 @@ haven't written a handler yet, **Copy agent prompt** gives your coding agent
 a local test for your choice. It leaves out your webhook URL and secrets.
 
 To try delivery without a provider, choose **Test event** or **curl** instead.
-Send the sample, enter the URL of a test handler and choose **Connect**.
-Durablehooks forwards the sample to that handler. Use a separate source for
-your provider so you can verify its signatures.
+Send the sample, enter the URL of a test handler and choose **Connect**
+once Get started has checked the sample. Durablehooks forwards the sample
+to that handler once. Use a separate source for your provider so you can
+verify its signatures.
 
 ### Connect your app
 
@@ -67,6 +68,8 @@ your handler. A provider event also tests registration and the real signing key.
 
 If an event is held, open the verification details and check the secret.
 If delivery failed, fix the handler, then choose **Replay delivery**.
+It goes to the destination's current URL, or the URL it last used if the
+destination was removed or moved to or from `dh listen`.
 A replay can repeat actions in your app. [Handle duplicates](/docs/signed-deliveries)
 before confirming a replay.
 

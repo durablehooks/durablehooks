@@ -172,7 +172,9 @@ each step needs under it:
    use is refused, such as a Standard Webhooks secret that is not base64
    after `whsec_`.
 3. **Receive a verified webhook from Stripe**: the step waits for one,
-   or shows why the newest one from Stripe failed.
+   or shows why the newest one from Stripe failed. Once one has
+   verified, the step stays done when a later one fails or arrives
+   while the check is off.
 
 Each step is marked done as the environment sees it happen, and once all
 three are, the steps go and the address sits under the source's name. A
@@ -181,7 +183,8 @@ you set, so it passes whatever Stripe was given. **Last from Stripe**
 is the newest webhook Stripe sent, never a test event, with its verdict;
 it opens that request's timeline. Once it is verified, it also shows your
 app's response for each connected destination, and **Replay delivery**
-for one that failed.
+for one that failed. A response sent before you changed a destination's
+URL says **sent to a previous URL**.
 
 Once a secret is set, its card is beside the facts, to roll or remove.
 

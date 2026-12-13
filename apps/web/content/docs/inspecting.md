@@ -147,8 +147,14 @@ at its top.
 request on a page of its own, with the same parts laid out wider, at an
 address you can share.
 
-**Replay** at the top sends the request's deliveries again, to wherever
-its source is connected now: see [Deliveries](/docs/deliveries#replay).
+**Replay request** at the top sends the request again to every
+destination its source is connected to now in this environment, including
+those that already delivered it, whose handlers run again. So it asks
+first, naming the environment, with **Cancel** selected. Routing may have
+changed since the request arrived, so the question names no destinations
+from the timeline. To retry one failed delivery, use
+**Replay delivery** on its attempt instead: see
+[Deliveries](/docs/deliveries#replay).
 **Copy as cURL** copies a `curl` command that sends the same request to
 your ingest address again, as a new request: a way to send it once more
 while you work on your app.
@@ -215,8 +221,15 @@ Choose a stage's row or an attempt's bar on the timeline, and its
 detail opens below. On a request's own page the address says what is
 chosen, so a link to it opens on the same thing; beside the list, **Open
 on its own page** opens on what you chose. With nothing chosen, a request
-opens on the first thing that went wrong (a check that failed, a source
-routed nowhere, an attempt that failed), or else on the last attempt.
+opens on the first thing that is wrong (a check that failed, a source
+routed nowhere, a delivery whose last attempt failed), or else on the last
+attempt. A delivery you replayed and that was delivered opens on the
+attempt that delivered it, with the attempts that failed before it and
+who replayed it still on its lane. A delivery you replay here stays the
+one shown, its latest attempt, even when another destination's failure
+is then the first thing wrong. A row of **Deliveries** opens on that
+delivery's own latest attempt, even when another destination's failed,
+or on **Route**, where it is named, before it has an attempt.
 
 **An attempt** shows where it was sent, when it started and how long it
 took, and then:
@@ -240,8 +253,13 @@ is whatever its sender chose, so a signature shown back would sign any
 body for whoever can send one. An attempt made
 before Durablehooks kept these says **Not recorded for this attempt**.
 
-**Replay** on an attempt sends its delivery again: another attempt of the
-same delivery, at the end of its lane. While a delivery is pending,
+**Replay delivery** on an attempt sends that delivery again: another attempt of the
+same delivery, at the end of its lane. A delivery that was already
+delivered asks first, whichever of its attempts you are reading, since
+its handler runs again.
+It goes to the destination's current
+URL, or the URL it last used if the destination was removed from routing or
+moved to or from `dh listen`. While a delivery is pending,
 **Cancel delivery** beside it stops it: see
 [Deliveries](/docs/deliveries#cancel).
 
@@ -252,7 +270,7 @@ who asked: the header found and read, when it was signed against when it
 arrived, and which secret matched, by its last four. For one that failed,
 its **Reason**, with what to do behind the ⓘ beside it: see
 [Verifying signatures](/docs/verifying-signatures#reading-why-one-failed).
-A held webhook has no deliveries and no **Replay**: its Verify row says
+A held webhook has no deliveries and no **Replay request**: its Verify row says
 **Held** and its Deliver row **Skipped**, and **Check again**,
 on the Verify card, checks it with the source's secrets now, and delivers
 it if it passes. The
@@ -286,31 +304,46 @@ banner, **billing is failing**, with a line of facts: what it last
 answered (such as `503 Service Unavailable`, a timeout, or that it could
 not connect) and when, how many deliveries are retrying and when the next
 attempt is, and how many ran out of retries, as in `503 Service
-Unavailable · 2m ago · 12 retrying · next attempt in 2 min · 3 failed, not
-retried`, with **View 12 deliveries** and **View 3 failed**. A destination
+Unavailable · 2m ago · 12 retrying · next attempt in 2 min · 3 failed`,
+with **View 12 deliveries** and **View 3 failed**. A destination
 that is not failing but has deliveries that ran out of retries has a
 banner of its own, **Deliveries to billing failed**, with the same facts:
 what it last answered, how many are still retrying and when the next
 attempt is when some are, and what failed (`200 OK · 2m ago · 2 retrying ·
-next attempt in 2 min · 3 failed, not retried`), with **View 2
-deliveries** when some are retrying and **View 3 failed**. More than two
+next attempt in 2 min · 3 failed`), with **View 2 deliveries** when some
+are retrying and **View 3 failed**. More than two
 destinations that need you are one banner, **3 destinations need
 attention**, naming them, with **View pending deliveries** when any of
 them has deliveries retrying and **View failed deliveries** when any has
-deliveries that ran out of retries. The first banner also has **Set up
+deliveries that ran out of retries. A banner counts only what is failed
+now: once you replay a failed delivery and it is delivered, it needs
+nothing, and when every one is, the banner goes. The first banner also has **Set up
 alerts**, or **Alerts on** once someone is told. A source that verifies with
 no secret, or from which everything failed verification in the last day,
 has one too, which leads to its screen.
+
+A new environment, with no request, no source and no routing, shows
+**No webhooks yet** and **Get started** instead of the rest. Where
+requests are deleted after a retention period, routing, sources and the
+counts below are kept, so an environment that is set up keeps its window,
+figures and tables when none of its requests are left. While its window
+is empty too, **Send a webhook** opens Get started at that step.
 
 Then it counts what the environment received and delivered over the last
 hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 
 - **Requests received**, against the window before.
-- **Delivered**: the share delivered of the deliveries settled in the
-  window (a replayed one each time it settles) and those pending now, such
-  as `18 of 30`, so it never says everything was delivered while some
-  wait.
-- **Failed**, and how many are retrying (`12 retrying`).
+- **Delivered**: how many sends succeeded in the window, of those and
+  the deliveries failed now and pending now, such as `18 of 30`, so it
+  never says everything was delivered while some wait. It counts sends,
+  not distinct deliveries: one that failed and was replayed and delivered
+  counts once, but one replayed after it was already delivered, by
+  **Replay delivery** or **Replay request**, counts each time it succeeds.
+- **Failed**: how many of the deliveries that failed in the window are
+  failed now, and how many are retrying (`12 retrying`). Past 1,000 failed
+  now it says **1,000+**; **Delivered** then gives the count delivered
+  with no share, and a banner says how many failed in the window
+  (`1,400 failed in the last hour`), not how many are failed now.
 - **Median response**: how quickly your app answered, with the 95th
   percentile.
 
@@ -318,13 +351,15 @@ Where a source verifies, **Held** counts the webhooks held in the window,
 and under it how many are held now (`3 still held`), however long ago
 they arrived.
 
-Below are a chart of deliveries over the window and two tables.
+Below are a chart of deliveries over the window and two tables. The chart
+is history: a failure stays where it happened after you replay it.
 **Destinations** says how each stands: **Failing**, **Failed** (deliveries
-ran out of retries in the window), **Retrying** (deliveries wait, and it
+ran out of retries in the window and are failed still), **Retrying** (deliveries wait, and it
 answers again), **Unknown** (its last attempt failed, and too many
 deliveries are pending to tell whether its own are retrying),
 **Healthy**, or **No deliveries**; what it last answered
-and when it is next tried; and how many were delivered, such as `0 of 12`.
+and when it is next tried; and how many sends to it succeeded, counted
+as **Delivered** is, such as `0 of 12`.
 **Sources** shows incoming volume, the verification policy and delivery
 counts. **Enforced** and **Report only** describe how signatures are
 checked. Open an individual request for its verdict. **Held** counts

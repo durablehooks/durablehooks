@@ -18,9 +18,9 @@ now), **Destination** and **Created**. Each is a chip: click it to pick,
 and its **×** sets it back to all. It stays up to date while it is open
 (**Live**).
 
-Click a delivery to open its request beside the list, as on
-[Requests](/docs/inspecting#a-request) (**J**, **K**, **Enter** and **Esc**
-work the same). A request draws its deliveries on its timeline, a lane
+Click a delivery to open its request beside the list, on that delivery's
+own latest attempt, as on [Requests](/docs/inspecting#a-request) (**J**,
+**K**, **Enter** and **Esc** work the same). A request draws its deliveries on its timeline, a lane
 each, with every attempt: the status your app answered with, or that it
 could not be reached, or that it did not answer in time, and how long it
 waited before each retry. A delivery that is being retried counts down to
@@ -150,14 +150,22 @@ delivered, or one waiting for a retry, which is sent now. If the attempt
 fails, the retries start again.
 
 - **One delivery:** on a request, beside the list or on its own page,
-  choose one of its attempts on the timeline, and **Replay** on the
-  attempt.
-- **A whole request:** **Replay** at the top of a request. Each of
+  choose one of its attempts on the timeline, and **Replay delivery** on
+  the attempt. A failed one is sent at once. One already delivered is
+  asked about first, naming the environment and the destination, since
+  your handler, which succeeded, runs again. Its latest attempt stays
+  shown while the replay runs and after, until you choose something
+  else.
+- **A whole request:** **Replay request** at the top of a request. Each of
   its deliveries is sent again, and it gets a delivery to any destination
   its source has been connected to since it arrived. So a webhook that came
-  before its connection existed can still be delivered.
+  before its connection existed can still be delivered. Those already
+  delivered get it again too, so Durablehooks asks first. If
+  `invoice.paid` reached **api-prod** and failed at **billing**, use
+  **Replay delivery** on billing's attempt to send it to billing alone.
 - **Every failed delivery:** **Replay N failed** on **Deliveries** replays
-  the failed deliveries the **Destination** and **Created** filters name.
+  the failed deliveries the **Destination** and **Created** filters name,
+  after it asks how many and where.
 
 A replay is signed afresh, as every attempt is. A webhook held because it
 failed its source's signature check has no deliveries and cannot be

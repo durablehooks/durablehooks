@@ -7,8 +7,10 @@
  * It reads a bounded number of small rows whatever the environment's
  * traffic, so it is safe to ask for often. Beside the counts, how each
  * destination and source stands now: its deliveries pending and retrying,
- * read among the `retryingReadCap` pending soonest due, and each
- * destination's latest attempt, one lookup each
+ * read among the `retryingReadCap` pending soonest due; of what the
+ * window saw fail, what is failed still, read off the failed deliveries
+ * whose last failure is in the window, up to `failedReadCap` of them; and
+ * each destination's latest attempt, one lookup each
  * (`DeliveryRepository.lastAttemptTo`).
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -19,6 +21,7 @@ import {
   Activity,
   type ActivityStep,
   type DestinationActivity,
+  failedReadCap,
   retryingReadCap,
   type SourceActivity,
 } from "./Activity.ts";
@@ -91,6 +94,28 @@ export class ActivityOverview extends Context.Service<
         const durations = yield* stats.durations(range);
         const pending = yield* deliveries.pendingCount;
         const waiting = yield* deliveries.pendingByDestination(retryingReadCap);
+        const stillFailed = yield* deliveries.failedByDestination({
+          since: from,
+          limit: failedReadCap,
+        });
+        // By destination and by source; past the cap none is known, not
+        // even a destination's that was read whole: which of them the
+        // read left out cannot be told.
+        const stillFailedOf = <K>(
+          key: (row: {
+            readonly destination: string;
+            readonly source: string | null;
+          }) => K,
+        ) => {
+          const counts = new Map<K, number>();
+          for (const row of stillFailed.rows) {
+            counts.set(key(row), (counts.get(key(row)) ?? 0) + row.failed);
+          }
+          return (name: K): number | null =>
+            stillFailed.more ? null : (counts.get(name) ?? 0);
+        };
+        const stillFailedTo = stillFailedOf((row) => row.destination);
+        const stillFailedFrom = stillFailedOf((row) => row.source);
 
         const settledAt = new Map(
           settled.map((row) => [DateTime.toEpochMillis(row.at), row]),
@@ -122,6 +147,7 @@ export class ActivityOverview extends Context.Service<
             held: 0,
             delivered: 0,
             failed: 0,
+            stillFailed: stillFailedFrom(source),
             retried: 0,
             pending: 0,
             retrying: 0,
@@ -163,6 +189,7 @@ export class ActivityOverview extends Context.Service<
             destination,
             delivered: 0,
             failed: 0,
+            stillFailed: stillFailedTo(destination),
             retried: 0,
             pending: 0,
             retrying: 0,
@@ -236,6 +263,10 @@ export class ActivityOverview extends Context.Service<
           held: sum(received.map((row) => row.held)),
           delivered: sum(steps.map((step) => step.delivered)),
           failed: sum(steps.map((step) => step.failed)),
+          stillFailed: stillFailed.more
+            ? null
+            : sum(stillFailed.rows.map((row) => row.failed)),
+          stillFailedMore: stillFailed.more,
           retried: sum(steps.map((step) => step.retried)),
           pending,
           responseMillis:

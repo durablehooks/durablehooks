@@ -6,6 +6,12 @@
  *
  * A selected provider stays selected as unrelated requests arrive. Only
  * the sample path ever dispatches the first event after connecting.
+ *
+ * Whether connecting replays an example rests on its own deliveries, so
+ * its form cannot be sent until they are read: a connection made first
+ * would add the destination after the example arrived, and nothing would
+ * send it there. Should one still land first (another example arriving
+ * while the form is sent), the replay is decided when they are read.
  */
 import { Provider } from "@durablehooks/api/Providers";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
@@ -35,6 +41,7 @@ import { Loading } from "#ui/state";
 import { Step, StepBody, StepResult, Steps, StepTitle } from "#ui/steps";
 import { InfoTip } from "#ui/tooltip";
 import { ConnectForm } from "../../components/ConnectForm.ts";
+import { failureOf } from "../../components/Parts.ts";
 import { Copyable } from "../../components/Copyable.ts";
 import { ProviderName } from "../../components/Provider.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
@@ -96,6 +103,39 @@ const deliveryOf = (
 const automaticProvider = Schema.is(Provider);
 const SetupRoute = AppRoute.subset(["Setup"]);
 
+/**
+ * What connecting `hello` does for the request on screen: replay it, leave
+ * it, or wait for its own deliveries (`own`, `undefined` until read), which
+ * decide. Only an example with no delivery by its counts or its own, and
+ * not held, is replayed (`Setup.replayAfterConnect`).
+ */
+const afterConnect = (
+  way: Setup.Way | undefined,
+  newest: RequestListEntry | undefined,
+  own: ReadonlyArray<Delivery> | undefined,
+): "replay" | "leave" | "wait" => {
+  if (
+    newest === undefined ||
+    !isSample(way, newest) ||
+    newest.deliveries.pending +
+      newest.deliveries.delivered +
+      newest.deliveries.failed >
+      0
+  ) {
+    return "leave";
+  }
+  if (own === undefined) {
+    return "wait";
+  }
+  return Setup.replayAfterConnect({
+    source: Setup.firstSource,
+    newest,
+    latest: deliveryOf(newest, own),
+  })
+    ? "replay"
+    : "leave";
+};
+
 /** The newest of something, a list of one: none, or that one. */
 const one = (environmentId: EnvironmentId) => ({
   environmentId,
@@ -133,6 +173,9 @@ export const SetupPageMessage = UiSchema.TaggedEnum({
   PreparedSource: { source: Schema.String },
   SucceededReplay: {},
   FailedReplay: { message: Schema.String },
+  /** The example's own deliveries were read, or failed to be. */
+  ReadOwn: {},
+  ClickedReadOwnAgain: {},
   ClickedCopyPrompt: {},
   CompletedCopyPrompt: { copied: Schema.Boolean },
   CompletedPromptReset: {},
@@ -226,6 +269,36 @@ export class ReplayFirstRequest extends Command.Service<ReplayFirstRequest>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
+/** The replay after connecting, of the request on screen. */
+const replayFirst = (
+  props: {
+    readonly route: {
+      readonly params: { readonly environmentId: EnvironmentId };
+    };
+    readonly freshness: WatchRules.Freshness;
+  },
+  requestId: RequestId,
+) =>
+  ReplayFirstRequest.make({
+    environmentId: props.route.params.environmentId,
+    requestId,
+    pushed: WatchRules.pushes(props.freshness),
+  });
+
+/**
+ * Reads an example's own deliveries again, after a read that failed: they
+ * decide whether connecting replays it, so its form waits for them.
+ */
+export class ReadOwnDeliveriesAgain extends Command.Service<ReadOwnDeliveriesAgain>()(
+  "setup/ReadOwnDeliveriesAgain",
+  {
+    args: { environmentId: EnvironmentId, requestId: RequestId },
+    invalidates: (args) => [ListRequestDeliveries.entry(args)],
+  },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
+
 /**
  * Copies a provider-specific brief without exporting the ingest URL. The dashboard's origin, which
  * serves the docs it links to, is the page's own, read here rather than
@@ -317,11 +390,17 @@ export const SetupPageNoDeps = Html.component({
     testError: Schema.NullOr(Schema.String),
     /** Why the replay after connecting failed. */
     replayError: Schema.NullOr(Schema.String),
+    /**
+     * `hello` was connected before the example's own deliveries were read:
+     * whether it is replayed is decided once they are, and only once.
+     */
+    awaitingOwn: Schema.Boolean,
     /** The agent prompt was copied a moment ago. */
     promptCopied: Schema.Boolean,
   }),
   message: SetupPageMessage,
-  restore: (model) => ({ ...model, promptCopied: false }),
+  // A restored page never sends on its own: only a connection made on it.
+  restore: (model) => ({ ...model, promptCopied: false, awaitingOwn: false }),
   queries: {
     providers: {
       query: GetProviders,
@@ -352,6 +431,8 @@ export const SetupPageNoDeps = Html.component({
     own: {
       query: ListRequestDeliveries,
       dropPrevious: true,
+      onChange: (result) =>
+        AsyncResult.isInitial(result) ? undefined : SetupPageMessage.ReadOwn(),
       args: ({ props, queries }) => {
         const newest = valueOf(queries.newest)?.items[0];
         return sampled(props.route.search.way) && newest !== undefined
@@ -391,6 +472,7 @@ export const SetupPageNoDeps = Html.component({
     reopened: null,
     testError: null,
     replayError: null,
+    awaitingOwn: false,
     promptCopied: false,
   }),
   update: {
@@ -418,35 +500,52 @@ export const SetupPageNoDeps = Html.component({
         ).pipe(Command.asNoop),
       ),
     Connected: ($, { source }) => {
-      const next = $.evolve({ reopened: null, replayError: null });
       const newest = valueOf($.queries.newest)?.items[0];
-      const own = valueOf($.queries.own);
-      // Only once both are known: a replay is not worth guessing at.
-      if (
-        source !== Setup.firstSource ||
-        newest === undefined ||
-        !isSample($.props.route.search.way, newest) ||
-        own === undefined ||
-        newest.deliveries.pending +
-          newest.deliveries.delivered +
-          newest.deliveries.failed >
-          0
-      ) {
-        return next;
+      const decided =
+        source === Setup.firstSource
+          ? afterConnect(
+              $.props.route.search.way,
+              newest,
+              valueOf($.queries.own),
+            )
+          : "leave";
+      const next = $.evolve({
+        reopened: null,
+        replayError: null,
+        awaitingOwn: decided === "wait",
+      });
+      return decided === "replay" && newest !== undefined
+        ? next.run(replayFirst($.props, newest.id))
+        : next;
+    },
+    ReadOwn: ($) => {
+      if (!$.model.awaitingOwn) {
+        return $.model;
       }
-      return Setup.replayAfterConnect({
-        source,
+      const newest = valueOf($.queries.newest)?.items[0];
+      const decided = afterConnect(
+        $.props.route.search.way,
         newest,
-        latest: deliveryOf(newest, own),
-      })
-        ? next.run(
-            ReplayFirstRequest.make({
+        valueOf($.queries.own),
+      );
+      if (decided === "wait") {
+        return $.model;
+      }
+      const next = $.evolve({ awaitingOwn: false });
+      return decided === "replay" && newest !== undefined
+        ? next.run(replayFirst($.props, newest.id))
+        : next;
+    },
+    ClickedReadOwnAgain: ($) => {
+      const newest = valueOf($.queries.newest)?.items[0];
+      return newest === undefined
+        ? $.model
+        : $.run(
+            ReadOwnDeliveriesAgain.make({
               environmentId: $.props.route.params.environmentId,
               requestId: newest.id,
-              pushed: WatchRules.pushes($.props.freshness),
             }),
-          )
-        : next;
+          );
     },
     SucceededReplay: ($) => $.evolve({ replayError: null }),
     FailedReplay: ($, { message }) => $.evolve({ replayError: message }),
@@ -483,6 +582,10 @@ export const SetupPageNoDeps = Html.component({
     const pushed = WatchRules.pushes(freshness);
 
     const newest = valueOf(h.queries.newest)?.items[0];
+    // A failed read being tried again is checking, not failed.
+    const ownFailure = h.queries.own.waiting
+      ? undefined
+      : failureOf(h.queries.own);
     const latest = deliveryOf(
       newest,
       sampled(way) ? valueOf(h.queries.own) : valueOf(h.queries.latest)?.items,
@@ -518,6 +621,10 @@ export const SetupPageNoDeps = Html.component({
           deliveredPage?.items[0]?.requestId === newest.id),
     });
     const now_ = Setup.current(all);
+    const connectOpen = all.some(
+      (each) =>
+        each.id === "connect" && Setup.isOpen(each, now_, model.reopened),
+    );
     const source = sourceOf(newest);
     const stack: Local.Stack = {
       signIn: local?.signIn ?? signIn,
@@ -702,26 +809,63 @@ export const SetupPageNoDeps = Html.component({
       const verify = sample
         ? undefined
         : Setup.verificationFor(routing, newest?.source ?? null);
+      // Shut, not taken away: what was typed, and a connection being
+      // made, stay.
+      const shut = sample && !AsyncResult.isSuccess(h.queries.own);
       return h.div.class(cn("mt-2 grid gap-2")).children(
-        ConnectForm(h, {
-          key: "connect:" + (newest?.source ?? ""),
-          props: {
-            environmentId,
-            source: newest?.source ?? null,
-            ...(verify === undefined ? {} : { verify }),
-            via,
-            destinations,
-            pushed,
-          },
-          onEmit: {
-            Connected: (event) =>
-              event.verify !== undefined || !sample
-                ? SetupPageMessage.PreparedSource({ source: event.source })
-                : SetupPageMessage.Connected(event),
-          },
-        }),
+        h.fieldset
+          .attrs({
+            "data-slot": "connect-guard",
+            disabled: shut ? "" : undefined,
+          })
+          // Dimmed as a disabled button is: the form looks as shut as it is.
+          .class(cn("min-w-0 disabled:cursor-not-allowed disabled:opacity-50"))
+          .children(connectForm(sample, verify)),
+        shut &&
+          (ownFailure === undefined
+            ? statusLine().children(waiting("Checking this webhook…"))
+            : ownUnread()),
       );
     };
+
+    const connectForm = (
+      sample: boolean,
+      verify: ReturnType<typeof Setup.verificationFor>,
+    ) =>
+      ConnectForm(h, {
+        key: "connect:" + (newest?.source ?? ""),
+        props: {
+          environmentId,
+          source: newest?.source ?? null,
+          ...(verify === undefined ? {} : { verify }),
+          via,
+          destinations,
+          pushed,
+        },
+        onEmit: {
+          Connected: (event) =>
+            event.verify !== undefined || !sample
+              ? SetupPageMessage.PreparedSource({ source: event.source })
+              : SetupPageMessage.Connected(event),
+        },
+      });
+
+    /** The example's own deliveries could not be read, and Try again. */
+    const ownUnread = () =>
+      h.div
+        .attr("data-slot", "own-unread")
+        .class(cn("mt-3 flex flex-wrap items-center gap-2"))
+        .children(
+          Hint(h, { tone: "destructive" })
+            .attr("role", "alert")
+            .children(ownFailure?.message ?? "This webhook could not be read."),
+          Button(h, {
+            variant: "outline",
+            size: "sm",
+            loading: h.isRunning(ReadOwnDeliveriesAgain),
+            onPress: SetupPageMessage.ClickedReadOwnAgain(),
+          }).children("Try again"),
+        );
 
     const listenControl = () =>
       h.div.class(cn("mt-2 flex flex-col gap-3")).children(
@@ -979,6 +1123,12 @@ export const SetupPageNoDeps = Html.component({
                       ),
                     ),
                 ),
+          // Connected before they were read, and their read failed: the
+          // replay waits on them, wherever the steps have moved on to.
+          model.awaitingOwn &&
+            ownFailure !== undefined &&
+            !connectOpen &&
+            ownUnread(),
           // Said under the steps, not in one: routing may not yet say
           // connected when the replay after connecting fails.
           model.replayError !== null &&
@@ -1007,6 +1157,7 @@ export const SetupPage = SetupPageNoDeps.pipe(
     GetSignInMethods.layer,
     SendFirstTestEvent.layer,
     ReplayFirstRequest.layer,
+    ReadOwnDeliveriesAgain.layer,
     CopyAgentPrompt.layer,
   ]),
 );

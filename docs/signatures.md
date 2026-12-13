@@ -334,7 +334,9 @@ signatures until the old one ends.
   The detail page reads the sender's newest request with `origin=sender`
   (`queries/SourceEvents.ts`), filtered before pagination so test events
   cannot push it out of view, and the newest verified one before it only
-  when that one failed. `origin` excludes generated tests; only
+  when that one is not verified: it failed, or was not checked while the
+  source's check was off. The newest stays first, so **Last from** is
+  never an older one, nor called verified. `origin` excludes generated tests; only
   `verification` says a signature passed. A rejection before the current
   secret was configured can still be held but does not establish that the current secret is failing. Each
   destination links to its signing secret. For a machine destination the
@@ -371,7 +373,12 @@ signatures until the old one ends.
   a destination, it is a card at the head of the main column instead
   (`SourceDelivery.ts`): the verdict, then the app's response for each
   destination still connected to the source, read from its timeline, with
-  a replay confirmed by delivery ID for a failed one. The
+  a replay confirmed by delivery ID for a failed one. A response is its
+  delivery's last attempt: when routing has since pointed the destination
+  at another URL (compared exactly, as a pending delivery is retargeted),
+  it says **sent to a previous URL**, and **URL may have changed since**
+  when that cannot be told (routing unread, or an attempt from before its
+  URL was kept). Neither URL is shown. The
   `dh` commands for what its buttons do (check again, trigger once it can
   be signed, set or roll the secret) are in one folded `CLI` disclosure
   at the foot of the screen.

@@ -8,6 +8,7 @@
  */
 import { SourceDelivery } from "../../src/app/pages/sources/SourceDelivery.ts";
 import { SourcesOverview } from "@durablehooks/api/Sources";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { describe, expect, test } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
@@ -95,6 +96,8 @@ import {
   sourceSecret,
   sources,
   noIssues,
+  receivedBefore,
+  neverReceived,
 } from "./fixtures.ts";
 import {
   checkedAgain,
@@ -118,6 +121,7 @@ describe("the Requests list", () => {
       route: AppRoute.Requests({ params, search }),
       now,
       ingest: "https://in.acme.test/in/k3v8q2x9",
+      environment: "production",
       local: false,
       freshness: "live",
       workspaceId: null,
@@ -191,6 +195,7 @@ describe("the Requests list", () => {
         }),
         now,
         ingest: "https://in.acme.test/in/k3v8q2x9",
+        environment: "production",
         local: false,
         freshness: "live",
         workspaceId: null,
@@ -218,6 +223,7 @@ describe("a request's Verification card", () => {
     }),
     now,
     ingest,
+    environment: "production",
     local: true,
     freshness: "polling" as const,
     layout: "page" as const,
@@ -235,7 +241,9 @@ describe("a request's Verification card", () => {
       );
       s.expect(card).toBeAbsent();
       s.expect(
-        HtmlLocator.role("button", { name: "Replay this request" }),
+        HtmlLocator.role("button", {
+          name: "Replay request to all its destinations",
+        }),
       ).toExist();
     }),
   );
@@ -319,7 +327,9 @@ describe("a request's Verification card", () => {
           Locator.inside(axis, Locator.attr("data-slot", "nothing-delivered")),
         ).toHaveText(/^Deliver Skipped$/);
         s.expect(
-          HtmlLocator.role("button", { name: "Replay this request" }),
+          HtmlLocator.role("button", {
+            name: "Replay request to all its destinations",
+          }),
         ).toBeAbsent();
         s.expect(
           HtmlLocator.role("button", { name: "Check this request again" }),
@@ -380,7 +390,9 @@ describe("a request's Verification card", () => {
         Locator.inside(card, Locator.attr("data-verdict", "delivered")),
       ).toHaveText(/Failed, delivered/);
       s.expect(
-        HtmlLocator.role("button", { name: "Replay this request" }),
+        HtmlLocator.role("button", {
+          name: "Replay request to all its destinations",
+        }),
       ).toExist();
       s.expect(
         HtmlLocator.role("button", { name: "Check this request again" }),
@@ -672,7 +684,15 @@ describe("a request's Verification card", () => {
         checkedTimeline(verdict(failures.NoMatch, "report")),
       );
       s.click(
-        HtmlLocator.role("button", { name: "Replay this request" }),
+        HtmlLocator.role("button", {
+          name: "Replay request to all its destinations",
+        }),
+      ).expectNone();
+      s.click(
+        Locator.inside(
+          HtmlLocator.role("alertdialog"),
+          HtmlLocator.role("button", { name: "Replay request" }),
+        ),
       ).expectExact(ReplayRequest);
       s.resolve(
         ReplayRequest,
@@ -1161,6 +1181,52 @@ describe("a source's screen", () => {
         s.expect(
           Locator.text("https://in.acme.test/in/k3x9/stripe"),
         ).toHaveCount(1);
+      }),
+  );
+
+  it.effect(
+    "verified once, then one not checked while its check was off: still connected, and the newest never called verified",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 2, verified: 1, unchecked: 1 },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          // As `SourceEvents` reads it: the newest from Stripe, then the
+          // older verified one that proves the setup.
+          .loaded("recent", {
+            items: [
+              new RequestListEntry({ ...request(3), verification: null }),
+              new RequestListEntry({
+                ...request(2),
+                verification: verdict(passed()),
+              }),
+            ],
+            next: null,
+          });
+        s.expect(Locator.attr("data-slot", "connect-source")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Verified",
+        );
+        // Last from Stripe is the one not checked, with no verdict: its
+        // apps' responses are not offered as proof of the signature.
+        const last = Locator.attr("data-slot", "last-from-sender");
+        s.expect(last).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(3)}`,
+        );
+        s.expect(
+          Locator.inside(last, Locator.attr("data-verdict")),
+        ).toBeAbsent();
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
       }),
   );
 
@@ -2562,7 +2628,11 @@ describe("the Overview, where sources verify", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s.loaded("issues", noIssues).loaded("alerts", noAlerts),
+          s
+            .loaded("issues", noIssues)
+            .loaded("routing", AppliedRouting.none)
+            .loaded("newest", receivedBefore)
+            .loaded("alerts", noAlerts),
         ),
       ),
     );

@@ -497,6 +497,7 @@ describe("the tester on a request's Verification card", () => {
     }),
     now: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
     ingest: "https://in.acme.test/in/k3x9",
+    environment: "production",
     local: true,
     freshness: "polling" as const,
     workspaceId: null,
@@ -610,7 +611,9 @@ describe("the tester on a request's Verification card", () => {
           Locator.inside(list, Locator.attr("data-slot", "nothing-delivered")),
         ).toHaveText(/Skipped/);
         s.expect(
-          HtmlLocator.role("button", { name: "Replay this request" }),
+          HtmlLocator.role("button", {
+            name: "Replay request to all its destinations",
+          }),
         ).toBeAbsent();
         s.childEmit(TrySecret, TrySecretEvents.Saved()).expectExact(
           CheckRequest,

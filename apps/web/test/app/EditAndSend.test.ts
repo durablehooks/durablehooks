@@ -384,7 +384,7 @@ describe("the dialog", () => {
         "Its body is over 256 KB: it cannot be edited.",
       );
       s.click(
-        HtmlLocator.role("button", { name: "Replay this request instead" }),
+        HtmlLocator.role("button", { name: "Replay request instead" }),
       ).emitted(EditAndSendEvents.ReplayInstead());
 
       // Held, it is checked again, never replayed.
@@ -396,9 +396,7 @@ describe("the dialog", () => {
       held.loaded("routing", routingWith("stripe"));
       held.click(open);
       held
-        .expect(
-          HtmlLocator.role("button", { name: "Replay this request instead" }),
-        )
+        .expect(HtmlLocator.role("button", { name: "Replay request instead" }))
         .toBeAbsent();
       held
         .expect(Locator.attr("data-slot", "not-editable"))
@@ -414,6 +412,7 @@ describe("Edit and send on a request", () => {
     }),
     now: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
     ingest: "https://in.acme.test/in/k3x9",
+    environment: "production",
     local: true,
     freshness: "polling" as const,
     workspaceId: null,
@@ -486,22 +485,31 @@ describe("Edit and send on a request", () => {
     }),
   );
 
-  it.effect("Replay chosen in its place replays the request", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(RequestPageNoDeps, props("page"));
-      s.loaded("request", stored()).loaded(
-        "timeline",
-        checkedTimeline(verdict(passed())),
-      );
-      s.childEmit(
-        EditAndSend,
-        "edit-and-send",
-        EditAndSendEvents.ReplayInstead(),
-      ).expectExact(ReplayRequest);
-      s.resolve(
-        ReplayRequest,
-        RequestPageMessage.SucceededReplayRequest({ replayed: 1 }),
-      );
-    }),
+  it.effect(
+    "Replay chosen in its place asks, as Replay request does, then replays the request",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(RequestPageNoDeps, props("page"));
+        s.loaded("request", stored()).loaded(
+          "timeline",
+          checkedTimeline(verdict(passed())),
+        );
+        s.childEmit(
+          EditAndSend,
+          "edit-and-send",
+          EditAndSendEvents.ReplayInstead(),
+        ).expectNone();
+        s.expect(Locator.text("Replay this request in production?")).toExist();
+        s.click(
+          Locator.inside(
+            HtmlLocator.role("alertdialog"),
+            HtmlLocator.role("button", { name: "Replay request" }),
+          ),
+        ).expectExact(ReplayRequest);
+        s.resolve(
+          ReplayRequest,
+          RequestPageMessage.SucceededReplayRequest({ replayed: 1 }),
+        );
+      }),
   );
 });

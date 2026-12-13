@@ -9,8 +9,8 @@
  * checked) and as a test event when it is one. A held request has no
  * deliveries, and says it is held once, where they would be (`Held`),
  * never "Not routed", and is not marked beside its name. Its identifier and size are the request's own page's, one
- * click away. With none yet, it shows the address to send them to, to
- * copy, and no sentence about it.
+ * click away. With none yet, it links to Get started, which connects a
+ * source and verifies its first webhook, and says no sentence about it.
  *
  * A row opens its request in a panel beside the list (`#ui/split`), drawn
  * by the request's own page in its panel layout (`RequestPage`), so the
@@ -51,7 +51,9 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import * as SearchQuery from "@durablehooks/delivery/domain/SearchQuery";
 import { Result } from "effect";
+import { buttonVariants } from "#ui/button";
 import { Code, Method } from "#ui/code";
+import * as Icons from "#ui/icons";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
@@ -73,7 +75,6 @@ import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
 import { ColumnsControl } from "../../components/Columns.ts";
-import { Copyable } from "../../components/Copyable.ts";
 import { SaveViewControl } from "../../components/SaveView.ts";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
@@ -266,6 +267,8 @@ export const RequestsPageNoDeps = Html.component({
     now: Schema.DateTimeUtc,
     /** Where this environment's webhooks are sent, for the panel's cURL. */
     ingest: Schema.String,
+    /** The environment's name, which the panel's Replay request names. */
+    environment: Schema.String,
     /** Whether the stack runs with sign-in off, for the panel's commands. */
     local: Schema.Boolean,
     /** How fresh the environment's screens are kept (`EnvironmentPage`). */
@@ -730,15 +733,23 @@ export const RequestsPageNoDeps = Html.component({
                       title: "No requests match",
                       text: "Try a wider choice above.",
                     })
-                  : // What is missing, then where to send one.
+                  : // What is missing, then the way to the first one:
+                    // Get started, which connects a source and verifies
+                    // what it sends.
                     State(h, {
+                      icon: Icons.Inbox(h),
                       title: "No requests yet",
-                      action: Copyable(h, {
-                        key: "ingest",
-                        text: `${ingest}/<source>`,
-                        label: "Copy the address to send webhooks to",
-                        class: cn("mx-auto max-w-md text-left"),
-                      }),
+                      action: h.a
+                        .class(buttonVariants({ size: "sm" }))
+                        .attr(
+                          "href",
+                          href(
+                            AppRoute.Setup({
+                              params: { environmentId },
+                            }),
+                          ),
+                        )
+                        .children("Get started"),
                     })
               : [
                   Table(h)
@@ -810,6 +821,7 @@ export const RequestsPageNoDeps = Html.component({
                 }),
                 now,
                 ingest,
+                environment: h.props.environment,
                 local,
                 freshness,
                 layout: "panel",

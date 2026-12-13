@@ -206,7 +206,13 @@ writes (one destination, two, a failure then success, held, a test event,
 a replay, a pending delivery cancelled, a retention pass) and the indexes
 on the tables they write, and fails when either rises. A cancel writes
 two rows and changes no meter: the deliveries it cancels were counted,
-and billed, when they were created. The prices rest on those numbers.
+and billed, when they were created. A delivery that fails for good is
+written to three partial indexes of failed deliveries (the list, the
+requests with one, and the overview's count by when each failed), an
+entry each, and a replay that reopens it takes the three out: the third
+is one row more for each failure and each replay of one. A delivery
+delivered, first time or on a retry, is in none, so its price is
+unchanged. The prices rest on those numbers.
 
 ## Taking payments
 

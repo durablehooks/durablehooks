@@ -5,11 +5,12 @@
  */
 import { describe, expect } from "bun:test";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
 import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator } from "@effect/ui/testing";
+import { Locator, Scene } from "@effect/ui/testing";
 import { Tabs, TabsEvents } from "@effect/ui-kit";
 import { DateTime, Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
@@ -17,7 +18,10 @@ import { responseText } from "../../src/app/components/Parts.ts";
 import { ConnectionsPageNoDeps } from "../../src/app/pages/connections/ConnectionsPage.ts";
 import { DeliveriesPageNoDeps } from "../../src/app/pages/deliveries/DeliveriesPage.ts";
 import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts";
-import { RequestPageNoDeps } from "../../src/app/pages/requests/RequestPage.ts";
+import {
+  RequestPage,
+  RequestPageNoDeps,
+} from "../../src/app/pages/requests/RequestPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
   alertsView,
@@ -33,6 +37,8 @@ import {
   sourceSecret,
   sources,
   noIssues,
+  receivedBefore,
+  neverReceived,
   issue,
   issues,
 } from "./fixtures.ts";
@@ -58,6 +64,8 @@ describe("OverviewPage", () => {
           s
             .loaded("sources", sources())
             .loaded("issues", noIssues)
+            .loaded("routing", AppliedRouting.none)
+            .loaded("newest", receivedBefore)
             .loaded("alerts", noAlerts),
         ),
       ),
@@ -101,14 +109,16 @@ describe("OverviewPage", () => {
     ],
   });
 
-  it.effect("reads routing only on the person's own local environment", () =>
-    Effect.gen(function* () {
-      const s = yield* open();
-      expect(
-        s.current.queryInfo().find((query) => query.name === "routing")?.args,
-      ).toBeUndefined();
-      s.keepPending("activity");
-    }),
+  it.effect(
+    "reads routing on every environment, to tell a new one from one whose requests have gone",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        expect(
+          s.current.queryInfo().find((query) => query.name === "routing")?.args,
+        ).toEqual({ environmentId });
+        s.keepPending("activity");
+      }),
   );
 
   it.effect("sums up the window: received, delivered, failed, response", () =>
@@ -326,7 +336,7 @@ describe("OverviewPage", () => {
           /billing is failing.*Deliveries to audit failed/,
         );
         s.expect(Locator.attr("data-slot", "attention-list")).toHaveText(
-          /Deliveries to audit failedTimed out after 5\.0 s · 30m ago · 3 failed, not retried/,
+          /Deliveries to audit failedTimed out after 5\.0 s · 30m ago · 3 failed/,
         );
         s.expect(
           HtmlLocator.role("link", { name: "View 3 failed" }),
@@ -388,6 +398,133 @@ describe("OverviewPage", () => {
   );
 
   it.effect(
+    "a failure replayed and delivered since needs nobody: no banner, all delivered, and the chart keeps it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        const app = (
+          failed: number,
+          stillFailed: number | null,
+          delivered: number,
+          stillFailedMore = false,
+        ) =>
+          activity({
+            delivered,
+            failed,
+            stillFailed,
+            stillFailedMore,
+            pending: 0,
+            steps: [
+              {
+                at: at("2026-11-27T11:00:00Z"),
+                delivered,
+                failed,
+                retried: 0,
+              },
+            ],
+            sources: [
+              {
+                source: "orders",
+                received: failed,
+                delivered,
+                failed,
+                stillFailed,
+                retried: 0,
+              },
+            ],
+            destinations: [
+              {
+                destination: "app",
+                delivered,
+                failed,
+                stillFailed,
+                retried: 0,
+                lastAttempt: {
+                  at: at("2026-11-27T11:59:00Z"),
+                  durationMillis: 2,
+                  outcome: "Responded",
+                  status: 200,
+                },
+              },
+            ],
+          });
+        // It failed (500, retries run out), then was replayed and
+        // delivered: one delivery.
+        s.loaded("activity", app(1, 0, 1));
+
+        s.expect(Locator.attr("data-slot", "destination-alert")).toBeAbsent();
+        s.expect(Locator.text("100%")).toExist();
+        s.expect(Locator.text("1 of 1")).toExist();
+        // Nor does it say how many were replayed: the window's failures
+        // less those failed still count more than replays.
+        s.expect(Locator.text("replayed")).toBeAbsent();
+        s.expect(Locator.attr("data-destination", "app")).toHaveText(/Healthy/);
+        const orders = Locator.attr("data-source", "orders");
+        const dot = (tone: string) =>
+          Locator.inside(orders, Locator.attr("data-tone", tone));
+        s.expect(orders).toHaveText(/1 of 1/);
+        // Its dot is what is failed now, not what the window saw fail.
+        s.expect(dot("success")).toExist();
+        s.expect(dot("destructive")).toBeAbsent();
+        // History: the failure is drawn where it happened.
+        s.expect(
+          Locator.attr("aria-label", "11:00 UTC: 1 delivered, 1 failed"),
+        ).toExist();
+
+        // Three failed, one replayed and delivered: the other two still
+        // need a person.
+        s.loaded("activity", app(3, 2, 1));
+        const banner = Locator.attr("data-slot", "destination-alert");
+        s.expect(banner).toHaveText(/Deliveries to app failed/);
+        s.expect(banner).toHaveText(/200 OK · 1m ago · 2 failed/);
+        s.expect(HtmlLocator.role("link", { name: "View 2 failed" })).toExist();
+        s.expect(Locator.text("1 of 3")).toExist();
+        s.expect(Locator.attr("data-destination", "app")).toHaveText(/Failed/);
+        s.expect(orders).toHaveText(/1 of 3/);
+        s.expect(dot("destructive")).toExist();
+        s.expect(dot("success")).toBeAbsent();
+        s.expect(Locator.text("replayed")).toBeAbsent();
+
+        // More failed now than are counted: how many is not known, and the
+        // window's failures never stand in for it. The banner says what
+        // the window saw fail, in those words; nothing is counted as failed
+        // now or as replayed, and no share or whole is said.
+        s.loaded("activity", app(3, null, 1, true));
+        s.expect(banner).toHaveText(/Deliveries to app failed/);
+        s.expect(banner).toHaveText(
+          /200 OK · 1m ago · 3 failed in the last day/,
+        );
+        // No count of what is failed now: every count of failures is the
+        // window's.
+        s.expect(banner).toHaveText(
+          /^(?![\s\S]*\d failed(?! in the last day))/,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "View failed deliveries" }),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("link", { name: "View 3 failed" }),
+        ).toBeAbsent();
+        s.expect(Locator.text("1,000+")).toExist();
+        s.expect(Locator.text("1 of 4")).toBeAbsent();
+        s.expect(Locator.text("25%")).toBeAbsent();
+        s.expect(Locator.attr("data-destination", "app")).toHaveText(/Failed/);
+        s.expect(Locator.attr("data-destination", "app")).toHaveText(
+          /^(?![\s\S]* of )/,
+        );
+        s.expect(orders).toHaveText(/^(?![\s\S]* of )/);
+        s.expect(dot("destructive")).toExist();
+        s.expect(Locator.text("replayed")).toBeAbsent();
+
+        // An answer from before what is failed still was counted says not
+        // even that it is past the cap.
+        s.loaded("activity", app(3, null, 1));
+        s.expect(Locator.text("1,000+")).toBeAbsent();
+        s.expect(banner).toHaveText(/3 failed in the last day/);
+      }),
+  );
+
+  it.effect(
     "Sources says how each stands with verification, and links to what puts it right",
     () =>
       Effect.gen(function* () {
@@ -399,7 +536,10 @@ describe("OverviewPage", () => {
           local: null,
           workspaceId: null,
         });
-        s.loaded("issues", noIssues).loaded("alerts", noAlerts);
+        s.loaded("issues", noIssues)
+          .loaded("routing", AppliedRouting.none)
+          .loaded("newest", receivedBefore)
+          .loaded("alerts", noAlerts);
         s.loaded(
           "sources",
           sources(
@@ -553,7 +693,10 @@ describe("OverviewPage", () => {
           local: null,
           workspaceId: null,
         });
-        s.loaded("issues", noIssues).loaded("alerts", noAlerts);
+        s.loaded("issues", noIssues)
+          .loaded("routing", AppliedRouting.none)
+          .loaded("newest", receivedBefore)
+          .loaded("alerts", noAlerts);
         const quiet = activity({
           sources: [
             {
@@ -579,46 +722,270 @@ describe("OverviewPage", () => {
       }),
   );
 
+  /** A window in which nothing came, went or waits. */
+  const nothingInWindow = activity({
+    received: 0,
+    receivedBefore: 0,
+    delivered: 0,
+    failed: 0,
+    pending: 0,
+    responseMillis: null,
+    steps: [],
+    sources: [],
+    destinations: [],
+  });
+  const getStarted = Locator.attr("data-slot", "get-started");
+  const sendWebhook = HtmlLocator.role("link", { name: "Send a webhook" });
+  const windowLink = (label: string) =>
+    HtmlLocator.role("link", { name: label });
+  const unrouted = AppliedRouting.none;
+
   it.effect(
-    "sends a new environment to Get started, and offers no setup of its own",
+    "sends an environment that never received a webhook to Get started, with no figures that could only say zero",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
-        s.loaded(
-          "activity",
-          activity({
-            received: 0,
-            receivedBefore: 0,
-            delivered: 0,
-            failed: 0,
-            pending: 0,
-            responseMillis: null,
-            steps: [],
-            sources: [],
-            destinations: [],
-          }),
-        );
+        s.loaded("newest", neverReceived).loaded("activity", nothingInWindow);
 
         s.expect(
           Locator.inside(
-            Locator.attr("data-slot", "get-started"),
+            getStarted,
             HtmlLocator.role("link", { name: "Get started" }),
           ),
         ).toHaveAttribute("href", `/env/${params.environmentId}/setup`);
+        s.expect(Locator.text("No webhooks yet")).toExist();
+        // No figures, chart, destinations or window: each could only say
+        // nothing, and contradict the panel.
+        s.expect(Locator.text("Requests received")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "destinations")).toBeAbsent();
+        s.expect(HtmlLocator.role("link", { name: "7d" })).toBeAbsent();
+        // Nor a sources table with nothing in it.
+        s.expect(Locator.attr("data-slot", "sources")).toBeAbsent();
         // Get started has the command: the Overview does not compete with it.
         s.expect(Locator.tag("pre")).toBeAbsent();
         s.expect(Locator.text("Nothing failed")).toBeAbsent();
       }),
   );
+
+  it.effect(
+    "with a source set up and no request kept, is the ordinary screen, with the way to send a webhook",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(source("stripe", { verify: "stripe", secret: null })),
+        )
+          .loaded("newest", neverReceived)
+          .loaded("activity", nothingInWindow);
+
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("No webhooks yet")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
+          /stripe has no secret/,
+        );
+        s.expect(Locator.attr("data-source", "stripe")).toHaveText(/No secret/);
+        s.expect(Locator.text("Requests received")).toExist();
+        s.expect(windowLink("7d")).toExist();
+        s.expect(sendWebhook).toHaveAttribute(
+          "href",
+          `/env/${params.environmentId}/setup`,
+        );
+      }),
+  );
+
+  it.effect(
+    "with routing and no request kept, is the ordinary screen: retention deletes requests, not routing",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("newest", neverReceived)
+          .loaded("routing", routing())
+          .loaded("activity", nothingInWindow);
+
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("Requests received")).toExist();
+        s.expect(windowLink("1h")).toExist();
+        s.expect(windowLink("7d")).toExist();
+        s.expect(Locator.text("No deliveries in the last day")).toExist();
+        // Nothing says when the last one came: none is kept to say it.
+        s.expect(Locator.text("Last received")).toBeAbsent();
+        s.expect(sendWebhook).toExist();
+      }),
+  );
+
+  it.effect(
+    "a week that counted webhooks whose requests are gone keeps its window, figures and tables",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(OverviewPageNoDeps, {
+          route: AppRoute.Overview({ params, search: { window: "7d" } }),
+          now,
+          ingest,
+          freshness: "live",
+          local: null,
+          workspaceId: null,
+        });
+        s.loaded("sources", sources())
+          .loaded("issues", noIssues)
+          .loaded("alerts", noAlerts)
+          .loaded("newest", neverReceived)
+          .loaded("routing", unrouted)
+          .loaded("activity", billingDown);
+
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("No webhooks yet")).toBeAbsent();
+        s.expect(windowLink("7d")).toHaveAttribute("aria-current", "true");
+        s.expect(windowLink("24h")).toExist();
+        s.expect(Locator.text("Requests received")).toExist();
+        s.expect(Locator.attr("data-slot", "destination-alert")).toExist();
+        s.expect(Locator.attr("data-destination", "billing")).toExist();
+        // The window has webhooks in it: nothing to send to fill it.
+        s.expect(sendWebhook).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "with no request kept and nothing in the window, waits for routing before it calls the environment new",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(OverviewPageNoDeps, {
+          route: AppRoute.Overview({ params }),
+          now,
+          ingest,
+          freshness: "live",
+          local: null,
+          workspaceId: null,
+        });
+        s.loaded("sources", sources())
+          .loaded("issues", noIssues)
+          .loaded("alerts", noAlerts)
+          .loaded("newest", neverReceived)
+          .loaded("activity", nothingInWindow)
+          .keepPending("routing");
+
+        s.expect(Locator.attr("data-slot", "loading")).toExist();
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("Requests received")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "a quiet window of an environment that has received keeps its figures, and says when the last webhook came",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("newest", receivedBefore).loaded("activity", nothingInWindow);
+
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("Requests received")).toExist();
+        s.expect(Locator.text("Last received 41s ago")).toExist();
+        s.expect(HtmlLocator.role("link", { name: "7d" })).toExist();
+        // The tables say what the window held, never that nothing ever came.
+        s.expect(Locator.text("No deliveries in the last day")).toExist();
+        s.expect(Locator.text("No requests in the last day")).toExist();
+        s.expect(Locator.text("No deliveries yet")).toBeAbsent();
+        // It has received: the window's emptiness is said by its tables.
+        s.expect(sendWebhook).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "with nothing in the window, waits for the newest request before it calls the environment new",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(OverviewPageNoDeps, {
+          route: AppRoute.Overview({ params }),
+          now,
+          ingest,
+          freshness: "live",
+          local: null,
+          workspaceId: null,
+        });
+        s.loaded("sources", sources())
+          .loaded("issues", noIssues)
+          .loaded("routing", AppliedRouting.none)
+          .loaded("alerts", noAlerts)
+          .loaded("activity", nothingInWindow)
+          .keepPending("newest");
+
+        s.expect(Locator.attr("data-slot", "loading")).toExist();
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("Requests received")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "with something in the window, shows it without waiting for the newest request",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(OverviewPageNoDeps, {
+          route: AppRoute.Overview({ params }),
+          now,
+          ingest,
+          freshness: "live",
+          local: null,
+          workspaceId: null,
+        });
+        s.loaded("sources", sources())
+          .loaded("issues", noIssues)
+          .loaded("routing", AppliedRouting.none)
+          .loaded("alerts", noAlerts)
+          .loaded("activity", activity())
+          .keepPending("newest");
+
+        s.expect(Locator.text("12,482")).toExist();
+        s.expect(getStarted).toBeAbsent();
+      }),
+  );
 });
 
 describe("DeliveriesPage", () => {
+  it.effect(
+    "says why the list is empty: none yet leads to Get started, none matching does not",
+    () =>
+      Effect.gen(function* () {
+        const empty = (search: { readonly status?: "failed" }) =>
+          HtmlScene.make(DeliveriesPageNoDeps, {
+            route: AppRoute.Deliveries({ params, search }),
+            now,
+            ingest,
+            environment: "production",
+            local: false,
+            freshness: "live",
+            workspaceId: null,
+          }).pipe(
+            Effect.tap((s) =>
+              Effect.sync(() =>
+                s
+                  .loaded("routing", routing())
+                  .loaded("failed", { count: 0, more: false })
+                  .loaded("pending", { count: 0, more: false })
+                  .loaded("page", { items: [], next: null }),
+              ),
+            ),
+          );
+        const fresh = yield* empty({});
+        fresh.expect(Locator.text("No deliveries yet")).toExist();
+        fresh
+          .expect(HtmlLocator.role("link", { name: "Get started" }))
+          .toHaveAttribute("href", `/env/${params.environmentId}/setup`);
+
+        const narrowed = yield* empty({ status: "failed" });
+        narrowed.expect(Locator.text("No deliveries match")).toExist();
+        narrowed
+          .expect(HtmlLocator.role("link", { name: "Get started" }))
+          .toBeAbsent();
+      }),
+  );
+
   it.effect("lists deliveries, and offers each state with its count", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(DeliveriesPageNoDeps, {
         route: AppRoute.Deliveries({ params, search: { status: "failed" } }),
         now,
         ingest: "https://in.acme.test/in/k3v8q2x9",
+        environment: "production",
         local: false,
         freshness: "live",
         workspaceId: null,
@@ -675,6 +1042,7 @@ describe("DeliveriesPage", () => {
         }),
         now,
         ingest: "https://in.acme.test/in/k3v8q2x9",
+        environment: "production",
         local: false,
         freshness: "live",
         workspaceId: null,
@@ -719,11 +1087,17 @@ describe("DeliveriesPage", () => {
       ],
       next: null,
     };
-    const open = (search: { request?: ReturnType<typeof requestId> } = {}) =>
+    const open = (
+      search: {
+        readonly status?: "failed";
+        readonly request?: ReturnType<typeof requestId>;
+      } = {},
+    ) =>
       HtmlScene.make(DeliveriesPageNoDeps, {
         route: AppRoute.Deliveries({ params, search }),
         now,
         ingest: "https://in.acme.test/in/k3v8q2x9",
+        environment: "production",
         local: false,
         freshness: "live",
         workspaceId: null,
@@ -815,6 +1189,128 @@ describe("DeliveriesPage", () => {
           opened.resolve(Router.PatchSearch, "navigated");
         }),
     );
+
+    describe("a replay that takes the open row out of Failed", () => {
+      const failedOnly = (search: {
+        readonly request?: ReturnType<typeof requestId>;
+      }) =>
+        open({ status: "failed", ...search }).pipe(
+          Effect.tap((s) =>
+            Effect.sync(() =>
+              s
+                .loaded("routing", routing())
+                .loaded("failed", { count: 3, more: false })
+                .loaded("pending", { count: 0, more: false })
+                .loaded("page", rows),
+            ),
+          ),
+        );
+      /** The list read again once billing's delivery was replayed. */
+      const replayed = {
+        items: [delivery(1), delivery(3, { destination: "audit" })],
+        next: null,
+      };
+      const panel = (s: { readonly view: unknown }) => {
+        const [child] = Scene.children(s.view as never, RequestPage);
+        return {
+          key: child?.key,
+          delivery: (child?.props as { delivery?: string } | undefined)
+            ?.delivery,
+        };
+      };
+      const atRequest = (request: ReturnType<typeof requestId>) =>
+        AppRoute.Deliveries({
+          params,
+          search: { status: "failed", request },
+        });
+
+      it.effect(
+        "keeps the panel on the row's delivery, and Esc and J still work",
+        () =>
+          Effect.gen(function* () {
+            const s = yield* failedOnly({});
+            s.click(link("billing")).expectExact(Router.PatchSearch);
+            s.resolve(Router.PatchSearch, "navigated");
+            s.props((props) => ({ ...props, route: atRequest(requestId(1)) }));
+            const before = panel(s);
+            expect(before.delivery).toBe(deliveryId(2));
+
+            // Replay delivery, in the panel: the list read again has no
+            // row of it, and the panel is the same one, on the same
+            // delivery, not user-sync's beside it.
+            s.loaded("page", replayed);
+            expect(panel(s)).toEqual(before);
+            s.expect(Locator.attr("aria-current", "true")).toBeAbsent();
+
+            // Esc closes it, focus going to the list, as no row is left.
+            s.fireDocument("keydown", { key: "Escape" });
+            expect(s.pending.map((each) => each.command.name)).toEqual([
+              "@effect/ui/Router/PatchSearch",
+              HtmlCommand.Focus.name,
+            ]);
+            expect(s.pending[1]?.command.args).toMatchObject({
+              ref: { key: "DeliveriesList" },
+            });
+            s.resolve(Router.PatchSearch, "navigated");
+            s.resolve(HtmlCommand.Focus, { found: true });
+          }),
+      );
+
+      it.effect("J from it moves to a row still listed", () =>
+        Effect.gen(function* () {
+          const s = yield* failedOnly({});
+          s.click(link("billing")).expectExact(Router.PatchSearch);
+          s.resolve(Router.PatchSearch, "navigated");
+          s.props((props) => ({ ...props, route: atRequest(requestId(1)) }));
+          s.loaded("page", replayed);
+          s.fireDocument("keydown", { key: "j" });
+          expect(s.pending[0]?.command.args).toMatchObject({
+            ref: { key: `DeliveryRow[${deliveryId(3)}]` },
+          });
+          expect(s.pending[1]?.command.args).toMatchObject({
+            patch: { request: requestId(3) },
+          });
+          s.resolve(HtmlCommand.Focus, { found: true });
+          s.resolve(Router.PatchSearch, "navigated");
+        }),
+      );
+
+      it.effect(
+        "an address opened on the request keeps its delivery once the panel is used",
+        () =>
+          Effect.gen(function* () {
+            const s = yield* failedOnly({ request: requestId(1) });
+            const before = panel(s);
+            expect(before.delivery).toBe(deliveryId(1));
+            // Focus came into the panel, to press Replay delivery.
+            s.fire(Locator.tag("table"), "focusin", { within: false });
+            s.loaded("page", {
+              items: [
+                delivery(2, {
+                  requestId: requestId(1),
+                  destination: "billing",
+                }),
+                delivery(3, { destination: "audit" }),
+              ],
+              next: null,
+            });
+            expect(panel(s)).toEqual(before);
+          }),
+      );
+
+      it.effect(
+        "another request opened in its place opens on that request's own row",
+        () =>
+          Effect.gen(function* () {
+            const s = yield* failedOnly({});
+            s.click(link("billing")).expectExact(Router.PatchSearch);
+            s.resolve(Router.PatchSearch, "navigated");
+            // Back, or Edit and send, opened request 3 instead.
+            s.props((props) => ({ ...props, route: atRequest(requestId(3)) }));
+            expect(panel(s).delivery).toBe(deliveryId(3));
+          }),
+      );
+    });
   });
 });
 
@@ -841,6 +1337,7 @@ describe("RequestPage", () => {
       }),
       now,
       ingest,
+      environment: "production",
       local: false,
       freshness: "polling",
       layout: "page" as const,

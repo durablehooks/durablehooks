@@ -23,6 +23,7 @@ import type {
   Step,
 } from "@durablehooks/delivery/domain/RequestTimeline";
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type {
   AddedHeader,
   Signer,
@@ -556,6 +557,16 @@ export const succeeded = (attempt: Attempt): boolean =>
   attempt.status >= 200 &&
   attempt.status < 300;
 
+/**
+ * Whether a delivery's handler has already succeeded, so replaying it
+ * runs that handler again: delivered, or a replay of one delivered still
+ * under way (or cancelled). One whose latest attempt failed is not, even
+ * if an earlier one succeeded: replaying it is the retry it needs.
+ */
+export const alreadyDelivered = (lane: Lane): boolean =>
+  lane.status === "delivered" ||
+  (lane.status !== "failed" && attemptsOf(lane).some(succeeded));
+
 /** What a bar's label says: `503 · 312 ms`, or `Timed out`. */
 export const attemptLabel = (attempt: Attempt): string =>
   attempt.outcome === "Responded"
@@ -693,9 +704,11 @@ export type Choice =
 
 /**
  * What is shown when the address chooses nothing: the first thing that
- * went wrong (a check that failed, a source routed nowhere, then the last
- * failed attempt of the first lane that has one), or else the last
- * attempt; with no attempt, Verify where it checked, and Route.
+ * is wrong (a check that failed, a source routed nowhere, then the last
+ * attempt of the first lane whose last attempt failed), or else the last
+ * attempt; with no attempt, Verify where it checked, and Route. A lane
+ * replayed and delivered since it failed is not wrong: it opens on the
+ * attempt that delivered it, its failures still on the lane before it.
  */
 export const defaultChoice = (timeline: Timeline): Choice => {
   const verify = verifyOf(timeline);
@@ -707,11 +720,9 @@ export const defaultChoice = (timeline: Timeline): Choice => {
     return { _tag: "Step", step: "route" };
   }
   for (const lane of timeline.lanes) {
-    const lastFailed = [...attemptsOf(lane)]
-      .reverse()
-      .find((attempt) => !succeeded(attempt));
-    if (lastFailed !== undefined) {
-      return { _tag: "Attempt", attemptId: lastFailed.attemptId };
+    const last = attemptsOf(lane).at(-1);
+    if (last !== undefined && !succeeded(last)) {
+      return { _tag: "Attempt", attemptId: last.attemptId };
     }
   }
   const latest = timeline.lanes
@@ -731,12 +742,19 @@ export const defaultChoice = (timeline: Timeline): Choice => {
   return { _tag: "Step", step: verify.state === "idle" ? "route" : "verify" };
 };
 
-/** What the address chooses, if anything, else the default. */
+/**
+ * What the address chooses, if anything; else the last attempt of the
+ * delivery it follows (the row of Deliveries it was opened from, which
+ * opens on it rather than on another destination's failure, or the one
+ * just replayed, whose latest outcome stays shown), or Route, where that
+ * delivery is named, while it has no attempt; else the default.
+ */
 export const choiceOf = (
   timeline: Timeline,
   search: {
     readonly step?: "verify" | "route" | undefined;
     readonly attempt?: AttemptId | undefined;
+    readonly delivery?: DeliveryId | undefined;
   },
 ): Choice => {
   if (
@@ -748,7 +766,17 @@ export const choiceOf = (
   if (search.step !== undefined) {
     return { _tag: "Step", step: search.step };
   }
-  return defaultChoice(timeline);
+  const opened =
+    search.delivery === undefined
+      ? undefined
+      : timeline.lanes.find((lane) => lane.deliveryId === search.delivery);
+  if (opened === undefined) {
+    return defaultChoice(timeline);
+  }
+  const last = attemptsOf(opened).at(-1);
+  return last === undefined
+    ? { _tag: "Step", step: "route" }
+    : { _tag: "Attempt", attemptId: last.attemptId };
 };
 
 // What we sent.

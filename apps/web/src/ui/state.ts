@@ -108,9 +108,15 @@ export const Loading = <Msg>(
 
 /**
  * Nothing to show, or a failure. `alert: true` announces it to a screen
- * reader at once, for a failure the person did not ask for.
+ * reader at once, for a failure the person did not ask for. An `icon`,
+ * drawn in a quiet tile above the title, marks a screen's own empty state
+ * (nothing has come yet) apart from a list's (nothing matches).
  */
-export const State = <Msg, C extends View.Input<Msg, unknown> = never>(
+export const State = <
+  Msg,
+  C extends View.Input<Msg, unknown> = never,
+  I extends View.Input<Msg, unknown> = never,
+>(
   h: Html.H<Msg>,
   options: ClassOption & {
     readonly title: string;
@@ -118,6 +124,8 @@ export const State = <Msg, C extends View.Input<Msg, unknown> = never>(
     readonly alert?: boolean | undefined;
     /** One button or link. */
     readonly action?: C | undefined;
+    /** An icon above the title: decoration, hidden from a screen reader. */
+    readonly icon?: I | undefined;
   },
 ) =>
   h.div
@@ -127,6 +135,15 @@ export const State = <Msg, C extends View.Input<Msg, unknown> = never>(
     })
     .class(cn(frame, options.class))
     .children(
+      options.icon !== undefined &&
+        h.span
+          .attr("aria-hidden", "true")
+          .class(
+            cn(
+              "mx-auto mb-3 grid size-9 place-items-center rounded-lg border bg-muted text-muted-foreground",
+            ),
+          )
+          .children(options.icon),
       h.strong
         .class(cn("block font-medium text-foreground"))
         .children(options.title),

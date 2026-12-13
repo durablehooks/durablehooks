@@ -29,6 +29,7 @@ import {
 import {
   CopyAgentPrompt,
   deliveredArgs,
+  ReadOwnDeliveriesAgain,
   ReplayFirstRequest,
   ResetPromptCopied,
   SendFirstTestEvent,
@@ -45,6 +46,7 @@ import { catalogue } from "@durablehooks/api/Providers";
 import { ProviderForm } from "../../src/app/pages/connections/ProviderForm.ts";
 import * as Setup from "../../src/app/domain/Setup.ts";
 import { AppRoute } from "../../src/app/routes.ts";
+import { Failure } from "../../src/app/services/Failure.ts";
 import {
   delivery,
   environmentId,
@@ -849,9 +851,17 @@ describe("fixing a failed first delivery", () => {
         });
         s.click(replay).expectNone();
         s.expect(confirm).toExist();
-        s.expect(
-          Locator.text("destination URL configured at send time"),
-        ).toExist();
+        // Where it goes is decided when it is sent: the destination's URL
+        // then, or the one it last had if routing dropped it or moved it to
+        // the other sender. Never a URL shown, and never "at send time"
+        // alone, which a removed destination would contradict.
+        const said = Locator.attr("data-slot", "replay-question");
+        s.expect(said).toHaveText(
+          /Sent to its current URL, or its last one if app was removed or moved to or from dh listen\./,
+        );
+        s.expect(said).toHaveText(/Your app may repeat an action\./);
+        s.expect(Locator.text("send time")).toBeAbsent();
+        s.expect(Locator.text("https://")).toBeAbsent();
         s.expect(Locator.text(details.environmentId)).toExist();
         s.click(HtmlLocator.role("button", { name: "Cancel" })).expectNone();
         s.expect(confirm).toBeAbsent();
@@ -954,6 +964,150 @@ describe("replaying once connected", () => {
       s.expect(HtmlLocator.role("alert")).toHaveText("Nothing answered.");
     }),
   );
+
+  describe("while the example's own deliveries are read", () => {
+    const sent = hello({ eventType: "hello.sent" });
+    const connected_ = ConnectFormEvents.Connected({
+      source: "hello",
+      destination: "app",
+      url: "https://example.com/webhooks",
+    });
+    const guard = Locator.attr("data-slot", "connect-guard");
+    const unreachable = new Failure({
+      reason: "unreachable",
+      message: "Durablehooks could not be reached. Try again.",
+    });
+    const tryAgain = HtmlLocator.role("button", { name: "Try again" });
+    /** Another source's request, delivered after the example arrived. */
+    const elsewhere = delivery(2, {
+      source: "github",
+      destination: "app",
+      status: "delivered",
+      responseStatus: 200,
+    });
+    /** The example on screen, its own deliveries not read yet. */
+    const reading = () =>
+      Effect.map(
+        HtmlScene.make(SetupPageNoDeps, props({ route: sample })),
+        (s) =>
+          s
+            .loaded("newest", page(sent))
+            .loaded("delivered", none)
+            .loaded("routing", nothingRouted)
+            .loaded("methods", { mail: false, passkeys: false })
+            .keepPending("own"),
+      );
+
+    it.effect("its form cannot be sent until they are read", () =>
+      Effect.gen(function* () {
+        const s = yield* reading();
+        expect(formProps(s.view)).toBeDefined();
+        s.expect(guard).toHaveAttribute("disabled");
+        s.expect(status("connect")).toHaveText("Checking this webhook…");
+        s.loaded("own", []);
+        s.expect(guard).toHaveAttribute("disabled", false);
+        s.expect(status("connect")).toBeAbsent();
+        s.childEmit(ConnectForm, "connect:hello", connected_).expectExact(
+          ReplayFirstRequest,
+        );
+        s.resolve(ReplayFirstRequest, SetupPageMessage.SucceededReplay());
+      }),
+    );
+
+    it.effect(
+      "a read that failed is said, keeps the form shut and is read again on request",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* reading();
+          s.loadFailed("own", unreachable);
+          s.expect(guard).toHaveAttribute("disabled");
+          s.expect(
+            Locator.inside(step("connect"), HtmlLocator.role("alert")),
+          ).toHaveText(/could not be reached/);
+          s.click(tryAgain).expectExact(ReadOwnDeliveriesAgain);
+          expect(s.pending[0]?.command.args).toEqual({
+            environmentId,
+            requestId: requestId(1),
+          });
+          s.resolve(ReadOwnDeliveriesAgain, Component.noop);
+          // Read again: checking, not failed, until it answers.
+          s.loadFailed("own", unreachable, { waiting: true });
+          s.expect(tryAgain).toBeAbsent();
+          s.expect(status("connect")).toHaveText("Checking this webhook…");
+          s.loaded("own", []);
+          s.expect(guard).toHaveAttribute("disabled", false);
+          s.expect(tryAgain).toBeAbsent();
+        }),
+    );
+
+    it.effect(
+      "a connection made before they answer replays once they say none, and only once",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* reading();
+          s.childEmit(ConnectForm, "connect:hello", connected_).expectNone();
+          // A later, unrelated success neither replays nor hides the example.
+          s.loaded("routing", connected).loaded("delivered", page(elsewhere));
+          s.expect(Locator.attr("data-slot", "newest-request")).toExist();
+          s.expect(status("deliver")).toHaveText("Waiting for a delivery…");
+          s.loaded("own", []).expectExact(ReplayFirstRequest);
+          expect(s.pending[0]?.command.args).toEqual({
+            environmentId,
+            requestId: requestId(1),
+            pushed: true,
+          });
+          s.resolve(ReplayFirstRequest, SetupPageMessage.SucceededReplay());
+          s.loaded("own", []).expectNone();
+        }),
+    );
+
+    it.effect("not once they show a delivery of its own", () =>
+      Effect.gen(function* () {
+        const s = yield* reading();
+        s.childEmit(ConnectForm, "connect:hello", connected_).expectNone();
+        s.loaded("own", [delivered]).expectNone();
+        s.loaded("own", []).expectNone();
+      }),
+    );
+
+    it.effect(
+      "a read that fails after connecting is said under the steps, and replays once read",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* reading();
+          s.childEmit(ConnectForm, "connect:hello", connected_).expectNone();
+          s.loaded("routing", connected);
+          s.loadFailed("own", unreachable).expectNone();
+          s.expect(Locator.attr("data-slot", "own-unread")).toHaveText(
+            /could not be reached/,
+          );
+          s.click(tryAgain).expectExact(ReadOwnDeliveriesAgain);
+          s.resolve(ReadOwnDeliveriesAgain, Component.noop);
+          s.loaded("own", []).expectExact(ReplayFirstRequest);
+          s.resolve(ReplayFirstRequest, SetupPageMessage.SucceededReplay());
+          s.expect(Locator.attr("data-slot", "own-unread")).toBeAbsent();
+        }),
+    );
+
+    it.effect(
+      "a provider's or another event's form is never held for them",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(
+            SetupPageNoDeps,
+            props({ route: sample }),
+          );
+          s.loaded("newest", page(hello({ eventType: "invoice.paid" })))
+            .loaded("delivered", none)
+            .loaded("routing", nothingRouted)
+            .loaded("methods", { mail: false, passkeys: false })
+            .keepPending("own");
+          expect(formProps(s.view)?.verify).toBe("choose");
+          s.expect(guard).toHaveAttribute("disabled", false);
+          s.expect(status("connect")).toBeAbsent();
+        }),
+    );
+  });
 
   it.effect(
     "never replay a sample its count says was delivered, before its own deliveries say so",

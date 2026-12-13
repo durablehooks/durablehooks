@@ -38,6 +38,8 @@ import {
   workspace,
   sources,
   noIssues,
+  receivedBefore,
+  neverReceived,
 } from "./fixtures.ts";
 
 const production = environment();
@@ -603,6 +605,7 @@ describe("the Overview of a local environment", () => {
           s
             .loaded("sources", sources())
             .loaded("issues", noIssues)
+            .loaded("newest", receivedBefore)
             .loaded("alerts", noAlerts),
         ),
       ),
@@ -621,15 +624,19 @@ describe("the Overview of a local environment", () => {
   );
 
   it.effect(
-    "shows activity while it waits to say anything about the machine",
+    "shows the screen while it waits to say anything about the machine",
     () =>
       Effect.gen(function* () {
         const s = yield* open(hosted);
-        s.loaded("activity", empty);
-        s.expect(Locator.text("Requests received")).toExist();
+        s.loaded("activity", empty)
+          .loaded("newest", neverReceived)
+          .loaded("routing", routing({ destinations: {}, connections: [] }));
+        // Nothing ever received, and nothing set up: the way to Get
+        // started, and no figures.
+        s.expect(Locator.text("Requests received")).toBeAbsent();
         s.expect(reconnect).toBeAbsent();
         s.expect(getStarted).toExist();
-        s.keepPending("presence").keepPending("routing");
+        s.keepPending("presence");
       }),
   );
 
@@ -639,6 +646,7 @@ describe("the Overview of a local environment", () => {
       Effect.gen(function* () {
         const s = yield* open(hosted);
         s.loaded("activity", empty)
+          .loaded("newest", neverReceived)
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
 
@@ -691,10 +699,17 @@ describe("the Overview of a local environment", () => {
     Effect.gen(function* () {
       const s = yield* open(hosted);
       s.loaded("activity", empty)
+        .loaded("newest", neverReceived)
         .loaded("presence", presence({ machine: "desk", online: true }))
         .loaded("routing", viaListen);
       s.expect(reconnect).toBeAbsent();
-      s.expect(getStarted).toExist();
+      // Routed, with no request kept: the ordinary screen, and the way to
+      // send one, not the panel of a new environment.
+      s.expect(getStarted).toBeAbsent();
+      s.expect(Locator.text("Requests received")).toExist();
+      s.expect(
+        HtmlLocator.role("link", { name: "Send a webhook" }),
+      ).toHaveAttribute("href", `/env/${mineId}/setup`);
     }),
   );
 
@@ -707,6 +722,7 @@ describe("the Overview of a local environment", () => {
           EnvironmentId.local,
         );
         s.loaded("activity", empty)
+          .loaded("newest", neverReceived)
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
         s.expect(Locator.text("Send through dh listen")).toBeAbsent();

@@ -299,6 +299,14 @@ export const deliveries = sqliteTable(
     index("deliveries_failed_request_id")
       .on(table.requestId)
       .where(sql`status = 'failed'`),
+    // The failed deliveries by when they last failed, with whom to: the
+    // overview counts those that failed in its window off this alone, the
+    // window's and no others. Ordered by id, a delivery made long before
+    // the window and failed in it is out of reach. Written, like the two
+    // above, only when a delivery fails or leaves failed (a replay).
+    index("deliveries_failed_completed_at")
+      .on(table.completedAt, table.destination, table.source)
+      .where(sql`status = 'failed'`),
     // Only cancelled deliveries, newest first: the list and the count
     // narrowed to them. Written only when a person cancels one.
     index("deliveries_cancelled_id")

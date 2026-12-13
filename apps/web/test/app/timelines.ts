@@ -344,6 +344,311 @@ export const failedThenReplayed = (): Timeline => {
 };
 
 /**
+ * A Stripe webhook whose billing delivery answered 500 three times and
+ * failed, beside one to api-prod that was delivered: the case where a
+ * person's handler needs fixing.
+ */
+export const failedToBilling = (): Timeline => {
+  const lanes = [
+    lane(1, "api-prod", "delivered", [attempt(1, 1, 41, 84, 200)]),
+    lane(2, "billing", "failed", [
+      attempt(2, 1, 44, 312, 500),
+      retry(356, 30_356),
+      attempt(2, 2, 30_356, 280, 500),
+      retry(30_636, 5 * M),
+      attempt(2, 3, 5 * M, 301, 500),
+      { _tag: "Ended", at: at(5 * M + 301), reason: "attempts", attempts: 3 },
+    ]),
+  ];
+  return new Timeline({
+    request: request(),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      {
+        _tag: "Verify",
+        state: "done",
+        checks: [arrivalCheck(verdict(passed()))],
+        why: null,
+      },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "failed",
+        delivered: 1,
+        failed: 1,
+        pending: 0,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/** When Sam replayed billing's failed delivery, once the handler was fixed. */
+export const billingReplayedAt = 20 * M;
+
+/**
+ * `failedToBilling` after its person came back: billing's handler fixed,
+ * Sam replayed the failed delivery and it answered 200. What failed is
+ * still on the lane, before the replay that delivered it.
+ */
+export const billingReplayed = (): Timeline => {
+  const lanes = [
+    lane(1, "api-prod", "delivered", [attempt(1, 1, 41, 84, 200)]),
+    lane(2, "billing", "delivered", [
+      attempt(2, 1, 44, 312, 500),
+      retry(356, 30_356),
+      attempt(2, 2, 30_356, 280, 500),
+      retry(30_636, 5 * M),
+      attempt(2, 3, 5 * M, 301, 500),
+      { _tag: "Ended", at: at(5 * M + 301), reason: "attempts", attempts: 3 },
+      { _tag: "Replayed", at: at(billingReplayedAt), by: sam },
+      attempt(2, 4, billingReplayedAt + 20, 96, 200),
+    ]),
+  ];
+  return new Timeline({
+    request: request(),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      {
+        _tag: "Verify",
+        state: "done",
+        checks: [arrivalCheck(verdict(passed()))],
+        why: null,
+      },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "done",
+        delivered: 2,
+        failed: 0,
+        pending: 0,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/**
+ * `billingReplayed` replayed again ten minutes later, and delivered again:
+ * what the timeline reads once a second replay is stored.
+ */
+export const billingReplayedTwice = (): Timeline => {
+  const once = billingReplayed();
+  const again = billingReplayedAt + 10 * M;
+  return new Timeline({
+    request: once.request,
+    stages: once.stages,
+    lanes: once.lanes.map((each) =>
+      each.destination === "billing"
+        ? {
+            ...each,
+            attempts: 5,
+            steps: [
+              ...each.steps,
+              { _tag: "Replayed", at: at(again), by: sam },
+              attempt(2, 5, again + 20, 90, 200),
+            ],
+          }
+        : each,
+    ),
+  });
+};
+
+/**
+ * `timeline` with a third destination, ci, that answered 500 twice and
+ * failed: a request with a failure beside billing's, after it.
+ */
+const withCiFailed = (timeline: Timeline): Timeline => {
+  const lanes = [
+    ...timeline.lanes,
+    lane(4, "ci", "failed", [
+      attempt(4, 1, 46, 120, 500),
+      retry(166, 30_166),
+      attempt(4, 2, 30_166, 110, 500),
+      { _tag: "Ended", at: at(30_276), reason: "attempts", attempts: 2 },
+    ]),
+  ];
+  const failed = lanes.filter((each) => each.status === "failed").length;
+  return new Timeline({
+    request: timeline.request,
+    stages: [
+      ...timeline.stages.filter(
+        (stage) => stage._tag !== "Route" && stage._tag !== "Deliver",
+      ),
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "failed",
+        delivered: lanes.length - failed,
+        failed,
+        pending: 0,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/** Billing's and ci's deliveries both failed: billing's is the first. */
+export const failedToBillingAndCi = (): Timeline =>
+  withCiFailed(failedToBilling());
+
+/**
+ * `failedToBillingAndCi` once billing was replayed and answered 200: ci's
+ * failure is now the first thing wrong.
+ */
+export const billingReplayedCiFailed = (): Timeline =>
+  withCiFailed(billingReplayed());
+
+/**
+ * `failedToBillingAndCi` just after billing was replayed: pending again,
+ * the replay's attempt due and not yet made, as a read between the replay
+ * and its attempt shows it.
+ */
+export const billingReplayDue = (): Timeline => {
+  const failed = failedToBillingAndCi();
+  return new Timeline({
+    request: failed.request,
+    stages: failed.stages,
+    lanes: failed.lanes.map((each) =>
+      each.destination === "billing"
+        ? {
+            ...each,
+            status: "pending" as const,
+            steps: [
+              ...each.steps,
+              { _tag: "Replayed", at: at(billingReplayedAt), by: sam },
+              { _tag: "Next", at: at(billingReplayedAt) },
+            ],
+          }
+        : each,
+    ),
+  });
+};
+
+/** When billing's retry was replayed or attempted in the cases below: `now`. */
+export const retryReplayedAt = 6 * M;
+
+/**
+ * `retrying` with billing's third attempt answered `answer` at
+ * `retryReplayedAt`, after `before`: delivered on a 2xx, else pending again
+ * with its next retry a minute later. Without an answer, its attempt is
+ * still due then.
+ */
+const billingRetried = (
+  before: ReadonlyArray<Step>,
+  answer: number | undefined,
+): Timeline => {
+  const timeline = retrying();
+  const start = retryReplayedAt + 20;
+  const end = start + 85;
+  const delivered = answer !== undefined && answer >= 200 && answer < 300;
+  return new Timeline({
+    request: timeline.request,
+    stages: timeline.stages.map((stage) =>
+      stage._tag === "Deliver" && delivered
+        ? { ...stage, state: "done" as const, delivered: 3, pending: 0 }
+        : stage,
+    ),
+    lanes: timeline.lanes.map((each) =>
+      each.destination === "billing"
+        ? {
+            ...each,
+            status: delivered ? ("delivered" as const) : ("pending" as const),
+            attempts: answer === undefined ? 2 : 3,
+            steps: [
+              ...each.steps.slice(0, 3),
+              ...before,
+              ...(answer === undefined
+                ? [{ _tag: "Next" as const, at: at(retryReplayedAt) }]
+                : [
+                    attempt(2, 3, start, 85, answer),
+                    ...(delivered
+                      ? []
+                      : [
+                          retry(end, end + M),
+                          { _tag: "Next" as const, at: at(end + M) },
+                        ]),
+                  ]),
+            ],
+          }
+        : each,
+    ),
+  });
+};
+
+/**
+ * `retrying` once Sam replayed billing's retry before it was due:
+ * reopened, so the lane has the replay, then its attempt still due, or,
+ * with `answer`, that attempt as it answered.
+ */
+export const retryingReplayed = (answer?: number): Timeline =>
+  billingRetried(
+    [
+      retry(30_996, retryReplayedAt),
+      { _tag: "Replayed", at: at(retryReplayedAt), by: sam },
+    ],
+    answer,
+  );
+
+/**
+ * `retrying` with billing's retry due a minute before `now` and not yet
+ * made: a replay finds it owed, and stores nothing. With `answer`, the
+ * attempt then made, with no replay on the lane.
+ */
+export const retryDue = (answer?: number): Timeline =>
+  answer === undefined
+    ? new Timeline({
+        ...retrying(),
+        lanes: retrying().lanes.map((each) =>
+          each.destination === "billing"
+            ? {
+                ...each,
+                steps: [
+                  ...each.steps.slice(0, 3),
+                  retry(30_996, 5 * M),
+                  { _tag: "Next", at: at(5 * M) },
+                ],
+              }
+            : each,
+        ),
+      })
+    : billingRetried([retry(30_996, 5 * M)], answer);
+
+/**
+ * A request routed to billing, failed, and to a machine's destination
+ * nobody took, cancelled: a delivery with no attempt beside another's
+ * failure.
+ */
+export const failedBesideMachineCancelled = (): Timeline => {
+  const failed = failedToBilling();
+  const cancelledLane = machineCancelled().lanes[0];
+  if (cancelledLane === undefined) throw new Error("no lane");
+  const lanes = [...failed.lanes, cancelledLane];
+  return new Timeline({
+    request: failed.request,
+    stages: [
+      ...failed.stages.filter(
+        (stage) => stage._tag !== "Route" && stage._tag !== "Deliver",
+      ),
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "failed",
+        delivered: 1,
+        failed: 1,
+        pending: 0,
+        cancelled: 1,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/**
  * Deliveries a machine sends: one it took after four minutes, and one
  * still waiting for a machine to take it.
  */
@@ -536,6 +841,44 @@ export const billingAnswered = (
       }),
     }),
     sent,
+  });
+
+/** Billing's replay whole: the 200 its fixed handler answered. */
+export const billingReplayAnswered = () =>
+  new AttemptDetail({
+    attempt: new Attempt({
+      id: attemptId(2, 4),
+      deliveryId: deliveryId(2),
+      number: 4,
+      url: urls[2] ?? null,
+      startedAt: at(billingReplayedAt + 20),
+      durationMillis: 96,
+      outcome: new Responded({
+        status: 200,
+        contentType: "application/json",
+        bodyExcerpt: bytes('{"received":true}'),
+      }),
+    }),
+    sent: sentVerified,
+  });
+
+/** Billing's third attempt whole, made at `retryReplayedAt`. */
+export const billingRetryAnswered = (status: number) =>
+  new AttemptDetail({
+    attempt: new Attempt({
+      id: attemptId(2, 3),
+      deliveryId: deliveryId(2),
+      number: 3,
+      url: urls[2] ?? null,
+      startedAt: at(retryReplayedAt + 20),
+      durationMillis: 85,
+      outcome: new Responded({
+        status,
+        contentType: "application/json",
+        bodyExcerpt: bytes("{}"),
+      }),
+    }),
+    sent: sentVerified,
   });
 
 /** One of the deploys' timeouts whole. */

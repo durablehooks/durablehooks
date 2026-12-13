@@ -6,6 +6,7 @@
 import { afterAll, describe, expect } from "bun:test";
 import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
+import * as DeliveryIds from "@durablehooks/delivery/domain/DeliveryId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as RequestIds from "@durablehooks/delivery/domain/RequestId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -664,6 +665,171 @@ describe("Migrations", () => {
         expect(Option.isNone(yield* repository.lastAttemptTo("nowhere"))).toBe(
           true,
         );
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "what is failed still is not known when more failed in the window than read, whenever they were created",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        const since = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
+        const millis = (time: string) =>
+          DateTime.toEpochMillis(DateTime.makeUnsafe(`2026-11-26T${time}Z`));
+        /**
+         * `count` failed deliveries to `destination`, made at `created` and
+         * failed for good at `completed`, their ids as ones made then.
+         */
+        const failed = (
+          count: number,
+          destination: string,
+          created: string,
+          completed: string,
+        ) => {
+          const prefix = DeliveryIds.floor(
+            DateTime.makeUnsafe(`2026-11-26T${created}Z`),
+          ).slice(0, -4);
+          return sql`
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
+            INSERT INTO deliveries
+              (id, environment_id, request_id, destination, source, url, via,
+               status, created_at, completed_at, attempt_count)
+            SELECT ${prefix} || printf('%04d', i), 'env', 'req', ${destination},
+              'orders', 'http://x', 'dispatch', 'failed', ${millis(created)},
+              ${millis(completed)}, 4
+            FROM n
+          `;
+        };
+        const repository = yield* Effect.provide(
+          Effect.gen(function* () {
+            return yield* DeliveryRepository;
+          }),
+          DeliveryRepositorySqlite.layer.pipe(
+            Layer.provide(Layer.succeed(Database, db)),
+          ),
+        );
+        const read = Effect.map(
+          repository.failedByDestination({ since, limit: 1000 }),
+          ({ rows, more }) => ({
+            failed: rows.reduce((sum, row) => sum + row.failed, 0),
+            more,
+          }),
+        );
+
+        // A quiet window after 1500 failed before it: none failed in it,
+        // and that is known.
+        yield* failed(1500, "app", "10:00:00", "10:30:00");
+        expect(yield* read).toEqual({ failed: 0, more: false });
+
+        // 1500 more, made before the window and out of retries in it: more
+        // failed in the window than are read, so the count is not known,
+        // and never 1000 of 1500. The first thousand of them are known.
+        yield* failed(1000, "crm", "11:00:00", "12:10:00");
+        expect(yield* read).toEqual({ failed: 1000, more: false });
+        yield* failed(500, "crm", "11:30:00", "12:20:00");
+        expect((yield* read).more).toBe(true);
+        // Read off the index from the window's start, past none of the
+        // 1500 that failed before it.
+        expect(
+          (yield* planOf(
+            db,
+            DeliveryRepositorySqlite.failedStatement(
+              DateTime.toEpochMillis(since),
+              1001,
+            ),
+          )).join("\n"),
+        ).toContain(
+          "SEARCH deliveries USING COVERING INDEX deliveries_failed_completed_at (completed_at>?)",
+        );
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "the overview counts what is failed still off the index of failed deliveries, reading no more than its limit",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        const since = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
+        const at = (time: string) => DateTime.makeUnsafe(`2026-11-26T${time}Z`);
+        /** A delivery made at `created`, its id as one made then. */
+        const delivery = (
+          n: number,
+          destination: string,
+          created: string,
+          status: "failed" | "delivered",
+          completed: string,
+        ) => {
+          const id = `${DeliveryIds.floor(at(created)).slice(0, -4)}${String(n).padStart(4, "0")}`;
+          return sql`
+            INSERT INTO deliveries
+              (id, environment_id, request_id, destination, url, via, status,
+               created_at, completed_at, attempt_count)
+            VALUES (${id}, 'env', 'req', ${destination}, 'http://x', 'dispatch',
+              ${status}, ${DateTime.toEpochMillis(at(created))},
+              ${DateTime.toEpochMillis(at(completed))}, 1)
+          `;
+        };
+        // Failed before the window: history the window does not count.
+        yield* delivery(1, "app", "11:00:00", "failed", "11:05:00");
+        // Made before the window, replayed in it and failed again.
+        yield* delivery(2, "app", "11:30:00", "failed", "12:10:00");
+        yield* delivery(3, "app", "12:01:00", "failed", "12:02:00");
+        yield* delivery(4, "crm", "12:03:00", "failed", "12:04:00");
+        // Failed, then replayed and delivered: not failed now.
+        yield* delivery(5, "app", "12:05:00", "delivered", "12:20:00");
+        yield* delivery(6, "app", "12:06:00", "failed", "12:07:00");
+
+        const plan = (yield* planOf(
+          db,
+          DeliveryRepositorySqlite.failedStatement(
+            DateTime.toEpochMillis(since),
+            1001,
+          ),
+        )).join("\n");
+        // The window's failed deliveries off the index alone, from `since`
+        // on: never the table, nor the failed ones by id.
+        expect(plan).toContain(
+          "COVERING INDEX deliveries_failed_completed_at (completed_at>?)",
+        );
+        expect(plan).not.toMatch(/SCAN deliveries\b/);
+        expect(plan).not.toContain("deliveries_failed_id");
+
+        const repository = yield* Effect.provide(
+          Effect.gen(function* () {
+            return yield* DeliveryRepository;
+          }),
+          DeliveryRepositorySqlite.layer.pipe(
+            Layer.provide(Layer.succeed(Database, db)),
+          ),
+        );
+        const counted = (limit: number) =>
+          Effect.map(
+            repository.failedByDestination({ since, limit }),
+            ({ rows, more }) => ({
+              rows: [...rows]
+                .sort((a, b) => a.destination.localeCompare(b.destination))
+                .map((row) => [row.destination, row.source, row.failed]),
+              more,
+            }),
+          );
+        // Four failed in the window and are failed now, the one made before
+        // it among them.
+        const all = {
+          rows: [
+            ["app", null, 3],
+            ["crm", null, 1],
+          ],
+          more: false,
+        };
+        expect(yield* counted(10)).toEqual(all);
+        expect(yield* counted(4)).toEqual(all);
+        // More failed in the window than read: no count is known, not even
+        // crm's, which was.
+        expect(yield* counted(3)).toEqual({ rows: [], more: true });
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 
