@@ -33,7 +33,8 @@ import {
 import { HtmlServer } from "@effect/ui/html";
 import { Effect, Option } from "effect";
 import * as Head from "../Head.ts";
-import { homeHead, pricingHead, startHead } from "./Content.ts";
+import { PolicyPage } from "./pages/PolicyPage.ts";
+import { homeHead, pricingHead, startHead, policies } from "./Content.ts";
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
@@ -276,6 +277,14 @@ export const render = (
         ),
       ),
     );
+    const policyPages = yield* Effect.forEach(["privacy", "terms"] as const, (policy) => {
+      const { title, description } = policies[policy];
+      const path = links[policy];
+      return HtmlServer.renderToHtml(PolicyPage, { links, signUpOpen, policy }, options).pipe(
+        Effect.flatMap(finished(policy, "", metaTags({path, type:"website", title, description}, origin))),
+        Effect.map((html) => [path, html] as const),
+      );
+    });
     const notFound = yield* HtmlServer.renderToHtml(
       NotFoundPage,
       { links, signUpOpen },
@@ -310,7 +319,7 @@ export const render = (
       ["/", home],
       ["/start", start],
       ["/pricing", pricing],
-      ...docsPages,
+      ...policyPages, ...docsPages,
     ]);
     return {
       pages,
