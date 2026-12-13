@@ -5,67 +5,9 @@ const key = document.querySelector<HTMLInputElement>("#secret");
 const signature = document.querySelector<HTMLInputElement>("#signature");
 const label = document.querySelector('label[for="signature"]');
 const result = document.getElementById("result");
-const sampleBody = (github: boolean) =>
-  JSON.stringify(
-    github
-      ? {
-          ref: "refs/heads/main",
-          after: crypto.randomUUID().replaceAll("-", "") + "00000000",
-          repository: { full_name: "example/shop" },
-        }
-      : {
-          id: crypto.getRandomValues(new Uint32Array(1))[0],
-          currency: "USD",
-          total_price: "24.00",
-          financial_status: "paid",
-        },
-    null,
-    2,
-  );
-const show = () => {
+if (provider && body && key && signature && label && result) {
   document.getElementById("local-tools")?.removeAttribute("hidden");
   document.getElementById("tools-help")?.setAttribute("hidden", "");
-};
-const copy = document.querySelector<HTMLButtonElement>("#copy-payload");
-const generate = document.querySelector<HTMLButtonElement>("#generate");
-const reset = document.querySelector<HTMLButtonElement>("#clear");
-if (provider && body && result && copy && generate && reset) {
-  const clear = () => {
-    body.value = "";
-    result.textContent = "";
-  };
-  const sample = () => {
-    body.value = sampleBody(provider.value === "github");
-    result.textContent = "Sample generated.";
-  };
-  generate.disabled = copy.disabled = reset.disabled = false;
-  generate.addEventListener("click", sample);
-  provider.addEventListener("change", sample);
-  reset.addEventListener("click", clear);
-  window.addEventListener("pagehide", clear);
-  body.addEventListener("input", () => {
-    result.textContent = "";
-  });
-  const copyPayload = async () => {
-    const payload = body.value;
-    if (!payload) {
-      result.textContent = "Generate or enter a payload first.";
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(payload);
-      if (payload === body.value) result.textContent = "Payload copied.";
-    } catch {
-      result.textContent = "Select the request body and copy it manually.";
-    }
-  };
-  copy.addEventListener("click", () => {
-    void copyPayload();
-  });
-  sample();
-  show();
-} else if (provider && body && key && signature && label && result) {
-  show();
   let revision = 0;
   const invalidate = () => {
     revision++;
@@ -118,7 +60,22 @@ if (provider && body && result && copy && generate && reset) {
   const sample = () => {
     clear();
     key.value = "example-only";
-    body.value = sampleBody(github());
+    body.value = JSON.stringify(
+      github()
+        ? {
+            ref: "refs/heads/main",
+            after: crypto.randomUUID().replaceAll("-", "") + "00000000",
+            repository: { full_name: "example/shop" },
+          }
+        : {
+            id: crypto.getRandomValues(new Uint32Array(1))[0],
+            currency: "USD",
+            total_price: "24.00",
+            financial_status: "paid",
+          },
+      null,
+      2,
+    );
     void calculate(true);
   };
   for (const field of [key, body, signature])
@@ -131,9 +88,24 @@ if (provider && body && result && copy && generate && reset) {
     signature.value = "";
   });
   window.addEventListener("pagehide", clear);
-  invalidate();
+  if (!body.value && !key.value && !signature.value) sample();
   for (const [id, run] of Object.entries({
     generate: sample,
+    "copy-payload": async () => {
+      invalidate();
+      const current = revision;
+      if (!body.value) {
+        result.textContent = "Generate or enter a payload first.";
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(body.value);
+        if (current === revision) result.textContent = "Payload copied.";
+      } catch {
+        if (current === revision)
+          result.textContent = "Select the request body and copy it manually.";
+      }
+    },
     clear,
     verify: () => calculate(false),
     sign: () => calculate(true),

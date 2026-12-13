@@ -27,7 +27,7 @@ With Express, put `express.raw({ type: "application/json" })` on this route befo
 
 If the header is missing, set a secret on the webhook and send a new delivery. The older X-Hub-Signature header uses a different algorithm. A ping tests the connection, so check the event type before starting a build.
 
-Try the [signature verifier](/tools/webhook-signature-verifier) with sample data. Generate a signature, add a space to the body and check again. Even if the JSON means the same thing, the signature changes.
+Try the [signature verifier](/tools/signature-verifier) with sample data. Generate a signature, add a space to the body and check again. Even if the JSON means the same thing, the signature changes.
 
 ## Test locally
 

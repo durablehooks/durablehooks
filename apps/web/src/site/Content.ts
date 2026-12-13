@@ -144,11 +144,9 @@ export const homeHead = {
 } as const;
 
 export const hero = {
-  headline: "Webhook infrastructure ",
-  accent: "you can count on.",
+  headline: "Webhooks you ",
+  accent: "can replay.",
   lede: "Receive webhooks from any provider and send signed events to your customers. Track every attempt and replay failed deliveries.",
-  illustration:
-    "Webhook traffic flows from multiple senders through Durablehooks to different destinations.",
   start: headerActions.start,
   docs: { label: "Read the docs", link: "docs" },
   local: {
@@ -158,32 +156,36 @@ export const hero = {
 } as const;
 
 export const toolsHead = {
-  title:
-    "Webhook tester, payload generator and signature verifier · Durablehooks",
+  title: "Free webhook tester · Durablehooks",
   description:
-    "Create a test URL, generate sample webhook payloads and check GitHub or Shopify signatures in your browser.",
+    "Get a temporary webhook URL, send a test event and inspect the request body and content type without creating an account.",
 } as const;
 
-export const toolNames = ["tools", "tester", "generator", "verifier"] as const;
 export const toolPages = {
-  tools: { ...toolsHead, heading: "Webhook tools" },
   tester: {
+    ...toolsHead,
+    path: "/tools",
+    label: "Tester",
     heading: "Webhook tester",
-    title: "Free webhook tester · Durablehooks",
-    description:
-      "Get a temporary webhook URL, send a test event and inspect the request body and content type without creating an account.",
+    lede: "Send a test event to a temporary URL and inspect the request. Anyone with the URL can post. Use sample data only.",
   },
   generator: {
+    path: "/tools/payload-generator",
+    label: "Payload generator",
     heading: "Webhook payload generator",
-    title: "Webhook payload generator for GitHub and Shopify · Durablehooks",
+    title: "Webhook payload generator · Durablehooks",
     description:
-      "Generate a GitHub push or Shopify orders/create JSON payload. Edit the sample and copy it into a local test.",
+      "Generate example GitHub and Shopify requests with matching test signatures.",
+    lede: "Start with a signed example. Choose a provider and generate a new body to try another event.",
   },
   verifier: {
+    path: "/tools/signature-verifier",
+    label: "Signature verifier",
     heading: "Webhook signature verifier",
-    title: "Verify GitHub and Shopify webhook signatures · Durablehooks",
+    title: "Webhook signature verifier · Durablehooks",
     description:
-      "Check a GitHub or Shopify HMAC against the raw request body and a test secret. Your inputs stay in this tab.",
+      "Check a GitHub or Shopify signature against the exact request body in your browser.",
+    lede: "Paste a test body, secret and signature. Check the original request, then change one byte and try again.",
   },
 } as const;
 

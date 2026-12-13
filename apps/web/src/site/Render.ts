@@ -37,7 +37,6 @@ import { ToolsPage } from "./pages/ToolsPage.ts";
 import { PolicyPage } from "./pages/PolicyPage.ts";
 import {
   policies,
-  toolNames,
   toolPages,
   homeHead,
   pricingHead,
@@ -79,8 +78,6 @@ export interface Rendered {
    * Docs pages need both their script and access to the search index.
    */
   readonly scripted: ReadonlySet<string>;
-  /** These tools handle local inputs and never need network access. */
-  readonly localTools: ReadonlySet<string>;
   readonly notFound: string;
 }
 
@@ -273,26 +270,34 @@ export const render = (
         ),
       ),
     );
-    const tools = yield* Effect.forEach(toolNames, (tool) => {
-      const path = links[tool];
-      const { title, description } = toolPages[tool];
-      return HtmlServer.renderToHtml(
-        ToolsPage,
-        { links, signUpOpen, tool },
-        options,
-      ).pipe(
-        Effect.flatMap(
-          finished(
-            tool,
-            tool === "tester"
-              ? ""
-              : '<script defer src="/assets/tools.js"></script>',
-            metaTags({ path, type: "website", title, description }, origin),
+    const tools = yield* Effect.forEach(
+      ["tester", "generator", "verifier"] as const,
+      (tool) => {
+        const page = toolPages[tool];
+        return HtmlServer.renderToHtml(
+          ToolsPage,
+          { links, signUpOpen, tool },
+          options,
+        ).pipe(
+          Effect.flatMap(
+            finished(
+              tool,
+              '<script defer src="/assets/tools.js"></script>',
+              metaTags(
+                {
+                  path: page.path,
+                  type: "website",
+                  title: page.title,
+                  description: page.description,
+                },
+                origin,
+              ),
+            ),
           ),
-        ),
-        Effect.map((html) => [path, html] as const),
-      );
-    });
+          Effect.map((html) => [page.path, html] as const),
+        );
+      },
+    );
     const pricing = yield* HtmlServer.renderToHtml(
       PricingPage,
       { links, billing: settings.billing === true, signUpOpen },
@@ -377,10 +382,10 @@ export const render = (
       ...docsPages,
     ]);
     const scripted = new Set(docsPages.map(([path]) => path));
-    const localTools = new Set([links.tools, links.generator, links.verifier]);
     if (settings.analytics) {
       for (const [path, html] of pages) {
-        if (localTools.has(path)) continue;
+        // The verifier accepts signing secrets. Keep its no-connect policy even with analytics enabled.
+        if (path === "/tools" || path.startsWith("/tools/")) continue;
         pages.set(path, html.replace("</head>", Head.analyticsTag + "</head>"));
         scripted.add(path);
       }
@@ -419,7 +424,6 @@ export const render = (
           new Map([[sitemapPath, sitemap(site, Array.from(pages.keys()))]]),
       }),
       scripted,
-      localTools,
       notFound,
     };
   });

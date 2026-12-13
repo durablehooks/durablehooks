@@ -17,23 +17,43 @@ export const SiteFooter = <M>(
     readonly class?: string | undefined;
   },
 ) =>
-  h.footer.class(cn("border-t py-5.5 text-xs text-muted-foreground")).children(
+  h.footer.class(cn("border-t py-12 text-sm text-muted-foreground")).children(
     Wrap(h, {
-      class: cn("flex flex-wrap items-center gap-x-4.5 gap-y-2", options.class),
+      class: cn("grid grid-cols-2 gap-8 md:grid-cols-6", options.class),
     }).children(
-      Mark(h, { size: "xs" }),
-      h.span.children(footerTagline),
-      h.span.class(cn("flex-1")),
-      footerLinks.map((item) =>
-        h.a
-          .key(item.link)
-          .attr("href", options.links[item.link])
-          .class(
-            cn(
-              "text-muted-foreground no-underline transition-colors duration-150 hover:text-foreground",
-            ),
-          )
-          .children(item.label),
+      h.div
+        .class(cn("col-span-2 space-y-3"))
+        .children(
+          h.div
+            .class(
+              cn(
+                "inline-flex items-center gap-2 text-base font-semibold text-foreground",
+              ),
+            )
+            .children(Mark(h, { size: "xs" }), "Durablehooks"),
+          h.p.class(cn("max-w-52")).children(footerTagline),
+        ),
+      Object.entries({
+        Product: ["pricing", "compare", "tools", "changelog"],
+        Developers: ["docs", "guides", "github", "blog"],
+        Support: ["support", "status", "security", "reliability"],
+        Legal: ["privacy", "terms", "licence"],
+      }).map(([title, keys]) =>
+        h.div
+          .key(title)
+          .class(cn("flex flex-col items-start gap-3"))
+          .children(
+            h.h2.class(cn("font-medium text-foreground")).children(title),
+            footerLinks
+              .filter((item) => keys.includes(item.link))
+              .map((item) =>
+                h.a
+                  .key(item.link)
+                  .attr("href", options.links[item.link])
+                  .class(cn("hover:text-foreground"))
+                  .children(item.label),
+              ),
+          ),
       ),
     ),
   );

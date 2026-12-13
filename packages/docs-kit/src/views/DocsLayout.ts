@@ -31,6 +31,7 @@ import { Sidebar } from "./Sidebar.ts";
 
 /** Every view of a page, each of which a host can replace. */
 export interface DocsViews<Msg> extends ArticleViews<Msg> {
+  readonly Actions: (h: Html.H<Msg>, page: Page) => View.Content<Msg>;
   readonly Sidebar: (
     h: Html.H<Msg>,
     options: { readonly manifest: Manifest; readonly current: string },
@@ -128,6 +129,7 @@ export const DocsLayout = <
               h.header
                 .class(cx("mb-8 border-b pb-6"))
                 .children(
+                  options.views?.Actions?.(h, page),
                   h.p
                     .class(cx("mb-2 text-sm font-medium text-muted-foreground"))
                     .children(page.group),

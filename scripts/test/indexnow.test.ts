@@ -80,8 +80,6 @@ test("the production sitemap and ownership file work together without submitting
     return new Response(body, { status, headers });
   });
   expect(submissions).toHaveLength(1);
-  expect(Object.keys(snapshot)).toContain(
-    origin + "/tools/webhook-signature-verifier",
-  );
+  expect(Object.keys(snapshot)).toContain(origin + "/tools/signature-verifier");
   expect(Object.keys(snapshot)).not.toContain(origin + "/docs/cli.md");
 });

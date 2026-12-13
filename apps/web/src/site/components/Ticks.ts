@@ -1,10 +1,10 @@
 /**
- * A short list of what is included, each line with the green dot that
+ * A short list of what is included, each line with the check mark that
  * means delivered everywhere else: under a card's pitch, and down a plan.
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
-import { Dot } from "#ui/status";
+import { Check } from "#ui/icons";
 
 export const Ticks = <M>(
   h: Html.H<M>,
@@ -23,7 +23,7 @@ export const Ticks = <M>(
           .key(item)
           .class(cn("flex items-baseline gap-2"))
           .children(
-            Dot(h, { tone: "success", class: cn("relative -top-px") }),
+            Check(h).class(cn("shrink-0 self-center text-success")),
             item,
           ),
       ),

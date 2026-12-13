@@ -55,8 +55,6 @@ export const sitePage = (path: string) => {
       return "quickstart";
     case "/inbox":
       return "inbox";
-    case "/tools/webhook-tester":
-      return "webhook tester";
     case "/pricing":
       return "pricing";
     case "/docs/quickstart":

@@ -1,14 +1,19 @@
 /** Optional measurement across the hosted site and dashboard. A refusal
  * stores only the preference. Storage disabled or unavailable means off. */
 import { cn } from "#lib/cn";
-const key = "durablehooks.analytics.v1";
-const current = () => {
+const legacyKey = "durablehooks.analytics.v1";
+const key = "durablehooks.analytics.v2";
+
+// A previous refusal still applies. A grant for feature usage alone
+// requires a new choice before sending a referral or reusing an ID.
+export const analyticsChoice = (read: (name: string) => string | null) => {
   try {
-    return localStorage.getItem(key);
+    return read(key) ?? (read(legacyKey) === "off" ? "off" : null);
   } catch {
     return "off";
   }
 };
+const current = () => analyticsChoice((name) => localStorage.getItem(name));
 export const browserId = () => {
   const id = current();
   return id && id !== "off" ? id : undefined;
@@ -46,6 +51,7 @@ export const offerAnalytics = (start: (id: string) => void) => {
     button.onclick = () => {
       try {
         const next = enabled ? (id ?? crypto.randomUUID()) : "off";
+        localStorage.removeItem(legacyKey);
         localStorage.setItem(key, next);
         if (enabled && !id) start(next);
         if (controls)

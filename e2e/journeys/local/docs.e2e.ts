@@ -67,6 +67,10 @@ test("a reader searches the docs and copies a command", async ({
   await expect
     .poll(() => browser.evaluate(() => navigator.clipboard.readText()))
     .toBe(command);
+  await screen.getByRole("button", "Copy Markdown").tap();
+  await expect
+    .poll(() => browser.evaluate(() => navigator.clipboard.readText()))
+    .toContain("## Install the CLI");
 });
 
 test("the home page leads to a local test or a copyable agent prompt without signing in", async ({
@@ -76,7 +80,7 @@ test("the home page leads to a local test or a copyable agent prompt without sig
 }) => {
   await app.open("/");
   await expect(
-    screen.getByRole("heading", "Webhook infrastructure you can count on."),
+    screen.getByRole("heading", "Webhooks you can replay."),
   ).toBeVisible();
   expect(
     await browser.evaluate(
@@ -403,6 +407,7 @@ test("verify GitHub and Shopify examples locally and catch a changed body", asyn
   screen,
 }) => {
   await app.open("/tools");
+  await screen.getByRole("link", "Signature verifier").tap();
   const page = liveSurface(chromium).page();
   const payload = page.getByLabel("Raw request body");
   const check = screen.getByRole("button", "Check signature");
@@ -448,7 +453,7 @@ test("generate a payload, verify a signed sample and open the tester from the to
   screen,
   browser,
 }) => {
-  await app.open("/tools/webhook-payload-generator");
+  await app.open("/tools/payload-generator");
   const page = liveSurface(chromium).page();
   await page.getByLabel("Example event").selectOption("shopify");
   await screen.getByRole("button", "Generate sample").tap();
@@ -465,11 +470,11 @@ test("generate a payload, verify a signed sample and open the tester from the to
   expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(
     await page.getByLabel("Raw request body").inputValue(),
   );
-  await screen.getByRole("link", "Webhook signature verifier").tap();
-  await screen.getByRole("button", "Try a signed example").tap();
+  await screen.getByRole("link", "Signature verifier").tap();
+  await screen.getByRole("button", "Generate sample").tap();
   await expect(screen.getByRole("status")).toContainText("Signature generated");
   await screen.getByRole("button", "Check signature").tap();
   await expect(screen.getByRole("status")).toContainText("Signature matches");
-  await screen.getByRole("link", "Webhook tester").tap();
+  await screen.getByRole("link", "Tester").tap();
   await expect(screen.getByRole("button", "Get a test URL")).toBeVisible();
 });

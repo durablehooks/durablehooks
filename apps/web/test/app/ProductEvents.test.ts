@@ -54,5 +54,5 @@ test("only recognized search sources leave the landing page", () => {
   }
   expect(sitePage("/compare/hookdeck")).toBe("comparison");
   expect(sitePage("/blog/replay")).toBe("blog");
-  expect(sitePage("/tools/webhook-tester")).toBe("webhook tester");
+  expect(sitePage("/tools")).toBeUndefined();
 });

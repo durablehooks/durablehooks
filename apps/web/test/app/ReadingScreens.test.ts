@@ -621,7 +621,12 @@ describe("OverviewPage", () => {
         // Of the whole that waits, and how many retry, capped: never a
         // difference that may count some retrying as pending.
         s.expect(Locator.text("18 of 1,019")).toExist();
-        s.expect(Locator.text("1,000+ retrying")).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "stat"),
+            Locator.text("1,000+"),
+          ),
+        ).toExist();
         s.expect(Locator.text("19 pending")).toBeAbsent();
         s.expect(
           HtmlLocator.role("link", { name: "View pending deliveries" }),
@@ -1430,6 +1435,28 @@ describe("ConnectionsPage", () => {
         ),
       ),
     );
+
+  it.effect(
+    "withholds the delivered percentage when pending counts are incomplete",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(false);
+        s.loaded("routing", routing());
+        const destinations = [
+          {
+            destination: "billing",
+            delivered: 1,
+            failed: 0,
+            retried: 0,
+            lastAttempt: null,
+          },
+        ];
+        s.loaded("activity", activity({ destinations }));
+        s.expect(Locator.text("100%")).toExist();
+        s.loaded("activity", activity({ destinations, retryingMore: true }));
+        s.expect(Locator.text("100%")).toBeAbsent();
+      }),
+  );
 
   it.effect(
     "says no number of retries for a destination a machine sends to, which is never retried",

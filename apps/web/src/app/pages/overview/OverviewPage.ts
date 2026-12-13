@@ -24,7 +24,7 @@
  * down never reads as 100%. The counts are of sends, not of distinct
  * deliveries: one replayed after it was delivered counts again. Failed is what is failed now, of what the window
  * saw fail: one replayed and delivered needs nobody, so it is no banner,
- * no Failed and no less Delivered, and Failed says what is retrying
+ * no Failed and no less Delivered, and Retrying says what is waiting
  * beside it. It never says how many were replayed: the window's failures
  * less those failed still also counts one failed twice and one retention
  * has deleted. Past a thousand failed still (`failedReadCap`) no count of
@@ -133,6 +133,7 @@ import { capturedTitle, failureOf, Problem } from "../../components/Parts.ts";
 import * as DestinationHealth from "../../domain/DestinationHealth.ts";
 import * as Local from "../../domain/Local.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
+import { BrandMark } from "#ui/brand";
 import * as Format from "#lib/format";
 import { GetActivity } from "../../queries/GetActivity.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
@@ -143,7 +144,7 @@ import { GetSources } from "../../queries/GetSources.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import * as Usage from "../../domain/Usage.ts";
 import { GetWorkspaceUsage } from "../../queries/GetWorkspaceUsage.ts";
-import { AppRoute, href, directoryHref, sendingHref } from "../../routes.ts";
+import { AppRoute, href, directoryHref } from "../../routes.ts";
 
 const OverviewRoute = AppRoute.subset(["Overview"]);
 
@@ -613,7 +614,9 @@ export const OverviewPageNoDeps = Html.component({
       return Stats(h, {
         class: cn(
           "mb-4 tabular-nums",
-          withHeld && "grid-cols-5 max-md:grid-cols-2",
+          withHeld
+            ? "grid-cols-6 max-lg:grid-cols-3 max-md:grid-cols-2"
+            : "grid-cols-5 max-md:grid-cols-2",
         ),
       }).children(
         Stat(h, {
@@ -645,6 +648,11 @@ export const OverviewPageNoDeps = Html.component({
               : `${Format.count(activity.delivered)} of ${Format.count(whole)}`,
         }),
         Stat(h, {
+          label: "Retrying",
+          value: Format.count(retrying) + (activity.retryingMore ? "+" : ""),
+          note: "Awaiting another attempt",
+        }),
+        Stat(h, {
           label: "Failed",
           // The window follows failure time. Deliveries filters by creation
           // time, so even the same window would link to a different set.
@@ -656,11 +664,7 @@ export const OverviewPageNoDeps = Html.component({
               : activity.stillFailedMore
                 ? `${Format.count(failedReadCap)}+`
                 : "—",
-          // What waits on a retry now: the banners say where.
-          note:
-            retrying === 0
-              ? undefined
-              : `${Format.count(retrying)}${activity.retryingMore ? "+" : ""} retrying`,
+          note: "No further retries",
         }),
         withHeld &&
           Stat(h, {
@@ -675,8 +679,8 @@ export const OverviewPageNoDeps = Html.component({
           }),
         Stat(h, {
           label: "Median response",
-          // Two by two below `md`: with Held, the fifth figure fills its row.
-          class: cn(withHeld && "max-md:col-span-2"),
+          // Two by two below `md`: without Held, the fifth figure fills its row.
+          class: cn(!withHeld && "max-md:col-span-2"),
           value:
             activity.responseMillis === null
               ? "—"
@@ -893,8 +897,16 @@ export const OverviewPageNoDeps = Html.component({
                                     },
                                   }),
                                 ),
-                                class: cn("font-medium"),
+                                class: cn(
+                                  "inline-flex items-center gap-2 font-medium",
+                                ),
                               }).children(
+                                !source.source.startsWith("@") &&
+                                  BrandMark(h, {
+                                    name: source.source,
+                                    title: source.source,
+                                    size: "sm",
+                                  }),
                                 source.source.startsWith("@")
                                   ? "To " + source.source.slice(1)
                                   : source.source,
@@ -1177,11 +1189,6 @@ export const OverviewPageNoDeps = Html.component({
             ? undefined
             : `Last ${newest.source?.startsWith("@") ? "published" : "received"} ${Format.ago(now, newest.receivedAt)}`,
         actions: [
-          h.a
-            .key("sending")
-            .class(buttonVariants({ variant: "outline", size: "sm" }))
-            .attr("href", sendingHref(environmentId))
-            .children("Outgoing events"),
           sendOne,
           newest &&
             h.a

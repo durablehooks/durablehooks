@@ -36,9 +36,8 @@ const pages = [
   "/start",
   "/pricing",
   "/tools",
-  "/tools/webhook-tester",
-  "/tools/webhook-payload-generator",
-  "/tools/webhook-signature-verifier",
+  "/tools/signature-verifier",
+  "/tools/payload-generator",
   "/compare/hookdeck",
   "/blog/replay",
   "/docs",
@@ -60,11 +59,7 @@ describe("pages", () => {
       expect(reply.headers["content-security-policy"]).toBe(
         /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? Site.docsContentSecurityPolicy
-          : path === "/" ||
-              path === "/start" ||
-              path === "/tools" ||
-              path === "/tools/webhook-payload-generator" ||
-              path === "/tools/webhook-signature-verifier"
+          : path === "/" || path === "/start" || path.startsWith("/tools")
             ? Site.quickstartContentSecurityPolicy
             : Site.contentSecurityPolicy,
       );
@@ -97,7 +92,6 @@ describe("pages", () => {
       markdown: new Map(),
       xml: new Map(),
       scripted: new Set(),
-      localTools: new Set(),
       notFound: "<p>Nothing</p>",
     });
 
@@ -207,9 +201,8 @@ describe("for crawlers", () => {
         "/start",
         "/pricing",
         "/tools",
-        "/tools/webhook-tester",
-        "/tools/webhook-payload-generator",
-        "/tools/webhook-signature-verifier",
+        "/tools/signature-verifier",
+        "/tools/payload-generator",
         "/privacy",
         "/terms",
         "/status",
@@ -442,8 +435,8 @@ it("allows local scripts without network access on quickstart and tools pages", 
     "/",
     "/start",
     "/tools",
-    "/tools/webhook-payload-generator",
-    "/tools/webhook-signature-verifier",
+    "/tools/signature-verifier",
+    "/tools/payload-generator",
   ]) {
     const reply = get(path);
     expect(reply.headers["content-security-policy"]).toBe(policy);
@@ -593,7 +586,6 @@ describe("other requests", () => {
     }
   });
 });
-
 it("serves the IndexNow ownership text only at the production origin", async () => {
   const { origin, path, key } = await import("../../src/site/IndexNow.ts");
   const production = await Effect.runPromise(

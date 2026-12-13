@@ -17,6 +17,7 @@ import type { View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { chipClass, removeClass, removeLabel } from "#ui/filter";
+import { Kbd } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { InputGroup, InputIcon } from "#ui/input";
 
@@ -92,6 +93,11 @@ export const FilterSearch = <Msg>(
             spellcheck: "false",
             enterkeyhint: "search",
           }),
+        options.keyshortcuts &&
+          options.clear === null &&
+          Kbd(h, { class: cn("mr-2 shrink-0 max-md:hidden") })
+            .attr("aria-hidden", "true")
+            .children("⌘K"),
         options.clear !== null &&
           h.a
             .class(

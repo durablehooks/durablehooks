@@ -13,8 +13,7 @@
 import type { Manifest } from "@durablehooks/docs-kit/Manifest";
 import { llmsTxtSections } from "@durablehooks/docs-kit/LlmsTxt";
 import { llmsFullTxt as kitFullTxt } from "@durablehooks/docs-kit/MarkdownPages";
-import { defaults } from "./Links.ts";
-import { toolNames, toolPages, hero, pricingHead, tagline } from "./Content.ts";
+import { toolPages, hero, pricingHead, tagline } from "./Content.ts";
 
 /** Where the site's `llms.txt` is. */
 export const llmsTxtPath = "/llms.txt";
@@ -35,9 +34,9 @@ export const llmsTxt = (manifest: Manifest, origin = ""): string =>
     "## Site",
     "",
     `- [Home](${origin}/): ${headline}`,
-    ...toolNames.map(
-      (name) =>
-        `- [${toolPages[name].heading}](${origin}${defaults[name]}): ${toolPages[name].description}`,
+    ...Object.values(toolPages).map(
+      (page) =>
+        `- [${page.heading}](${origin}${page.path}): ${page.description}`,
     ),
     `- [Pricing](${origin}/pricing): ${pricingHead.description}`,
     `- [Every docs page in one file](${origin}${llmsFullTxtPath}): ${manifest.title}, as Markdown.`,
