@@ -1,5 +1,12 @@
 # durablehooks
 
+## 0.0.7
+
+### Patch Changes
+
+- 790ea44: Publish typed customer events, add subscriptions and verify signed deliveries with `durablehooks/sdk`. Keep a temporary URL after login with `dh inbox --keep -e <environment-id>`. Run local regressions with `dh fixtures test`, check readiness with `dh doctor` and review routing with `dh apply --preview`. A project with an active local handler now requires confirmation before applying to a remote API.
+- 969a648: Find outgoing events and failures with `list_outgoing_events` in `dh mcp`. Use `--allow-subscribe` and explicit confirmation to add a customer endpoint with `subscribe_endpoint`. Re-adding a removed subscriber now gives it a new signing key and keeps previous deliveries with the original endpoint.
+
 ## 0.0.6
 
 ### Patch Changes
