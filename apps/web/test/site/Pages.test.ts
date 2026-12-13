@@ -28,6 +28,11 @@ import { NotFoundPage } from "../../src/site/pages/NotFoundPage.ts";
 import { PricingPage } from "../../src/site/pages/PricingPage.ts";
 import * as Render from "../../src/site/Render.ts";
 
+const localTools = new Set([
+  "/tools",
+  "/tools/webhook-payload-generator",
+  "/tools/webhook-signature-verifier",
+]);
 const links = Links.defaults;
 const pages = [
   ["the home page", HomePage],
@@ -183,7 +188,7 @@ describe("every page", () => {
       expect(scripts).toEqual(
         /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? ['<script defer src="/assets/docs.js"></script>']
-          : path === "/tools"
+          : localTools.has(path)
             ? ['<script defer src="/assets/tools.js"></script>']
             : path === "/" || path === "/start"
               ? ['<script defer src="/assets/quickstart.js"></script>']
@@ -274,14 +279,17 @@ describe("every page", () => {
     });
 
     test(`${path} only exposes controls that work without scripts`, () => {
-      const inboxForm = path === "/start" || path === "/" || path === "/tools";
+      const inboxForm =
+        path === "/start" ||
+        path === "/" ||
+        path === "/tools" ||
+        path === "/tools/webhook-tester";
       if (inboxForm)
         expect(body).toMatch(/<form[^>]*action="\/inbox"[^>]*method="post"/);
       else expect(body).not.toContain("<form");
-      const visible =
-        path === "/tools"
-          ? body.replace(/<section[^>]*\shidden[^>]*>[\s\S]*?<\/section>/g, "")
-          : body;
+      const visible = localTools.has(path)
+        ? body.replace(/<section[^>]*\shidden[^>]*>[\s\S]*?<\/section>/g, "")
+        : body;
       expect(visible).not.toContain("<select");
       // The docs' controls are hidden until their script shows them, and
       // the search field is in a dialog that is closed.
@@ -895,7 +903,7 @@ test("only configured pages offer analytics and privacy always has the preferenc
     Render.render(links, undefined, undefined, { analytics: true }),
   );
   for (const [path, html] of enabled.pages) {
-    if (path === "/tools") {
+    if (localTools.has(path)) {
       expect(html).not.toContain("siteAnalytics.js");
       expect(enabled.scripted.has(path)).toBe(false);
       continue;
@@ -906,4 +914,22 @@ test("only configured pages offer analytics and privacy always has the preferenc
   }
   expect(enabled.pages.get("/privacy")).toContain('id="analytics-choice"');
   expect(enabled.notFound).not.toContain("siteAnalytics.js");
+});
+
+test("each tool has a linked, focused entry point", () => {
+  const hub = rendered.pages.get("/tools");
+  for (const [slug, heading, control] of [
+    ["webhook-tester", "Webhook tester", 'action="/inbox"'],
+    ["webhook-payload-generator", "Webhook payload generator", 'id="generate"'],
+    ["webhook-signature-verifier", "Webhook signature verifier", 'id="verify"'],
+  ] as const) {
+    const path = "/tools/" + slug;
+    expect(hub).toContain('href="' + path + '"');
+    const page = rendered.pages.get(path);
+    expect(page).toContain(heading);
+    expect(page).toContain(control);
+    if (slug !== "webhook-signature-verifier")
+      expect(page).not.toContain('id="secret"');
+    if (slug !== "webhook-tester") expect(page).not.toContain("<form");
+  }
 });

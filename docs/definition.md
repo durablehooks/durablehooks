@@ -274,7 +274,8 @@ edge).
 - The product's delivery views are rendered from the environment's own
   tables, never from a tracing vendor.
 - With a project token and an explicit browser opt-in, PostHog receives
-  public page categories and actions, dashboard route patterns, command
+  public page categories and actions, recognized search and AI referral
+  service names, dashboard route patterns, command
   outcomes and failure locations. A random browser ID connects these
   events. Account identifiers, webhook contents, raw URLs, error messages
   and session recordings are excluded. Change consent at `/privacy`.

@@ -55,6 +55,8 @@ export const sitePage = (path: string) => {
       return "quickstart";
     case "/inbox":
       return "inbox";
+    case "/tools/webhook-tester":
+      return "webhook tester";
     case "/pricing":
       return "pricing";
     case "/docs/quickstart":
@@ -66,6 +68,31 @@ export const sitePage = (path: string) => {
     case "/docs/plans-and-usage":
       return "plans guide";
     default:
+      if (path === "/blog" || path.startsWith("/blog/")) return "blog";
+      if (path === "/compare" || path.startsWith("/compare/"))
+        return "comparison";
       return path === "/docs" || path.startsWith("/docs/") ? "docs" : undefined;
   }
+};
+
+// Keep attribution on the entry event. The consented browser ID connects
+// it to later milestones, so no campaign data needs to persist in storage.
+const sources = new Map([
+  ["chatgpt.com", "ChatGPT"],
+  ["chat.openai.com", "ChatGPT"],
+  ["claude.ai", "Claude"],
+  ["perplexity.ai", "Perplexity"],
+  ["google.com", "Google"],
+  ["google.co.uk", "Google"],
+  ["bing.com", "Bing"],
+]);
+export const referralSource = (referrer: string, search: string) => {
+  const url = URL.parse(referrer);
+  const source =
+    url?.protocol === "https:"
+      ? sources.get(url.hostname.replace(/^www\./, ""))
+      : undefined;
+  if (source) return source;
+  const campaign = new URLSearchParams(search).get("utm_source");
+  return campaign ? sources.get(campaign.toLowerCase()) : undefined;
 };

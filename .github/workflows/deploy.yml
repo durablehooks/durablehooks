@@ -308,3 +308,26 @@ jobs:
           if [ "$(jq -r '.success // false' <<<"$answer" 2>/dev/null)" != "true" ]; then
             echo "The notices queue did not take the notice ($(jq -c '.errors // "no answer"' <<<"$answer" 2>/dev/null || echo "no answer")); the deploy's outcome stands."
           fi
+
+  indexnow:
+    name: Notify IndexNow
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && github.repository == 'durablehooks/durablehooks' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .indexnow.json
+          key: indexnow-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: indexnow-v1-
+      - run: bun scripts/indexnow.ts
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .indexnow.json
+          key: indexnow-v1-${{ github.run_id }}-${{ github.run_attempt }}

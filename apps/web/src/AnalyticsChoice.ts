@@ -28,7 +28,7 @@ export const offerAnalytics = (start: (id: string) => void) => {
       );
   const text = document.createElement("p");
   text.textContent =
-    "Allow optional analytics to help us improve setup and reliability? We collect feature usage without webhook contents. ";
+    "Allow optional analytics to help us improve setup and reliability? We collect feature usage and recognized search sources without webhook contents. ";
   const link = document.createElement("a");
   link.href = "/privacy#analytics-choice";
   link.className = cn("underline");

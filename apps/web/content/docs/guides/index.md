@@ -18,7 +18,7 @@ For senders using Svix, follow the [Clerk and Next.js](/docs/guides/clerk) or [R
 
 ## I want to try a delivery
 
-- [Test a webhook on localhost](/docs/guides/localhost) or [generate a sample in your browser](/tools).
+- [Test a webhook on localhost](/docs/guides/localhost) or [generate a sample in your browser](/tools/webhook-payload-generator).
 - [Use a coding agent](/docs/guides/agents) or [run the same checks in CI](/docs/guides/ci).
 - [Send one event to two apps](/docs/guides/fan-out) and [handle duplicates](/docs/guides/duplicates).
 - [Send signed webhooks to your customers](/docs/sending).

@@ -36,6 +36,9 @@ const pages = [
   "/start",
   "/pricing",
   "/tools",
+  "/tools/webhook-tester",
+  "/tools/webhook-payload-generator",
+  "/tools/webhook-signature-verifier",
   "/compare/hookdeck",
   "/blog/replay",
   "/docs",
@@ -57,7 +60,11 @@ describe("pages", () => {
       expect(reply.headers["content-security-policy"]).toBe(
         /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? Site.docsContentSecurityPolicy
-          : path === "/" || path === "/start" || path === "/tools"
+          : path === "/" ||
+              path === "/start" ||
+              path === "/tools" ||
+              path === "/tools/webhook-payload-generator" ||
+              path === "/tools/webhook-signature-verifier"
             ? Site.quickstartContentSecurityPolicy
             : Site.contentSecurityPolicy,
       );
@@ -90,6 +97,7 @@ describe("pages", () => {
       markdown: new Map(),
       xml: new Map(),
       scripted: new Set(),
+      localTools: new Set(),
       notFound: "<p>Nothing</p>",
     });
 
@@ -199,6 +207,9 @@ describe("for crawlers", () => {
         "/start",
         "/pricing",
         "/tools",
+        "/tools/webhook-tester",
+        "/tools/webhook-payload-generator",
+        "/tools/webhook-signature-verifier",
         "/privacy",
         "/terms",
         "/status",
@@ -427,7 +438,13 @@ it("allows local scripts without network access on quickstart and tools pages", 
     "script-src 'none'",
     "script-src 'self'",
   );
-  for (const path of ["/", "/start", "/tools"]) {
+  for (const path of [
+    "/",
+    "/start",
+    "/tools",
+    "/tools/webhook-payload-generator",
+    "/tools/webhook-signature-verifier",
+  ]) {
     const reply = get(path);
     expect(reply.headers["content-security-policy"]).toBe(policy);
     expect(
@@ -575,4 +592,17 @@ describe("other requests", () => {
       expect(reply.body).toBeNull();
     }
   });
+});
+
+it("serves the IndexNow ownership text only at the production origin", async () => {
+  const { origin, path, key } = await import("../../src/site/IndexNow.ts");
+  const production = await Effect.runPromise(
+    Site.render(Links.defaults, Option.some(origin)),
+  );
+  const reply = production.respond({ method: "GET", path });
+  expect(reply.status).toBe(200);
+  expect(reply.body).toBe(key);
+  expect(reply.headers["content-type"]).toStartWith("text/plain");
+  expect(get(path).status).toBe(404);
+  expect(hosted.respond({ method: "GET", path }).status).toBe(404);
 });

@@ -27,7 +27,7 @@ With Express, put `express.raw({ type: "application/json" })` on this route befo
 
 A hex digest can look plausible and still fail every time. Shopify sends Base64, including the padding. A store access token or an OAuth query-string HMAC will give you a different result.
 
-Try the [signature verifier](/tools#signature-verifier) with sample data. Generate a signature, add a space to the body and check again. Even if the JSON means the same thing, the signature changes.
+Try the [signature verifier](/tools/webhook-signature-verifier) with sample data. Generate a signature, add a space to the body and check again. Even if the JSON means the same thing, the signature changes.
 
 ## Test locally
 

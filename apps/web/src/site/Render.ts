@@ -37,7 +37,8 @@ import { ToolsPage } from "./pages/ToolsPage.ts";
 import { PolicyPage } from "./pages/PolicyPage.ts";
 import {
   policies,
-  toolsHead,
+  toolNames,
+  toolPages,
   homeHead,
   pricingHead,
   startHead,
@@ -45,6 +46,7 @@ import {
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
+import * as IndexNow from "./IndexNow.ts";
 import * as SiteLlms from "./LlmsTxt.ts";
 import { docsHead, makeDocsPage } from "./pages/DocsPage.ts";
 import { HomePage } from "./pages/HomePage.ts";
@@ -77,6 +79,8 @@ export interface Rendered {
    * Docs pages need both their script and access to the search index.
    */
   readonly scripted: ReadonlySet<string>;
+  /** These tools handle local inputs and never need network access. */
+  readonly localTools: ReadonlySet<string>;
   readonly notFound: string;
 }
 
@@ -269,19 +273,26 @@ export const render = (
         ),
       ),
     );
-    const tools = yield* HtmlServer.renderToHtml(
-      ToolsPage,
-      { links, signUpOpen },
-      options,
-    ).pipe(
-      Effect.flatMap(
-        finished(
-          "tools",
-          '<script defer src="/assets/tools.js"></script>',
-          metaTags({ path: "/tools", type: "website", ...toolsHead }, origin),
+    const tools = yield* Effect.forEach(toolNames, (tool) => {
+      const path = links[tool];
+      const { title, description } = toolPages[tool];
+      return HtmlServer.renderToHtml(
+        ToolsPage,
+        { links, signUpOpen, tool },
+        options,
+      ).pipe(
+        Effect.flatMap(
+          finished(
+            tool,
+            tool === "tester"
+              ? ""
+              : '<script defer src="/assets/tools.js"></script>',
+            metaTags({ path, type: "website", title, description }, origin),
+          ),
         ),
-      ),
-    );
+        Effect.map((html) => [path, html] as const),
+      );
+    });
     const pricing = yield* HtmlServer.renderToHtml(
       PricingPage,
       { links, billing: settings.billing === true, signUpOpen },
@@ -361,15 +372,15 @@ export const render = (
       ["/", home],
       ["/start", start],
       ["/pricing", pricing],
-      ["/tools", tools],
+      ...tools,
       ...policyPages,
       ...docsPages,
     ]);
     const scripted = new Set(docsPages.map(([path]) => path));
+    const localTools = new Set([links.tools, links.generator, links.verifier]);
     if (settings.analytics) {
       for (const [path, html] of pages) {
-        // The verifier accepts signing secrets. Keep its no-connect policy even with analytics enabled.
-        if (path === "/tools") continue;
+        if (localTools.has(path)) continue;
         pages.set(path, html.replace("</head>", Head.analyticsTag + "</head>"));
         scripted.add(path);
       }
@@ -381,6 +392,9 @@ export const render = (
         [SiteLlms.llmsFullTxtPath, SiteLlms.llmsFullTxt(manifest, site)],
         [llmsTxtPath, llmsTxt(manifest, { origin: site })],
         [robotsPath, robots(origin)],
+        ...(site === IndexNow.origin
+          ? [[IndexNow.path, IndexNow.key] as const]
+          : []),
       ]),
       // The sitemap lists `pages` alone: a page's Markdown is an
       // alternate of it, and the HTML is the address to index.
@@ -405,6 +419,7 @@ export const render = (
           new Map([[sitemapPath, sitemap(site, Array.from(pages.keys()))]]),
       }),
       scripted,
+      localTools,
       notFound,
     };
   });
