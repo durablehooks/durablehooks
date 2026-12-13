@@ -5,8 +5,9 @@
  * prints its own, and what a delivery from each source that verifies
  * carries; and on each delivery's line, whether its webhook was verified.
  *
- * - The secret is hidden unless asked for with `--show-secrets`, so the
- *   output can be shared, recorded or shown on a call: the line says the
+ * - The secret is hidden unless asked for with `--show-secrets`, so it
+ *   is not in output that is shared, recorded or shown on a call (a
+ *   destination's address still is, whole, query and all): the line says the
  *   command that reads it, for the same environment and API, as it does
  *   when the reveal was refused or failed. Asked for, it is printed whole,
  *   on stderr, as `stripe listen` prints its own. Never under `--json`,

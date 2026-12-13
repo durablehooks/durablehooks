@@ -151,7 +151,7 @@ export const listen = Command.make(
     showSecrets: Flag.Boolean("show-secrets").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
-        "Print each destination's signing secret on stderr. Hidden by default so the output can be shared; read one alone with dh secrets reveal --destination <name>",
+        "Print each destination's signing secret on stderr. Hidden by default; read one alone with dh secrets reveal --destination <name>",
       ),
     ),
   },

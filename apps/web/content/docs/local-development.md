@@ -398,8 +398,9 @@ command that reveals its signing secret. Load it in your app as
 [check each delivery](/docs/signed-deliveries#checking-it-in-your-app),
 for example
 `export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination app -e "$ENV_ID")"`.
-The secret stays hidden, so the output is safe to share. Add
-`--show-secrets` to print it instead.
+The signing secret stays hidden. Destination addresses print in full,
+including any token in a query string, so check them before you share the
+output. Add `--show-secrets` to print the signing secret instead.
 For a source that [verifies](/docs/verifying-signatures) as Stripe, it
 also says that deliveries carry a fresh `Stripe-Signature` for your Stripe
 secret, so your app's own Stripe check passes too. Each delivery's line
