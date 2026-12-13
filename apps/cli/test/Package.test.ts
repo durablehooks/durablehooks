@@ -321,7 +321,7 @@ describe.skipIf(skipped)("the package npm would install", () => {
       expect(faulted).toContain('"status":401');
       expect(faulted).toContain('"fault":"tampered"');
       expect(faulted).toContain('"ok":true');
-      expect(faulted).toContain("without --fault");
+      expect(faulted).toContain("only --fault removed");
       expect(faulted).not.toContain('"isError":true');
       expect(result.stdout).toContain("run_scenario");
       expect(result.stdout).toContain("/analytics");

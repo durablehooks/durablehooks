@@ -164,15 +164,25 @@ export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
 /** What a masked string reads as. A body that still has one was never
  * restored, so a handler's 2xx to it shows only that it was received. */
 export const placeholder = "[redacted]";
-const holds = (value: unknown): boolean =>
-  value === placeholder ||
-  (typeof value === "object" &&
-    value !== null &&
-    Object.values(value).some(holds));
-/** Whether a JSON body still has a masked string value. Masked numbers read
- * 0, which a real body can too, so only strings are told apart. */
+// A body up to 5 MiB can nest deeper than the call stack, so the walk keeps
+// its own stack.
+const holds = (root: unknown): boolean => {
+  const pending = [root];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (value === placeholder) return true;
+    if (typeof value === "object" && value !== null)
+      for (const inner of Object.values(value)) pending.push(inner);
+  }
+  return false;
+};
+/** Whether a JSON body still has a masked string value, compared after
+ * decoding, so an escaped spelling such as `"\u005bredacted]"` counts.
+ * Only a `\u` escape can spell its characters, so a body with neither is
+ * not decoded. Masked numbers read 0, which a real body can too, so only
+ * strings are told apart. */
 export const hasPlaceholders = (body: string): boolean =>
-  body.includes(placeholder) &&
+  (body.includes(placeholder) || body.includes("\\u")) &&
   Option.match(Schema.decodeUnknownOption(json)(body), {
     onNone: () => false,
     onSome: holds,

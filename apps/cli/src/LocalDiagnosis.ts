@@ -8,13 +8,24 @@
  * Everything here is worked out from what dh already keeps: the status,
  * the fault and the selected target. It never reads the handler's answer,
  * which only `--response` shows (`LocalAnswer.ts`). A faulted result is
- * explained by `FaultOutcome.note` instead.
+ * explained by `FaultOutcome.note` instead. A failed result is explained
+ * by its latest attempt that failed, so a failed repeat is not read from a
+ * later copy that passed, while a replay that passed is the result.
+ *
+ * A next test is offered as a command only when the send was a plain
+ * trigger of a named event, which a new trigger sends the same way. A body,
+ * header or seed of its own may take another branch of the handler, and
+ * history or a replay does not say which were given, so then the hint says
+ * to add the test to the same trigger instead, without repeating a value.
  *
  * Every send runs the handler, and a handler that answered may already have
  * acted. So a replay is offered only for a failure, as the retry a provider
  * would make, never for a pass and never as the way to read why it failed:
  * a replay's answer is its own, and the handler's logs already say why the
- * first send failed.
+ * first send failed. Nor is it offered once any attempt kept on the ID got
+ * a 2xx, as a wrongly accepted fault or a failed repeat's later copy does:
+ * the handler took that request, so the hint says it may already have
+ * acted. `dh replay` still sends it when asked.
  *
  * A body that still has a masked fixture's placeholders proves less: a 2xx
  * shows only that the handler received it, and a failure may come from the
@@ -23,7 +34,9 @@
  * signature, which placeholders do not change, so it is not warned. */
 import type { Fault } from "@durablehooks/signatures/domain/Fault";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
+import { Array as Arr, Option } from "effect";
 import { address, selectCommand } from "./DevelopmentProject.ts";
+import { passed } from "./FaultOutcome.ts";
 
 export interface Facts {
   readonly id: string;
@@ -35,6 +48,10 @@ export interface Facts {
   readonly ok: boolean;
   /** The body still has `ProjectFixtures.placeholder` values. */
   readonly placeholders?: boolean;
+  /** Sent as a named event with no body, header or seed of its own, so a
+   * new `dh trigger <source> <event> --dev` sends the same input. Absent
+   * when that is not known, as for history and replays. */
+  readonly plain?: boolean;
   readonly attempts: ReadonlyArray<{
     readonly status: number | null;
     readonly error: string | null;
@@ -151,52 +168,100 @@ const hintFor = (
   }
 };
 
-/** The body `dh dev` suggests for a source without examples. */
-const sample = `--data '{"hello":"world"}'`;
-
-/** The next test after a pass, always a new send that says what it tests:
- * a bad signature for a signed source, a duplicate for an unsigned one, or
- * for a faulted pass the unfaulted control `FaultOutcome.note` asks for. A
- * custom body is not repeated in a command, where it would be shown and
- * kept in shell history. */
-const afterPass = (facts: Facts): string | undefined => {
-  const named = facts.event !== "custom";
-  const trigger =
-    "dh trigger " + facts.source + (named ? " " + facts.event : "") + " --dev";
-  if (facts.fault !== null) return named ? trigger : undefined;
-  if (facts.preset !== null) {
-    // A token or basic credential covers no body, so only a missing or
-    // wrong one shows that the handler checks it.
-    const fault =
-      Presets.resolve(facts.preset).pattern === "hmac"
-        ? "tampered"
-        : "unsigned";
-    return (named ? trigger : trigger + " " + sample) + " --fault " + fault;
-  }
-  // An unsigned sample has no identity a handler could deduplicate on.
-  return named ? trigger + " --repeat 2" : undefined;
+/** The next test after an unfaulted pass, and what it checks: a bad
+ * signature for a signed source, a duplicate for an unsigned named event.
+ * An unsigned custom body has no identity a handler could deduplicate on. */
+const nextTest = (
+  facts: Facts,
+): { readonly flag: string; readonly checks: string } | undefined => {
+  if (facts.preset !== null)
+    return {
+      // A token or basic credential covers no body, so only a missing or
+      // wrong one shows that the handler checks it.
+      flag:
+        Presets.resolve(facts.preset).pattern === "hmac"
+          ? "--fault tampered"
+          : "--fault unsigned",
+      checks: "the handler rejects a bad signature",
+    };
+  if (facts.event === "custom") return undefined;
+  return { flag: "--repeat 2", checks: "the handler ignores a duplicate" };
 };
+
+/** After a pass, a new send that says what it tests, never the same one
+ * again: the next test, or for a faulted pass the unfaulted control that
+ * `FaultOutcome.note` asks for. Only a plain trigger is given as a command. */
+const afterPass = (facts: Facts): Diagnosis => {
+  const trigger = "dh trigger " + facts.source + " " + facts.event + " --dev";
+  const rebuilt = facts.plain === true && facts.event !== "custom";
+  // FaultOutcome's note says how to run the control on any other input.
+  if (facts.fault !== null) return rebuilt ? { next: trigger } : {};
+  const test = nextTest(facts);
+  if (test === undefined) return {};
+  return rebuilt
+    ? { next: trigger + " " + test.flag }
+    : {
+        hint:
+          "Next, check that " +
+          test.checks +
+          ": run the same trigger again with the same input and " +
+          test.flag +
+          " added.",
+      };
+};
+
+/** Why a failure is not replayed when an attempt on it got a 2xx, or
+ * nothing. The attempt is named unless it is the one already explained. */
+const acted = (
+  facts: Facts,
+  failing: Facts["attempts"][number],
+): string | undefined =>
+  Arr.findLastIndex(facts.attempts, (a) => passed(null, a.status)).pipe(
+    Option.map((index) => {
+      const attempt = facts.attempts[index];
+      return (
+        (attempt === failing
+          ? "The handler"
+          : "Attempt " +
+            (index + 1) +
+            " was accepted with " +
+            attempt?.status +
+            ", so the handler") +
+        " may already have acted, and a replay would run it again. Once it is fixed, run the same trigger again."
+      );
+    }),
+    Option.getOrUndefined,
+  );
 
 /** The hint and next command after a failure. */
 const afterFailure = (
   facts: Facts,
-  last: Facts["attempts"][number],
+  failing: Facts["attempts"][number],
 ): Diagnosis => {
-  const replay = "dh replay " + facts.id;
+  const accepted = acted(facts, failing);
+  const replay = accepted === undefined ? "dh replay " + facts.id : undefined;
+  const join = (...hints: ReadonlyArray<string | undefined>) => {
+    const hint = hints.filter((h) => h !== undefined).join(" ");
+    return hint === "" ? {} : { hint };
+  };
+  const command = (next: string | undefined) =>
+    next === undefined ? {} : { next };
   // The connection error already says what went wrong.
-  if (last.status === null)
+  if (failing.status === null)
     return {
-      next:
-        last.error !== null && last.error.startsWith("Connection failed")
+      ...join(accepted),
+      ...command(
+        failing.error !== null && failing.error.startsWith("Connection failed")
           ? "dh dev"
           : replay,
+      ),
     };
   // FaultOutcome's note explains a faulted result.
-  if (facts.fault !== null) return { next: replay };
-  const found = hintFor(last.status, facts);
+  if (facts.fault !== null) return { ...join(accepted), ...command(replay) };
+  const found = hintFor(failing.status, facts);
   return {
-    hint: found.hint,
-    next: found.next === "select" ? "dh dev" : replay,
+    ...join(found.hint, accepted),
+    ...command(found.next === "select" ? "dh dev" : replay),
   };
 };
 
@@ -211,15 +276,18 @@ export const diagnose = (facts: Facts): Diagnosis => {
           restore +
           " Replace them with synthetic values, including the event type. A 2xx counts only after a local send fails the way the original did.",
       };
-    const next = afterPass(facts);
-    return next === undefined ? {} : { next };
+    return afterPass(facts);
   }
+  const failing = Arr.findLast(
+    facts.attempts,
+    (a) => !passed(facts.fault, a.status),
+  ).pipe(Option.getOrElse(() => last));
   if (masked)
     return {
-      ...afterFailure(facts, last),
+      ...afterFailure(facts, failing),
       warning:
         restore +
         " The failure may come from them rather than from the original request.",
     };
-  return afterFailure(facts, last);
+  return afterFailure(facts, failing);
 };

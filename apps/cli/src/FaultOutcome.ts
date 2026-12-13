@@ -6,8 +6,10 @@
  * was never reached, so none of them passes.
  *
  * A status does not show why the handler refused the request. The note
- * therefore asks for an unfaulted control first. The CLI never sends one
- * on its own, because it would run the handler's side effects again. */
+ * therefore asks for an unfaulted control first: the same input with only
+ * the fault removed, since another body, header or seed can take another
+ * branch of the handler. The CLI never sends one on its own, because it
+ * would run the handler's side effects again. */
 import type { Fault } from "@durablehooks/signatures/domain/Fault";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { Array as Arr, Option } from "effect";
@@ -51,7 +53,8 @@ export const note = ({
     return (
       `Rejected (${status}) as expected for a ${fault} signature. ` +
       "A status alone does not show which check rejected it. " +
-      "Confirm the same event without --fault gets a 2xx first."
+      "Run the same trigger with the same body, headers and seed and " +
+      "only --fault removed, and confirm a 2xx."
     );
   // Every attempt was a rejection, yet the result is not a pass: an
   // earlier dh saved it, which failed every faulted result, or a send to

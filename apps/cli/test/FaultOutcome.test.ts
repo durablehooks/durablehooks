@@ -47,8 +47,11 @@ describe("note", () => {
     const said = note("tampered", [401], true);
     expect(said).toContain("401");
     expect(said).toContain("expected");
-    expect(said).toContain("without --fault");
     expect(said).toContain("2xx");
+    // The control is the same input with only the fault removed: a rebuilt
+    // trigger drops a body, headers or seed and tests another branch.
+    expect(said).toContain("same body, headers and seed");
+    expect(said).toContain("only --fault removed");
   });
   test("an acceptance says the handler must verify the signature", () => {
     const said = note("wrong-secret", [204], false);

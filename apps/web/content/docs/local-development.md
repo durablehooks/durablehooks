@@ -126,9 +126,15 @@ replay them. `dh dev analytics --stop` deselects one source.
 Each local trigger sends a POST directly to the handler. Without `--fault`,
 a non-2xx response or a connection failure exits 1. The JSON result includes a `dev_` ID and
 attempts, with no payload, header values or response body. Each attempt
-lists the names of the headers it sent in `sentHeaders`. A failure can
+lists in `sentHeaders` the names of the headers the CLI set for it. In the
+terminal, a failure's `Sent headers` line names them for the last attempt
+only. Neither proves they reached the handler. A failure can
 include a `hint` for its status. When available, `next` suggests a command.
 For a failed delivery, that can be a replay or `dh dev` to check your setup.
+It is never a replay once any attempt on that ID got a 2xx, such as a fault
+the handler accepted or a repeat whose later copy passed. The handler may
+already have acted, and the `hint` says so. `dh replay` still sends it if
+you run it.
 For a successful one, it can be a new test with a bad signature or a duplicate.
 A body that still has a masked fixture's `"[redacted]"` values adds a
 `warning` ([Reproduce a managed request locally](#reproduce-a-managed-request-locally)).
@@ -136,11 +142,13 @@ CLI 0.0.3 returns the attempts without `sentHeaders`, `hint`, `next` or
 `warning`.
 
 To read your handler's answer, add `--response` to `dh trigger --dev` or
-`dh replay` in your own terminal. It shows the answer to that send only. The CLI reads up to 2 KiB and
+`dh replay` in your own terminal. It comes with a new send, so your handler
+runs its side effects again, and shows that send's answer only. The CLI reads up to 2 KiB and
 30 lines of text for at most 2 seconds after the response starts.
 Terminal control characters are shown as text. Values the CLI sent in
-headers and the development key are replaced with `[redacted]`. Your app
-may return other private data. Keep the output out of logs and chat. The answer
+headers and the development key are replaced with `[redacted]` as raw text,
+JSON-escaped and URL-encoded. Other encodings, such as base64, and other
+private data your app returns can still show. Keep the output out of logs and chat. The answer
 is never saved, and never goes into `--json`, a pipe or the MCP tools.
 Asking for it elsewhere, or with `--hosted`, is refused before anything is
 sent. CLI 0.0.3 has no `--response`.
@@ -157,9 +165,10 @@ as GitLab, use `--fault unsigned`. Editing the body leaves the token valid.
 
 With `--fault`, the test passes only when the handler answers 400, 401 or 403. A 2xx, redirect, 404, 405, 429, server error or no response exits 1.
 The result shows the status, the fault and a `note`. A rejection alone does
-not show that the signature check caused it. First send the same event
-without `--fault` and confirm a 2xx. The CLI never sends that control for
-you. Replay sends a delivery again with its original fault.
+not show that the signature check caused it. First run the same trigger,
+with the same body, headers and seed, with only `--fault` removed, and
+confirm a 2xx. The CLI never sends that control for you. Replay sends a
+delivery again with its original fault.
 CLI 0.0.3 exits 1 for every non-2xx, including the expected rejection.
 Check the attempt's status there instead.
 
@@ -306,7 +315,7 @@ counts only after a local send fails the way the original did.
 A local send whose body still has `"[redacted]"` values adds a `warning` to
 its result, in the terminal, in `--json` and in the MCP tools. After a 2xx it
 offers no next test until you restore the body. A failure keeps its status,
-exit code and replay, and the warning says the placeholders may be the
+exit code and next command, and the warning says the placeholders may be the
 cause. A `--fault` test isn't warned, because placeholders don't change the
 signature check. Only strings are detected, since a real body can contain 0.
 

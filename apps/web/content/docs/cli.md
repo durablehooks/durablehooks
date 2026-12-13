@@ -72,6 +72,24 @@ inspect and replay. A local tool cannot add or change a handler, and never
 returns a key, a header value or the handler's response body. CLI 0.0.3
 has no `list_targets`.
 
+`dh fixtures capture <request-id>` reads an existing managed request, so
+it needs a session or API key for that request's environment, and the
+request must still be kept. It masks the body on this machine, then writes
+the fixture.
+
+`--response` on `dh trigger --dev` or `dh replay` comes with a new send,
+so your handler runs its side effects again. The answer is not stored and
+cannot be read later. The CLI hides the header values it sent and the
+development key as raw text, JSON-escaped and URL-encoded. Other
+encodings, such as base64, and anything else your handler returns can
+still show. In the terminal, a failure's `Sent headers` line names the
+headers the CLI set for the last attempt only. It does not prove they
+reached the handler.
+
+CLI 0.0.3 keeps one local target. It reads a session with several as
+invalid, and `dh dev <source>` there keeps only that source. Keys and
+history stay.
+
 ## Connect your provider
 
 Choose a test environment and check it with `dh whoami`. For Stripe, use

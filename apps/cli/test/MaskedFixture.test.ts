@@ -22,6 +22,7 @@ import * as Check from "@durablehooks/signatures/domain/Check";
 import { KeyLabel } from "@durablehooks/signatures/domain/KeyLabel";
 import { DateTime, Schema } from "effect";
 import { Summary } from "../src/Development.ts";
+import { hasPlaceholders } from "../src/ProjectFixtures.ts";
 
 const environment = "env_01M8F9MCJBW473FFFN7ETJA5S0";
 const ids = {
@@ -381,6 +382,19 @@ test("the capture uses the selected local target, and a send of placeholders war
   expect(fault.code).toBe(0);
   expect(summary(fault.out).warning).toBeUndefined();
 
+  // A placeholder written with a JSON escape is still a placeholder.
+  status = 200;
+  await writeFile(
+    join(root, ".durablehooks/fixtures/billing/escaped.json"),
+    String.raw`{"type":"\u005bredacted]","data":{"note":"[redacted\u005d"}}`,
+  );
+  const escaped = summary(
+    (await dh(["trigger", "billing", "escaped", "--dev", "--json"])).out,
+  );
+  expect(escaped.ok).toBe(true);
+  expect(escaped.warning).toContain('"[redacted]" placeholders');
+  expect(escaped.next).toBeUndefined();
+
   // Synthetic values restored: no warning, and the usual next test.
   status = 200;
   await writeFile(
@@ -434,3 +448,18 @@ test("the local MCP tools carry the same warning", async () => {
     .find((m) => m.id === 2);
   expect(JSON.stringify(reply?.result)).toContain("placeholders");
 }, 30000);
+
+test("a placeholder is found by its decoded value, at any depth, and never in a key", () => {
+  expect(hasPlaceholders(String.raw`{"type":"\u005bredacted\u005d"}`)).toBe(
+    true,
+  );
+  expect(hasPlaceholders('{"[redacted]":"invoice.paid"}')).toBe(false);
+  expect(hasPlaceholders('{"type":"[redacted] invoice"}')).toBe(false);
+  expect(hasPlaceholders("not json [redacted]")).toBe(false);
+  // A 5 MiB body can nest far deeper than a call stack.
+  const depth = 200000;
+  const nested = (inner: string) =>
+    "[".repeat(depth) + inner + "]".repeat(depth);
+  expect(hasPlaceholders(nested('"[redacted]"'))).toBe(true);
+  expect(hasPlaceholders(nested('"invoice.paid"'))).toBe(false);
+});

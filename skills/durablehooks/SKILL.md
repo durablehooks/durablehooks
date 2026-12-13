@@ -24,12 +24,15 @@ Check `dh --help` and the project's existing handler and test conventions.
    for token checks such as GitLab. A failed result has a `hint` and a
    `next` command, and each attempt lists `sentHeaders` by name. Fix the
    handler and replay a local ID with `dh replay <dev_id> --json`. The
-   handler's own answer is not available to you; read its logs or ask the
-   developer to check it with `--response` in their own terminal. A result
+   handler's answer is never saved, so only its logs explain why a send
+   failed. `--response` does not read that answer: it sends another request
+   and shows only the new answer. Do not suggest it when the handler has
+   side effects; the developer runs it in their own terminal. A result
    with a `warning` sent a masked fixture's `"[redacted]"` placeholders.
    Restore synthetic values and the original event type, never a built-in
-   example. Report a fix only after a local send fails the way the original
-   did and then passes. After `dh fixtures capture`, follow its `hints`.
+   example, then trigger the restored fixture as a new send. A replay of the
+   earlier ID resends its saved body, placeholders included. Report a fix
+   only after a local send fails the way the original did and then passes. After `dh fixtures capture`, follow its `hints`.
    Never turn verification off or send unsigned to make a test pass.
 4. For managed work, confirm the environment and destinations using
    `dh routing -e <env> --json`. Use `dh providers` for automated setup
