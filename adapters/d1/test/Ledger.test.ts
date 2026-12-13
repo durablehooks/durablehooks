@@ -235,6 +235,33 @@ describe("Recording a batch", () => {
   );
 
   it.effect(
+    "Admin and Meter recording the same legacy final report preserve verified counts",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* Ledger;
+        const measured = report(acme, [
+          [noon, 4, { requests: 2, verified_receipts: 2 }],
+        ]);
+        const final = report(acme, [[noon, 5, { requests: 3 }]], {
+          final: true,
+        });
+        yield* ledger.record([measured]);
+        // Admin records the purge response directly. Meter records its queued copy.
+        yield* ledger.record([final]);
+        yield* ledger.record([final]);
+        expect((yield* rowOf(acme))?.finalReportAt).toBe(millis(noon));
+        expect(yield* hourOf(acme, noon)).toEqual({
+          requests: [3, 5],
+          verified_receipts: [2, 4],
+        });
+        expect(yield* dayOf(acme, "2026-11-30T00:00:00Z")).toEqual({
+          requests: 3,
+          verified_receipts: 2,
+        });
+      }).pipe(Effect.provide(UsageTestLayer)),
+  );
+
+  it.effect(
     "an older producer cannot erase verified counts by omitting unsupported meters",
     () =>
       Effect.gen(function* () {

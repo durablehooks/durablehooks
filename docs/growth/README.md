@@ -70,11 +70,14 @@ Names have no effect.
   understate the estimate. Actual Cloudflare invoices are unavailable.
   Do not use the difference from MRR as profit.
 
-The three sparse counters start when the environment migrates. There is
+The three verified counters start when the environment migrates. There is
 no backfill or coverage guarantee. Before the rollout has aged through the
 window, older signups can have missing or late firsts. Zero always means
 none observed. Late reports can revise even mature cohorts. The ledger
-replaces an hour by version, so repeated reports do not add activity.
+keeps the latest explicit version of each verified counter, so repeated
+reports do not add activity. Follow the [Meter and Admin rollout
+procedure](../usage.md#verified-counter-rollout-and-rollback) to preserve
+verified history during producer rollbacks and environment deletion.
 Reads across the two databases are independent snapshots. The screen refreshes each minute.
 It does not use best-effort milestone notices, browser analytics, user
 identifiers from analytics, webhook contents, URLs or credentials.

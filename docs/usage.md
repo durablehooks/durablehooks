@@ -421,10 +421,9 @@ round the retries. The rest are one `Ledger.record`:
    undo a newer correction. This costs up to three additional hourly rows
    per reported hour and three daily rows per environment per day.
 
-   Keep this meter Worker or a compatible reader when rolling back an
-   environment producer. An older ledger implementation would still zero
-   omitted fields. Activity never reported by a compatible producer cannot
-   be inferred.
+   Both the meter and admin Workers write these rows. Follow the
+   [rollout and rollback procedure](#verified-counter-rollout-and-rollback)
+   when changing either writer or the environment producer.
 
 3. **Roll up.** One statement recomputes the day's totals for the
    environments and days in the batch, from the hours. Derived numbers are
@@ -461,6 +460,28 @@ The meter also consumes the dead-letter queue: each dead letter is logged
 as an error and kept in `usage_dead_letters`, so the control plane can say
 that reports are failing. A report holds only counts, so keeping one
 breaks no rule.
+
+### Verified counter rollout and rollback
+
+The Meter Worker consumes queued reports. The Admin Worker also writes
+final reports directly during environment deletion. Both need the ledger
+that keeps each verified counter's latest explicit version. Check the
+deployed revisions of **both** writers before relying on verified history.
+
+- During a partial rollout, defer environment deletions and retries of
+  unfinished purges until both writers are compatible. Suspend an
+  environment if traffic must stop immediately. Allow in-flight deletes
+  to finish before changing writer versions.
+- When rolling back the environment producer, keep the compatible Meter
+  Worker consuming the queue and the compatible Admin Worker handling
+  deletes. If Admin runs older code, defer purges until it is restored.
+  Deferring purges alone cannot protect ordinary queued reports from an
+  older Meter Worker. Keep the ledger fix in any rollback build.
+- An old writer can replace a verified total with zero when a newer
+  report omits it. Replaying that same report cannot restore the value.
+  A purged object cannot supply a correction. Treat affected hours as
+  incomplete. Activity never measured by a compatible producer is also
+  unavailable. These counters do not affect invoices.
 
 ### Deleting an environment
 
