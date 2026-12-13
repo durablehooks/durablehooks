@@ -3,7 +3,23 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Schema } from "effect";
 import { exportSources } from "../selfhost.ts";
+
+const manifest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      workspaces: Schema.Struct({ packages: Schema.Array(Schema.String) }),
+    }),
+  ),
+);
+const project = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      references: Schema.Array(Schema.Struct({ path: Schema.String })),
+    }),
+  ),
+);
 
 test("the Apache distribution replaces hosted wiring and excludes the control plane", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dh-export-"));
@@ -11,7 +27,17 @@ test("the Apache distribution replaces hosted wiring and excludes the control pl
   const read = (path: string) => readFileSync(join(root, path), "utf8");
   try {
     await exportSources(root);
+    // A missing workspace breaks install even when nothing imports it.
+    const { workspaces } = manifest(read("package.json"));
+    for (const workspace of workspaces.packages) {
+      const manifests = new Bun.Glob(workspace + "/package.json");
+      expect([...manifests.scanSync(root)], workspace).not.toHaveLength(0);
+    }
+    const { references } = project(read("tsconfig.json"));
+    for (const { path } of references)
+      expect(existsSync(join(root, path)), path).toBe(true);
     for (const path of [
+      "dogfood",
       "apps/admin",
       "apps/web/src/admin",
       "packages/api/src/AdminApi.ts",

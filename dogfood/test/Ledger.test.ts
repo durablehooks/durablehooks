@@ -25,6 +25,7 @@ const tokenOf = (claim: Claim) => {
 };
 
 const parent = new Thread({ ts: "2.000", attempt: 2, recovered: false });
+const opened = { kind: "root", thread: parent } as const;
 const almost = Duration.subtract(lease, Duration.millis(1));
 
 it.effect("one claim at a time posts a notification", () =>
@@ -85,12 +86,12 @@ it.effect("a lost claim settles nothing", () =>
     // The first holder finishes late: its release and its send are ignored.
     yield* ledger.release(key, lost);
     expect(yield* ledger.claim(key, threadKey)).toBe("busy");
-    yield* ledger.sent(key, lost, parent);
+    yield* ledger.sent(key, lost, opened);
     expect(yield* ledger.claim(key, threadKey)).toBe("busy");
     expect(yield* ledger.thread(threadKey)).toEqual(Option.none());
 
     // The holder's own send counts.
-    yield* ledger.sent(key, holder, parent);
+    yield* ledger.sent(key, holder, opened);
     expect(yield* ledger.claim(key, threadKey)).toBe("sent");
     expect(yield* ledger.thread(threadKey)).toEqual(Option.some(parent));
   }).pipe(Effect.provide(Memory.layer)),
@@ -117,14 +118,13 @@ it.effect(
       tokenOf(yield* ledger.claim(other, threadKey));
       yield* TestClock.adjust(lease);
       const second = tokenOf(yield* ledger.claim(key, threadKey));
-      yield* ledger.sent(key, second, parent);
+      yield* ledger.sent(key, second, opened);
       const reply = tokenOf(yield* ledger.claim(other, threadKey));
       expect(yield* ledger.thread(threadKey)).toEqual(Option.some(parent));
-      yield* ledger.sent(
-        other,
-        reply,
-        new Thread({ ...parent, attempt: 3, recovered: true }),
-      );
+      yield* ledger.sent(other, reply, {
+        kind: "reply",
+        thread: new Thread({ ...parent, attempt: 3, recovered: true }),
+      });
       yield* ledger.forget(threadKey, "stale");
       expect(Option.getOrThrow(yield* ledger.thread(threadKey)).attempt).toBe(
         3,
@@ -133,6 +133,23 @@ it.effect(
       expect(yield* ledger.thread(threadKey)).toEqual(Option.none());
       expect(yield* ledger.claim(other, threadKey)).toBe("sent");
     }).pipe(Effect.provide(Memory.layer)),
+);
+
+it.effect("a late reply stays sent without restoring a deleted parent", () =>
+  Effect.gen(function* () {
+    const ledger = yield* Ledger;
+    const root = tokenOf(yield* ledger.claim(key, threadKey));
+    yield* ledger.sent(key, root, opened);
+    const delayed = tokenOf(yield* ledger.claim(other, threadKey));
+    yield* TestClock.adjust(lease);
+    const next = "next";
+    const rejected = tokenOf(yield* ledger.claim(next, threadKey));
+    yield* ledger.forget(threadKey, parent.ts);
+    yield* ledger.release(next, rejected);
+    yield* ledger.sent(other, delayed, { kind: "reply", thread: parent });
+    expect(yield* ledger.claim(other, threadKey)).toBe("sent");
+    expect(yield* ledger.thread(threadKey)).toEqual(Option.none());
+  }).pipe(Effect.provide(Memory.layer)),
 );
 
 it.live("each layer built is a ledger of its own", () =>

@@ -28,6 +28,7 @@ export async function exportSources(root: string) {
     "bootstrap",
     "e2e",
     "acme",
+    "dogfood",
   ]);
   const packages = new Set(
     [...removed].map(

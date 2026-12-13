@@ -22,7 +22,14 @@ import {
   Schema,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { type Claim, Ledger, LedgerError, lease, Thread } from "../Ledger.ts";
+import {
+  type Claim,
+  Ledger,
+  LedgerError,
+  lease,
+  type Posted,
+  Thread,
+} from "../Ledger.ts";
 
 /** How a query's Effect is typed, on every Effect SQLite driver of Drizzle. */
 interface QueryEffect extends QueryEffectHKTBase {
@@ -144,14 +151,24 @@ const make = (db: LedgerDatabase) =>
     const sent = Effect.fn("Ledger.sent")(function* (
       key: string,
       token: string,
-      parent?: Thread,
+      post?: Posted,
     ) {
       const now = yield* Clock.currentTimeMillis;
+      const parent = post?.thread;
+      // A reply may settle after its lease expired and another delivery
+      // discovered the parent was deleted. Keep the sent mark, but only
+      // copy a parent still present at the time of this very write.
+      const timestamp =
+        post?.kind === "reply"
+          ? sql`(select live.thread_ts from notifications as live
+              where live.thread_key = notifications.thread_key
+                and live.thread_ts = ${post.thread.ts} limit 1)`
+          : (parent?.ts ?? null);
       yield* db
         .run(
           sql`update notifications set
               sent_at = ${now}, lease_until = null,
-              thread_ts = ${parent?.ts ?? null},
+              thread_ts = ${timestamp},
               attempt = ${parent?.attempt ?? null},
               recovered = ${parent?.recovered ? 1 : 0}
             where key = ${key} and claim = ${token} and sent_at is null`,

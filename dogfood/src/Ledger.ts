@@ -35,6 +35,12 @@ export class Thread extends Schema.Class<Thread>("Thread")({
   recovered: Schema.Boolean,
 }) {}
 
+/** Only a root post can establish a new Slack thread. */
+export interface Posted {
+  readonly kind: "root" | "reply";
+  readonly thread: Thread;
+}
+
 export class Ledger extends Context.Service<
   Ledger,
   {
@@ -61,7 +67,7 @@ export class Ledger extends Context.Service<
     readonly sent: (
       key: string,
       token: string,
-      thread?: Thread,
+      post?: Posted,
     ) => Effect.Effect<void, LedgerError>;
   }
 >()("dogfood/Ledger") {}

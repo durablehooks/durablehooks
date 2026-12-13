@@ -96,11 +96,14 @@ const announce = Effect.fn("Dogfood.announce")(function* (
     key,
     claim.token,
     thread
-      ? new Thread({
-          ts: parent?.ts ?? posted.value.ts,
-          attempt: notice.attempt ?? null,
-          recovered: notice.recovery ?? false,
-        })
+      ? {
+          kind: parent ? "reply" : "root",
+          thread: new Thread({
+            ts: parent?.ts ?? posted.value.ts,
+            attempt: notice.attempt ?? null,
+            recovered: notice.recovery ?? false,
+          }),
+        }
       : undefined,
   );
   return accepted;
