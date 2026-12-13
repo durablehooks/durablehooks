@@ -1,12 +1,10 @@
 /**
  * What this package's tests run on: the tenancy use cases, on the real
  * repositories, on a fresh in-memory SQLite database with the committed
- * migrations applied. Only workspaces are a stand-in, because they belong to
- * the sign-in system: here they are a list in memory. The real reads of the
- * sign-in system's tables are tested on their own, in
- * `WorkspaceMembership.test.ts`, and the control plane's on
- * `TestDatabaseWithSignIn`. The store of an environment's webhook data is a
- * stand-in too, an object elsewhere: here it records what it was asked.
+ * migrations applied. Workspace creation stands in
+ * for the sign-in system by inserting an organization and owner. All reads
+ * use the real membership tables. The store of an environment's webhook data
+ * is an object elsewhere, so here it records what it was asked.
  */
 import { Access } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
@@ -36,7 +34,6 @@ import type {
   KeyInUse,
   NotAskedReason,
 } from "@durablehooks/tenancy/domain/KeyRotation";
-import { Member } from "@durablehooks/tenancy/domain/Member";
 import { SignedInUser } from "@durablehooks/tenancy/domain/Principal";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
@@ -59,6 +56,7 @@ import * as OperatorLogRepositoryD1 from "../src/OperatorLogRepositoryD1.ts";
 import * as PeopleRepositoryD1 from "../src/PeopleRepositoryD1.ts";
 import * as SavedViewRepositoryD1 from "../src/SavedViewRepositoryD1.ts";
 import * as SignUpAllowlistRepositoryD1 from "../src/SignUpAllowlistRepositoryD1.ts";
+import * as WorkspaceMembership from "../src/WorkspaceMembership.ts";
 import * as WorkspaceDirectoryRepositoryD1 from "../src/WorkspaceDirectoryRepositoryD1.ts";
 import { relations } from "../src/schema.ts";
 
@@ -167,59 +165,32 @@ export const signInSystem = {
     ),
 };
 
-const WorkspacesInMemory = Layer.effect(
+const TestWorkspaces = Layer.effect(
   WorkspaceRepository,
   Effect.gen(function* () {
-    const all = yield* Ref.make<
-      ReadonlyArray<{ readonly workspace: Workspace; readonly owner: UserId }>
-    >([]);
+    const db = yield* ControlDatabase;
+    const reads = yield* WorkspaceMembership.make;
+    const at = Date.UTC(2026, 10, 26, 12);
+    for (const { userId: id } of [mara, tomas]) {
+      yield* signInSystem.user({ id, email: `${id}@example.test`, at });
+    }
+    let count = 0;
     return WorkspaceRepository.of({
-      create: ({ name, owner }) =>
-        Ref.modify(all, (existing) => {
-          const workspace = new Workspace({
-            id: WorkspaceId.make(`ws_${existing.length + 1}`),
-            name,
+      ...reads,
+      create: Effect.fnUntraced(
+        function* ({ name, owner }) {
+          const id = WorkspaceId.make(`ws_${++count}`);
+          yield* signInSystem.organization({ id, name, at: at + count });
+          yield* signInSystem.member({
+            organizationId: id,
+            userId: owner,
+            role: "owner",
+            at,
           });
-          return [workspace, [...existing, { workspace, owner }]];
-        }),
-      listFor: (userId) =>
-        Effect.map(Ref.get(all), (existing) =>
-          existing
-            .filter((entry) => entry.owner === userId)
-            .map((entry) => entry.workspace),
-        ),
-      membersOf: (workspaceId, limit) =>
-        Effect.map(Ref.get(all), (existing) =>
-          existing
-            .filter((entry) => entry.workspace.id === workspaceId)
-            .slice(0, limit)
-            .map(
-              (entry) =>
-                new Member({
-                  userId: entry.owner,
-                  name: entry.owner,
-                  email: `${entry.owner}@example.test`,
-                  role: "owner",
-                  joinedAt: DateTime.makeUnsafe("2026-11-26T12:00:00Z"),
-                }),
-            ),
-        ),
-      isMember: (userId, workspaceId) =>
-        Effect.map(Ref.get(all), (existing) =>
-          existing.some(
-            (entry) =>
-              entry.owner === userId && entry.workspace.id === workspaceId,
-          ),
-        ),
-      roleOf: (userId, workspaceId) =>
-        Effect.map(Ref.get(all), (existing) =>
-          existing.some(
-            (entry) =>
-              entry.owner === userId && entry.workspace.id === workspaceId,
-          )
-            ? Option.some("owner")
-            : Option.none(),
-        ),
+          return new Workspace({ id, name });
+        },
+        Effect.provideService(ControlDatabase, db),
+      ),
     });
   }),
 );
@@ -235,12 +206,12 @@ export const TestLayer = Layer.mergeAll(
     Layer.mergeAll(
       EnvironmentRepositoryD1.layer,
       ApiKeyRepositoryD1.layer,
-      WorkspacesInMemory,
+      TestWorkspaces,
     ),
   ),
   // Saved views' own store, which their tests also write to directly.
   Layer.provideMerge(SavedViewRepositoryD1.layer),
-  Layer.provideMerge(TestDatabase),
+  Layer.provideMerge(TestDatabaseWithSignIn),
   Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
 );
 

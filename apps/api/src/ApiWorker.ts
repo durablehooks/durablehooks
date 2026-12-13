@@ -473,6 +473,9 @@ export default ApiWorker.make(
             .handle("list", () =>
               Effect.flatMap(caller, use.list).pipe(unavailable),
             )
+            .handle("places", () =>
+              Effect.flatMap(caller, use.places).pipe(unavailable),
+            )
             // Asked here for a typed refusal; the sign-in system asks again
             // as it makes the organization, for its own route (`Auth.ts`).
             .handle("create", ({ payload }) =>

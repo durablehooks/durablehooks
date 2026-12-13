@@ -20,12 +20,13 @@ import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { Anyone, KeyHolder } from "@durablehooks/tenancy/domain/Principal";
+import { sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
 import * as EnvironmentRepositoryD1 from "../src/EnvironmentRepositoryD1.ts";
 import { apiKeys, environments as environmentsTable } from "../src/schema.ts";
-import { mara, TestLayer, tomas } from "./support.ts";
+import { mara, signInSystem, TestLayer, tomas } from "./support.ts";
 
 const start = Date.UTC(2026, 10, 27, 12, 0, 0);
 
@@ -63,6 +64,56 @@ describe("Workspaces and environments", () => {
 
       expect(yield* workspaces.list(mara)).toEqual([acme]);
     }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "the switcher lists only current memberships, including empty workspaces",
+    () =>
+      Effect.gen(function* () {
+        const workspaces = yield* Workspaces;
+        const environments = yield* Environments;
+        const { workspace, environment } = yield* maraEnvironment;
+        const empty = yield* workspaces.create(mara, { name: "Empty" });
+        const other = yield* workspaces.create(tomas, { name: "Private" });
+        yield* environments.create(tomas, {
+          workspaceId: other.id,
+          name: "private",
+        });
+        const local = yield* environments.local(mara, workspace.id);
+        yield* signInSystem.member({
+          organizationId: workspace.id,
+          userId: tomas.userId,
+          role: "member",
+          at: start,
+        });
+        const shared = {
+          workspace,
+          environments: yield* environments.list(mara, workspace.id),
+        };
+        expect(shared.environments).toHaveLength(2);
+        expect(shared.environments).toContainEqual(local);
+        expect(yield* workspaces.places(mara)).toEqual([
+          shared,
+          { workspace: empty, environments: [] },
+        ]);
+        expect(yield* workspaces.places(tomas)).toContainEqual(shared);
+        expect(yield* environments.get(tomas, environment.id)).toEqual(
+          environment,
+        );
+
+        const db = yield* ControlDatabase;
+        yield* db.run(
+          sql`delete from member where "organizationId" = ${workspace.id} and "userId" = ${tomas.userId}`,
+        );
+        expect(
+          (yield* workspaces.places(tomas)).map((p) => p.workspace),
+        ).toEqual([other]);
+        expect(
+          yield* Effect.flip(environments.get(tomas, environment.id)),
+        ).toEqual(
+          yield* Effect.flip(environments.get(tomas, unknownEnvironment)),
+        );
+      }).pipe(Effect.provide(TestLayer)),
   );
 
   it.effect(

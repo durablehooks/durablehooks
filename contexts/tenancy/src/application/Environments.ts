@@ -197,7 +197,11 @@ export class Environments extends Context.Service<
         principal: Principal,
         environmentId: EnvironmentId.EnvironmentId,
       ) {
-        yield* access.toEnvironment(principal, environmentId);
+        const authorized = yield* access.toEnvironment(
+          principal,
+          environmentId,
+        );
+        if (Option.isSome(authorized)) return authorized.value;
         const found = yield* environments.findById(environmentId);
         if (Option.isNone(found)) {
           return yield* new Forbidden({

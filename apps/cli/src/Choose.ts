@@ -4,27 +4,39 @@
  * decides between. Nobody is asked when stdin or stdout is not a terminal,
  * so a script gets the error that lists them instead of a prompt.
  */
-import type { Workspace } from "@durablehooks/tenancy/domain/Workspace";
 import { Effect, Option } from "effect";
 import { Prompt } from "effect/cli";
+import { HttpClientError } from "effect/http";
 import type { ApiClient } from "./Dh.ts";
 import type { Placed } from "./Selection.ts";
 
-/** Every environment the caller can see, across their workspaces. */
-export const everyEnvironment = Effect.fnUntraced(function* (
-  api: ApiClient,
-  workspaces: ReadonlyArray<Workspace>,
-) {
-  const lists = yield* Effect.forEach(workspaces, (workspace) =>
-    api.environments
-      .list({ params: { workspaceId: workspace.id } })
-      .pipe(
-        Effect.map((all) =>
-          all.map((environment): Placed => ({ workspace, environment })),
-        ),
-      ),
+/** Older servers expose only the individual workspace listings. */
+const legacyPlaces = Effect.fnUntraced(function* (api: ApiClient) {
+  const workspaces = yield* api.workspaces.list();
+  return yield* Effect.forEach(workspaces, (workspace) =>
+    Effect.map(
+      api.environments.list({ params: { workspaceId: workspace.id } }),
+      (environments) => ({ workspace, environments }),
+    ),
   );
-  return lists.flat();
+});
+
+/** Keep empty workspaces for login, and flatten the choices for both commands. */
+export const load = Effect.fn("Choose.load")(function* (api: ApiClient) {
+  const places = yield* api.workspaces.places().pipe(
+    Effect.catchIf(
+      (error) =>
+        HttpClientError.isHttpClientError(error) &&
+        error.response?.status === 404,
+      () => legacyPlaces(api),
+    ),
+  );
+  return {
+    workspaces: places.map(({ workspace }) => workspace),
+    all: places.flatMap(({ workspace, environments }) =>
+      environments.map((environment): Placed => ({ workspace, environment })),
+    ),
+  };
 });
 
 /** Whether a person is at the keyboard to choose from a list. */

@@ -26,6 +26,7 @@
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, Effect, Layer, Option, Schema } from "effect";
+import type { Environment } from "../domain/Environment.ts";
 import type { Principal, SignedInUser } from "../domain/Principal.ts";
 import * as SavedView from "../domain/SavedView.ts";
 import type { SavedViewOwner } from "../domain/SavedView.ts";
@@ -79,12 +80,16 @@ export class Access extends Context.Service<
   {
     /**
      * Succeeds if the caller may read and change this environment's data.
-     * With sign-in off that is everyone, for any environment at all.
+     * Return the row read to authorize a member. Keys and open stacks
+     * need no lookup, so their callers get None on success.
      */
     readonly toEnvironment: (
       principal: Principal,
       environmentId: EnvironmentId,
-    ) => Effect.Effect<void, Forbidden | PersistenceError>;
+    ) => Effect.Effect<
+      Option.Option<Environment>,
+      Forbidden | PersistenceError
+    >;
 
     /**
      * Succeeds with the person if the caller is one and belongs to this
@@ -245,19 +250,22 @@ export class Access extends Context.Service<
         return person;
       });
 
+      const forMember = Effect.fn("Access.forMember")(function* (
+        person: SignedInUser,
+        environmentId: EnvironmentId,
+      ) {
+        const found = yield* environments.findForMember(
+          environmentId,
+          person.userId,
+        );
+        if (Option.isNone(found)) return yield* noEnvironment;
+        return found.value;
+      });
+
       const toManageEnvironment = Effect.fn("Access.toManageEnvironment")(
         function* (principal: Principal, environmentId: EnvironmentId) {
           const person = yield* asPerson(principal);
-          const environment = yield* environments.findById(environmentId);
-          if (
-            Option.isNone(environment) ||
-            !(yield* workspaces.isMember(
-              person.userId,
-              environment.value.workspaceId,
-            ))
-          ) {
-            return yield* noEnvironment;
-          }
+          yield* forMember(person, environmentId);
           return person;
         },
       );
@@ -268,14 +276,14 @@ export class Access extends Context.Service<
       ) {
         switch (principal._tag) {
           case "Anyone":
-            return;
+            return Option.none();
           case "KeyHolder":
             if (principal.environmentId !== environmentId) {
               return yield* noEnvironment;
             }
-            return;
+            return Option.none();
           case "SignedInUser":
-            yield* toManageEnvironment(principal, environmentId);
+            return Option.some(yield* forMember(principal, environmentId));
         }
       });
 
