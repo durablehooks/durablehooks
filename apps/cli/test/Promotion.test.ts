@@ -56,6 +56,12 @@ test("loading a config that changes the selected API cannot redirect a confirmed
   const dir = await mkdtemp(join(tmpdir(), "dh-promotion-"));
   const writes: string[] = [];
   const bodies: unknown[] = [];
+  const receipt = {
+    version: 1,
+    appliedAt: "2026-12-13T12:00:00.000Z",
+    definition: { destinations: {}, connections: [] },
+    added: { destinations: [], connections: [] },
+  };
   const serve = (name: string) =>
     Bun.serve({
       port: 0,
@@ -66,6 +72,7 @@ test("loading a config that changes the selected API cannot redirect a confirmed
         if (req.method === "PUT") {
           writes.push(name);
           bodies.push(await req.json());
+          return Response.json(receipt);
         }
         return Response.json({
           version: 0,
@@ -122,6 +129,7 @@ test("loading a config that changes the selected API cannot redirect a confirmed
     );
     const applied = await run("--confirm", confirm);
     expect(writes).toEqual(["selected"]);
+    expect(JSON.parse(applied.out)).toEqual(receipt);
     // An older API decodes a bare routing definition and must refuse this write.
     expect(
       Option.isNone(Schema.decodeUnknownOption(RoutingDefinition)(bodies[0])),

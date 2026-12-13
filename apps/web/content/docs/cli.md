@@ -277,6 +277,10 @@ paths and reports missing source secrets by name. Set them on the same API
 with `dh secrets set <source> -e <environment-id> --from-env <variable>`.
 Keep local signing keys on your machine. Preview again after setting secrets.
 
+Both `dh apply --confirm <code> --json` and direct `dh apply --json` return
+the full applied routing, including destination URLs. Keep that output out
+of shared logs. Use `--preview --json` for the redacted plan.
+
 Use the confirmation code only after reviewing the changes. Keep the same
 API, environment, file and flags. A change to routing invalidates the code.
 For self-hosting, update both the API and environment service before using

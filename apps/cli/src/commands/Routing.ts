@@ -18,7 +18,7 @@
 import { RoutingGroup } from "@durablehooks/api/Api";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
-import { Console, Effect, Option, Schema } from "effect";
+import { Console, Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
 import { problem } from "../CommandResult.ts";
 import { current } from "../DevelopmentProject.ts";
@@ -41,7 +41,6 @@ import * as Ingest from "../Ingest.ts";
 import * as RoutingAheadFormat from "../RoutingAheadFormat.ts";
 import * as SourcesFormat from "../SourcesFormat.ts";
 
-const PromotionResult = Schema.Struct({ version: Schema.Int });
 const { endpoints } = RoutingGroup;
 
 /** The routing, for a person: each connection with its source's address. */
@@ -167,8 +166,8 @@ export const apply = Command.make(
     );
     if (reviewing)
       return yield* show(
-        PromotionResult,
-        { version: applied.version },
+        answerOf(endpoints.apply),
+        applied,
         (r) =>
           "Applied routing v" + r.version + ". Check dh doctor on this target.",
       );
