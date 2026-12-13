@@ -185,12 +185,14 @@ export const save = Effect.fn("ProjectFixtures.save")(function* (
   body: string,
   reviewed: boolean,
 ) {
-  if (
-    !Schema.is(SourceName)(source) ||
-    !Schema.is(Name)(name) ||
-    Option.isSome(Fixtures.find(yield* providerFor(source), name))
-  )
+  if (!Schema.is(SourceName)(source) || !Schema.is(Name)(name))
     return yield* problem("Choose a new project fixture name.");
+  // A built-in event wins over a project file of the same name, and a
+  // source can be selected with any preset's events later (`dh dev --as`).
+  if (Fixtures.fixtures.some((fixture) => fixture.event === name))
+    return yield* problem(
+      "A built-in event has this name and would be sent instead. Choose another --name.",
+    );
   const data = yield* Schema.decodeUnknownEffect(json)(body).pipe(
     Effect.mapError(() =>
       problem("Only JSON bodies can be saved as fixtures."),

@@ -203,7 +203,7 @@ export const diagnose = (facts: Facts): Diagnosis => {
       return {
         warning:
           restore +
-          " A 2xx shows only that the handler received it, not that it reproduces the original. Replace them with synthetic values, including the event type.",
+          " Replace them with synthetic values, including the event type. A 2xx counts only after a local send fails the way the original did.",
       };
     const next = afterPass(facts);
     return next === undefined ? {} : { next };

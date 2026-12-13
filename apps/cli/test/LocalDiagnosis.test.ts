@@ -169,13 +169,13 @@ test("a pass with placeholders only shows receipt and offers no next test until 
     }),
   );
   expect(found.warning).toContain('"[redacted]" placeholders');
-  expect(found.warning).toContain("only that the handler received it");
+  expect(found.warning).toContain("fails the way the original did");
   expect(found.next).toBeUndefined();
 });
 
 test("a failure with placeholders keeps its hint and replay, and says they may be the cause", () => {
   const found = LocalDiagnosis.diagnose(facts({ placeholders: true }));
-  expect(found.hint).toContain("not ready");
+  expect(found.hint).toContain("not be ready");
   expect(found.warning).toContain("may come from them");
   expect(found.next).toBe("dh replay " + id);
 });

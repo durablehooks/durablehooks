@@ -140,15 +140,25 @@ export const address = (to: string) => {
   const u = new URL(to);
   return u.host + u.pathname;
 };
-/** The command that selects this target again. */
-export const selectCommand = (target: Session) =>
+// A path may hold characters a shell reads, such as ' & ; or IPv6 brackets.
+const shellWord = (word: string) =>
+  /^[\w@%+=:,./-]+$/.test(word)
+    ? word
+    : "'" + word.replaceAll("'", "'\\''") + "'";
+/** The command that selects this target again, or with `<address>` when
+ * there is none yet. */
+export const selectCommand = (target: {
+  readonly source: string;
+  readonly to: string | undefined;
+  readonly preset: string | null;
+}) =>
   "dh dev " +
   target.source +
   (target.preset !== null && target.preset !== target.source
     ? " --as " + target.preset
     : "") +
   " --to " +
-  address(target.to);
+  (target.to === undefined ? "<address>" : shellWord(address(target.to)));
 const sources = (project: Project) =>
   project.targets.map((t) => t.source).join(", ");
 

@@ -2,7 +2,8 @@
  * and an agent see it: `dh` as a process against a stand-in API and a
  * loopback handler. The capture says how the original was checked without
  * repeating anything the sender chose, and a local result says when its
- * body still has placeholders, since a 2xx then only shows receipt. */
+ * body still has placeholders, since a 2xx then only shows receipt. Each
+ * test has its own project and config directory. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   mkdtemp,
@@ -93,21 +94,22 @@ const requests: Record<string, unknown> = {
 };
 
 let base = "";
-let root = "";
 let api: ReturnType<typeof Bun.serve>;
 let handler: ReturnType<typeof Bun.serve>;
 let status = 200;
 const received: string[] = [];
+/** Every request the stand-in API saw, so a local send can prove it never
+ * went to an API. */
+const reached: string[] = [];
 
 beforeAll(async () => {
   base = await realpath(await mkdtemp(join(tmpdir(), "dh-masked-")));
-  root = join(base, "app");
-  await mkdir(root);
   api = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
       const path = new URL(request.url).pathname;
+      reached.push(request.method + " " + path);
       const id = path.split("/").at(-1) ?? "";
       if (
         request.method === "GET" &&
@@ -133,16 +135,45 @@ afterAll(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-const dh = async (args: ReadonlyArray<string>, stdin?: string) => {
+let projects = 0;
+/** A new project directory with its own config, and dh run inside it. */
+const project = async () => {
+  const dir = join(base, "project-" + ++projects);
+  const root = join(dir, "app");
+  await mkdir(root, { recursive: true });
+  const dh = (args: ReadonlyArray<string>, stdin?: string) =>
+    run(root, join(dir, "config"), args, stdin);
+  const capture = async (id: string, name: string) => {
+    const result = await dh([
+      "--local",
+      "fixtures",
+      "capture",
+      id,
+      "--name",
+      name,
+      "--json",
+    ]);
+    expect(result.code, result.err).toBe(0);
+    return Captured(result.out);
+  };
+  return { root, dh, capture };
+};
+const run = async (
+  root: string,
+  config: string,
+  args: ReadonlyArray<string>,
+  stdin?: string,
+) => {
   const child = Bun.spawn(
     [process.execPath, resolve(import.meta.dir, "../src/main.ts"), ...args],
     {
       cwd: root,
       env: {
         PATH: process.env["PATH"] ?? "",
-        DURABLEHOOKS_CONFIG_DIR: join(base, "config"),
+        DURABLEHOOKS_CONFIG_DIR: config,
         DURABLEHOOKS_DEV_API_PORT: String(api.port),
-        DURABLEHOOKS_HOSTED_API_URL: "http://127.0.0.1:1",
+        // Hosted and local both reach the stand-in, so any API call shows.
+        DURABLEHOOKS_HOSTED_API_URL: "http://127.0.0.1:" + api.port,
         DURABLEHOOKS_ENVIRONMENT: environment,
         DURABLEHOOKS_NO_UPDATE_CHECK: "1",
       },
@@ -172,23 +203,11 @@ const Captured = Schema.decodeUnknownSync(
     }),
   ),
 );
-const capture = async (id: string, name: string) => {
-  const result = await dh([
-    "--local",
-    "fixtures",
-    "capture",
-    id,
-    "--name",
-    name,
-    "--json",
-  ]);
-  expect(result.code, result.err).toBe(0);
-  return Captured(result.out);
-};
 const summary = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
 const to = () => "127.0.0.1:" + handler.port + "/hook";
 
 test("a capture of a verified Stripe alias saves a masked body and says how to sign and what to restore", async () => {
+  const { root, dh, capture } = await project();
   const captured = await capture(ids.stripe, "regression");
   expect(captured).toMatchObject({
     masked: true,
@@ -200,7 +219,9 @@ test("a capture of a verified Stripe alias saves a masked body and says how to s
   expect(captured.file).toBe(
     join(root, ".durablehooks/fixtures/billing/regression.json"),
   );
-  expect(JSON.parse(await readFile(captured.file, "utf8"))).toEqual({
+  const saved = await readFile(captured.file, "utf8");
+  for (const secret of secrets) expect(saved).not.toContain(secret);
+  expect(JSON.parse(saved)).toEqual({
     id: "[redacted]",
     type: "[redacted]",
     livemode: false,
@@ -209,8 +230,11 @@ test("a capture of a verified Stripe alias saves a masked body and says how to s
   const hints = captured.hints.join("\n");
   expect(hints).toContain("dh dev billing --as stripe --to <address>");
   expect(hints).toContain("--as standard-webhooks");
+  expect(hints).toContain("fails the way the original did");
+  expect(hints).not.toContain("payment_intent");
+  // The capture went to the local stack, so the timeline does too.
   expect(hints).toContain(
-    "dh timeline " + ids.stripe + " --summary -e " + environment,
+    "dh timeline " + ids.stripe + " --summary -e " + environment + " --local",
   );
   expect(hints).toContain("Then: dh trigger billing regression --dev");
 
@@ -227,10 +251,31 @@ test("a capture of a verified Stripe alias saves a masked body and says how to s
   expect(person.out).toContain("dh dev billing --as stripe --to <address>");
 }, 30000);
 
+test("a capture cannot take a built-in event's name, which a later --as would send instead", async () => {
+  const { root, dh } = await project();
+  const refused = await dh([
+    "--local",
+    "fixtures",
+    "capture",
+    ids.stripe,
+    "--name",
+    "invoice.paid",
+  ]);
+  expect(refused.code).toBe(1);
+  expect(refused.err).toContain("built-in event");
+  expect(
+    await Bun.file(
+      join(root, ".durablehooks/fixtures/billing/invoice.paid.json"),
+    ).exists(),
+  ).toBe(false);
+}, 30000);
+
 test("other schemes are named only as dh knows them, never guessed from a source's name", async () => {
+  const { capture } = await project();
   const hmac = await capture(ids.hmac, "custom-check");
   expect(hmac.checkedAs).toBe("hmac");
-  expect(hmac.hints.join("\n")).toContain("dh dev cannot sign that check");
+  expect(hmac.hints.join("\n")).toContain("dh dev cannot sign");
+  expect(hmac.hints.join("\n")).toContain("keep verification enabled");
   expect(hmac.hints.join("\n")).not.toContain("--as hmac");
 
   const unchecked = await capture(ids.unchecked, "unchecked");
@@ -247,7 +292,24 @@ test("other schemes are named only as dh knows them, never guessed from a source
   });
 }, 30000);
 
+test("a capture's local send without a selected target is refused and never reaches an API", async () => {
+  const { dh, capture } = await project();
+  await capture(ids.stripe, "regression");
+  const before = reached.length;
+  const sent = await dh(["trigger", "billing", "regression", "--dev"]);
+  expect(sent.code).toBe(1);
+  expect(sent.err).toContain("Run dh dev [source] --to");
+  // Another source's target does not stand in for this one.
+  expect((await dh(["dev", "orders", "--to", to()])).code).toBe(0);
+  const other = await dh(["trigger", "billing", "regression", "--dev"]);
+  expect(other.code).toBe(1);
+  expect(other.err).toContain("No local target for billing");
+  expect(reached.slice(before)).toEqual([]);
+}, 30000);
+
 test("the capture uses the selected local target, and a send of placeholders warns while keeping its status and exit code", async () => {
+  const { root, dh, capture } = await project();
+  await capture(ids.stripe, "regression");
   // The cold user's mistake: selected without --as, so sends are unsigned.
   expect((await dh(["dev", "billing", "--to", to()])).code).toBe(0);
   const unsigned = await capture(ids.stripe, "selected");
@@ -275,7 +337,7 @@ test("the capture uses the selected local target, and a send of placeholders war
   expect(pass.ok).toBe(true);
   expect(pass.attempts.at(-1)?.status).toBe(200);
   expect(pass.warning).toContain('"[redacted]" placeholders');
-  expect(pass.warning).toContain("only that the handler received it");
+  expect(pass.warning).toContain("fails the way the original did");
   expect(pass.next).toBeUndefined();
   expect(received.at(-1)).toContain('"type":"[redacted]"');
 
@@ -303,7 +365,7 @@ test("the capture uses the selected local target, and a send of placeholders war
   status = 200;
   const replayed = await dh(["replay", failure.id, "--json"]);
   expect(replayed.code).toBe(0);
-  expect(summary(replayed.out).warning).toContain("only that the handler");
+  expect(summary(replayed.out).warning).toContain("fails the way");
 
   // A fault tests the signature check, which placeholders do not affect.
   status = 401;
@@ -335,6 +397,9 @@ test("the capture uses the selected local target, and a send of placeholders war
 }, 30000);
 
 test("the local MCP tools carry the same warning", async () => {
+  const { dh, capture } = await project();
+  await capture(ids.stripe, "regression");
+  expect((await dh(["dev", "billing", "--to", to()])).code).toBe(0);
   status = 200;
   const input =
     [

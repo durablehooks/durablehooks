@@ -15,6 +15,7 @@ import {
 import * as Dev from "../Development.ts";
 import { problem } from "../CommandResult.ts";
 import * as LocalAnswer from "../LocalAnswer.ts";
+import * as NextCommand from "../NextCommand.ts";
 import * as Project from "../ProjectFixtures.ts";
 import {
   show,
@@ -445,7 +446,7 @@ const capture = Command.make(
       source,
       name,
       requestId,
-      environmentId,
+      target: NextCommand.forEnvironment(environmentId, yield* dh).target,
       verification: request.verification,
       local: project?.targets.find((t) => t.source === source),
       placeholders: result.placeholders,

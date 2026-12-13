@@ -265,29 +265,31 @@ dh fixtures capture <request-id> -e "$ENV_ID" --name regression
 Only the masked body goes into `.durablehooks/fixtures/analytics/regression.json`.
 Strings become `"[redacted]"` and numbers `0`. Headers, the event type
 and the sender's values never reach the file or the output. Review keys and
-booleans for private data, then replace placeholders with synthetic values,
-including the event type. A handler that ignores unknown events can answer
-2xx to `"[redacted]"`, which proves only that it received the request.
+booleans for private data, then replace placeholders and the numbers your
+handler reads with synthetic values. Restore the original event type, not
+a built-in example, which would run another code path. A fixture can't take
+a built-in event's name.
 
-The capture also says how the original request was checked, from the
-verdict it already has. With `--json` it adds `verification`, `checkedAs`,
-`placeholders` and `hints`. Select the same signing locally before you
-send. A source named after its role is not signed until you add `--as`.
+The capture says how the original request was checked and suggests the
+`dh dev` command that signs local sends the same way. With `--json` it
+adds `verification`, `checkedAs`, `placeholders` and `hints`.
 
 ```bash
 dh dev analytics --as standard-webhooks --to localhost:3000/hook
 dh trigger analytics regression --dev
 ```
 
-| Original check                           | What the capture suggests                                                                                                            |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| A preset, such as Stripe                 | `dh dev <source> --as <preset>`, or `--as standard-webhooks` if your handler checks the Durablehooks destination signature instead   |
-| A custom HMAC, token or basic check      | `--as standard-webhooks` for the destination signature. `dh dev` can't sign a custom check, so skip it locally or test it on its own |
-| Not checked, or a scheme dh doesn't know | Nothing. Choose the signing your handler expects. dh never infers it from the source's name                                          |
+| Original check                           | What the capture suggests                                                                                           |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| A preset, such as Stripe                 | `dh dev <source> --as <preset>`, or `--as standard-webhooks` if your handler checks the destination signature       |
+| A custom HMAC, token or basic check      | Sign with the sender's own helper and a synthetic secret, or `--as standard-webhooks` for the destination signature |
+| Not checked, or a scheme dh doesn't know | Select the signing your handler checks. dh never infers it from the source's name                                   |
 
-GitHub, GitLab and Shopify name the event in a header, which a capture never
-keeps. Add a synthetic one with `-H` on each local send. Before you change
-the handler, check the original error with `dh timeline <request-id> --summary`.
+Keep verification enabled. GitHub, GitLab and Shopify name the event in a
+header, which a capture never keeps: add a synthetic one with `-H`. Check
+the original error with the `dh timeline <request-id> --summary` command
+the capture prints, which keeps its `-e`, `--local` or `--api-url`. A 2xx
+counts only after a local send fails the way the original did.
 
 A local send whose body still has `"[redacted]"` values adds a `warning` to
 its result, in the terminal, in `--json` and in the MCP tools. After a 2xx it
