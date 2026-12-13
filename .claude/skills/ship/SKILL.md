@@ -22,12 +22,17 @@ and merging require their own authorization.
    comments immediately and on every wake. Check the required aggregate
    on the latest head. For failures, read the job log and artifacts,
    reproduce the affected file and follow [bug-fix](../bug-fix/SKILL.md).
-4. Evaluate each finding against the current code. Fix small, clear,
-   in-scope issues, run the relevant checks and push to the same PR.
-   Recheck CI on the new head. Explain dismissed or superseded findings
-   with evidence. For a product choice, risky change or wider scope, ask
-   the user in this thread with a recommendation and trade-offs. Continue
-   independent work and mark the decision as outstanding.
+4. Check inline findings and the collapsed sections of CodeRabbit's Quiet
+   review against the current code. Judge impact by the failure a user
+   could hit. A minor finding can still expose a delivery race or a tenant
+   data leak. Make clear, low-risk fixes within scope, run the relevant
+   checks and push the fixes together. Recheck CI on the new head.
+5. Use judgment on minor suggestions. Fold worthwhile polish into an
+   existing fix. Optional suggestions alone need no push or extra review
+   round. Explain dismissed or superseded findings with evidence, grouping
+   related suggestions. For a product choice, risky change or wider scope,
+   ask the user in this thread with a recommendation and trade-offs.
+   Continue independent work and mark the decision as outstanding.
 
 ## Waiting and handoff
 
@@ -44,7 +49,7 @@ is excluded or the bot explicitly skips review, report why.
 - If review fails or watching is unavailable, report the blocker and what
   remains. If the PR closes or merges early, flag outstanding follow-up.
 - Hand back as ready only when the latest required checks pass, review
-  finished or was skipped as above, and all findings and decisions are
-  accounted for with nothing outstanding. In T3 call `unwatch_pull_request`
-  before handoff. Summarize CI, review and fixes. The watch mode grants
-  no permission to merge.
+  finished or was skipped as above, and no confirmed defects or required
+  decisions remain open. In T3 call `unwatch_pull_request` before handoff.
+  Summarize CI, review and fixes. The watch mode grants no permission to
+  merge.

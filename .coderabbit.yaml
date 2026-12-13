@@ -10,6 +10,7 @@
 #   Generated files are left out too.
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 reviews:
+  profile: quiet
   review_progress: false
   commit_status: false
   abort_on_close: false
