@@ -30,8 +30,9 @@ Check `dh --help` and the project's existing handler and test conventions.
    If missing, use Get started in the dashboard. Otherwise pass the preset
    and confirm the same `verify` in the result. Never select `none` without explicit
    permission and an independent check of the sender's identity.
-   Have the developer enter the source secret with `dh secrets set <name>`
-   in a terminal. Check that invalid requests are held. Keep side effects off until both sender and
+   Have the developer enter the source secret in a terminal with
+   `dh secrets set <name> -e <env>`. Keep the same environment and API
+   as the connection. Check that invalid requests are held. Keep side effects off until both sender and
    destination authentication work. Hand browser
    approval to the user. Tests and replays may trigger real side effects.
 5. Before testing managed delivery, replace the local key with the destination

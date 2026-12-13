@@ -57,7 +57,7 @@ export const build = (input: Input): string => {
       ? `For my machine, show me how to sign in to this dashboard with the CLI and run dh listen -e ${input.relay}. Leave the listener running while testing.`
       : "Tell me the path to use with my public HTTPS app URL. If the app is on localhost, use On my machine in Get started.",
     stripe
-      ? "For verified Stripe deliveries, replace the development key with the new Stripe endpoint’s signing secret."
+      ? "For managed delivery, Stripe-Signature alone does not prove delivery through Durablehooks. Verify the Standard Webhooks signature over the raw body, webhook-id and webhook-timestamp with the destination signing secret in DURABLEHOOKS_SIGNING_SECRET. To keep the Stripe SDK check too, use the new Stripe endpoint’s signing secret in STRIPE_WEBHOOK_SECRET. Reject either failed check before acting."
       : "For managed deliveries, replace the development key with the destination signing secret. The sender’s secret belongs in Durablehooks.",
     "",
     ...Object.values(docs).map((path) => input.origin + path),

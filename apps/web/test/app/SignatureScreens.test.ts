@@ -6,6 +6,7 @@
  * sources and destinations, and their two kinds of secret) and
  * a destination's signing secret, and the Overview's figure and banners.
  */
+import { SourceDelivery } from "../../src/app/pages/sources/SourceDelivery.ts";
 import { SourcesOverview } from "@durablehooks/api/Sources";
 import { describe, expect, test } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
@@ -16,7 +17,7 @@ import {
 } from "@durablehooks/signatures/domain/SecretSummary";
 import { Component, Query, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Story, TestHost } from "@effect/ui/testing";
+import { Locator, Scene, Story, TestHost } from "@effect/ui/testing";
 import { DateTime, Effect, Redacted } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
@@ -59,6 +60,7 @@ import {
   doneText,
   RefreshVerification,
   RemoveSourceSecret,
+  SecretSection,
   SecretSectionMessage,
   SecretSectionNoDeps,
   SetSourceSecret,
@@ -728,6 +730,75 @@ describe("a source's screen", () => {
     }),
   );
 
+  it.effect(
+    "a failed sender read is unknown, and a successful refresh restores proof",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", { verify: "stripe", secret: sourceSecret() }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loadFailed(
+            "recent",
+            new Failure({
+              reason: "unreachable",
+              message: "Cannot load the latest webhook.",
+            }),
+          );
+        s.expect(HtmlLocator.role("alert")).toHaveText(
+          /Cannot load the latest webhook/,
+        );
+        s.expect(Locator.attr("data-step", "address")).toBeAbsent();
+        s.expect(Locator.text("Awaiting verification")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "last-from-sender")).toBeAbsent();
+        s.loaded("recent", {
+          items: [
+            new RequestListEntry({
+              ...request(4),
+              verification: verdict(passed()),
+            }),
+          ],
+          next: null,
+        });
+        s.expect(HtmlLocator.role("alert")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Verified",
+        );
+        s.expect(Locator.attr("data-slot", "last-from-sender")).toExist();
+      }),
+  );
+
+  it.effect(
+    "a failed sender read still leaves the signing secret form accessible",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("sources", sources(source("stripe", { verify: "stripe" })))
+          .loaded("failures", { items: [], next: null })
+          .loadFailed(
+            "recent",
+            new Failure({
+              reason: "unreachable",
+              message: "Could not load webhooks.",
+            }),
+          );
+        s.expect(HtmlLocator.role("alert")).toHaveText(
+          /Could not load webhooks/,
+        );
+        s.expect(Locator.attr("data-step", "address")).toBeAbsent();
+        s.expect(Locator.text("Waiting for Stripe…")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "No secret",
+        );
+        s.expect(Locator.attr("data-slot", "source-address")).toExist();
+        expect(Scene.children(s.view, SecretSection)).toHaveLength(1);
+      }),
+  );
+
   it.effect("a source it does not know", () =>
     Effect.gen(function* () {
       const s = yield* open("nothing");
@@ -938,6 +1009,7 @@ describe("a source's screen", () => {
             Locator.text("Waiting for Stripe…"),
           ),
         ).toExist();
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
         s.expect(Locator.attr("data-slot", "test-explanation")).toHaveText(
           /Send a webhook from Stripe/,
         );
@@ -1067,6 +1139,14 @@ describe("a source's screen", () => {
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
           "Verified",
         );
+        const proof = Scene.children(s.view, SourceDelivery);
+        expect(proof).toHaveLength(1);
+        expect(proof[0]?.props).toMatchObject({
+          environmentId,
+          requestId: requestId(2),
+          source: "stripe",
+          destinations: ["billing"],
+        });
         const last = Locator.attr("data-slot", "last-from-sender");
         s.expect(last).toHaveAttribute(
           "href",

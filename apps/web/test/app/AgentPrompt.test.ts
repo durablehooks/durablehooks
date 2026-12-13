@@ -61,7 +61,9 @@ describe("the agent prompt", () => {
       if (source === "stripe") {
         expect(text).toContain("Stripe-Signature");
         expect(text).toContain("event ID");
-        expect(text).not.toContain("DURABLEHOOKS_SIGNING_SECRET");
+        expect(text).toContain("DURABLEHOOKS_SIGNING_SECRET");
+        expect(text).toContain("destination signing secret");
+        expect(text).toContain("does not prove delivery through Durablehooks");
       } else {
         expect(text).toContain("destination signing secret");
       }

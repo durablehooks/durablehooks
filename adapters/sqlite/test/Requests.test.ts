@@ -45,6 +45,68 @@ describe("Requests on SQLite", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "filters by sender or test before pagination, also for verified and pending requests",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const verification = new Verification({
+          status: "verified",
+          mode: "enforce",
+          reason: null,
+          scheme: "stripe",
+          check: { steps: [] },
+        });
+        const incoming = input({
+          verification,
+          targets: [
+            {
+              destination: "billing",
+              url: "https://billing.example.com/hooks",
+              timeoutSeconds: 30,
+              via: "dispatch",
+            },
+          ],
+        });
+        const original = yield* requests.receive(incoming);
+        for (let i = 0; i < 26; i++) {
+          yield* requests.receive({ ...incoming, test: true });
+        }
+        const query = {
+          source: "stripe",
+          limit: 1,
+          verification: "verified",
+        } as const;
+        for (const deliveries of [undefined, "pending"] as const) {
+          const fromSender = yield* requests.list({
+            ...query,
+            deliveries,
+            origin: "sender",
+          });
+          expect(fromSender.items.map((item) => item.id)).toEqual([
+            original.request.id,
+          ]);
+          expect(fromSender.next).toBeNull();
+          const tests = yield* requests.list({
+            ...query,
+            deliveries,
+            origin: "test",
+          });
+          expect(tests.items[0]?.test).toBe(true);
+          expect(tests.next).not.toBeNull();
+          const last = yield* requests.list({
+            ...query,
+            deliveries,
+            origin: "test",
+            limit: 26,
+          });
+          expect(last.items).toHaveLength(26);
+          expect(last.next).toBeNull();
+        }
+        expect((yield* requests.list({ limit: 27 })).items).toHaveLength(27);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("stamps a request with the time it was received", () =>
     Effect.gen(function* () {
       const requests = yield* Requests;

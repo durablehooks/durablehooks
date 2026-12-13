@@ -31,6 +31,7 @@ import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySett
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import {
   Delivery,
@@ -514,6 +515,8 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         limit: Schema.optional(PageSize),
         before: Schema.optional(RequestId),
         source: Schema.optional(Schema.String),
+        /** Exclude generated tests with sender, or return only tests. */
+        origin: Schema.optional(RequestOrigin),
         deliveries: Schema.optional(DeliveriesFilter),
         since: Schema.optional(Since),
         /** `verified`, `failed` (held or reported), or `none`: not checked. */

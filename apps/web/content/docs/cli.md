@@ -342,6 +342,8 @@ dh tail --json                          # one event per line, for a script
 
 dh requests list                        # newest first, 50 at a time
 dh requests list --source stripe --since 24h
+dh requests list --source stripe --origin sender --verification verified --limit 1
+dh requests list --origin test          # generated test events only
 dh requests list --deliveries failed    # or pending, or none
 dh requests list --verification failed  # or verified, or none (not checked)
 dh requests list --field data.object.amount  # a field of each JSON body, up to three

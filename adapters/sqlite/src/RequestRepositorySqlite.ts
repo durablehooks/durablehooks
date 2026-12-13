@@ -18,6 +18,7 @@
  * (`matching`) is read the same way: its terms are conditions on the
  * stored body and headers, for a bounded handful of rows at a time.
  */
+import type { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import {
@@ -194,6 +195,7 @@ export interface ListQuery {
   readonly receivedSince?: DateTime.Utc | undefined;
   readonly source: string | undefined;
   readonly deliveries: "failed" | "pending" | "none" | undefined;
+  readonly origin?: RequestOrigin | undefined;
   readonly verification: VerificationFilter | undefined;
 }
 
@@ -220,7 +222,11 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
   // What must hold of a delivery's request, by primary key, inside the
   // subquery that finds requests from their deliveries: narrowed there,
   // not outside, so the page is still `limit` long.
-  const ofItsRequest = and(verdict, received);
+  const origin =
+    query.origin === undefined
+      ? undefined
+      : eq(requests.test, query.origin === "test");
+  const ofItsRequest = and(verdict, received, origin);
   // A request with a delivery in one state is found from the
   // deliveries, off the partial index of that state, named with `INDEXED
   // BY` as the sweep's queries name theirs: with no statistics the planner
@@ -280,6 +286,7 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
             // used only when the condition can be seen.
             state === "none" ? sql`${requests.deliveryCount} = 0` : undefined,
             verdict,
+            origin,
           ),
     )
     .orderBy(desc(requests.id))

@@ -88,9 +88,13 @@ export const SetupReplayNoDeps = Html.component({
           h.p
             .class(cn("basis-full"))
             .children(
-              "Send this event to ",
+              "Replay to ",
               Code(h).children(h.props.destination),
-              " again? A replay can repeat actions in your app.",
+              " in ",
+              Code(h)
+                .class(cn("wrap-anywhere"))
+                .children(h.props.environmentId),
+              "? We use the destination URL configured at send time. Your app may repeat an action.",
             ),
         Button(h, {
           size: "sm",

@@ -3,6 +3,7 @@
  * that asks for one. The shape the API serves and its clients read, in its
  * own module so they need not load the use case that reads it.
  */
+import { RequestOrigin } from "../domain/RequestOrigin.ts";
 import { Effect, Schema } from "effect";
 import { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
 import { DeliveryCounts } from "../domain/DeliveryCounts.ts";
@@ -19,6 +20,7 @@ export const ListRequestsQuery = Schema.Struct({
   before: Schema.optional(RequestId),
   /** Return only requests from this source. */
   source: Schema.optional(Schema.String),
+  origin: Schema.optional(RequestOrigin),
   /** Return only requests whose deliveries are in this state. */
   deliveries: Schema.optional(DeliveriesFilter),
   /**

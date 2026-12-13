@@ -176,6 +176,24 @@ journey(
       deliveries: [],
       verification: { status: "verified" },
     });
+    // Managed test events, even those with correct signatures, are
+    // separate from webhooks received at the public ingest address.
+    for (const origin of ["test", "sender"] as const) {
+      const filtered = yield* dh.run(
+        "requests",
+        "list",
+        "--source",
+        "analytics",
+        "--origin",
+        origin,
+        "--json",
+      );
+      expect(filtered.code, filtered.stderr).toBe(0);
+      expect(JSON.parse(filtered.stdout).items).toHaveLength(
+        origin === "test" ? 2 : 0,
+      );
+    }
+
     const receiver = yield* Names.receiver("analytics");
     const connection = yield* dh.run(
       "connect",

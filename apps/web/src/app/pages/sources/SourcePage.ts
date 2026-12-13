@@ -83,9 +83,11 @@ import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Verdict from "../../domain/Verdict.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
+import { SourceEvents } from "../../queries/SourceEvents.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { CheckHeldSection } from "./CheckHeldSection.ts";
+import { SourceDelivery } from "./SourceDelivery.ts";
 import { SecretSection } from "./SecretSection.ts";
 import { TestEventSection, triggerCommand } from "./TestEventSection.ts";
 
@@ -96,12 +98,6 @@ const verifyingDocs = "/docs/verifying-signatures";
 
 /** How many of its last failures the screen lists. */
 export const failuresShown = 5;
-
-/**
- * How many of its newest requests the screen reads, to find the newest
- * from its provider among test events.
- */
-export const recentRead = 25;
 
 /**
  * Whether a test event sent from the source can be signed: one that does
@@ -139,12 +135,10 @@ export const SourcePageNoDeps = Html.component({
       }),
     },
     recent: {
-      query: ListRequests,
+      query: SourceEvents,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         source: props.route.params.source,
-        since: "all" as const,
-        limit: recentRead,
       }),
     },
     failures: {
@@ -332,7 +326,8 @@ export const SourcePageNoDeps = Html.component({
                       !step.done &&
                       source.secret !== null &&
                       AsyncResult.isSuccess(h.queries.recent) &&
-                      h.queries.recent.value.items[0]?.test &&
+                      newest === undefined &&
+                      source.counts.received > 0 &&
                       h.p
                         .attr("data-slot", "test-explanation")
                         .class(cn("mt-2 text-sm text-muted-foreground"))
@@ -522,16 +517,20 @@ export const SourcePageNoDeps = Html.component({
             .map(([name]) => name)
         : [],
     );
-    const facts = (source: SourceOverview) =>
+    const facts = (source: SourceOverview, showLatest: boolean) =>
       Details(h).children(
         // The newest webhook from the provider, never a test event: its
         // verdict, where its deliveries stand, and its timeline a click
         // away. Said once its requests are read.
-        AsyncResult.isSuccess(h.queries.recent) &&
-          lastFromSender(
-            source,
-            SourceSetup.fromSender(h.queries.recent.value.items),
-          ),
+        showLatest &&
+          AsyncResult.isSuccess(h.queries.recent) &&
+          Detail(h, {
+            class: cn("grid-cols-1 gap-1"),
+            label: `Last from ${SourceSetup.providerOf(source.verify)}`,
+            value: senderLink(
+              SourceSetup.fromSender(h.queries.recent.value.items),
+            ),
+          }),
         source.verify?.toleranceSeconds !== null &&
           source.verify?.toleranceSeconds !== undefined &&
           Detail(h, {
@@ -576,38 +575,66 @@ export const SourcePageNoDeps = Html.component({
         }),
       );
 
-    const lastFromSender = (
-      source: SourceOverview,
-      newest: RequestListEntry | undefined,
-    ) =>
-      Detail(h, {
-        // Its value is a mark, where deliveries stand and when: stacked
-        // under its label, as on a phone, so none of it is cut.
-        class: cn("grid-cols-1 gap-1"),
-        label: `Last from ${SourceSetup.providerOf(source.verify)}`,
-        value:
-          newest === undefined
-            ? "—"
-            : h.a
-                .attrs({
-                  "data-slot": "last-from-sender",
-                  href: requestHref(newest.id),
-                  title: Format.moment(newest.receivedAt),
-                })
-                .class(
-                  cn(
-                    "inline-flex min-w-0 items-center gap-2 text-foreground no-underline hover:underline",
-                  ),
-                )
-                .children(
-                  VerdictMark(h, newest.verification),
-                  // A held one is given no delivery: its mark says so.
-                  !newest.held && DeliverySummary(h, newest.deliveries),
-                  h.span
-                    .class(cn("text-muted-foreground"))
-                    .children(Format.ago(now, newest.receivedAt)),
-                ),
-      });
+    const senderLink = (newest: RequestListEntry | undefined) =>
+      newest === undefined
+        ? "—"
+        : h.a
+            .attrs({
+              "data-slot": "last-from-sender",
+              href: requestHref(newest.id),
+              title: Format.moment(newest.receivedAt),
+            })
+            .class(
+              cn(
+                "inline-flex min-w-0 flex-wrap items-center gap-2 text-foreground no-underline hover:underline",
+              ),
+            )
+            .children(
+              VerdictMark(h, newest.verification),
+              // A held one is given no delivery: its mark says so.
+              !newest.held && DeliverySummary(h, newest.deliveries),
+              h.span
+                .class(cn("text-muted-foreground"))
+                .children(Format.ago(now, newest.receivedAt)),
+            );
+
+    // A signature is evidence about the sender. The app's own HTTP
+    // response and any action to recover it belong alongside that event.
+    const deliveredTo = (source: SourceOverview, newest: RequestListEntry) =>
+      Card(h)
+        .key(newest.id)
+        .attr("data-slot", "source-delivery")
+        .children(
+          CardHeader(h, { class: cn("flex-wrap") }).children(
+            CardTitle(h).children(
+              `Last from ${SourceSetup.providerOf(source.verify)}`,
+            ),
+            h.span.class(cn("flex-1")),
+            TextLink(h, { href: requestHref(newest.id) }).children(
+              "Open timeline",
+            ),
+          ),
+          CardContent(h, { class: cn("grid gap-3 text-sm") }).children(
+            h.div
+              .class(cn("flex flex-wrap items-center gap-2"))
+              .children(
+                newest.eventType != null &&
+                  Code(h)
+                    .class(cn("min-w-0 wrap-anywhere"))
+                    .children(newest.eventType),
+                senderLink(newest),
+              ),
+            SourceDelivery(h, {
+              key: newest.id,
+              props: {
+                environmentId,
+                requestId: newest.id,
+                source: name,
+                destinations: source.destinations,
+              },
+            }),
+          ),
+        );
 
     // The screen's one way to the terminal: what its buttons do, from dh.
     const terminal = (source: SourceOverview) =>
@@ -664,49 +691,41 @@ export const SourcePageNoDeps = Html.component({
         ],
       });
 
-    /**
-     * The steps, with what the newest requests say. Until they are read,
-     * a source with a secret draws none, rather than steps that may well
-     * all be done; one with none draws them, as its secret's form is one.
-     */
-    const stepsOf = (source: SourceOverview) => {
-      const recent = h.queries.recent;
-      if (AsyncResult.isSuccess(recent)) {
-        return {
-          steps: SourceSetup.steps(source, recent.value.items),
-          recent: recent.value.items,
-        };
-      }
-      return source.secret === null || AsyncResult.isFailure(recent)
-        ? { steps: SourceSetup.steps(source, []), recent: [] }
-        : undefined;
-    };
-
+    // An unavailable history says nothing about setup. Keep the secret
+    // editable even when we cannot tell which steps are complete.
     const screen = (source: SourceOverview) => {
       const alert = SourceSetup.alertOf(source);
       const verify = source.verify;
       // Held or failing, what it held leads the screen: that is the work.
       const failuresFirst = alert !== undefined && alert._tag !== "Unsecured";
-      const read = verify === null ? undefined : stepsOf(source);
-      const steps =
-        read !== undefined && !allDone(read.steps) ? read.steps : undefined;
+      const recent = h.queries.recent;
+      const newest = AsyncResult.isSuccess(recent)
+        ? SourceSetup.fromSender(recent.value.items)
+        : undefined;
+      const delivery =
+        newest !== undefined &&
+        !newest.held &&
+        source.destinations.length > 0 &&
+        (verify === null || newest.verification?.status === "verified")
+          ? newest
+          : undefined;
+      const read =
+        verify !== null && AsyncResult.isSuccess(recent)
+          ? SourceSetup.steps(source, recent.value.items)
+          : undefined;
+      const steps = read !== undefined && !allDone(read) ? read : undefined;
       // The address goes in its step while that is open, and is said once.
       const addressInStep =
         steps?.some((step) => step.id === "address" && !step.done) === true;
       const standing = SourceSetup.standingWhileSetUp(
         SourceSetup.standing(source),
-        read?.steps,
+        read,
       );
       const setupOf = () =>
         verify === null
           ? notVerifying().key("setup")
           : steps !== undefined &&
-            setup(
-              source,
-              steps,
-              SourceSetup.fromSender(read?.recent ?? []),
-              failuresFirst,
-            ).key("setup");
+            setup(source, steps, newest, failuresFirst).key("setup");
       return [
         // The source, what it verifies as and how it stands: the badges
         // say it, and the address under them is the one fact more.
@@ -776,7 +795,10 @@ export const SourcePageNoDeps = Html.component({
           )
           .children(
             h.div.class(cn("flex min-w-0 flex-1 flex-col gap-4")).children(
+              delivery !== undefined && deliveredTo(source, delivery),
               failuresFirst && held(source).key("failures"),
+              AsyncResult.isFailure(recent) &&
+                Problem(h, failureOf(recent)).key("sender-error"),
               setupOf(),
               verify?.mode === "report" &&
                 (standing.fix !== null || read !== undefined) &&
@@ -798,9 +820,11 @@ export const SourcePageNoDeps = Html.component({
                 cn("flex w-88 min-w-0 shrink-0 flex-col gap-4 max-md:w-full"),
               )
               .children(
-                facts(source),
-                // With none, its form is the setup's second step.
-                source.secret !== null &&
+                facts(source, delivery === undefined),
+                // A missing secret normally goes in step two. If that
+                // history read fails the form must still be reachable.
+                (source.secret !== null ||
+                  (verify !== null && AsyncResult.isFailure(recent))) &&
                   SecretSection(h, {
                     props: {
                       environmentId,
@@ -863,5 +887,10 @@ export const SourcePageNoDeps = Html.component({
 });
 
 export const SourcePage = SourcePageNoDeps.pipe(
-  Component.provide([GetRouting.layer, GetSources.layer, ListRequests.layer]),
+  Component.provide([
+    GetRouting.layer,
+    GetSources.layer,
+    SourceEvents.layer,
+    ListRequests.layer,
+  ]),
 );

@@ -773,6 +773,10 @@ describe("fixing a failed first delivery", () => {
         });
         s.click(replay).expectNone();
         s.expect(confirm).toExist();
+        s.expect(
+          Locator.text("destination URL configured at send time"),
+        ).toExist();
+        s.expect(Locator.text(details.environmentId)).toExist();
         s.click(HtmlLocator.role("button", { name: "Cancel" })).expectNone();
         s.expect(confirm).toBeAbsent();
         s.click(replay);
