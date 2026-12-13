@@ -24,6 +24,11 @@
  * environment that is gone, and 500 with the error for anything else.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import {
+  principalHeader,
+  PrincipalHeader,
+} from "@durablehooks/environment/PrincipalHeader";
+import { Anyone } from "@durablehooks/tenancy/domain/Principal";
 import { Environment } from "@durablehooks/environment/Environment";
 import {
   EnvironmentGone,
@@ -34,8 +39,12 @@ import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient"
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { RuntimeContext } from "alchemy";
-import { Effect, Redacted, Schema } from "effect";
+import { Effect, Option, Redacted, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
+
+const relayPath = Schema.decodeUnknownOption(
+  Schema.TemplateLiteralParser(["/v1/environments/", EnvironmentId, "/relay"]),
+);
 
 const WebhookBody = Schema.Struct({ url: Schema.String });
 
@@ -50,6 +59,21 @@ export default class ObjectProbe extends Cloudflare.Worker<ObjectProbe>()(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://probe");
+        // Open the real object socket directly in the socket-access lane.
+        const relay = relayPath(url.pathname);
+        if (Option.isSome(relay)) {
+          const id = relay.value[1];
+          return yield* EnvironmentClient.make(environments, id).relay(
+            request.modify({
+              headers: {
+                ...request.headers,
+                [principalHeader]: Schema.encodeSync(PrincipalHeader)(
+                  new Anyone({}),
+                ),
+              },
+            }),
+          );
+        }
         const [root, id, operation] = url.pathname
           .split("/")
           .filter((part) => part !== "");

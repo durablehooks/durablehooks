@@ -243,6 +243,11 @@ export const lanes = {
       DURABLEHOOKS_SECRETS_KEYRING: "1:sealing",
     },
   },
+  // A test directory can hold a socket lookup across a real purge.
+  "socket-access": {
+    files: ["socket-access.test.ts"],
+    settings: { DURABLEHOOKS_AUTH: "true" },
+  },
   "usage-object": {
     files: ["usage-object.test.ts"],
     settings: {
