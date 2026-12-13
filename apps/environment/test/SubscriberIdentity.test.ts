@@ -385,3 +385,46 @@ it.effect(
       expect(retry.deliveries).toEqual(first.deliveries);
     }),
 );
+
+it.effect(
+  "a refused Slack action leaves matching HTTP subscribers eligible",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const { version } = yield* h.client.applyRouting(
+        routing({
+          destinations: {
+            ...subscribed.destinations,
+            "team.slack": {
+              url: "https://actions.invalid/slack/C0123456789/acme/widgets",
+              events: ["github.notice"],
+            },
+          },
+          connections: [],
+        }),
+      );
+      const parent = (yield* h.receive("/github")).request.id;
+      const origin = {
+        parent,
+        version,
+        queuedVersion: version,
+        queuedSubscribers: ["team.main", "team.slack"],
+      };
+      const result = yield* h.client.publish(notice, origin);
+      const deliveries = yield* h.client.requestDeliveries(result.request.id);
+      expect(deliveries.map((d) => d.delivery.destination)).toEqual([
+        "team.main",
+      ]);
+      expect((yield* h.client.publish(notice, origin)).request.id).toBe(
+        result.request.id,
+      );
+      expect(
+        (yield* Effect.flip(
+          h.client.publish(
+            { ...notice, id: "github:refused" },
+            { ...origin, queuedSubscribers: ["team.slack"] },
+          ),
+        ))._tag,
+      ).toBe("EventConflict");
+    }),
+);

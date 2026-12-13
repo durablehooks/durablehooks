@@ -179,6 +179,8 @@ receipt across a change of approval. The outgoing event records its first
 incoming request ID and any signed Slack approval. The incoming
 attempt stores the outgoing ID. Retry a failed Slack post on the outgoing
 delivery. Both directions use normal retention, metering and recovery.
+A refused Slack action leaves eligible HTTP deliveries intact. When no
+eligible subscriber remains, the route fails without reserving an ID.
 Unsupported events and generated tests do not publish. Slack is opt-in for
 one environment, source, repository and channel per deployment. The bot
 requires an independently pinned webhook secret. Only the local preview

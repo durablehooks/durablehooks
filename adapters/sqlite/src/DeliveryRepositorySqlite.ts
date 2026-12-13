@@ -954,6 +954,10 @@ export const layer = Layer.effect(
                     eq(deliveries.status, read.status),
                     eq(deliveries.attemptCount, read.attemptCount),
                     eq(deliveries.retries, read.retries),
+                    // A request replay can refresh only the subscriber
+                    // snapshot while the claim is waiting for signing.
+                    sql`${deliveries.queuedVersion} IS ${read.queuedVersion ?? null}`,
+                    sql`${deliveries.queuedSubscribers} IS ${read.queuedSubscribers === undefined ? null : JSON.stringify(read.queuedSubscribers)}`,
                     // Stored as `NULL` on deliveries from before retries,
                     // which read as their `created_at`.
                     sql`coalesce(${deliveries.readyAt}, ${deliveries.createdAt}) = ${DateTime.toEpochMillis(read.readyAt)}`,

@@ -52,6 +52,7 @@ import type { IncomingRequest } from "@durablehooks/delivery/application/Request
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
 import * as HttpSender from "@durablehooks/http/HttpSender";
+import { SourceName } from "@durablehooks/routing/domain/Names";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import * as SecretsKeyValue from "@durablehooks/secrets-store/SecretsKeyValue";
 import * as BunDatabase from "@durablehooks/sqlite/BunDatabase";
@@ -86,6 +87,7 @@ import type * as Sockets from "./Sockets.ts";
 import * as Wire from "./Wire.ts";
 
 export interface Options {
+  readonly botSource?: string;
   readonly directoryAccess?: EnvironmentCore.Options["directoryAccess"];
   /** The deployment's retry waits; the schedule's own when left out. */
   readonly retryWaits?: ReadonlyArray<Duration.Input>;
@@ -182,6 +184,14 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
   const core = yield* EnvironmentCore.make({
     objectId: `harness-${environmentId}`,
     directoryAccess: options.directoryAccess,
+    ...(options.botSource
+      ? {
+          botSource: {
+            environment: environmentId,
+            source: SourceName.make(options.botSource),
+          },
+        }
+      : {}),
     retryWaits: Option.fromNullishOr(options.retryWaits).pipe(
       Option.map((waits) => waits.map(Duration.fromInputUnsafe)),
     ),

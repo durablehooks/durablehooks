@@ -679,6 +679,11 @@ const targetsOf = (
 export interface Options {
   /** The runtime's identifier of this object, said when it starts. */
   readonly objectId: string;
+  /** A bot-trusted source key may verify input but never sign deliveries. */
+  readonly botSource?: {
+    readonly environment: EnvironmentId;
+    readonly source: SourceName;
+  };
   /** Directory check for webhook admission and relay access. Open stacks have no directory. */
   readonly directoryAccess:
     | ((id: EnvironmentId) => Effect.Effect<boolean, PersistenceError>)
@@ -1124,8 +1129,13 @@ export const make = (options: Options) =>
               }
               const { definition } = yield* routing.current;
               const source = request.source;
+              // Never turn a historical verdict into a fresh signature under
+              // the bot's current key, even if routing switches schemes.
+              const pinned =
+                options.botSource?.environment === id.value &&
+                options.botSource.source === source;
               const scheme =
-                source !== null && isSourceName(source)
+                !pinned && source !== null && isSourceName(source)
                   ? yield* schemeInForce(definition, source)
                   : undefined;
               const made = yield* signing.headers({
@@ -1848,7 +1858,7 @@ export const make = (options: Options) =>
                 yield* routing.current;
               // New subscribers never inherit a transformation that was
               // already queued when they joined, including reused names.
-              const subscribers = definition
+              const matching = definition
                 .subscribers(event.recipient, event.type)
                 .filter(
                   (target) =>
@@ -1871,15 +1881,16 @@ export const make = (options: Options) =>
                   ? { key: routeKey(!origin.approval), parent: origin.parent }
                   : undefined;
               const body = new TextEncoder().encode(bodyOf(event));
-              const denied =
-                origin &&
-                !origin.approval &&
-                subscribers.some((t) => Actions.internal(t.url));
+              // Slack approval belongs to that subscriber alone. A bot
+              // refusal cannot prevent an independent HTTP delivery.
+              const subscribers =
+                origin && !origin.approval
+                  ? matching.filter((t) => !Actions.internal(t.url))
+                  : matching;
               // A stale attempt may recover a committed receipt, never insert.
               // The ordinary insert checks for duplicates in its transaction.
               const received =
-                origin &&
-                (denied || version !== origin.version || !subscribers.length)
+                origin && (version !== origin.version || !subscribers.length)
                   ? yield* requests.publication(publishKey, body, prior)
                   : yield* requests.receive({
                       environmentId: id,
@@ -1911,9 +1922,10 @@ export const make = (options: Options) =>
                     });
               if (!received)
                 return yield* new EventConflict({
-                  message: denied
-                    ? "This webhook is not approved for Slack."
-                    : "Routing changed or no original subscriber matches.",
+                  message:
+                    matching.length && !subscribers.length
+                      ? "This webhook is not approved for Slack."
+                      : "Routing changed or no original subscriber matches.",
                 });
               if (received.duplicate === "conflict")
                 return yield* new EventConflict({

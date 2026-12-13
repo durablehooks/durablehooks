@@ -62,7 +62,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   Changing a source secret cannot enroll a replacement. Bot receipts are
   isolated from other transformations and application publications.
   Generated test events on the designated source are refused because
-  readers can see their signatures. The local sample preview still works.
+  readers can see their signatures. Forwarding preserves original provider
+  headers on that source even if routing changes the scheme. The source key
+  never signs historical deliveries. Destination signing is unchanged.
+  The local sample preview still works.
   The Slack action checks
   the environment, configured channel and repository, recipient, event type
   and derived event ID. Its dedicated bot token stays in the dispatcher.
