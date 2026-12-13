@@ -27,13 +27,14 @@ import {
   type VerificationMode,
 } from "@durablehooks/delivery/domain/Verification";
 import { it } from "@durablehooks/testing/it";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { DateTime, Effect, Option, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import {
   changeLog,
   requests as requestsTable,
+  routing,
   usageHours,
 } from "../src/schema.ts";
 import { receiveInput, TestLayer, TestQueue, TestWakeup } from "./support.ts";
@@ -249,6 +250,7 @@ describe("Checking a held request again", () => {
           outcome: "notHeld",
           verification: received.request.verification,
           deliveries: [],
+          test: false,
         });
         expect(yield* logged(received.request.id)).toEqual(["RequestReceived"]);
       }
@@ -475,6 +477,174 @@ describe("Checking every held request again", () => {
       }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "a routing edit between commits leaves the committed prefix counted and announced once",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(noon);
+        const older = (yield* receive(failed())).request.id;
+        yield* TestClock.adjust("1 millis");
+        const newer = (yield* receive(failed())).request.id;
+        yield* queued;
+        const db = yield* Database;
+        yield* db
+          .insert(routing)
+          .values({ id: 1, version: 1, appliedAt: noon, definition: {} });
+        yield* db.run(sql`CREATE TRIGGER move_handler AFTER UPDATE ON requests
+          BEGIN UPDATE routing SET version = 2; END`);
+        const rechecks = yield* Rechecks;
+        const judge = judgeAs(verified, [billing]);
+        const page = yield* rechecks.checkAgainMatching(
+          { routingVersion: 1 },
+          judge,
+        );
+        expect(page.checked.map((c) => c.requestId)).toEqual([newer]);
+        expect(page.next).toBe(newer);
+        expect(yield* queued).toHaveLength(1);
+        const refused = yield* rechecks
+          .checkAgainMatching({ routingVersion: 1, before: newer }, judge)
+          .pipe(Effect.flip);
+        expect(refused._tag).toBe("CheckAgainScopeChanged");
+        expect((yield* stored(older)).held).toBe(true);
+        expect(yield* deliveriesOf(older)).toEqual([]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a reviewed scope: through the newest reviewed, the sender's or the tests, and refused whole where they would go elsewhere",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(noon);
+        const first = (yield* receive(failed())).request.id;
+        yield* TestClock.adjust("1 millis");
+        const test = (yield* receive(failed(), "stripe", { test: true }))
+          .request.id;
+        yield* TestClock.adjust("1 millis");
+        const reviewed = (yield* receive(failed())).request.id;
+        yield* TestClock.adjust("1 millis");
+        // Held after the person reviewed what they would check.
+        const later = (yield* receive(failed())).request.id;
+        yield* queued;
+        const rechecks = yield* Rechecks;
+        const confirmed = [
+          { destination: "billing", via: "dispatch" },
+        ] as const;
+
+        // The handler kept its name and transport, but its URL changed
+        // while the asynchronous judge was running.
+        const db = yield* Database;
+        const moved = yield* rechecks
+          .checkAgainMatching(
+            {
+              source: "stripe",
+              through: reviewed,
+              expect: confirmed,
+              routingVersion: 0,
+            },
+            (request) =>
+              judgeAs(verified, [
+                { ...billing, url: "https://example.com/second" },
+              ])(request).pipe(
+                Effect.tap(() =>
+                  db
+                    .insert(routing)
+                    .values({
+                      id: 1,
+                      version: 1,
+                      appliedAt: noon,
+                      definition: {},
+                    })
+                    .onConflictDoNothing(),
+                ),
+              ),
+          )
+          .pipe(Effect.flip);
+        expect(moved._tag).toBe("CheckAgainScopeChanged");
+        // Routing now sends to audit too: refused, and nothing written.
+        const refused = yield* rechecks
+          .checkAgainMatching(
+            {
+              source: "stripe",
+              through: reviewed,
+              origin: "sender",
+              expect: confirmed,
+            },
+            judgeAs(verified, [billing, audit]),
+          )
+          .pipe(Effect.flip);
+        expect(refused._tag).toBe("CheckAgainScopeChanged");
+        expect(refused.message).toBe(
+          "Where these webhooks go changed after you reviewed them. Nothing more was sent. Review them again.",
+        );
+        for (const id of [first, test, reviewed, later]) {
+          expect((yield* stored(id)).held).toBe(true);
+          expect(yield* deliveriesOf(id)).toEqual([]);
+        }
+        expect(yield* queued).toEqual([]);
+        // Reached through dh listen rather than its URL is elsewhere too.
+        const switched = yield* rechecks
+          .checkAgainMatching(
+            { source: "stripe", through: reviewed, expect: confirmed },
+            judgeAs(verified, [{ ...billing, via: "listen" }]),
+          )
+          .pipe(Effect.flip);
+        expect(switched._tag).toBe("CheckAgainScopeChanged");
+        // Failing again goes nowhere, so it never trips the guard.
+        const stillHeld = yield* rechecks.checkAgainMatching(
+          { source: "stripe", through: reviewed, expect: confirmed },
+          judgeAs(failed(), [billing, audit]),
+        );
+        expect(stillHeld.checked.map((c) => c.outcome)).toEqual([
+          "held",
+          "held",
+          "held",
+        ]);
+
+        // As reviewed: the sender's up to the newest reviewed, only.
+        const sender = yield* rechecks.checkAgainMatching(
+          {
+            source: "stripe",
+            through: reviewed,
+            origin: "sender",
+            expect: confirmed,
+          },
+          judgeAs(verified, [billing]),
+        );
+        expect(sender.checked.map((c) => c.requestId)).toEqual([
+          reviewed,
+          first,
+        ]);
+        expect(sender.checked.every((c) => c.test === false)).toBe(true);
+        expect(yield* queued).toHaveLength(2);
+        expect((yield* stored(test)).held).toBe(true);
+        expect((yield* stored(later)).held).toBe(true);
+
+        // The test events alone, when asked.
+        const tests = yield* rechecks.checkAgainMatching(
+          { source: "stripe", through: later, origin: "test" },
+          judgeAs(failed()),
+        );
+        expect(tests.checked.map((c) => [c.requestId, c.test])).toEqual([
+          [test, true],
+        ]);
+        const repository = yield* RequestRepository;
+        expect(
+          yield* repository.heldCount({
+            source: "stripe",
+            limit: 101,
+            origin: "sender",
+          }),
+        ).toBe(1);
+        expect(
+          yield* repository.heldCount({
+            source: "stripe",
+            limit: 101,
+            origin: "test",
+          }),
+        ).toBe(1);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("with nothing held, checks nothing", () =>
     Effect.gen(function* () {
       yield* receive(verified);
@@ -573,6 +743,33 @@ describe("What is counted of a request checked again", () => {
         );
         expect(stripe?.held).toBe(2);
         expect(stripe?.heldNow).toEqual({ count: 1, more: false });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "held now says how many are the sender's, apart from test events",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(noon);
+        for (let index = 0; index < 6; index++) {
+          yield* receive(failed(), "stripe", { test: true });
+        }
+        const overview = yield* ActivityOverview;
+        const onlyTests = yield* overview.verdicts(["stripe"]);
+        expect(onlyTests.sources[0]?.heldNow).toEqual({
+          count: 6,
+          more: false,
+        });
+        expect(onlyTests.sources[0]?.heldFromSender).toEqual({
+          count: 0,
+          more: false,
+        });
+        yield* receive(failed());
+        const mixed = yield* overview.verdicts(["stripe"]);
+        expect(mixed.sources[0]?.heldFromSender).toEqual({
+          count: 1,
+          more: false,
+        });
       }).pipe(Effect.provide(TestLayer)),
   );
 

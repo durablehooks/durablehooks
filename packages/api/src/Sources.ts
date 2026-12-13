@@ -145,6 +145,15 @@ export class SourceOverview extends Schema.Class<SourceOverview>(
     Schema.withDecodingDefaultKey(Effect.succeed({ count: 0, more: false })),
     Schema.withConstructorDefault(Effect.succeed({ count: 0, more: false })),
   ),
+  /**
+   * Of those held now, the sender's, leaving out test events made to fail
+   * on purpose. `null` from a server before it was said, when every one
+   * held is to be taken as the sender's.
+   */
+  heldFromSender: Schema.NullOr(SourceHeldNow).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+    Schema.withConstructorDefault(Effect.succeed(null)),
+  ),
 }) {
   /** It verifies, and has no secret: every webhook from it fails. */
   get unsecured(): boolean {
@@ -269,6 +278,10 @@ export const overviewOf = (input: {
         },
         lastFailure: verdicts?.lastFailure ?? null,
         heldNow: verdicts?.heldNow ?? { count: 0, more: false },
+        heldFromSender:
+          verdicts === undefined
+            ? { count: 0, more: false }
+            : (verdicts.heldFromSender ?? null),
       });
     }),
   });

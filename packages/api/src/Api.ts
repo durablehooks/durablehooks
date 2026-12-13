@@ -26,6 +26,7 @@ import {
   IssuePage,
 } from "@durablehooks/delivery/application/IssuePage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import { CheckAgainScopeChanged } from "@durablehooks/delivery/application/CheckAgainScopeChanged";
 import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
 import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
@@ -558,11 +559,15 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         params: { environmentId: EnvironmentId },
         payload: CheckAgainPayload,
         success: RequestChecks,
-        error: [SecretUnreadable.pipe(HttpApiSchema.status(500)), ...refused],
+        error: [
+          SecretUnreadable.pipe(HttpApiSchema.status(500)),
+          CheckAgainScopeChanged.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
       },
     ).annotateMerge(
       summary(
-        "Check held requests again, newest first, up to 100 a call, with what each one's source says now: each passed is delivered. Call again with `before` set to `next` until it is null",
+        "Check held requests again, newest first, up to 100 a call, with what each one's source says now: each passed is released to its destinations, its deliveries queued. Call again with `before` set to `next` until it is null. Use `through` and `origin` to limit requests, `expect` for recipients and `routingVersion` to pin their addresses across pages. Stale reviews return 409. If routing changes between writes, the page ends at the last committed request",
       ),
     ),
     HttpApiEndpoint.get(

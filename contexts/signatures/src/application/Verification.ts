@@ -117,8 +117,14 @@ export class Verification extends Context.Service<
           kind: "source",
           name: input.source,
         });
+        // Each key keeps the stored secret's label, which says when it
+        // was set as well, so a verdict names the secret it matched apart
+        // from another ending alike.
         const made = inForce.map((entry) =>
-          input.scheme.key(entry.secret, entry.label.standing),
+          Result.map(
+            input.scheme.key(entry.secret, entry.label.standing),
+            (key): Key => ({ ...key, label: entry.label }),
+          ),
         );
         const usable = Arr.getSuccesses(made);
         const passedOver = made.length - usable.length;

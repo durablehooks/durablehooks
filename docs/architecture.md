@@ -1284,7 +1284,8 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    source now and the secrets in force now, its timestamp still read
    against when it arrived. One that passes is verified and given its
    deliveries, where routing sends its source now; one whose source no
-   longer verifies, or only reports, is released and delivered; one that
+   longer verifies, or only reports, is released and given its
+   deliveries; one that
    fails again stays held. The write applies only over a request still
    held, so two checks at once give one set of deliveries, announced as a
    replay's are.

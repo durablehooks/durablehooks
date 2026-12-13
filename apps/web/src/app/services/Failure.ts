@@ -50,6 +50,9 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
   },
   TestEventRefused: (error) =>
     messageOf(error) ?? "That test event cannot be sent as it was asked for.",
+  CheckAgainScopeChanged: (error) =>
+    messageOf(error) ??
+    "Where these webhooks go changed after you reviewed them. Nothing more was sent. Review them again.",
   EnvironmentPaused: () =>
     "This environment is suspended. It receives nothing until it is resumed.",
   SecretNotFound: () => "There is no secret to remove: none is set.",

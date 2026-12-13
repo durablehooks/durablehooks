@@ -295,7 +295,10 @@ export class ActivityOverview extends Context.Service<
         const counted = yield* stats.receivedBySource({ from, until });
         const bySource = new Map<
           string,
-          Omit<SourceVerdictCounts, "lastFailure" | "heldNow">
+          Omit<
+            SourceVerdictCounts,
+            "lastFailure" | "heldNow" | "heldFromSender"
+          >
         >();
         for (const name of named) {
           bySource.set(name, {
@@ -347,12 +350,26 @@ export class ActivityOverview extends Context.Service<
                 source: counts.source,
                 limit: heldCountCap + 1,
               });
+              // The sender's among them, read only where any is held, so a
+              // source with none costs no third read.
+              const fromSender =
+                held === 0
+                  ? 0
+                  : yield* requests.heldCount({
+                      source: counts.source,
+                      limit: heldCountCap + 1,
+                      origin: "sender",
+                    });
               return {
                 ...counts,
                 lastFailure: Option.getOrNull(last),
                 heldNow: {
                   count: Math.min(held, heldCountCap),
                   more: held > heldCountCap,
+                },
+                heldFromSender: {
+                  count: Math.min(fromSender, heldCountCap),
+                  more: fromSender > heldCountCap,
                 },
               };
             }),

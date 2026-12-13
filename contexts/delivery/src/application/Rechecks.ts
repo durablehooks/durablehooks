@@ -32,6 +32,12 @@
  *
  * The bulk form judges every request of its batch before it writes any,
  * so a secret that cannot be read fails the call with nothing changed.
+ * So does a scope the person confirmed that no longer holds: with
+ * `expect`, a request that would be released to any other destinations,
+ * or reached another way, refuses the batch (`CheckAgainScopeChanged`),
+ * since routing changed after they reviewed it. `through` and `origin`
+ * narrow which held requests are taken, so a webhook held after the
+ * review, or a test event left out of it, is never checked by it.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
@@ -52,10 +58,15 @@ import type { RequestId } from "../domain/RequestId.ts";
 import type { Verification } from "../domain/Verification.ts";
 import * as Announce from "./Announce.ts";
 import {
+  type CheckAgainScopeChanged,
+  scopeChanged,
+} from "./CheckAgainScopeChanged.ts";
+import {
   type CheckAgainQuery,
   type CheckedAgain,
   type CheckedAgainBatch,
   checkAgainBatchSize,
+  type ExpectedTarget,
 } from "./CheckedAgain.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { PauseRepository } from "./PauseRepository.ts";
@@ -81,6 +92,22 @@ export type Judge<E> = (
   request: ReceivedRequest,
 ) => Effect.Effect<Judgement, E>;
 
+/**
+ * Whether routing's targets are exactly the destinations confirmed, each
+ * reached the way it was confirmed: none more, none fewer, none switched
+ * between `dh listen` and its own URL.
+ */
+const sameTargets = (
+  targets: ReadonlyArray<DeliveryTarget>,
+  expected: ReadonlyArray<ExpectedTarget>,
+): boolean => {
+  const key = (target: { destination: string; via: string }) =>
+    `${target.via}\u0000${target.destination}`;
+  const want = new Set(expected.map(key));
+  const got = new Set(targets.map(key));
+  return want.size === got.size && [...got].every((each) => want.has(each));
+};
+
 export class Rechecks extends Context.Service<
   Rechecks,
   {
@@ -103,7 +130,10 @@ export class Rechecks extends Context.Service<
       query: CheckAgainQuery,
       judge: Judge<E>,
       by?: string,
-    ) => Effect.Effect<CheckedAgainBatch, PersistenceError | E>;
+    ) => Effect.Effect<
+      CheckedAgainBatch,
+      PersistenceError | CheckAgainScopeChanged | E
+    >;
   }
 >()("@durablehooks/delivery/application/Rechecks") {
   static readonly layer = Layer.effect(
@@ -120,12 +150,14 @@ export class Rechecks extends Context.Service<
         readonly id: RequestId;
         readonly source: string | null;
         readonly verification: Verification | null;
+        readonly test: boolean;
       }): CheckedAgain => ({
         requestId: request.id,
         source: request.source,
         outcome: "notHeld",
         verification: request.verification,
         deliveries: [],
+        test: request.test,
       });
 
       /**
@@ -138,6 +170,7 @@ export class Rechecks extends Context.Service<
         now: DateTime.Utc,
         untold: boolean,
         by: string | undefined,
+        routingVersion?: number,
       ) {
         const { verification } = judgement;
         const outcome = outcomeOf(verification);
@@ -177,12 +210,15 @@ export class Rechecks extends Context.Service<
           ...created.map((delivery) => DeliveryCreated.of(delivery)),
         ];
         const stored = yield* requests.recheck({
+          routingVersion,
           request,
           verification,
           deliveries: created,
           events,
           at: now,
         });
+        if (stored === "routingChanged")
+          return yield* scopeChanged(request.source);
         if (!stored) {
           // Another check released it meanwhile: it is answered as it is.
           const current = yield* requests.findById(request.id);
@@ -194,6 +230,7 @@ export class Rechecks extends Context.Service<
                 onNone: () => null,
                 onSome: (found) => found.verification,
               }),
+              test: request.test,
             }),
             owed: [] as ReadonlyArray<Delivery>,
           };
@@ -204,6 +241,7 @@ export class Rechecks extends Context.Service<
           outcome,
           verification,
           deliveries: created.map((delivery) => delivery.id),
+          test: request.test,
         };
         return { checked, owed: created };
       });
@@ -227,7 +265,7 @@ export class Rechecks extends Context.Service<
             yield* DateTime.now,
             untold,
             by,
-          );
+          ).pipe(Effect.catchTag("CheckAgainScopeChanged", Effect.die));
           yield* announce(owed);
           yield* Effect.annotateCurrentSpan({
             "durablehooks.request.checked_again": checked.outcome,
@@ -245,7 +283,9 @@ export class Rechecks extends Context.Service<
           const ids = yield* requests.held({
             limit: checkAgainBatchSize + 1,
             before: query.before,
+            through: query.through,
             source: query.source,
+            origin: query.origin,
           });
           const batch = ids.slice(0, checkAgainBatchSize);
           // Every one judged before any is written: a secret that cannot
@@ -262,22 +302,54 @@ export class Rechecks extends Context.Service<
               return Option.some({ request: found.value.summary, judgement });
             }),
           );
+          // Nothing is written while any would go where nobody confirmed.
+          const expected = query.expect;
+          if (expected !== undefined) {
+            const elsewhere = judged
+              .flatMap(Option.toArray)
+              .find(
+                ({ judgement }) =>
+                  outcomeOf(judgement.verification) !== "held" &&
+                  !sameTargets(judgement.targets, expected),
+              );
+            if (elsewhere !== undefined) {
+              return yield* scopeChanged(elsewhere.request.source);
+            }
+          }
           const now = yield* DateTime.now;
           const untold = Option.isSome(yield* pauses.pausedSince);
-          const settled = yield* Effect.forEach(
-            judged.flatMap(Option.toArray),
-            ({ request, judgement }) =>
-              settle(request, judgement, now, untold, by),
-          );
-          yield* announce(settled.flatMap(({ owed }) => owed));
-          yield* Effect.annotateCurrentSpan({
-            "durablehooks.request.checked_again": settled.length,
-          });
+          const checked: Array<CheckedAgain> = [];
+          const owed: Array<Delivery> = [];
           const last = batch.at(-1);
-          return {
-            checked: settled.map(({ checked }) => checked),
-            next: ids.length > checkAgainBatchSize && last ? last : null,
-          };
+          let next = ids.length > checkAgainBatchSize && last ? last : null;
+          for (const { request, judgement } of judged.flatMap(Option.toArray)) {
+            const result = yield* settle(
+              request,
+              judgement,
+              now,
+              untold,
+              by,
+              query.routingVersion,
+            ).pipe(
+              Effect.catchTag("CheckAgainScopeChanged", (error) => {
+                const committed = checked.at(-1);
+                if (committed === undefined) return Effect.fail(error);
+                // Finish this page at the last committed row. Announce and
+                // count it normally. The next page retains the old version
+                // and refuses before writing another row.
+                next = committed.requestId;
+                return Effect.succeed(null);
+              }),
+            );
+            if (result === null) break;
+            checked.push(result.checked);
+            owed.push(...result.owed);
+          }
+          yield* announce(owed);
+          yield* Effect.annotateCurrentSpan({
+            "durablehooks.request.checked_again": checked.length,
+          });
+          return { checked, next };
         }).pipe(Effect.withSpan("Rechecks.checkAgainMatching"));
 
       return Rechecks.of({ checkAgain, checkAgainMatching });

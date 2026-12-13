@@ -12,7 +12,12 @@
  * verified, with its deliveries; released and why; still held, with the
  * reason and its preset's hint (`VerdictFormat.reasonBlock`); or not held,
  * with nothing done. Every held request is said as one line of counts, as
- * the doc shows: "Checked 50 again: 50 verified and delivered"
+ * the doc shows: "Checked 50 again: 50 verified and queued"
+ *
+ * Queued, never delivered: checking again makes the deliveries, and the
+ * destination's answer comes later, so the response is pointed to rather
+ * than promised. A test event still held was made to fail on purpose, so
+ * it is counted apart and never asks for a secret.
  */
 import type { RequestCheck } from "@durablehooks/api/CheckAgain";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -65,9 +70,16 @@ export const choose = (input: {
   );
 };
 
-/** Its deliveries, as the `Deliveries` row: each, or none. */
-const delivered = (check: RequestCheck): ReadonlyArray<string> =>
-  deliveriesRows(check.deliveries, check.source ?? "its source");
+/**
+ * Its deliveries, as the `Deliveries` row: each, or none; and where their
+ * responses show, since a delivery made is only queued.
+ */
+const delivered = (check: RequestCheck): ReadonlyArray<string> => [
+  ...deliveriesRows(check.deliveries, check.source ?? "its source"),
+  ...(check.deliveries.length === 0
+    ? []
+    : [`Queued. Responses: dh requests deliveries ${check.requestId}`]),
+];
 
 /** What one check did, as `dh requests verify <id>` says it. */
 export const one = (check: RequestCheck): string => {
@@ -99,9 +111,11 @@ export const one = (check: RequestCheck): string => {
         ...(verification === null
           ? []
           : VerdictFormat.reasonBlock(verification)),
-        check.source === null
-          ? "Fix the source's secret, then check again."
-          : `Fix the secret, then check again: dh secrets set ${check.source}`,
+        check.test === true
+          ? "A test event made to fail; there is nothing to fix."
+          : check.source === null
+            ? "Fix the source's secret, then check again."
+            : `Fix the secret, then check again: dh secrets set ${check.source}`,
       ].join("\n");
     case "notHeld":
       return `${id} is not held (${
@@ -114,9 +128,16 @@ export const one = (check: RequestCheck): string => {
   }
 };
 
-/** Whether any check left its request held. */
+/** Whether a check left a request from the sender held, not a test event. */
+const senderHeld = (check: RequestCheck): boolean =>
+  check.outcome === "held" && check.test !== true;
+
+/**
+ * Whether any check left a request from the sender held. A test event
+ * held again failed as it was made to, so it is no reason to exit 1.
+ */
 export const anyHeld = (checks: ReadonlyArray<RequestCheck>): boolean =>
-  checks.some((check) => check.outcome === "held");
+  checks.some(senderHeld);
 
 /** The reason most of those still held failed for, as a sentence. */
 const commonestReason = (
@@ -125,7 +146,7 @@ const commonestReason = (
   const byReason = new Map<string, Array<RequestCheck>>();
   for (const check of checks) {
     const reason = check.verification?.reason;
-    if (check.outcome === "held" && reason !== undefined && reason !== null) {
+    if (senderHeld(check) && reason !== undefined && reason !== null) {
       byReason.set(reason, [...(byReason.get(reason) ?? []), check]);
     }
   }
@@ -158,13 +179,24 @@ export const summary = (
         check.outcome === outcome &&
         (nowhere === undefined || (check.deliveries.length === 0) === nowhere),
     ).length;
-  // Delivered only where a connection gave it a delivery.
+  const heldTests = checks.filter(
+    (check) => check.outcome === "held" && check.test === true,
+  ).length;
+  const queued = checks.reduce(
+    (total, check) => total + check.deliveries.length,
+    0,
+  );
+  // Queued only where a connection gave it a delivery.
   const parts = [
-    [count("verified", false), "verified and delivered"],
+    [count("verified", false), "verified and queued"],
     [count("verified", true), "verified and sent nowhere"],
-    [count("released", false), "released and delivered"],
+    [count("released", false), "released and queued"],
     [count("released", true), "released and sent nowhere"],
-    [count("held"), "still held"],
+    [checks.filter(senderHeld).length, "still held"],
+    [
+      heldTests,
+      heldTests === 1 ? "test event still held" : "test events still held",
+    ],
     [count("notHeld"), "no longer held"],
   ] as const;
   const said = parts
@@ -173,6 +205,11 @@ export const summary = (
     .join(", ");
   return [
     `Checked ${checks.length} again: ${said}`,
+    ...(queued === 0
+      ? []
+      : [
+          `${queued} ${queued === 1 ? "delivery" : "deliveries"} queued. Responses: dh deliveries list`,
+        ]),
     ...Option.match(commonestReason(checks), {
       onNone: () => [],
       onSome: (reason) => [

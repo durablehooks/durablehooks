@@ -21,7 +21,13 @@
  * Beside the button, before anything is sent, is what sending does: the
  * destinations it is delivered to by name (or none, when routing sends
  * it nowhere), held instead with a fault under `enforce`, delivered anyway
- * under `report`, and that its deliveries are real, marked as a test.
+ * under `report`, and that its deliveries are real, marked as a test. A
+ * fault is said to fail only where it must (`failsCheck`): tampering
+ * changes the body, which only an HMAC signs, so under a token or basic
+ * authentication it passes and is delivered, and the line says so rather
+ * than promise it is held. A fault chosen and then no longer offered
+ * (routing stopped verifying while the form was open) is not sent: the
+ * form refuses that send and clears it.
  * The answer is shown as a request's page shows a verdict: its mark, the
  * sentence, why it failed when it did, and the check step by step, with a
  * link to the request. A fault that changed nothing says so. It carries
@@ -118,6 +124,10 @@ export const noFault = {
 
 const isFault = Schema.is(Fault);
 
+/** Whether a fault, by its name, is one the form offers the source now. */
+const offered = (verify: SourceVerify | null, fault: string): boolean =>
+  faultsFor(verify).some((choice) => choice.fault === fault);
+
 /** The faults a source can be sent: none when it does not verify. */
 export const faultsFor = (
   verify: SourceVerify | null,
@@ -185,6 +195,7 @@ export const TestEventSectionMessage = UiSchema.TaggedEnum({
   LinkedTestEvent: {},
   ChosePayload: { kind: PayloadKind },
   ChoseFault: { fault: Schema.String },
+  EditedPayload: {},
 });
 
 const decodeSource = Schema.decodeUnknownEffect(SourceName);
@@ -292,24 +303,46 @@ export const Recipient = Schema.Struct({
 export type Recipient = typeof Recipient.Type;
 
 /**
+ * Whether a fault is sure to make the source's check fail: `tampered`
+ * changes the body after signing, which only an HMAC signs (its settings
+ * must sign the body), so a token or basic authentication, or a pattern
+ * this does not know, may pass it. The others always fail: no signature,
+ * one made with a random secret, or a timestamp past the tolerance (only
+ * offered where there is one).
+ */
+export const failsCheck = (verify: SourceVerify, fault: Fault): boolean =>
+  fault !== "tampered" || verify.pattern === "hmac";
+
+/**
  * What sending does, said before it is sent: where it is delivered, by
- * name, or why it goes nowhere. A fault under `enforce` is held; under
- * `report` it is delivered anyway, marked as failed.
+ * name, or why it goes nowhere. A fault sure to fail is held under
+ * `enforce`, delivered anyway under `report`; one that may pass
+ * (`failsCheck`) is said to be delivered, never promised held, with
+ * `passes` so the line can say why.
  */
 export const consequence = (options: {
   readonly recipients: ReadonlyArray<Recipient>;
   readonly verify: SourceVerify | null;
-  readonly fault: boolean;
+  readonly fault: Fault | null;
 }):
-  | { readonly _tag: "Delivers"; readonly anyway: boolean }
+  | {
+      readonly _tag: "Delivers";
+      readonly anyway: boolean;
+      readonly passes: boolean;
+    }
   | { readonly _tag: "Held" }
   | { readonly _tag: "Nowhere" } => {
   const { recipients, verify, fault } = options;
-  if (verify !== null && fault && verify.mode === "enforce") {
+  const fails = verify !== null && fault !== null && failsCheck(verify, fault);
+  if (verify !== null && fails && verify.mode === "enforce") {
     return { _tag: "Held" };
   }
   if (recipients.length === 0) return { _tag: "Nowhere" };
-  return { _tag: "Delivers", anyway: verify !== null && fault };
+  return {
+    _tag: "Delivers",
+    anyway: fails,
+    passes: verify !== null && fault !== null && !fails,
+  };
 };
 
 /** A recipient as the line names it: `app via dh listen`. */
@@ -400,8 +433,10 @@ export const TestEventSectionNoDeps = Html.component({
   update: {
     ToggledTestEvent: ($, { open }) => $.evolve({ open }),
     LinkedTestEvent: ($) => $.evolve({ open: true }),
-    ChosePayload: ($, { kind }) => $.evolve({ payload: kind, error: null }),
-    ChoseFault: ($, { fault }) => $.evolve({ fault }),
+    ChosePayload: ($, { kind }) =>
+      $.evolve({ payload: kind, sent: null, error: null }),
+    ChoseFault: ($, { fault }) => $.evolve({ fault, sent: null, error: null }),
+    EditedPayload: ($) => $.evolve({ sent: null, error: null }),
     SubmittedTestEvent: ($, { payload, fault }) => {
       // Sent only as chosen: a form drawn for the other choice, or with
       // another fault, is not what the person sees now.
@@ -409,13 +444,22 @@ export const TestEventSectionNoDeps = Html.component({
       if (kind !== $.model.payload || fault !== $.model.fault) {
         return $.evolve({});
       }
+      // A fault no longer offered (routing changed while the form was
+      // open) is neither sent nor quietly dropped: the send is refused.
+      if (fault !== "" && !offered($.props.verify, fault)) {
+        return $.evolve({
+          fault: "",
+          error:
+            "That fault no longer applies. Check the form, then send again.",
+        });
+      }
       if (
         payload._tag === "Custom" &&
         Redacted.value(payload.body).trim() === ""
       ) {
         return $.evolve({ error: "Enter a body, or choose a built-in event." });
       }
-      return $.evolve({ error: null }).run(
+      return $.evolve({ error: null, sent: null }).run(
         SendTestEvent.make({
           environmentId: $.props.environmentId,
           source: $.props.source,
@@ -438,7 +482,12 @@ export const TestEventSectionNoDeps = Html.component({
     const faults = faultsFor(verify);
     const sending = h.isRunning(SendTestEvent);
     const custom = model.payload === "custom";
-    const fault = model.fault !== "" && isFault(model.fault);
+    // The fault as the form offers it now: one routing has since taken
+    // away is drawn as none, and refused if sent.
+    const chosen =
+      model.fault !== "" && isFault(model.fault) && offered(verify, model.fault)
+        ? model.fault
+        : null;
 
     const result = (sent: {
       readonly event: string;
@@ -506,7 +555,7 @@ export const TestEventSectionNoDeps = Html.component({
     // What sending does, said before it is sent and beside the button:
     // where it goes by name, or that it goes nowhere, and that what is
     // delivered is real.
-    const outcome = consequence({ recipients, verify, fault });
+    const outcome = consequence({ recipients, verify, fault: chosen });
     const effects = h.div
       .attrs({ "data-slot": "test-consequence", id: "test-consequence" })
       .class(cn("flex flex-col gap-0.5 text-sm"))
@@ -542,6 +591,14 @@ export const TestEventSectionNoDeps = Html.component({
                       .children(recipients.map(recipientName).join(", ")),
                   ],
           ),
+        outcome._tag === "Delivers" &&
+          outcome.passes &&
+          verify !== null &&
+          Hint(h, { class: cn("mt-0") })
+            .attr("data-slot", "test-fault-passes")
+            .children(
+              `${Verdict.schemeTitle(verify.scheme)} does not sign the body, so a tampered event still passes`,
+            ),
         outcome._tag === "Delivers" &&
           Hint(h, { class: cn("mt-0") }).children(
             "Your app receives it as a real webhook, with x-durablehooks-test: true",
@@ -594,6 +651,7 @@ export const TestEventSectionNoDeps = Html.component({
             .children(
               // What is sent, as one choice, said by its name.
               h.fieldset
+                .attr("disabled", sending ? "" : undefined)
                 .key("payload")
                 .attr("data-slot", "test-payload")
                 .children(
@@ -636,10 +694,13 @@ export const TestEventSectionNoDeps = Html.component({
                   .children(
                     "Event",
                     h.select
+                      .on("change", () =>
+                        TestEventSectionMessage.EditedPayload(),
+                      )
                       .class(inputVariants())
                       .attrs({
                         name: "event",
-                        disabled: custom ? "" : undefined,
+                        disabled: custom || sending ? "" : undefined,
                       })
                       .children(
                         fixtures.map((fixture) =>
@@ -662,6 +723,7 @@ export const TestEventSectionNoDeps = Html.component({
                 .children(
                   "Body",
                   h.textarea
+                    .on("input", () => TestEventSectionMessage.EditedPayload())
                     .class(
                       inputVariants({
                         class: cn("h-auto min-h-24 py-2 font-mono text-xs"),
@@ -674,41 +736,44 @@ export const TestEventSectionNoDeps = Html.component({
                       autocomplete: "off",
                       placeholder: '{"type": "…"}',
                       required: custom ? "" : undefined,
-                      disabled: custom ? undefined : "",
+                      disabled: custom && !sending ? undefined : "",
                     }),
                 ),
               // The faults as one segmented row of radios, each a name; what
               // it does is its tooltip.
               faults.length > 0 &&
-                h.fieldset.key("fault").children(
-                  h.legend
-                    .class(cn("mb-1.5 text-sm font-medium"))
-                    .children("Fault"),
-                  h.div.class(segments).children(
-                    [noFault, ...faults].map((choice) =>
-                      h.label
-                        .key(choice.fault === "" ? "none" : choice.fault)
-                        .attr("title", choice.text)
-                        .class(segment)
-                        .children(
-                          h.input
-                            .class(cn("sr-only"))
-                            .attrs({
-                              type: "radio",
-                              name: "fault",
-                              value: choice.fault,
-                            })
-                            .checked(model.fault === choice.fault)
-                            .on("change", () =>
-                              TestEventSectionMessage.ChoseFault({
-                                fault: choice.fault,
-                              }),
-                            ),
-                          choice.label,
-                        ),
+                h.fieldset
+                  .attr("disabled", sending ? "" : undefined)
+                  .key("fault")
+                  .children(
+                    h.legend
+                      .class(cn("mb-1.5 text-sm font-medium"))
+                      .children("Fault"),
+                    h.div.class(segments).children(
+                      [noFault, ...faults].map((choice) =>
+                        h.label
+                          .key(choice.fault === "" ? "none" : choice.fault)
+                          .attr("title", choice.text)
+                          .class(segment)
+                          .children(
+                            h.input
+                              .class(cn("sr-only"))
+                              .attrs({
+                                type: "radio",
+                                name: "fault",
+                                value: choice.fault,
+                              })
+                              .checked((chosen ?? "") === choice.fault)
+                              .on("change", () =>
+                                TestEventSectionMessage.ChoseFault({
+                                  fault: choice.fault,
+                                }),
+                              ),
+                            choice.label,
+                          ),
+                      ),
                     ),
                   ),
-                ),
               h.div
                 .key("send")
                 .class(cn("flex flex-col gap-3 border-t pt-4"))

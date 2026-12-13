@@ -7,10 +7,12 @@
  * a destination's signing secret, and the Overview's figure and banners.
  */
 import { SourceDelivery } from "../../src/app/pages/sources/SourceDelivery.ts";
-import { SourcesOverview } from "@durablehooks/api/Sources";
+import { SourcesOverview, verifyOf } from "@durablehooks/api/Sources";
+import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { describe, expect, test } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
+import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import { it } from "@durablehooks/testing/it";
 import {
   PreviousSecret,
@@ -60,6 +62,8 @@ import {
   CheckHeldSection,
   CheckHeldSectionMessage,
   CheckHeldSectionNoDeps,
+  ReviewHeld,
+  scopeOf,
 } from "../../src/app/pages/sources/CheckHeldSection.ts";
 import {
   doneText,
@@ -76,6 +80,8 @@ import {
 } from "../../src/app/pages/sources/SourcePage.ts";
 import {
   buildPayload,
+  consequence as consequenceOf,
+  failsCheck,
   SendTestEvent,
   TestEventSection,
   TestEventSectionMessage,
@@ -439,9 +445,9 @@ describe("a request's Verification card", () => {
       const outcomes = [
         [
           checkedAgain("verified", verdict(passed()), 1),
-          "Verified, and delivered",
+          "Verified, queued for delivery",
         ],
-        [checkedAgain("released", null, 1), "Released, and delivered"],
+        [checkedAgain("released", null, 1), "Released, queued for delivery"],
         [checkedAgain("held", verdict(failures.NoMatch)), "Still held"],
         [
           checkedAgain("notHeld", verdict(passed())),
@@ -589,7 +595,7 @@ describe("a request's Verification card", () => {
         s.loaded("request", checkedRequest(null));
         s.expect(card).toBeAbsent();
         s.expect(Locator.attr("data-slot", "checked-again")).toHaveText(
-          /Released, and delivered/,
+          /Released, queued for delivery/,
         );
       }),
   );
@@ -902,7 +908,11 @@ describe("a source's screen", () => {
         s.expect(HtmlLocator.role("link", { name: "Set secret" })).toBeAbsent();
         // With no secret to check them with, checking again would fail
         // every one: the button waits for the secret.
-        expect(Scene.children(s.view, CheckHeldSection)).toHaveLength(0);
+        const check = Scene.children(s.view, CheckHeldSection);
+        expect(check[0]?.props).toMatchObject({ offered: false });
+        s.expect(
+          HtmlLocator.role("button", { name: /^Check .* again$/ }),
+        ).toBeAbsent();
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
           "No secret",
         );
@@ -1469,7 +1479,15 @@ describe("a source's screen", () => {
         s.expect(
           Locator.inside(last, Locator.attr("data-verdict")),
         ).toBeAbsent();
-        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
+        // What the app answered stays, as the newest's own card, under the
+        // state; nothing in it calls the request verified.
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(1);
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-delivery"),
+            Locator.attr("data-verdict", "verified"),
+          ),
+        ).toBeAbsent();
       }),
   );
 
@@ -1580,8 +1598,15 @@ describe("a source's screen", () => {
           "href",
           `/env/${environmentId}/requests/${requestId(2)}`,
         );
-        // Its deliveries are not offered as proof of the new secret.
-        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
+        // What the app answered stays, below the state that says it proves
+        // nothing of the new secret.
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(1);
+        const [lead, delivered] = Locator.all(
+          s.root,
+          Locator.attr("data-slot", /^source-(waiting|delivery)$/),
+        ).map(Locator.textOf);
+        expect(lead).toMatch(/^Waiting for Stripe/);
+        expect(delivered).toMatch(/^Last from Stripe/);
         s.expect(
           Locator.inside(
             Locator.attr("data-check", "secret"),
@@ -1649,7 +1674,8 @@ describe("a source's screen", () => {
         s.expect(Locator.attr("data-slot", "previous-until")).toHaveText(
           `Accepted until ${Format.moment(until)}. Give Stripe the secret ending b7e1 before then.`,
         );
-        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
+        // What the app answered stays, below the state.
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(1);
       }),
   );
 
@@ -2290,6 +2316,7 @@ describe("sending a test event", () => {
         );
         // A custom body, sent as typed and redacted.
         s.click(payload("Custom body")).expectNone();
+        s.expect(Locator.attr("data-slot", "test-result")).toBeAbsent();
         s.fire(form, "submit", {
           entries: [
             ["event", "subscription.canceled"],
@@ -2444,6 +2471,96 @@ describe("sending a test event", () => {
   );
 
   it.effect(
+    "never promises a tampered event is held where the check does not sign the body",
+    () =>
+      Effect.gen(function* () {
+        const gitlab = source("gitlab", { verify: "gitlab" }).verify;
+        const basic = verifyOf(Presets.resolve({ as: "basic" }));
+        const stripe = source("stripe", { verify: "stripe" }).verify;
+        if (gitlab === null || basic === null || stripe === null) {
+          throw new Error("fixtures");
+        }
+        // Only an HMAC signs the body; a token or Basic check still passes.
+        expect(failsCheck(stripe, "tampered")).toBe(true);
+        expect(failsCheck(gitlab, "tampered")).toBe(false);
+        expect(failsCheck(basic, "tampered")).toBe(false);
+        // Every other fault fails whatever the check.
+        for (const fault of ["unsigned", "wrong-secret"] as const) {
+          expect(failsCheck(gitlab, fault)).toBe(true);
+          expect(failsCheck(basic, fault)).toBe(true);
+        }
+        const recipients = [{ name: "billing", listen: false }];
+        expect(
+          consequenceOf({ recipients, verify: gitlab, fault: "tampered" }),
+        ).toEqual({ _tag: "Delivers", anyway: false, passes: true });
+        expect(
+          consequenceOf({ recipients, verify: gitlab, fault: "unsigned" }),
+        ).toEqual({ _tag: "Held" });
+        expect(
+          consequenceOf({ recipients: [], verify: gitlab, fault: "tampered" }),
+        ).toEqual({ _tag: "Nowhere" });
+
+        const s = yield* HtmlScene.make(TestEventSectionNoDeps, {
+          ...props,
+          source: "gitlab",
+          verify: gitlab,
+        });
+        s.click(HtmlLocator.role("radio", { name: "Tampered" })).expectNone();
+        s.expect(consequence).toHaveText(/^Delivers to billing/);
+        s.expect(Locator.attr("data-slot", "test-fault-passes")).toHaveText(
+          /does not sign the body, so a tampered event still passes/,
+        );
+        s.expect(consequence).toHaveText(/x-durablehooks-test: true/);
+        // GitLab has no tolerance, so it is never offered Stale.
+        s.expect(HtmlLocator.role("radio", { name: "Stale" })).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "refuses a fault the form no longer offers, rather than send or drop it",
+    () =>
+      Effect.gen(function* () {
+        // Chosen while the source had a tolerance; the form now offers no
+        // Stale, as when routing changes while it is open.
+        const gitlab = source("gitlab", { verify: "gitlab" }).verify;
+        const story = yield* Story.make(TestEventSectionNoDeps, {
+          ...props,
+          source: "gitlab",
+          verify: gitlab,
+        });
+        story
+          .send(TestEventSectionMessage.ChoseFault({ fault: "stale" }))
+          .expectNone();
+        story
+          .send(
+            TestEventSectionMessage.SubmittedTestEvent({
+              payload: { _tag: "Event", event: "push" },
+              fault: "stale",
+            }),
+          )
+          .expectNone();
+        expect(story.model.fault).toBe("");
+        expect(story.model.error).toBe(
+          "That fault no longer applies. Check the form, then send again.",
+        );
+        // Sent again, it goes with no fault.
+        story
+          .send(
+            TestEventSectionMessage.SubmittedTestEvent({
+              payload: { _tag: "Event", event: "push" },
+              fault: "",
+            }),
+          )
+          .expectExact(SendTestEvent);
+        expect(story.pending[0]?.command.args).toMatchObject({ fault: null });
+        story.resolve(
+          SendTestEvent,
+          TestEventSectionMessage.FailedSendTestEvent({ message: "offline" }),
+        );
+      }),
+  );
+
+  it.effect(
     "sends one with no fault, and shows its verdict as a request's",
     () =>
       Effect.gen(function* () {
@@ -2585,6 +2702,8 @@ describe("sending a test event", () => {
         }),
       );
       expect(story.model.sent?.received.held).toBe(true);
+      story.send(TestEventSectionMessage.ChoseFault({ fault: "" }));
+      expect(story.model.sent).toBeNull();
 
       const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
       s.click(HtmlLocator.role("radio", { name: "Stale" })).expectNone();
@@ -2613,90 +2732,382 @@ describe("sending a test event", () => {
 });
 
 describe("checking a source's held requests again", () => {
+  const recipients = [
+    { name: "app", listen: true },
+    { name: "billing", listen: false },
+  ];
   const props = {
     environmentId,
     source: "stripe",
+    sender: "Stripe",
+    routingVersion: 7,
     held: "150",
+    tests: true,
+    offered: true,
+    recipients,
+    framed: false,
     pushed: false,
   };
+  const scope = (count: number, newest: number | null, more = false) => ({
+    count,
+    more,
+    newest: newest === null ? null : requestId(newest),
+  });
+  // What the server is held to: no newer than the newest reviewed, the
+  // sender's only, and exactly the destinations named.
+  const confirmed = {
+    routingVersion: 7,
+    through: requestId(9),
+    origin: "sender",
+    expect: [
+      { destination: "app", via: "listen" },
+      { destination: "billing", via: "dispatch" },
+    ],
+  } as const;
 
   it.effect(
-    "goes batch after batch, one at a time, and says what all of them did",
+    "the button opens a review read afresh, and sends nothing until it is confirmed",
     () =>
       Effect.gen(function* () {
         const story = yield* Story.make(CheckHeldSectionNoDeps, props);
         story
           .send(CheckHeldSectionMessage.ClickedCheckHeld())
-          .expectExact(CheckHeldBatch);
+          .expectExact(ReviewHeld);
         expect(story.pending[0]?.command.args).toEqual({
           environmentId,
           source: "stripe",
-          pushed: false,
+          nonce: 1,
         });
-        story
-          .resolve(
-            CheckHeldBatch,
-            CheckHeldSectionMessage.SucceededCheckHeldBatch({
-              checked: [
-                checkedAgain("verified", verdict(passed()), 1),
-                checkedAgain("held", verdict(failures.TimestampOutside)),
-              ],
-              next: requestId(5),
-            }),
-          )
-          .expectExact(CheckHeldBatch);
-        expect(story.pending[0]?.command.args).toEqual({
-          environmentId,
-          source: "stripe",
-          before: requestId(5),
-          pushed: false,
-        });
-        expect(story.model.running).toBe(true);
         story.resolve(
-          CheckHeldBatch,
-          CheckHeldSectionMessage.SucceededCheckHeldBatch({
-            checked: [checkedAgain("verified", verdict(passed()), 1)],
-            next: null,
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 1,
+            sender: scope(2, 9),
+            tests: scope(3, 12),
           }),
         );
         story.expectNone();
-        expect(story.model.running).toBe(false);
-        expect(story.model.tally).toMatchObject({
-          checked: 3,
-          verified: 2,
-          held: 1,
+        expect(story.model.review).toMatchObject({
+          _tag: "Ready",
+          includeTests: false,
+          recipients,
         });
+        // Cancel, or Escape, closes it with nothing sent.
+        story.send(CheckHeldSectionMessage.CancelledReview());
+        story.expectNone();
+        expect(story.model.review).toBeNull();
+        expect(story.model.tally).toBeNull();
+      }),
+  );
 
-        // The command that does the same is the screen's, not beside the
-        // button.
+  it.effect(
+    "the review says the count, the test events left out, and every destination by name",
+    () =>
+      Effect.gen(function* () {
         const s = yield* HtmlScene.make(CheckHeldSectionNoDeps, props);
-        s.expect(Locator.attr("data-slot", "command")).toBeAbsent();
         s.click(
           HtmlLocator.role("button", { name: "Check 150 again" }),
-        ).expectExact(CheckHeldBatch);
+        ).expectExact(ReviewHeld);
+        s.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 1,
+            sender: scope(2, 9),
+            tests: scope(3, 12),
+          }),
+        );
+        const review = Locator.attr("data-slot", "check-held-review");
+        s.expect(
+          Locator.inside(review, Locator.text("Check 2 held webhooks again?")),
+        ).toExist();
+        s.expect(Locator.attr("data-slot", "check-held-effect")).toHaveText(
+          "Each that passes queues deliveries to the handlers below. Those that fail stay held.",
+        );
+        s.expect(Locator.attr("data-slot", "check-held-recipients")).toHaveText(
+          "app via dh listen, billing",
+        );
+        s.expect(Locator.attr("data-slot", "include-tests")).toExist();
+        s.expect(Locator.text("Include 3")).toExist();
+        // Nothing is sent until the verb that repeats it is pressed.
+        s.expectNone();
+        s.click(Locator.attr("data-slot", "confirm-check-held")).expectExact(
+          CheckHeldBatch,
+        );
+        expect(s.pending[0]?.command.args).toEqual({
+          environmentId,
+          source: "stripe",
+          scope: confirmed,
+          pushed: false,
+        });
         s.resolve(
           CheckHeldBatch,
           CheckHeldSectionMessage.SucceededCheckHeldBatch({
-            checked: [
-              checkedAgain("verified", verdict(passed()), 1),
-              checkedAgain("held", verdict(failures.TimestampOutside)),
-            ],
+            checked: [],
             next: null,
           }),
-        );
-        s.expect(Locator.attr("data-slot", "checked-held")).toHaveText(
-          /Checked 2 again: 1 verified and delivered, 1 still held\.Still held: Signed 10 minutes before it arrived/,
         );
       }),
   );
 
   it.effect(
-    "stops when a batch moves nowhere, and says a failure plainly",
+    "test events go only when ticked in, and widen the bound to the newest of either",
     () =>
       Effect.gen(function* () {
         const story = yield* Story.make(CheckHeldSectionNoDeps, props);
         story
           .send(CheckHeldSectionMessage.ClickedCheckHeld())
+          .expectExact(ReviewHeld);
+        story.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 1,
+            sender: scope(2, 9),
+            tests: scope(3, 12),
+          }),
+        );
+        story.send(
+          CheckHeldSectionMessage.ToggledIncludeTests({ include: true }),
+        );
+        story
+          .send(CheckHeldSectionMessage.ConfirmedCheckHeld({ nonce: 1 }))
+          .expectExact(CheckHeldBatch);
+        expect(story.pending[0]?.command.args).toMatchObject({
+          scope: { ...confirmed, through: requestId(12), origin: null },
+        });
+        story.resolve(
+          CheckHeldBatch,
+          CheckHeldSectionMessage.SucceededCheckHeldBatch({
+            checked: [],
+            next: null,
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "only test events held: nothing is confirmed until they are ticked in",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(CheckHeldSectionNoDeps, {
+          ...props,
+          held: "0",
+        });
+        s.click(
+          HtmlLocator.role("button", { name: "Check test events again" }),
+        ).expectExact(ReviewHeld);
+        s.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 1,
+            sender: scope(0, null),
+            tests: scope(2, 4),
+          }),
+        );
+        s.expect(
+          Locator.text("Include test events to check them again"),
+        ).toExist();
+        s.expect(
+          Locator.text(
+            "None from Stripe is held. Include the test events to check them.",
+          ),
+        ).toExist();
+        s.expect(
+          Locator.attr("data-slot", "confirm-check-held"),
+        ).toHaveAttribute("disabled", "");
+        s.expectNone();
+      }),
+  );
+
+  it.effect(
+    "fails closed: destinations unread, an answer to an earlier review, a second press",
+    () =>
+      Effect.gen(function* () {
+        // Routing unread: the review says so, and offers no confirmation.
+        const unread = yield* Story.make(CheckHeldSectionNoDeps, {
+          ...props,
+          recipients: null,
+        });
+        unread
+          .send(CheckHeldSectionMessage.ClickedCheckHeld())
+          .expectExact(ReviewHeld);
+        unread.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 1,
+            sender: scope(2, 9),
+            tests: scope(0, null),
+          }),
+        );
+        expect(unread.model.review?._tag).toBe("Unreadable");
+        unread.send(CheckHeldSectionMessage.ConfirmedCheckHeld({ nonce: 1 }));
+        unread.expectNone();
+
+        // Reviewed twice: what the first read answers is not the review.
+        const story = yield* Story.make(CheckHeldSectionNoDeps, props);
+        story
+          .send(CheckHeldSectionMessage.ClickedCheckHeld())
+          .expectExact(ReviewHeld);
+        // An answer for another review than the one open changes nothing.
+        story.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 7,
+            sender: scope(40, 90),
+            tests: scope(0, null),
+          }),
+        );
+        expect(story.model.review?._tag).toBe("Reading");
+        story
+          .send(CheckHeldSectionMessage.ClickedCheckHeld())
+          .expectExact(ReviewHeld);
+        story.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 2,
+            sender: scope(2, 9),
+            tests: scope(0, null),
+          }),
+        );
+        story.send(CheckHeldSectionMessage.ConfirmedCheckHeld({ nonce: 1 }));
+        story.expectNone();
+        // Confirmed once, a second press sends nothing more.
+        story
+          .send(CheckHeldSectionMessage.ConfirmedCheckHeld({ nonce: 2 }))
+          .expectExact(CheckHeldBatch)
+          .keepPending(CheckHeldBatch);
+        story.send(CheckHeldSectionMessage.ConfirmedCheckHeld({ nonce: 2 }));
+        story.send(CheckHeldSectionMessage.ClickedCheckHeld());
+        // Still the one batch, and no review opened while it runs.
+        expect(story.pending).toHaveLength(1);
+        expect(story.model.review).toBeNull();
+        story.resolve(
+          CheckHeldBatch,
+          CheckHeldSectionMessage.SucceededCheckHeldBatch({
+            checked: [],
+            next: null,
+          }),
+        );
+      }),
+  );
+
+  test("a review whose destinations changed since it was read confirms nothing", () => {
+    const ready = {
+      _tag: "Ready" as const,
+      sender: scope(2, 9),
+      tests: scope(0, null),
+      recipients,
+      routingVersion: 7,
+      includeTests: false,
+    };
+    expect(scopeOf(ready, recipients, 7)).toEqual({
+      _tag: "Confirmable",
+      scope: confirmed,
+    });
+    expect(scopeOf(ready, recipients, 8)).toEqual({ _tag: "Changed" });
+    // A handler added: not what was confirmed.
+    expect(
+      scopeOf(ready, [...recipients, { name: "audit", listen: false }], 7),
+    ).toEqual({ _tag: "Changed" });
+    // The machine's destination now goes to its own URL.
+    expect(
+      scopeOf(
+        ready,
+        [
+          { name: "app", listen: false },
+          { name: "billing", listen: false },
+        ],
+        7,
+      ),
+    ).toEqual({ _tag: "Changed" });
+    expect(scopeOf(ready, null, null)).toEqual({ _tag: "Unknown" });
+    expect(
+      scopeOf({ ...ready, sender: scope(0, null) }, recipients, 7),
+    ).toEqual({
+      _tag: "Empty",
+    });
+  });
+
+  it.effect(
+    "goes batch after batch within the scope, and the tally says what was queued, kept once none is held",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(CheckHeldSectionNoDeps, props);
+        s.click(
+          HtmlLocator.role("button", { name: "Check 150 again" }),
+        ).expectExact(ReviewHeld);
+        s.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 1,
+            sender: scope(100, 9, true),
+            tests: scope(0, null),
+          }),
+        );
+        s.expect(Locator.text("Check 100+ held webhooks again?")).toExist();
+        s.click(Locator.attr("data-slot", "confirm-check-held")).expectExact(
+          CheckHeldBatch,
+        );
+        s.resolve(
+          CheckHeldBatch,
+          CheckHeldSectionMessage.SucceededCheckHeldBatch({
+            checked: [
+              checkedAgain("verified", verdict(passed()), 2),
+              checkedAgain("held", verdict(failures.TimestampOutside)),
+            ],
+            next: requestId(5),
+          }),
+        ).expectExact(CheckHeldBatch);
+        expect(s.pending[0]?.command.args).toEqual({
+          environmentId,
+          source: "stripe",
+          before: requestId(5),
+          scope: confirmed,
+          pushed: false,
+        });
+        s.resolve(
+          CheckHeldBatch,
+          CheckHeldSectionMessage.SucceededCheckHeldBatch({
+            checked: [
+              new RequestCheck({
+                ...checkedAgain("held", verdict(failures.NoMatch)),
+                test: true,
+              }),
+            ],
+            next: null,
+          }),
+        );
+        s.expectNone();
+        // Queued, never "delivered": what the app answered comes after.
+        s.expect(Locator.attr("data-slot", "checked-held")).toHaveText(
+          /^Checked 3 again: 1 verified and queued, 1 still held, 1 test event still held\.Still held: Signed 10 minutes before it arrived.*2 deliveries queued\. Responses show on each request\./,
+        );
+        s.expect(
+          Locator.attr("data-slot", "checked-held-requests"),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?source=stripe`,
+        );
+      }),
+  );
+
+  it.effect(
+    "a run routing refuses stops, keeps what was done, and says to review again",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(CheckHeldSectionNoDeps, props);
+        story
+          .send(CheckHeldSectionMessage.ClickedCheckHeld())
+          .expectExact(ReviewHeld);
+        story.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 1,
+            sender: scope(2, 9),
+            tests: scope(0, null),
+          }),
+        );
+        story
+          .send(CheckHeldSectionMessage.ConfirmedCheckHeld({ nonce: 1 }))
           .expectExact(CheckHeldBatch);
         story.resolve(
           CheckHeldBatch,
@@ -2705,21 +3116,36 @@ describe("checking a source's held requests again", () => {
             next: requestId(5),
           }),
         );
+        // A batch that moved nowhere stops the run.
         story.expectNone();
         expect(story.model.running).toBe(false);
 
         story
           .send(CheckHeldSectionMessage.ClickedCheckHeld())
+          .expectExact(ReviewHeld);
+        story.resolve(
+          ReviewHeld,
+          CheckHeldSectionMessage.ReadHeldReview({
+            nonce: 2,
+            sender: scope(2, 9),
+            tests: scope(0, null),
+          }),
+        );
+        story
+          .send(CheckHeldSectionMessage.ConfirmedCheckHeld({ nonce: 2 }))
           .expectExact(CheckHeldBatch);
         story.resolve(
           CheckHeldBatch,
           CheckHeldSectionMessage.FailedCheckHeldBatch({
-            message: "A secret could not be read: set it again.",
+            message:
+              "Where these webhooks go changed after you reviewed them. Nothing more was sent. Review them again.",
           }),
         );
+        story.expectNone();
         expect(story.model).toMatchObject({
           running: false,
-          error: "A secret could not be read: set it again.",
+          error:
+            "Where these webhooks go changed after you reviewed them. Nothing more was sent. Review them again.",
         });
       }),
   );

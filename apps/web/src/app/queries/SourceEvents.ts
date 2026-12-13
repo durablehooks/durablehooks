@@ -3,9 +3,16 @@
  * signature check. The server filters before pagination, so generated
  * tests cannot push either out of view. Usually the first row answers
  * both questions. When it is not verified (rejected, or not checked
- * while the source's check was removed for a while), read one older
- * verified row as the evidence, after it: the first stays the real
+ * while the source's check was removed for a while), read a few older
+ * verified rows as the evidence, after it: the first stays the real
  * newest, so "Last from" never calls an unchecked request verified.
+ *
+ * A few, not one: the newest of them may have matched a previous secret
+ * still accepted after a roll, and an older one the secret in force,
+ * which is what tells a sender that stopped verifying from one that never
+ * did (`SourceSetup.progress`). Bounded at `evidenceRows`; past that many
+ * successes with a previous secret the page reads it as never verified,
+ * the cautious side.
  */
 import { RequestListPage } from "@durablehooks/api/Verdicts";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -15,6 +22,9 @@ import * as WatchRules from "../domain/WatchRules.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 import { DeliveriesTag, VerificationTag } from "./tags.ts";
+
+/** How many older verified rows are read as evidence. */
+export const evidenceRows = 5;
 
 export class SourceEvents extends Query.Service<SourceEvents>()(
   "sources/SourceEvents",
@@ -45,7 +55,12 @@ export class SourceEvents extends Query.Service<SourceEvents>()(
           }
           const verified = yield* api.requests.list({
             params,
-            query: { ...query, verification: "verified", before: latest.next },
+            query: {
+              ...query,
+              limit: evidenceRows,
+              verification: "verified",
+              before: latest.next,
+            },
           });
           return { items: [first, ...verified.items], next: verified.next };
         }).pipe(Effect.mapError(Failure.from));

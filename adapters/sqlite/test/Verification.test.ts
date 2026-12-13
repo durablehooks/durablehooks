@@ -147,6 +147,40 @@ describe("Verification", () => {
   );
 
   it.effect(
+    "rolled to another secret ending alike: each verdict names its key by when its secret was set",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* setStripe(first);
+        yield* TestClock.adjust("1 hour");
+        const alike = "whsec_stripe_another_secret_1111";
+        yield* setStripe(alike, 86_400);
+
+        const byOld = yield* check(stripeSigned(first));
+        const byNew = yield* check(stripeSigned(alike));
+
+        // The same four characters, told apart by a time nothing secret is
+        // read from.
+        expect(byOld.verdict).toMatchObject({
+          _tag: "Verified",
+          key: {
+            lastFour: "1111",
+            standing: "previous",
+            setAt: DateTime.makeUnsafe(start),
+          },
+        });
+        expect(byNew.verdict).toMatchObject({
+          _tag: "Verified",
+          key: {
+            lastFour: "1111",
+            standing: "current",
+            setAt: DateTime.makeUnsafe(start + 3_600_000),
+          },
+        });
+      }).pipe(Effect.provide(VerificationTestLayer)),
+  );
+
+  it.effect(
     "a wrong signature fails for NoMatch, naming each secret tried",
     () =>
       Effect.gen(function* () {

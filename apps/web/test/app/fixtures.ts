@@ -360,6 +360,7 @@ export const source = (
     readonly secret?: SourceOverview["secret"];
     readonly counts?: Partial<SourceOverview["counts"]>;
     readonly heldNow?: SourceOverview["heldNow"];
+    readonly heldFromSender?: SourceOverview["heldFromSender"];
     readonly lastFailure?: SourceOverview["lastFailure"];
     readonly destinations?: ReadonlyArray<string>;
     readonly inRouting?: boolean;
@@ -393,6 +394,7 @@ export const source = (
     },
     lastFailure: overrides.lastFailure ?? null,
     heldNow: overrides.heldNow ?? { count: 0, more: false },
+    heldFromSender: overrides.heldFromSender ?? null,
   });
 
 /** A secret's state, set an hour before `now`, ending `lastFour`. */

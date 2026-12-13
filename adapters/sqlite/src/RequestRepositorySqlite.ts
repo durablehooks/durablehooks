@@ -71,6 +71,7 @@ import {
   deliveries,
   issueDeliveries,
   requests,
+  routing,
   requestStats,
   usageHours,
 } from "./schema.ts";
@@ -331,7 +332,9 @@ export const lastFailureQuery = (db: Database["Service"], source: string) =>
 export const heldQuery = (query: {
   readonly limit: number;
   readonly before: RequestId | undefined;
+  readonly through?: RequestId | undefined;
   readonly source: string | undefined;
+  readonly origin?: RequestOrigin | undefined;
 }) => {
   const index =
     query.source === undefined ? sql`requests_held` : sql`requests_held_source`;
@@ -339,26 +342,41 @@ export const heldQuery = (query: {
     query.source === undefined ? sql`` : sql` AND source = ${query.source}`;
   const before =
     query.before === undefined ? sql`` : sql` AND id < ${query.before}`;
+  const through =
+    query.through === undefined ? sql`` : sql` AND id <= ${query.through}`;
   return sql<{ id: string }>`
     SELECT id FROM requests INDEXED BY ${index}
-    WHERE ${heldCondition}${source}${before}
+    WHERE ${heldCondition}${source}${before}${through}${heldOrigin(query.origin)}
     ORDER BY id DESC
     LIMIT ${query.limit}
   `;
 };
 
 /**
- * The statement that counts a source's held requests, stopping at
- * `limit`, as `DeliveryRepositorySqlite.countQuery` does: exported so its
- * plan can be checked.
+ * A held request's origin, as a condition: the sender's (not a test
+ * event) or a test event's. Read off each row the held index gives, as
+ * the requests list reads `origin`: held requests are few beside all.
+ */
+const heldOrigin = (origin: RequestOrigin | undefined) =>
+  origin === undefined
+    ? sql``
+    : origin === "test"
+      ? sql` AND test = 1`
+      : sql` AND test = 0`;
+
+/**
+ * The statement that counts a source's held requests, of `origin` when
+ * given, stopping at `limit`, as `DeliveryRepositorySqlite.countQuery`
+ * does: exported so its plan can be checked.
  */
 export const heldCountQuery = (query: {
   readonly source: string;
   readonly limit: number;
+  readonly origin?: RequestOrigin | undefined;
 }) => sql<{ count: number }>`
   SELECT count(*) AS count FROM (
     SELECT 1 FROM requests INDEXED BY requests_held_source
-    WHERE ${heldCondition} AND source = ${query.source}
+    WHERE ${heldCondition} AND source = ${query.source}${heldOrigin(query.origin)}
     ORDER BY id DESC
     LIMIT ${query.limit}
   )
@@ -772,14 +790,20 @@ export const layer = Layer.effect(
     const held = Effect.fn("RequestRepository.held")(function* (query: {
       readonly limit: number;
       readonly before: RequestId | undefined;
+      readonly through?: RequestId | undefined;
       readonly source: string | undefined;
+      readonly origin?: RequestOrigin | undefined;
     }) {
       const rows = yield* decodeIdRows(yield* db.all(heldQuery(query)));
       return rows.map((row) => row.id);
     }, failAs("RequestRepository.held"));
 
     const heldCount = Effect.fn("RequestRepository.heldCount")(
-      function* (query: { readonly source: string; readonly limit: number }) {
+      function* (query: {
+        readonly source: string;
+        readonly limit: number;
+        readonly origin?: RequestOrigin | undefined;
+      }) {
         const rows = yield* db.all<{ count: number }>(heldCountQuery(query));
         return yield* decodeCount(rows[0]?.count ?? 0);
       },
@@ -787,6 +811,7 @@ export const layer = Layer.effect(
     );
 
     const recheck = Effect.fn("RequestRepository.recheck")(function* (input: {
+      readonly routingVersion?: number | undefined;
       readonly request: ReceivedRequestSummary;
       readonly verification: Verification | null;
       readonly deliveries: ReadonlyArray<Delivery>;
@@ -800,6 +825,15 @@ export const layer = Layer.effect(
       const released = !isHeld(input.verification);
       return yield* db.transaction((tx) =>
         Effect.gen(function* () {
+          // The judge can yield while reading keys. Compare in the write
+          // transaction so even a same-name URL edit invalidates review.
+          if (input.routingVersion !== undefined) {
+            const [current] = yield* tx
+              .select({ version: routing.version })
+              .from(routing);
+            if ((current?.version ?? 0) !== input.routingVersion)
+              return "routingChanged" as const;
+          }
           const updated = yield* tx
             .update(requests)
             .set({

@@ -31,6 +31,13 @@
  *   destination's response (`SourceDelivery.ts`), once it is the one
  *   that verified. A success before a roll certifies nothing now.
  *
+ * What the app answered is evidence whatever the signature said: the
+ * sender's newest, when it was delivered (not checked, failed under
+ * report mode, from before the secret, signed with a previous one), keeps
+ * its delivery card, under the state that says what its verdict means,
+ * and never called verified by it. A source that does not verify leads
+ * with it, then what to add to verify.
+ *
  * The head's word is read from the same evidence
  * (`SourceSetup.standingOnScreen`), never from the day's counts, which
  * include test events: faults sent on purpose never make it Failing, and
@@ -40,7 +47,13 @@
  * as it is the work:
  * its last failures, with **Check N again** (`CheckHeldSection`) once there
  * is a secret to check with. Failures that hold nothing are history, at the
- * foot. In report mode, the lines that hold failures instead. A source
+ * foot; a failures read that failed is said there too, rather than look
+ * like nothing failed. **Check N again** reviews before it sends, and is
+ * kept alive (`h.keepAlive`) wherever it is drawn, and drawn on its own
+ * when the failures are not, so a run and its tally outlive the held
+ * count falling to none. The held count is the sender's, never test
+ * events' (`SourceSetup.senderHeld`). In report mode, the lines that hold
+ * failures instead. A source
  * that does not verify is told what to add to the config file, and the
  * command that applies it: verification is routing, and this screen never
  * changes it.
@@ -68,7 +81,7 @@ import type { SourceOverview } from "@durablehooks/api/Sources";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
@@ -397,7 +410,8 @@ export const SourcePageNoDeps = Html.component({
             ),
           ),
           CardContent(h, { class: cn("flex flex-col gap-3") }).children(
-            earlier !== undefined && requestLine(earlier, earlierText(earlier)),
+            earlier !== undefined &&
+              requestLine(earlier, earlierText(secret, earlier)),
             progress.tests &&
               h.p
                 .attr("data-slot", "test-explanation")
@@ -415,12 +429,22 @@ export const SourcePageNoDeps = Html.component({
      * the secret in force: a failure, a success with a secret since
      * replaced (history, never proof of this one), or not checked.
      */
-    const earlierText = (earlier: RequestListEntry) => {
+    const earlierText = (
+      secret: NonNullable<SourceOverview["secret"]>,
+      earlier: RequestListEntry,
+    ) => {
       const key = SourceSetup.matchedKey(earlier);
+      const before =
+        DateTime.toEpochMillis(earlier.receivedAt) <
+        DateTime.toEpochMillis(secret.setAt);
+      // A success with a secret no longer accepted (its overlap ended, or
+      // another ending alike): when it was checked is not inferred.
       return earlier.verification?.status === "failed"
         ? "Failed before this secret was set"
         : earlier.verification?.status === "verified"
-          ? `Verified with ending ${key ?? "…"}, before this secret was set`
+          ? before
+            ? `Verified with ending ${key ?? "…"}, before this secret was set`
+            : `Verified with an older secret ending ${key ?? "…"}`
           : "Not checked";
     };
 
@@ -638,6 +662,39 @@ export const SourcePageNoDeps = Html.component({
         );
     };
 
+    /**
+     * **Check N again**, kept alive wherever it is drawn: inside the
+     * failures' card, or on its own when that is not drawn, so a run and
+     * what it did outlive the count falling to none. Report mode, and a
+     * source that no longer verifies, hold nothing new, but what was held
+     * before is still held. With no secret to check them with, every one
+     * would fail again: the secret's step comes first.
+     */
+    const checkHeld = (source: SourceOverview, framed: boolean) => {
+      const fromSender = SourceSetup.senderHeld(source);
+      return h.keepAlive((s) =>
+        CheckHeldSection(s, {
+          key: "check-held",
+          props: {
+            environmentId,
+            source: name,
+            sender: SourceSetup.providerOf(source.verify),
+            held: `${Format.count(fromSender.count)}${fromSender.more ? "+" : ""}`,
+            tests: source.heldNow.count > fromSender.count,
+            offered:
+              (source.verify === null || source.secret !== null) &&
+              (source.verify?.mode === "enforce" || source.heldNow.count > 0),
+            routingVersion: AsyncResult.isSuccess(h.queries.routing)
+              ? h.queries.routing.value.version
+              : null,
+            recipients: recipientsOf(source),
+            framed,
+            pushed,
+          },
+        }),
+      );
+    };
+
     // Its last failures, held or delivered anyway, each row marked which.
     // How many are held is the head's standing and the button's, so the
     // title carries no count.
@@ -661,20 +718,7 @@ export const SourcePageNoDeps = Html.component({
               )
               .children("See all"),
           ),
-          // Report mode, and a source that no longer verifies, hold
-          // nothing new, but what was held before is still held. With no
-          // secret to check them with, every one would fail again: the
-          // secret's step comes first.
-          (source.verify === null || source.secret !== null) &&
-            (source.verify?.mode === "enforce" || source.heldNow.count > 0) &&
-            CheckHeldSection(h, {
-              props: {
-                environmentId,
-                source: name,
-                held: SourceSetup.heldCount(source),
-                pushed,
-              },
-            }),
+          checkHeld(source, false),
           AsyncResult.match(h.queries.failures, {
             onInitial: () => Loading(h, { shape: "table" }),
             onFailure: (failed) => Problem(h, failureOf(failed)),
@@ -701,6 +745,19 @@ export const SourcePageNoDeps = Html.component({
             .map(([name]) => name)
         : [],
     );
+    /**
+     * Where routing sends the source now, by name and whether `dh listen`
+     * takes it: `null` while routing cannot be read, so nothing that sends
+     * is confirmed on a guess.
+     */
+    const recipientsOf = (source: SourceOverview) =>
+      AsyncResult.isSuccess(h.queries.routing)
+        ? source.destinations.map((destination) => ({
+            name: destination,
+            listen: listeners.has(destination),
+          }))
+        : null;
+
     const facts = (source: SourceOverview, showLatest: boolean) =>
       Details(h).children(
         // The newest webhook from the provider, never a test event: its
@@ -890,13 +947,17 @@ export const SourcePageNoDeps = Html.component({
         verify !== null && items !== undefined
           ? SourceSetup.progress(source, items)
           : undefined;
+      // What the app answered for the sender's newest is evidence whatever
+      // its verdict, once it was delivered: it leads only once verified
+      // with the secret in force; otherwise it follows the state that says
+      // what its verdict means.
       const delivery =
-        newest !== undefined &&
-        !newest.held &&
-        source.destinations.length > 0 &&
-        (verify === null || (progress?._tag === "Verified" && progress.proven))
+        newest !== undefined && !newest.held && source.destinations.length > 0
           ? newest
           : undefined;
+      const deliveryLeads =
+        delivery !== undefined &&
+        (verify === null || (progress?._tag === "Verified" && progress.proven));
       // The address goes in its step while that is open, and is said once.
       const addressInStep =
         progress?._tag === "NeedsSecret" && !progress.arrived;
@@ -921,14 +982,23 @@ export const SourcePageNoDeps = Html.component({
       // The request the lead names, which the failures do not repeat.
       const shown =
         progress?._tag === "Rejected" ? progress.newest.id : undefined;
-      // Failures that hold nothing are history, said only if there are any.
+      // Failures that hold nothing are history, said only if there are any;
+      // with a check configured, a failures read that failed is said too,
+      // rather than look like nothing failed.
       const history =
         !attention &&
-        AsyncResult.isSuccess(h.queries.failures) &&
-        h.queries.failures.value.items.length > 0;
+        ((AsyncResult.isSuccess(h.queries.failures) &&
+          h.queries.failures.value.items.length > 0) ||
+          (verify !== null && AsyncResult.isFailure(h.queries.failures)));
       const secret = source.secret;
       const lead = () => {
-        if (verify === null) return notVerifying().key("setup");
+        if (verify === null) {
+          return [
+            delivery !== undefined &&
+              deliveredTo(source, delivery).key("delivered"),
+            notVerifying().key("setup"),
+          ];
+        }
         if (progress === undefined) return false;
         switch (progress._tag) {
           case "NeedsSecret":
@@ -952,11 +1022,18 @@ export const SourcePageNoDeps = Html.component({
             );
           case "Verified":
             return (
+              deliveryLeads &&
               delivery !== undefined &&
               deliveredTo(source, delivery).key("delivered")
             );
         }
       };
+      // The sender's newest, delivered, under a state that does not call
+      // it verified: what the app answered stays on the screen.
+      const deliveredAfterLead =
+        verify !== null && !deliveryLeads && delivery !== undefined
+          ? deliveredTo(source, delivery).key("delivered")
+          : false;
       // The newest from the sender in the facts, where nothing above says
       // it: not while waiting or failing, whose card links it.
       const latestInFacts =
@@ -1042,9 +1119,13 @@ export const SourcePageNoDeps = Html.component({
                 progress?._tag === "Verified" &&
                 held(source).key("failures"),
               lead(),
+              deliveredAfterLead,
               attention &&
                 progress?._tag !== "Verified" &&
                 held(source, shown).key("failures"),
+              // Neither failures card drawn: the check on its own, so what
+              // a run did stays.
+              !attention && !history && checkHeld(source, true),
               verify?.mode === "report" &&
                 (standing.fix !== null || progress !== undefined) &&
                 reportMode(source).key("report"),

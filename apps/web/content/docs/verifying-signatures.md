@@ -179,7 +179,8 @@ Once it has a secret, and until a webhook from Stripe verifies with it,
 **Waiting for Stripe** comes first. Only a webhook that verified with the
 secret in force counts: after you roll the secret, one that verified
 before is shown as history (**Verified with ending 9f2c, before this
-secret was set**), and the screen waits again. A provider you connected with **Sign
+secret was set**), and the screen waits again, even if the new secret
+ends in the same four characters. A provider you connected with **Sign
 in with Polar** lands here, with its endpoint already registered. If
 nothing arrives, open **Check the endpoint at Stripe**: one endpoint
 there sends to the source's address, its signing secret ends with the
@@ -309,12 +310,19 @@ source now.
   secret and check again** once a secret you tested there passes. The
   secret it replaces is still accepted for a day, as when you roll one.
 - **Everything a source holds:** **Check N again** on the source's
-  screen, under **Held**. It goes through every held
-  webhook a batch at a time and says what came of them in one line, such
-  as `Checked 50 again: 50 verified and delivered.`
+  screen, under **Held**. Nothing is sent until you confirm: it first
+  shows how many it will check, whether test events are included (off
+  unless you tick them), and the destinations each that passes is sent
+  to now. **Cancel** is focused, and Escape cancels. Once you confirm it
+  goes through them a batch at a time and says what came of them in one
+  line, such as `Checked 50 again: 50 verified and queued`. If where
+  they go changes before it runs, it sends nothing more and asks you to
+  review them again.
 
-A source that no longer verifies, or now only reports, has nothing to
-hold a webhook for: checking it again releases and delivers it. One that
+Queued means the deliveries are made; each destination's response shows
+on the request once it answers. A source that no longer verifies, or
+now only reports, has nothing to hold a webhook for: checking it again
+releases it and queues its deliveries. One that
 fails again stays held, with the reason it fails for now.
 
 :::Callout{tone="warning" title="A provider may send it again too"}
@@ -377,8 +385,10 @@ empty custom body is refused rather than replaced.
 
 Above **Send test event**, the form says what sending does before you
 send: **Delivers to** with your destinations by name, **Not routed**
-when routing sends the source nowhere, or **Held** for a fault on a
-source that enforces. Its deliveries are real: your app receives a
+when routing sends the source nowhere, or **Held** for a fault sure to
+fail on a source that enforces. **Tampered** on a token or basic
+authentication source is said to deliver, since that check does not sign
+the body. Its deliveries are real: your app receives a
 test event as it would a webhook.
 
 **Fault** sends one that fails its check on purpose, to see what that

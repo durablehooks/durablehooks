@@ -5,12 +5,21 @@
  * for the next batch and what every batch together did.
  *
  * The outcomes follow `dh requests verify`'s (`apps/cli/src/CheckAgain.ts`),
- * said shorter, a title and a line of facts: verified and delivered (or
- * sent nowhere, where no connection sends its source); released, and why;
- * still held, and why (or, where the page already gives that reason, only
- * that it failed the same way); not held, so nothing done. And for many:
- * "Checked 50 again: 50 verified and delivered.", with the reason most of
- * those still held failed for.
+ * said shorter, a title and a line of facts: verified and queued for
+ * delivery (or sent nowhere, where no connection sends its source);
+ * released, and why; still held, and why (or, where the page already gives
+ * that reason, only that it failed the same way); not held, so nothing
+ * done. And for many: "Checked 50 again: 50 verified and queued.", with the
+ * reason most of those still held failed for.
+ *
+ * A check makes deliveries; it does not make them answer. So what is said
+ * is that they were queued, never that the app received them: what each
+ * destination answered is on the request's timeline, once it has.
+ *
+ * A test event held again was made to fail on purpose, signed here: it
+ * says nothing of the source's secret, so it never asks for the secret to
+ * be set or rolled, and its reason never leads the summary of the
+ * sender's.
  *
  * The bulk endpoint answers a hundred at a time, newest first, with `next`
  * to go on from. The screen asks one batch at a time, and stops when the
@@ -75,7 +84,7 @@ export const one = (
         title:
           check.deliveries.length === 0
             ? "Verified"
-            : "Verified, and delivered",
+            : "Verified, queued for delivery",
         text: `Passed as ${Verdict.schemeTitle(verification?.scheme ?? "")} · ${given}`,
       };
     case "released":
@@ -84,7 +93,7 @@ export const one = (
         title:
           check.deliveries.length === 0
             ? "Released"
-            : "Released, and delivered",
+            : "Released, queued for delivery",
         text:
           verification === null
             ? `Its source no longer verifies · ${given}`
@@ -95,6 +104,17 @@ export const one = (
         verification === null
           ? undefined
           : Verdict.reasonOf(verification.check);
+      // A test event fails because it was made to: no remedy is asked.
+      if (check.test === true) {
+        return {
+          tone: "default",
+          title: "Still held",
+          text:
+            reason === undefined || verification === null
+              ? "Test event · failed again"
+              : `Test event · ${Verdict.reasonText(reason, verification.scheme)}`,
+        };
+      }
       return {
         tone: "destructive",
         title: "Still held",
@@ -129,8 +149,15 @@ export const Tally = Schema.Struct({
   verifiedNowhere: Schema.Int,
   releasedNowhere: Schema.Int,
   held: Schema.Int,
+  /** Of those still held, the test events, which were made to fail. */
+  heldTests: Schema.Int,
   notHeld: Schema.Int,
-  /** Of those still held, why, by the sentence, and how many each. */
+  /** The deliveries made: queued, not yet answered. */
+  queued: Schema.Int,
+  /**
+   * Of the sender's still held, why, by the sentence, and how many each.
+   * Test events are left out: their reason is the fault asked for.
+   */
   reasons: Schema.Array(
     Schema.Struct({ reason: Schema.String, count: Schema.Int }),
   ),
@@ -144,13 +171,22 @@ export const empty: Tally = {
   verifiedNowhere: 0,
   releasedNowhere: 0,
   held: 0,
+  heldTests: 0,
   notHeld: 0,
+  queued: 0,
   reasons: [],
 };
 
-/** Why a check left its request held, as one sentence, if it says. */
+/**
+ * Why a check left a request from the sender held, as one sentence, if it
+ * says. A test event's is the fault asked for, so it has none here.
+ */
 const heldReason = (check: RequestCheck): string | undefined => {
-  if (check.outcome !== "held" || check.verification === null) {
+  if (
+    check.outcome !== "held" ||
+    check.verification === null ||
+    check.test === true
+  ) {
     return undefined;
   }
   const reason = Verdict.reasonOf(check.verification.check);
@@ -186,7 +222,14 @@ export const add = (
     verifiedNowhere: tally.verifiedNowhere + nowhere("verified"),
     releasedNowhere: tally.releasedNowhere + nowhere("released"),
     held: tally.held + count("held"),
+    heldTests:
+      tally.heldTests +
+      checks.filter((check) => check.outcome === "held" && check.test === true)
+        .length,
     notHeld: tally.notHeld + count("notHeld"),
+    queued:
+      tally.queued +
+      checks.reduce((sum, check) => sum + check.deliveries.length, 0),
     reasons: [...reasons]
       .map(([reason, counted]) => ({ reason, count: counted }))
       .sort((a, b) => b.count - a.count),
@@ -208,7 +251,13 @@ export const nextFrom = (
     ? null
     : batch.next;
 
-/** What every batch together did, as the source's page says it. */
+/**
+ * What every batch together did, as the source's page says it. Deliveries
+ * are said to be queued, never delivered: the check made them, and what
+ * the app answered comes after. The reason most of the sender's still held
+ * failed for follows; test events held again are only counted, since they
+ * were made to fail.
+ */
 export const summary = (tally: Tally, source: string): Said => {
   if (tally.checked === 0) {
     return {
@@ -217,13 +266,18 @@ export const summary = (tally: Tally, source: string): Said => {
       text: "There was nothing to check again.",
     };
   }
-  // Delivered only where a connection gave it a delivery.
   const parts = [
-    [tally.verified - tally.verifiedNowhere, "verified and delivered"],
+    [tally.verified - tally.verifiedNowhere, "verified and queued"],
     [tally.verifiedNowhere, "verified and sent nowhere"],
-    [tally.released - tally.releasedNowhere, "released and delivered"],
+    [tally.released - tally.releasedNowhere, "released and queued"],
     [tally.releasedNowhere, "released and sent nowhere"],
-    [tally.held, "still held"],
+    [tally.held - tally.heldTests, "still held"],
+    [
+      tally.heldTests,
+      tally.heldTests === 1
+        ? "test event still held"
+        : "test events still held",
+    ],
     [tally.notHeld, "no longer held"],
   ] as const;
   const said = parts
@@ -231,14 +285,20 @@ export const summary = (tally: Tally, source: string): Said => {
     .map(([counted, words]) => `${counted} ${words}`)
     .join(", ");
   const [commonest] = tally.reasons;
+  const senderHeld = tally.held - tally.heldTests;
+  const queued =
+    tally.queued === 0
+      ? null
+      : `${deliveriesWord(tally.queued)} queued. Responses show on each request.`;
+  const why =
+    commonest === undefined
+      ? null
+      : senderHeld === commonest.count
+        ? `Still held: ${commonest.reason}`
+        : `Most still held: ${commonest.reason}`;
   return {
-    tone: tally.held > 0 ? "warning" : "success",
+    tone: senderHeld > 0 ? "warning" : "success",
     title: `Checked ${tally.checked} again: ${said}.`,
-    text:
-      commonest === undefined
-        ? null
-        : tally.held === commonest.count
-          ? `Still held: ${commonest.reason}`
-          : `Most still held: ${commonest.reason}`,
+    text: why === null ? queued : queued === null ? why : `${why} ${queued}`,
   };
 };

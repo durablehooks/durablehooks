@@ -104,11 +104,13 @@ describe("CheckAgain.choose", () => {
 });
 
 describe("CheckAgain.one", () => {
-  test("verified: delivered, with its deliveries", () => {
+  test("verified: queued, with its deliveries and where they answer", () => {
     expect(CheckAgain.one(check("verified", passed, [delivery]))).toBe(
-      [`Checked     ${id}  verified (stripe)`, `Deliveries  ${delivery}`].join(
-        "\n",
-      ),
+      [
+        `Checked     ${id}  verified (stripe)`,
+        `Deliveries  ${delivery}`,
+        `Queued. Responses: dh requests deliveries ${id}`,
+      ].join("\n"),
     );
   });
 
@@ -138,6 +140,7 @@ describe("CheckAgain.one", () => {
       [
         `Checked     ${id}  released (source no longer verifies)`,
         `Deliveries  ${delivery}`,
+        `Queued. Responses: dh requests deliveries ${id}`,
       ].join("\n"),
     );
     const reported = new RequestVerification({ ...noMatch, mode: "report" });
@@ -148,7 +151,18 @@ describe("CheckAgain.one", () => {
     expect(lines[1]).toBe(
       "Reason      No signature matched the secret ending 9f2c.",
     );
-    expect(lines.at(-1)).toBe(`Deliveries  ${delivery}`);
+    expect(lines.at(-2)).toBe(`Deliveries  ${delivery}`);
+  });
+
+  test("a test event still held was made to fail: no secret is asked for", () => {
+    const test = new RequestCheck({ ...check("held", noMatch), test: true });
+    const said = CheckAgain.one(test);
+    expect(said).toContain("still held");
+    expect(said).toContain(
+      "A test event made to fail; there is nothing to fix.",
+    );
+    expect(said).not.toContain("dh secrets set");
+    expect(CheckAgain.anyHeld([test])).toBe(false);
   });
 
   test("released to nowhere: nothing is said to have been delivered", () => {
@@ -178,7 +192,10 @@ describe("CheckAgain.summary", () => {
       check("verified", passed, [delivery]),
     );
     expect(CheckAgain.summary(all, Option.some("stripe"))).toBe(
-      "Checked 50 again: 50 verified and delivered",
+      [
+        "Checked 50 again: 50 verified and queued",
+        "50 deliveries queued. Responses: dh deliveries list",
+      ].join("\n"),
     );
     expect(CheckAgain.anyHeld(all)).toBe(false);
   });
@@ -193,14 +210,15 @@ describe("CheckAgain.summary", () => {
     ];
     expect(CheckAgain.summary(all, Option.none())).toBe(
       [
-        "Checked 5 again: 1 verified and delivered, 1 released and delivered, 3 still held",
+        "Checked 5 again: 1 verified and queued, 1 released and queued, 3 still held",
+        "2 deliveries queued. Responses: dh deliveries list",
         "Most still held: No signature matched the secret ending 9f2c. Each Stripe",
         "  endpoint has its own secret, test mode and live mode differ, and `stripe",
         "  listen` signs with a secret of its own.",
       ].join("\n"),
     );
     expect(CheckAgain.anyHeld(all)).toBe(true);
-    // Delivered only where a connection gave it a delivery.
+    // Queued only where a connection gave it a delivery.
     expect(
       CheckAgain.summary(
         [check("verified", passed), check("released", null)],
@@ -209,6 +227,24 @@ describe("CheckAgain.summary", () => {
     ).toBe(
       "Checked 2 again: 1 verified and sent nowhere, 1 released and sent nowhere",
     );
+  });
+
+  test("test events still held are counted apart, and never lead the reason", () => {
+    const test = new RequestCheck({ ...check("held", noSecret), test: true });
+    const all = [check("held", noMatch), test, test];
+    expect(CheckAgain.summary(all, Option.none())).toBe(
+      [
+        "Checked 3 again: 1 still held, 2 test events still held",
+        "Most still held: No signature matched the secret ending 9f2c. Each Stripe",
+        "  endpoint has its own secret, test mode and live mode differ, and `stripe",
+        "  listen` signs with a secret of its own.",
+      ].join("\n"),
+    );
+    expect(CheckAgain.summary([test], Option.none())).toBe(
+      "Checked 1 again: 1 test event still held",
+    );
+    expect(CheckAgain.anyHeld([test, test])).toBe(false);
+    expect(CheckAgain.anyHeld(all)).toBe(true);
   });
 
   test("nothing held, nothing to check", () => {

@@ -239,17 +239,22 @@ secret is fixed:
 ```
 $ dh requests verify --failed --source stripe
 → acme-prod (env_01J...) at https://api.durablehooks.dev
-Checked 50 again: 50 verified and delivered
+Checked 50 again: 50 verified and queued
+50 deliveries queued. Responses: dh deliveries list
 ```
 
 `dh requests verify <id>` checks one and says what came of it (verified
-and delivered, with its deliveries, or sent nowhere where no connection
-sends its source; released, and why; still held, with
-the reason, its hint and the command that sets the secret; or not held,
-with nothing done). `--failed` goes batch after batch until none is left,
-then says the one line above, with how many are still held and the reason
-most of them failed for. Either exits 1 while anything it checked is
-still held. `dh send`, `dh requests get` and a refused replay name the
+and queued, with its deliveries and `dh requests deliveries <id>` for
+their responses, or sent nowhere where no connection sends its source;
+released, and why; still held, with the reason, its hint and the command
+that sets the secret; or not held, with nothing done). Queued, never
+delivered: checking again makes the deliveries, and the destination's
+answer comes after. `--failed` goes batch after batch until none is
+left, then says the line above, with how many are still held and the
+reason most of them failed for. A test event still held failed as it
+was made to: it is counted apart, never leads that reason and never asks
+for a secret. Either exits 1 while a request from the sender it checked
+is still held. `dh send`, `dh requests get` and a refused replay name the
 command wherever they say a request is held.
 
 **Rolling a secret.** `dh secrets roll stripe --keep 24h` takes the new
@@ -352,14 +357,22 @@ signatures until the old one ends.
   the sender has reached it), and the secret set (the secret's form
   itself, with the preset's `foundAt`, and what becomes of every webhook
   until then), the last step reached once there is a secret. Only a
-  webhook whose check matched the secret in force (by its last four, as
-  a check names a key: `SourceSetup.proofOf`) certifies it; one that
+  webhook whose check matched the secret in force certifies it
+  (`SourceSetup.proofOf`). A check names the key it matched by its last
+  four and by when its secret was set (`KeyLabel.setAt`), which nothing
+  secret can be read from, so a roll to another secret ending in the
+  same four characters is told apart; a held request checked again with
+  the secret in force counts whenever it arrived. A verdict stored before
+  checks said when, named by its last four alone, counts only if it
+  arrived after the secret in force was set; one that
   verified before a roll is history, since the provider may never have
   been given the new secret. With a secret and nothing from the sender
   verified with it, **Waiting for <provider>**, live, with the sender's
   newest linked when it came before the current secret was set (a
   rejection then says nothing of this one; a success with a secret since
-  replaced is **Verified with ending ..., before this secret was set**),
+  replaced is **Verified with ending ..., before this secret was set**, or
+  **Verified with an older secret ending ...** when it arrived since, with
+  a kept secret whose overlap has ended or one ending alike),
   and folded under it **Check the endpoint at <provider>**: checks true whether it
   was connected by sign-in or by hand (one endpoint there sends to this
   address, where the provider lists its endpoints, its secret's last four,
@@ -376,17 +389,33 @@ signatures until the old one ends.
   it is checked with, and test events are said apart while waiting. The
   head is read from the same evidence (`SourceSetup.standingOnScreen`),
   never from the day's counts: faults sent on purpose never make it
-  **Failing**, and requests held now that are all test events (every one
-  among the newest failures read, `SourceSetup.heldOnlyTests`; any not
-  seen is taken as real) never make it **Held** or lead the screen, but
+  **Failing**, and requests held now that are all test events (the overview's
+  `heldFromSender` is 0, `SourceSetup.heldOnlyTests`; from a server that
+  does not say it, every one among the newest failures read, and any not
+  seen is taken as real) never make it **Held** or lead the screen, and
+  **Held N** counts the sender's alone, but
   stay at the foot marked **Test**. What the sender's webhooks hold comes
   straight after the lead,
   and ahead of a verified newest, since releasing it is the work: its last
   failures, the five newest, with **See all** to the Requests list
   narrowed to the source and `verification=failed`, and **Check N
-  again** once there is a secret to check with, which runs the bulk
-  endpoint a batch at a time and says the batches' sum in one line, as
-  `dh requests verify --failed` does. Failures that hold nothing are
+  again** once there is a secret to check with. It opens a confirmation
+  and sends nothing yet: it reads the held ones afresh and says how many
+  (from the sender, and whether test events are included, a checkbox
+  left off), where each that passes is sent now by name (`via dh listen`
+  for one reached that way), that those that fail stay held, and offers
+  **Cancel**, focused first (Escape is Cancel), and **Check again**,
+  which is disabled until routing is read and agrees with what was read
+  of the held ones. Confirmed, it runs the bulk endpoint a batch at a
+  time with the scope it showed (`through` the newest reviewed, `origin`,
+  `expect` the destinations named and `routingVersion` when review opened), so a webhook held since, or a
+  test event left out, is not taken, and a batch that would go anywhere
+  else is refused whole (`CheckAgainScopeChanged`, nothing written) and
+  the dialog asks for a review again. It says the batches' sum in one
+  line, as `dh requests verify --failed` does, with deliveries
+  **queued** rather than delivered, and **See requests** for their
+  responses; the line stays after the last one is released. With only
+  test events held it reads **Check test events again**. Failures that hold nothing are
   history at the foot, and none is no card. What only setup needs folds
   away with a control that stays: **Send test event**, only once it can
   be signed (a verifying source with no secret would send it unsigned,
@@ -692,8 +721,8 @@ with `deliveries=none`; narrowed by both, the list is the held ones.
 
 ### Checking again
 
-`verifyRequest(id)` and `verifyRequests({ source, before })` in the
-object. The rules are the delivery context's (`Rechecks`); the check is
+`verifyRequest(id)` and `verifyRequests({ source, before, through,
+origin, expect, routingVersion })` in the object. The rules are the delivery context's (`Rechecks`); the check is
 the object's, given to it as a `Judge`, as `receive` is given a verdict:
 
 - A held request is checked with what routing says of its source now and
@@ -721,6 +750,21 @@ the object's, given to it as a `Judge`, as `receive` is given a verdict:
   held. It judges every request of its batch before it writes any, so a
   secret or the key that cannot be read fails the call with nothing
   changed, as the single form does.
+- A scope a person confirmed is enforced here, not trusted to the
+  screen: `through` takes only requests up to the newest one reviewed
+  (identifiers sort by arrival), `origin` only the sender's or only test
+  events, and `expect` the destinations, each with how it is reached
+  (its URL or `dh listen`), a passing request may be given deliveries
+  to. A batch in which any request would be verified or released to
+  others, more, fewer or reached another way, fails whole with
+  `CheckAgainScopeChanged` (409) before anything is written. The dashboard also pins
+  `routingVersion` when the review opens. Each write checks that version
+  inside its transaction, so even a URL edit under the same name stops
+  the run. If it changes between writes, the page ends at the last
+  committed request so those deliveries are announced and counted once.
+  The next page uses the original version. No destination URL enters
+  the review.
+  `dh` sends no scope.
 - Counts: the activity's `held` stays what was held when it arrived (the
   chart counts what happened when it happened), and is not rewritten. The
   sources' overview says how many of a source's requests are held now
@@ -1135,7 +1179,9 @@ Two groups in `packages/api/src/Api.ts`, above
   name, title and secret description, the mode, `toleranceSeconds`,
   `goesStale`) or `null`, `secret` (last four, set when and by whom, each
   previous one's end) or `null`, `counts` over the day (`received`,
-  `verified`, `failed`, `held`, `unchecked`), `heldNow` and `lastFailure`
+  `verified`, `failed`, `held`, `unchecked`), `heldNow`, `heldFromSender`
+  (as `heldNow`, test events left out; `null` from an older object) and
+  `lastFailure`
   (the request, when, the reason's tag, whether held) whenever it was. The
   object answers it in one call (`sources`), reading routing, the secrets
   and the counts at one moment; it decrypts nothing.
@@ -1146,12 +1192,13 @@ Two groups in `packages/api/src/Api.ts`, above
 - `POST .../requests/:requestId/verify` answers `RequestCheck`
   (`CheckAgain.ts`): `requestId`, `source`, `outcome` (`verified`,
   `released`, `held` or `notHeld`), `verification` as stored now or
-  `null`, and the `deliveries` this check made. `POST .../requests/verify`
-  takes `{ source?, before? }` and answers `RequestChecks`: `checked`,
-  newest first, and `next`.
+  `null`, the `deliveries` this check made (queued, not yet answered), and
+  `test` for a test event. `POST .../requests/verify` takes `{ source?,
+before?, through?, origin?, expect?, routingVersion? }` and answers `RequestChecks`:
+  `checked`, newest first, and `next`.
 - Errors: `InvalidVerify` (400) and `InvalidSecret` (400), `TooManySecrets`
-  (409), `RequestHeld` (409), `TestEventRefused` and `EnvironmentPaused`
-  (409), `SecretNotFound` and `DestinationNotFound` (404),
+  (409), `RequestHeld` (409), `CheckAgainScopeChanged` (409),
+  `TestEventRefused` and `EnvironmentPaused` (409), `SecretNotFound` and `DestinationNotFound` (404),
   `SecretUnreadable` (500), and a secrets key that cannot be read as 503
   (`Unavailable.ts`).
 

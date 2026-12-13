@@ -104,21 +104,26 @@ export class RequestRepository extends Context.Service<
 
     /**
      * The held requests (failed under `enforce`), newest first, no more
-     * than `limit`: older than `before`, and from `source`, when given.
+     * than `limit`: older than `before`, no newer than `through`, from
+     * `source`, and of `origin` (the sender's, or test events), when given.
      */
     readonly held: (query: {
       readonly limit: number;
       readonly before: RequestId | undefined;
+      readonly through?: RequestId | undefined;
       readonly source: string | undefined;
+      readonly origin?: RequestOrigin | undefined;
     }) => Effect.Effect<ReadonlyArray<RequestId>, PersistenceError>;
 
     /**
-     * How many requests from `source` are held now, but no more than
-     * `limit`: the count stops there, never reading on.
+     * How many requests from `source` are held now, of `origin` when
+     * given, but no more than `limit`: the count stops there, never
+     * reading on.
      */
     readonly heldCount: (query: {
       readonly source: string;
       readonly limit: number;
+      readonly origin?: RequestOrigin | undefined;
     }) => Effect.Effect<number, PersistenceError>;
 
     /**
@@ -132,12 +137,13 @@ export class RequestRepository extends Context.Service<
      * none of it is.
      */
     readonly recheck: (input: {
+      readonly routingVersion?: number | undefined;
       readonly request: ReceivedRequestSummary;
       readonly verification: Verification | null;
       readonly deliveries: ReadonlyArray<Delivery>;
       readonly events: ReadonlyArray<DeliveryEvent>;
       readonly at: DateTime.Utc;
-    }) => Effect.Effect<boolean, PersistenceError>;
+    }) => Effect.Effect<boolean | "routingChanged", PersistenceError>;
 
     /**
      * Deletes the oldest requests that have aged out (`Retention.ts`):

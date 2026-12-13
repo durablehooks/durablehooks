@@ -25,9 +25,8 @@
  *   which a Standard Webhooks check accepts with the destination's secret
  *   from `dh secrets reveal`; and marked `x-durablehooks-verified: true`.
  * - Once the secret is right, `dh requests verify --failed` checks every
- *   held one again and says so in one line ("Checked 1 again: 1 verified
- *   and delivered."), and what arrives verifies with the secret the app
- *   has.
+ *   held one again and says what it queued ("Checked 1 again: 1 verified
+ *   and queued"), and what arrives verifies with the secret the app has.
  * - `dh trigger stripe --list` lists Stripe's events with what each is.
  * - `dh trigger stripe payment_intent.succeeded` is received verified and
  *   delivered, and arrives as a Stripe test-mode event, signed for the
@@ -228,7 +227,9 @@ journey(
     expect(`${reset.stdout}${reset.stderr}`).not.toContain(endpointSecret);
     const checked = yield* dh.run("requests", "verify", "--failed");
     expect(checked.code).toBe(0);
-    expect(checked.stdout).toBe("Checked 1 again: 1 verified and delivered\n");
+    expect(checked.stdout).toBe(
+      "Checked 1 again: 1 verified and queued\n1 delivery queued. Responses: dh deliveries list\n",
+    );
     const released = yield* acme.received(receiver, {
       wait: 2,
       timeout: 30_000,

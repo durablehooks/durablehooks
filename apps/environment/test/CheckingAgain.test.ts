@@ -166,6 +166,43 @@ it.effect(
 );
 
 it.effect(
+  "a reviewed handler moved to another URL during review queues nothing until reviewed again",
+  () =>
+    Effect.gen(function* () {
+      const { h, setSecret, send } = yield* setUp;
+      const { request } = yield* send;
+      yield* setSecret(stripeSecret);
+      const scope = {
+        source: "stripe",
+        through: request.id,
+        expect: [{ destination: "app", via: "dispatch" }],
+      } as const;
+      yield* h.client.applyRouting(
+        routing({
+          sources: { stripe: { verify: "stripe" } },
+          destinations: { app: { url: urlOf("second") } },
+          connections: [{ source: "stripe", destination: "app" }],
+        }),
+      );
+      const refused = yield* h.client
+        .verifyRequests({ ...scope, routingVersion: 1 }, "anyone")
+        .pipe(Effect.flip);
+      expect(refused._tag).toBe("CheckAgainScopeChanged");
+      h.destinations.answer(urlOf("second"), Destinations.ok);
+      const reviewed = yield* h.client.verifyRequests(
+        { ...scope, routingVersion: 2 },
+        "anyone",
+      );
+      expect(reviewed.checked[0]?.deliveries).toHaveLength(1);
+      const again = yield* h.client.verifyRequests(
+        { ...scope, routingVersion: 2 },
+        "anyone",
+      );
+      expect(again.checked).toEqual([]);
+    }),
+);
+
+it.effect(
   "every held request is checked again in one call: those that pass are delivered, and none is left held",
   () =>
     Effect.gen(function* () {

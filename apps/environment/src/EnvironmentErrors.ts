@@ -15,6 +15,7 @@ import {
 import { NothingToAlert } from "@durablehooks/alerts/application/NothingToAlert";
 import { InvalidWebhookUrl } from "@durablehooks/alerts/domain/WebhookUrl";
 import { AttemptNotFound } from "@durablehooks/delivery/application/AttemptNotFound";
+import { CheckAgainScopeChanged } from "@durablehooks/delivery/application/CheckAgainScopeChanged";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
 import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
@@ -64,6 +65,7 @@ export const environmentErrors = [
   InvalidVerify,
   InvalidSecret,
   RequestHeld,
+  CheckAgainScopeChanged,
   DeliverySending,
   DeliverySettled,
   SigningUnavailable,

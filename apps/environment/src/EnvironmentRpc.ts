@@ -81,6 +81,7 @@ import {
   RequestPage,
 } from "@durablehooks/delivery/application/RequestPage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import type { CheckAgainScopeChanged } from "@durablehooks/delivery/application/CheckAgainScopeChanged";
 import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
 import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
@@ -313,7 +314,7 @@ export interface EnvironmentRpc {
     by: string | null,
   ) => Call<
     typeof CheckedAgainBatchWire,
-    SecretsKeyUnavailable | SecretUnreadable
+    SecretsKeyUnavailable | SecretUnreadable | CheckAgainScopeChanged
   >;
 
   /**

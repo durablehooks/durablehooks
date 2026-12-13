@@ -483,6 +483,7 @@ export class Secrets extends Context.Service<
               label: new KeyLabel({
                 lastFour: stored.record.lastFour,
                 standing: stored.record.standing,
+                setAt: stored.record.setAt,
               }),
             }),
           ),

@@ -251,7 +251,7 @@ const verify = Command.make(
 ).pipe(
   Command.withShortDescription("Check held requests again"),
   Command.withDescription(
-    "Check a held request again, or every one with --failed, with the source's secret now. Each that passes is delivered",
+    "Check a held request again, or every one with --failed, with the source's secret now. Each that passes is queued for delivery",
   ),
 );
 

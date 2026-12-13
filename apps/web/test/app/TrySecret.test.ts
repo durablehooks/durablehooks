@@ -524,7 +524,7 @@ describe("the tester on a request's Verification card", () => {
           }),
         );
         s.expect(Locator.attr("data-slot", "checked-again")).toHaveText(
-          /Verified, and delivered/,
+          /Verified, queued for delivery/,
         );
       }),
     );

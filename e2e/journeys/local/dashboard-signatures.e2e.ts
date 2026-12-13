@@ -139,7 +139,7 @@ browserJourney(
       expect(setOffered).toBe(false);
 
       // The right one passes, and is set from there; the request is
-      // checked again, passes, and is delivered.
+      // checked again, passes, and is queued, then delivered.
       yield* page.fill("[data-slot=try-secret] input[name=secret]", secret);
       yield* page.click("[data-slot=try-secret] button[value=try]");
       yield* page.shows("[data-slot=tried][data-passed=true]", "20 seconds");
@@ -150,7 +150,7 @@ browserJourney(
       // of, so it is waited for.
       yield* page.shows('button[aria-label="About the secret it replaces"]');
       yield* page.click("[data-slot=try-secret] button[value=set]");
-      yield* page.says("Verified, and delivered", "20 seconds");
+      yield* page.says("Verified, queued for delivery", "20 seconds");
       yield* page.says("Passed as Stripe · 1 delivery");
       yield* page.says("ending 7c2e");
       const delivered = yield* acme.received(receiver, {

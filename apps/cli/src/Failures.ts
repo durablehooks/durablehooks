@@ -17,6 +17,7 @@ import type { DeliverySending } from "@durablehooks/delivery/application/Deliver
 import type { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import type { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
 import type { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import type { CheckAgainScopeChanged } from "@durablehooks/delivery/application/CheckAgainScopeChanged";
 import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
 import type { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
@@ -120,6 +121,7 @@ export const exitWith = (message: string) =>
 export type Failure =
   | RequestNotFound
   | RequestHeld
+  | CheckAgainScopeChanged
   | DeliveryNotFound
   | DeliverySending
   | DeliverySettled
@@ -216,6 +218,8 @@ export const handled = <A, R>(
       RequestNotFound: (error) =>
         exitWith(`No request ${error.id} in this environment.`),
       RequestHeld: (error) => exitWith(heldNotReplayed(error.id)),
+      // Only a scope sent with the check is refused, which dh sends none of.
+      CheckAgainScopeChanged: (error) => exitWith(error.message),
       DeliveryNotFound: (error) =>
         exitWith(`No delivery ${error.id} in this environment.`),
       DeliverySending: (error) => exitWith(stillSending(error.id)),

@@ -206,19 +206,31 @@ export const steps = (
 /**
  * Which secret a verified request proves, against the secret in force:
  *
- * - `current`: it matched the secret in force (its last four, labelled
- *   current when it was checked). A held request checked again with it
- *   counts, whenever it arrived: the sender signed it with that secret.
+ * - `current`: it matched the secret in force. A check names the key it
+ *   matched by when its secret was set (`KeyLabel.setAt`), which nothing
+ *   secret can be read from, so a secret rolled to another ending in the
+ *   same four characters is told apart. A held request checked again with
+ *   it counts, whenever it arrived: the sender signed it with that secret.
  * - `previous`: it arrived after the current secret was set and matched
  *   one still accepted from before the roll, so the sender has not
  *   switched yet.
- * - `earlier`: it matched a secret that is no longer the current one,
- *   checked before the roll. History, never proof of the secret now.
+ * - `earlier`: it matched a secret that is no longer the current one, or
+ *   one that cannot be told from it. History, never proof of the secret
+ *   now.
  *
- * `undefined` for a request that did not verify. A check names a key by
- * its last four only, so two secrets ending alike would read alike.
+ * A verdict stored before checks said when a secret was set names its key
+ * by the last four alone. It is taken as proof only where it cannot be an
+ * older secret ending alike: labelled current when checked, and arrived
+ * once the secret in force was set, so it was checked with that one; a
+ * held request checked again before then reads as `earlier`, the safe
+ * side, until another webhook verifies.
+ *
+ * `undefined` for a request that did not verify.
  */
 export type Proof = "current" | "previous" | "earlier";
+
+const sameMoment = (a: DateTime.Utc, b: DateTime.Utc): boolean =>
+  DateTime.toEpochMillis(a) === DateTime.toEpochMillis(b);
 
 export const proofOf = (
   secret: NonNullable<SourceOverview["secret"]>,
@@ -229,16 +241,46 @@ export const proofOf = (
   const verdict = verification.check.verdict;
   if (verdict._tag !== "Verified") return "earlier";
   const { key } = verdict;
-  if (key.standing === "current" && key.lastFour === secret.lastFour) {
-    return "current";
-  }
   const sinceSet =
     DateTime.toEpochMillis(request.receivedAt) >=
     DateTime.toEpochMillis(secret.setAt);
+  if (key.setAt !== undefined) {
+    if (key.standing === "current" && sameMoment(key.setAt, secret.setAt)) {
+      return "current";
+    }
+    const setAt = key.setAt;
+    return sinceSet &&
+      secret.previous.some((previous) => sameMoment(previous.setAt, setAt))
+      ? "previous"
+      : "earlier";
+  }
+  if (
+    key.standing === "current" &&
+    key.lastFour === secret.lastFour &&
+    sinceSet
+  ) {
+    return "current";
+  }
   return sinceSet &&
     secret.previous.some((previous) => previous.lastFour === key.lastFour)
     ? "previous"
     : "earlier";
+};
+
+/** The previous secret a verified request matched, if one is accepted. */
+const previousMatched = (
+  secret: NonNullable<SourceOverview["secret"]>,
+  request: RequestListEntry,
+) => {
+  const verdict = request.verification?.check.verdict;
+  if (verdict?._tag !== "Verified") return undefined;
+  const { key } = verdict;
+  const setAt = key.setAt;
+  return secret.previous.find((previous) =>
+    setAt === undefined
+      ? previous.lastFour === key.lastFour
+      : sameMoment(previous.setAt, setAt),
+  );
 };
 
 /** The last four of the key a verified request matched, if it did. */
@@ -332,14 +374,11 @@ export const progress = (
     };
   }
   if (proofOf(secret, newest) === "previous") {
-    const lastFour = matchedKey(newest) ?? "";
     return {
       _tag: "Previous",
       newest,
-      lastFour,
-      acceptedUntil: secret.previous.find(
-        (previous) => previous.lastFour === lastFour,
-      )?.acceptedUntil,
+      lastFour: matchedKey(newest) ?? "",
+      acceptedUntil: previousMatched(secret, newest)?.acceptedUntil,
     };
   }
   if (sent.some(proves)) {
@@ -361,16 +400,32 @@ export const setUp = (progress: Progress | undefined): boolean =>
   progress?._tag === "Verified";
 
 /**
+ * How many of a source's held requests are its sender's, as a count says
+ * it ("37", or "100+"), where the overview says (`heldFromSender`); a
+ * server before it did not, and then every held one is taken as the
+ * sender's.
+ */
+export const senderHeld = (source: SourceOverview): SourceOverview["heldNow"] =>
+  source.heldFromSender ?? source.heldNow;
+
+/**
  * Whether every request held now is a test event, so the head never says
- * `Held` for failures Durablehooks made on purpose: true only when the
- * newest failures read (`failures`, newest first) include every one held
- * now, and each held one is a test. Anything not seen is taken as real.
+ * `Held` for failures Durablehooks made on purpose. Read from the
+ * overview's count of the sender's held (`heldFromSender`), however many
+ * test events there are. From a server that does not say it: true only
+ * when the newest failures read (`failures`, newest first) include every
+ * one held now, and each held one is a test; anything not seen is taken
+ * as real.
  */
 export const heldOnlyTests = (
   source: SourceOverview,
   failures: ReadonlyArray<RequestListEntry> | undefined,
 ): boolean => {
-  if (failures === undefined || source.heldNow.count === 0) return false;
+  if (source.heldNow.count === 0) return false;
+  if (source.heldFromSender !== null) {
+    return source.heldFromSender.count === 0;
+  }
+  if (failures === undefined) return false;
   if (source.heldNow.more) return false;
   const held = failures.filter((request) => request.held);
   return (
@@ -627,9 +682,10 @@ export const standingOnScreen = (
     return { tone: "destructive", label: "Failing", fix: "open" };
   }
   if (source.heldNow.count > 0 && !heldTests) {
+    // The sender's, where the overview tells them from test events.
     return {
       tone: "warning",
-      label: `Held ${Format.capped(source.heldNow)}`,
+      label: `Held ${Format.capped(senderHeld(source))}`,
       fix: "open",
     };
   }

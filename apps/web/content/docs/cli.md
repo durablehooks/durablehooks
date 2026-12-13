@@ -584,11 +584,13 @@ and `-H` adds headers, as `dh send` takes them. It says the verdict as
 asked for.
 
 `dh requests verify` checks held webhooks again with the secrets their
-source has now, and delivers each that passes. With an id it checks one
-and says what came of it; with `--failed` (and `--source` to narrow it),
-every held one, a hundred at a time, and then one line such as
-`Checked 50 again: 50 verified and delivered`. Either exits with 1 while
-anything it checked is still held.
+source has now, and queues the deliveries of each that passes. With an
+id it checks one and says what came of it; with `--failed` (and
+`--source` to narrow it), every held one, a hundred at a time, and then
+one line such as `Checked 50 again: 50 verified and queued`. Responses
+come later: `dh requests deliveries <id>` or `dh deliveries list`. A
+test event still held is counted apart and asks for no secret. Either
+exits with 1 while a webhook from the sender it checked is still held.
 
 `dh verify` runs the service's check on your machine, with no account and
 nothing sent: `--as` the provider, the headers with `-H` and the body with

@@ -67,6 +67,12 @@ export const SourceVerdictCounts = Schema.Struct({
   lastFailure: Schema.NullOr(LastFailure),
   /** Held now, whenever they arrived. */
   heldNow: HeldNow,
+  /**
+   * Of those held now, the sender's: not test events, which Durablehooks
+   * made fail on purpose. Read only where any is held; absent from an
+   * object before it was counted.
+   */
+  heldFromSender: Schema.optionalKey(HeldNow),
 });
 export type SourceVerdictCounts = typeof SourceVerdictCounts.Type;
 

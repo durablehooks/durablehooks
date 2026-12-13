@@ -17,6 +17,7 @@ import * as SourceSetup from "../../src/app/domain/SourceSetup.ts";
 import * as Verdict from "../../src/app/domain/Verdict.ts";
 import * as VerifySnippets from "../../src/app/domain/VerifySnippets.ts";
 import * as Failure from "../../src/app/services/Failure.ts";
+import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { KeyLabel } from "@durablehooks/signatures/domain/KeyLabel";
 import { now, request, requestId, source, sourceSecret } from "./fixtures.ts";
@@ -212,10 +213,10 @@ describe("where a request's deliveries would be", () => {
 describe("what checking one request again did", () => {
   test.each([
     [
-      "verified, and delivered",
+      "verified, and queued for delivery: never said to be delivered",
       checkedAgain("verified", verdict(passed()), 2),
       "success",
-      "Verified, and delivered",
+      "Verified, queued for delivery",
       "Passed as Stripe · 2 deliveries",
     ],
     [
@@ -229,14 +230,14 @@ describe("what checking one request again did", () => {
       "released: its source no longer verifies",
       checkedAgain("released", null, 1),
       "success",
-      "Released, and delivered",
+      "Released, queued for delivery",
       "Its source no longer verifies · 1 delivery",
     ],
     [
       "released: its source now reports",
       checkedAgain("released", verdict(failures.NoMatch, "report"), 1),
       "success",
-      "Released, and delivered",
+      "Released, queued for delivery",
       "Failed as Stripe again, delivered (report mode) · 1 delivery",
     ],
     [
@@ -259,6 +260,16 @@ describe("what checking one request again did", () => {
       "default",
       "Not held, so nothing was done",
       null,
+    ],
+    [
+      "a test event still held: made to fail, so no secret is asked for",
+      new RequestCheck({
+        ...checkedAgain("held", verdict(failures.NoMatch)),
+        test: true,
+      }),
+      "default",
+      "Still held",
+      "Test event · No signature matched the secret ending 9f2c, nor the previous one ending 1a2b.",
     ],
   ] as const)("%s", (_, check, tone, title, text) => {
     expect(CheckAgain.one(check)).toEqual({ tone, title, text });
@@ -320,11 +331,17 @@ describe("checking every held request again", () => {
       checkedAgain("held", verdict(failures.TimestampOutside)),
       checkedAgain("held", verdict(failures.NoMatch)),
     ]);
-    expect(both).toMatchObject({ checked: 5, verified: 2, held: 3 });
+    expect(both).toMatchObject({
+      checked: 5,
+      verified: 2,
+      held: 3,
+      queued: 2,
+    });
+    // Queued, never delivered: what the app answered comes after.
     expect(CheckAgain.summary(both, "stripe")).toEqual({
       tone: "warning",
-      title: "Checked 5 again: 2 verified and delivered, 3 still held.",
-      text: "Most still held: Signed 10 minutes before it arrived; 5 minutes allowed.",
+      title: "Checked 5 again: 2 verified and queued, 3 still held.",
+      text: "Most still held: Signed 10 minutes before it arrived; 5 minutes allowed. 2 deliveries queued. Responses show on each request.",
     });
     expect(
       CheckAgain.summary(
@@ -335,8 +352,8 @@ describe("checking every held request again", () => {
       ),
     ).toEqual({
       tone: "success",
-      title: "Checked 1 again: 1 verified and delivered.",
-      text: null,
+      title: "Checked 1 again: 1 verified and queued.",
+      text: "1 delivery queued. Responses show on each request.",
     });
     // Delivered only where a connection gave it a delivery.
     expect(
@@ -349,8 +366,25 @@ describe("checking every held request again", () => {
         "stripe",
       ).title,
     ).toBe(
-      "Checked 3 again: 1 verified and delivered, 1 verified and sent nowhere, 1 released and sent nowhere.",
+      "Checked 3 again: 1 verified and queued, 1 verified and sent nowhere, 1 released and sent nowhere.",
     );
+    // Test events held again are counted apart, and their reason (the
+    // fault asked for) never leads, nor asks for a secret.
+    const tests = CheckAgain.add(CheckAgain.empty, [
+      new RequestCheck({
+        ...checkedAgain("held", verdict(failures.NoMatch)),
+        test: true,
+      }),
+      new RequestCheck({
+        ...checkedAgain("held", verdict(failures.NoMatch)),
+        test: true,
+      }),
+    ]);
+    expect(CheckAgain.summary(tests, "stripe")).toEqual({
+      tone: "success",
+      title: "Checked 2 again: 2 test events still held.",
+      text: null,
+    });
     expect(CheckAgain.summary(CheckAgain.empty, "stripe").title).toBe(
       "No request from stripe is held",
     );
@@ -586,6 +620,29 @@ describe("a source", () => {
       expect(SourceSetup.heldOnlyTests(faulted, undefined)).toBe(false);
     });
 
+    test("held test events past the failures read are told apart by the sender's count", () => {
+      // Six unsigned test events, more than the failures read shows.
+      const tests = source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        counts: { received: 6, failed: 6, held: 6 },
+        heldNow: { count: 6, more: false },
+        heldFromSender: { count: 0, more: false },
+      });
+      expect(SourceSetup.heldOnlyTests(tests, undefined)).toBe(true);
+      expect(on(tests, [], true).label).toBe("Awaiting verification");
+      // One from the sender among them: held, counting only the sender's.
+      const mixed = source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        heldNow: { count: 7, more: false },
+        heldFromSender: { count: 1, more: false },
+      });
+      expect(SourceSetup.heldOnlyTests(mixed, [])).toBe(false);
+      expect(SourceSetup.senderHeld(mixed)).toEqual({ count: 1, more: false });
+      expect(on(mixed, [], false).label).toBe("Held 1");
+    });
+
     test("a sender still on the previous secret after a roll is said apart", () => {
       const rolled = source("stripe", {
         verify: "stripe",
@@ -611,6 +668,23 @@ describe("a source", () => {
     // Rolled at 11:00 to the secret ending b7e1, the one ending 9f2c (which
     // the fixtures' checks matched) kept for a day, or not at all.
     const rolledFrom = new KeyLabel({ lastFour: "9f2c", standing: "previous" });
+    // Keys as checks name them now, by when their secret was set.
+    const setAtNow = DateTime.makeUnsafe("2026-11-27T11:00:00Z");
+    const currentSet = new KeyLabel({
+      lastFour: "9f2c",
+      standing: "current",
+      setAt: setAtNow,
+    });
+    const earlierAlike = new KeyLabel({
+      lastFour: "9f2c",
+      standing: "current",
+      setAt: DateTime.makeUnsafe("2026-11-01T09:00:00Z"),
+    });
+    const keptSet = new KeyLabel({
+      lastFour: "9f2c",
+      standing: "previous",
+      setAt: DateTime.makeUnsafe("2026-11-20T11:00:00Z"),
+    });
     const overlap = [
       {
         lastFour: "9f2c",
@@ -785,6 +859,77 @@ describe("a source", () => {
         rolledKeeping,
         [oldGood],
         ["Waiting", requestId(8), false],
+      ],
+      // Rolled to another secret ending in the same four: a check names
+      // its key by when it was set, so the old one never proves the new.
+      [
+        "rolled to a secret ending alike, then the sender on the old one",
+        set,
+        [request(1, { verification: verdict(passed(earlierAlike)) })],
+        ["Waiting", requestId(1), false],
+      ],
+      [
+        "rolled to a secret ending alike, then the sender on the new one",
+        set,
+        [request(1, { verification: verdict(passed(currentSet)) })],
+        ["Verified", requestId(1), true],
+      ],
+      // Held before the secret was set, then checked again with it: the
+      // sender signed it with the secret in force.
+      [
+        "held before the secret, checked again with it",
+        set,
+        [before({ verification: verdict(passed(currentSet)) })],
+        ["Verified", requestId(9), true],
+      ],
+      // Stored before checks said when a secret was set: proof only once
+      // it arrived after the secret in force was set.
+      [
+        "a check from before set times, arrived since the secret",
+        set,
+        [verified],
+        ["Verified", requestId(2), true],
+      ],
+      [
+        "a check from before set times, arrived before the secret",
+        set,
+        [before({ verification: verdict(passed()) })],
+        ["Waiting", requestId(9), false],
+      ],
+      [
+        "rolled keeping the old one, matched by when it was set",
+        rolledKeeping,
+        [request(1, { verification: verdict(passed(keptSet)) })],
+        ["Previous", requestId(1), "9f2c"],
+      ],
+      // A success with the kept secret sits between: an older one with the
+      // secret in force still says it stopped, not that it never started.
+      [
+        "verified with the new one, then the old one, then failed",
+        rolledKeeping,
+        [
+          failed,
+          request(2, { verification: verdict(passed(keptSet)) }),
+          request(3, {
+            verification: verdict(
+              passed(
+                new KeyLabel({
+                  lastFour: "b7e1",
+                  standing: "current",
+                  setAt: setAtNow,
+                }),
+              ),
+            ),
+          }),
+        ],
+        ["Rejected", requestId(1), true],
+      ],
+      // The kept secret has expired: what it verified proves nothing now.
+      [
+        "verified with the kept secret, which has since expired",
+        rolled,
+        [request(1, { verification: verdict(passed(keptSet)) })],
+        ["Waiting", requestId(1), false],
       ],
     ])("%s", (_, overview, recent, expected) => {
       expect(tagOf(overview, recent)).toEqual(expected);

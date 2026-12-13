@@ -69,7 +69,7 @@ it.effect(
         {
           source: "stripe",
           origin: "sender",
-          limit: "1",
+          limit: "5",
           verification: "verified",
           before: unchecked.id,
         },
