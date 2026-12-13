@@ -1,0 +1,121 @@
+# Deploys the GitHub to Slack dogfood Worker (`dogfood/`) to its `prod`
+# stage, only when run by hand on the current head of `main`.
+#
+#   Check    format, lint, types and unit tests of the dogfood stack alone
+#   Deploy   `bun alchemy deploy dogfood/dogfood.run.ts --stage prod`
+#
+# The stack is independent of the platform: its own Worker, D1 ledger and
+# Alchemy state, in the service's account with CI's existing credentials.
+# It never runs on push and takes no inputs, so nothing a caller types
+# reaches a command. `main`'s ruleset already requires CI through the merge
+# queue; this run refuses any commit that is not the current head of
+# `main`, so a re-run of an old run cannot put an older Worker back.
+# The platform's deploy and its rollback are deploy.yml's and stay there.
+# `dogfood/README.md` says which secrets to set and when to run it.
+name: Dogfood
+
+on:
+  workflow_dispatch:
+
+# One run at a time; a run waiting is replaced by a newer one, which
+# deploys the newer head anyway.
+concurrency:
+  group: dogfood-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+      - name: Format
+        run: bun fmt --check dogfood .github/workflows/dogfood.yml
+      - name: Lint
+        run: bun lint dogfood
+      - name: Types
+        run: bun check dogfood
+      - name: Unit tests
+        run: bun test dogfood
+
+  deploy:
+    name: Deploy
+    needs: check
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only `main` can read this environment's secrets, so a pull request (a
+    # fork's included) never sees them.
+    environment: production
+    # Never alongside another dogfood deploy, even if the group above changes.
+    concurrency:
+      group: dogfood-prod
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+      - name: Refuse anything but the current head of main
+        run: |
+          git fetch --no-tags --quiet --depth=1 origin main
+          head=$(git rev-parse FETCH_HEAD)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main is now at ${head:0:7}, not ${GITHUB_SHA:0:7}: run the workflow on main again instead of re-running this one"
+            exit 1
+          fi
+      # Every value comes from the production environment and is given to
+      # this step alone. GitHub masks each secret in the log, so the channel
+      # and environment IDs are secrets too, though neither grants access.
+      # The Slack token is the platform's bot, chosen by the owner for this
+      # Worker; the stack binds it as the Worker's own secret. The local
+      # Slack stand-in is unset: the stack refuses to deploy with it.
+      - name: Deploy
+        shell: bash
+        env:
+          # With `CI` set, Alchemy signs in to Cloudflare with these, and
+          # reads the state store's credentials from the account.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DOGFOOD_GITHUB_REPOSITORY: durablehooks/durablehooks
+          DOGFOOD_SLACK_BOT_TOKEN: ${{ secrets.DURABLEHOOKS_SLACK_BOT_TOKEN }}
+          DOGFOOD_SLACK_CHANNEL: ${{ secrets.DOGFOOD_SLACK_CHANNEL }}
+          DOGFOOD_ENVIRONMENT_ID: ${{ secrets.DOGFOOD_ENVIRONMENT_ID }}
+          DOGFOOD_SIGNING_SECRET: ${{ secrets.DOGFOOD_SIGNING_SECRET }}
+        run: |
+          unset DOGFOOD_SLACK_API_URL
+          # GitHub passes an unset secret as empty. Name what is missing,
+          # never a value, and stop before Cloudflare is touched.
+          missing=""
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID DOGFOOD_SLACK_BOT_TOKEN \
+            DOGFOOD_SLACK_CHANNEL DOGFOOD_ENVIRONMENT_ID DOGFOOD_SIGNING_SECRET; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Set these in the production environment:$missing"
+            exit 1
+          fi
+          # The Worker's address carries the account's `workers.dev`
+          # subdomain. The output is held until that is masked, then
+          # printed; a failed deploy still prints it, then fails.
+          status=0
+          bun alchemy deploy dogfood/dogfood.run.ts --stage prod --yes > "$RUNNER_TEMP/deploy.log" 2>&1 || status=$?
+          url=$(grep -oE "https://durablehooks-github-slack\.[a-z0-9-]+\.workers\.dev" "$RUNNER_TEMP/deploy.log" | tail -1 || true)
+          if [ -n "$url" ]; then
+            subdomain=$(echo "${url#https://}" | awk -F. '{ print $(NF-2) }')
+            echo "::add-mask::$subdomain"
+          fi
+          cat "$RUNNER_TEMP/deploy.log"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          if [ -z "$url" ]; then
+            echo "::error::The deploy did not print the Worker's address"
+            exit 1
+          fi

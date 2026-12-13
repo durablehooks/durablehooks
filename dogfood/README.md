@@ -13,8 +13,8 @@ request in Durablehooks. The dashboard still requires workspace access.
 
 The Worker reuses the Standard Webhooks preset, Slack adapter, kernel
 identifiers and the repo’s D1 and Effect tooling. Only this stack binds its
-dedicated credentials and ledger. The platform stack has no dependency on
-it. Acme remains an independent check of the service.
+settings and ledger. The platform stack has no dependency on it. Acme
+remains an independent check of the service.
 
 ## Try a failure and replay locally
 
@@ -80,15 +80,16 @@ the pilot. The platform deploy does not provision this example.
 
 1. Create a dedicated hosted workspace and an empty production environment.
    Limit membership to people allowed to see the repository's webhook
-   bodies, manage signing keys and replay deliveries. Create a separate
-   Slack app with the `chat:write` bot scope and invite it only to a private
-   pilot channel such as `#dogfood`. Use its bot token and the channel ID.
-   Keep the existing operator app, deploy notices and Acme independent.
-2. Choose a Cloudflare account and Alchemy profile with a configured
-   Cloudflare state store and permission to deploy Workers and D1. The
-   production Worker name is `durablehooks-github-slack`. Confirm the name
-   is available and identify the account’s `workers.dev` subdomain. The
-   URL below must belong to this Worker before any event is connected.
+   bodies, manage signing keys and replay deliveries. The Worker posts as
+   the service's existing Slack bot, the owner's choice for this pilot.
+   Invite the bot to a private pilot channel such as `#dogfood` and note
+   the channel ID. Deploy notices and Acme stay independent of this path.
+2. The [Dogfood workflow](../.github/workflows/dogfood.yml) deploys into
+   the service's Cloudflare account with CI's credentials and Alchemy
+   state store. The production Worker name is `durablehooks-github-slack`.
+   Confirm the name is available and identify the account’s `workers.dev`
+   subdomain. The URL below must belong to this Worker before any event
+   is connected.
 3. Run `dh login` and set `DOGFOOD_ENVIRONMENT_ID` to the empty production
    environment's ID. Check `dh routing -e "$DOGFOOD_ENVIRONMENT_ID"` is
    empty. **Apply replaces routing.** First create the destination alone
@@ -106,23 +107,34 @@ the pilot. The platform deploy does not provision this example.
    };
    ```
 
-4. From the repository root, set `DOGFOOD_SLACK_CHANNEL` to the pilot
-   channel ID and supply `DOGFOOD_SLACK_BOT_TOKEN` through your secret
-   manager. Leave `DOGFOOD_SLACK_API_URL` unset. Keep shell tracing off.
-   Alchemy binds the settings to this Worker and applies the migrations.
-   Check the planned resources and the URL it prints. If the URL differs,
-   correct the destination before approving GitHub access.
+4. Apply the destination, then add three secrets to the repository's
+   `production` environment, which only `main` can read. Pipe the signing
+   secret straight into `gh` so it never reaches the terminal. Keep shell
+   tracing off.
 
    ```sh
    export DOGFOOD_GITHUB_REPOSITORY=durablehooks/durablehooks
    dh apply -e "$DOGFOOD_ENVIRONMENT_ID" -c "$ROUTE_FILE"
-   DOGFOOD_SIGNING_SECRET="$(dh secrets reveal --destination slack -e "$DOGFOOD_ENVIRONMENT_ID")" \
-     bun run dogfood:deploy
-   dh providers -e "$DOGFOOD_ENVIRONMENT_ID"
+   dh secrets reveal --destination slack -e "$DOGFOOD_ENVIRONMENT_ID" |
+     gh secret set DOGFOOD_SIGNING_SECRET --env production
+   gh secret set DOGFOOD_ENVIRONMENT_ID --env production   # prompts for it
+   gh secret set DOGFOOD_SLACK_CHANNEL --env production    # the channel ID
    ```
 
-   For a subsequent deployment supply the same settings, including the
-   destination secret. Skip the initial routing setup.
+   The IDs are secrets only so GitHub masks them in the public logs. The
+   workflow passes `DURABLEHOOKS_SLACK_BOT_TOKEN` to the Worker as
+   `DOGFOOD_SLACK_BOT_TOKEN`, fixes the repository and leaves
+   `DOGFOOD_SLACK_API_URL` unset. Run **Dogfood** from the Actions tab on
+   `main`, or `gh workflow run dogfood.yml --ref main`. It takes no inputs.
+   It checks the stack, refuses any commit but the current head of `main`,
+   stops before Cloudflare if a secret is missing and deploys stage `prod`.
+   Alchemy binds the settings and applies the migrations. The log masks
+   the subdomain in the URL it prints. If the Worker name differs, correct
+   the destination before approving GitHub access. Then check
+   `dh providers -e "$DOGFOOD_ENVIRONMENT_ID"`.
+
+   Run the workflow again to redeploy. A rotated destination secret needs
+   the environment secret updated first. Skip the initial routing setup.
 
 5. Check GitHub browser approval is available. Review the repository,
    events and target before approving the private link. Use the
@@ -163,7 +175,8 @@ the pilot. The platform deploy does not provision this example.
   Keep outage alerts independent of this path.
 - To roll back, disable the repository webhook in GitHub. Cancel pending
   deliveries in Durablehooks. Remove the bot from the pilot channel to
-  stop further posts immediately. Preserve D1 while investigating and
+  stop further posts immediately. This leaves the bot's other channels and
+  the platform's deploy and rollback untouched. Preserve D1 while investigating and
   check for pending retries before enabling the bot again.
 
 ## Delivery guarantees
