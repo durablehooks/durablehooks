@@ -20,17 +20,21 @@ import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { Console, Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
+import { problem } from "../CommandResult.ts";
+import { current } from "../DevelopmentProject.ts";
+import * as Promotion from "../Promotion.ts";
 import * as ConfigFile from "../ConfigFile.ts";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
 import {
-  actedOnEnvironment,
+  describe,
+  whereLine,
   answerOf,
   type ApiClient,
   environmentOf,
   sessionEnded,
   show,
   target,
-  client,
+  clientAt,
 } from "../Dh.ts";
 import { exitWith } from "../Failures.ts";
 import * as Ingest from "../Ingest.ts";
@@ -60,6 +64,18 @@ export const apply = Command.make(
       Flag.withDescription("Config file (default: durablehooks.config.ts)"),
       Flag.withDefault(ConfigFile.defaultPath),
     ),
+    preview: Flag.Boolean("preview").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Show a redacted routing diff and confirmation code without writing",
+      ),
+    ),
+    confirm: Flag.String("confirm").pipe(
+      Flag.optional,
+      Flag.withDescription(
+        "Apply a reviewed --preview code to the unchanged target",
+      ),
+    ),
     force: Flag.Boolean("force").pipe(
       Flag.withDescription(
         "Replace routing, removing what was added in the dashboard",
@@ -67,22 +83,76 @@ export const apply = Command.make(
       Flag.withDefault(false),
     ),
   },
-  Effect.fn(function* ({ config, force }) {
+  Effect.fn(function* ({ config, force, preview, confirm }) {
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
-    const definition = yield* ConfigFile.load(config);
-    const api = yield* client;
+    const reviewing = preview || Option.isSome(confirm);
+    if (preview && Option.isSome(confirm))
+      return yield* problem("Choose --preview or --confirm.");
+    if (!reviewing && !where.api.local && (yield* current))
+      return yield* problem(
+        "Local project detected. Review dh apply --preview before promoting routing.",
+      );
+    const definition = yield* ConfigFile.load(config).pipe(
+      Effect.mapError((error) =>
+        reviewing
+          ? problem(
+              "Check the local routing file. Preview requires a valid config.",
+            )
+          : error,
+      ),
+    );
+    const api = yield* clientAt(where);
+    let expectedVersion: number | undefined;
+    if (reviewing) {
+      const params = { environmentId };
+      const previous = yield* api.routing.get({ params });
+      const secrets = SourcesFormat.verifiesIn(definition).size
+        ? yield* api.secrets.list({ params })
+        : [];
+      const plan = Promotion.plan(
+        where.api.url,
+        environmentId,
+        previous,
+        definition,
+        force,
+        new Set(secrets.filter((s) => s.kind === "source").map((s) => s.name)),
+      );
+      if (preview) return yield* show(Promotion.Plan, plan, Promotion.describe);
+      if (
+        Option.isNone(confirm) ||
+        confirm.value !== plan.confirm ||
+        plan.missingSecrets.length
+      )
+        return yield* problem(
+          "Target, routing, secrets or flags differ. Run dh apply --preview again and resolve missing secrets.",
+        );
+      expectedVersion = previous.version;
+      yield* Console.error(
+        "Applying reviewed routing to " +
+          where.api.url +
+          " in " +
+          environmentId,
+      );
+    }
     const ahead = yield* api.routing
       .apply({
         params: { environmentId },
         query: force ? { force: "true" } : {},
-        payload: definition,
+        payload:
+          expectedVersion === undefined
+            ? definition
+            : { definition, expectedVersion },
       })
       .pipe(
         Effect.map(Option.some),
         Effect.catchTag("RoutingAhead", (refused) =>
           Effect.as(
-            exitWith(RoutingAheadFormat.said(refused, config)),
+            exitWith(
+              reviewing
+                ? "Routing changed, a source secret is missing, or protected additions would be removed. Preview again."
+                : RoutingAheadFormat.said(refused, config),
+            ),
             Option.none(),
           ),
         ),
@@ -91,7 +161,16 @@ export const apply = Command.make(
       return;
     }
     const applied = ahead.value;
-    yield* actedOnEnvironment(environmentId);
+    yield* Console.error(
+      whereLine(where.api.url, yield* describe(environmentId, api)),
+    );
+    if (reviewing)
+      return yield* show(
+        answerOf(endpoints.apply),
+        applied,
+        (r) =>
+          "Applied routing v" + r.version + ". Check dh doctor on this target.",
+      );
     yield* show(
       answerOf(endpoints.apply),
       applied,
@@ -124,7 +203,7 @@ export const routing = Command.make(
   Effect.fn(function* () {
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
-    const api = yield* client;
+    const api = yield* clientAt(where);
     const applied = yield* api.routing.get({ params: { environmentId } });
     yield* show(
       answerOf(endpoints.get),

@@ -205,6 +205,18 @@ test("project fixtures repeat, mask and stay apart from another project's histor
   await ok(root, "trigger", "polar", "subscription.created", "--dev");
   await ok(other, "dev", "books", "--to", server.url.href);
   const folder = await addFixture(other);
+  expect(JSON.parse(await ok(sub, "doctor", "--dev"))).toMatchObject({
+    ready: true,
+  });
+  await writeFile(join(folder, "masked.json"), '{"id":"[redacted]"}');
+  const before = seen.length;
+  expect((await run(sub, "fixtures", "test", "books", "masked")).code).toBe(1);
+  expect(seen.length).toBe(before);
+  await writeFile(join(folder, "masked.json"), '{"id":"synthetic"}');
+  expect(decode(await ok(sub, "fixtures", "test", "books", "masked")).ok).toBe(
+    true,
+  );
+  expect(seen.at(-1)?.body).toBe('{"id":"synthetic"}');
   const repeated = decode(
     await ok(sub, "trigger", "books", "paid", "--repeat", "2"),
   );

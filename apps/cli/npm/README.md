@@ -106,3 +106,80 @@ on npm. It never does in CI or when standard error is not a terminal. Set
 - [Quickstart](https://durablehooks.com/docs/quickstart)
 - [Developing on your machine](https://durablehooks.com/docs/local-development)
 - [Config file](https://durablehooks.com/docs/config-file)
+
+## TypeScript SDK
+
+Install `npm install durablehooks`. Use the SDK on your server. Keep the API key
+and environment ID in server configuration. Subscribe each endpoint once at
+onboarding, then publish from your application.
+
+```ts
+import { createClient } from "durablehooks/sdk";
+
+type Events = { "invoice.paid": { amount: number } };
+const client = createClient<Events>({
+  apiKey: process.env.DURABLEHOOKS_API_KEY!,
+  environmentId: process.env.DURABLEHOOKS_ENVIRONMENT!,
+});
+await client.subscribe({
+  recipient: "acme",
+  url: "https://customer.example/webhooks",
+  events: ["invoice.paid"],
+});
+const receipt = await client.publish({
+  recipient: "acme",
+  type: "invoice.paid",
+  id: "inv_42",
+  data: { amount: 42 },
+});
+```
+
+The default endpoint name is `main`. A subscription adds a destination and
+refuses replacement. For a self-hosted API supply its HTTPS origin as `baseUrl`.
+Persist the ID and payload together. Retry the identical event after a lost
+response. The receipt has a request `id`, `duplicate` and `deliveries`.
+Zero deliveries means no match. Adding a subscription later does not backfill.
+IDs deduplicate per recipient within environment retention. A different
+payload conflicts. Catch `DurablehooksError` and inspect `code` and `status`
+(0 for local failures). Inspect routing after an ambiguous subscription.
+Neither method retries automatically. Both accept an optional second AbortSignal.
+
+Receivers use a separate destination signing secret. Verify before parsing,
+validate the payload and commit the returned delivery ID with the business
+change to handle retries. Verification accepts timestamps within five minutes.
+
+```ts
+import { verifyWebhook } from "durablehooks/sdk";
+
+const body = new Uint8Array(await request.arrayBuffer());
+const deliveryId = await verifyWebhook({
+  headers: request.headers,
+  body,
+  secret,
+});
+```
+
+See the [framework examples](https://github.com/durablehooks/durablehooks/tree/main/examples/sdk)
+for Next.js, Hono, Express and Workers.
+
+## Take a local handler to production
+
+1. Before the temporary URL expires, run `dh login` on the same machine and API,
+   then `dh inbox --keep -e <environment-id>`. Only future requests enter that
+   environment. The original tests become inaccessible and expire on schedule.
+2. Run `dh doctor --dev` for local setup. Use `dh fixtures capture <request-id> --name regression -e <id>`
+   or `dh fixtures save latest --name regression`. Review the JSON keys under
+   `.durablehooks/fixtures/<source>/`, replace masked strings and zeroes with
+   synthetic values, then run `dh fixtures test <source> regression` against
+   your selected loopback handler. It exits nonzero on rejection. Assert your
+   app's side effects separately.
+3. In a trusted project, prepare a config with your deployed URLs. Run
+   `dh apply -e <id> --preview`. Review the API, environment, changes and
+   original file. Paths are hidden. Set required secrets separately with
+   `dh secrets set <source> -e <id> --from-env <variable>`. Never copy local
+   keys. Preview again and use `dh apply -e <id> --confirm <code>` only after
+   approval. Keep the same API and config flags. Preview any intentional
+   `--force` separately. This replaces routing. An active development project
+   requires this flow for remote writes. Plain apply elsewhere still writes.
+4. Run `dh doctor -e <id>` to check routing access and source verification.
+   This sends no test requests. Confirm actual delivery with a test event.

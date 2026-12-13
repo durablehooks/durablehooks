@@ -105,6 +105,7 @@ import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
+import { RoutingWrite } from "@durablehooks/routing/domain/RoutingWrite";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { SourceExists } from "@durablehooks/routing/application/SourceExists";
 import { DestinationExists } from "@durablehooks/routing/application/DestinationExists";
@@ -148,6 +149,7 @@ export const DeliveryPageWire = Schema.toCodecJson(DeliveryPage);
 export const DeliveryDetailWire = Schema.toCodecJson(DeliveryDetail);
 export const DispatchJobWire = Schema.toCodecJson(DispatchJob);
 export const RecordAttemptWire = Schema.toCodecJson(RecordAttemptInput);
+export const RoutingWriteWire = Schema.toCodecJson(RoutingWrite);
 export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
 export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
 /** One source to connect to one destination, and who asked. */
@@ -505,7 +507,7 @@ export interface EnvironmentRpc {
    */
   readonly applyRouting: (
     environmentId: EnvironmentId,
-    definition: (typeof RoutingDefinitionWire)["Encoded"],
+    write: (typeof RoutingWriteWire)["Encoded"],
     force: boolean,
   ) => Call<typeof AppliedRoutingWire, InvalidVerify | RoutingAhead>;
 

@@ -5,6 +5,7 @@
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type Effect, type Option } from "effect";
 import type { AppliedRouting } from "../domain/AppliedRouting.ts";
+import type { SourceName } from "../domain/Names.ts";
 import type { RoutingEvent } from "../domain/RoutingEvent.ts";
 
 export class RoutingRepository extends Context.Service<
@@ -27,5 +28,14 @@ export class RoutingRepository extends Context.Service<
       events: ReadonlyArray<RoutingEvent>,
       over: number,
     ) => Effect.Effect<boolean, PersistenceError>;
+
+    /** Check current source secrets in the same transaction as the version.
+     * A missing secret refuses the review without retrying the write. */
+    readonly saveReviewed: (
+      routing: AppliedRouting,
+      events: ReadonlyArray<RoutingEvent>,
+      over: number,
+      requiredSources: ReadonlyArray<SourceName>,
+    ) => Effect.Effect<boolean | "MissingSecret", PersistenceError>;
   }
 >()("@durablehooks/routing/application/RoutingRepository") {}

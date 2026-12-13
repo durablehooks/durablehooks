@@ -239,3 +239,19 @@ export const save = Effect.fn("ProjectFixtures.save")(function* (
   });
   return { file, masked: !reviewed, placeholders: hasPlaceholders(content) };
 });
+
+/** Only project files are regressions. Never substitute a generated event. */
+export const regression = Effect.fn("ProjectFixtures.regression")(function* (
+  active: Active,
+  name: string,
+) {
+  const body = yield* read("fixtures", active.session.source, name, active);
+  if (
+    Option.isNone(Schema.decodeUnknownOption(json)(body)) ||
+    hasPlaceholders(body)
+  )
+    return yield* problem(
+      "Use valid JSON and replace masked values with synthetic test data first.",
+    );
+  return body;
+});

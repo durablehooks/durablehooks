@@ -26,7 +26,7 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import * as CaptureSource from "@durablehooks/routing/domain/CaptureSource";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { Console, Effect, Schema } from "effect";
-import { inspect } from "../GuestInbox.ts";
+import { inspect, keep } from "../GuestInbox.ts";
 import { Command, Flag } from "effect/cli";
 import {
   client,
@@ -57,6 +57,12 @@ export const note =
 export const inbox = Command.make(
   "inbox",
   {
+    keepUrl: Flag.Boolean("keep").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Keep future traffic from your temporary URL in the named environment after login",
+      ),
+    ),
     guest: Flag.Boolean("guest").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
@@ -64,7 +70,8 @@ export const inbox = Command.make(
       ),
     ),
   },
-  Effect.fn(function* ({ guest }) {
+  Effect.fn(function* ({ guest, keepUrl }) {
+    if (keepUrl) return yield* keep(guest);
     if (guest) return yield* inspect;
     const where = yield* target;
     const environmentId = yield* environmentOf(where);

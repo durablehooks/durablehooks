@@ -1,12 +1,13 @@
-/** The CLI remembers one temporary reader per API. No account token,
- * API key or selected environment is sent to the guest endpoints. */
+/** The CLI remembers one temporary reader per API. Only an explicit keep
+ * request sends an account session alongside the private reader. */
 import * as Guest from "@durablehooks/api/GuestInbox";
 import { Console, Effect, Option, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Credentials from "./Credentials.ts";
 import { printable, printableText } from "./Printable.ts";
 import { problem } from "./CommandResult.ts";
-import { dh, show, target } from "./Dh.ts";
+import { createHash } from "node:crypto";
+import { dh, show, target, environmentOf } from "./Dh.ts";
 
 const request = Effect.fn("GuestInbox.request")(function* (
   req: HttpClientRequest.HttpClientRequest,
@@ -82,7 +83,9 @@ export const initialize = Effect.gen(function* () {
         " requests · expires " +
         new Date(inbox.expires).toISOString() +
         "\nInspect with npx durablehooks inbox --guest" +
-        (api.local ? " --local" : " (on this API)"),
+        (api.local
+          ? " --local"
+          : " (on this API)\nAfter dh login, keep future traffic only: dh inbox --keep -e <environment-id>"),
     );
   }
 });
@@ -110,5 +113,52 @@ export const inspect = Effect.gen(function* () {
           printableText(row.body),
       ),
     ].join("\n"),
+  );
+});
+
+export const keep = Effect.fn("GuestInbox.keep")(function* (guest: boolean) {
+  const where = yield* target;
+  if (
+    guest ||
+    where.environment._tag !== "Named" ||
+    where.credential._tag !== "Session"
+  )
+    return yield* problem(
+      "Run dh login, then dh inbox --keep -e <environment-id> without --guest or an API key.",
+    );
+  const environmentId = yield* environmentOf(where);
+  const url = where.api.url;
+  const reader = (yield* Credentials.load).inboxes?.[url];
+  if (!reader)
+    return yield* problem(
+      "No temporary inbox on this API. Run dh init receive.",
+    );
+  const address = Guest.Address.make(
+    createHash("sha256").update(reader).digest("base64url"),
+  );
+  yield* Console.error(
+    "Keeping future requests only on " + url + " in " + environmentId,
+  );
+  const response = yield* request(
+    HttpClientRequest.post(url + Guest.claimPath).pipe(
+      HttpClientRequest.bearerToken(where.credential.token),
+      HttpClientRequest.setHeader("x-durablehooks-inbox", "claim"),
+      HttpClientRequest.bodyJsonUnsafe({ environmentId, reader, address }),
+    ),
+  );
+  if (response.status !== 204)
+    return yield* problem(
+      response.status === 404
+        ? "Inbox expired or already kept elsewhere."
+        : "Could not keep this URL. Check login and environment access.",
+    );
+  const source = Guest.sourceOf(address);
+  yield* show(
+    Schema.Struct({ environmentId: Schema.String, source: Schema.String }),
+    { environmentId, source },
+    () =>
+      "Kept as " +
+      source +
+      ". Previous test requests remain private and expire on schedule.",
   );
 });

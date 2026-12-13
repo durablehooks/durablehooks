@@ -140,15 +140,6 @@ const confirmed = (email: string) =>
     return Schema.decodeUnknownSync(Signed)(verified.body).token;
   });
 
-/** Signs in a confirmed account with its password: its bearer token. */
-const signedIn = (email: string) =>
-  Effect.gen(function* () {
-    const { apiUrl } = yield* stack;
-    const answer = yield* auth(apiUrl, "/sign-in/email", { email, password });
-    expect(answer.status).toBe(200);
-    return Schema.decodeUnknownSync(Signed)(answer.body).token;
-  });
-
 /** Signs up an invited address, confirms it, and accepts its invitation. */
 const joins = (email: string, invitationId: InvitationId) =>
   Effect.gen(function* () {
@@ -172,12 +163,13 @@ const apiAs = (token: string, from?: string) =>
     });
   });
 
-/** An owner with a workspace of their own: their client and the workspace. */
+/** Share the confirmed session between typed calls and raw response comparisons. */
 const ownerWithWorkspace = (email: string, name: string) =>
   Effect.gen(function* () {
-    const api = yield* apiAs(yield* confirmed(email));
+    const token = yield* confirmed(email);
+    const api = yield* apiAs(token);
     const workspace = yield* api.workspaces.create({ payload: { name } });
-    return { api, workspaceId: workspace.id };
+    return { api, workspaceId: workspace.id, token };
   });
 
 const invite = (
@@ -298,7 +290,7 @@ test(
   "someone else, or nobody, learns nothing from an invitation's identifier",
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;
-    const { api, workspaceId } = yield* ownerWithWorkspace(
+    const { api, workspaceId, token } = yield* ownerWithWorkspace(
       owners.guessed,
       "Globex",
     );
@@ -306,7 +298,7 @@ test(
     const real = sent.invitation.id;
     const made = InvitationId.make("NoSuchInvitationAtAll00000000000");
     const stranger = `Bearer ${yield* confirmed(owners.stranger)}`;
-    const inviter = `Bearer ${yield* signedIn(owners.guessed)}`;
+    const inviter = `Bearer ${token}`;
     const ask = (
       path: string,
       authorization?: string,
@@ -320,18 +312,23 @@ test(
         ({ status, text }) => ({ status, text }),
       );
 
-    const answers = {
-      stranger: yield* ask(real, stranger),
-      strangerMade: yield* ask(made, stranger),
-      inviter: yield* ask(real, inviter),
-      nobody: yield* ask(real),
-      nobodyMade: yield* ask(made),
-      strangerAccepts: yield* ask(`${real}/accept`, stranger, "POST"),
-      strangerAcceptsMade: yield* ask(`${made}/accept`, stranger, "POST"),
-      strangerDeclines: yield* ask(`${real}/decline`, stranger, "POST"),
-      nobodyAccepts: yield* ask(`${real}/accept`, undefined, "POST"),
-      nobodyAcceptsMade: yield* ask(`${made}/accept`, undefined, "POST"),
-    };
+    // Every probe must be refused independently. Join them before checking
+    // that none changed the pending invitation.
+    const answers = yield* Effect.all(
+      {
+        stranger: ask(real, stranger),
+        strangerMade: ask(made, stranger),
+        inviter: ask(real, inviter),
+        nobody: ask(real),
+        nobodyMade: ask(made),
+        strangerAccepts: ask(`${real}/accept`, stranger, "POST"),
+        strangerAcceptsMade: ask(`${made}/accept`, stranger, "POST"),
+        strangerDeclines: ask(`${real}/decline`, stranger, "POST"),
+        nobodyAccepts: ask(`${real}/accept`, undefined, "POST"),
+        nobodyAcceptsMade: ask(`${made}/accept`, undefined, "POST"),
+      },
+      { concurrency: 3 },
+    );
     const stillPending = yield* api.invitations.pending({
       params: { workspaceId },
     });
