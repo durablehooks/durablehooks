@@ -20,7 +20,7 @@ const facts = (
 
 test("a 503 says the handler is not ready and points at its logs, not at another send", () => {
   const found = LocalDiagnosis.diagnose(facts());
-  expect(found.hint).toContain("not ready");
+  expect(found.hint).toContain("not be ready");
   expect(found.hint).toContain("logs");
   // The replay is the retry once the handler is ready. It runs the
   // handler again, so it is never offered as the way to read why.
@@ -44,6 +44,12 @@ test("a refused signature points at the key for a signed source and the preset f
     facts({ preset: null, attempts: [{ status: 401, error: null }] }),
   );
   expect(unsigned.hint).toContain("--as");
+  expect(unsigned.hint).not.toContain("skip");
+  expect(signed.hint).not.toContain("refused the signature");
+  const limited = LocalDiagnosis.diagnose(
+    facts({ attempts: [{ status: 429, error: null }] }),
+  );
+  expect(limited.hint).not.toContain("Exempt");
 });
 
 test("the latest attempt decides, so a fixed handler is not told about an earlier failure", () => {

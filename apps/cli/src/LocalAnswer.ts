@@ -21,7 +21,6 @@ const maxLines = 30;
 const redacted = "[redacted]";
 
 export const Answer = Schema.Struct({
-  contentType: Schema.NullOr(Schema.String),
   /** Text to show, or null when the body is not text. */
   text: Schema.NullOr(Schema.String),
   /** More of the body was left unread or not shown. */
@@ -47,7 +46,7 @@ export const read = (res: IncomingMessage): Promise<Raw> =>
       res.removeAllListeners("data");
       res.destroy();
       resolve({
-        contentType: header === undefined ? null : header.slice(0, 200),
+        contentType: header ?? null,
         bytes: Buffer.concat(chunks),
         more,
       });
@@ -93,29 +92,38 @@ const variants = (secret: string) => [
   encodeURIComponent(secret),
 ];
 
-/** Remove each secret, and a cut-off start of one at the end, which a
- * byte or line limit can leave. */
+/** Mark the original text so overlapping values and short headers cannot
+ * hide parts of each other or expand an earlier replacement. The body is
+ * already bounded. A byte limit can also leave part of a key at the end. */
 const redact = (text: string, secrets: ReadonlyArray<string>) => {
-  const all = secrets
-    .filter((s) => s.length >= 8)
-    .flatMap(variants)
-    .sort((a, b) => b.length - a.length);
-  let out = text;
-  for (const secret of all) out = out.replaceAll(secret, redacted);
-  for (const secret of all)
-    for (let k = secret.length - 1; k >= 6; k--)
-      if (out.endsWith(secret.slice(0, k))) {
-        out = out.slice(0, -k) + redacted;
+  const hidden = new Uint8Array(text.length);
+  for (const value of new Set(secrets.flatMap(variants))) {
+    if (!value) continue;
+    let pos = text.indexOf(value);
+    while (pos !== -1) {
+      hidden.fill(1, pos, pos + value.length);
+      pos = text.indexOf(value, pos + 1);
+    }
+    for (let k = Math.min(text.length, value.length - 1); k >= 6; k--)
+      if (text.endsWith(value.slice(0, k))) {
+        hidden.fill(1, text.length - k);
         break;
       }
+  }
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    if (!hidden[i]) out += text[i];
+    else if (!hidden[i - 1]) out += redacted;
+  }
   return out;
 };
 
 /** What to show of a read answer. `secrets` are the values dh sent in
  * headers and the development key. */
 export const show = (raw: Raw, secrets: ReadonlyArray<string>): Answer => {
-  if (!textual(raw.contentType))
-    return { contentType: raw.contentType, text: null, truncated: raw.more };
+  // Use the media type only to decide if we can show text. A handler can
+  // include arbitrary values, including echoed credentials, in its headers.
+  if (!textual(raw.contentType)) return { text: null, truncated: raw.more };
   // A cut multibyte character at the byte limit becomes U+FFFD.
   const decoded = new TextDecoder("utf-8").decode(raw.bytes);
   const lines = redact(decoded, secrets).replace(/\r\n?/g, "\n").split("\n");
@@ -125,8 +133,7 @@ export const show = (raw: Raw, secrets: ReadonlyArray<string>): Answer => {
       printable(line.replaceAll("\t", "  ").replace(layout, replacement)),
     );
   return {
-    contentType: raw.contentType === null ? null : printable(raw.contentType),
-    text: redact(kept.join("\n"), secrets),
+    text: kept.join("\n"),
     truncated: raw.more || lines.length > maxLines,
   };
 };
@@ -136,7 +143,6 @@ export const describe = (status: number | null, answer: Answer) =>
   [
     "Response " +
       (status ?? "none") +
-      (answer.contentType === null ? "" : " · " + answer.contentType) +
       " · not saved" +
       (answer.truncated ? " · first part only" : ""),
     answer.text === null

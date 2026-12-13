@@ -90,32 +90,37 @@ export const report = Effect.fn("Development.report")(function* (
     );
   if (!r.ok) process.exitCode = 1;
 });
-// Name each key's variable after its scheme, or after the source when two
-// selected targets would otherwise suggest the same variable.
-const variableOf = (scheme: Dev.Described) =>
-  scheme.preset === "stripe"
-    ? "STRIPE_WEBHOOK_SECRET"
-    : "DURABLEHOOKS_SIGNING_SECRET";
-const variable = (target: Dev.Described, all: ReadonlyArray<Dev.Described>) => {
-  const name = variableOf(target);
-  if (
-    !all.some(
-      (other) =>
-        other.source !== target.source &&
-        other.signingKeyFile !== null &&
-        variableOf(other) === name,
-    )
-  )
-    return name;
-  const own = target.source.toUpperCase().replaceAll("-", "_");
-  return (/^[0-9]/.test(own) ? "DH_" : "") + own + "_WEBHOOK_SECRET";
+// Assign names in selection order so adding a handler never rewrites an
+// export someone already pasted. Two sources can share a preset or even
+// normalize to the same shell name (e.g. corp-sales and corp_sales).
+const variableNames = (targets: ReadonlyArray<Dev.Described>) => {
+  const used = new Set<string>();
+  const names = new Map<string, string>();
+  for (const target of targets) {
+    if (target.signingKeyFile === null) continue;
+    let name =
+      target.preset === "stripe"
+        ? "STRIPE_WEBHOOK_SECRET"
+        : "DURABLEHOOKS_SIGNING_SECRET";
+    if (used.has(name)) {
+      const own = target.source.toUpperCase().replaceAll("-", "_");
+      const base = (/^[0-9]/.test(own) ? "DH_" : "") + own;
+      name = base + "_WEBHOOK_SECRET";
+      for (let i = 2; used.has(name); i++)
+        name = base + "_" + i + "_WEBHOOK_SECRET";
+    }
+    used.add(name);
+    names.set(target.source, name);
+  }
+  return names;
 };
 const quoted = (file: string) => "'" + file.replaceAll("'", "'\\''") + "'";
 const signingLines = (
   t: Dev.Described,
-  all: ReadonlyArray<Dev.Described>,
+  name: string | undefined,
 ): ReadonlyArray<string> => {
-  if (t.signingKeyFile === null) return ["Unsigned local requests"];
+  if (t.signingKeyFile === null || name === undefined)
+    return ["Unsigned local requests"];
   const again = selectCommand({
     source: t.source,
     to: t.to,
@@ -135,22 +140,18 @@ const signingLines = (
     default:
       return [
         "Development signing key file: " + t.signingKeyFile,
-        "export " +
-          variable(t, all) +
-          '="$(cat < ' +
-          quoted(t.signingKeyFile) +
-          ')"',
+        "export " + name + '="$(cat < ' + quoted(t.signingKeyFile) + ')"',
       ];
   }
 };
-const block = (t: Dev.Described, all: ReadonlyArray<Dev.Described>) => [
+const block = (t: Dev.Described, names: ReadonlyMap<string, string>) => [
   (t.signingKey === "missing" || t.signingKey === "invalid"
     ? "Needs attention · "
     : "Ready · ") +
     t.source +
     " → " +
     t.to,
-  ...signingLines(t, all),
+  ...signingLines(t, names.get(t.source)),
 ];
 const tryLine = Effect.fn("Development.tryLine")(function* (source: string) {
   const first = (yield* Project.list(source))[0];
@@ -238,6 +239,7 @@ export const dev = Command.make(
       const { targets } = yield* Dev.status;
       yield* target;
       const [first] = targets;
+      const variables = variableNames(targets);
       const tried = first ? [yield* tryLine(first.source)] : [];
       yield* show(
         Status,
@@ -247,7 +249,7 @@ export const dev = Command.make(
         },
         () =>
           [
-            ...targets.flatMap((t) => block(t, targets)),
+            ...targets.flatMap((t) => block(t, variables)),
             ...tried,
             ...(targets.length > 1
               ? ["Stop one: dh dev <source> --stop    Stop all: dh dev --stop"]
@@ -269,11 +271,11 @@ export const dev = Command.make(
       Option.getOrUndefined(as),
     );
     yield* target;
-    const all = [prepared.target, ...prepared.others];
+    const variables = variableNames(prepared.targets);
     const tried = yield* tryLine(prepared.target.source);
     yield* show(Selected, selected(prepared.target), () =>
       [
-        ...block(prepared.target, all),
+        ...block(prepared.target, variables),
         ...(prepared.replaced
           ? [
               "Replaced " +
@@ -283,9 +285,9 @@ export const dev = Command.make(
                 ". Its earlier deliveries do not replay to the new target.",
             ]
           : []),
-        ...prepared.others.map(
-          (t) => "Also selected · " + t.source + " → " + t.to,
-        ),
+        ...prepared.targets
+          .filter((t) => t.source !== prepared.target.source)
+          .map((t) => "Also selected · " + t.source + " → " + t.to),
         tried,
         "Use dh login and dh connect for a public endpoint.",
       ].join("\n"),

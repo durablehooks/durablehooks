@@ -263,12 +263,13 @@ export const prepare = Effect.fn("Development.prepare")(function* (
       return { targets, previous };
     }),
   );
+  const target = yield* describeTarget(dir, session);
   return {
     root,
-    target: yield* describeTarget(dir, session),
-    others: yield* Effect.forEach(
-      targets.filter((t) => t.source !== source),
-      (t) => describeTarget(dir, t),
+    target,
+    // Preserve selection order when suggesting environment variables.
+    targets: yield* Effect.forEach(targets, (t) =>
+      t.source === source ? Effect.succeed(target) : describeTarget(dir, t),
     ),
     replaced:
       previous !== undefined && !same(previous, session) ? previous : undefined,
@@ -602,8 +603,7 @@ const attempt = Effect.fn("Development.attempt")(function* (
     ok: previousOk && ok,
   });
   if (raw === undefined) return { entry: updated, answer: undefined };
-  for (const [name, value] of Object.entries(outgoing.headers))
-    if (name.toLowerCase() !== "content-type") secrets.push(value);
+  secrets.push(...Object.values(outgoing.headers));
   return { entry: updated, answer: LocalAnswer.show(raw, secrets) };
 }, Effect.provide(cryptoLayer));
 

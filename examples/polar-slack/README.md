@@ -21,11 +21,18 @@ project and removes it on exit. It needs no account or provider credentials.
 
 ## Try it offline
 
-From this folder, with the new CLI on your path, run
+Open this directory in a fresh terminal and run
 
 ```sh
 dh dev polar --to localhost:3000/polar
-export KEY_FILE="$(dh dev --json | bun -e 'console.log((await Bun.stdin.json()).signingKeyFile)')"
+```
+
+Run the printed `export` line for Polar in the same terminal. The example
+reads `DURABLEHOOKS_SIGNING_SECRET`. If you've already selected a provider
+with that variable, use the Polar key file path as `KEY_FILE` instead.
+Start the example with no Slack URL configured.
+
+```sh
 bun server.js
 ```
 
@@ -40,7 +47,7 @@ dh scenario polar subscription-lifecycle
 ```
 
 The repeat and replay produce a single preview between them. The tampered
-request returns 401 and the command exits 1. The scenario uses fresh
+request returns 401 and passes the fault test. The scenario uses fresh
 message IDs and the same subscription. Run `bun test handler.test.js` to
 exercise a failed Slack post, retries and the live test guard offline.
 
@@ -48,7 +55,7 @@ exercise a failed Slack post, retries and the live test guard offline.
 
 1. Create a Slack incoming webhook for a sandbox channel. Supply its URL
    as `SLACK_SANDBOX_URL` through your process's secret store. Never put
-   this URL in a destination or a repository. Restart the example.
+   this URL in a destination or a repository. Stop the offline server if it is still running.
 2. Sign in with `dh login`, run
    `export ENV_ID="$(dh environments local --id)"`. This environment is hosted
    and visible to other workspace members. Check `dh providers -e "$ENV_ID"`.
@@ -59,17 +66,32 @@ exercise a failed Slack post, retries and the live test guard offline.
 dh connect polar --oauth --mode sandbox --listen --destination notifications \
   --url http://127.0.0.1:3000/polar -e "$ENV_ID"
 dh routing -e "$ENV_ID"
+export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination notifications -e "$ENV_ID")"
+unset KEY_FILE
+bun server.js
+```
+
+4. In a second terminal, forward deliveries to your machine. Check that the
+   environment ID matches the one in the first terminal.
+
+```sh
+export ENV_ID="$(dh environments local --id)"
 dh listen -e "$ENV_ID"
 ```
 
-4. Use the destination signing secret from the listener as
-   `DURABLEHOOKS_SIGNING_SECRET` for the example. Unset `KEY_FILE` and
-   restart the app. Keep the listener running. Send a managed test with
-   `dh trigger polar subscription.active --hosted -e "$ENV_ID" --wait --json`.
-   Verify the Slack post, its timeline and a genuine Polar sandbox event.
-   Replay the same delivery and confirm Slack receives no second post.
-   A listener delivery gets one attempt. Managed HTTP destinations support
-   automatic retries.
+5. Leave the listener running. In **Requests**, check that a Polar sandbox
+   event reached the app and posted once to the sandbox channel. To generate
+   a managed test instead, use **Send test event** on the Polar source page
+   or run these commands in another terminal.
+
+```sh
+export ENV_ID="$(dh environments local --id)"
+dh trigger polar subscription.active --hosted -e "$ENV_ID" --wait --json
+```
+
+Open its timeline and use **Replay delivery** on the notification attempt.
+Confirm Slack receives no second post. A listener delivery gets one attempt.
+Managed HTTP destinations support automatic retries.
 
 ## Before using real billing events
 

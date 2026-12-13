@@ -214,7 +214,7 @@ test("a 503 is explained once, with the next command and sent header names, neve
   const sent = await app.human("trigger", "stripe", "invoice.paid", "--dev");
   expect(sent.code).toBe(1);
   const id = /dev_[0-9a-f-]{36}/.exec(sent.out)?.[0] ?? "";
-  expect(sent.out).toContain("not ready");
+  expect(sent.out).toContain("not be ready");
   // The handler may already have acted. A replay runs it again and shows
   // only its own answer, so reading the answer is never the next step.
   expect(sent.out.split("\n")).toContain("Next: dh replay " + id);
@@ -230,7 +230,7 @@ test("a 503 is explained once, with the next command and sent header names, neve
   expect(inspected.out.split("\n")).toContain("Next: dh replay " + id);
   expect(inspected.out).not.toContain("--response");
   const json = summary((await app.run("inspect", id)).out);
-  expect(json.hint).toContain("not ready");
+  expect(json.hint).toContain("not be ready");
   expect(json.next).toBe("dh replay " + id);
   expect(json.attempts[0]?.sentHeaders).toContain("stripe-signature");
   for (const output of [sent, inspected]) {

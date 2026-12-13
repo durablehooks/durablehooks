@@ -58,28 +58,34 @@ for the available tools.
 
 ## Test a handler without an account
 
-From your project directory, choose an event and point the CLI at your
-handler. Adjust the port and path to match your app.
+From your project directory, point the CLI at your handler. Adjust the port
+and path to match your app.
 
 ```bash
-dh events polar
-dh example polar subscription.active
 dh dev polar --to localhost:3000/webhooks
 ```
 
-Run the `export DURABLEHOOKS_SIGNING_SECRET=…` line that `dh dev` prints.
-Start your app in that shell and use this variable to verify the request.
+Run the `export` line printed by `dh dev`. Start your app in that shell.
+For Polar, use `DURABLEHOOKS_SIGNING_SECRET` to verify the raw request body.
+For Stripe, `dh dev stripe` with your handler URL prints `STRIPE_WEBHOOK_SECRET`.
+When several sources use the same signing method, use the variable printed
+for each source.
+
 From a second terminal in the same project, run
 
 ```bash
 dh trigger polar subscription.active --dev --json
 dh inspect latest
-dh scenario polar subscription-lifecycle
 ```
 
-If a delivery fails, read your handler's logs, fix it and run
-`dh replay latest`. A pass is not replayed for you, because a replay runs
-your handler again.
+If the delivery failed, read your handler's logs, fix it and run
+`dh replay <dev_id>` with the failed delivery's ID. If it was the last
+event you sent across all selected sources, `dh replay latest` works too.
+Replay runs the handler again and can repeat side effects.
+
+Use `dh events polar` to list other examples and
+`dh example polar subscription.active` to preview the payload. To test a
+sequence of events, run `dh scenario polar subscription-lifecycle`.
 
 `dh dev` remembers a loopback HTTP target for each source in this
 directory and exits. Subdirectories inherit the nearest active session,
@@ -112,25 +118,25 @@ address or `--as` replaces only that source's target. Its earlier
 deliveries do not replay to the new target. Select the original again to
 replay them. `dh dev analytics --stop` deselects one source.
 
-Each local trigger sends a POST directly to the handler. A non-2xx response
-or a connection failure exits 1. The JSON result includes a `dev_` ID and
+Each local trigger sends a POST directly to the handler. Without `--fault`,
+a non-2xx response or a connection failure exits 1. The JSON result includes a `dev_` ID and
 attempts, with no payload, header values or response body. Each attempt
-lists the names of the headers it sent in `sentHeaders`. A failed result
-adds a `hint` for its status. Results include `next`, the one command to run
-next. After a failure it is the replay, or `dh dev` when the address or
-signing needs changing. After a pass it is a new test, such as a bad
-signature or a duplicate, never a replay of the pass.
+lists the names of the headers it sent in `sentHeaders`. A failure can
+include a `hint` for its status. When available, `next` suggests a command.
+For a failed delivery, that can be a replay or `dh dev` to check your setup.
+For a successful one, it can be a new test with a bad signature or a duplicate.
 
 To read your handler's answer, add `--response` to `dh trigger --dev` or
-`dh replay` in your own terminal. It shows the answer to that send, not an
-earlier one. The CLI shows the start of the handler's text answer
-below the result: at most 2 KiB and 30 lines, read for up to 2 seconds.
+`dh replay` in your own terminal. It shows the answer to that send only. The CLI reads up to 2 KiB and
+30 lines of text for at most 2 seconds after the response starts.
 Terminal control characters are shown as text. Values the CLI sent in
-headers and the development key are replaced with `[redacted]`. The answer
+headers and the development key are replaced with `[redacted]`. Your app
+may return other private data. Keep the output out of logs and chat. The answer
 is never saved, and never goes into `--json`, a pipe or the MCP tools.
 Asking for it elsewhere, or with `--hosted`, is refused before anything is
-sent. Replay still sends the request again, so your handler can act again. To see the original
-local body privately, run `dh inspect latest --body`. Replay sends the
+sent.
+
+To see the original local body privately, run `dh inspect latest --body`. Replay sends the
 original payload again with a fresh signature to the same handler. Use
 `--repeat 2` to test duplicates (up to 20). All copies share a delivery ID.
 The command exits 1 if any copy fails. A later replay reports its own result.
@@ -150,7 +156,7 @@ For a sender without a built-in example, send its body directly.
 
 ```bash
 dh dev analytics --to localhost:3000/hook
-dh trigger --dev --data '{"event":"signed_up","distinct_id":"example_001"}'
+dh trigger analytics --dev --data '{"event":"signed_up","distinct_id":"example_001"}'
 dh fixtures save latest --name signup --reviewed
 dh trigger analytics signup --dev
 ```

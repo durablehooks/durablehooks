@@ -1,40 +1,47 @@
 # durablehooks
 
-`dh`, the command line for [Durablehooks](https://durablehooks.com):
-webhooks received, verified and delivered, from a terminal or a CI job.
+Develop and debug webhooks with [Durablehooks](https://durablehooks.com).
+Use `dh` locally, then connect your app to a managed endpoint.
 
-Needs Node.js 22.18 or later.
+## Try it without an account
 
-## Install
+With Node.js 22.18 or later and npm, run
+
+```bash
+npx durablehooks@latest demo
+```
+
+A temporary app returns 503 for a signed Polar event. Replay delivers it
+after the app recovers. The app ignores a duplicate and rejects a tampered
+request. The demo runs offline after installation and cleans up when it exits.
+
+## Test your handler
+
+In your project, point `dh` at the route you want to test.
 
 ```bash
 npm install -g durablehooks
+dh dev polar --to localhost:3000/webhooks
 ```
 
-This installs `dh` (and the same command as `durablehooks`).
-
-## Try a local handler
-
-Run `dh demo` to replay a signed Polar event after a simulated outage.
-The temporary app sends one notification, ignores a duplicate and rejects
-a tampered event. The demo runs offline without an account.
-
-To test your own HTTP handler, start it on port 3000 and run these commands
-from your project.
+Run the `export` line printed by `dh dev`. Start your app in that shell with
+the development key and verify Polar's signature against the raw request body.
+From another terminal in the same directory, send an event and check the result.
 
 ```bash
-dh dev demo --to localhost:3000/webhooks
-dh trigger --dev --data '{"type":"hello"}'
-dh inspect latest --json
-dh dev --stop
+dh trigger polar subscription.active --dev
+dh inspect latest
 ```
 
-If the handler fails, fix it and run `dh replay latest`. A replay runs the
-handler again.
+If the delivery failed, check the app's logs. After fixing the handler,
+use `dh replay <dev_id>` with the failed delivery's ID to try it again.
+A replay can repeat side effects.
 
-For signed examples, use `dh dev polar --to localhost:3000/webhooks`
-and give your handler the development key file it prints. Try
-`dh trigger polar subscription.active --dev`. See [Local development](https://durablehooks.com/docs/local-development).
+After a successful delivery, run
+`dh trigger polar subscription.active --dev --fault tampered`.
+Expect a rejection. Run `dh dev polar --stop` when you're done.
+[Local development](https://durablehooks.com/docs/local-development)
+covers more providers and custom fixtures.
 
 Agents can use `dh mcp --dev` from that project. The package also includes
 `skills/durablehooks/SKILL.md`. Copy that folder into your agent's skills directory.
@@ -65,12 +72,16 @@ A `durablehooks.config.ts` imports its types from the package:
 import { defineConfig } from "durablehooks/config";
 
 export default defineConfig({
+  sources: { stripe: { verify: "stripe" } },
   destinations: {
     app: { url: "http://localhost:3000/webhooks", via: "listen" },
   },
   connections: [{ source: "stripe", destination: "app" }],
 });
 ```
+
+Set the Stripe endpoint secret with `dh secrets set stripe`. Until you set
+the secret, Durablehooks holds requests to this source.
 
 ## Updates
 

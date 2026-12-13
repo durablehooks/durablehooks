@@ -31,6 +31,30 @@ test("terminal controls are shown as text, never acted on", () => {
   expect(shown.text).toContain("next  line");
 });
 
+test("response headers cannot echo a key or change terminal layout, even for binary replies", () => {
+  const key = "whsec_devOnlySyntheticValue";
+  for (const type of ["application/json", "image/png"]) {
+    const shown = LocalAnswer.show(
+      text("private", type + "; custom=" + key + bidi + esc + "[2J"),
+      [key],
+    );
+    const summary = LocalAnswer.describe(200, shown);
+    expect(summary).not.toContain(key);
+    expect(summary).not.toContain(bidi);
+    expect(summary).not.toContain(esc);
+    expect(shown.text).toBe(type === "image/png" ? null : "private");
+  }
+});
+
+test("short and overlapping header values are masked without reprocessing the replacement", () => {
+  const shown = LocalAnswer.show(text("tokens 123456789 and red"), [
+    "123456",
+    "456789",
+    "red",
+  ]);
+  expect(shown.text).toBe("tokens [redacted] and [redacted]");
+});
+
 test("values dh sent and the key are replaced, also escaped or cut off at the end", () => {
   const signature = "t=1,v1=abcdef0123456789";
   const key = "whsec_SyntheticKeyForTests0123456789abcdefgh";
@@ -116,7 +140,7 @@ test("only an explicit request shows the answer, from the one call it already ma
       Dev.sendShowing({ source: "stripe", data: "{}" }, project, false),
     );
     expect(quiet.answer).toBeUndefined();
-    expect(quiet.summary.hint).toContain("not ready");
+    expect(quiet.summary.hint).toContain("logs");
     expect(quiet.summary.attempts[0]?.sentHeaders).toContain(
       "stripe-signature",
     );

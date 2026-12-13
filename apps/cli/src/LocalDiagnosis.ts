@@ -57,8 +57,8 @@ const hintFor = (
     case 403:
       return {
         hint: signed
-          ? "The handler refused the signature. Give it this source's development key from the file dh dev shows, and verify the raw, unparsed body."
-          : "The handler asked for credentials. This source sends unsigned requests. Select a signing preset with dh dev --as, or skip the check locally.",
+          ? "Check the route’s authentication and this source’s development key from dh dev. Verify the raw body before parsing it."
+          : "This source sends unsigned requests. Select the signing preset your handler expects with dh dev <source> --as <preset> --to <address>.",
         next: "select",
       };
     case 404:
@@ -81,7 +81,7 @@ const hintFor = (
       };
     case 413:
       return {
-        hint: "The body is larger than the handler accepts. Raise its body size limit for this route.",
+        hint: "The body exceeds the request size limit. Check the fixture size and the limits on this route.",
         next: "replay",
       };
     case 415:
@@ -96,12 +96,12 @@ const hintFor = (
       };
     case 429:
       return {
-        hint: "The handler rate limited it. Exempt the webhook route, or wait before replaying.",
+        hint: "Rate limit reached. Check the handler’s retry guidance before replaying.",
         next: "replay",
       };
     case 500:
       return {
-        hint: "The handler failed while processing it. Its own logs show the error.",
+        hint: "The handler returned 500. Check its logs for the error.",
         next: "replay",
       };
     case 502:
@@ -112,7 +112,7 @@ const hintFor = (
       };
     case 503:
       return {
-        hint: "The handler, or a dev server or proxy in front of it, is up but not ready. It may still be starting, or something it needs may be down. Check its logs.",
+        hint: "The handler or a dependency may not be ready. Check the app and proxy logs.",
         next: "replay",
       };
     default:
@@ -124,7 +124,7 @@ const hintFor = (
       return {
         hint:
           status >= 500
-            ? "The handler failed. Its own logs show why."
+            ? "Check the app and proxy logs for the error."
             : status >= 400
               ? "The handler refused the request."
               : "The handler answered without a 2xx.",
