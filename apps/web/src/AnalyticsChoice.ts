@@ -1,21 +1,38 @@
 /** Optional measurement across the hosted site and dashboard. A refusal
  * stores only the preference. Storage disabled or unavailable means off. */
 import { cn } from "#lib/cn";
-// Version the grant, keeping one storage key so a decline in an older
-// tab or during a rollback immediately revokes the current grant too.
-const key = "durablehooks.analytics.v1";
-const grantPrefix = "v2:";
+// Only the current prompt covers referrals. Keep its grant invisible to
+// older tabs, whose Allow handler can replay any ID it read on page load.
+// A legacy write after a current grant always supersedes it.
+const legacyKey = "durablehooks.analytics.v1";
+const key = "durablehooks.analytics.v2";
 
-// A previous refusal still applies. A grant for feature usage alone
-// requires a new choice before sending a referral or reusing an ID.
 export const analyticsChoice = (read: (name: string) => string | null) => {
   try {
-    const value = read(key);
-    return value === "off" || value?.startsWith(grantPrefix) ? value : null;
+    const legacy = read(legacyKey);
+    if (legacy !== null) return legacy === "off" ? "off" : null;
+    return read(key);
   } catch {
     return "off";
   }
 };
+
+export const saveAnalyticsChoice = (
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+  enabled: boolean,
+) => {
+  if (!enabled) {
+    storage.setItem(legacyKey, "off");
+    storage.removeItem(key);
+    return "off";
+  }
+  const current = analyticsChoice((name) => storage.getItem(name));
+  const next = current && current !== "off" ? current : crypto.randomUUID();
+  storage.setItem(key, next);
+  storage.removeItem(legacyKey);
+  return next;
+};
+
 const current = () => analyticsChoice((name) => localStorage.getItem(name));
 export const browserId = () => {
   const id = current();
@@ -53,10 +70,7 @@ export const offerAnalytics = (start: (id: string) => void) => {
     button.textContent = enabled ? "Allow analytics" : "Decline";
     button.onclick = () => {
       try {
-        const next = enabled
-          ? (id ?? grantPrefix + crypto.randomUUID())
-          : "off";
-        localStorage.setItem(key, next);
+        const next = saveAnalyticsChoice(localStorage, enabled);
         if (enabled && !id) start(next);
         if (controls)
           box.textContent = enabled ? "Analytics allowed." : "Analytics off.";
