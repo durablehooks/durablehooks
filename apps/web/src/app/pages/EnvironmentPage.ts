@@ -101,23 +101,26 @@ import { IssuesPage } from "./issues/IssuesPage.ts";
 import { OverviewPage } from "./overview/OverviewPage.ts";
 import { RequestPage } from "./requests/RequestPage.ts";
 import { RequestsPage } from "./requests/RequestsPage.ts";
+import { GetSources } from "../queries/GetSources.ts";
 import { SettingsPage } from "./settings/SettingsPage.ts";
 import { deliveredArgs, SetupPage } from "./setup/SetupPage.ts";
 import { SourcePage } from "./sources/SourcePage.ts";
 import { type Signal, Watcher } from "../services/Watcher.ts";
 
 /**
- * The screens in the sidebar, in its order, each with its icon. Settings
+ * The screens in the sidebar, in its order, each with its icon and the
+ * word it goes by. Webhooks (the Requests route, whose address every link
+ * already made keeps) is first: it is where an environment opens. Settings
  * is at its foot, apart, and the person's saved views a section of their
  * own after these (`components/SavedViewsNav.ts`). Issues comes after
  * Deliveries, with how many are open or acknowledged beside it.
  */
 const screens = [
-  { tag: "Overview", icon: Icons.LayoutDashboard },
-  { tag: "Requests", icon: Icons.Inbox },
-  { tag: "Deliveries", icon: Icons.Send },
-  { tag: "Issues", icon: Icons.TriangleAlert },
-  { tag: "Connections", icon: Icons.Route },
+  { tag: "Requests", label: "Webhooks", icon: Icons.Inbox },
+  { tag: "Overview", label: "Overview", icon: Icons.LayoutDashboard },
+  { tag: "Deliveries", label: "Deliveries", icon: Icons.Send },
+  { tag: "Issues", label: "Issues", icon: Icons.TriangleAlert },
+  { tag: "Connections", label: "Connections", icon: Icons.Route },
 ] as const;
 
 /**
@@ -321,17 +324,29 @@ const toMessage = (signal: Signal): EnvironmentPageMessage => {
   }
 };
 
-/** The page and its prefetch use the same ingest address. */
+/**
+ * The page and its prefetch use the same ingest address. `capture` is the
+ * same, only when it can be trusted: the API said where ingest is, and the
+ * environment's slug is known (or the stack has sign-in off, where its
+ * address is its own). The capture URL is built on it, and not shown
+ * without it.
+ */
 const addressOf = (
   environmentId: EnvironmentId.EnvironmentId,
   here: ReturnType<typeof find>,
   addresses: AsyncResult.AsyncResult<Addresses, unknown>,
+  local: boolean,
 ) => {
   const address =
     here?.environment.slug ??
     (environmentId === EnvironmentId.local ? "local" : environmentId);
   const origin = AsyncResult.isSuccess(addresses) ? addresses.value.ingest : "";
-  return { address, ingest: `${origin}/in/${address}` };
+  const ingest = `${origin}/in/${address}`;
+  const known =
+    AsyncResult.isSuccess(addresses) &&
+    origin !== "" &&
+    (local || here !== undefined);
+  return { address, ingest, capture: known ? ingest : null };
 };
 
 /**
@@ -499,9 +514,10 @@ export const EnvironmentPageNoDeps = Html.component({
         ? find(queries.places.value, environmentId)
         : undefined;
     const shown = local || here !== undefined;
+    const where = addressOf(environmentId, here, queries.addresses, local);
     const list = {
       now: props.now,
-      ingest: addressOf(environmentId, here, queries.addresses).ingest,
+      ingest: where.ingest,
       environment: nameOf(here),
       local,
       freshness: model.freshness,
@@ -520,7 +536,13 @@ export const EnvironmentPageNoDeps = Html.component({
             route.search.request === undefined &&
             route.search.q === undefined &&
             route.search.columns === undefined
-              ? [Router.page(RequestsPage, { ...list, route })]
+              ? [
+                  Router.page(RequestsPage, {
+                    ...list,
+                    capture: where.capture,
+                    route,
+                  }),
+                ]
               : [],
           Deliveries: (route) =>
             route.params.environmentId === environmentId &&
@@ -558,10 +580,11 @@ export const EnvironmentPageNoDeps = Html.component({
     const liveIssues = AsyncResult.isSuccess(h.queries.issues)
       ? Issues.badgeText(h.queries.issues.value.live)
       : undefined;
-    const { address, ingest } = addressOf(
+    const { address, ingest, capture } = addressOf(
       environmentId,
       here,
       h.queries.addresses,
+      local,
     );
     // What the Overview needs to say how to connect a machine, when this
     // is the person's own local environment: every one, with sign-in off.
@@ -599,10 +622,10 @@ export const EnvironmentPageNoDeps = Html.component({
         })
           .key("Setup")
           .attr("data-slot", "get-started"),
-      screens.map(({ tag, icon }) =>
+      screens.map(({ tag, label, icon }) =>
         SidebarItem(h, {
           href: href(AppRoute[tag]({ params: { environmentId } })),
-          label: tag,
+          label,
           current: current === tag,
           icon: icon(h),
           // What is failed now, which a replay that delivers it takes
@@ -698,6 +721,7 @@ export const EnvironmentPageNoDeps = Html.component({
               route,
               now,
               ingest,
+              capture,
               environment,
               local,
               freshness,
@@ -859,6 +883,8 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
     ListPlaces.layer,
     ListRequests.layer,
     GetRouting.layer,
+    // Webhooks' Source filter, read as its list is prefetched.
+    GetSources.layer,
     CountDeliveries.layer,
     ListIssues.layer,
     ListDeliveries.layer,

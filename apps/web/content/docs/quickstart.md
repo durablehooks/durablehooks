@@ -14,11 +14,12 @@ account, [start on localhost](/docs/local-development) or
 
 Open the [dashboard](/app). If this is your first time, create an account
 and confirm your address with the six-digit code in your email. Your
-`Personal` workspace opens on **Get started**.
+`Personal` workspace opens on **Webhooks**, with a **Capture URL** to
+copy: send it anything to see what arrives, before setting up a sender.
 
 ### Choose a sender
 
-Pick your provider. Choose **Other provider** if it isn't listed. If you
+Choose **Connect a provider** to open **Get started**, and pick your provider. Choose **Other provider** if it isn't listed. If you
 haven't written a handler yet, **Copy agent prompt** gives your coding agent
 a local test for your choice. It leaves out your webhook URL and secrets.
 
@@ -58,7 +59,7 @@ destination signing secret: follow **Signing secret** under **Sends to**
 on the source page and select **Reveal** beside your destination. Store
 each key privately in your app.
 
-Send a sandbox event from the provider. In **Requests**, open that event.
+Send a sandbox event from the provider. In **Webhooks**, open that event.
 **Verified** means the signature matched. The source page then shows it
 in its **Last from** card, with your app's HTTP response for each
 destination. Confirm the intended change in your app.
@@ -84,7 +85,7 @@ before confirming a replay.
 - [Verifying signatures](/docs/verifying-signatures): check that each
   webhook came from its provider, and hold back what did not.
 - [Deliveries](/docs/deliveries): what each status means.
-- [Inspecting requests](/docs/inspecting): the Requests list, its filters,
+- [Inspecting requests](/docs/inspecting): the Webhooks list, its filters,
   and the Overview's numbers.
 
 ## Signing in again
@@ -139,4 +140,4 @@ dh requests list --source stripe --origin sender --verification verified --limit
 
 `--origin sender` leaves out test events. Only `--verification verified`
 means the signature passed. If `dh requests list --help` lacks `--origin`,
-check **Requests** in the dashboard instead.
+check **Webhooks** in the dashboard instead.

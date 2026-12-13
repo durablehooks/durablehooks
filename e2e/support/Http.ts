@@ -27,6 +27,8 @@ export interface Options {
   readonly token?: string;
   /** A JSON body. */
   readonly json?: unknown;
+  /** A plain text body, sent as `text/plain`. */
+  readonly text?: string;
 }
 
 export const send = (
@@ -43,6 +45,9 @@ export const send = (
     }
     if (options.json !== undefined) {
       request = HttpClientRequest.bodyJsonUnsafe(request, options.json);
+    }
+    if (options.text !== undefined) {
+      request = HttpClientRequest.bodyText(request, options.text, "text/plain");
     }
     const response = yield* HttpClient.execute(request);
     return {

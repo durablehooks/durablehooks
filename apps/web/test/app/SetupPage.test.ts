@@ -353,6 +353,43 @@ describe("Get started", () => {
   );
 
   it.effect(
+    "asked for the picker (Webhooks' Connect provider), it opens on it however far the environment has come, and asks nothing on load",
+    () =>
+      Effect.gen(function* () {
+        const done = {
+          newest: page(hello()),
+          routing: connected,
+          latest: page(delivered),
+          delivered: page(delivered),
+        };
+        const picking = yield* open(done, {
+          route: AppRoute.Setup({
+            params: { environmentId },
+            search: { way: "provider" },
+          }),
+        });
+        picking.expect(Locator.attr("data-slot", "provider-picker")).toExist();
+        picking.expect(Locator.attr("data-step")).toBeAbsent();
+        picking
+          .expect(HtmlLocator.role("link", { name: "Stripe" }))
+          .toHaveAttribute(
+            "href",
+            `/env/${environmentId}/setup?provider=stripe`,
+          );
+        // Opening it sends, connects and replays nothing.
+        expect(picking.pending).toEqual([]);
+
+        // With no way in the address, it goes on from where it is: the
+        // steps of its first webhook, all done.
+        const guided = yield* open(done);
+        guided
+          .expect(Locator.attr("data-slot", "provider-picker"))
+          .toBeAbsent();
+        guided.expect(step("deliver")).toHaveAttribute("data-done", "true");
+      }),
+  );
+
+  it.effect(
     "delivered: what the app answered, its timeline, and every step done",
     () =>
       Effect.gen(function* () {

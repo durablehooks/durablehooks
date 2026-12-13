@@ -14,7 +14,7 @@
  * part reports into a new address.
  */
 import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { chipClass, removeClass, removeLabel } from "#ui/filter";
 import * as Icons from "#ui/icons";
@@ -33,6 +33,10 @@ export const FilterBar = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
 /** What acts on the whole list, at the end of the row. */
 export const FilterActions = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.div.class(cn("ml-auto flex items-center gap-2", options.class));
+
+/** A reference to a list's search field, for a shortcut to focus it. */
+export const filterSearchRef = (name: string) => Html.ref(name, "input");
+export type FilterSearchRef = ReturnType<typeof filterSearchRef>;
 
 /**
  * The search field, first in the row and taking the room the chips leave.
@@ -55,6 +59,9 @@ export const FilterSearch = <Msg>(
     /** The address of the list without the text, when there is some. */
     readonly clear: string | null;
     readonly onSubmit: (text: string) => Msg;
+    /** For a shortcut that focuses it, and its name to a screen reader. */
+    readonly ref?: FilterSearchRef | undefined;
+    readonly keyshortcuts?: string | undefined;
   },
 ) =>
   h.form
@@ -68,13 +75,14 @@ export const FilterSearch = <Msg>(
     .children(
       InputGroup(h, { class: cn("h-7.5 shadow-none") }).children(
         InputIcon(h).children(Icons.Search(h)),
-        h.input
+        (options.ref === undefined ? h.input : h.input.ref(options.ref))
           .class(
             cn(
               "min-w-0 flex-1 px-2 text-[13px] outline-none placeholder:text-faint-foreground",
             ),
           )
           .attrs({
+            "aria-keyshortcuts": options.keyshortcuts,
             name: "q",
             type: "search",
             value: options.value ?? "",

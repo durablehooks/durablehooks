@@ -8,10 +8,15 @@
  * it knows the route and the counts), Docs, and the account menu at the
  * foot. The search takes
  * a request's or a delivery's identifier, which opens that request beside
- * the Requests list, and anything else as a search of bodies and headers,
- * which opens Requests with it (`q`, keeping what else narrows the list
- * when Requests is shown). ⌘K, or Ctrl+K, puts focus in it from anywhere:
- * the one shortcut that works wherever focus is, since it is never typing.
+ * the Webhooks list, and anything else as a search of bodies and headers,
+ * which opens Webhooks with it (`q`). ⌘K, or Ctrl+K, puts focus in it from
+ * anywhere: the one shortcut that works wherever focus is, since it is
+ * never typing. Over Webhooks (`requests`) the bar has no search: that
+ * screen's own does the same, with what else narrows the list beside it,
+ * and ⌘K is that screen's, so there is one search field on the page.
+ *
+ * The mark and the switchers open an environment on its webhooks, where
+ * the dashboard opens one (`HomePage`); the Overview is in the sidebar.
  * The screen itself is the page's too (`content`). It
  * keeps which menu is open, what the find box last said to itself, and
  * whether the folded sidebar is open on a narrow window, so the screens
@@ -63,7 +68,7 @@ import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Router, UiSchema, type View } from "@effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Menu } from "@effect/ui-kit";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Avatar, avatarVariants } from "#ui/avatar";
@@ -182,9 +187,35 @@ export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
 }
 
 /**
- * Finds the request an identifier leads to: itself for a request's, and
- * the request it was made for, for a delivery's.
+ * The request an identifier leads to: itself for a request's, and the
+ * request it was made for, for a delivery's. Fails with what to say when
+ * it leads nowhere. The Webhooks screen's search finds one the same way.
  */
+export const requestOf = (
+  api: Context.Service.Shape<typeof DashboardApi>,
+  environmentId: EnvironmentId.EnvironmentId,
+  id: Identifier.Identifier,
+): Effect.Effect<RequestId, string> => {
+  const lookup: Effect.Effect<RequestId, unknown> = Identifier.isRequestId(id)
+    ? Effect.map(
+        api.requests.get({ params: { environmentId, requestId: id } }),
+        (request) => request.id,
+      )
+    : Effect.map(
+        api.deliveries.get({
+          params: { environmentId, deliveryId: id },
+        }),
+        ({ delivery }) => delivery.requestId,
+      );
+  return Effect.mapError(lookup, (error) => {
+    const failure = Failure.from(error);
+    return failure.reason === "not-found"
+      ? Identifier.missing(id)
+      : failure.message;
+  });
+};
+
+/** Finds the request an identifier leads to (`requestOf`). */
 export class FindRequest extends Command.Service<FindRequest>()(
   "requests/FindRequest",
   {
@@ -199,35 +230,15 @@ export class FindRequest extends Command.Service<FindRequest>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, id }) => {
-        const lookup: Effect.Effect<RequestId, unknown> =
-          Identifier.isRequestId(id)
-            ? Effect.map(
-                api.requests.get({ params: { environmentId, requestId: id } }),
-                (request) => request.id,
-              )
-            : Effect.map(
-                api.deliveries.get({
-                  params: { environmentId, deliveryId: id },
-                }),
-                ({ delivery }) => delivery.requestId,
-              );
-        return lookup.pipe(
+      return ({ environmentId, id }) =>
+        requestOf(api, environmentId, id).pipe(
           Effect.match({
             onSuccess: (requestId) =>
               EnvironmentShellMessage.SucceededFind({ requestId }),
-            onFailure: (error) => {
-              const failure = Failure.from(error);
-              return EnvironmentShellMessage.FailedFind({
-                message:
-                  failure.reason === "not-found"
-                    ? Identifier.missing(id)
-                    : failure.message,
-              });
-            },
+            onFailure: (message) =>
+              EnvironmentShellMessage.FailedFind({ message }),
           }),
         );
-      };
     }),
   ).pipe(Layer.provide(DashboardApi.layer));
 }
@@ -315,8 +326,8 @@ export const EnvironmentShellNoDeps = Html.component({
      */
     path: Schema.String,
     /**
-     * The Requests list shown, if it is: a search from the bar keeps
-     * what else narrows it, and replaces only its search.
+     * The Webhooks list shown, if it is: the bar then has no search, as
+     * the list has its own.
      */
     requests: Schema.optional(RequestsRoute),
   }),
@@ -439,13 +450,13 @@ export const EnvironmentShellNoDeps = Html.component({
             ),
           );
     },
-    // Made just now, so it has received nothing: it opens on Get started,
-    // as a new environment does from `HomePage`.
+    // Made just now: it opens on its webhooks, as any environment does
+    // from `HomePage`, with the URL to capture one with.
     OpenedLocal: ($, { environmentId }) =>
       $.evolve({ localError: null }).run(
         Router.push(
           AppRoute,
-          AppRoute.Setup({ params: { environmentId } }),
+          AppRoute.Requests({ params: { environmentId } }),
         ).pipe(Command.asNoop),
       ),
     FailedOpenLocal: ($, { message }) => $.evolve({ localError: message }),
@@ -463,14 +474,19 @@ export const EnvironmentShellNoDeps = Html.component({
   // ⌘K, or Ctrl+K, wherever focus is, a field included: it types nothing.
   // Escape closes the folded sidebar while it is open, unless a menu in it
   // is, which Escape closes first.
+  // Over Webhooks, whose own search ⌘K focuses, the bar has none.
   subscriptions: ({ model, props }) => [
     HtmlSubscription.shortcuts([
-      {
-        key: "k",
-        mod: true,
-        whileTyping: true,
-        message: EnvironmentShellMessage.PressedSearch(),
-      },
+      ...(props.requests === undefined
+        ? [
+            {
+              key: "k",
+              mod: true,
+              whileTyping: true,
+              message: EnvironmentShellMessage.PressedSearch(),
+            },
+          ]
+        : []),
       ...(model.navOpenAt === props.path && model.menu === null
         ? [
             {
@@ -507,8 +523,10 @@ export const EnvironmentShellNoDeps = Html.component({
         .class(cn("ml-auto pl-4 text-xs text-faint-foreground"))
         .children(Linked.linkText(now, link));
 
-    const overview = (id: EnvironmentId.EnvironmentId) =>
-      href(AppRoute.Overview({ params: { environmentId: id } }));
+    // Where another environment opens, as the dashboard opens one:
+    // its webhooks.
+    const webhooks = (id: EnvironmentId.EnvironmentId) =>
+      href(AppRoute.Requests({ params: { environmentId: id } }));
 
     /** One of the frame's menus: its button, and the popup the button opens. */
     const barMenu = (
@@ -710,7 +728,7 @@ export const EnvironmentShellNoDeps = Html.component({
                   )
               : MenuLinkItem(h, menu, {
                   value: place.workspace.id,
-                  href: overview(first.id),
+                  href: webhooks(first.id),
                   class: cn(
                     place.workspace.id === here.place.workspace.id &&
                       "font-medium",
@@ -793,7 +811,7 @@ export const EnvironmentShellNoDeps = Html.component({
             const owner = ownerOf(environment);
             return MenuLinkItem(h, menu, {
               value: environment.id,
-              href: overview(environment.id),
+              href: webhooks(environment.id),
               class: cn(environment.id === environmentId && "font-medium"),
             })
               .key(environment.id)
@@ -947,8 +965,8 @@ export const EnvironmentShellNoDeps = Html.component({
         h.a
           .class(markVariants())
           .attrs({
-            href: overview(environmentId),
-            "aria-label": "Overview",
+            href: webhooks(environmentId),
+            "aria-label": "Webhooks",
           })
           .children(MarkIcon(h)),
         ShellBarSlash(h, { class: cn("max-sm:hidden") }),
@@ -962,7 +980,7 @@ export const EnvironmentShellNoDeps = Html.component({
             .children(Dot(h, { tone: "warning" }), "local"),
         shownConnection !== undefined && connectionStatus(shownConnection),
         ShellBarSpacer(h),
-        search,
+        h.props.requests === undefined && search,
         h.div.class(cn("shrink-0 md:ml-2")).children(h.slots.status),
         SidebarToggle(h, {
           open,
