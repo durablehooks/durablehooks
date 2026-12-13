@@ -431,6 +431,83 @@ export const billingReplayed = (): Timeline => {
 };
 
 /**
+ * `timeline` with a third destination, ci, that answered 500 twice and
+ * failed: a request with a failure beside billing's, after it.
+ */
+const withCiFailed = (timeline: Timeline): Timeline => {
+  const lanes = [
+    ...timeline.lanes,
+    lane(4, "ci", "failed", [
+      attempt(4, 1, 46, 120, 500),
+      retry(166, 30_166),
+      attempt(4, 2, 30_166, 110, 500),
+      { _tag: "Ended", at: at(30_276), reason: "attempts", attempts: 2 },
+    ]),
+  ];
+  const failed = lanes.filter((each) => each.status === "failed").length;
+  return new Timeline({
+    request: timeline.request,
+    stages: [
+      ...timeline.stages.filter(
+        (stage) => stage._tag !== "Route" && stage._tag !== "Deliver",
+      ),
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "failed",
+        delivered: lanes.length - failed,
+        failed,
+        pending: 0,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/** Billing's and ci's deliveries both failed: billing's is the first. */
+export const failedToBillingAndCi = (): Timeline =>
+  withCiFailed(failedToBilling());
+
+/**
+ * `failedToBillingAndCi` once billing was replayed and answered 200: ci's
+ * failure is now the first thing wrong.
+ */
+export const billingReplayedCiFailed = (): Timeline =>
+  withCiFailed(billingReplayed());
+
+/**
+ * A request routed to billing, failed, and to a machine's destination
+ * nobody took, cancelled: a delivery with no attempt beside another's
+ * failure.
+ */
+export const failedBesideMachineCancelled = (): Timeline => {
+  const failed = failedToBilling();
+  const cancelledLane = machineCancelled().lanes[0];
+  if (cancelledLane === undefined) throw new Error("no lane");
+  const lanes = [...failed.lanes, cancelledLane];
+  return new Timeline({
+    request: failed.request,
+    stages: [
+      ...failed.stages.filter(
+        (stage) => stage._tag !== "Route" && stage._tag !== "Deliver",
+      ),
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "failed",
+        delivered: 1,
+        failed: 1,
+        pending: 0,
+        cancelled: 1,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/**
  * Deliveries a machine sends: one it took after four minutes, and one
  * still waiting for a machine to take it.
  */

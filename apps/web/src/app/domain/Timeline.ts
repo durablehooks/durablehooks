@@ -557,6 +557,16 @@ export const succeeded = (attempt: Attempt): boolean =>
   attempt.status >= 200 &&
   attempt.status < 300;
 
+/**
+ * Whether a delivery's handler has already succeeded, so replaying it
+ * runs that handler again: delivered, or a replay of one delivered still
+ * under way (or cancelled). One whose latest attempt failed is not, even
+ * if an earlier one succeeded: replaying it is the retry it needs.
+ */
+export const alreadyDelivered = (lane: Lane): boolean =>
+  lane.status === "delivered" ||
+  (lane.status !== "failed" && attemptsOf(lane).some(succeeded));
+
 /** What a bar's label says: `503 · 312 ms`, or `Timed out`. */
 export const attemptLabel = (attempt: Attempt): string =>
   attempt.outcome === "Responded"
@@ -734,9 +744,10 @@ export const defaultChoice = (timeline: Timeline): Choice => {
 
 /**
  * What the address chooses, if anything; else the last attempt of the
- * delivery it was opened from (a row of Deliveries is one delivery, and
- * opens on it rather than on another destination's failure); else the
- * default.
+ * delivery it follows (the row of Deliveries it was opened from, which
+ * opens on it rather than on another destination's failure, or the one
+ * just replayed, whose latest outcome stays shown), or Route, where that
+ * delivery is named, while it has no attempt; else the default.
  */
 export const choiceOf = (
   timeline: Timeline,
@@ -759,11 +770,13 @@ export const choiceOf = (
     search.delivery === undefined
       ? undefined
       : timeline.lanes.find((lane) => lane.deliveryId === search.delivery);
-  const last = opened === undefined ? undefined : attemptsOf(opened).at(-1);
-  if (last !== undefined) {
-    return { _tag: "Attempt", attemptId: last.attemptId };
+  if (opened === undefined) {
+    return defaultChoice(timeline);
   }
-  return defaultChoice(timeline);
+  const last = attemptsOf(opened).at(-1);
+  return last === undefined
+    ? { _tag: "Step", step: "route" }
+    : { _tag: "Attempt", attemptId: last.attemptId };
 };
 
 // What we sent.

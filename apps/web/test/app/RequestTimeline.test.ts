@@ -13,6 +13,8 @@ import type { Lane, Step } from "@durablehooks/delivery/domain/RequestTimeline";
 import { it } from "@durablehooks/testing/it";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Component, Query, Router, type View } from "@effect/ui";
+import { Dialog, DialogEvents } from "@effect/ui-kit";
+import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
@@ -31,10 +33,13 @@ import {
   billingAnswered,
   billingReplayAnswered,
   billingReplayed,
+  billingReplayedCiFailed,
   cancelled,
   checkedTimeline,
+  failedBesideMachineCancelled,
   failedThenReplayed,
   failedToBilling,
+  failedToBillingAndCi,
   heldThenReleased,
   machine,
   machineCancelled,
@@ -599,6 +604,267 @@ describe("replaying from a failed delivery", () => {
   }
 });
 
+describe("replaying a delivery already delivered", () => {
+  const dialog = HtmlLocator.role("alertdialog");
+  const confirm = Locator.inside(
+    dialog,
+    HtmlLocator.role("button", { name: "Replay delivery" }),
+  );
+  const replay = HtmlLocator.role("button", {
+    name: "Replay delivery to billing",
+  });
+
+  for (const [where, opened] of [
+    ["on its own page", props()],
+    ["beside Requests", { ...props(), layout: "panel" as const }],
+    [
+      "beside Deliveries",
+      { ...props(), layout: "panel" as const, delivery: deliveryId(2) },
+    ],
+  ] as const) {
+    it.effect(
+      `${where}, asks first, naming the environment and the destination, and says its handler runs again`,
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(RequestPageNoDeps, opened);
+          s.loaded("request", checkedRequest(verdict(passed())))
+            .loaded("timeline", billingReplayed())
+            .loaded("attempt", billingReplayAnswered());
+          s.expect(attemptCard).toHaveText(/Attempt 4 of 4 to billing/);
+
+          // One press sends nothing: a 2xx was answered already.
+          s.click(replay).expectNone();
+          s.expect(
+            Locator.inside(
+              dialog,
+              Locator.text("Replay the delivery to billing in production?"),
+            ),
+          ).toExist();
+          s.expect(
+            Locator.inside(
+              dialog,
+              Locator.text(
+                "It was already delivered. Its handler, which succeeded, runs again.",
+              ),
+            ),
+          ).toExist();
+          // Cancel, Escape or the close: nothing is sent.
+          s.childEmit(
+            Dialog,
+            "replay-delivery",
+            DialogEvents.RequestedClose({ reason: "escape-key" }),
+          ).expectNone();
+          s.expect(dialog).toBeAbsent();
+
+          s.click(replay).expectNone();
+          s.click(confirm).expectExact(ReplayDelivery);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            deliveryId: deliveryId(2),
+          });
+          s.keepPending(ReplayDelivery);
+          s.expect(dialog).toBeAbsent();
+          s.expect(replay).toHaveAttribute("data-loading");
+          // Pressed again while on its way: neither asked nor sent.
+          s.click(replay).expectIgnored();
+          s.expect(dialog).toBeAbsent();
+          expect(s.pending).toHaveLength(1);
+          s.resolve(
+            ReplayDelivery,
+            RequestPageMessage.SucceededReplayDelivery({
+              deliveryId: deliveryId(2),
+            }),
+          );
+        }),
+    );
+  }
+
+  it.effect(
+    "asks too where an old failed attempt of that delivery is the one shown",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(billingReplayed(), {
+          search: { attempt: attemptId(2, 3) },
+        });
+        s.loaded("attempt", billingAnswered());
+        s.expect(attemptCard).toHaveText(/Attempt 3 of 4 to billing/);
+        s.click(replay).expectNone();
+        s.expect(dialog).toExist();
+        // Sent, the address's choice goes, and the delivery's latest
+        // attempt is shown: the replay's outcome.
+        s.click(confirm).expectExact(ReplayDelivery, Router.PatchSearch);
+        expect(s.pending[1]?.command.args).toMatchObject({
+          patch: { attempt: undefined, step: undefined },
+          history: "replace",
+        });
+        s.resolve(Router.PatchSearch, "navigated");
+        s.resolve(ReplayDelivery, Component.noop);
+      }),
+  );
+
+  it.effect(
+    "a confirm sends once, of the delivery and request asked about, and Back never asks again",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(RequestPageNoDeps, props());
+        story
+          .loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", billingReplayed())
+          .keepPending("attempt");
+        const press = RequestPageMessage.ClickedReplayDelivery({
+          deliveryId: deliveryId(2),
+        });
+
+        story.send(press).expectNone();
+        story.send(RequestPageMessage.DismissedReplayDelivery()).expectNone();
+        // The question gone, a confirm sends nothing.
+        story.send(RequestPageMessage.ConfirmedReplayDelivery()).expectNone();
+
+        story
+          .send(press)
+          .send(RequestPageMessage.ConfirmedReplayDelivery())
+          .expectExact(ReplayDelivery)
+          .keepPending(ReplayDelivery);
+        story
+          .send(RequestPageMessage.ConfirmedReplayDelivery())
+          .send(press)
+          .send(RequestPageMessage.ConfirmedReplayDelivery());
+        expect(story.pending).toHaveLength(1);
+        story.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+
+        // Asked, then Back to the page: the question is not asked again.
+        story.send(press);
+        expect(story.model.replayDeliveryAsked).toEqual({
+          requestId: requestId(1),
+          deliveryId: deliveryId(2),
+        });
+        const restore = RequestPageNoDeps.definition.restore;
+        if (typeof restore !== "function") {
+          throw new Error("RequestPage saves its Model for Back");
+        }
+        expect(
+          restore(
+            { ...story.model, replayingDeliveries: [deliveryId(2)] },
+            props(),
+          ),
+        ).toMatchObject({ replayDeliveryAsked: null, replayingDeliveries: [] });
+
+        // Asked of one request, a confirm once another is shown sends
+        // nothing.
+        story.props({
+          ...props(),
+          route: AppRoute.Request({
+            params: { environmentId, requestId: requestId(2) },
+          }),
+        });
+        story
+          .keepPending("request")
+          .keepPending("timeline")
+          .send(RequestPageMessage.ConfirmedReplayDelivery())
+          .expectNone();
+        expect(story.model.replayDeliveryAsked).toBeNull();
+      }),
+  );
+
+  it.effect(
+    "a failed delivery's replay is still one press, and the filled button",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(failedToBilling());
+        s.loaded("attempt", billingAnswered());
+        s.click(replay).expectExact(ReplayDelivery);
+        s.expect(dialog).toBeAbsent();
+        s.resolve(ReplayDelivery, Component.noop);
+      }),
+  );
+});
+
+describe("replaying one of two failed deliveries", () => {
+  const replayBilling = HtmlLocator.role("button", {
+    name: "Replay delivery to billing",
+  });
+
+  for (const [where, opened] of [
+    ["on its own page", props()],
+    ["beside Requests", { ...props(), layout: "panel" as const }],
+  ] as const) {
+    it.effect(
+      `${where}, billing's 200 stays shown, in the same card, until something else is chosen`,
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(RequestPageNoDeps, opened);
+          s.loaded("request", checkedRequest(verdict(passed())))
+            .loaded("timeline", failedToBillingAndCi())
+            .loaded("attempt", billingAnswered());
+          s.expect(attemptCard).toHaveText(/Attempt 3 of 3 to billing/);
+          const before = replayPath(s.view);
+          expect(before).toBeDefined();
+
+          s.click(replayBilling).expectExact(ReplayDelivery);
+          s.resolve(
+            ReplayDelivery,
+            RequestPageMessage.SucceededReplayDelivery({
+              deliveryId: deliveryId(2),
+            }),
+          );
+          // Delivered: ci's failure is now the first thing wrong, but the
+          // replay pressed is what stays shown, its button patched in
+          // place, so focus and a list's J, K and Esc stay.
+          s.loaded("timeline", billingReplayedCiFailed()).loaded(
+            "attempt",
+            billingReplayAnswered(),
+          );
+          s.expect(attemptCard).toHaveText(/Attempt 4 of 4 to billing/);
+          expect(replayPath(s.view)).toEqual(before);
+        }),
+    );
+  }
+
+  it.effect("choosing another attempt after it is honoured", () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(RequestPageNoDeps, {
+        ...props(),
+        layout: "panel" as const,
+      });
+      story
+        .loaded("request", checkedRequest(verdict(passed())))
+        .loaded("timeline", failedToBillingAndCi())
+        .keepPending("attempt");
+      story
+        .send(
+          RequestPageMessage.ClickedReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        )
+        .expectExact(ReplayDelivery);
+      story.resolve(
+        ReplayDelivery,
+        RequestPageMessage.SucceededReplayDelivery({
+          deliveryId: deliveryId(2),
+        }),
+      );
+      story
+        .loaded("timeline", billingReplayedCiFailed())
+        .keepPending("attempt");
+      expect(
+        story.queryInfo.find((query) => query.name === "attempt")?.args,
+      ).toMatchObject({ attemptId: attemptId(2, 4) });
+      story
+        .send(RequestPageMessage.ChoseAttempt({ attemptId: attemptId(4, 2) }))
+        .expectNone();
+      expect(story.model.followed).toBeNull();
+      expect(
+        story.queryInfo.find((query) => query.name === "attempt")?.args,
+      ).toMatchObject({ attemptId: attemptId(4, 2) });
+      story.keepPending("attempt");
+    }),
+  );
+});
+
 describe("cancelling a delivery", () => {
   const cancel = HtmlLocator.role("button", {
     name: "Cancel the delivery to billing",
@@ -730,7 +996,8 @@ describe("cancelling a delivery", () => {
               name: "Replay delivery to kai-desktop",
             }),
           ),
-        ).expectExact(ReplayDelivery);
+        ).expectExact(ReplayDelivery, HtmlCommand.Focus);
+        s.resolve(HtmlCommand.Focus, { found: true });
         s.resolve(ReplayDelivery, Component.noop);
       }),
   );
@@ -881,6 +1148,29 @@ describe("opened beside Deliveries, from one delivery's row", () => {
             HtmlLocator.role("button", { name: "Replay delivery to billing" }),
           )
           .toExist();
+      }),
+  );
+
+  it.effect(
+    "one never attempted opens on Route, where it is named, never on another destination's failure",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(
+          RequestPageNoDeps,
+          fromRow(deliveryId(6)),
+        );
+        s.loaded("request", checkedRequest(verdict(passed()))).loaded(
+          "timeline",
+          failedBesideMachineCancelled(),
+        );
+        s.expect(attemptCard).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "route")).toHaveText(/kai-desktop/);
+        s.expect(
+          HtmlLocator.role("link", { name: "Open on its own page" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(1)}?step=route`,
+        );
       }),
   );
 });
@@ -1063,11 +1353,14 @@ describe("a delivery that ended with no attempt", () => {
         name: "Replay delivery to kai-desktop",
       });
       s.expect(onPhone(replay)).toExist();
-      s.click(onAxis(replay)).expectExact(ReplayDelivery);
+      // The lane's button goes once the delivery is pending again, so
+      // focus moves to the detail, where its outcome comes.
+      s.click(onAxis(replay)).expectExact(ReplayDelivery, HtmlCommand.Focus);
       expect(s.pending[0]?.command.args).toMatchObject({
         deliveryId: deliveryId(6),
       });
       s.expect(onAxis(replay)).toHaveAttribute("data-loading");
+      s.resolve(HtmlCommand.Focus, { found: true });
       s.resolve(
         ReplayDelivery,
         RequestPageMessage.FailedReplayDelivery({

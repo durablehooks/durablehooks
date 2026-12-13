@@ -44,7 +44,8 @@
  * What is chosen on its timeline is the panel's own (`picked`), since the
  * list's address names only the request; its own page opens on it. Beside
  * Deliveries a row is one delivery, and the panel opens on its last
- * attempt (`delivery`), never on another destination's failure.
+ * attempt (`delivery`), never on another destination's failure, or on
+ * Route, where it is named, while it has none.
  *
  * Replay delivery, on a failed delivery's attempt, is the filled button;
  * Replay request never is, since it also sends again to every destination
@@ -55,6 +56,16 @@
  * cannot know (`replayAsked`). Cancel has focus first. It is sent once: a
  * confirm with no question open, for another request, or while one is on
  * its way sends nothing, and Back to the page never asks it again.
+ *
+ * Replay delivery sends at once only what is there to retry: a delivery
+ * whose handler already succeeded (`Words.alreadyDelivered`, whichever of
+ * its attempts is shown) asks first, as Replay request does, naming the
+ * environment and the destination (`replayDeliveryAsked`). A delivery
+ * being replayed is not sent again until its replay is answered
+ * (`replayingDeliveries`). Once sent, the page follows that delivery
+ * (`followed`): its latest attempt stays the one shown, where focus is,
+ * even when another delivery's failure would now be the first thing
+ * wrong, until something else is chosen.
  */
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import type { Timeline as TimelineData } from "@durablehooks/api/Timeline";
@@ -77,7 +88,7 @@ import {
   UiSchema,
   type View,
 } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Html, HtmlCommand } from "@effect/ui/html";
 import { AlertDialog, Tabs } from "@effect/ui-kit";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -178,7 +189,11 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
   /** How many deliveries the replay reached: none when routing sent it nowhere. */
   SucceededReplayRequest: { replayed: Schema.Int },
   FailedReplayRequest: { message: Schema.String },
+  /** Replay delivery was pressed: asked first if it was delivered. */
   ClickedReplayDelivery: { deliveryId: DeliveryId },
+  DismissedReplayDelivery: {},
+  ConfirmedReplayDelivery: {},
+  SucceededReplayDelivery: { deliveryId: DeliveryId },
   FailedReplayDelivery: { deliveryId: DeliveryId, message: Schema.String },
   /** Cancel delivery was pressed: asked first. */
   ClickedCancelDelivery: { deliveryId: DeliveryId },
@@ -282,7 +297,8 @@ export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
         api.deliveries.replay({ params: { environmentId, deliveryId } }).pipe(
           Effect.match({
             // What it now is, the timeline's read again shows.
-            onSuccess: () => Component.noop,
+            onSuccess: () =>
+              RequestPageMessage.SucceededReplayDelivery({ deliveryId }),
             onFailure: (error) =>
               RequestPageMessage.FailedReplayDelivery({
                 deliveryId,
@@ -386,8 +402,9 @@ const onThis = (props: {
 
 /**
  * What is chosen on the timeline: the address's on the request's own page,
- * the panel's own beside a list, which opens on the delivery it was
- * opened from, if any (`delivery`, a row of Deliveries).
+ * the panel's own beside a list; with nothing chosen, the delivery last
+ * replayed here (`followed`), else, in the panel, the one it was opened
+ * from, if any (`delivery`, a row of Deliveries).
  */
 const pickedOf = (
   props: {
@@ -395,11 +412,21 @@ const pickedOf = (
     readonly route: { readonly search: typeof Picked.Type };
     readonly delivery?: DeliveryId | undefined;
   },
-  model: { readonly picked: typeof Picked.Type },
+  model: {
+    readonly picked: typeof Picked.Type;
+    readonly followed: DeliveryId | null;
+  },
 ): typeof Picked.Type & { readonly delivery?: DeliveryId | undefined } =>
   props.layout === "page"
-    ? props.route.search
-    : { ...model.picked, delivery: props.delivery };
+    ? { ...props.route.search, delivery: model.followed ?? undefined }
+    : { ...model.picked, delivery: model.followed ?? props.delivery };
+
+/**
+ * The detail below the timeline, where focus goes when a delivery with no
+ * attempt is replayed from its lane: the lane's button goes once the
+ * delivery is pending again, and the detail is where its outcome comes.
+ */
+const DetailRef = Html.ref("RequestDetail", "div");
 
 /**
  * Whether a secret could be tried on the request: it failed for a reason
@@ -423,11 +450,45 @@ const mayTry = (request: RequestDetail): boolean => {
 const countsDown = (timeline: TimelineData): boolean =>
   timeline.lanes.some((lane) => Words.nextOf(lane) !== undefined);
 
+/**
+ * What sending a delivery's replay changes: the page follows it (nothing
+ * else chosen, the address's choice dropped on its own page), it is on
+ * its way, and the last failure said is gone. Focus moves to the detail
+ * when it was replayed from its lane, with no attempt (`DetailRef`).
+ */
+const replaySent = (
+  props: {
+    readonly layout: RequestLayout;
+    readonly route: { readonly search: typeof Picked.Type };
+  },
+  model: { readonly replayingDeliveries: ReadonlyArray<DeliveryId> },
+  lane: Lane,
+) => ({
+  fields: {
+    deliveryError: null,
+    followed: lane.deliveryId,
+    picked: {},
+    replayingDeliveries: [...model.replayingDeliveries, lane.deliveryId],
+  },
+  clearAddress:
+    props.layout === "page" &&
+    (props.route.search.attempt !== undefined ||
+      props.route.search.step !== undefined),
+  focusDetail: lane.attempts === 0,
+});
+
 /** The timeline, once it has been read. */
 const timelineOf = (
   result: AsyncResult.AsyncResult<TimelineData, Failure.Failure>,
 ): TimelineData | undefined =>
   AsyncResult.isSuccess(result) ? result.value : undefined;
+
+/** A delivery's lane on the timeline read, if it is one of this request's. */
+const laneOf = (
+  result: AsyncResult.AsyncResult<TimelineData, Failure.Failure>,
+  deliveryId: DeliveryId | undefined,
+): Lane | undefined =>
+  timelineOf(result)?.lanes.find((lane) => lane.deliveryId === deliveryId);
 
 export const RequestPageNoDeps = Html.component({
   name: "RequestPage",
@@ -489,6 +550,25 @@ export const RequestPageNoDeps = Html.component({
     replayError: Schema.NullOr(Schema.String),
     /** The last replay of the request reached no destination. */
     replayedNowhere: Schema.Boolean,
+    /**
+     * The delivery Replay delivery asks about, while it asks: one already
+     * delivered. A confirm replays only this one, of this request.
+     */
+    replayDeliveryAsked: Schema.NullOr(
+      Schema.Struct({ requestId: RequestId, deliveryId: DeliveryId }),
+    ),
+    /**
+     * Deliveries whose replay is on its way: until it is answered, Replay
+     * delivery on one asks nothing and sends nothing.
+     */
+    replayingDeliveries: Schema.Array(DeliveryId),
+    /**
+     * The delivery last replayed here, whose latest attempt is shown while
+     * nothing else is chosen (`pickedOf`): its outcome stays in view, and
+     * focus with it, when another delivery's failure becomes the first
+     * thing wrong.
+     */
+    followed: Schema.NullOr(DeliveryId),
     /** The delivery Cancel delivery asks about, while it asks. */
     cancelling: Schema.NullOr(DeliveryId),
     /** Why replaying or cancelling one delivery failed, and which. */
@@ -509,6 +589,8 @@ export const RequestPageNoDeps = Html.component({
     clock: null,
     replayingRequest: false,
     replayAsked: null,
+    replayDeliveryAsked: null,
+    replayingDeliveries: [],
     cancelling: null,
   }),
   queries: {
@@ -561,6 +643,9 @@ export const RequestPageNoDeps = Html.component({
     replayingRequest: false,
     replayError: null,
     replayedNowhere: false,
+    replayDeliveryAsked: null,
+    replayingDeliveries: [],
+    followed: null,
     cancelling: null,
     deliveryError: null,
     clock: null,
@@ -588,12 +673,90 @@ export const RequestPageNoDeps = Html.component({
       $.evolve({ replayingRequest: false, replayedNowhere: replayed === 0 }),
     FailedReplayRequest: ($, { message }) =>
       $.evolve({ replayingRequest: false, replayError: message }),
-    ClickedReplayDelivery: ($, { deliveryId }) =>
-      $.evolve({ deliveryError: null }).run(
+    // A delivery already delivered asks first; one to retry is sent at
+    // once. Neither is sent while its last replay is on its way, nor when
+    // it is not on this request's timeline.
+    ClickedReplayDelivery: ($, { deliveryId }) => {
+      const lane = laneOf($.queries.timeline, deliveryId);
+      if (
+        lane === undefined ||
+        $.model.replayingDeliveries.includes(deliveryId)
+      ) {
+        return $;
+      }
+      if (Words.alreadyDelivered(lane)) {
+        return $.evolve({
+          replayDeliveryAsked: {
+            requestId: $.props.route.params.requestId,
+            deliveryId,
+          },
+        });
+      }
+      const sent = replaySent($.props, $.model, lane);
+      const step = $.evolve(sent.fields).run(
         ReplayDelivery.make({ ...onThis($.props), deliveryId }),
-      ),
+      );
+      const focus = HtmlCommand.Focus.make({ ref: DetailRef }).pipe(
+        Command.asNoop,
+      );
+      const unchoose = Router.patchSearch(
+        AppRoute,
+        $.props.route,
+        { step: undefined, attempt: undefined },
+        { history: "replace" },
+      ).pipe(Command.asNoop);
+      return sent.clearAddress
+        ? sent.focusDetail
+          ? step.run(unchoose, focus)
+          : step.run(unchoose)
+        : sent.focusDetail
+          ? step.run(focus)
+          : step;
+    },
+    DismissedReplayDelivery: ($) => $.evolve({ replayDeliveryAsked: null }),
+    ConfirmedReplayDelivery: ($) => {
+      const asked = $.model.replayDeliveryAsked;
+      const lane =
+        asked === null || asked.requestId !== $.props.route.params.requestId
+          ? undefined
+          : laneOf($.queries.timeline, asked.deliveryId);
+      if (
+        lane === undefined ||
+        $.model.replayingDeliveries.includes(lane.deliveryId)
+      ) {
+        return $.evolve({ replayDeliveryAsked: null });
+      }
+      const sent = replaySent($.props, $.model, lane);
+      const step = $.evolve({ ...sent.fields, replayDeliveryAsked: null }).run(
+        ReplayDelivery.make({
+          ...onThis($.props),
+          deliveryId: lane.deliveryId,
+        }),
+      );
+      return sent.clearAddress
+        ? step.run(
+            Router.patchSearch(
+              AppRoute,
+              $.props.route,
+              { step: undefined, attempt: undefined },
+              { history: "replace" },
+            ).pipe(Command.asNoop),
+          )
+        : step;
+    },
+    SucceededReplayDelivery: ($, { deliveryId }) =>
+      $.evolve({
+        replayingDeliveries: $.model.replayingDeliveries.filter(
+          (each) => each !== deliveryId,
+        ),
+      }),
     FailedReplayDelivery: ($, { deliveryId, message }) =>
-      $.evolve({ deliveryError: { deliveryId, message } }),
+      $.evolve({
+        replayingDeliveries: $.model.replayingDeliveries.filter(
+          (each) => each !== deliveryId,
+        ),
+        deliveryError: { deliveryId, message },
+      }),
     ClickedCancelDelivery: ($, { deliveryId }) =>
       $.evolve({ cancelling: deliveryId }),
     DismissedCancelDelivery: ($) => $.evolve({ cancelling: null }),
@@ -632,8 +795,8 @@ export const RequestPageNoDeps = Html.component({
     // address is the list's, so the panel keeps it.
     ChoseStep: ($, { step }) =>
       $.props.layout === "panel"
-        ? $.evolve({ picked: { step } })
-        : $.run(
+        ? $.evolve({ picked: { step }, followed: null })
+        : $.evolve({ followed: null }).run(
             Router.patchSearch(
               AppRoute,
               $.props.route,
@@ -643,8 +806,8 @@ export const RequestPageNoDeps = Html.component({
           ),
     ChoseAttempt: ($, { attemptId }) =>
       $.props.layout === "panel"
-        ? $.evolve({ picked: { attempt: attemptId } })
-        : $.run(
+        ? $.evolve({ picked: { attempt: attemptId }, followed: null })
+        : $.evolve({ followed: null }).run(
             Router.patchSearch(
               AppRoute,
               $.props.route,
@@ -704,7 +867,8 @@ export const RequestPageNoDeps = Html.component({
         : h.props.now;
     const timeline = timelineOf(h.queries.timeline);
     // Its own page's address, to open on what is shown here: what was
-    // chosen, else the attempt of the row it was opened from.
+    // chosen, else what the delivery it follows shows (the row it was
+    // opened from, or the one replayed here).
     const fromRow =
       picked.step === undefined &&
       picked.attempt === undefined &&
@@ -715,7 +879,13 @@ export const RequestPageNoDeps = Html.component({
     const shownSearch =
       fromRow?._tag === "Attempt"
         ? { attempt: fromRow.attemptId }
-        : { step: picked.step, attempt: picked.attempt };
+        : fromRow?._tag === "Step"
+          ? { step: fromRow.step }
+          : { step: picked.step, attempt: picked.attempt };
+    /** Whether a delivery's replay is on its way. */
+    const replayingOne = (deliveryId: DeliveryId) =>
+      model.replayingDeliveries.includes(deliveryId) ||
+      h.isRunning(ReplayDelivery, { deliveryId });
     const names: Words.Names = new Map(
       AsyncResult.isSuccess(h.queries.members)
         ? h.queries.members.value.map((member) => [member.userId, member.name])
@@ -1334,9 +1504,7 @@ export const RequestPageNoDeps = Html.component({
     /** An attempt's detail, with Replay for its delivery. */
     const attemptDetail = (shown: TimelineData, found: Words.Found) => {
       const { lane, attempt } = found;
-      const replaying = h.isRunning(ReplayDelivery, {
-        deliveryId: lane.deliveryId,
-      });
+      const replaying = replayingOne(lane.deliveryId);
       const failure =
         model.deliveryError?.deliveryId === lane.deliveryId
           ? model.deliveryError.message
@@ -1592,9 +1760,7 @@ export const RequestPageNoDeps = Html.component({
                   deliveryId: lane.deliveryId,
                 }),
               replaying: (lane: { readonly deliveryId: DeliveryId }) =>
-                h.isRunning(ReplayDelivery, {
-                  deliveryId: lane.deliveryId,
-                }),
+                replayingOne(lane.deliveryId),
               // The panel is a phone's width at any window's.
               narrow: inPanel,
             };
@@ -1632,10 +1798,18 @@ export const RequestPageNoDeps = Html.component({
             ];
           },
         }),
-        h.div.key("detail").children(chosenDetail(request)),
+        // Where focus goes when a lane with no attempt is replayed: only
+        // ever by script, so it is not a stop on Tab.
+        h.div
+          .key("detail")
+          .ref(DetailRef)
+          .attrs({ tabindex: "-1", "data-slot": "chosen" })
+          .class(cn("outline-none"))
+          .children(chosenDetail(request)),
         h.div.key("received").children(received(request)),
         cancelDialog,
         replayDialog(request),
+        replayDeliveryDialog,
       ];
     };
 
@@ -1688,6 +1862,65 @@ export const RequestPageNoDeps = Html.component({
                     variant: "destructive",
                     onPress: RequestPageMessage.ConfirmedCancelDelivery(),
                   }).children("Cancel delivery"),
+                ),
+              ),
+            ),
+          ),
+        ),
+    });
+
+    // Asked of a delivery already delivered, of the request shown: once
+    // another request is, or the delivery is not on its timeline, the
+    // question goes. It names the environment and the destination, and
+    // says the handler that succeeded runs again.
+    const askedLane =
+      model.replayDeliveryAsked === null ||
+      model.replayDeliveryAsked.requestId !== requestId
+        ? undefined
+        : timeline?.lanes.find(
+            (lane) => lane.deliveryId === model.replayDeliveryAsked?.deliveryId,
+          );
+    const replayDeliveryDialog = AlertDialog(h, {
+      key: "replay-delivery",
+      props: { open: askedLane !== undefined },
+      onEmit: {
+        RequestedOpen: () => undefined,
+        RequestedClose: () => RequestPageMessage.DismissedReplayDelivery(),
+        Settled: () => undefined,
+      },
+      view: (alertDialog) =>
+        h.div.children(
+          alertDialog.portal(h.div)?.children(
+            AlertDialogBackdrop(h, alertDialog, {
+              class: cn("data-[ending-style]:transition-none"),
+            }),
+            AlertDialogViewport(h, alertDialog).children(
+              AlertDialogPopup(h, alertDialog, {
+                size: "sm",
+                class: cn("data-[ending-style]:transition-none"),
+              }).children(
+                AlertDialogHeader(h).children(
+                  AlertDialogTitle(h, alertDialog).children(
+                    askedLane === undefined
+                      ? "Replay delivery?"
+                      : `Replay the delivery to ${askedLane.destination} in ${h.props.environment}?`,
+                  ),
+                  AlertDialogDescription(h, alertDialog).children(
+                    "It was already delivered. Its handler, which succeeded, runs again.",
+                  ),
+                ),
+                AlertDialogFooter(h).children(
+                  // Focus starts on the answer that changes nothing.
+                  alertDialog
+                    .initialFocus(
+                      alertDialog.close(
+                        h.button.class(buttonVariants({ variant: "outline" })),
+                      ),
+                    )
+                    .children("Cancel"),
+                  Button(h, {
+                    onPress: RequestPageMessage.ConfirmedReplayDelivery(),
+                  }).children("Replay delivery"),
                 ),
               ),
             ),

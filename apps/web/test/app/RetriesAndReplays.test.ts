@@ -10,7 +10,7 @@ import { describe, expect } from "bun:test";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
-import { Component, Query } from "@effect/ui";
+import { Component, Query, Router } from "@effect/ui";
 import { Dialog, DialogEvents } from "@effect/ui-kit";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
@@ -523,7 +523,38 @@ describe("RequestPage", () => {
   });
 
   it.effect(
-    "replays one delivery from its attempt, and that one says why it failed",
+    "replays one delivery to retry from its attempt at once, and that one says why it failed",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(RequestPageNoDeps, props);
+        s.loaded("request", received())
+          .loaded("timeline", retryingTimeline())
+          .loaded("attempt", billingAnswered());
+        const toBilling = HtmlLocator.role("button", {
+          name: "Replay delivery to billing",
+        });
+        s.click(toBilling).expectExact(ReplayDelivery);
+        expect(s.pending[0]?.command.args).toEqual({
+          environmentId,
+          requestId: requestId(1),
+          pushed: false,
+          deliveryId: deliveryId(2),
+        });
+        s.expect(toBilling).toHaveAttribute("data-loading");
+        // A replay that succeeds says nothing of its own: the timeline,
+        // read again, shows it.
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+        s.expect(HtmlLocator.role("alert")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "replaying one already delivered asks first, naming the environment and the destination",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(RequestPageNoDeps, {
@@ -539,18 +570,26 @@ describe("RequestPage", () => {
         const toApi = HtmlLocator.role("button", {
           name: "Replay delivery to api-prod",
         });
-        s.click(toApi).expectExact(ReplayDelivery);
+        s.click(toApi).expectNone();
+        s.expect(
+          Locator.text("Replay the delivery to api-prod in production?"),
+        ).toExist();
+        s.click(
+          Locator.inside(
+            HtmlLocator.role("alertdialog"),
+            HtmlLocator.role("button", { name: "Replay delivery" }),
+          ),
+        ).expectExact(ReplayDelivery, Router.PatchSearch);
         expect(s.pending[0]?.command.args).toEqual({
           environmentId,
           requestId: requestId(1),
           pushed: false,
           deliveryId: deliveryId(1),
         });
+        s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
         s.expect(toApi).toHaveAttribute("data-loading");
-        // A replay that succeeds says nothing of its own: the timeline,
-        // read again, shows it.
+        s.resolve(Router.PatchSearch, "navigated");
         s.resolve(ReplayDelivery, Component.noop);
-        s.expect(HtmlLocator.role("alert")).toBeAbsent();
       }),
   );
 });

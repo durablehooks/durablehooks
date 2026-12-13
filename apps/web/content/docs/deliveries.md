@@ -151,7 +151,11 @@ fails, the retries start again.
 
 - **One delivery:** on a request, beside the list or on its own page,
   choose one of its attempts on the timeline, and **Replay delivery** on
-  the attempt.
+  the attempt. A failed one is sent at once. One already delivered is
+  asked about first, naming the environment and the destination, since
+  your handler, which succeeded, runs again. Its latest attempt stays
+  shown while the replay runs and after, until you choose something
+  else.
 - **A whole request:** **Replay request** at the top of a request. Each of
   its deliveries is sent again, and it gets a delivery to any destination
   its source has been connected to since it arrived. So a webhook that came

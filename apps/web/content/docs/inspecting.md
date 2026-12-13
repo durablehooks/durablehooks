@@ -225,8 +225,11 @@ opens on the first thing that is wrong (a check that failed, a source
 routed nowhere, a delivery whose last attempt failed), or else on the last
 attempt. A delivery you replayed and that was delivered opens on the
 attempt that delivered it, with the attempts that failed before it and
-who replayed it still on its lane. A row of **Deliveries** opens on that
-delivery's own latest attempt, even when another destination's failed.
+who replayed it still on its lane. A delivery you replay here stays the
+one shown, its latest attempt, even when another destination's failure
+is then the first thing wrong. A row of **Deliveries** opens on that
+delivery's own latest attempt, even when another destination's failed,
+or on **Route**, where it is named, before it has an attempt.
 
 **An attempt** shows where it was sent, when it started and how long it
 took, and then:
@@ -251,7 +254,10 @@ body for whoever can send one. An attempt made
 before Durablehooks kept these says **Not recorded for this attempt**.
 
 **Replay delivery** on an attempt sends that delivery again: another attempt of the
-same delivery, at the end of its lane. It goes to the destination's current
+same delivery, at the end of its lane. A delivery that was already
+delivered asks first, whichever of its attempts you are reading, since
+its handler runs again.
+It goes to the destination's current
 URL, or the URL it last used if the destination was removed from routing or
 moved to or from `dh listen`. While a delivery is pending,
 **Cancel delivery** beside it stops it: see

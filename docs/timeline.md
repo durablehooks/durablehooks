@@ -61,7 +61,12 @@ state in a word on its row, why in its detail.
    lane a list of its attempts.
 3. **What was chosen,** below the timeline: an attempt's detail (its
    response, what we sent, and Replay delivery, the filled button when the
-   delivery failed), or a stage's (the
+   delivery failed, sent at once; one already delivered, whichever of its
+   attempts is shown, asks first, as Replay request does: "Replay the
+   delivery to billing in production?", saying its handler, which
+   succeeded, runs again, Cancel with focus first, a second confirm or a
+   press while its replay is on its way sending nothing, and Back never
+   asking again), or a stage's (the
    Verify stage's is what the Verification card was: the verdict, every
    check made of it step by step, Check again and Set secret, and the
    commands from the terminal; Route's, each destination and how it came
@@ -73,9 +78,17 @@ state in a word on its row, why in its detail.
    then the last attempt of the first lane whose last attempt failed), or
    else on the last attempt. A lane replayed and delivered since it
    failed is not wrong: it opens on the attempt that delivered it, its
-   failures and the replay's mark still on the lane before it. Beside
-   Deliveries a row is one delivery, and opens on that delivery's own
-   last attempt, never on another destination's failure.
+   failures and the replay's mark still on the lane before it. A
+   delivery replayed from the page is followed: its latest attempt stays
+   the one shown, in the same card, so focus stays on Replay delivery
+   (and a list beside it answers J, K and Esc), even once another
+   delivery's failure is the first thing wrong, until something else is
+   chosen; on its own page a replay drops the address's choice for it.
+   Beside Deliveries a row is one delivery, and opens on that delivery's
+   own last attempt, never on another destination's failure, or on Route,
+   where it is named, while it has none. A delivery with no attempt is
+   replayed from its lane, whose button goes once it is pending again,
+   so focus moves to what is chosen below the timeline.
 4. **Body and Headers,** as they arrived.
 
 ### The stages

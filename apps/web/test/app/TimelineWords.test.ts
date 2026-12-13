@@ -14,7 +14,9 @@ import {
   attemptId,
   billingReplayed,
   billingReplayedAt,
+  billingReplayedCiFailed,
   cancelled,
+  failedBesideMachineCancelled,
   failedThenReplayed,
   failedToBilling,
   heldThenReleased,
@@ -420,7 +422,7 @@ describe("what is chosen", () => {
       Words.choiceOf(failedToBilling(), { delivery: deliveryId(2) }),
     ).toEqual({ _tag: "Attempt", attemptId: attemptId(2, 3) });
     // What was chosen since still wins, and a delivery not on this
-    // request, or not yet attempted, falls back to the default.
+    // request falls back to the default.
     expect(
       Words.choiceOf(failedToBilling(), {
         delivery: deliveryId(1),
@@ -430,5 +432,59 @@ describe("what is chosen", () => {
     expect(
       Words.choiceOf(failedToBilling(), { delivery: deliveryId(9) }),
     ).toEqual(Words.defaultChoice(failedToBilling()));
+  });
+
+  test("a delivery not yet attempted opens on Route, where it is named, not on another's failure", () => {
+    expect(
+      Words.choiceOf(failedBesideMachineCancelled(), {
+        delivery: deliveryId(6),
+      }),
+    ).toEqual({ _tag: "Step", step: "route" });
+  });
+
+  test("the delivery just replayed stays chosen once another's failure is first", () => {
+    expect(Words.defaultChoice(billingReplayedCiFailed())).toEqual({
+      _tag: "Attempt",
+      attemptId: attemptId(4, 2),
+    });
+    expect(
+      Words.choiceOf(billingReplayedCiFailed(), { delivery: deliveryId(2) }),
+    ).toEqual({ _tag: "Attempt", attemptId: attemptId(2, 4) });
+  });
+});
+
+describe("a delivery already delivered", () => {
+  const lane = (timeline: Timeline, destination: string) => {
+    const found = timeline.lanes.find(
+      (each) => each.destination === destination,
+    );
+    if (found === undefined) throw new Error(`no lane ${destination}`);
+    return found;
+  };
+
+  test("asks before a replay; a failed one, or one never delivered, does not", () => {
+    // Delivered, or delivered after it failed: its handler succeeded.
+    expect(Words.alreadyDelivered(lane(retrying(), "api-prod"))).toBe(true);
+    expect(Words.alreadyDelivered(lane(billingReplayed(), "billing"))).toBe(
+      true,
+    );
+    // A failure, retrying or cancelled with no 2xx, or never attempted.
+    expect(Words.alreadyDelivered(lane(failedToBilling(), "billing"))).toBe(
+      false,
+    );
+    expect(Words.alreadyDelivered(lane(retrying(), "billing"))).toBe(false);
+    expect(Words.alreadyDelivered(lane(cancelled(), "billing"))).toBe(false);
+    expect(
+      Words.alreadyDelivered(lane(machineCancelled(), "kai-desktop")),
+    ).toBe(false);
+    // Delivered, then replayed and pending again: its handler succeeded.
+    const replaying = lane(billingReplayed(), "billing");
+    expect(Words.alreadyDelivered({ ...replaying, status: "pending" })).toBe(
+      true,
+    );
+    // Delivered, then replayed and failed: the retry it needs is one press.
+    expect(Words.alreadyDelivered({ ...replaying, status: "failed" })).toBe(
+      false,
+    );
   });
 });

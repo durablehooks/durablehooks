@@ -9,7 +9,9 @@
  * was delivered. The Deliveries list replays the failed deliveries its
  * destination and time name, once the person has confirmed how many and
  * where. Replay request sends to every destination again, the delivered
- * ones too, only once the person has confirmed it, and once. The counts beside Deliveries in the sidebar and on the State
+ * ones too, only once the person has confirmed it, and once. Replay
+ * delivery on a delivery already delivered asks first too, and sends
+ * nothing when dismissed. The counts beside Deliveries in the sidebar and on the State
  * filter, set to Failed, are of what is failed now, and the count beside
  * Issues of the issues open now: once a replay delivers them, none counts
  * them. The Overview's banner counts what is failed now too, and goes
@@ -222,40 +224,59 @@ browserJourney(
       const detail = yield* down.until(one, "delivered");
       expect(detail.attempts).toHaveLength(attemptsUntilFailed + 1);
 
+      const asking = () =>
+        page.evaluate(`!!document.querySelector("[role=alertdialog]")`);
+      /** A question is open with Cancel focused; Escape closes it. */
+      const dismissed = Effect.gen(function* () {
+        yield* eventually(
+          Effect.flatMap(
+            page.evaluate(`document.activeElement?.textContent?.trim() ?? ""`),
+            (focused) =>
+              holds(
+                "Cancel to have focus",
+                focused,
+                (text) => text === "Cancel",
+              ),
+          ),
+          {
+            what: "Cancel to have focus",
+            within: "5 seconds",
+            every: "100 millis",
+          },
+        );
+        yield* page.press("Escape");
+        yield* eventually(
+          Effect.flatMap(asking(), (open) =>
+            holds("the question to go", open, (shown) => !shown),
+          ),
+          {
+            what: "the question to go",
+            within: "5 seconds",
+            every: "100 millis",
+          },
+        );
+      });
+
+      // Delivered now, Replay delivery asks first, since the handler that
+      // succeeded would run again; dismissed, it sends nothing (the
+      // attempts counted below are Replay request's alone).
+      yield* page.click('button[aria-label="Replay delivery to app"]');
+      yield* page.says("Replay the delivery to app in local?");
+      yield* page.says(
+        "It was already delivered. Its handler, which succeeded, runs again.",
+      );
+      yield* dismissed;
+
       // Replay request sends to every destination again, the delivered one
       // too, so it asks first: dismissed, it sends nothing; confirmed, it
       // sends once more, another attempt of the same delivery.
       const replayRequest =
         'button[aria-label="Replay request to all its destinations"]';
-      const asking = () =>
-        page.evaluate(`!!document.querySelector("[role=alertdialog]")`);
       yield* page.click(replayRequest);
       // Where it goes, and that what succeeded runs again; Cancel first.
       yield* page.says("Replay this request in local?");
       yield* page.says("Handlers that already succeeded run again.");
-      yield* eventually(
-        Effect.flatMap(
-          page.evaluate(`document.activeElement?.textContent?.trim() ?? ""`),
-          (focused) =>
-            holds("Cancel to have focus", focused, (text) => text === "Cancel"),
-        ),
-        {
-          what: "Cancel to have focus",
-          within: "5 seconds",
-          every: "100 millis",
-        },
-      );
-      yield* page.press("Escape");
-      yield* eventually(
-        Effect.flatMap(asking(), (open) =>
-          holds("the question to go", open, (shown) => !shown),
-        ),
-        {
-          what: "the question to go",
-          within: "5 seconds",
-          every: "100 millis",
-        },
-      );
+      yield* dismissed;
       yield* page.click(replayRequest);
       yield* page.says("Replay this request in local?");
       yield* press(page, "Replay request");
