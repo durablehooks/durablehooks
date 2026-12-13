@@ -5,7 +5,8 @@
 import { expect } from "bun:test";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
-import { Take, UpFrame } from "@durablehooks/api/Relay";
+import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import { Take, Outcome, UpFrame } from "@durablehooks/api/Relay";
 import { DirectoryWorker } from "@durablehooks/environment/DirectoryWorker";
 import EnvironmentHostLive from "@durablehooks/environment/EnvironmentHost";
 import * as Alchemy from "alchemy";
@@ -104,6 +105,97 @@ test(
         connections: [],
       })).status,
     ).toBe(410);
+  }).pipe(Effect.scoped),
+  Stack.timeout,
+);
+
+test(
+  "a failed watcher check still acknowledges a stored webhook",
+  Effect.gen(function* () {
+    const { probe } = yield* stack;
+    const id = "env_00000000000000000000000004";
+    const watcher = yield* RelaySocket.open(
+      `${probe.replace(/^http/, "ws")}/v1/environments/${id}/relay?${RelaySocket.watchQuery("now")}`,
+    );
+    expect((yield* watcher.nextWatch)._tag).toBe("Watching");
+    expect(
+      (yield* Stack.probe(probe, `/environments/${id}/receive`)).status,
+    ).toBe(200);
+    expect((yield* watcher.closed).code).toBe(1001);
+    expect(yield* watcher.pending).toEqual([]);
+  }).pipe(Effect.scoped),
+  Stack.timeout,
+);
+
+test(
+  "the object refuses an upload that finished after revocation",
+  Effect.gen(function* () {
+    const { probe } = yield* stack;
+    expect(
+      (yield* Stack.probe(
+        probe,
+        "/environments/env_00000000000000000000000007/receive",
+      )).status,
+    ).toBe(410);
+  }),
+  Stack.timeout,
+);
+
+const queued = (id: string) =>
+  Effect.gen(function* () {
+    const { probe } = yield* stack;
+    expect(
+      (yield* Stack.probe(probe, `/environments/${id}/routing`, {
+        destinations: {
+          app: { url: "http://localhost:3000/webhooks", via: "listen" },
+        },
+        connections: [{ source: "stripe", destination: "app" }],
+      })).status,
+    ).toBe(200);
+    expect(
+      (yield* Stack.probe(probe, `/environments/${id}/receive`)).status,
+    ).toBe(200);
+    return yield* take(id);
+  });
+
+test(
+  "revocation during Take withholds the claimed job",
+  Effect.gen(function* () {
+    const socket = yield* queued("env_00000000000000000000000006");
+    expect((yield* socket.closed).code).toBe(1001);
+    expect(yield* socket.pending).toEqual([]);
+  }).pipe(Effect.scoped),
+  Stack.timeout,
+);
+
+test(
+  "a directory outage allows the handed-out job to settle and stops the next Take",
+  Effect.gen(function* () {
+    const { directory } = yield* stack;
+    const socket = yield* queued("env_00000000000000000000000005");
+    const job = yield* socket.nextFrame;
+    if (job._tag !== "Job") return yield* Effect.die(new Error("expected job"));
+    expect((yield* Stack.probe(directory, "/offline")).status).toBe(204);
+    yield* socket.send(
+      Schema.encodeSync(UpFrame)(
+        new Outcome({
+          deliveryId: job.job.deliveryId,
+          durationMillis: 7,
+          outcome: new Responded({
+            status: 204,
+            contentType: null,
+            bodyExcerpt: new Uint8Array(),
+          }),
+        }),
+      ),
+    );
+    expect(yield* socket.nextFrame).toMatchObject({
+      _tag: "Settled",
+      status: "delivered",
+    });
+    yield* socket.send(Schema.encodeSync(UpFrame)(new Take({})));
+    expect((yield* socket.closed).code).toBe(1001);
+    expect(yield* socket.pending).toEqual([]);
   }).pipe(Effect.scoped),
   Stack.timeout,
 );

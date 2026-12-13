@@ -29,7 +29,7 @@ import {
 } from "@durablehooks/delivery/application/DispatchQueue";
 import { DirectoryWorker } from "./DirectoryWorker.ts";
 import { failAs } from "@durablehooks/kernel/PersistenceError";
-import { HttpClientRequest } from "effect/http";
+
 import * as Retention from "@durablehooks/delivery/domain/Retention";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
@@ -103,9 +103,10 @@ export default Environment.make(
       Config.withDefault(true),
       Effect.orDie,
     );
-    const directory = signIn
-      ? yield* Cloudflare.Workers.Fetch(DirectoryWorker)
-      : undefined;
+    // Register the service with Alchemy, then use its native fetcher so
+    // interruption of the bounded check also aborts the subrequest.
+    if (signIn) yield* Cloudflare.Workers.Fetch(DirectoryWorker);
+    const bindings = yield* Cloudflare.Workers.WorkerEnvironment;
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const usageQueue = yield* Cloudflare.Queues.WriteQueue(UsageReportQueue);
     // Where a tenant's alerts are handed off: never fails its caller.
@@ -241,13 +242,24 @@ export default Environment.make(
 
       const core = yield* EnvironmentCore.make({
         objectId: state.id.toString(),
-        directoryAccess: directory
+        directoryAccess: signIn
           ? (id) =>
-              run(
-                directory(
-                  HttpClientRequest.get("https://directory.internal/" + id),
-                ),
-              ).pipe(
+              Effect.tryPromise({
+                try: (signal) => {
+                  const directory = (bindings as Record<string, unknown>)[
+                    DirectoryWorker.LogicalId
+                  ] as {
+                    fetch(
+                      url: string,
+                      init: { signal: AbortSignal },
+                    ): Promise<{ status: number }>;
+                  };
+                  return directory.fetch("https://directory.internal/" + id, {
+                    signal,
+                  });
+                },
+                catch: (cause) => cause,
+              }).pipe(
                 Effect.flatMap(({ status }) =>
                   status === 204 || status === 404
                     ? Effect.succeed(status === 204)

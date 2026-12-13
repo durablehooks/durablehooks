@@ -641,17 +641,29 @@ provider records follow their own retention. The closure fence retains
 only a workspace ID and random request ID.
 
 A kept inbox URL points directly to an environment ID. With sign-in on,
-ingress checks that ID against the directory on each submission. An
-absent row returns 404 and a failed lookup returns 503. An existing
-listener cannot rely on its earlier upgrade to take another delivery.
+ingress checks that ID before reading the upload. For both ordinary and
+kept URLs the object checks the original ID again after reading the body
+and verifying the signature, just before admitting the request for storage.
+An absent row returns 404 and a failed lookup returns 503.
+
 EnvironmentHost uses a private Directory Worker with no public route.
 The host can check an environment ID for existence but has no Control
 database binding. The host records the ID from the API-authorized relay
-path on upgrade. Listeners are checked before processing a frame and watchers
-before sending each page of changes or announcing a listener change.
-Each check costs a service call and a directory read. A missing ID, a
-missing row or a failed check closes the socket. Runtime heartbeats
-need no read.
+path on upgrade. It checks before a listener claims work, again before
+sending a claimed job, and before sending each watcher page or announcing
+a listener change. Each check costs a service call and a directory read,
+with a one-second timeout. Runtime heartbeats need no read.
+
+A missing ID or row closes the socket. An outage also closes watchers
+and blocks new claims. A listener can still settle an existing matching
+claim during an outage so that a completed HTTP call is not repeated
+solely because its acknowledgement was lost. No new job is sent on
+that authority. An explicit revocation overrides this exception.
+
+The final directory read is the admission point. Control, object storage
+and socket sends do not share a transaction. An operation that passes
+its final check before closure can finish afterwards. A lookup before
+the upload or before selecting a job is insufficient on its own.
 
 ### Rolling back hosted closure
 

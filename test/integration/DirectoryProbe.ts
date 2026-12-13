@@ -1,7 +1,7 @@
 /**
  * Local socket tests only. The runtime uses a single isolate for this Worker,
  * so the test can hold one lookup while it purges the object via ObjectProbe.
- * Every other lookup fails like a directory outage.
+ * Per-environment fixtures keep each failure isolated.
  */
 import { DirectoryWorker } from "@durablehooks/environment/DirectoryWorker";
 import { Deferred, Effect } from "effect";
@@ -9,6 +9,9 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 const release = Deferred.makeUnsafe<void>();
 let pending = false;
+let checks = 0;
+let online = true;
+let admissions = 0;
 export default DirectoryWorker.make(
   { main: import.meta.url },
   Effect.succeed({
@@ -16,6 +19,22 @@ export default DirectoryWorker.make(
       const request = yield* HttpServerRequest.HttpServerRequest;
       const path = new URL(request.url, "http://directory").pathname;
       switch (path) {
+        case "/env_00000000000000000000000004":
+          // Let the watcher connect and the body in, then fail publication.
+          if (++checks > 2) return HttpServerResponse.empty({ status: 503 });
+          return HttpServerResponse.empty({ status: 204 });
+        case "/offline":
+          online = false;
+          return HttpServerResponse.empty({ status: 204 });
+        case "/env_00000000000000000000000005":
+          return HttpServerResponse.empty({ status: online ? 204 : 503 });
+        case "/env_00000000000000000000000006":
+          // Admit storage and the initial Take, revoke before handoff.
+          return HttpServerResponse.empty({
+            status: ++admissions <= 2 ? 204 : 404,
+          });
+        case "/env_00000000000000000000000007":
+          return HttpServerResponse.empty({ status: 404 });
         case "/pending":
           return HttpServerResponse.empty({ status: pending ? 204 : 404 });
         case "/release":

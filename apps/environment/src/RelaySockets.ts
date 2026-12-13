@@ -129,6 +129,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
    * (`WatcherSockets.announceListener`). Never fails.
    */
   announce: Effect.Effect<void, never, A>,
+  access: Effect.Effect<"active" | "revoked" | "unavailable">,
 ) {
   // Answered by the runtime, without waking the object (section 1).
   yield* sockets.autoRespond(ping, pong);
@@ -264,6 +265,10 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
         "Update dh to take a delivery again.",
       );
     }
+    // Selecting, signing and claiming work can yield. Check again at
+    // handoff so a revocation during those steps cannot expose a payload.
+    if (Option.isSome(job) && (yield* access) !== "active")
+      return yield* close(socket, 1001, "Environment unavailable.");
     yield* send(
       socket,
       Option.match(job, {
@@ -282,6 +287,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
   const outcome = Effect.fn("RelaySockets.outcome")(function* (
     socket: Socket,
     reported: Outcome,
+    settlementOnly: boolean,
   ) {
     const deliveries = yield* Deliveries;
     const { durationMillis } = reported;
@@ -325,6 +331,14 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
           ),
         ),
       );
+    // A directory outage must not cause a completed HTTP call to be
+    // retried. recordAttempt checks the outstanding claim atomically.
+    // Do not disclose unrelated delivery state or offer additional work.
+    if (settlementOnly) {
+      if (answer?._tag === "Settled" && !answer.ignored)
+        return yield* send(socket, answer);
+      return yield* close(socket, 1001, "Environment unavailable.");
+    }
     if (answer !== undefined) {
       yield* send(socket, answer);
       // Nothing puts a pipelined listener to sleep. Wake it after the
@@ -460,11 +474,21 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
           `Not a frame of relay protocol ${protocolVersion}. Update dh.`,
         );
       }
+      const permission = yield* access;
+      if (
+        permission === "revoked" ||
+        (permission === "unavailable" && frame.value._tag === "Take")
+      )
+        return yield* close(socket, 1001, "Environment unavailable.");
       switch (frame.value._tag) {
         case "Take":
           return yield* take(socket, frame.value.claims === true);
         case "Outcome":
-          return yield* outcome(socket, frame.value);
+          return yield* outcome(
+            socket,
+            frame.value,
+            permission === "unavailable",
+          );
       }
     });
 

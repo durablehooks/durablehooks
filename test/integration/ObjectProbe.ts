@@ -85,6 +85,17 @@ export default class ObjectProbe extends Cloudflare.Worker<ObjectProbe>()(
         const environment = EnvironmentClient.make(environments, environmentId);
         const answer = ((): Effect.Effect<unknown, unknown, RuntimeContext> => {
           switch (operation) {
+            case "receive":
+              return environment
+                .receive({
+                  environmentId,
+                  method: "POST",
+                  path: "/stripe",
+                  query: "",
+                  headers: {},
+                  body: new TextEncoder().encode("{}"),
+                })
+                .pipe(Effect.as(null));
             case "routing":
               return request.json.pipe(
                 Effect.flatMap(

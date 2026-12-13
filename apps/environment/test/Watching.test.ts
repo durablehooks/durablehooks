@@ -33,7 +33,8 @@ import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Latch, Option, Schema } from "effect";
+import { TestClock } from "effect/testing";
+import { Effect, Fiber, Latch, Option, Schema } from "effect";
 import * as Destinations from "./support/Destinations.ts";
 import * as ObjectHarness from "./support/ObjectHarness.ts";
 import { routingTo, urlOf } from "./support/Routes.ts";
@@ -514,7 +515,7 @@ for (const mode of ["revoked", "unavailable"] as const) {
         const watcher = yield* h.relay.watch();
         yield* welcomed(watcher);
         allowed = false;
-        yield* h.receive("/stripe");
+        yield* h.client.applyRouting(routingTo({ audit: urlOf("audit") }));
         expect(watcher.pending()).toEqual([]);
         expect(watcher.closed()?.code).toBe(1001);
         yield* listener.send(encodeUp(new Take({})));
@@ -539,5 +540,33 @@ it.effect(
       yield* listener.send(encodeUp(new Take({})));
       expect(listener.closed()?.code).toBe(1001);
       expect(listener.pending()).toEqual([]);
+    }),
+);
+
+it.effect(
+  "a stalled publication check closes the watcher without holding a stored webhook",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Latch.make(false);
+      const unblock = yield* Latch.make(false);
+      let checks = 0;
+      const h = yield* ObjectHarness.make({
+        directoryAccess: () =>
+          ++checks <= 2
+            ? Effect.succeed(true)
+            : started.open.pipe(Effect.andThen(unblock.await), Effect.as(true)),
+      });
+      const watcher = yield* h.relay.watch();
+      yield* welcomed(watcher);
+      const receive = yield* h.receive("/stripe").pipe(Effect.forkChild);
+      yield* started.await;
+      yield* TestClock.adjust("1 second");
+      const finished = receive.pollUnsafe() !== undefined;
+      yield* unblock.open;
+      const stored = yield* Fiber.join(receive);
+      expect(stored.request.path).toBe("/stripe");
+      expect(finished).toBe(true);
+      expect(watcher.closed()?.code).toBe(1001);
+      expect(watcher.pending()).toEqual([]);
     }),
 );

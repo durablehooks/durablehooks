@@ -654,7 +654,7 @@ const targetsOf = (definition: RoutingDefinition, source: string | null) =>
 export interface Options {
   /** The runtime's identifier of this object, said when it starts. */
   readonly objectId: string;
-  /** Directory check for established relay connections. Open stacks have no directory. */
+  /** Directory check for webhook admission and relay access. Open stacks have no directory. */
   readonly directoryAccess:
     | ((id: EnvironmentId) => Effect.Effect<boolean, PersistenceError>)
     | undefined;
@@ -949,25 +949,45 @@ export const make = (options: Options) =>
       DatabaseSize.of({ bytes: databaseSize }),
     );
 
-    // A socket can survive directory revocation. Fail closed if the check
-    // fails, including when a purge starts during the service call.
+    // Publication runs in a finalizer. Bound even a lookup that never
+    // answers so an already stored request can return to its sender.
+    const directoryAccess = options.directoryAccess;
+    const admitted = (id: EnvironmentId) =>
+      directoryAccess
+        ? directoryAccess(id).pipe(
+            Effect.timeout("1 second"),
+            Effect.catchTag("TimeoutError", (cause) =>
+              Effect.fail(
+                new PersistenceError({ operation: "Directory.exists", cause }),
+              ),
+            ),
+          )
+        : Effect.succeed(true);
+    // Only a failed directory call can use the narrow settlement fallback.
+    // An absent ID or a purge during the call is always a revocation.
     const socketAccess = Effect.gen(function* () {
-      if (purged) return false;
-      if (!options.directoryAccess) return true;
+      if (purged) return "revoked" as const;
+      if (!directoryAccess) return "active" as const;
       const id = yield* environmentId;
-      if (Option.isNone(id)) return false;
-      const allowed = yield* options.directoryAccess(id.value);
-      return allowed && !purged;
-    }).pipe(Effect.orElseSucceed(() => false));
+      if (Option.isNone(id)) return "revoked" as const;
+      const allowed = yield* Effect.option(admitted(id.value));
+      if (purged) return "revoked" as const;
+      if (Option.isNone(allowed)) return "unavailable" as const;
+      return allowed.value ? ("active" as const) : ("revoked" as const);
+    }).pipe(Effect.orElseSucceed(() => "revoked" as const));
 
     // Watchers read the change log of this instance's own database.
-    const watchers = WatcherSockets.make(sockets, socketAccess, {
-      latest: ChangeLog.latest.pipe(Effect.provideService(Database, db)),
-      after: (sequence, limit) =>
-        ChangeLog.after(sequence, limit).pipe(
-          Effect.provideService(Database, db),
-        ),
-    });
+    const watchers = WatcherSockets.make(
+      sockets,
+      Effect.map(socketAccess, (access) => access === "active"),
+      {
+        latest: ChangeLog.latest.pipe(Effect.provideService(Database, db)),
+        after: (sequence, limit) =>
+          ChangeLog.after(sequence, limit).pipe(
+            Effect.provideService(Database, db),
+          ),
+      },
+    );
 
     // The relay's socket: its own module, beside the typed calls. A
     // watcher's upgrade is handed on to `watchers`.
@@ -975,6 +995,7 @@ export const make = (options: Options) =>
       sockets,
       watchers.accept,
       watchers.announceListener,
+      socketAccess,
     );
 
     const ListenersLive = Layer.succeed(
@@ -1541,6 +1562,10 @@ export const make = (options: Options) =>
                   at: options.receivedAt,
                 }),
               );
+        // Ingress resolved the slug or inbox before reading the body.
+        // Reauthorize the original ID after verification, just before storage.
+        if (!(yield* admitted(incoming.environmentId))) return yield* gone;
+        if (purged) return yield* gone;
         const received = yield* requests.receive({
           ...incoming,
           source,
@@ -1603,18 +1628,14 @@ export const make = (options: Options) =>
         });
 
     const listenerMessage = (socket: Socket, message: string | ArrayBuffer) =>
-      Effect.gen(function* () {
-        if (!(yield* socketAccess))
-          return yield* closeSocket(socket, "Environment unavailable.");
-        return yield* published(
-          relay
-            .webSocketMessage(socket, message)
-            .pipe(
-              Effect.provideService(Deliveries, attempts),
-              Effect.ensuring(counted),
-            ),
-        );
-      });
+      published(
+        relay
+          .webSocketMessage(socket, message)
+          .pipe(
+            Effect.provideService(Deliveries, attempts),
+            Effect.ensuring(counted),
+          ),
+      );
 
     return {
       // The runtime's handlers for the relay socket, which only the runtime

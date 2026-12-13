@@ -24,6 +24,7 @@ import {
 import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect, Redacted, Schema } from "effect";
 import * as Destinations from "./support/Destinations.ts";
@@ -54,9 +55,16 @@ const failedWith = (status: number) =>
  * machine's app, as `app`, and, if asked, to the dispatcher's destination
  * `audit` too.
  */
-const setUp = (options: { readonly alsoDispatched?: boolean } = {}) =>
+const setUp = (
+  options: {
+    readonly alsoDispatched?: boolean;
+    readonly directoryAccess?: ObjectHarness.Options["directoryAccess"];
+  } = {},
+) =>
   Effect.gen(function* () {
-    const h = yield* ObjectHarness.make();
+    const h = yield* ObjectHarness.make({
+      directoryAccess: options.directoryAccess,
+    });
     yield* h.client.applyRouting(
       routingTo({
         app: { url: machineApp, via: "listen" },
@@ -539,3 +547,104 @@ it.effect(
       expect((yield* takeJob(upgraded, true)).deliveryId).toBe(job.deliveryId);
     }),
 );
+
+it.effect(
+  "a webhook admitted at ingress cannot write after directory revocation",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* setUp({ directoryAccess: () => Effect.succeed(false) });
+      expect((yield* h.receive("/stripe").pipe(Effect.flip))._tag).toBe(
+        "EnvironmentGone",
+      );
+    }),
+);
+
+it.effect("a claim made during revocation never sends the payload", () =>
+  Effect.gen(function* () {
+    let checking = false;
+    let allowed = true;
+    const h = yield* setUp({
+      directoryAccess: () =>
+        Effect.sync(() => {
+          const admit = allowed;
+          if (checking) allowed = false;
+          return admit;
+        }),
+    });
+    const socket = yield* listen(h);
+    yield* h.receive("/stripe");
+    yield* socket.nextFrame;
+    checking = true;
+    yield* socket.send(encodeUp(new Take({ claims: true })));
+    expect(socket.pending()).toEqual([]);
+    expect(socket.closed()?.code).toBe(1001);
+  }),
+);
+
+it.effect(
+  "a directory outage permits settlement of the current claim but no new work",
+  () =>
+    Effect.gen(function* () {
+      let online = true;
+      const h = yield* setUp({
+        directoryAccess: () =>
+          online
+            ? Effect.succeed(true)
+            : Effect.fail(
+                new PersistenceError({
+                  operation: "directory",
+                  cause: "offline",
+                }),
+              ),
+      });
+      const socket = yield* listen(h);
+      yield* h.receive("/stripe");
+      yield* socket.nextFrame;
+      const job = yield* takeJob(socket, true);
+      online = false;
+      yield* socket.send(outcomeFor(job.deliveryId, ok, 42, job.claimId));
+      expect(
+        (yield* h.client.getDelivery(job.deliveryId)).delivery.status,
+      ).toBe("delivered");
+      expect((yield* socket.nextFrame)._tag).toBe("Settled");
+      yield* socket.send(encodeUp(new Take({ claims: true })));
+      expect(socket.closed()?.code).toBe(1001);
+      expect(socket.pending()).toEqual([]);
+    }),
+);
+
+for (const mode of ["revoked", "unmatched"] as const) {
+  it.effect(`no settlement or acknowledgement when the claim is ${mode}`, () =>
+    Effect.gen(function* () {
+      let online = true;
+      const h = yield* setUp({
+        directoryAccess: () =>
+          online || mode === "revoked"
+            ? Effect.succeed(online)
+            : Effect.fail(
+                new PersistenceError({
+                  operation: "directory",
+                  cause: "offline",
+                }),
+              ),
+      });
+      yield* h.receive("/stripe");
+      const socket = yield* listen(h);
+      const job = yield* takeJob(socket, true);
+      online = false;
+      yield* socket.send(
+        outcomeFor(
+          job.deliveryId,
+          ok,
+          42,
+          mode === "revoked" ? job.claimId : undefined,
+        ),
+      );
+      expect(
+        (yield* h.client.getDelivery(job.deliveryId)).delivery.status,
+      ).toBe("pending");
+      expect(socket.closed()?.code).toBe(1001);
+      expect(socket.pending()).toEqual([]);
+    }),
+  );
+}
