@@ -20,7 +20,8 @@
  *   batch with an older report, running beside one with a newer, cannot
  *   write over it. Then the hour's rows the report did not name, or named
  *   as zero, are set to zero at its version, so a total corrected down
- *   reaches the ledger. A zero is never written as a new row.
+ *   reaches the ledger. A zero is never written as a new row. Verified
+ *   meters omitted by a legacy producer keep their last observed value.
  * - A day is recomputed from its hours, never added to.
  * - A report's times and reading are kept as the earliest, latest and
  *   newest, whatever order they arrive in.
@@ -44,7 +45,11 @@ import type {
   ReportNote,
   StorageDay,
 } from "@durablehooks/usage/domain/LedgerBatch";
-import { MeterCount, type MeterTotals } from "@durablehooks/usage/domain/Meter";
+import {
+  MeterCount,
+  type MeterTotals,
+  verifiedMeters,
+} from "@durablehooks/usage/domain/Meter";
 import { UsageBucket } from "@durablehooks/usage/domain/UsageBucket";
 import type { UsageRange } from "@durablehooks/usage/domain/UsageRange";
 import {
@@ -158,8 +163,9 @@ export const writeHoursStatement = (
 
 /**
  * The rows of each hour of a run that its version did not write (a meter
- * it counted nothing of), set to zero at that version, unless a newer
- * version of the hour is already there.
+ * it counted nothing of), advanced to that version unless a newer one
+ * is already there. Keep a verified counter only when unsupported. An
+ * explicit zero is a correction and clears it like any other meter.
  */
 export const zeroHoursStatement = (
   run: ReadonlyArray<HourWrite>,
@@ -169,13 +175,18 @@ export const zeroHoursStatement = (
     hour.environmentId,
     millis(hour.hour),
     hour.version,
+    verifiedMeters.filter((meter) => hour.meters[meter] === undefined),
   ]);
   return sql`
-    UPDATE usage_hourly SET quantity = 0, version = w.version, updated_at = ${millis(at)}
+    UPDATE usage_hourly SET
+      quantity = CASE WHEN usage_hourly.meter IN (SELECT value FROM json_each(w.unsupported))
+                      THEN usage_hourly.quantity ELSE 0 END,
+      version = w.version, updated_at = ${millis(at)}
     FROM (
       SELECT json_extract(value, '$[0]') AS environment_id,
              json_extract(value, '$[1]') AS hour,
-             json_extract(value, '$[2]') AS version
+             json_extract(value, '$[2]') AS version,
+             json_extract(value, '$[3]') AS unsupported
       FROM json_each(${json(hours)})
     ) AS w
     WHERE usage_hourly.environment_id = w.environment_id

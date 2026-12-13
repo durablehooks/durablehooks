@@ -16,12 +16,14 @@ Membership changes can reclassify a workspace.
 Exclude workspaces with any current operator member and the entire workspace
 owning the configured Acme report target. If a configured canary cannot be
 read the query fails, so its traffic cannot silently inflate the result.
-Production passes the dogfood environment ID and the optional
-`DURABLEHOOKS_GROWTH_EXCLUDE` secret into the admin Worker. The latter is a
-comma-separated list of workspace or environment IDs. Use workspace IDs for
-other internal projects and former targets, since an environment ID stops
-matching on deletion. Names have no effect. A warning indicates an empty
-ID list. Check the list even when populated. Unmarked internal use can count.
+Production prefers the stable `DOGFOOD_WORKSPACE_ID` secret and falls back
+to `DOGFOOD_ENVIRONMENT_ID`. The optional `DURABLEHOOKS_GROWTH_EXCLUDE`
+secret adds comma-separated workspace or environment IDs. Use workspace
+IDs for internal projects and former targets. Environment IDs resolve via
+the directory, then via retained ledger attribution after deletion. A target
+deleted before attribution may have no known owner. The screen warns when
+the list is empty or any ID is unresolved. Unmarked internal use can count.
+Names have no effect.
 
 ## Reading the numbers
 
@@ -73,7 +75,7 @@ no backfill or coverage guarantee. Before the rollout has aged through the
 window, older signups can have missing or late firsts. Zero always means
 none observed. Late reports can revise even mature cohorts. The ledger
 replaces an hour by version, so repeated reports do not add activity.
-The two D1 reads are independent snapshots. The screen refreshes each minute.
+Reads across the two databases are independent snapshots. The screen refreshes each minute.
 It does not use best-effort milestone notices, browser analytics, user
 identifiers from analytics, webhook contents, URLs or credentials.
 

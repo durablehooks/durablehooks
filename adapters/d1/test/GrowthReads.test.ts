@@ -73,13 +73,36 @@ it.effect(
       yield* db.run(
         sql`INSERT INTO environments(id,workspace_id,slug,name,created_at) VALUES(${canary},'Acme','demo-canary','demo',${at})`,
       );
+      const before = yield* Growth.exclusions(db, usage, ["excluded", canary]);
+      expect(before.complete).toBe(true);
       const rows = yield* Growth.directory(
         db,
         at,
         [email.toLowerCase()],
-        ["excluded", canary],
+        before.workspaces,
       );
       expect(rows.map((r) => r.workspace).sort()).toEqual([
+        "External",
+        "External",
+        "ended",
+        "grant",
+      ]);
+      yield* usage.run(
+        sql`INSERT INTO usage_environments(environment_id,workspace_id) VALUES (${canary},'Acme')`,
+      );
+      yield* db.run(sql`DELETE FROM environments WHERE id=${canary}`);
+      const after = yield* Growth.exclusions(db, usage, ["excluded", canary]);
+      expect(after.complete).toBe(true);
+      expect(
+        (yield* Growth.exclusions(db, usage, [canary, "unknown"])).complete,
+      ).toBe(false);
+      const afterDeletion = yield* Growth.directory(
+        db,
+        at,
+        [email.toLowerCase()],
+        after.workspaces,
+      );
+      expect(afterDeletion.map((r) => r.workspace).sort()).toEqual([
         "External",
         "External",
         "ended",

@@ -90,7 +90,13 @@ export const read = Effect.fn("Growth.read")(function* (
 ) {
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const from = midnight(now) - 89 * day;
-  const directory = yield* Reads.directory(control, now, operators, excluded);
+  const exclusions = yield* Reads.exclusions(control, usage, excluded);
+  const directory = yield* Reads.directory(
+    control,
+    now,
+    operators,
+    exclusions.workspaces,
+  );
   const activity = yield* Reads.activity(
     usage,
     directory.filter((r) => DateTime.toEpochMillis(r.created) >= from),
@@ -102,5 +108,5 @@ export const read = Effect.fn("Growth.read")(function* (
     midnight(now) - 30 * day,
     midnight(now),
   );
-  return summarize(now, directory, activity, excluded.length > 0, units);
+  return summarize(now, directory, activity, exclusions.complete, units);
 });

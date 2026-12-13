@@ -234,6 +234,55 @@ describe("Recording a batch", () => {
       }).pipe(Effect.provide(UsageTestLayer)),
   );
 
+  it.effect(
+    "an older producer cannot erase verified counts by omitting unsupported meters",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* Ledger;
+        yield* ledger.record([
+          report(acme, [
+            [
+              noon,
+              4,
+              {
+                requests: 2,
+                verified_receipts: 2,
+                verified_dispatches: 1,
+                verified_recoveries: 1,
+              },
+            ],
+          ]),
+        ]);
+        yield* ledger.record([report(acme, [[noon, 5, { requests: 3 }]])]);
+        expect(yield* hourOf(acme, noon)).toEqual({
+          requests: [3, 5],
+          verified_receipts: [2, 5],
+          verified_dispatches: [1, 5],
+          verified_recoveries: [1, 5],
+        });
+        yield* ledger.record([
+          report(acme, [
+            [
+              noon,
+              6,
+              {
+                requests: 4,
+                verified_receipts: 3,
+                verified_dispatches: 2,
+                verified_recoveries: 0,
+              },
+            ],
+          ]),
+        ]);
+        expect(yield* dayOf(acme, "2026-11-30T00:00:00Z")).toEqual({
+          requests: 4,
+          verified_receipts: 3,
+          verified_dispatches: 2,
+          verified_recoveries: 0,
+        });
+      }).pipe(Effect.provide(UsageTestLayer)),
+  );
+
   it.effect("stores no row for a zero, unless one is there", () =>
     Effect.gen(function* () {
       const ledger = yield* Ledger;

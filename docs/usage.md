@@ -101,7 +101,8 @@ One row per hour in each object, a column per meter:
 | `verified_recoveries` | Those successes with automatic retries in this run.      | No.                |
 
 The [Growth report](growth/README.md) uses the last three meters. They
-travel only when positive and have no backfill. A successful hosted
+have no backfill. Producers send explicit zeros so the ledger can tell
+a correction from an older producer that omits these fields. A successful hosted
 delivery reads its request's test flag and verdict by primary key in
 the transaction that records the attempt.
 
@@ -410,11 +411,18 @@ round the retries. The rest are one `Ledger.record`:
    batch holds for it, whatever the batch's order, and a row is kept only
    if that version is newer than the one stored. Not "the larger number":
    a total we one day have to correct downward must be able to replace
-   the wrong one. A report is an hour's whole totals, so a meter it leaves
-   out, or names as zero, is set to zero at its version if the ledger has
-   a row for it; a zero is never written as a new row. Two statements per
-   run of hours: one writes the meters, one sets the rest to zero; both
-   pass over an hour the ledger holds a newer version of.
+   the wrong one. A meter named as zero resets an existing row at the new
+   version. An omitted meter does the same except for the three verified
+   counters. For these the ledger advances the version but retains the
+   previous quantity when an older producer omits the field. A zero never
+   creates a new row. The statements for positive counts and remaining
+   rows both skip hours already at a newer version.
+
+   Keep this meter Worker or a compatible reader when rolling back an
+   environment producer. An older ledger implementation would still zero
+   omitted fields. Preservation covers counts already recorded in D1.
+   Activity never reported by a compatible producer cannot be inferred.
+
 3. **Roll up.** One statement recomputes the day's totals for the
    environments and days in the batch, from the hours. Derived numbers are
    always recomputed, never added to: the control database code has no

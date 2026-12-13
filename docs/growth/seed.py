@@ -27,6 +27,10 @@ today = datetime.datetime.now(datetime.timezone.utc).replace(
 with database("organization") as control, database("usage_hourly") as ledger:
     if control.execute("SELECT 1 FROM organization LIMIT 1").fetchone():
         raise SystemExit("Use a fresh demo checkout with no workspaces")
+    control.execute(
+        'INSERT INTO organization(id,name,slug,"createdAt") VALUES (?,?,?,?)',
+        ("org_synthetic", "Internal demo", "internal-demo", today.isoformat()),
+    )
     for i in range(24):
         workspace = f"org_demo{i}"
         env = f"env_01JDK3V8Q2Z5X7W9B4N6M{i:05d}"

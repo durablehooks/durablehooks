@@ -33,6 +33,41 @@ const Activity = Schema.Array(
 export type Directory = typeof Directory.Type;
 export type Activity = typeof Activity.Type;
 
+/** Resolve IDs before filtering. The ledger retains attribution when
+ * an environment is deleted. A configured workspace ID also works before
+ * its first report. Never treat an unresolved list as complete. */
+export const exclusions = Effect.fn("GrowthReads.exclusions")(function* (
+  db: ControlDatabase["Service"],
+  usage: UsageDatabase["Service"],
+  ids: readonly string[],
+) {
+  if (ids.length === 0) return { workspaces: [], complete: false };
+  const encoded = JSON.stringify(ids);
+  const decode = Schema.decodeUnknownEffect(
+    Schema.Array(Schema.Struct({ id: Schema.String, workspace: WorkspaceRef })),
+  );
+  const current = yield* decode(
+    yield* db.all(sql`
+ WITH configured AS (SELECT value id FROM json_each(${encoded}))
+ SELECT id, id workspace FROM organization WHERE id IN (SELECT id FROM configured)
+ UNION ALL SELECT id,workspace_id workspace FROM environments WHERE id IN (SELECT id FROM configured)`),
+  );
+  const owners = new Map(current.map((r) => [r.id, r.workspace]));
+  const missing = ids.filter((id) => !owners.has(id));
+  if (missing.length > 0) {
+    const retained = yield* decode(
+      yield* usage.all(sql`
+ SELECT environment_id id, workspace_id workspace FROM usage_environments
+ WHERE workspace_id IS NOT NULL AND environment_id IN (SELECT value FROM json_each(${JSON.stringify(missing)}))`),
+    );
+    for (const row of retained) owners.set(row.id, row.workspace);
+  }
+  return {
+    workspaces: [...new Set(owners.values())],
+    complete: ids.every((id) => owners.has(id)),
+  };
+}, failAs("GrowthReads.exclusions"));
+
 export const directory = Effect.fn("GrowthReads.directory")(function* (
   db: ControlDatabase["Service"],
   now: number,
@@ -51,7 +86,6 @@ export const directory = Effect.fn("GrowthReads.directory")(function* (
  FROM organization o LEFT JOIN environments e ON e.workspace_id=o.id AND e.local_to IS NULL
  LEFT JOIN workspace_plans p ON p.workspace_id=o.id
  WHERE o.id NOT IN (SELECT id FROM excluded)
- AND o.id NOT IN (SELECT workspace_id FROM environments WHERE id IN (SELECT id FROM excluded))
  AND NOT EXISTS (SELECT 1 FROM member m JOIN user u ON u.id=m."userId"
  WHERE m."organizationId"=o.id AND lower(trim(u.email)) IN (SELECT value FROM json_each(${JSON.stringify(operators)})))`),
   );

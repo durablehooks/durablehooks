@@ -60,15 +60,11 @@ const toMeterHour = (row: typeof HourRow.Type): MeterHour =>
     settledVersion: row.settledVersion,
     sentAt: row.sentAt,
     meters: {
-      ...(row.verifiedReceipts
-        ? { verified_receipts: row.verifiedReceipts }
-        : {}),
-      ...(row.verifiedDispatches
-        ? { verified_dispatches: row.verifiedDispatches }
-        : {}),
-      ...(row.verifiedRecoveries
-        ? { verified_recoveries: row.verifiedRecoveries }
-        : {}),
+      // Explicit zero distinguishes a measured zero from a producer
+      // predating these counters during a rolling upgrade or rollback.
+      verified_receipts: row.verifiedReceipts,
+      verified_dispatches: row.verifiedDispatches,
+      verified_recoveries: row.verifiedRecoveries,
       requests: row.requests,
       request_bytes: row.requestBytes,
       deliveries: row.deliveries,

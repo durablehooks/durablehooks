@@ -45,6 +45,21 @@ it.effect(
       page.expect(Locator.text("0 of 1")).toExist();
       page.expect(Locator.text("2 of 3")).toExist();
       page.expect(Locator.text("2 h")).toExist();
+      page.expect(Locator.attr("role", "meter")).toHaveCount(0);
+      const mature = yield* open();
+      mature.loaded(
+        "growth",
+        new OperatorGrowth({
+          ...empty,
+          newWorkspaces: 10,
+          received: 6,
+          activated: 5,
+          medianHours: 1,
+          day7: { returned: 2, mature: 5 },
+        }),
+      );
+      mature.expect(Locator.text("6 of 10 · 60%")).toExist();
+      mature.expect(Locator.attr("role", "meter")).toHaveCount(3);
     }),
 );
 it.effect("keeps loading, failure and no signups distinct", () =>

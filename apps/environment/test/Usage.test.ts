@@ -327,7 +327,7 @@ it.effect(
       });
       expect(checked.outcome).toBe("released");
       expect(checked.verification).toBeNull();
-      expect(counted[0]?.meters["verified_receipts"]).toBeUndefined();
+      expect(counted[0]?.meters["verified_receipts"]).toBe(0);
       expect(again.outcome).toBe("notHeld");
       expect(counted[0]?.meters).toMatchObject({
         requests: 1,
@@ -356,8 +356,8 @@ it.effect(
       );
       const counted = yield* hours(h);
 
-      expect(counted[0]?.meters["verified_dispatches"]).toBeUndefined();
-      expect(counted[0]?.meters["verified_recoveries"]).toBeUndefined();
+      expect(counted[0]?.meters["verified_dispatches"]).toBe(0);
+      expect(counted[0]?.meters["verified_recoveries"]).toBe(0);
       expect(sent.request.test).toBe(true);
       expect(sent.deliveries).toHaveLength(1);
       expect(counted[0]?.meters).toMatchObject({

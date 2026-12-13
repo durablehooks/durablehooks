@@ -40,6 +40,7 @@ export const GrowthPageNoDeps = Html.component({
           ),
         note(detail),
       );
+    const percentageThreshold = 10;
     const ratio = (title: string, n: number, total: number) =>
       CardRow(h).children(
         h.div
@@ -51,10 +52,10 @@ export const GrowthPageNoDeps = Html.component({
               .children(
                 total === 0
                   ? "Pending"
-                  : `${n} of ${total}${total >= 10 ? ` · ${Math.round((n / total) * 100)}%` : ""}`,
+                  : `${n} of ${total}${total >= percentageThreshold ? ` · ${Math.round((n / total) * 100)}%` : ""}`,
               ),
           ),
-        total > 0 &&
+        total >= percentageThreshold &&
           Gauge(h, { label: title, share: n / total, class: cn("mt-2") }),
       );
     return Page(h, { width: "full" }).children(
@@ -74,7 +75,7 @@ export const GrowthPageNoDeps = Html.component({
               ),
               !g.exclusionsConfigured &&
                 note(
-                  "No internal IDs configured. Check workspace exclusions before interpreting these counts.",
+                  "Internal exclusions are missing or unresolved. Check workspace IDs before interpreting these counts.",
                 ),
               g.newWorkspaces === 0 &&
                 note("No new workspaces in this window."),
