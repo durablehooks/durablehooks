@@ -171,14 +171,17 @@ the pilot. The platform deploy does not provision this example.
 D1 keeps notification keys and Slack thread timestamps until you delete
 them. The key includes the repository and the event's own identity, so
 it survives a new delivery ID. A concurrent attempt for the same event or
-thread gets 503 while the first holds a one-minute lease. A successful post is remembered across
+thread gets 503 while the first holds a one-minute lease. If the time
+left before posting cannot cover Slack’s timeout, the Worker returns 503
+so a retry reads the thread again. A successful post is remembered across
 deployments and channel changes. New replies use only a thread saved for
 the current channel. If Slack reports a deleted parent, the Worker
 forgets that timestamp so the next eligible post can open a new thread.
-A CI recovery needs an earlier failure in that thread. Late attempts
-cannot close a newer failure, and repeated successes stay quiet.
+A CI recovery needs an earlier failure in that thread. The Worker skips
+attempts older than the latest recorded result and repeated successes.
 
 Slack and D1 cannot commit together. A lost response, expired lease or
-crash after Slack accepts a post can cause a duplicate. Events can arrive
-out of order. A recovery that arrives before its failure is skipped and
-can be replayed after the failure posts. Use this for notifications only.
+crash after Slack accepts a post can cause a duplicate. Slack can still
+deliver an in-flight message out of order. A recovery that arrives before
+its failure is skipped and can be replayed after the failure posts. Use
+this for notifications only.

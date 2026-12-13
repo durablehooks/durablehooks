@@ -26,7 +26,10 @@ export class LedgerError extends Schema.TaggedError<LedgerError>()(
 ) {}
 
 /** The answer to a claim: posted already, held by another, or now ours. */
-export type Claim = "sent" | "busy" | { readonly token: string };
+export type Claim =
+  | "sent"
+  | "busy"
+  | { readonly token: string; readonly leaseUntilMillis: number };
 
 /** The parent of a thread and the latest CI attempt reported there. */
 export class Thread extends Schema.Class<Thread>("Thread")({

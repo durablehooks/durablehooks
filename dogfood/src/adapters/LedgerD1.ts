@@ -79,12 +79,13 @@ const make = (db: LedgerDatabase) =>
       threadKey?: string,
     ) {
       const now = yield* Clock.currentTimeMillis;
+      const leaseUntilMillis = now + leaseMillis;
       const token = yield* random.uuidV4();
       // New, or an earlier claim on it expired without posting.
       const taken = yield* db
         .all(
           sql`insert into notifications (key, claim, lease_until, thread_key)
-            select ${key}, ${token}, ${now + leaseMillis}, ${threadKey ?? null}
+            select ${key}, ${token}, ${leaseUntilMillis}, ${threadKey ?? null}
             where not exists (
               select 1 from notifications
               where thread_key = ${threadKey ?? null} and lease_until > ${now}
@@ -98,7 +99,7 @@ const make = (db: LedgerDatabase) =>
         )
         .pipe(failing("Ledger.claim"));
       if (Arr.isReadonlyArrayNonEmpty(taken)) {
-        return { token } satisfies Claim;
+        return { token, leaseUntilMillis } satisfies Claim;
       }
       // Released since, it is busy for now: a retry will claim it.
       const sent = yield* db

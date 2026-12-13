@@ -3,9 +3,20 @@
 import { expect } from "bun:test";
 import { createHmac, randomBytes } from "node:crypto";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as SlackApi from "@durablehooks/slack/SlackApi";
 import { it } from "@durablehooks/testing/it";
-import { Clock, ConfigProvider, Effect } from "effect";
+import {
+  Clock,
+  ConfigProvider,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+} from "effect";
 import { HttpRouter } from "effect/http";
+import { TestClock } from "effect/testing";
+import { Ledger, lease } from "../src/Ledger.ts";
 import * as Receiver from "../src/Receiver.ts";
 import { read } from "../src/Settings.ts";
 import * as Memory from "./Memory.ts";
@@ -22,7 +33,7 @@ const channel = "C0123456789";
 const key = randomBytes(32);
 const token = "xoxb-test-only";
 
-const setup = Effect.gen(function* () {
+const setupWith = Effect.fnUntraced(function* (ledger: Layer.Layer<Ledger>) {
   const environment = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
   const { settings, slack } = yield* read.pipe(
     Effect.provideService(
@@ -65,7 +76,11 @@ const setup = Effect.gen(function* () {
     Receiver.routes({
       settings,
       slack: { ...slack, apiUrl: server.url },
-    }).pipe(HttpRouter.provideRequest(Memory.layer)),
+    }).pipe(
+      HttpRouter.provideRequest(
+        Layer.merge(ledger, Layer.succeed(Clock.Clock, yield* Clock.Clock)),
+      ),
+    ),
   );
   yield* Effect.addFinalizer(() => Effect.promise(() => app.dispose()));
   let counter = 0;
@@ -105,8 +120,27 @@ const setup = Effect.gen(function* () {
     });
     return yield* Effect.promise(() => app.handler(request));
   });
-  return { send, calls, answers, environment };
+  const run = (id: number, success: boolean, attempt = success ? 2 : 1) =>
+    send({
+      event: "workflow_run",
+      payload: {
+        action: "completed",
+        repository,
+        workflow_run: {
+          id,
+          run_number: 7,
+          run_attempt: attempt,
+          status: "completed",
+          conclusion: success ? "success" : "failure",
+          path: ".github/workflows/ci.yml",
+          event: "push",
+        },
+      },
+    });
+  return { send, run, calls, answers, environment };
 });
+
+const setup = setupWith(Memory.layer.pipe(Layer.orDie));
 
 it.live(
   "refuses bad signatures and unverified deliveries, ignores tests and posts the real PR once",
@@ -191,24 +225,7 @@ it.live(
 
 it.live("a passing rerun replies only to a failure for that run", () =>
   Effect.gen(function* () {
-    const { send, calls } = yield* setup;
-    const run = (id: number, success: boolean, attempt = success ? 2 : 1) =>
-      send({
-        event: "workflow_run",
-        payload: {
-          action: "completed",
-          repository,
-          workflow_run: {
-            id,
-            run_number: 7,
-            run_attempt: attempt,
-            status: "completed",
-            conclusion: success ? "success" : "failure",
-            path: ".github/workflows/ci.yml",
-            event: "push",
-          },
-        },
-      });
+    const { run, calls } = yield* setup;
     expect((yield* run(101, true)).status).toBe(204);
     expect(calls).toHaveLength(0);
     expect((yield* run(100, false)).status).toBe(204);
@@ -224,6 +241,76 @@ it.live("a passing rerun replies only to a failure for that run", () =>
       text: "CI recovered on a push: run #7, attempt 2",
     });
   }),
+);
+
+it.effect(
+  "a recovery stalled past its lease cannot follow a newer failure",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_800_000_000_000);
+      const snapshot = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const ledger = yield* Ledger;
+      let hold = false;
+      const { run, calls } = yield* setupWith(
+        Layer.succeed(Ledger, {
+          ...ledger,
+          thread: Effect.fnUntraced(function* (key: string) {
+            const result = yield* ledger.thread(key);
+            if (hold) {
+              hold = false;
+              yield* Deferred.succeed(snapshot, undefined);
+              yield* Deferred.await(resume);
+            }
+            return result;
+          }),
+        }),
+      );
+      expect((yield* run(100, false)).status).toBe(204);
+      hold = true;
+      const recovery = yield* run(100, true, 2).pipe(Effect.forkChild);
+      yield* Deferred.await(snapshot);
+      yield* TestClock.adjust(lease);
+      const newer = yield* run(100, false, 3);
+      yield* Deferred.succeed(resume, undefined);
+      const stale = yield* Fiber.join(recovery);
+      expect(newer.status).toBe(204);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toMatchObject({
+        text: "CI failed on a push: run #7, attempt 3",
+      });
+      expect(stale.status).toBe(503);
+      expect((yield* run(100, true, 2)).status).toBe(204);
+      expect(calls).toHaveLength(2);
+    }).pipe(Effect.provide(Memory.layer)),
+);
+
+it.effect(
+  "a slow read leaves too little time to post and releases the claim for retry",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_800_000_000_000);
+      const ledger = yield* Ledger;
+      let slow = true;
+      const { send, calls } = yield* setupWith(
+        Layer.succeed(Ledger, {
+          ...ledger,
+          thread: Effect.fnUntraced(function* (key: string) {
+            if (slow) {
+              slow = false;
+              yield* TestClock.adjust(
+                Duration.subtract(lease, SlackApi.timeout),
+              );
+            }
+            return yield* ledger.thread(key);
+          }),
+        }),
+      );
+      expect((yield* send()).status).toBe(503);
+      expect(calls).toHaveLength(0);
+      expect((yield* send()).status).toBe(204);
+      expect(calls).toHaveLength(1);
+    }).pipe(Effect.provide(Memory.layer)),
 );
 
 const merged = {

@@ -11,7 +11,15 @@ import { SlackRef } from "@durablehooks/notices/domain/SlackRef";
 import type { SignedRequest } from "@durablehooks/signatures/domain/SignedRequest";
 import * as SlackApi from "@durablehooks/slack/SlackApi";
 import { Mac, SecureRandom } from "effect/crypto";
-import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import {
+  Clock,
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import {
   FetchHttpClient,
   HttpRouter,
@@ -67,6 +75,13 @@ const announce = Effect.fn("Dogfood.announce")(function* (
       new Context({ elements: links }),
     ],
   });
+  // The parent read may have stalled. Only start a post if the lease
+  // still covers the entire Slack timeout. A retry reads the thread anew.
+  const remaining = claim.leaseUntilMillis - (yield* Clock.currentTimeMillis);
+  if (remaining <= Duration.toMillis(SlackApi.timeout)) {
+    yield* ledger.release(key, claim.token);
+    return retry;
+  }
   const posted = yield* slack
     .post(channel, message, {
       thread: parent && new SlackRef({ channel, ts: parent.ts }),
