@@ -27,6 +27,8 @@ import {
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
+import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
+import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as Retention from "@durablehooks/delivery/domain/Retention";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
@@ -96,6 +98,11 @@ export default Environment.make(
     const migrations = yield* Cloudflare.SqlMigrations(
       migrationsFromWorkspaceRoot,
     );
+    const signIn = yield* Config.Boolean("DURABLEHOOKS_AUTH").pipe(
+      Config.withDefault(true),
+      Effect.orDie,
+    );
+    const control = signIn ? yield* ControlDatabaseResource.bind : undefined;
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const usageQueue = yield* Cloudflare.Queues.WriteQueue(UsageReportQueue);
     // Where a tenant's alerts are handed off: never fails its caller.
@@ -231,6 +238,9 @@ export default Environment.make(
 
       const core = yield* EnvironmentCore.make({
         objectId: state.id.toString(),
+        listenerAccess: control
+          ? (id) => EnvironmentRepositoryD1.exists(control, id)
+          : undefined,
         retryWaits,
         flushInterval,
         retentionDays: retention,

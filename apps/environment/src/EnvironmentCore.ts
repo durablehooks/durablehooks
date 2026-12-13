@@ -651,6 +651,10 @@ const targetsOf = (definition: RoutingDefinition, source: string | null) =>
 export interface Options {
   /** The runtime's identifier of this object, said when it starts. */
   readonly objectId: string;
+  /** Directory check for established relay connections. Open stacks have no directory. */
+  readonly listenerAccess:
+    | ((id: EnvironmentId) => Effect.Effect<boolean, PersistenceError>)
+    | undefined;
   /** The deployment's retry waits (`Schedules.retryWaits`), if it sets them. */
   readonly retryWaits: Option.Option<ReadonlyArray<Duration.Duration>>;
   /** The deployment's flush interval (`Schedules.flushInterval`), if set. */
@@ -1584,6 +1588,39 @@ export const make = (options: Options) =>
           };
         });
 
+    // Upgrade authorization cannot outlive a deleted environment. A new object
+    // with no recorded ID has no deliveries to hand out. Recheck the purge
+    // marker after the remote read, which can yield to another object call.
+    const listenerMessage = (socket: Socket, message: string | ArrayBuffer) =>
+      Effect.gen(function* () {
+        if (options.listenerAccess) {
+          const allowed = yield* environmentId.pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.succeed(true),
+                onSome: options.listenerAccess,
+              }),
+            ),
+            Effect.option,
+          );
+          if (Option.isNone(allowed))
+            return yield* closeSocket(
+              socket,
+              "Environment directory unavailable.",
+            );
+          if (!allowed.value || purged)
+            return yield* goneHandlers.webSocketMessage(socket, message);
+        }
+        return yield* published(
+          relay
+            .webSocketMessage(socket, message)
+            .pipe(
+              Effect.provideService(Deliveries, attempts),
+              Effect.ensuring(counted),
+            ),
+        );
+      });
+
     return {
       // The runtime's handlers for the relay socket, which only the runtime
       // calls. Not type-checked against anything: see `RelaySockets.ts`.
@@ -1595,16 +1632,7 @@ export const make = (options: Options) =>
             : Effect.flatMap(watchers.isWatcher(socket), (watcher) =>
                 watcher
                   ? watchers.webSocketMessage(socket, message)
-                  : // A listener's `Take` claims and its `Outcome` records,
-                    // and counts.
-                    published(
-                      relay
-                        .webSocketMessage(socket, message)
-                        .pipe(
-                          Effect.provideService(Deliveries, attempts),
-                          Effect.ensuring(counted),
-                        ),
-                    ),
+                  : listenerMessage(socket, message),
               ),
         ),
       webSocketClose: relay.webSocketClose,

@@ -180,6 +180,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
 
   const core = yield* EnvironmentCore.make({
     objectId: `harness-${environmentId}`,
+    listenerAccess: undefined,
     retryWaits: Option.fromNullishOr(options.retryWaits).pipe(
       Option.map((waits) => waits.map(Duration.fromInputUnsafe)),
     ),

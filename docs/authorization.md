@@ -639,3 +639,31 @@ the job. A failed step leaves the job for another sweep. Until purge,
 previously scheduled deliveries can still run. Billing, usage, audit and
 provider records follow their own retention. The closure fence retains
 only a workspace ID and random request ID.
+
+A kept inbox URL points directly to an environment ID. With sign-in on,
+ingress checks that ID against the directory on each submission. An
+absent row returns 404 and a failed lookup returns 503. An existing
+listener cannot rely on its earlier upgrade to take another delivery.
+For an object with stored work, the host checks the directory before
+servicing listener frames and closes the socket on absence or lookup
+failure. This adds a control database read for each such frame. Heartbeats
+handled by the runtime do not need a read.
+
+### Rolling back hosted closure
+
+Deploy the compatible Meter, EnvironmentHost and Ingest Workers before
+accepting closures. If rolling back, disable new closures by reverting
+the API first. Keep the directory checks and purge-capable Meter running.
+The previous Meter does not consume `pending_purges`. If it was restored,
+restore the compatible consumer and checks immediately. Inspect the
+Control database with this read-only query after each five-minute sweep.
+
+```sql
+SELECT count(*) AS remaining FROM pending_purges;
+```
+
+With new closures disabled, verify the count reaches zero before reverting
+the drain. Investigate persistent jobs in Meter's purge error logs and
+restore the failing dependency. Leave the migration, fences and jobs
+intact. Reverting the API cannot undo revocations, erase retained payloads
+or recall deliveries made during a gap.

@@ -1124,6 +1124,25 @@ const browser = (apiUrl: string) => {
   };
 };
 
+const closeAsOwner = Effect.fn("closeAsOwner")(function* (
+  webUrl: string,
+  id: string,
+) {
+  const page = browser(webUrl);
+  expect(
+    (yield* page.post("/api/auth/sign-in/email", {
+      email: "owner@example.com",
+      password,
+    })).status,
+  ).toBe(200);
+  expect(
+    (yield* page.post("/v1/workspaces/" + id + "/close", {
+      account: false,
+      confirmation: "DELETE WORKSPACE",
+    })).status,
+  ).toBe(200);
+});
+
 /** Signs the newcomer in, in a browser, creating the account the first time. */
 const newcomerBrowser = Effect.gen(function* () {
   const { apiUrl } = yield* stack;
@@ -1826,7 +1845,7 @@ test(
 test(
   "with sign-in on, a webhook sent to an environment's slug goes down a key holder's relay socket and is settled",
   Effect.gen(function* () {
-    const { apiUrl, ingestUrl } = yield* stack;
+    const { apiUrl, ingestUrl, webUrl } = yield* stack;
     const owner = yield* apiAs(apiUrl, yield* ownerToken);
     const workspace = yield* owner.workspaces.create({
       payload: { name: "Relay deliveries" },
@@ -1899,6 +1918,23 @@ test(
     });
     expect(detail.delivery.status).toBe("delivered");
     expect(detail.attempts).toHaveLength(1);
+
+    // A Waiting notification is not permission to take the next job after closure.
+    const waiting = yield* HttpClient.execute(
+      HttpClientRequest.post(`${ingestUrl}/in/${environment.slug}/stripe`).pipe(
+        HttpClientRequest.bodyText("pending"),
+      ),
+    );
+    expect(waiting.status).toBe(200);
+    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    yield* closeAsOwner(webUrl, workspace.id);
+    yield* socket.send(encodeUp(new Take({})));
+    expect(
+      yield* Effect.race(
+        socket.closed.pipe(Effect.map((c) => c.code)),
+        socket.nextFrame.pipe(Effect.map((frame) => frame._tag)),
+      ),
+    ).toBe(1001);
   }).pipe(Effect.scoped),
   timeout,
 );
@@ -2203,6 +2239,8 @@ test(
     expect(activity.items.map((i) => i.path)).toEqual([
       "/" + Guest.sourceOf(address),
     ]);
+    yield* closeAsOwner(webUrl, workspace.id);
+    expect((yield* send("after closure")).status).toBe(404);
   }),
   timeout,
 );

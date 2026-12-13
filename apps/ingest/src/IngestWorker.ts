@@ -138,9 +138,18 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
           path.slice(5),
           guests,
           (environmentId, source) =>
-            IngestHandler.make({
-              ...handlers,
-              kept: { environmentId, source },
+            Effect.gen(function* () {
+              // A claimed URL outlives its preview and points directly at an ID.
+              // Never forward through that alias once the directory revoked it.
+              if (
+                signIn &&
+                !(yield* EnvironmentRepositoryD1.exists(db, environmentId))
+              )
+                return HttpServerResponse.empty({ status: 404 });
+              return yield* IngestHandler.make({
+                ...handlers,
+                kept: { environmentId, source },
+              });
             }),
         ).pipe(
           Effect.catch(() =>
