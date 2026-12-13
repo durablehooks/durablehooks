@@ -20,19 +20,21 @@ export const analyticsChoice = (read: (name: string) => string | null) => {
   }
 };
 
-export const saveAnalyticsChoice = (
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
-  enabled: boolean,
-) => {
+type Preferences = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export const saveAnalyticsChoice = (storage: Preferences, enabled: boolean) => {
   // Retire the previous identity before changing the shared preference.
   // The write to legacyKey orders choices across releases. Nothing after
   // that write may erase a later refusal or clean up a successor's ID.
-  storage.removeItem(key);
   if (!enabled) {
+    storage.removeItem(key);
     storage.setItem(legacyKey, "off");
     return "off";
   }
   const next = crypto.randomUUID();
+  // If approval stops before the fresh ID is durable, keep a refusal
+  // rather than showing the prompt again on the next page.
+  storage.setItem(key, "off");
   storage.removeItem(legacyKey);
   storage.setItem(key, next);
   return analyticsChoice((name) => storage.getItem(name)) === next
@@ -40,13 +42,42 @@ export const saveAnalyticsChoice = (
     : "off";
 };
 
-const current = () => analyticsChoice((name) => localStorage.getItem(name));
+// Only a one-write refusal is safe when the lock API is missing or denied.
+export const requestAnalyticsChoice = async (
+  storage: Preferences,
+  enabled: boolean,
+  manager: Pick<LockManager, "request"> | undefined,
+) => {
+  if (manager) {
+    try {
+      return await manager.request(key, () =>
+        saveAnalyticsChoice(storage, enabled),
+      );
+    } catch (error) {
+      if (enabled) throw error;
+    }
+  }
+  if (enabled) throw new Error("Analytics requires Web Locks");
+  storage.setItem(legacyKey, "off");
+  return "off";
+};
+
+const locks = () => {
+  try {
+    return navigator.locks;
+  } catch {
+    return undefined;
+  }
+};
+const current = () =>
+  locks() ? analyticsChoice((name) => localStorage.getItem(name)) : "off";
 export const browserId = () => {
   const id = current();
   return id && id !== "off" ? id : undefined;
 };
 
 export const offerAnalytics = (start: (id: string) => void) => {
+  const manager = locks();
   const id = browserId();
   if (id) start(id);
   const controls = document.getElementById("analytics-choice");
@@ -59,8 +90,9 @@ export const offerAnalytics = (start: (id: string) => void) => {
         "fixed right-4 bottom-4 z-50 max-w-sm space-y-3 rounded-lg border bg-background p-4 text-sm shadow-lg max-sm:left-4",
       );
   const text = document.createElement("p");
-  text.textContent =
-    "Allow optional analytics to help us improve setup and reliability? We collect feature usage and recognized search sources without webhook contents. ";
+  text.textContent = manager
+    ? "Allow optional analytics to help us improve setup and reliability? We collect feature usage and recognized search sources without webhook contents. "
+    : "Optional analytics are off because this browser cannot coordinate choices across tabs. ";
   const link = document.createElement("a");
   link.href = "/privacy#analytics-choice";
   link.className = cn("underline");
@@ -69,6 +101,7 @@ export const offerAnalytics = (start: (id: string) => void) => {
   const actions = document.createElement("div");
   actions.className = cn("flex gap-2");
   for (const enabled of [false, true]) {
+    if (enabled && !manager) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = cn(
@@ -77,12 +110,11 @@ export const offerAnalytics = (start: (id: string) => void) => {
     button.textContent = enabled ? "Allow analytics" : "Decline";
     const choose = async () => {
       try {
-        // Serialize current writers so a second tab cannot publish a new
-        // ID between retiring the old ID and recording this decision.
-        const save = () => saveAnalyticsChoice(localStorage, enabled);
-        const next = navigator.locks
-          ? await navigator.locks.request(key, save)
-          : save();
+        const next = await requestAnalyticsChoice(
+          localStorage,
+          enabled,
+          manager,
+        );
         if (next !== "off" && !id) start(next);
         if (controls)
           box.textContent =
@@ -92,7 +124,7 @@ export const offerAnalytics = (start: (id: string) => void) => {
         else box.remove();
       } catch {
         box.textContent =
-          "Analytics are off because this browser blocks storage.";
+          "Couldn’t save your analytics choice. Check your browser settings and try again.";
       }
     };
     button.onclick = () => {

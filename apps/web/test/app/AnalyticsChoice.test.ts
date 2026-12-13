@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import {
   analyticsChoice,
+  requestAnalyticsChoice,
   saveAnalyticsChoice,
 } from "../../src/AnalyticsChoice.ts";
 
@@ -88,7 +89,7 @@ for (const phase of ["read", "grant", "clear"]) {
       },
       setItem(name: string, value: string) {
         stored.set(name, value);
-        interrupt("grant");
+        if (value !== "off") interrupt("grant");
       },
       removeItem(name: string) {
         stored.delete(name);
@@ -115,13 +116,19 @@ test("re-approval never exposes the identity blocked by a rollback refusal", () 
       stored.delete(name);
       observed.push(analyticsChoice(read));
     },
-    setItem() {
+    setItem(name: string, value: string) {
+      if (value === "off") {
+        stored.set(name, value);
+        observed.push(analyticsChoice(read));
+        return;
+      }
       throw new Error("interrupted");
     },
   };
   expect(() => saveAnalyticsChoice(storage, true)).toThrow("interrupted");
   expect(observed).not.toContain(old);
   expect(analyticsChoice(read)).not.toBe(old);
+  expect(analyticsChoice(read)).toBe("off");
 });
 
 test("a completed successor Allow survives the end of a concurrent Decline", () => {
@@ -134,7 +141,8 @@ test("a completed successor Allow survives the end of a concurrent Decline", () 
     },
     setItem(name: string, value: string) {
       stored.set(name, value);
-      if (value === "off") successor = saveAnalyticsChoice(storage, true);
+      if (name === "durablehooks.analytics.v1" && value === "off")
+        successor = saveAnalyticsChoice(storage, true);
     },
   };
   saveAnalyticsChoice(storage, false);
@@ -159,4 +167,29 @@ test("a reader straddling re-approval cannot send with a revoked ID", () => {
   };
   expect(analyticsChoice(read)).not.toBe("revoked");
   expect(analyticsChoice(read)).toBe("fresh");
+});
+
+test("a missing or rejected browser lock can only record a refusal", async () => {
+  for (const manager of [
+    undefined,
+    { request: () => Promise.reject(new Error("denied")) },
+  ]) {
+    const stored = new Map<string, string>();
+    const storage = {
+      getItem: (name: string) => stored.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        stored.set(name, value);
+      },
+      removeItem: (name: string) => {
+        stored.delete(name);
+      },
+    };
+    await expect(
+      requestAnalyticsChoice(storage, true, manager),
+    ).rejects.toThrow();
+    expect(stored.size).toBe(0);
+    stored.set("durablehooks.analytics.v2", "previous");
+    await requestAnalyticsChoice(storage, false, manager);
+    expect(analyticsChoice(storage.getItem)).toBe("off");
+  }
 });
