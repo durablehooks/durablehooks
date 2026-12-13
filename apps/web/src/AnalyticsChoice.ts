@@ -9,9 +9,10 @@ const key = "durablehooks.analytics.v2";
 
 export const analyticsChoice = (read: (name: string) => string | null) => {
   try {
+    const grant = read(key);
     const legacy = read(legacyKey);
     if (legacy !== null) return legacy === "off" ? "off" : null;
-    return read(key);
+    return grant;
   } catch {
     return "off";
   }
@@ -26,11 +27,15 @@ export const saveAnalyticsChoice = (
     storage.removeItem(key);
     return "off";
   }
-  const current = analyticsChoice((name) => storage.getItem(name));
-  const next = current && current !== "off" ? current : crypto.randomUUID();
-  storage.setItem(key, next);
+  // Clear the old choice as the first storage operation. Never delete a
+  // refusal written during or after the grant. An explicit Allow starts
+  // a fresh identity because the old one may have been revoked in a rollback.
+  const next = crypto.randomUUID();
   storage.removeItem(legacyKey);
-  return next;
+  storage.setItem(key, next);
+  return analyticsChoice((name) => storage.getItem(name)) === next
+    ? next
+    : "off";
 };
 
 const current = () => analyticsChoice((name) => localStorage.getItem(name));
@@ -71,9 +76,12 @@ export const offerAnalytics = (start: (id: string) => void) => {
     button.onclick = () => {
       try {
         const next = saveAnalyticsChoice(localStorage, enabled);
-        if (enabled && !id) start(next);
+        if (next !== "off" && !id) start(next);
         if (controls)
-          box.textContent = enabled ? "Analytics allowed." : "Analytics off.";
+          box.textContent =
+            next !== "off"
+              ? "Analytics allowed. Reload any open dashboard tabs to apply this choice."
+              : "Analytics off.";
         else box.remove();
       } catch {
         box.textContent =

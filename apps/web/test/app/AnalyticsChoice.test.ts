@@ -37,7 +37,11 @@ test("previous analytics grants require fresh consent but refusals persist", () 
   expect(id).not.toBe("previous-browser");
   expect(read()).toBe(id);
   expect(legacyId()).toBeNull();
-  expect(choose(true)).toBe(id);
+  // Reads keep the identity. An explicit new approval starts a fresh one.
+  expect(read()).toBe(id);
+  const renewed = choose(true);
+  expect(renewed).not.toBe(id);
+  expect(read()).toBe(renewed);
   expect(
     analyticsChoice(() => {
       throw new Error("storage disabled");
@@ -63,4 +67,37 @@ for (const decline of ["current", "legacy"]) {
       expect(read()).toBe(fresh);
     },
   );
+}
+
+for (const phase of ["read", "grant", "clear"]) {
+  test("a legacy refusal during " + phase + " survives Allow", () => {
+    const stored = new Map<string, string>();
+    const decline = () => stored.set("durablehooks.analytics.v1", "off");
+    let interrupted = false;
+    const interrupt = (step: string) => {
+      if (step === phase && !interrupted) {
+        interrupted = true;
+        decline();
+      }
+    };
+    const storage = {
+      getItem(name: string) {
+        const value = stored.get(name) ?? null;
+        interrupt("read");
+        return value;
+      },
+      setItem(name: string, value: string) {
+        stored.set(name, value);
+        interrupt("grant");
+      },
+      removeItem(name: string) {
+        stored.delete(name);
+        interrupt("clear");
+      },
+    };
+    const result = saveAnalyticsChoice(storage, true);
+    expect(interrupted).toBe(true);
+    expect(analyticsChoice((name) => storage.getItem(name))).toBe("off");
+    expect(result).toBe("off");
+  });
 }
