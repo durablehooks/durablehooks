@@ -31,8 +31,10 @@ import {
 } from "@durablehooks/api/Relay";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Latch, Option, Schema } from "effect";
+import { TestClock } from "effect/testing";
+import { Effect, Fiber, Latch, Option, Schema } from "effect";
 import * as Destinations from "./support/Destinations.ts";
 import * as ObjectHarness from "./support/ObjectHarness.ts";
 import { routingTo, urlOf } from "./support/Routes.ts";
@@ -487,5 +489,106 @@ it.effect(
         body: "The relay's query is not valid.",
         client: null,
       });
+    }),
+);
+
+for (const mode of ["revoked", "unavailable"] as const) {
+  it.effect(
+    `a watcher upgrade exposes no cursor when the directory is ${mode}`,
+    () =>
+      Effect.gen(function* () {
+        const h = yield* ObjectHarness.make({
+          directoryAccess: () =>
+            mode === "revoked"
+              ? Effect.succeed(false)
+              : Effect.fail(
+                  new PersistenceError({
+                    operation: "directory",
+                    cause: "offline",
+                  }),
+                ),
+        });
+        yield* h.client.applyRouting(routingTo({ audit: urlOf("audit") }));
+        const response = yield* h.relay.connect({ protocol: "1", events: "0" });
+        expect(response.status).toBe(mode === "revoked" ? 404 : 503);
+        expect(response.client).toBeNull();
+      }),
+  );
+
+  it.effect(
+    `a directory that is ${mode} closes watchers and listeners before sending data`,
+    () =>
+      Effect.gen(function* () {
+        let allowed = true;
+        const h = yield* ObjectHarness.make({
+          directoryAccess: () =>
+            allowed || mode === "revoked"
+              ? Effect.succeed(allowed)
+              : Effect.fail(
+                  new PersistenceError({
+                    operation: "directory",
+                    cause: "offline",
+                  }),
+                ),
+        });
+        yield* h.receive("/stripe");
+        const listener = yield* h.relay.listen();
+        yield* listener.nextFrame;
+        const watcher = yield* h.relay.watch();
+        yield* welcomed(watcher);
+        allowed = false;
+        yield* h.client.applyRouting(routingTo({ audit: urlOf("audit") }));
+        expect(watcher.pending()).toEqual([]);
+        expect(watcher.closed()?.code).toBe(1001);
+        yield* listener.send(encodeUp(new Take({})));
+        expect(listener.closed()?.code).toBe(1001);
+        expect(listener.pending()).toEqual([]);
+      }),
+  );
+}
+
+it.effect(
+  "a positive directory reply cannot revive a listener after purge",
+  () =>
+    Effect.gen(function* () {
+      let purge: Effect.Effect<void> = Effect.void;
+      const h = yield* ObjectHarness.make({
+        directoryAccess: () => Effect.as(purge, true),
+      });
+      yield* h.receive("/stripe");
+      const listener = yield* h.relay.listen();
+      yield* listener.nextFrame;
+      purge = h.purgeDuringLookup().pipe(Effect.orDie);
+      yield* listener.send(encodeUp(new Take({})));
+      expect(listener.closed()?.code).toBe(1001);
+      expect(listener.pending()).toEqual([]);
+    }),
+);
+
+it.effect(
+  "a stalled publication check closes the watcher without holding a stored webhook",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Latch.make(false);
+      const unblock = yield* Latch.make(false);
+      let checks = 0;
+      const h = yield* ObjectHarness.make({
+        directoryAccess: () =>
+          ++checks <= 3
+            ? Effect.succeed(true)
+            : started.open.pipe(Effect.andThen(unblock.await), Effect.as(true)),
+      });
+      const watcher = yield* h.relay.watch();
+      yield* welcomed(watcher);
+      const receive = yield* h.receive("/stripe").pipe(Effect.forkChild);
+      yield* started.await;
+      yield* TestClock.adjust("1 second");
+      const finished = receive.pollUnsafe() !== undefined;
+      yield* unblock.open;
+      const stored = yield* Fiber.join(receive);
+      expect(stored.request.path).toBe("/stripe");
+      expect(finished).toBe(true);
+      expect(watcher.closed()?.code).toBe(1001);
+      expect(watcher.pending()).toEqual([]);
     }),
 );

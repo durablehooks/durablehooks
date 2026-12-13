@@ -19,7 +19,15 @@ export const PolicyPage = Html.component({
   props: Schema.Struct({
     links: Links,
     signUpOpen: Schema.Boolean,
-    policy: Schema.Literals(["privacy", "terms"]),
+    policy: Schema.Literals([
+      "privacy",
+      "terms",
+      "status",
+      "security",
+      "reliability",
+      "support",
+      "changelog",
+    ]),
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -43,7 +51,13 @@ export const PolicyPage = Html.component({
       children: Wrap(h).children(
         h.article.class(cn("mx-auto max-w-2xl pb-20")).children(
           PageHead(h).children(
-            Kicker(h).children("Updated 13 December 2026"),
+            Kicker(h).children(
+              policy === "status"
+                ? "Live checks · Unknown"
+                : policy === "privacy" || policy === "terms"
+                  ? "Updated 13 December 2026"
+                  : "Durablehooks",
+            ),
             PageTitle(h).children(heading),
             Lede(h).children(description),
           ),
@@ -63,6 +77,22 @@ export const PolicyPage = Html.component({
                 ),
               ),
           ),
+          policy === "status" &&
+            h.a
+              .attr(
+                "href",
+                "mailto:hello@durablehooks.com?subject=Service%20incident",
+              )
+              .class(cn("underline"))
+              .children("Report an incident"),
+          (policy === "security" || policy === "support") &&
+            h.a
+              .attr(
+                "href",
+                "https://github.com/durablehooks/durablehooks/security/advisories/new",
+              )
+              .class(cn("underline"))
+              .children("Report a vulnerability privately"),
           policy === "privacy" && h.div.attr("id", "analytics-choice"),
           h.p
             .class(cn("border-t pt-5 text-sm leading-relaxed"))

@@ -208,7 +208,10 @@ on a different socket. A matching claim can settle after its lease lapses
 until a new job replaces it. The object echoes both IDs on `Settled` or,
 if the delivery is gone, `Forgotten`. A superseded outcome gets `Settled`
 with `ignored: true` and the current status. The CLI drops just that report
-and warns on stderr. A duplicate of a recorded result is acknowledged again.
+and warns on stderr. During a directory outage a superseded report gets
+`Forgotten` instead, echoing only its submitted IDs. This lets the listener
+discard the stale report without revealing the current status. A duplicate
+of a recorded result is acknowledged again.
 
 **Rolling upgrades.** These additions keep protocol 1. New listeners
 accept jobs without a claim ID from older servers. Older listeners send

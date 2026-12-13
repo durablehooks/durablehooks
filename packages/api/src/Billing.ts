@@ -57,6 +57,7 @@ export const PaymentState = Schema.Struct({
   next: Schema.NullOr(Paid),
   graceUntil: Schema.NullOr(Schema.DateTimeUtc),
   grantUntil: Schema.NullOr(Schema.DateTimeUtc),
+  resume: Schema.optionalKey(Paid),
   manage: Schema.Boolean,
 });
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

@@ -29,6 +29,19 @@ import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { environments } from "./schema.ts";
 
+/** Long-lived ingress aliases and sockets must still name a live directory row. */
+export const exists = Effect.fn("EnvironmentRepository.exists")(function* (
+  db: ControlDatabase["Service"],
+  id: EnvironmentId,
+) {
+  const rows = yield* db
+    .select({ id: environments.id })
+    .from(environments)
+    .where(eq(environments.id, id))
+    .limit(1);
+  return rows.length === 1;
+}, failAs("EnvironmentRepository.exists"));
+
 const Row = Schema.Struct({
   id: EnvironmentId,
   workspaceId: WorkspaceId,

@@ -72,6 +72,7 @@ import { GetWorkspaceUsage } from "../../queries/GetWorkspaceUsage.ts";
 import { ListMembers } from "../../queries/ListMembers.ts";
 import { SignInMethodsTag, UsageTag } from "../../queries/tags.ts";
 import { AppRoute, href, type SettingsSection } from "../../routes.ts";
+import { ClosureSection } from "./ClosureSection.ts";
 import { AlertsSection } from "./AlertsSection.ts";
 import { EnvironmentsSection } from "./EnvironmentsSection.ts";
 import { InvitationsSection } from "./InvitationsSection.ts";
@@ -160,7 +161,9 @@ export const SettingsPageNoDeps = Html.component({
     members: {
       query: ListMembers,
       args: ({ props }) =>
-        props.place !== null && props.route.search.section === "members"
+        props.place !== null &&
+        (props.route.search.section === "members" ||
+          props.route.search.section === "general")
           ? { workspaceId: props.place.workspace.id }
           : undefined,
     },
@@ -430,7 +433,19 @@ export const SettingsPageNoDeps = Html.component({
         // A setting reads as a form does: no wider than a line of prose.
         h.div.class(cn("max-w-3xl min-w-0 flex-1")).children(
           section === "general"
-            ? general()
+            ? h.div.class(cn("space-y-8")).children(
+                general(),
+                place &&
+                  viewerId &&
+                  AsyncResult.isSuccess(h.queries.methods) &&
+                  h.queries.methods.value.closure &&
+                  AsyncResult.isSuccess(h.queries.members) &&
+                  roleOf(h.queries.members.value, viewerId) === "owner" &&
+                  ClosureSection(h, {
+                    key: place.workspace.id,
+                    props: { workspace: place.workspace },
+                  }),
+              )
             : section === "members"
               ? members()
               : section === "keys"

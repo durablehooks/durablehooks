@@ -446,6 +446,27 @@ describe("A hand-out while signing is waited on, on SQLite", () => {
       }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "a refused listener cannot release the job claimed during authorization",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const deliveries = yield* Deliveries;
+        const id = yield* receive([mine]);
+        const refused = yield* deliveries
+          .takeForListener(
+            false,
+            Effect.gen(function* () {
+              expect(jobOf(yield* deliveries.take).deliveryId).toBe(id);
+              return yield* Effect.fail("refused" as const);
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(refused).toBe("refused");
+        expect(Option.isNone(yield* deliveries.take)).toBe(true);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("a pause while signing is waited on hands nothing out", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(start);

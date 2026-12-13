@@ -50,6 +50,8 @@ import * as SignUpOpen from "@durablehooks/tenancy/domain/SignUpOpen";
 import * as Links from "../site/Links.ts";
 import * as Security from "./Security.ts";
 import * as Inbox from "./Inbox.ts";
+import * as Status from "./Status.ts";
+import { ingestOrigin } from "@durablehooks/api-worker/IngestOrigin";
 import * as Site from "./Site.ts";
 
 /**
@@ -231,6 +233,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
       billing: yield* BillingSettings.enabled,
       signUpOpen: yield* signUpOpen,
     };
+    const ingest = yield* ingestOrigin;
     const site = yield* Effect.cached(
       Site.render(Links.defaults, origin, settings),
     );
@@ -342,6 +345,16 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         });
         if (app !== null) {
           return toResponse(app);
+        }
+        if (
+          (url.pathname === "/status" || url.pathname === "/status/") &&
+          (request.method === "GET" || request.method === "HEAD")
+        ) {
+          const page = (yield* site).respond({
+            method: request.method,
+            path: "/status",
+          });
+          return toResponse(yield* Status.check(page, publicApi, ingest));
         }
         return toResponse(
           (yield* site).respond({

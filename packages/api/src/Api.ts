@@ -1400,6 +1400,7 @@ export class SignInMethods extends Schema.Class<SignInMethods>(
    * passkey be bound for good (a domain, or `localhost`).
    */
   passkeys: Schema.Boolean,
+  closure: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 /**
@@ -1413,6 +1414,17 @@ export class SignInMethods extends Schema.Class<SignInMethods>(
  */
 export class UsageGroup extends HttpApiGroup.make("usage")
   .add(
+    HttpApiEndpoint.post("closeWorkspace", "/workspaces/:workspaceId/close", {
+      params: { workspaceId: WorkspaceId },
+      payload: Schema.Struct({
+        account: Schema.Boolean,
+        confirmation: Schema.String,
+      }),
+      success: Schema.Struct({ accepted: Schema.Boolean }),
+      error: [...refused, BillingConflict],
+    }).annotateMerge(
+      summary("Close a sole-owner workspace and optionally its owner account"),
+    ),
     HttpApiEndpoint.post(
       "checkout",
       "/workspaces/:workspaceId/billing/checkout",

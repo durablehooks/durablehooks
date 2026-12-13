@@ -176,6 +176,7 @@ export const lanes = {
         "Owner@Example.com",
         "Newcomer@Example.com",
         "Teammate@Example.com",
+        "closure@example.com",
         ...passkeys.map((who) => person("passkeys", who)),
       ),
     },
@@ -241,6 +242,11 @@ export const lanes = {
       // Deployed again with others, inside its tests (`Stack.redeploy`).
       DURABLEHOOKS_SECRETS_KEYRING: "1:sealing",
     },
+  },
+  // A test directory can hold a socket lookup across a real purge.
+  "socket-access": {
+    files: ["socket-access.test.ts"],
+    settings: { DURABLEHOOKS_AUTH: "true" },
   },
   "usage-object": {
     files: ["usage-object.test.ts"],

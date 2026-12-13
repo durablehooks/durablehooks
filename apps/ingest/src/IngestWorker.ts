@@ -122,14 +122,34 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const path = new URL(request.url, "http://ingest").pathname;
+        if (
+          request.method === "GET" &&
+          path === "/.well-known/durablehooks-health"
+        )
+          return HttpServerResponse.empty({
+            status: 204,
+            headers: {
+              "cache-control": "no-store",
+              "x-durablehooks-ingest": "ready",
+            },
+          });
         if (!path.startsWith("/try/")) return yield* normal;
         return yield* GuestCapture.capture(
           path.slice(5),
           guests,
           (environmentId, source) =>
-            IngestHandler.make({
-              ...handlers,
-              kept: { environmentId, source },
+            Effect.gen(function* () {
+              // A claimed URL outlives its preview and points directly at an ID.
+              // Never forward through that alias once the directory revoked it.
+              if (
+                signIn &&
+                !(yield* EnvironmentRepositoryD1.exists(db, environmentId))
+              )
+                return HttpServerResponse.empty({ status: 404 });
+              return yield* IngestHandler.make({
+                ...handlers,
+                kept: { environmentId, source },
+              });
             }),
         ).pipe(
           Effect.catch(() =>

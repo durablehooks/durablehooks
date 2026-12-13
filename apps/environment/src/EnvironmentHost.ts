@@ -40,6 +40,7 @@ export default EnvironmentHost.make(
       Layer.merge(
         GuestInboxLive,
         EnvironmentLive.pipe(
+          Layer.provide(Cloudflare.Workers.FetchBinding),
           Layer.provide(Cloudflare.Queues.WriteQueueBinding),
           Layer.provide(Cloudflare.SecretsStore.ReadSecretBinding),
         ),

@@ -20,6 +20,8 @@ test("dashboard operations also have CLI implementations", async () => {
   const cli = await operations(join(import.meta.dir, "../src"));
   expect(web.has("sources.test")).toBe(true);
   web.delete("signIn.methods");
+  // Closure requires a recent same-origin browser cookie and rejects bearer sessions.
+  web.delete("usage.closeWorkspace");
   expect([...web].filter((operation) => !cli.has(operation)).sort()).toEqual(
     [],
   );

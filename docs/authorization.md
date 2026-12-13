@@ -620,3 +620,111 @@ tests set. The API, ingest and admin Workers all read that switch.
   Auth's `user`, `session`, `organization`, `member` and `invitation`
   tables through `authTables.ts`; it deletes `session` rows to sign a person out, and
   never reads a session's token.
+
+## Hosted closure
+
+A POST to `/v1/workspaces/:workspaceId/close` requires the dashboard origin
+and a cookie session created within 15 minutes. API keys, bearer sessions,
+open access and self-hosted installations cannot use it. The signed-in
+person must be the only member and an owner. The literal confirmation
+is `DELETE WORKSPACE` or, to remove the account and its final workspace,
+`DELETE ACCOUNT`. No caller can supply another account ID.
+
+Check the local plan and reservation, then ask Polar about a linked
+customer. Missing provider access or an inconclusive response blocks
+closure. A native D1 batch checks ownership, invitations, memberships
+and plan revision again. A successful claim fences future environment
+and plan inserts, queues the environment IDs and revokes directory access,
+API keys and saved views. Account deletion also removes device codes and
+uses the auth database's cascades for sessions, credentials and passkeys.
+
+Meter moves up to 25 oldest jobs to the back of the queue every five
+minutes before attempting them, so failures cannot block later jobs. It attributes
+usage, purges each object and records its final reports before removing
+the job. A failed step leaves the job for another sweep. Until purge,
+previously scheduled deliveries can still run. Billing, usage, audit and
+provider records follow their own retention. The closure fence retains
+only a workspace ID and random request ID.
+
+A kept inbox URL points directly to an environment ID. With sign-in on,
+ingress checks that ID before reading the upload. For both ordinary and
+kept URLs the object checks the original ID again after reading the body
+and verifying the signature, just before admitting the request for storage.
+An absent row returns 404 and a failed lookup returns 503.
+
+EnvironmentHost uses a private Directory Worker with no public route.
+The host can check an environment ID for existence but has no Control
+database binding. The host records the ID from the API-authorized relay
+path on upgrade. It checks when a listener asks for work and again after
+signing, before persisting the claim. A refusal consumes no lease or
+legacy handoff. It checks before opening a watcher socket or reading the
+cursor for its greeting, then again before each page of changes and each
+listener announcement. Each check costs a service call and a directory read,
+with a one-second timeout. Runtime heartbeats need no read.
+
+A missing ID or row closes the socket. An outage also closes watchers
+and blocks new claims. A listener can still settle an existing matching
+claim during an outage so that a completed HTTP call is not repeated
+solely because its acknowledgement was lost. No new job is sent on
+that authority. Missing and superseded reports receive only their submitted
+IDs in `Forgotten`, so the listener can discard them and finish its other
+reports. An explicit revocation overrides this exception.
+
+The final directory read is the admission point. Control, object storage
+and socket sends do not share a transaction. An operation that passes
+its final check before closure can finish afterwards. A lookup before
+the upload or before selecting a job is insufficient on its own.
+
+### Enabling hosted closure
+
+The stack deploys in one operation. Neither deployment nor migration
+approves closure. The Control database starts with an empty
+`closure_readiness` table. Leave it empty until an operator has verified
+all of the following in the target stage.
+
+- Check the active Worker versions and bindings. Ingest must consult the
+  directory. EnvironmentHost must reach the private Directory service
+  for claimed inboxes, watchers and listeners. Directory must read the
+  same Control database as the API and have no public route.
+- Check that Meter has the five-minute trigger, can read the purge queue
+  and can call the compatible EnvironmentHost. Verify a successful sweep.
+- Exercise revocation, final usage and purge with synthetic fixtures in an
+  isolated stage running the same versions. Never delete customer data as
+  a readiness test.
+
+Only after verification, record approval in that stage's Control database.
+
+```sql
+INSERT INTO closure_readiness (protocol, verified_at)
+VALUES ('closure-v1', CURRENT_TIMESTAMP) ON CONFLICT(protocol) DO NOTHING;
+```
+
+Reload Settings and check that `GET /v1/sign-in` reports `closure: true`.
+That flag only controls visibility. The API checks approval on submission
+and again in the revocation transaction. Use a new protocol identifier
+for incompatible changes so an earlier approval cannot carry over.
+
+### Rolling back hosted closure
+
+Before rolling back any of these Workers, pause new closures in Control.
+
+```sql
+DELETE FROM closure_readiness WHERE protocol = 'closure-v1';
+```
+
+Verify that `GET /v1/sign-in` omits `closure`. An already open Settings
+page cannot submit a new closure after approval is withdrawn.
+Keep the directory checks and purge-capable Meter running.
+The previous Meter does not consume `pending_purges`. If it was restored,
+restore the compatible consumer and checks immediately. Inspect the
+Control database with this read-only query after each five-minute sweep.
+
+```sql
+SELECT count(*) AS remaining FROM pending_purges;
+```
+
+With new closures disabled, verify the count reaches zero before reverting
+the drain. Investigate persistent jobs in Meter's purge error logs and
+restore the failing dependency. Leave the migration, fences and jobs
+intact. Reverting the API cannot undo revocations, erase retained payloads
+or recall deliveries made during a gap.

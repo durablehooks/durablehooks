@@ -315,7 +315,7 @@ import {
   type Scope,
 } from "effect";
 import { Aead, Kdf, Mac, SecureRandom } from "effect/crypto";
-import { HttpServerResponse } from "effect/http";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Alarm from "./Alarm.ts";
 import { AlarmStore } from "./AlarmStore.ts";
 import * as Milestones from "./Milestones.ts";
@@ -523,6 +523,9 @@ const changeOf = (event: IssueEvent): IssueChange | null => {
   }
 };
 
+const decodeRelayPath = Schema.decodeUnknownOption(
+  Schema.TemplateLiteralParser(["/v1/environments/", EnvironmentId, "/relay"]),
+);
 const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeStoredIssueId = Schema.decodeUnknownOption(IssueId);
 
@@ -659,6 +662,10 @@ const targetsOf = (definition: RoutingDefinition, source: string | null) =>
 export interface Options {
   /** The runtime's identifier of this object, said when it starts. */
   readonly objectId: string;
+  /** Directory check for webhook admission and relay access. Open stacks have no directory. */
+  readonly directoryAccess:
+    | ((id: EnvironmentId) => Effect.Effect<boolean, PersistenceError>)
+    | undefined;
   /** The deployment's retry waits (`Schedules.retryWaits`), if it sets them. */
   readonly retryWaits: Option.Option<ReadonlyArray<Duration.Duration>>;
   /** The deployment's flush interval (`Schedules.flushInterval`), if set. */
@@ -950,14 +957,45 @@ export const make = (options: Options) =>
       DatabaseSize.of({ bytes: databaseSize }),
     );
 
+    // Publication runs in a finalizer. Bound even a lookup that never
+    // answers so an already stored request can return to its sender.
+    const directoryAccess = options.directoryAccess;
+    const admitted = (id: EnvironmentId) =>
+      directoryAccess
+        ? directoryAccess(id).pipe(
+            Effect.timeout("1 second"),
+            Effect.catchTag("TimeoutError", (cause) =>
+              Effect.fail(
+                new PersistenceError({ operation: "Directory.exists", cause }),
+              ),
+            ),
+          )
+        : Effect.succeed(true);
+    // Only a failed directory call can use the narrow settlement fallback.
+    // An absent ID or a purge during the call is always a revocation.
+    const socketAccess = Effect.gen(function* () {
+      if (purged) return "revoked" as const;
+      if (!directoryAccess) return "active" as const;
+      const id = yield* environmentId;
+      if (Option.isNone(id)) return "revoked" as const;
+      const allowed = yield* Effect.option(admitted(id.value));
+      if (purged) return "revoked" as const;
+      if (Option.isNone(allowed)) return "unavailable" as const;
+      return allowed.value ? ("active" as const) : ("revoked" as const);
+    }).pipe(Effect.orElseSucceed(() => "revoked" as const));
+
     // Watchers read the change log of this instance's own database.
-    const watchers = WatcherSockets.make(sockets, {
-      latest: ChangeLog.latest.pipe(Effect.provideService(Database, db)),
-      after: (sequence, limit) =>
-        ChangeLog.after(sequence, limit).pipe(
-          Effect.provideService(Database, db),
-        ),
-    });
+    const watchers = WatcherSockets.make(
+      sockets,
+      Effect.map(socketAccess, (access) => access === "active"),
+      {
+        latest: ChangeLog.latest.pipe(Effect.provideService(Database, db)),
+        after: (sequence, limit) =>
+          ChangeLog.after(sequence, limit).pipe(
+            Effect.provideService(Database, db),
+          ),
+      },
+    );
 
     // The relay's socket: its own module, beside the typed calls. A
     // watcher's upgrade is handed on to `watchers`.
@@ -965,6 +1003,7 @@ export const make = (options: Options) =>
       sockets,
       watchers.accept,
       watchers.announceListener,
+      socketAccess,
     );
 
     const ListenersLive = Layer.succeed(
@@ -1572,6 +1611,10 @@ export const make = (options: Options) =>
                   at: options.receivedAt,
                 }),
               );
+        // Ingress resolved the slug or inbox before reading the body.
+        // Reauthorize the original ID after verification, just before storage.
+        if (!(yield* admitted(incoming.environmentId))) return yield* gone;
+        if (purged) return yield* gone;
         const received = yield* requests.receive({
           ...incoming,
           source,
@@ -1633,10 +1676,35 @@ export const make = (options: Options) =>
           };
         });
 
+    const listenerMessage = (socket: Socket, message: string | ArrayBuffer) =>
+      published(
+        relay
+          .webSocketMessage(socket, message)
+          .pipe(
+            Effect.provideService(Deliveries, attempts),
+            Effect.ensuring(counted),
+          ),
+      );
+
     return {
       // The runtime's handlers for the relay socket, which only the runtime
       // calls. Not type-checked against anything: see `RelaySockets.ts`.
-      fetch: Effect.suspend(() => (purged ? goneHandlers.fetch : relay.fetch)),
+      fetch: Effect.gen(function* () {
+        if (purged) return yield* goneHandlers.fetch;
+        if (options.directoryAccess) {
+          // The API routes this exact path to its authorized object. Keep
+          // the ID even on an empty object before its first request.
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const path = decodeRelayPath(
+            new URL(request.url, "http://environment").pathname,
+          );
+          if (Option.isNone(path))
+            return HttpServerResponse.empty({ status: 403 });
+          yield* rememberId(path.value[1]);
+          if (purged) return yield* goneHandlers.fetch;
+        }
+        return yield* relay.fetch;
+      }),
       webSocketMessage: (socket: Socket, message: string | ArrayBuffer) =>
         Effect.suspend(() =>
           purged
@@ -1644,16 +1712,7 @@ export const make = (options: Options) =>
             : Effect.flatMap(watchers.isWatcher(socket), (watcher) =>
                 watcher
                   ? watchers.webSocketMessage(socket, message)
-                  : // A listener's `Take` claims and its `Outcome` records,
-                    // and counts.
-                    published(
-                      relay
-                        .webSocketMessage(socket, message)
-                        .pipe(
-                          Effect.provideService(Deliveries, attempts),
-                          Effect.ensuring(counted),
-                        ),
-                    ),
+                  : listenerMessage(socket, message),
               ),
         ),
       webSocketClose: relay.webSocketClose,

@@ -124,6 +124,7 @@ import * as DashboardOrigin from "@durablehooks/admin/DashboardOrigin";
 import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
 import BillingWorker from "@durablehooks/billing-worker/BillingWorker";
 import * as NotifierControlPlane from "@durablehooks/notifier/ControlPlane";
+import { DirectoryWorker } from "@durablehooks/environment/DirectoryWorker";
 import * as NotifierWorkerNames from "@durablehooks/notifier/WorkerNames";
 import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import * as Alchemy from "alchemy";
@@ -190,6 +191,7 @@ export const workers = Effect.gen(function* () {
   // Only with mail: the link in an operator's sign-up invitation.
   yield* DashboardOrigin.bind(admin, web.url.as<string>());
   yield* NotifierControlPlane.bind(notifier, admin.url.as<string>());
+  const directory = yield* DirectoryWorker;
   yield* NotifierWorkerNames.bind(notifier, {
     ingest: ingest.workerName,
     api: api.workerName,
@@ -200,6 +202,7 @@ export const workers = Effect.gen(function* () {
     billing: billing.workerName,
     alerter: alerter.workerName,
     environment: environmentHost.workerName,
+    directory: directory.workerName,
   });
 
   return {

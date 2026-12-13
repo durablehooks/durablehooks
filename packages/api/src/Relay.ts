@@ -100,8 +100,8 @@ export class Settled extends Schema.TaggedClass<Settled>()("Settled", {
 }) {}
 
 /**
- * The answer to `Outcome` for a delivery the environment does not have, so
- * the machine stops sending it again. Nothing was recorded.
+ * A terminal answer for a missing delivery or a superseded report whose
+ * current status cannot be disclosed. Only the submitted IDs are echoed.
  */
 export class Forgotten extends Schema.TaggedClass<Forgotten>()("Forgotten", {
   deliveryId: DeliveryId,

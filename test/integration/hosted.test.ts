@@ -70,7 +70,12 @@ import * as Stack from "./Stack.ts";
 // control plane is built as it is deployed, with operators; nobody here
 // signs in to it: `admin.test.ts` does.
 const { test, stack } = Stack.make({
-  signUp: ["Owner@Example.com", "Newcomer@Example.com", "Teammate@Example.com"],
+  signUp: [
+    "Owner@Example.com",
+    "Newcomer@Example.com",
+    "Teammate@Example.com",
+    "closure@example.com",
+  ],
 });
 const { timeout } = Stack;
 
@@ -178,7 +183,10 @@ test(
     const methods = yield* (yield* apiAs(apiUrl)).signIn.methods();
 
     // Served on `localhost`, so passkeys are bound to it (`RelyingParty`).
-    expect({ ...methods }).toEqual({ mail: false, passkeys: true });
+    expect({ ...methods }).toEqual({
+      mail: false,
+      passkeys: true,
+    });
   }),
   timeout,
 );
@@ -1115,6 +1123,42 @@ const browser = (apiUrl: string) => {
   };
 };
 
+// Only the isolated simulator database is changed. Each test restores the
+// unapproved installation even if an assertion fails.
+const approveClosure = Effect.acquireRelease(
+  Effect.sync(() =>
+    inControlDatabase(
+      "insert into closure_readiness(protocol,verified_at) values ('closure-v1',CURRENT_TIMESTAMP)",
+    ),
+  ),
+  () =>
+    Effect.sync(() =>
+      inControlDatabase(
+        "delete from closure_readiness where protocol='closure-v1'",
+      ),
+    ),
+);
+
+const closeAsOwner = Effect.fn("closeAsOwner")(function* (
+  webUrl: string,
+  id: string,
+) {
+  yield* approveClosure;
+  const page = browser(webUrl);
+  expect(
+    (yield* page.post("/api/auth/sign-in/email", {
+      email: "owner@example.com",
+      password,
+    })).status,
+  ).toBe(200);
+  expect(
+    (yield* page.post("/v1/workspaces/" + id + "/close", {
+      account: false,
+      confirmation: "DELETE WORKSPACE",
+    })).status,
+  ).toBe(200);
+}, Effect.scoped);
+
 /** Signs the newcomer in, in a browser, creating the account the first time. */
 const newcomerBrowser = Effect.gen(function* () {
   const { apiUrl } = yield* stack;
@@ -1817,7 +1861,7 @@ test(
 test(
   "with sign-in on, a webhook sent to an environment's slug goes down a key holder's relay socket and is settled",
   Effect.gen(function* () {
-    const { apiUrl, ingestUrl } = yield* stack;
+    const { apiUrl, ingestUrl, webUrl } = yield* stack;
     const owner = yield* apiAs(apiUrl, yield* ownerToken);
     const workspace = yield* owner.workspaces.create({
       payload: { name: "Relay deliveries" },
@@ -1890,6 +1934,35 @@ test(
     });
     expect(detail.delivery.status).toBe("delivered");
     expect(detail.attempts).toHaveLength(1);
+
+    // A Waiting notification is not permission to take the next job after closure.
+    const waiting = yield* HttpClient.execute(
+      HttpClientRequest.post(`${ingestUrl}/in/${environment.slug}/stripe`).pipe(
+        HttpClientRequest.bodyText("pending"),
+      ),
+    );
+    expect(waiting.status).toBe(200);
+    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    const watcher = yield* RelaySocket.open(
+      `${apiUrl.replace(/^http/, "ws")}/v1/environments/${environment.id}/relay?${RelaySocket.watchQuery("now")}`,
+      { headers: { authorization: `Bearer ${Redacted.value(key.secret)}` } },
+    );
+    expect((yield* watcher.nextWatch)._tag).toBe("Watching");
+    yield* closeAsOwner(webUrl, workspace.id);
+    yield* socket.send(encodeUp(new Take({})));
+    expect(
+      yield* Effect.race(
+        socket.closed.pipe(Effect.map((c) => c.code)),
+        socket.nextFrame.pipe(Effect.map((frame) => frame._tag)),
+      ),
+    ).toBe(1001);
+    // A listener disconnect also announces a presence change to watchers.
+    expect(
+      yield* Effect.race(
+        watcher.closed.pipe(Effect.map((c) => c.code)),
+        watcher.nextWatch.pipe(Effect.map((frame) => frame._tag)),
+      ),
+    ).toBe(1001);
   }).pipe(Effect.scoped),
   timeout,
 );
@@ -2194,6 +2267,127 @@ test(
     expect(activity.items.map((i) => i.path)).toEqual([
       "/" + Guest.sourceOf(address),
     ]);
+    yield* closeAsOwner(webUrl, workspace.id);
+    expect((yield* send("after closure")).status).toBe(404);
+  }),
+  timeout,
+);
+
+test(
+  "only a fresh owner can close an unshared free workspace and their last account",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const page = browser(webUrl);
+    const email = "closure@example.com";
+    yield* page.post("/api/auth/sign-up/email", {
+      email,
+      password,
+      name: "Closure",
+    });
+    expect(
+      (yield* page.post("/api/auth/sign-in/email", { email, password })).status,
+    ).toBe(200);
+    const create = Effect.fn("create")(function* (name: string) {
+      return (yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ id: Schema.String }),
+      )((yield* page.post("/v1/workspaces", { name })).body)).id;
+    });
+    const first = yield* create("First");
+    const last = yield* create("Last");
+    const path = "/v1/workspaces/" + first;
+    const close = (
+      id: string,
+      account: boolean,
+      confirmation = account ? "DELETE ACCOUNT" : "DELETE WORKSPACE",
+    ) =>
+      page.post("/v1/workspaces/" + id + "/close", { account, confirmation });
+    const env = yield* page.post(path + "/environments", {
+      name: "production",
+    });
+    expect(env.status).toBe(200);
+    // A valid owner cannot act before operators verify the cleanup stack.
+    expect((yield* close(first, false)).status).toBe(403);
+    expect((yield* page.get(path + "/environments")).body).toEqual([env.body]);
+    const enabled = yield* approveClosure.pipe(
+      Effect.andThen(page.get("/v1/sign-in")),
+      Effect.scoped,
+    );
+    expect(enabled.body).toMatchObject({ closure: true });
+    expect((yield* page.get("/v1/sign-in")).body).not.toHaveProperty("closure");
+    expect((yield* close(first, false)).status).toBe(403);
+    yield* approveClosure;
+    expect((yield* close(first, true)).status).toBe(409);
+    expect((yield* close(first, false, "delete")).status).toBe(409);
+    const other = browser(webUrl);
+    yield* ownerToken;
+    yield* other.post("/api/auth/sign-in/email", {
+      email: "owner@example.com",
+      password,
+    });
+    expect(
+      (yield* other.post(path + "/close", {
+        account: false,
+        confirmation: "DELETE WORKSPACE",
+      })).status,
+    ).toBe(403);
+    inControlDatabase(
+      "insert into member(id,organizationId,userId,role,createdAt) select 'shared-closure',?,id,'member',createdAt from user where email='owner@example.com'",
+      first,
+    );
+    expect((yield* close(first, false)).status).toBe(409);
+    inControlDatabase("delete from member where id='shared-closure'");
+    inControlDatabase(
+      "insert into workspace_plans(workspace_id,plan,updated_at) values (?,'pro',0)",
+      first,
+    );
+    expect((yield* close(first, false)).status).toBe(409);
+    inControlDatabase(
+      "update workspace_plans set plan='free' where workspace_id=?",
+      first,
+    );
+    expect((yield* page.get(path + "/environments")).body).toEqual([env.body]);
+    expect((yield* close(first, false)).status).toBe(200);
+    expect((yield* page.get(path + "/environments")).status).toBe(403);
+    expect((yield* page.get("/v1/workspaces")).status).toBe(200);
+    inControlDatabase(
+      "update session set createdAt='2020-01-01T00:00:00.000Z' where userId in (select id from user where email=?)",
+      email,
+    );
+    expect((yield* close(last, true)).status).toBe(403);
+    expect(
+      (yield* page.post("/api/auth/sign-in/email", { email, password })).status,
+    ).toBe(200);
+    expect((yield* close(last, true)).status).toBe(200);
+    expect((yield* page.get("/v1/workspaces")).status).toBe(401);
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "status checks the deployed API and ingress independently and never caches a verdict",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const response = yield* HttpClient.get(webUrl + "/status");
+    expect(response.status).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers.etag).toBeUndefined();
+    const body = yield* response.text;
+    expect(body).toContain("Sign-in options · Responding");
+    expect(body).toContain("Ingest worker · Responding");
+    expect(body).toContain("Unknown · These checks do not send webhooks");
+  }),
+  timeout,
+);
+
+test(
+  "terms explain how to request deletion when self-service is unavailable",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const response = yield* HttpClient.get(webUrl + "/terms");
+    expect(response.status).toBe(200);
+    expect(yield* response.text).toContain(
+      "Contact support to request account or workspace deletion.",
+    );
   }),
   timeout,
 );

@@ -411,3 +411,14 @@ continue to renew.** Reconcile them in Polar before leaving billing off.
 - Auto-pause and pausing a destination by hand: the delivery-controls
   track. Free's retries are bounded by its cap of 9 and its allowance
   meanwhile.
+
+### Resuming checkout
+
+Settings → Usage offers the billing owner the original plan while its
+reservation is live. We retain the Polar checkout ID and plan, never the
+URL. Resume reads the current subscription and the same checkout by ID.
+Only an open checkout matching the customer, product, organization and
+host is returned. A lost creation response or a legacy reservation may
+have no ID. Keep the reservation until expiry in that case. Never clear
+it to work around an unavailable provider. Validate GET access to
+`/v1/checkouts/{id}` in the sandbox before enabling billing.

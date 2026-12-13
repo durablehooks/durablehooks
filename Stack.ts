@@ -17,6 +17,7 @@ import MeterWorker from "@durablehooks/meter/MeterWorker";
 import { ErrorTail } from "@durablehooks/notices-queue/ErrorTail";
 import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import NotifierWorker from "@durablehooks/notifier/NotifierWorker";
+import DirectoryLive from "@durablehooks/directory/DirectoryLive";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
@@ -124,6 +125,7 @@ export const core = (admin: boolean) =>
     const web = yield* WebWorker;
     yield* WebOrigin.bind(api, web.url.as<string>());
     yield* IngestOrigin.bind(api, ingest.url.as<string>());
+    yield* IngestOrigin.bind(web, ingest.url.as<string>());
     yield* AlerterWebOrigin.bind(alerter, web.url.as<string>());
     return {
       notifier,
@@ -142,6 +144,7 @@ export const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.provide(ApiWorkerLive),
     Effect.provide(EnvironmentHostLive),
+    Effect.provide(DirectoryLive),
     // Outermost, so the Workers above are given it as they are made.
     Effect.provide(ErrorTail.layer(NotifierWorker)),
   );

@@ -172,24 +172,36 @@ export const make = (
   });
   return PaymentProvider.of({
     customer,
-    checkout: (customerId, name, web) =>
+    checkout: (customerId, name, web, existing) =>
       request(
         "checkout",
-        Schema.Struct({ url: Id, customer_id: Id }),
-        "checkouts/",
-        {
-          customer_id: customerId,
-          products: [config.products[name]],
-          currency: "usd",
-          allow_trial: false,
-          allow_discount_codes: false,
-          success_url: web + "/app",
-          return_url: web + "/app",
-        },
+        Schema.Struct({
+          id: Id,
+          url: Id,
+          customer_id: Id,
+          status: Schema.Literal("open"),
+          product_id: Id,
+          organization_id: Id,
+        }),
+        "checkouts/" + (existing ? encodeURIComponent(existing) : ""),
+        existing
+          ? undefined
+          : {
+              customer_id: customerId,
+              products: [config.products[name]],
+              currency: "usd",
+              allow_trial: false,
+              allow_discount_codes: false,
+              success_url: web + "/app",
+              return_url: web + "/app",
+            },
       ).pipe(
         Effect.flatMap((c) =>
-          c.customer_id === customerId
-            ? hostedUrl(c.url)
+          c.customer_id === customerId &&
+          c.product_id === config.products[name] &&
+          c.organization_id === config.organization &&
+          (!existing || c.id === existing)
+            ? hostedUrl(c.url).pipe(Effect.map((url) => ({ id: c.id, url })))
             : Effect.fail(failure("identity")),
         ),
       ),

@@ -25,6 +25,7 @@
  * no address reaches it.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Closure from "@durablehooks/d1/Closure";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
@@ -83,6 +84,34 @@ export default class MeterWorker extends Cloudflare.Worker<MeterWorker>()(
         Layer.provide(Layer.succeed(ControlDatabase, control)),
       ),
     );
+    if (signIn)
+      yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
+        Effect.gen(function* () {
+          const jobs = yield* Closure.pending(control);
+          yield* Effect.forEach(
+            jobs,
+            ({ environmentId, workspaceId }) =>
+              Effect.gen(function* () {
+                yield* ledger.attribute(environmentId, workspaceId);
+                const reports = yield* EnvironmentClient.make(
+                  environments,
+                  environmentId,
+                ).purge();
+                yield* ledger.record(reports);
+                yield* Closure.done(control, environmentId);
+              }).pipe(
+                Effect.catchCause(() =>
+                  Effect.logError("Workspace purge pending"),
+                ),
+              ),
+            { discard: true },
+          );
+        }).pipe(
+          Effect.catchCause(() =>
+            Effect.logError("Cannot read pending workspace purges"),
+          ),
+        ),
+      );
     const terms = yield* Edition.terms(control, usage, signIn);
     const batches = Batches.make({
       record: ledger.record,
@@ -112,6 +141,7 @@ export default class MeterWorker extends Cloudflare.Worker<MeterWorker>()(
     return {};
   }).pipe(
     Effect.provide(Cloudflare.Queues.EventSourceLive),
+    Effect.provide(Cloudflare.Workers.CronEventSourceLive),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
   ),
 ) {}

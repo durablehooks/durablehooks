@@ -67,7 +67,9 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   and `Outcome`, watchers' replay and limit, `ListenerChanged`) is
   `apps/environment/test/Listening.test.ts`, `Taking.test.ts` and
   `Watching.test.ts`, on sockets modelled as workerd's
-  (`test/support/Sockets.ts`); `hosted.test.ts` is
+  (`test/support/Sockets.ts`); `socket-access.test.ts` runs the real host
+  against a test directory that returns 503 or holds a lookup across
+  a purge; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments, saved views and
   `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes

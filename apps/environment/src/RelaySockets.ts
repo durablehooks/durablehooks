@@ -93,6 +93,11 @@ import {
 import type { ObjectSockets, Socket } from "./ObjectSockets.ts";
 import { principalHeader, PrincipalHeader } from "./PrincipalHeader.ts";
 
+class HandoffRefused extends Schema.TaggedError<HandoffRefused>()(
+  "HandoffRefused",
+  {},
+) {}
+
 const encodeDown = Schema.encodeSync(DownFrame);
 const decodeUp = Schema.decodeUnknownOption(UpFrame);
 const decodeConnect = Schema.decodeUnknownOption(Connect);
@@ -129,6 +134,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
    * (`WatcherSockets.announceListener`). Never fails.
    */
   announce: Effect.Effect<void, never, A>,
+  access: Effect.Effect<"active" | "revoked" | "unavailable">,
 ) {
   // Answered by the runtime, without waking the object (section 1).
   yield* sockets.autoRespond(ping, pong);
@@ -243,7 +249,14 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       return yield* Effect.logInfo("relay: a Take from a socket not listening");
     }
     const deliveries = yield* Deliveries;
-    const job = yield* (claims ? deliveries.take : deliveries.takeLegacy).pipe(
+    const authorize = Effect.gen(function* () {
+      if ((yield* access) !== "active" || !(yield* isListener(socket)))
+        return yield* new HandoffRefused({});
+    });
+    const job = yield* deliveries.takeForListener(claims, authorize).pipe(
+      Effect.catchTag("HandoffRefused", () =>
+        Effect.succeed("refused" as const),
+      ),
       Effect.catchTag("ListenerUpgradeRequired", () =>
         Effect.map(deliveries.legacyUpgradeReady, (ready) =>
           ready ? ("upgrade" as const) : Option.none(),
@@ -264,6 +277,8 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
         "Update dh to take a delivery again.",
       );
     }
+    if (job === "refused")
+      return yield* close(socket, 1001, "Environment unavailable.");
     yield* send(
       socket,
       Option.match(job, {
@@ -282,6 +297,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
   const outcome = Effect.fn("RelaySockets.outcome")(function* (
     socket: Socket,
     reported: Outcome,
+    settlementOnly: boolean,
   ) {
     const deliveries = yield* Deliveries;
     const { durationMillis } = reported;
@@ -325,6 +341,21 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
           ),
         ),
       );
+    // A directory outage must not cause a completed HTTP call to be
+    // retried. recordAttempt checks the outstanding claim atomically.
+    // Do not disclose unrelated delivery state or offer additional work.
+    if (settlementOnly) {
+      // Only a failed write needs a retry. For stale reports echo just
+      // the submitted IDs so the machine can discard them and keep draining.
+      if (answer === undefined)
+        return yield* close(socket, 1001, "Environment unavailable.");
+      return yield* send(
+        socket,
+        answer._tag === "Settled" && !answer.ignored
+          ? answer
+          : new Forgotten({ deliveryId: reported.deliveryId, ...correlation }),
+      );
+    }
     if (answer !== undefined) {
       yield* send(socket, answer);
       // Nothing puts a pipelined listener to sleep. Wake it after the
@@ -386,6 +417,13 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       return response;
     }
     if ("events" in query) {
+      // The greeting alone discloses the log cursor and replay gap. Check
+      // before even counting watchers, since the API upgrade can race closure.
+      const permission = yield* access;
+      if (permission === "revoked")
+        return refuse(404, "This environment was deleted.");
+      if (permission === "unavailable")
+        return refuse(503, "The environment could not be read. Try again.");
       return yield* watch(principal.value, query);
     }
     const connect = decodeConnect(query);
@@ -460,11 +498,21 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
           `Not a frame of relay protocol ${protocolVersion}. Update dh.`,
         );
       }
+      const permission = yield* access;
+      if (
+        permission === "revoked" ||
+        (permission === "unavailable" && frame.value._tag === "Take")
+      )
+        return yield* close(socket, 1001, "Environment unavailable.");
       switch (frame.value._tag) {
         case "Take":
           return yield* take(socket, frame.value.claims === true);
         case "Outcome":
-          return yield* outcome(socket, frame.value);
+          return yield* outcome(
+            socket,
+            frame.value,
+            permission === "unavailable",
+          );
       }
     });
 

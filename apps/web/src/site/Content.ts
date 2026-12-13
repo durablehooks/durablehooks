@@ -123,6 +123,11 @@ export const footerLinks: ReadonlyArray<NavItem> = [
   { label: "Blog", link: "blog" },
   { label: "Tools", link: "tools" },
   { label: "Licences", link: "licence" },
+  { label: "Status", link: "status" },
+  { label: "Security", link: "security" },
+  { label: "Reliability", link: "reliability" },
+  { label: "Support", link: "support" },
+  { label: "Changelog", link: "changelog" },
   { label: "Privacy", link: "privacy" },
   { label: "Terms", link: "terms" },
 ];
@@ -643,6 +648,96 @@ export const plans: ReadonlyArray<Plan> = [
 
 /** These notices describe the hosted service. Self-hosters operate their own data stores. */
 export const policies = {
+  status: {
+    title: "Service status · Durablehooks",
+    heading: "Service status",
+    description:
+      "Reload for fresh checks from our web server. A timeout or missing result means we could not verify that service.",
+    sections: [
+      ["Management API", "Sign-in options · Unknown"],
+      ["Webhook ingress", "Ingest worker · Unknown"],
+      [
+        "Delivery to destinations",
+        "Unknown · These checks do not send webhooks, measure queues or test your endpoint. Check Activity for individual attempts.",
+      ],
+    ],
+  },
+  security: {
+    title: "Security and data handling · Durablehooks",
+    heading: "Security and data handling",
+    description:
+      "Webhook URLs, headers, bodies and responses can contain personal data and credentials. Treat access to request history as access to that data.",
+    sections: [
+      [
+        "Before you connect a provider",
+        "Use a separate environment for testing. Verify signatures and check how your source handles failed verification before routing real traffic. Give each integration its own API key and revoke unused keys.",
+      ],
+      [
+        "Who can see a request?",
+        "Workspace members with access can inspect stored requests and responses. Routing can send data to configured destinations and local listeners. Use synthetic payloads in temporary inboxes.",
+      ],
+      [
+        "What stays on file",
+        "Hosted request history normally lasts up to 3 days on Free, 30 on Pro and 90 on Scale. Storage limits can shorten these windows. Pending deliveries can last longer. Usage totals and issue summaries can outlast requests. See our privacy notice for service providers and account data.",
+      ],
+    ],
+  },
+  reliability: {
+    title: "Webhook reliability · Durablehooks",
+    heading: "Webhook reliability",
+    description:
+      "A successful receipt tells the sender we stored the request. Each destination has its own delivery result.",
+    sections: [
+      [
+        "If the sender times out",
+        "The request may already be stored. A retry can produce another delivery. Use a stable event ID from the provider and record it alongside the work you perform.",
+      ],
+      [
+        "If a destination fails",
+        "Inspect the response and attempt history in Activity. Check the retry policy for that destination. Before replaying, confirm that the original attempt did not already make the change.",
+      ],
+      [
+        "If history is missing",
+        "Check the selected environment and time range, then check your plan’s retention and storage limits. Keep your own long-term records for reconciliation.",
+      ],
+    ],
+  },
+  support: {
+    title: "Support and incident reporting · Durablehooks",
+    heading: "Support and incidents",
+    description:
+      "Email hello@durablehooks.com for help with a delivery, your account or billing.",
+    sections: [
+      [
+        "Report an incident",
+        "Include the first failure time in UTC, whether it is ongoing, the affected feature and the impact. Include a request ID and HTTP status if available.",
+      ],
+      [
+        "Keep sensitive data private",
+        "Leave out payloads, full webhook URLs, headers, keys, checkout links and payment details. Redact screenshots before sharing.",
+      ],
+      [
+        "Report a vulnerability",
+        "Use the private security form below. Describe what happened, how to reproduce it with test data and the possible impact. Avoid public issues.",
+      ],
+    ],
+  },
+  // Newest first. Use the merge date and describe a change a customer can try.
+  changelog: {
+    title: "Changelog · Durablehooks",
+    heading: "Changelog",
+    description: "Product changes by date merged.",
+    sections: [
+      [
+        "13 December 2026 · Keep a test URL",
+        "Sign up from a temporary inbox to keep its webhook URL. New requests go to your workspace. Temporary history still expires after one hour.",
+      ],
+      [
+        "13 December 2026 · Outgoing webhooks",
+        "Send signed events to customer endpoints and inspect failed deliveries in Activity under Outgoing.",
+      ],
+    ],
+  },
   privacy: {
     title: "Privacy notice · Durablehooks",
     heading: "Privacy notice",
@@ -713,7 +808,7 @@ export const policies = {
       ],
       [
         "Ending service and changes",
-        "Contact us to close your account. Cancel paid subscriptions separately and export anything you need before closure. Charges already incurred remain due. We will give reasonable notice of material changes to these terms or pricing where practicable. If you disagree you may stop using the service and cancel before the change takes effect.",
+        "Contact support to request account or workspace deletion. Where enabled, sole owners can also delete a workspace in Settings → General. You can delete your account at the same time if you have no other memberships. Cancel paid subscriptions separately and export anything you need before closure. Charges already incurred remain due. We will give reasonable notice of material changes to these terms or pricing where practicable. If you disagree you may stop using the service and cancel before the change takes effect.",
       ],
       [
         "Responsibility",

@@ -299,7 +299,15 @@ export const render = (
       ),
     );
     const policyPages = yield* Effect.forEach(
-      ["privacy", "terms"] as const,
+      [
+        "privacy",
+        "terms",
+        "status",
+        "security",
+        "reliability",
+        "support",
+        "changelog",
+      ] as const,
       (policy) => {
         const { title, description } = policies[policy];
         const path = links[policy];

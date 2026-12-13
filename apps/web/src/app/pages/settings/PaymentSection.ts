@@ -133,7 +133,9 @@ export const PaymentSectionNoDeps = Html.component({
           ),
         p.status === "pending" &&
           h.p.children(
-            "Checkout pending. Complete your Polar checkout or wait for it to expire.",
+            p.resume
+              ? "Continue your existing checkout in Polar."
+              : "Checkout pending. Complete your Polar checkout or wait for it to expire.",
           ),
         p.status === "canceling" &&
           h.p.children("Your plan ends " + Format.moment(period.end) + "."),
@@ -161,6 +163,14 @@ export const PaymentSectionNoDeps = Html.component({
         p.manage &&
           !grant &&
           h.div.class(cn("flex flex-wrap gap-2")).children(
+            p.status === "pending" &&
+              p.resume &&
+              Button(h, {
+                variant: "outline",
+                size: "sm",
+                loading: busy,
+                onPress: Message.ClickedPlan({ choice: p.resume }),
+              }).children("Resume " + planTitle(p.resume) + " checkout"),
             (p.status === "free" || (p.status === "active" && !p.next)) &&
               p.options
                 .filter((o) => o.name !== plan.name)

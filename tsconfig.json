@@ -65,6 +65,9 @@
       "path": "adapters/email"
     },
     {
+      "path": "apps/directory"
+    },
+    {
       "path": "apps/environment"
     },
     {
