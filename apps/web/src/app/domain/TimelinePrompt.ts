@@ -13,7 +13,8 @@
  *   failure before fixing it; ask before replaying, and read the summary
  *   again after. Nothing in it permits a send to a real destination.
  * - held: nothing was delivered, so there is nothing to replay. The
- *   secret is the person's to put right; the agent checks it again.
+ *   secret is the person's to put right; the agent asks before checking
+ *   it again, since a check that passes delivers it.
  * - anything else: the states and the read-only summary, and no steps.
  *
  * A prompt is pasted into tools that keep it, so it holds only what this
@@ -103,7 +104,9 @@ export const build = ({ timeline, target }: Input): string => {
       "1. Read the safe summary (IDs and states, no payload):",
       `   ${summary}`,
       "2. Ask the developer to put the right signing secret in place. Never ask for the secret, print it or write it anywhere.",
-      "3. Then check it again, which delivers it if it passes:",
+      target.signIn
+        ? "3. Then ask the developer before checking it again: if it passes, it is delivered to the real destination. Never run this without their yes."
+        : "3. Then ask the developer before checking it again: if it passes, it is delivered to the destination. Never run this without their yes.",
       `   ${SignatureCommands.verifyRequest(target, requestId)}`,
     ].join("\n");
   }

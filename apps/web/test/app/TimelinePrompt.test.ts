@@ -2,8 +2,9 @@
  * **Copy for agent** on a request's timeline: for a failed delivery, the
  * steps that fix the person's handler, in a safe order (summary, ask
  * before an attempt's response or the body, a masked fixture against a
- * local handler, ask before a replay); for a held request, a check again
- * and no replay; otherwise the states and the read-only summary.
+ * local handler, ask before a replay); for a held request, ask before a
+ * check again, which delivers it if it passes, and no replay; otherwise
+ * the states and the read-only summary.
  *
  * Whatever the case, the prompt holds only what the service makes:
  * identifiers, states, outcomes and counts. A source's or destination's
@@ -257,6 +258,29 @@ describe("a held request", () => {
   test("leaves the secret to the developer", () => {
     expect(text).toContain("Never ask for the secret");
   });
+
+  test.each([
+    ["local", localStack, "--local"],
+    ["hosted", hosted, `-e ${environmentId}`],
+  ])(
+    "%s: asks the developer before the check again, since it may deliver",
+    (_, target, flag) => {
+      const lines = prompt(heldTimeline(), target).split("\n");
+      const verifyAt = lines.findIndex((line) =>
+        line.includes("dh requests verify"),
+      );
+      expect(lines[verifyAt]).toBe(
+        `   dh requests verify ${requestId(1)} ${flag}`,
+      );
+      // The question comes first, in the same step, and says why.
+      expect(lines[verifyAt - 1]).toMatch(
+        /^3\. Then ask the developer before checking it again: if it passes, it is delivered to the (real )?destination\. Never run this without their yes\.$/,
+      );
+      expect(lines.slice(0, verifyAt - 1).join("\n")).not.toContain(
+        "dh requests verify",
+      );
+    },
+  );
 });
 
 describe("nothing failed", () => {
