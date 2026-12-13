@@ -375,7 +375,7 @@
 @utility suite-title {
   font-size: clamp(2rem, 4.9vw, 4.5rem);
   line-height: 1.05;
-  letter-spacing: -0.066em;
+  letter-spacing: -0.055em;
   max-width: 8.5em;
   @media (width < 860px) {
     font-size: min(10.8vw, 4rem);
@@ -384,13 +384,13 @@
 @utility webhook-art {
   background: center / contain no-repeat url("/assets/webhook-flow.svg");
   aspect-ratio: 650 / 500;
-  margin-inline: -5%;
+  margin-inline: -2%;
   @media (width < 860px) {
     margin: 1rem auto 0;
     width: min(100%, 24rem);
   }
 }
-/* Default to Receive on an unfragmented URL or a jump outside the switcher. */
+/* Radio choices keep their examples in the same grid track. */
 @utility example-switch {
   & label:has(:checked) {
     background: var(--background);
@@ -405,45 +405,64 @@
     visibility: hidden;
   }
 }
-/* Share the grid track so even a wrapped line in another panel reserves its space. */
+/* An unselected group previews the incoming deep link or Receive.
+   A user selection always wins, even if the original URL has a fragment. */
 @utility workflows {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  & > section {
-    scroll-margin-top: 9rem;
-    grid-area: 2 / 1;
+  grid-template-columns: minmax(17rem, 0.75fr) minmax(0, 1.25fr);
+  grid-template-rows: repeat(6, 1fr);
+  column-gap: clamp(2rem, 7vw, 7rem);
+  & > div > section {
+    grid-area: 1 / 2 / -1;
     min-width: 0;
-  }
-  & > section:not(:target):not(#receive),
-  &:has(> section:target) > #receive:not(:target) {
+    scroll-margin-top: 6rem;
     visibility: hidden;
   }
-  & > nav a {
-    text-align: center;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
+  & > div > label:has(:focus-visible) {
+    outline: 2px solid var(--inbound);
+    outline-offset: -2px;
   }
-  &:not(:has(> section:target)) > nav a:first-child,
-  &:has(> #receive:target) a[href$="#receive"],
-  &:has(> #forward:target) a[href$="#forward"],
-  &:has(> #monitor:target) a[href$="#monitor"],
-  &:has(> #deliver:target) a[href$="#deliver"],
-  &:has(> #local:target) a[href$="#local"] {
-    color: var(--inbound);
-    border-color: currentColor;
+  & > div:has(> label > :checked),
+  &:not(:has([name="workflow"]:checked)) > div:has(> section:target),
+  &:not(:has([name="workflow"]:checked, section:target)) > div:first-child {
+    & > label {
+      color: var(--foreground);
+      background: var(--muted);
+      & svg {
+        color: var(--inbound);
+      }
+    }
+    & > section {
+      visibility: visible;
+    }
   }
   @media (width < 860px) {
-    & > nav {
-      display: grid;
-      grid-auto-flow: column;
-      grid-auto-columns: minmax(0, 1fr);
-      align-items: stretch;
-      gap: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto auto auto;
+    gap: 0.25rem;
+    & > div > section {
+      grid-area: 3 / 1 / 4 / -1;
+      align-content: start;
+      margin-top: 1.5rem;
+      scroll-margin-top: 16rem;
     }
-    & > nav a {
-      flex-direction: column;
-      overflow-wrap: anywhere;
-      font-size: clamp(0.625rem, 2.8vw, 0.75rem);
+  }
+}
+
+@utility quickstart {
+  &::backdrop {
+    background: rgb(0 0 0 / 24%);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:popover-open {
+      transition:
+        opacity 140ms ease-out,
+        translate 160ms ease-out;
+      @starting-style {
+        opacity: 0;
+        translate: 0 0.5rem;
+      }
     }
   }
 }

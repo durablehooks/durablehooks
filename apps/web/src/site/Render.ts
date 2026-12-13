@@ -16,8 +16,8 @@
  *
  * The pages are static: what they show does not depend on who asks or
  * when. So the render keeps none of what a page that comes alive in the
- * browser would need. There is no script, no saved state and nothing to
- * hydrate, and a browser is sent only markup.
+ * browser would need. No hydration or saved state. The quickstart's
+ * clipboard helper and the docs kit enhance server-rendered markup.
  *
  * This module is the one place that knows how a page becomes a document.
  * The web Worker calls it the first time a page is asked for and keeps the
@@ -33,7 +33,7 @@ import {
 import { HtmlServer } from "@effect/ui/html";
 import { Effect, Option } from "effect";
 import * as Head from "../Head.ts";
-import { homeHead, pricingHead } from "./Content.ts";
+import { homeHead, pricingHead, startHead } from "./Content.ts";
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
@@ -42,6 +42,7 @@ import { docsHead, makeDocsPage } from "./pages/DocsPage.ts";
 import { HomePage } from "./pages/HomePage.ts";
 import { NotFoundPage } from "./pages/NotFoundPage.ts";
 import { PricingPage } from "./pages/PricingPage.ts";
+import { StartPage } from "./pages/StartPage.ts";
 
 /**
  * What the deployment decides that the pages show, read where the web
@@ -64,8 +65,7 @@ export interface Rendered {
   /** XML by path: `/sitemap.xml`, when the site's origin is known. */
   readonly xml: ReadonlyMap<string, string>;
   /**
-   * The pages that load a script, the docs' (`Head.docsScript`), and are
-   * served with the policy that allows it. Every other page runs nothing.
+   * Docs pages need both their script and access to the search index.
    */
   readonly scripted: ReadonlySet<string>;
   readonly notFound: string;
@@ -163,7 +163,7 @@ const options = { budget: 0, static: true } as const;
  * A rendered page as a document. A failed child can leave a page
  * incomplete even when the root rendered. Never serve that as a 200.
  */
-const finished =
+export const finished =
   (name: string, script = "", meta = "") =>
   (rendered: HtmlServer.Rendered<unknown>): Effect.Effect<string> =>
     rendered.failures.length > 0 || rendered.model === undefined
@@ -242,8 +242,21 @@ export const render = (
       Effect.flatMap(
         finished(
           "home",
-          "",
+          Head.quickstartScriptTag,
           metaTags({ path: "/", type: "website", ...homeHead }, origin),
+        ),
+      ),
+    );
+    const start = yield* HtmlServer.renderToHtml(
+      StartPage,
+      { links, signUpOpen },
+      options,
+    ).pipe(
+      Effect.flatMap(
+        finished(
+          "start",
+          Head.quickstartScriptTag,
+          metaTags({ path: "/start", type: "website", ...startHead }, origin),
         ),
       ),
     );
@@ -293,7 +306,12 @@ export const render = (
         ),
       ]);
     }
-    const pages = new Map([["/", home], ["/pricing", pricing], ...docsPages]);
+    const pages = new Map([
+      ["/", home],
+      ["/start", start],
+      ["/pricing", pricing],
+      ...docsPages,
+    ]);
     return {
       pages,
       texts: new Map([

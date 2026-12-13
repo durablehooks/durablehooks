@@ -19,7 +19,8 @@ import * as Test from "@alchemy.run/test/Bun";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import * as Analytics from "@durablehooks/web/Analytics";
-import { Effect } from "effect";
+import * as Guest from "@durablehooks/api/GuestInbox";
+import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as Stack from "./Stack.ts";
 
@@ -484,6 +485,64 @@ test(
     // Where ingest is, the API says, on this origin as on its own.
     expect(addresses.ingest).toBe(ingestUrl);
     expect(listed.items.map((item) => item.id)).toEqual([accepted.id]);
+  }),
+  timeout,
+);
+
+test(
+  "a temporary inbox is write-only to the provider, private to its creator and bounded under concurrent posts",
+  Effect.gen(function* () {
+    const { apiUrl, ingestUrl } = yield* stack;
+    const endpoint = apiUrl + Guest.path;
+    yield* Test.getWhenReady(apiUrl + "/v1/addresses");
+    const create = HttpClientRequest.post(endpoint);
+    expect((yield* HttpClient.execute(create)).status).toBe(403);
+    const created = yield* HttpClient.execute(
+      create.pipe(
+        HttpClientRequest.setHeader("x-durablehooks-inbox", "create"),
+      ),
+    );
+    expect(created.status).toBe(201);
+    expect(created.headers["cache-control"]).toContain("no-store");
+    const { url, reader } = yield* Schema.decodeUnknownEffect(Guest.Created)(
+      yield* created.json,
+    );
+    expect(url.startsWith(ingestUrl + "/try/")).toBe(true);
+    expect(url.includes(reader)).toBe(false);
+    const read = (token: string) =>
+      HttpClient.execute(
+        HttpClientRequest.get(endpoint).pipe(
+          HttpClientRequest.bearerToken(token),
+        ),
+      );
+    expect((yield* read(url.slice(-43))).status).toBe(404);
+    expect((yield* HttpClient.get(url)).status).toBe(405);
+    const post = (body: string) =>
+      HttpClient.execute(
+        HttpClientRequest.post(url + "?secret=never").pipe(
+          HttpClientRequest.setHeader("authorization", "Bearer never"),
+          HttpClientRequest.bodyText(body, "application/json"),
+        ),
+      );
+    expect((yield* post("x".repeat(Guest.maxBytes + 1))).status).toBe(413);
+    const codes = yield* Effect.forEach(
+      Array.from({ length: Guest.maxRequests + 1 }, (_, i) => String(i)),
+      (i) => Effect.map(post(i), (r) => r.status),
+      { concurrency: 6 },
+    );
+    expect(codes.filter((code) => code === 200)).toHaveLength(
+      Guest.maxRequests,
+    );
+    expect(codes.filter((code) => code === 429)).toHaveLength(1);
+    const answer = yield* read(reader);
+    expect(answer.status).toBe(200);
+    expect(answer.headers["cache-control"]).toContain("no-store");
+    const raw = yield* answer.json;
+    expect(JSON.stringify(raw).includes("never")).toBe(false);
+    const inbox = yield* Schema.decodeUnknownEffect(Guest.Inbox)(raw);
+    expect(new Set(inbox.requests.map((r) => r.body)).size).toBe(
+      Guest.maxRequests,
+    );
   }),
   timeout,
 );

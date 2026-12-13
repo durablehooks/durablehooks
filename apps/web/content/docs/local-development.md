@@ -38,18 +38,25 @@ npm install -g durablehooks
 
 ## With a coding agent
 
-[Install the CLI](/docs/cli#install-the-cli), then copy this prompt to an
-agent working in your app. Change the event to one you need.
+Copy this prompt to an agent working in your app. It will use your
+project’s provider and event, or ask you which ones to test.
 
-```text
-Build a local handler for Stripe invoice.paid using the conventions of
-this app. Use dh dev stripe --to localhost:3000/billing --json, adjusting
-the port and route for the app. Read the development key from the returned
-signingKeyFile in the app. Never print the key or commit it.
-Verify the signature on the raw bytes. Use dh trigger stripe invoice.paid --dev
---repeat 2 --json and prove that the business action happens only once.
-Reject --fault tampered. Show the delivery ID, response codes and test
-results. Keep the work local. Do not use production data or credentials.
+```text [Agent prompt]
+Help me receive webhooks in this app using Durablehooks. Check the
+project for a provider, event and existing webhook route. Ask me what
+to receive if it’s unclear. Follow the project’s conventions.
+
+Build a local handler or use the existing one. Follow the local guide
+at https://durablehooks.com/docs/local-development. Use dh if installed
+or npx durablehooks instead. For example, for Stripe invoice.paid:
+dh dev stripe --to localhost:3000/billing --json
+dh trigger stripe invoice.paid --dev --repeat 2 --json
+
+Adapt the commands to this project. For signed events, read the test
+key from signingKeyFile, verify the raw body and reject --fault tampered.
+Never print or commit the key. Check that duplicate events only trigger
+the action once. Show me the results and how to repeat the test.
+Keep testing local. Do not use production data or credentials.
 ```
 
 With an MCP client, start `dh mcp --dev` in the same directory after
@@ -58,8 +65,8 @@ for the available tools.
 
 ## Test a handler without an account
 
-From your project directory, point the CLI at your handler. Adjust the port
-and path to match your app.
+With [the CLI installed](/docs/cli#install-the-cli), open your project directory
+and point the CLI at your handler. Adjust the port and path to match your app.
 
 ```bash
 dh dev polar --to localhost:3000/webhooks

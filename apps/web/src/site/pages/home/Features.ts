@@ -1,8 +1,14 @@
-/** Each workflow is a shareable fragment. CSS selects the matching section
- * so browser history works without hydrating the public site. */
+/** The workflow list and example share one grid. A radio change keeps
+ * history and scroll position intact, including inside a linked example. */
+import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
-import { hero, workflows, type FeatureBand } from "../../Content.ts";
+import {
+  tools,
+  workflows,
+  type FeatureBand,
+  type WorkflowChoice,
+} from "../../Content.ts";
 import { Icon } from "../../components/Icon.ts";
 import { Band, BandHeading, Lede } from "../../components/Layout.ts";
 import { Preview, PreviewLine } from "../../components/Preview.ts";
@@ -10,6 +16,7 @@ import type { Links } from "../../Links.ts";
 import { DeliveryDemo } from "./DeliveryDemo.ts";
 import { LiveFeed } from "./LiveFeed.ts";
 import { Providers } from "./Providers.ts";
+import { Publishing } from "./Publishing.ts";
 import { Tools } from "./Tools.ts";
 
 const Examples = <M>(h: Html.H<M>, band: FeatureBand) =>
@@ -70,55 +77,97 @@ const Examples = <M>(h: Html.H<M>, band: FeatureBand) =>
       ),
     );
 
+const Workflow = <M, C extends View.Input<M, unknown>>(
+  h: Html.H<M>,
+  id: string,
+  choice: WorkflowChoice,
+  preview: C,
+) =>
+  h.div
+    .key(id)
+    .class(cn("contents"))
+    .children(
+      h.label
+        .class(
+          cn(
+            "relative flex cursor-pointer items-center gap-3 rounded-lg px-4 py-3 text-muted-foreground hover:bg-muted/50 hover:text-foreground max-md:justify-center max-md:gap-1.5 max-md:px-1 max-sm:flex-col max-sm:gap-1",
+          ),
+        )
+        .children(
+          h.input
+            .attrs({
+              type: "radio",
+              name: "workflow",
+              value: id,
+              "aria-label": choice.label,
+              "aria-controls": id,
+            })
+            .class(cn("absolute inset-0 size-full cursor-pointer opacity-0")),
+          Icon(h, choice.icon, 18),
+          h.span
+            .class(cn("grid gap-0.5"))
+            .children(
+              h.span
+                .class(cn("text-md font-medium tracking-tight max-md:hidden"))
+                .children(choice.label),
+              h.span
+                .class(cn("text-sm font-medium md:hidden"))
+                .children(choice.short),
+              h.span
+                .class(cn("text-sm text-muted-foreground max-md:hidden"))
+                .children(choice.benefit),
+            ),
+        ),
+      preview,
+    );
+
 export const Features = <M>(
   h: Html.H<M>,
   { links }: { readonly links: Links },
 ) =>
-  h.div.class(cn("suite-width workflows mx-auto px-7 max-sm:px-4")).children(
-    h.nav
-      .attr("aria-label", "Webhook workflows")
-      .class(
-        cn(
-          "flex items-center justify-between gap-3 border-y text-muted-foreground",
-        ),
-      )
-      .children(
-        hero.shortcuts.map((item) =>
-          h.a
-            .key(item.link)
-            .attr("href", links[item.link])
-            .class(
-              cn(
-                "flex items-center gap-2 px-1 py-5 font-medium hover:text-foreground max-md:flex-col max-md:px-0 max-md:py-3 max-md:text-xs",
-              ),
-            )
-            .children(Icon(h, item.icon, 17), item.label),
-        ),
-      ),
-    workflows.map((band) => {
-      const heading = band.id + "-heading";
-      return Band(h, {
-        id: band.id,
-        heading,
-        class: cn("grid items-center gap-8 border-0 md:grid-cols-2"),
+  h.div.class(cn("suite-width mx-auto px-7 max-sm:px-4")).children(
+    h.div
+      .attrs({
+        id: "product",
+        role: "group",
+        "aria-label": "Webhook workflows",
       })
-        .key(band.id)
-        .children(
-          h.div.children(
-            BandHeading(h, { id: heading, class: cn("text-4xl") }).children(
-              band.heading,
+      .class(cn("workflows scroll-mt-13 border-t py-10 max-md:py-5"))
+      .children(
+        workflows.map((band) => {
+          const heading = band.id + "-heading";
+          return Workflow(
+            h,
+            band.id,
+            band.choice,
+            Band(h, {
+              id: band.id,
+              heading,
+              class: cn("grid content-center gap-5 border-0 py-0 max-md:py-0"),
+            }).children(
+              h.div.children(
+                BandHeading(h, { id: heading }).children(band.heading),
+                Lede(h).children(band.lede),
+              ),
+              band.id === "receive" || band.id === "deliver"
+                ? DeliveryDemo(h, band.id === "receive")
+                : band.id === "send"
+                  ? Publishing(h)
+                  : Examples(h, band),
+              h.div
+                .class(
+                  cn("flex flex-wrap items-center gap-x-5 gap-y-2 text-sm"),
+                )
+                .children(
+                  h.a
+                    .attr("href", links[band.action.link])
+                    .class(cn("font-medium text-link hover:underline"))
+                    .children(band.action.label, " →"),
+                  band.id === "receive" ? Providers(h) : null,
+                ),
             ),
-            Lede(h, { class: cn("mb-5 max-w-md") }).children(band.lede),
-            h.a
-              .attr("href", links[band.action.link])
-              .class(cn("font-medium hover:underline"))
-              .children(band.action.label, " →"),
-            band.id === "receive" ? Providers(h) : null,
-          ),
-          band.id === "receive" || band.id === "deliver"
-            ? DeliveryDemo(h, band.id === "receive")
-            : Examples(h, band),
-        );
-    }),
-    Tools(h, { links }),
+          );
+        }),
+        Workflow(h, "local", tools.choice, Tools(h, { links })),
+      ),
   );

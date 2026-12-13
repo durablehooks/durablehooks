@@ -2079,3 +2079,44 @@ test(
   }),
   timeout,
 );
+
+test(
+  "signed-out browsers can use their own temporary inbox without sharing cookies or granting tenant access",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    yield* Test.getWhenReady(webUrl + "/start");
+    const visit = (init: RequestInit = {}) =>
+      Effect.promise(() =>
+        fetch(webUrl + "/inbox", { ...init, redirect: "manual" }),
+      );
+    const offsite = yield* visit({
+      method: "POST",
+      headers: { origin: "https://example.invalid" },
+    });
+    expect(offsite.status).toBe(403);
+    const created = yield* visit({
+      method: "POST",
+      headers: { origin: webUrl },
+    });
+    expect(created.status).toBe(303);
+    expect(created.headers.get("location")).toBe("/inbox");
+    const setCookie = created.headers.get("set-cookie") ?? "";
+    expect(/httponly/i.test(setCookie)).toBe(true);
+    expect(/path=\/inbox/i.test(setCookie)).toBe(true);
+    const cookie = setCookie.split(";")[0] ?? "";
+    const page = yield* visit({ headers: { cookie } });
+    expect(page.headers.get("cache-control")).toContain("no-store");
+    const html = yield* Effect.promise(() => page.text());
+    expect(html.includes('id="capture"')).toBe(true);
+    expect(html.includes(cookie.slice(cookie.indexOf("=") + 1))).toBe(false);
+    const other = yield* visit();
+    expect(
+      (yield* Effect.promise(() => other.text())).includes('id="capture"'),
+    ).toBe(false);
+    const denied = yield* Effect.promise(() =>
+      fetch(webUrl + "/v1/workspaces", { headers: { cookie } }),
+    );
+    expect(denied.status).toBe(401);
+  }),
+  timeout,
+);

@@ -4,7 +4,7 @@
  * - The public site, `/` and `/pricing`. Its pages are components, rendered
  *   to HTML here, once, the first time one is asked for, with what the
  *   deployment says of billing and sign-up; what each request then gets is
- *   decided in `Site.ts`. They have no script. Beside them,
+ *   decided in `Site.ts`. The quickstart includes a clipboard helper. Beside them,
  *   for crawlers, `robots.txt` and `sitemap.xml`, whose addresses are on
  *   this Worker's own origin, and the icon, `/favicon.ico`, a static
  *   asset (`Favicon.ts`).
@@ -49,6 +49,7 @@ import * as BillingSettings from "@durablehooks/billing/domain/BillingSettings";
 import * as SignUpOpen from "@durablehooks/tenancy/domain/SignUpOpen";
 import * as Links from "../site/Links.ts";
 import * as Security from "./Security.ts";
+import * as Inbox from "./Inbox.ts";
 import * as Site from "./Site.ts";
 
 /**
@@ -237,6 +238,8 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://web");
+        if (url.pathname === "/inbox")
+          return yield* Inbox.respond(request, publicApi, settings.signUpOpen);
 
         if (
           Option.isSome(analytics) &&

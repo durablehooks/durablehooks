@@ -5,7 +5,16 @@ Use `dh` locally, then connect your app to a managed endpoint.
 
 ## Try it without an account
 
-With Node.js 22.18 or later and npm, run
+With Node.js 22.18 or later, run `npx durablehooks init`. Choose Receive
+for a temporary URL to paste into your provider’s test settings. Run
+`npx durablehooks inbox --guest` to inspect requests from this machine.
+Use test data only. The inbox expires in one hour and accepts up to 20
+UTF-8 POST bodies of 32 KiB each.
+
+Choose Send to create a local [customer subscription](https://durablehooks.com/docs/sending)
+config. Your existing files and remote routing stay untouched.
+
+For an offline demo after installation, run
 
 ```bash
 npx durablehooks@latest demo

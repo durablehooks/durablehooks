@@ -25,6 +25,7 @@
  * refuses, so signing in with an old `dh` cannot destroy a newer one's
  * sessions, and the person is told where the file is.
  */
+import { Reader } from "@durablehooks/api/GuestInbox";
 import { homedir } from "node:os";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Config, Effect, FileSystem, Option, Path, Schema } from "effect";
@@ -41,6 +42,7 @@ export type Session = typeof Session.Type;
 export const localStack = "local";
 
 const Stored = Schema.Struct({
+  inboxes: Schema.optionalKey(Schema.Record(Schema.String, Reader)),
   /** The API plain commands go to, or `local`. Absent: the hosted API. */
   current: Schema.optionalKey(Schema.String),
   /** Keyed by the API's base URL. */

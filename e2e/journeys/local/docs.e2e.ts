@@ -83,8 +83,8 @@ test("the home page leads to a local test or a copyable agent prompt without sig
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
-  await screen.getByRole("link", "Develop locally").tap();
-  await expect(browser).toHaveURL("/#local");
+  await screen.getByRole("radio", "Develop locally").tap();
+  await expect(browser).toHaveURL("/");
   await screen.getByRole("link", "Try it locally").tap();
   await expect(browser).toHaveURL("/docs/local-development");
   await expect(
@@ -99,7 +99,7 @@ test("the home page leads to a local test or a copyable agent prompt without sig
     ),
   ).toBe("npx durablehooks@latest demo");
   await app.open("/");
-  await screen.getByRole("link", "Develop locally").tap();
+  await screen.getByRole("radio", "Develop locally").tap();
   await screen.getByRole("link", "Set up with an agent").tap();
   await expect(browser).toHaveURL(
     "/docs/local-development#with-a-coding-agent",
@@ -124,8 +124,8 @@ test("inspect an example webhook and replay only its failed delivery", async ({
   browser,
 }) => {
   await app.open("/");
-  await screen.getByRole("link", "Receive webhooks").tap();
-  await expect(browser).toHaveURL("/#receive");
+  await screen.getByRole("radio", "Receive webhooks").tap();
+  await expect(browser).toHaveURL("/");
   await screen.getByRole("button", "View payload").tap();
   await expect(
     screen.getByText('"amount_paid": 1500', { exact: false }),
@@ -143,8 +143,8 @@ test("inspect an example webhook and replay only its failed delivery", async ({
     screen.getByText("Signature mismatch", { exact: true }),
   ).not.toBeVisible();
 
-  await screen.getByRole("link", "Replay").tap();
-  await expect(browser).toHaveURL("/#deliver");
+  await screen.getByRole("radio", "Replay").tap();
+  await expect(browser).toHaveURL("/");
   const statuses = () =>
     browser.evaluate(() =>
       Array.from(
@@ -185,6 +185,11 @@ test("workflow previews keep the page still", async ({
   await expect(
     screen.getByText("Route by source", { exact: true }),
   ).toBeVisible();
+  // Measure the examples with the same fonts before and after the switch.
+  await browser.evaluate(async () => {
+    await document.fonts.ready;
+    return null;
+  });
   const start = await top();
   expect(start).not.toBe(null);
   await screen.getByText("Signing", { exact: true }).tap();
@@ -192,7 +197,18 @@ test("workflow previews keep the page still", async ({
     screen.getByText("webhook-signature", { exact: true }),
   ).toBeVisible();
   expect(await top()).toBe(start);
-  await screen.getByRole("link", "Monitor").tap();
+  const previous = await browser.evaluate(() => ({
+    length: history.length,
+    y: window.scrollY,
+  }));
+  await screen.getByRole("radio", "Monitor").tap();
+  await expect(browser).toHaveURL("/#forward");
+  expect(
+    await browser.evaluate(() => ({
+      length: history.length,
+      y: window.scrollY,
+    })),
+  ).toEqual(previous);
   await screen.getByText("Alerts", { exact: true }).tap();
   await expect(
     screen.getByText("Failure alerts", { exact: true }),
@@ -200,7 +216,7 @@ test("workflow previews keep the page still", async ({
   expect(await top()).toBe(start);
 });
 
-test("the mobile menu stays in reach after scrolling and clears the selected workflow", async ({
+test("the mobile menu stays in reach after scrolling and leaves the product list visible", async ({
   app,
   browser,
 }) => {
@@ -222,25 +238,139 @@ test("the mobile menu stays in reach after scrolling and clears the selected wor
   expect(menuFits).toBe(true);
   await browser.evaluate(() => {
     document
-      .querySelector<HTMLAnchorElement>('header details a[href="/#receive"]')
+      .querySelector<HTMLAnchorElement>('header details a[href="/#product"]')
       ?.click();
     return null;
   });
-  await expect(browser).toHaveURL("/#receive");
+  await expect(browser).toHaveURL("/#product");
   expect(
     await browser.evaluate(() => {
       const menu = document
         .querySelector("header details nav")
         ?.getBoundingClientRect();
       const workflows = document
-        .querySelector('nav[aria-label="Webhook workflows"]')
+        .querySelector('[aria-label="Webhook workflows"]')
         ?.getBoundingClientRect();
       return (
         !!menu &&
         !!workflows &&
         workflows.top >= menu.bottom &&
-        workflows.bottom < window.innerHeight
+        workflows.top < window.innerHeight
       );
     }),
   ).toBe(true);
+});
+
+test("a developer can start a customer integration before signing in", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("radio", "Send webhooks").tap();
+  await expect(browser).toHaveURL("/");
+  await screen.getByRole("button", "View publish request").tap();
+  await expect(
+    screen.getByText('"type": "order.shipped"', { exact: false }),
+  ).toBeVisible();
+  await screen.getByRole("button", "Close publish-request").tap();
+
+  await screen.getByRole("button", "Get started").last().tap();
+  await expect(browser).toHaveURL("/");
+  await expect(
+    screen.getByRole("dialog", "What do you want to do?"),
+  ).toBeVisible();
+  await expect(screen.getByRole("button", "Get a test URL")).toBeVisible();
+  await liveSurface(chromium)
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.baseUrl,
+    });
+  const copy = screen.getByRole("button", "Copy prompt for agent");
+  await expect(copy).toHaveCount(2);
+  await copy.first().tap();
+  await expect
+    .poll(() => browser.evaluate(() => navigator.clipboard.readText()))
+    .toContain("Help me receive webhooks");
+  await expect(screen.getByRole("button", "Copied")).toBeVisible();
+  await copy.last().tap();
+  await expect
+    .poll(() => browser.evaluate(() => navigator.clipboard.readText()))
+    .toContain("Help me publish webhooks");
+  await expect(browser).toHaveURL("/");
+  await screen.getByRole("link", "See how to send").tap();
+  await expect(browser).toHaveURL("/docs/sending#add-a-subscriber");
+  await expect(screen.getByRole("heading", "Add a subscriber")).toBeVisible();
+  await expect(
+    screen.getByText("Use a local stub and synthetic data.", { exact: false }),
+  ).toBeVisible();
+});
+
+test("quickstart opens in place and Escape returns to the same workflow", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("radio", "Send webhooks").tap();
+  await browser.evaluate(async () => {
+    await document.fonts.ready;
+    return null;
+  });
+  const before = await browser.evaluate(() => ({
+    length: history.length,
+    y: window.scrollY,
+  }));
+  await screen.getByRole("button", "Get started").first().tap();
+  const choices = screen.getByRole("dialog", "What do you want to do?");
+  await expect(choices).toBeVisible();
+  await expect(
+    screen.getByText("npx durablehooks init", { exact: true }),
+  ).toBeVisible();
+  await browser.keyboard.press("Escape");
+  await expect(choices).not.toBeVisible();
+  await expect(
+    screen.getByRole("button", "View publish request"),
+  ).toBeVisible();
+  await expect(browser).toHaveURL("/");
+  expect(
+    await browser.evaluate(() => ({
+      length: history.length,
+      y: window.scrollY,
+    })),
+  ).toEqual(before);
+  await screen.getByRole("button", "Connect your app").tap();
+  await screen.getByRole("button", "Close quickstart").tap();
+  await expect(choices).not.toBeVisible();
+});
+
+test("a visitor receives a provider POST in a private inbox without signing in", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Get started").last().tap();
+  await screen.getByRole("button", "Get a test URL").tap();
+  await expect(browser).toHaveURL("/inbox");
+  await expect(screen.getByRole("button", "Copy URL")).toBeVisible();
+  const url = await browser.evaluate(
+    () => document.querySelector("#capture")?.textContent ?? "",
+  );
+  const address = new URL(url);
+  expect(address.hostname).toBe(new URL(app.baseUrl).hostname);
+  expect(address.pathname.startsWith("/try/")).toBe(true);
+  const response = await fetch(url, {
+    method: "POST",
+    body: "invoice.paid <script>test</script>",
+  });
+  expect(response.status).toBe(200);
+  await expect(
+    screen.getByText("invoice.paid <script>test</script>"),
+  ).toBeVisible();
+  await app.open("/start");
+  await screen.getByRole("button", "Get a test URL").tap();
+  await expect(
+    screen.getByText("invoice.paid <script>test</script>"),
+  ).toBeVisible();
 });

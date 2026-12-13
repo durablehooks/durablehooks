@@ -1,9 +1,10 @@
-/** The script-free homepage shares its workflow links with the other public pages. */
+/** The homepage works without JavaScript. Clipboard support enhances the quickstart. */
 import { Head } from "@effect/ui";
 import { Html, HtmlHead } from "@effect/ui/html";
 import { Schema } from "effect";
 import { homeHead } from "../Content.ts";
 import { LogoSprite } from "../components/Logo.ts";
+import { QuickstartPopover } from "../components/Quickstart.ts";
 import { SiteFrame } from "../components/SiteFrame.ts";
 import { Links } from "../Links.ts";
 import { Closing } from "./home/Closing.ts";
@@ -32,12 +33,14 @@ export const HomePage = Html.component({
     return SiteFrame(h, {
       links,
       signUpOpen,
+      current: "home",
       children: [
         LogoSprite(h),
         Hero(h, { links }),
         Features(h, { links }),
         Production(h),
         Closing(h, { links }),
+        QuickstartPopover(h, links),
       ],
     });
   },

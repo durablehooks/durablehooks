@@ -1,9 +1,10 @@
-/** The two ways in are a hosted quickstart and a local CLI walkthrough. */
+/** Keep both directions of delivery behind the same setup link. */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
+import { quickstartTrigger } from "../../components/Quickstart.ts";
 import { buttonVariants } from "#ui/button";
+import { ShortArrow } from "#ui/icons";
 import { hero } from "../../Content.ts";
-import { Icon } from "../../components/Icon.ts";
 import { Actions, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
 import { Diagram } from "./Diagram.ts";
@@ -12,7 +13,7 @@ export const Hero = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
   h.div.class(cn("overflow-hidden")).children(
     Wrap(h, {
       class: cn(
-        "suite-width grid items-center pt-12 pb-6 md:grid-cols-2 md:py-10",
+        "suite-width grid items-center pt-10 pb-5 md:grid-cols-2 md:py-10",
       ),
     }).children(
       h.div.class(cn("relative z-1")).children(
@@ -30,26 +31,34 @@ export const Hero = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
           )
           .children(hero.lede),
         Actions(h, { class: cn("mt-7") }).children(
-          h.a
-            .attr("href", links[hero.start.link])
+          h.button
+            .attrs(quickstartTrigger)
             .class(
               buttonVariants({
                 size: "lg",
-                class: cn("px-6 text-base max-sm:px-3 max-sm:text-sm"),
+                class: cn("px-5 max-sm:px-3"),
               }),
             )
-            .children(hero.start.label),
+            .children(hero.start.label, ShortArrow(h)),
           h.a
-            .attr("href", links[hero.setup.link])
+            .attr("href", links[hero.docs.link])
             .class(
               buttonVariants({
                 variant: "outline",
                 size: "lg",
-                class: cn("text-base max-sm:px-3 max-sm:text-sm"),
+                class: cn("px-5 max-sm:px-3"),
               }),
             )
-            .children(Icon(h, "Terminal", 16), hero.setup.label),
+            .children(hero.docs.label),
         ),
+        h.a
+          .attr("href", links[hero.local.link])
+          .class(
+            cn(
+              "mt-3 inline-block text-sm text-muted-foreground hover:text-foreground hover:underline",
+            ),
+          )
+          .children(hero.local.label),
       ),
       Diagram(h),
     ),

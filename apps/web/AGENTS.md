@@ -24,8 +24,8 @@ Paths below start at the repository root. Read [browser constraints](../../docs/
 - To learn what a running screen holds, or why, ask the devtools (below),
   not the DOM, a screenshot or a `console.log`.
 - The site's pages are components too, with no Model to speak of and no
-  queries: the Worker renders them to HTML (`site/Render.ts`) and a
-  browser is sent no script for them. A page says its title, description
+  queries. The Worker renders them to HTML (`site/Render.ts`). Quickstart
+  and docs use small scripts to enhance the rendered pages. A page says its title, description
   and language in `head`.
 
 ### The devtools

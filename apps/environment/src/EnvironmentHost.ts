@@ -12,6 +12,8 @@ import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import { Effect, Layer } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { Environment } from "./Environment.ts";
+import { GuestInbox } from "./GuestInbox.ts";
+import GuestInboxLive from "./GuestInboxLive.ts";
 import EnvironmentLive from "./EnvironmentLive.ts";
 
 export class EnvironmentHost extends Cloudflare.Worker<
@@ -19,7 +21,7 @@ export class EnvironmentHost extends Cloudflare.Worker<
   // Alchemy's own spelling for "no bindings of its own".
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
   {},
-  Environment
+  Environment | GuestInbox
 >()("EnvironmentHost") {}
 
 export default EnvironmentHost.make(
@@ -28,15 +30,19 @@ export default EnvironmentHost.make(
   Effect.map(ErrorTail.props, (tail) => ({ main: import.meta.url, ...tail })),
   Effect.gen(function* () {
     yield* Environment;
+    yield* GuestInbox;
 
     return {
       fetch: Effect.succeed(HttpServerResponse.empty({ status: 404 })),
     };
   }).pipe(
     Effect.provide(
-      EnvironmentLive.pipe(
-        Layer.provide(Cloudflare.Queues.WriteQueueBinding),
-        Layer.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+      Layer.merge(
+        GuestInboxLive,
+        EnvironmentLive.pipe(
+          Layer.provide(Cloudflare.Queues.WriteQueueBinding),
+          Layer.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+        ),
       ),
     ),
   ),

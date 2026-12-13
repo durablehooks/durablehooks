@@ -259,11 +259,11 @@ Search this reference by subsystem or error. Paths start at the repository root.
   font is Geist from Google Fonts. An inline script, a `<style>` element,
   an image or a request to anywhere else is blocked. `style` attributes
   are allowed, for the chart's bars and for where the kit places a menu.
-  The site's policy (`worker/Site.ts`) allows no script and no `style`
-  attribute at all, with one exception: a docs page loads the docs kit's
-  script (`/assets/docs.js`) and may fetch its search index, so its policy
-  adds `script-src 'self'` and `connect-src 'self'`. Nothing there is
-  inline either. With the devtools on (`apps/web/src/DevTools.ts`),
+  The public site's default policy (`worker/Site.ts`) blocks scripts and
+  inline styles. The homepage and `/start` add `script-src 'self'` for
+  `/assets/quickstart.js`, which copies the agent prompts offline. Docs
+  pages allow their own script and add `connect-src 'self'` to fetch the
+  search index. With the devtools on (`apps/web/src/DevTools.ts`),
   the dashboard's policy also allows inline stylesheets, for their panel's
   frame, and connections to their server on `127.0.0.1:4774`. Only
   `alchemy dev` serves that policy: `alchemy.run.ts` refuses

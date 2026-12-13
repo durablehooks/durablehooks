@@ -281,3 +281,28 @@ journey(
       );
   }),
 );
+
+journey(
+  "dh init receives real test webhooks without a session, and only the creating CLI can inspect them",
+  Effect.gen(function* () {
+    const local = yield* OpenStack;
+    const dh = yield* Dh.make({ local });
+    const first = yield* dh.run("init", "receive");
+    expect(first.code, first.stderr).toBe(0);
+    const url = first.stdout.trim();
+    expect(url.startsWith(local.ingestUrl + "/try/")).toBe(true);
+    const posted = yield* Effect.promise(() =>
+      fetch(url, { method: "POST", body: '{"type":"invoice.paid"}' }),
+    );
+    expect(posted.status).toBe(200);
+    const again = yield* dh.run("init", "receive");
+    expect(again.stdout === first.stdout).toBe(true);
+    const read = yield* dh.run("inbox", "--guest");
+    expect(read.code, read.stderr).toBe(0);
+    expect(read.stdout).toContain("invoice.paid");
+    const other = yield* Dh.make({ local });
+    const denied = yield* other.run("inbox", "--guest");
+    expect(denied.code).toBe(1);
+    expect(denied.stdout).toBe("");
+  }),
+);

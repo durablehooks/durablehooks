@@ -32,10 +32,11 @@ export const stylesheet = "/assets/main.css";
 /** The dashboard's script, built and served the same way. */
 export const script = "/assets/main.js";
 
-/**
- * The docs' script, built and served the same way: the only script a page
- * of the public site loads, and only a docs page.
- */
+/** Clipboard support for the two pages with the quickstart. */
+export const quickstartScriptTag =
+  '<script defer src="/assets/quickstart.js"></script>';
+
+/** The docs kit’s search, navigation and code copying. */
 export const docsScript = "/assets/docs.js";
 
 /** The docs' search index, which that script fetches. */

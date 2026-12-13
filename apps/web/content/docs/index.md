@@ -3,13 +3,14 @@ title: Introduction
 description: What Durablehooks does, the few words it uses, and the ways to use it.
 ---
 
-Test a webhook handler on localhost, then use the same HTTP route in
-production. Durablehooks stores incoming events, checks signatures when
-configured, and retries failed deliveries.
+Receive webhooks from providers and send signed events to customers.
+Track delivery attempts in Activity and replay individual failures.
 
+- [Receive a test webhook](/start) in your browser or [start from the terminal](/docs/cli#start-without-an-account).
 - [Test locally](/docs/local-development) with a signed example or your own JSON. No account required.
 - [Give a coding agent the setup prompt](/docs/local-development#with-a-coding-agent) to implement and test a handler in your project.
 - [Receive your first hosted webhook](/docs/quickstart) and follow it through to your app.
+- [Send webhooks to customers](/docs/sending) from your application or [build a publisher with an agent](/docs/sending#with-a-coding-agent).
 
 ## The words
 

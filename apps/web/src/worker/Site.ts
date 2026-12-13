@@ -48,14 +48,23 @@ export const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+/** Copying a prompt needs the local script but no network connections. */
+export const quickstartContentSecurityPolicy = contentSecurityPolicy.replace(
+  "script-src 'none'",
+  "script-src 'self'",
+);
+const quickstartSecurity = Security.forDocument(
+  quickstartContentSecurityPolicy,
+);
+
 /**
  * A docs page's policy: the site's, and one script from this origin, which
  * may fetch the search index from this origin. Still no inline script, no
  * `eval` and no inline style.
  */
-export const docsContentSecurityPolicy = contentSecurityPolicy
-  .replace("script-src 'none'", "script-src 'self'")
-  .concat("; connect-src 'self'");
+export const docsContentSecurityPolicy = quickstartContentSecurityPolicy.concat(
+  "; connect-src 'self'",
+);
 
 const pageSecurity = Security.forDocument(contentSecurityPolicy);
 const docsSecurity = Security.forDocument(docsContentSecurityPolicy);
@@ -129,7 +138,11 @@ export const make = (rendered: Render.Rendered): Site => {
           page(
             body,
             html,
-            rendered.scripted.has(path) ? docsSecurity : pageSecurity,
+            rendered.scripted.has(path)
+              ? docsSecurity
+              : path === "/" || path === "/start"
+                ? quickstartSecurity
+                : pageSecurity,
           ),
         ] as const,
     ),

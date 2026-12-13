@@ -73,6 +73,7 @@ import { listener } from "./commands/Listener.ts";
 import { login } from "./commands/Login.ts";
 import { logout } from "./commands/Logout.ts";
 import { requests } from "./commands/Requests.ts";
+import { init } from "./commands/Init.ts";
 import { inbox } from "./commands/Inbox.ts";
 import { apply, routing } from "./commands/Routing.ts";
 import { secrets } from "./commands/Secrets.ts";
@@ -119,6 +120,7 @@ const checkingUpdates = <A, E, R>(command: Effect.Effect<A, E, R>) =>
 
 dh.pipe(
   Command.withSubcommands([
+    init,
     demo,
     send,
     trigger,
