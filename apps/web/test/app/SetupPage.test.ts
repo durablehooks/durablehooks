@@ -102,7 +102,15 @@ const props = (overrides: Partial<Props> = {}): Props => ({
   ...overrides,
 });
 
-/** The screen, with what it reads as given. */
+/** Whether a route is an example, curl or the test event. */
+const sampled = (route: Props["route"]) =>
+  route.search.way === "curl" || route.search.way === "test";
+
+/**
+ * The screen, with what it reads as given: on provider setup the
+ * environment's newest delivery, and on an example the deliveries of the
+ * request on screen, once there is one.
+ */
 const open = (
   given: {
     readonly newest?: {
@@ -113,6 +121,7 @@ const open = (
       readonly items: ReadonlyArray<Delivery>;
       readonly next: null;
     };
+    readonly own?: ReadonlyArray<Delivery>;
     readonly delivered?: {
       readonly items: ReadonlyArray<Delivery>;
       readonly next: null;
@@ -123,10 +132,15 @@ const open = (
   overrides: Partial<Props> = {},
 ) =>
   Effect.map(HtmlScene.make(SetupPageNoDeps, props(overrides)), (s) => {
-    s.loaded("newest", given.newest ?? none)
-      .loaded("latest", given.latest ?? none)
+    const newest = given.newest ?? none;
+    s.loaded("newest", newest)
       .loaded("delivered", given.delivered ?? none)
       .loaded("routing", given.routing ?? nothingRouted);
+    if (!sampled(props(overrides).route)) {
+      s.loaded("latest", given.latest ?? none);
+    } else if (newest.items.length > 0) {
+      s.loaded("own", given.own ?? []);
+    }
     if (props(overrides).signIn) {
       s.loaded("methods", { mail: given.mail ?? false, passkeys: false });
     }
@@ -191,6 +205,30 @@ describe("Get started", () => {
         });
         expect(args("delivered")).toEqual(deliveredArgs(environmentId));
         expect(args("delivered")).toMatchObject({ status: "delivered" });
+        // Provider setup reads no request's own deliveries.
+        expect(args("own")).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "an example reads hello's newest request and that request's own deliveries",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(
+          { newest: page(hello({ eventType: "hello.sent" })) },
+          { route: sample },
+        );
+        const args = (name: string) =>
+          s.queryInfo.find((query) => query.name === name)?.args;
+        expect(args("newest")).toEqual({
+          environmentId,
+          since: "all",
+          limit: 1,
+          source: "hello",
+        });
+        expect(args("own")).toEqual({ environmentId, requestId: requestId(1) });
+        // Not the environment's newest delivery, which can be another's.
+        expect(args("latest")).toBeUndefined();
       }),
   );
 
@@ -764,6 +802,42 @@ describe("fixing a failed first delivery", () => {
       }),
   );
   it.effect(
+    "an example offers its own failed delivery, whatever was delivered since",
+    () =>
+      Effect.gen(function* () {
+        const sent = hello({
+          eventType: "hello.sent",
+          deliveries: { pending: 0, delivered: 0, failed: 1 },
+        });
+        // Another source's request, delivered after the example's failed.
+        const elsewhere = delivery(2, {
+          source: "github",
+          destination: "app",
+          status: "delivered",
+          responseStatus: 200,
+        });
+        const s = yield* open(
+          {
+            newest: page(sent),
+            own: [failed],
+            delivered: page(elsewhere),
+            routing: connected,
+          },
+          { route: sample },
+        );
+        expect(
+          Scene.children(s.view, SetupReplay).map((child) => child.props),
+        ).toEqual([{ ...details, destination: "app" }]);
+        s.expect(Locator.attr("data-slot", "latest-delivery")).toHaveText(
+          /503/,
+        );
+        // A read answering for another request is not this one's.
+        s.loaded("own", [elsewhere]);
+        expect(Scene.children(s.view, SetupReplay)).toHaveLength(0);
+        s.expect(status("deliver")).toHaveText("Waiting for a delivery…");
+      }),
+  );
+  it.effect(
     "confirms a single delivery, supports cancel and explains a failed replay",
     () =>
       Effect.gen(function* () {
@@ -823,10 +897,13 @@ describe("replaying once connected", () => {
             .loaded("newest", page(message))
             .loaded("delivered", none)
             .loaded("routing", nothingRouted)
-            .loaded("methods", { mail: false, passkeys: false })
-            .loaded("latest", none)
-            .send(connect)
-            .expectNone();
+            .loaded("methods", { mail: false, passkeys: false });
+          if (sampled(route)) {
+            story.loaded("own", []);
+          } else {
+            story.loaded("latest", none);
+          }
+          story.send(connect).expectNone();
         }
         const s = yield* open(
           {
@@ -877,7 +954,7 @@ describe("replaying once connected", () => {
   );
 
   it.effect(
-    "never replay an already delivered sample when another destination has the latest delivery",
+    "never replay a sample its count says was delivered, before its own deliveries say so",
     () =>
       Effect.gen(function* () {
         const story = yield* Story.make(
@@ -895,7 +972,7 @@ describe("replaying once connected", () => {
               }),
             ),
           )
-          .loaded("latest", page(delivered))
+          .loaded("own", [])
           .loaded("delivered", page(delivered))
           .loaded("routing", connected)
           .loaded("methods", { mail: false, passkeys: false })
@@ -905,7 +982,7 @@ describe("replaying once connected", () => {
   );
 
   it.effect(
-    "replays a request that came after the newest delivery, set up or not",
+    "replays a request with no delivery of its own, whatever was delivered before",
     () =>
       Effect.gen(function* () {
         const story = yield* Story.make(
@@ -923,7 +1000,7 @@ describe("replaying once connected", () => {
               }),
             ),
           )
-          .loaded("latest", page(delivered))
+          .loaded("own", [])
           .loaded("delivered", page(delivered))
           .loaded("routing", connected)
           .loaded("methods", { mail: false, passkeys: false })
@@ -946,7 +1023,7 @@ describe("replaying once connected", () => {
         );
         story
           .loaded("newest", page(hello({ eventType: "hello.sent" })))
-          .loaded("latest", page(delivered))
+          .loaded("own", [delivered])
           .loaded("delivered", page(delivered))
           .loaded("routing", connected)
           .loaded("methods", { mail: false, passkeys: false })
@@ -967,7 +1044,7 @@ describe("replaying once connected", () => {
               }),
             ),
           )
-          .loaded("latest", none)
+          .loaded("own", [])
           .loaded("delivered", none)
           .loaded("routing", connected)
           .loaded("methods", { mail: false, passkeys: false });
@@ -979,7 +1056,7 @@ describe("replaying once connected", () => {
         );
         other
           .loaded("newest", page(hello({ source: "stripe" })))
-          .loaded("latest", none)
+          .loaded("own", [])
           .loaded("delivered", none)
           .loaded("routing", connected)
           .loaded("methods", { mail: false, passkeys: false })

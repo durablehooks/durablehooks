@@ -49,6 +49,7 @@ import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSignInMethods } from "../../queries/GetSignInMethods.ts";
 import { requestOwn } from "../../queries/GetTimeline.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
+import { ListRequestDeliveries } from "../../queries/ListRequestDeliveries.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import {
   DeliveriesTag,
@@ -75,6 +76,23 @@ const isSample = (
   ((way === "curl" && request.eventType === "hello.sent") ||
     (way === "test" && request.test));
 
+/** An example, curl or the test event: Get started shows `hello`'s newest. */
+const sampled = (way: Setup.Way | undefined) =>
+  way === "curl" || way === "test";
+
+/**
+ * The delivery Get started shows: the newest of the request on screen,
+ * never another request's, such as a read still answering for an earlier
+ * request.
+ */
+const deliveryOf = (
+  request: RequestListEntry | undefined,
+  deliveries: ReadonlyArray<Delivery> | undefined,
+): Delivery | undefined =>
+  request === undefined
+    ? undefined
+    : deliveries?.filter((each) => each.requestId === request.id).at(-1);
+
 const automaticProvider = Schema.is(Provider);
 const SetupRoute = AppRoute.subset(["Setup"]);
 
@@ -88,7 +106,10 @@ const one = (environmentId: EnvironmentId) => ({
 /** The read of the newest request: whether anything was received. */
 export const newestArgs = one;
 
-/** The read of the newest delivery, whatever became of it. */
+/**
+ * The read of the newest delivery, whatever became of it, on provider
+ * setup, where the request on screen is the environment's newest.
+ */
 export const latestArgs = one;
 
 /** The read of one delivered delivery: whether setting up is done. */
@@ -313,14 +334,33 @@ export const SetupPageNoDeps = Html.component({
       query: ListRequests,
       args: ({ props }) => ({
         ...newestArgs(props.route.params.environmentId),
-        ...(["test", "curl"].includes(props.route.search.way)
+        ...(sampled(props.route.search.way)
           ? { source: Setup.firstSource }
           : {}),
       }),
     },
     latest: {
       query: ListDeliveries,
-      args: ({ props }) => latestArgs(props.route.params.environmentId),
+      args: ({ props }) =>
+        sampled(props.route.search.way)
+          ? undefined
+          : latestArgs(props.route.params.environmentId),
+    },
+    // An example's request is `hello`'s newest, and the environment's newest
+    // delivery can be another source's: its own deliveries are read instead.
+    // Another request shows nothing until its own are read.
+    own: {
+      query: ListRequestDeliveries,
+      dropPrevious: true,
+      args: ({ props, queries }) => {
+        const newest = valueOf(queries.newest)?.items[0];
+        return sampled(props.route.search.way) && newest !== undefined
+          ? {
+              environmentId: props.route.params.environmentId,
+              requestId: newest.id,
+            }
+          : undefined;
+      },
     },
     delivered: {
       query: ListDeliveries,
@@ -380,13 +420,13 @@ export const SetupPageNoDeps = Html.component({
     Connected: ($, { source }) => {
       const next = $.evolve({ reopened: null, replayError: null });
       const newest = valueOf($.queries.newest)?.items[0];
-      const latest = valueOf($.queries.latest);
+      const own = valueOf($.queries.own);
       // Only once both are known: a replay is not worth guessing at.
       if (
         source !== Setup.firstSource ||
         newest === undefined ||
         !isSample($.props.route.search.way, newest) ||
-        latest === undefined ||
+        own === undefined ||
         newest.deliveries.pending +
           newest.deliveries.delivered +
           newest.deliveries.failed >
@@ -397,7 +437,7 @@ export const SetupPageNoDeps = Html.component({
       return Setup.replayAfterConnect({
         source,
         newest,
-        latest: latest.items[0],
+        latest: deliveryOf(newest, own),
       })
         ? next.run(
             ReplayFirstRequest.make({
@@ -443,8 +483,10 @@ export const SetupPageNoDeps = Html.component({
     const pushed = WatchRules.pushes(freshness);
 
     const newest = valueOf(h.queries.newest)?.items[0];
-    const candidate = valueOf(h.queries.latest)?.items[0];
-    const latest = candidate?.requestId === newest?.id ? candidate : undefined;
+    const latest = deliveryOf(
+      newest,
+      sampled(way) ? valueOf(h.queries.own) : valueOf(h.queries.latest)?.items,
+    );
     const held =
       newest?.held === true ||
       Verdict.markOf(newest?.verification ?? null) === "held";
@@ -958,6 +1000,7 @@ export const SetupPage = SetupPageNoDeps.pipe(
   Component.provide([
     ListRequests.layer,
     ListDeliveries.layer,
+    ListRequestDeliveries.layer,
     GetRouting.layer,
     GetPresence.layer,
     GetProviders.layer,
