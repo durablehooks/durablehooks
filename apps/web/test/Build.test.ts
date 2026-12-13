@@ -12,7 +12,14 @@
  * never touched.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  writeFileSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Build from "../src/Build.ts";
@@ -25,14 +32,16 @@ const admin = join(into, Build.adminDirectory, "assets");
 const withAnalytics = mkdtempSync(join(tmpdir(), "durablehooks-build-"));
 const token = "phc_madeUpForTheBuildTest";
 
-beforeAll(
-  () =>
-    Promise.all([
-      Build.build({ into }),
-      Build.build({ into: withAnalytics, analytics: token }),
-    ]),
-  120_000,
-);
+beforeAll(() => {
+  // A local build can switch from an enabled project back to no token.
+  mkdirSync(web, { recursive: true });
+  for (const suffix of ["", ".map"])
+    writeFileSync(join(web, "siteAnalytics.js" + suffix), token);
+  return Promise.all([
+    Build.build({ into }),
+    Build.build({ into: withAnalytics, analytics: token }),
+  ]);
+}, 120_000);
 afterAll(() => {
   rmSync(into, { recursive: true, force: true });
   rmSync(withAnalytics, { recursive: true, force: true });

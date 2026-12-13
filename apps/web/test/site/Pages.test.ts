@@ -875,3 +875,16 @@ test("visitors can review the terms and privacy notice before signing up", () =>
   expect(rendered.pages.get("/privacy")).toContain("PostHog");
   expect(rendered.pages.get("/terms")).toContain("cancellation");
 });
+
+test("only configured pages offer analytics and privacy always has the preference control", async () => {
+  const enabled = await Effect.runPromise(
+    Render.render(links, undefined, undefined, { analytics: true }),
+  );
+  for (const [path, html] of enabled.pages) {
+    expect(html.match(/src="\/assets\/siteAnalytics.js"/g)).toHaveLength(1);
+    expect(enabled.scripted.has(path)).toBe(true);
+    expect(rendered.pages.get(path)).not.toContain("siteAnalytics.js");
+  }
+  expect(enabled.pages.get("/privacy")).toContain('id="analytics-choice"');
+  expect(enabled.notFound).not.toContain("siteAnalytics.js");
+});

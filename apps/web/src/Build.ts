@@ -283,11 +283,21 @@ export const build = async (options: Options = {}): Promise<Built> => {
       await asset("apple-touch-icon.png"),
     );
   }
+  // Builds update assets in place. Turning analytics off must also remove
+  // the optional entry and source map left by a previous enabled build.
+  const analytics = options.analytics?.trim() ?? "";
+  if (!analytics) {
+    for (const suffix of ["", ".map"]) {
+      await rm(join(webAssets(into), "siteAnalytics.js" + suffix), {
+        force: true,
+      });
+    }
+  }
   const [web, admin] = await Promise.all([
     bundle({
       scripts: [
         `${source}/app/main.ts`,
-        ...(options.analytics?.trim() ? [`${source}/siteAnalytics.ts`] : []),
+        ...(analytics ? [`${source}/siteAnalytics.ts`] : []),
         `${source}/inbox.ts`,
         `${source}/quickstart.ts`,
         docsScript,
@@ -299,7 +309,7 @@ export const build = async (options: Options = {}): Promise<Built> => {
       out: webAssets(into),
       naming: "[name].[ext]",
       devtools: options.devtools === true,
-      analytics: options.analytics?.trim() ?? "",
+      analytics,
     }),
     options.admin === false
       ? undefined
