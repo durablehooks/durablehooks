@@ -417,6 +417,13 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       return response;
     }
     if ("events" in query) {
+      // The greeting alone discloses the log cursor and replay gap. Check
+      // before even counting watchers, since the API upgrade can race closure.
+      const permission = yield* access;
+      if (permission === "revoked")
+        return refuse(404, "This environment was deleted.");
+      if (permission === "unavailable")
+        return refuse(503, "The environment could not be read. Try again.");
       return yield* watch(principal.value, query);
     }
     const connect = decodeConnect(query);

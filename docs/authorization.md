@@ -651,8 +651,9 @@ The host can check an environment ID for existence but has no Control
 database binding. The host records the ID from the API-authorized relay
 path on upgrade. It checks when a listener asks for work and again after
 signing, before persisting the claim. A refusal consumes no lease or
-legacy handoff. It also checks before sending each watcher page or announcing
-a listener change. Each check costs a service call and a directory read,
+legacy handoff. It checks before opening a watcher socket or reading the
+cursor for its greeting, then again before each page of changes and each
+listener announcement. Each check costs a service call and a directory read,
 with a one-second timeout. Runtime heartbeats need no read.
 
 A missing ID or row closes the socket. An outage also closes watchers

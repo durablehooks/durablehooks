@@ -10,6 +10,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 const release = Deferred.makeUnsafe<void>();
 let pending = false;
 let checks = 0;
+let greeting = true;
 let online = true;
 let admissions = 0;
 let recoverable = 0;
@@ -20,9 +21,14 @@ export default DirectoryWorker.make(
       const request = yield* HttpServerRequest.HttpServerRequest;
       const path = new URL(request.url, "http://directory").pathname;
       switch (path) {
+        case "/env_00000000000000000000000003":
+          // Permit the greeting, then fail the independent catch-up check.
+          if (!greeting) return HttpServerResponse.empty({ status: 503 });
+          greeting = false;
+          return HttpServerResponse.empty({ status: 204 });
         case "/env_00000000000000000000000004":
           // Let the watcher connect and the body in, then fail publication.
-          if (++checks > 2) return HttpServerResponse.empty({ status: 503 });
+          if (++checks > 3) return HttpServerResponse.empty({ status: 503 });
           return HttpServerResponse.empty({ status: 204 });
         case "/offline":
           online = false;
@@ -39,6 +45,7 @@ export default DirectoryWorker.make(
           return HttpServerResponse.empty({
             status: ++recoverable === 3 ? 503 : 204,
           });
+        case "/env_00000000000000000000000009":
         case "/env_00000000000000000000000007":
           return HttpServerResponse.empty({ status: 404 });
         case "/pending":

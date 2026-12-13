@@ -61,6 +61,30 @@ test(
   Stack.timeout,
 );
 
+for (const [id, status] of [
+  ["env_00000000000000000000000009", 404],
+  ["env_00000000000000000000000010", 503],
+] as const) {
+  test(
+    `a watcher gets HTTP ${status} before any greeting when the directory refuses access`,
+    Effect.gen(function* () {
+      const { probe } = yield* stack;
+      expect(
+        (yield* Stack.probe(probe, `/environments/${id}/routing`, {
+          destinations: { audit: { url: "https://audit.example.test/hook" } },
+          connections: [{ source: "stripe", destination: "audit" }],
+        })).status,
+      ).toBe(200);
+      const response = yield* RelaySocket.handshake(
+        `${probe}/v1/environments/${id}/relay?${RelaySocket.watchQuery(0)}`,
+      );
+      expect(response.status).toBe(status);
+      expect(response.body).not.toContain("Watching");
+    }),
+    Stack.timeout,
+  );
+}
+
 test(
   "a directory outage closes a watcher before catch-up rows are sent",
   Effect.gen(function* () {
