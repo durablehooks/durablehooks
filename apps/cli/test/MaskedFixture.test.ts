@@ -99,6 +99,7 @@ let api: ReturnType<typeof Bun.serve>;
 let handler: ReturnType<typeof Bun.serve>;
 let status = 200;
 const received: string[] = [];
+const events: Array<string | null> = [];
 /** Every request the stand-in API saw, so a local send can prove it never
  * went to an API. */
 const reached: string[] = [];
@@ -125,6 +126,7 @@ beforeAll(async () => {
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
+      events.push(request.headers.get("x-github-event"));
       received.push(await request.text());
       return new Response("handler said private things", { status });
     },
@@ -229,9 +231,11 @@ test("a capture of a verified Stripe alias saves a masked body and says how to s
     data: { object: { recurring: null, amount: 0, customer: "[redacted]" } },
   });
   const hints = captured.hints.join("\n");
-  expect(hints).toContain("dh dev billing --as stripe --to <address>");
+  expect(hints).toContain(
+    "dh dev billing --as stripe --to localhost:8080/hook",
+  );
   expect(hints).toContain("--as standard-webhooks");
-  expect(hints).toContain("fails the way the original did");
+  expect(hints).toContain("If investigating a failure");
   expect(hints).not.toContain("payment_intent");
   // The capture went to the local stack, so the timeline does too.
   expect(hints).toContain(
@@ -249,7 +253,35 @@ test("a capture of a verified Stripe alias saves a masked body and says how to s
   ]);
   expect(person.code, person.err).toBe(0);
   expect(person.out).toContain("values masked");
-  expect(person.out).toContain("dh dev billing --as stripe --to <address>");
+  expect(person.out).toContain(
+    "dh dev billing --as stripe --to localhost:8080/hook",
+  );
+}, 30000);
+
+test("the GitHub hint runs the reviewed fixture locally, with an explicit synthetic event", async () => {
+  const { dh, capture } = await project();
+  expect((await dh(["dev", "repo", "--as", "github", "--to", to()])).code).toBe(
+    0,
+  );
+  const before = received.length;
+  const captured = await capture(ids.github, "run-failed");
+  expect(received.length).toBe(before);
+  const calls = reached.length;
+  const body = JSON.stringify({
+    action: "completed",
+    workflow_run: { id: 42 },
+  });
+  await writeFile(captured.file, body);
+  const command = captured.hints.at(-1)?.replace(/^Then: /, "") ?? "";
+  expect(command).toBe(
+    "dh trigger repo run-failed --dev -H 'x-github-event: workflow_run'",
+  );
+  const argv = command.replaceAll("'", "").split(" ");
+  const sent = await dh([...argv.slice(1, -2), argv.slice(-2).join(" ")]);
+  expect(sent.code, sent.err).toBe(0);
+  expect(received.slice(before)).toEqual([body]);
+  expect(events.at(-1)).toBe("workflow_run");
+  expect(reached.length).toBe(calls);
 }, 30000);
 
 test("a capture cannot take a built-in event's name, which a later --as would send instead", async () => {
@@ -284,7 +316,9 @@ test("other schemes are named only as dh knows them, never guessed from a source
   expect(unchecked.hints.join("\n")).not.toContain("--as stripe");
 
   const github = await capture(ids.github, "pushed");
-  expect(github.hints.join("\n")).toContain("x-github-event");
+  expect(github.hints.join("\n")).toContain(
+    "dh trigger repo pushed --dev -H 'x-github-event: workflow_run'",
+  );
 
   const unknown = await capture(ids.unknown, "unknown");
   expect(unknown).toMatchObject({
@@ -338,7 +372,7 @@ test("the capture uses the selected local target, and a send of placeholders war
   expect(pass.ok).toBe(true);
   expect(pass.attempts.at(-1)?.status).toBe(200);
   expect(pass.warning).toContain('"[redacted]" placeholders');
-  expect(pass.warning).toContain("fails the way the original did");
+  expect(pass.warning).toContain("If investigating a failure");
   expect(pass.next).toBeUndefined();
   expect(received.at(-1)).toContain('"type":"[redacted]"');
 
@@ -366,7 +400,7 @@ test("the capture uses the selected local target, and a send of placeholders war
   status = 200;
   const replayed = await dh(["replay", failure.id, "--json"]);
   expect(replayed.code).toBe(0);
-  expect(summary(replayed.out).warning).toContain("fails the way");
+  expect(summary(replayed.out).warning).toContain("If investigating a failure");
 
   // A fault tests the signature check, which placeholders do not affect.
   status = 401;

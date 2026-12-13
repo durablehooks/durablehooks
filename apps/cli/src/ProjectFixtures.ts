@@ -149,6 +149,7 @@ const unknownEvent = (source: string, provider: string, event: string) => {
 };
 /** How a send says what it carries, when the event is not bundled. */
 export interface Sending {
+  readonly githubEvent?: string | undefined;
   /** `-d` (or an agent's `data`) supplies the body. */
   readonly bodyGiven: boolean;
   /** `-H`, by lower-cased name. */
@@ -166,12 +167,26 @@ const githubHeaders = (
   source: string,
   event: string,
   sending: Sending,
+  via: "mcp" | "scenario" | undefined,
 ): Effect.Effect<Record<string, string>, CommandProblem> => {
+  if (sending.githubEvent !== undefined)
+    return Effect.succeed({
+      "x-github-event": sending.githubEvent,
+      "x-github-delivery": randomUUID(),
+    });
   const given = sending.headers["x-github-event"]?.trim();
   const value =
     given || !sending.bodyGiven
       ? undefined
       : Option.getOrUndefined(Fixtures.eventOf("github", event))?.value;
+  if (!given && value === undefined && via === "mcp")
+    return Effect.fail(
+      problem(
+        sending.bodyGiven
+          ? "Use a GitHub event such as workflow_job.completed with data."
+          : "GitHub requires an event. dh does not guess it from the file's name. Pass githubEvent (for example workflow_run) alongside event in trigger_event.",
+      ),
+    );
   if (!given && value === undefined)
     return Effect.fail(
       problem(
@@ -259,6 +274,7 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
     readonly at?: DateTime.Utc | undefined;
     readonly active?: Active | undefined;
     readonly sending?: Sending | undefined;
+    readonly via?: "mcp" | "scenario" | undefined;
   } = {},
 ) {
   // Before the project, a file or anything is sent or saved.
@@ -268,6 +284,13 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
     ? examplesOf(source, active.session.preset)
     : yield* providerFor(source);
   const fixture = Fixtures.find(provider, event);
+  if (
+    sending?.githubEvent !== undefined &&
+    (provider !== "github" || Option.isSome(fixture))
+  )
+    return yield* problem(
+      "githubEvent is only for GitHub project fixtures. Built-in events already carry their own headers.",
+    );
   if (Option.isSome(fixture)) {
     // A project file of the same name would be passed over without a word:
     // events are bundled over time (GitHub's workflow_run.completed among
@@ -302,7 +325,13 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
         source,
         event,
         active,
-        unknownEvent(source, provider, event),
+        options.via === "scenario"
+          ? "Missing project fixture " +
+              event +
+              ". Check the scenario step and fixture file."
+          : options.via === "mcp"
+            ? "Unknown event. Use list_events for this source or pass a custom body as data to trigger_event."
+            : unknownEvent(source, provider, event),
       );
   if (
     !sending?.bodyGiven &&
@@ -311,7 +340,10 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
     return yield* problem("Project fixtures must contain valid JSON.");
   const headers =
     sending !== undefined && provider === "github"
-      ? { ...plain, ...(yield* githubHeaders(source, event, sending)) }
+      ? {
+          ...plain,
+          ...(yield* githubHeaders(source, event, sending, options.via)),
+        }
       : plain;
   return { body, headers };
 });

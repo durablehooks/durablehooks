@@ -197,8 +197,16 @@ export const versionsDiffer =
 const nothingAnswered = (error: HttpClientError.HttpClientError) =>
   Effect.flatMap(localStack, (local) => {
     if (error.reason._tag !== "TransportError") {
-      return exitWith(error.message);
+      return exitWith(
+        error.reason._tag === "InvalidUrlError"
+          ? "Invalid API URL. Check --api-url."
+          : "The API request failed (" +
+              error.reason._tag +
+              "). Check the API address and CLI version.",
+      );
     }
+    if (!URL.canParse(error.reason.request.url))
+      return exitWith("Invalid API URL. Check --api-url.");
     const origin = new URL(error.reason.request.url).origin;
     return exitWith(
       Target.isLocal(origin, local.apiUrl)

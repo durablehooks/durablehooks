@@ -1,22 +1,6 @@
-/** What `dh fixtures capture` says after saving a masked body: how the
- * original was checked, how to sign local sends the same way, what to
- * restore, and where the original error is.
- *
- * A cold user captured a Stripe request on a source named `billing`,
- * selected `dh dev billing` without `--as` and sent the masked body
- * unsigned. The handler ignored `type: "[redacted]"`, answered 200, and the
- * bug looked fixed. So a 2xx counts only once a local send has failed the
- * way the original did, and no hint ever offers turning a signature check
- * off, or a built-in sample event, as a way to get one: both pass on
- * another code path.
- *
- * Everything here comes from the request's stored verdict, which the
- * capture has already read, and the local target `dh dev` selected. Its
- * scheme is a preset's or a pattern's name, our own words, and is named only
- * when this dh knows it. A source's name never chooses a scheme. Nothing the
- * sender chose is repeated: not the body, a header, the event type or a
- * scheme name this dh does not know. Headers are never captured, so a
- * provider that names its event in one is told which header to add. */
+/** Capture keeps a masked body, never the sender's header values. Suggest
+ * local examples from known schemes and the selected target. Verification
+ * alone says nothing about whether a destination failed or even ran. */
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import type { PatternName } from "@durablehooks/signatures/domain/Patterns";
 import { Schema } from "effect";
@@ -56,32 +40,43 @@ export interface Hint {
 }
 
 // Each provider's documented header for its event (`EventType.headerNames`).
-const eventHeaders: Partial<Record<Presets.PresetName, string>> = {
-  github: "x-github-event",
-  gitlab: "x-gitlab-event",
-  shopify: "x-shopify-topic",
-};
+const examples: Partial<Record<Presets.PresetName, readonly [string, string]>> =
+  {
+    github: ["x-github-event", "workflow_run"],
+    gitlab: ["x-gitlab-event", "Push Hook"],
+    shopify: ["x-shopify-topic", "orders/create"],
+  };
 
-const select = (facts: Facts, preset: string) =>
-  selectCommand({ source: facts.source, to: facts.local?.to, preset });
+const select = (facts: Facts, preset: string | null) =>
+  selectCommand({
+    source: facts.source,
+    to: facts.local?.to ?? "http://localhost:8080/hook",
+    preset,
+  });
 
 const signing = (
   facts: Facts,
   checkedAs: Known | null,
 ): ReadonlyArray<string> => {
   const verdict = facts.verification;
-  if (verdict === null)
+  if (verdict === null || checkedAs === null) {
+    const status =
+      verdict === null
+        ? "Not checked when received."
+        : "Checked by a scheme this dh does not know.";
+    const setup =
+      facts.local !== undefined
+        ? "Check the selected local target and signing with dh dev."
+        : Schema.is(Presets.PresetName)(facts.source)
+          ? "This source name defaults to provider signing. Check your handler before selecting it with " +
+            select(facts, null)
+          : "For a handler that expects no signature, use " +
+            select(facts, null);
     return [
-      "Not checked when received, so dh cannot tell which signature your handler expects. Select the one it checks with " +
-        select(facts, "<preset>") +
-        ".",
+      status + " " + setup,
+      "If your handler verifies a signature, choose the matching signing preset with --as when selecting the handler.",
     ];
-  if (checkedAs === null)
-    return [
-      "Checked by a scheme this dh does not know. Update dh, or select the signing your handler checks with " +
-        select(facts, "<preset>") +
-        ".",
-    ];
+  }
   if (!Schema.is(Presets.PresetName)(checkedAs))
     return [
       "Checked by a custom " +
@@ -112,42 +107,56 @@ const signing = (
   ];
 };
 
-const restoring = (facts: Facts, checkedAs: Known | null): string => {
-  const header = Schema.is(Presets.PresetName)(checkedAs)
-    ? eventHeaders[checkedAs]
-    : undefined;
-  return (
-    (facts.placeholders
-      ? 'Replace each "[redacted]" with a synthetic value. '
-      : "") +
-    "Masked numbers read 0. " +
-    (header !== undefined
-      ? "Add the original event as a synthetic " +
-        header +
-        " header with -H, since a capture never keeps headers."
-      : Schema.is(Presets.PresetName)(checkedAs)
-        ? "Restore the original event type in the body."
-        : "Restore the original event type your handler routes on, in the body or with -H.")
-  );
-};
-
 export const make = (facts: Facts): Hint => {
   const verification = facts.verification?.status ?? null;
   const scheme = facts.verification?.scheme;
   const checkedAs = Schema.is(Known)(scheme) ? scheme : null;
+  const provider =
+    Schema.is(Presets.PresetName)(checkedAs) &&
+    checkedAs !== "standard-webhooks"
+      ? checkedAs
+      : facts.local?.preset && facts.local.preset !== "standard-webhooks"
+        ? facts.local.preset
+        : facts.source;
+  const example = Schema.is(Presets.PresetName)(provider)
+    ? examples[provider]
+    : undefined;
   const timeline = "dh timeline " + facts.requestId + " --summary";
   return {
     verification,
     checkedAs,
     hints: [
       ...signing(facts, checkedAs),
-      restoring(facts, checkedAs),
-      "A 2xx counts only after a local send fails the way the original did, on the same code path.",
-      "Check the original error first: " +
+      ...(facts.local === undefined
+        ? [
+            "Use your handler's loopback address in place of localhost:8080/hook.",
+          ]
+        : []),
+      "Review the file before sending or sharing. Check keys and booleans for private data. " +
+        (facts.placeholders
+          ? 'Replace each "[redacted]" with a synthetic value. '
+          : "") +
+        "Masked numbers read 0. Set synthetic values for fields your handler reads, including type and action where applicable.",
+      "Review the original request: " +
         (facts.target === undefined
           ? timeline + " on the API you captured from."
           : timeline + " " + facts.target),
-      "Then: dh trigger " + facts.source + " " + facts.name + " --dev",
+      "Check the expected handler behavior. If investigating a failure, reproduce it locally before testing the fix.",
+      ...(example
+        ? [
+            "Headers were not saved. Replace the example " +
+              example[0] +
+              " with the event your handler expects.",
+          ]
+        : [
+            "Headers were not saved. Add any required synthetic event header with -H.",
+          ]),
+      "Then: dh trigger " +
+        facts.source +
+        " " +
+        facts.name +
+        " --dev" +
+        (example ? " -H '" + example[0] + ": " + example[1] + "'" : ""),
     ],
   };
 };

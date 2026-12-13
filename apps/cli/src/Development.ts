@@ -692,6 +692,8 @@ export const replayShowing = Effect.fn("Development.replayShowing")(function* (
 export const replay = (id: string, active?: Project) =>
   Effect.map(replayShowing(id, active, false), (run) => run.summary);
 export interface Input {
+  readonly via?: "mcp" | "scenario";
+  readonly githubEvent?: string | undefined;
   readonly source: string;
   readonly event?: string | undefined;
   readonly data?: string | undefined;
@@ -709,13 +711,19 @@ const prepareEntry = Effect.fn("Development.prepareEntry")(function* (
   const { source, event } = input;
   const bound = yield* bind(project, source);
   const target = bound.session;
+  if (input.githubEvent !== undefined && (!event || input.data !== undefined))
+    return yield* problem(
+      "Use githubEvent with a GitHub project fixture named by event, without data.",
+    );
   const built = event
     ? yield* Fixtures.example(source, event, {
         seed: input.seed,
         at: input.at,
         active: bound,
+        via: input.via,
         sending: {
           bodyGiven: input.data !== undefined,
+          githubEvent: input.githubEvent,
           headers: input.headers ?? {},
         },
       })
@@ -735,6 +743,10 @@ const prepareEntry = Effect.fn("Development.prepareEntry")(function* (
     )
   )
     return yield* problem("Unsupported development header.");
+  // A scenario shares the resource seed. Each step is a new delivery,
+  // even for repeated events. Pin the ID here so replays keep it.
+  if (input.via === "scenario" && headers["x-github-event"])
+    headers["x-github-delivery"] = randomUUID();
   // Keep the challenge across attempts. Signing supplies a fresh timestamp.
   if (target.preset) {
     for (const required of Presets.resolve(target.preset).requires) {
@@ -771,6 +783,7 @@ export const sendShowing = Effect.fn("Development.sendShowing")(function* (
     input.event !== undefined &&
     input.data === undefined &&
     input.seed === undefined &&
+    input.githubEvent === undefined &&
     Object.keys(input.headers ?? {}).length === 0;
   return yield* runPinned(project, entry, count, showAnswer, plain);
 });
@@ -799,9 +812,8 @@ export const runScenario = Effect.fn("Development.runScenario")(function* (
       event: step.event,
       seed,
       at,
-      ...(step.githubEvent === undefined
-        ? {}
-        : { headers: { "x-github-event": step.githubEvent } }),
+      via: "scenario",
+      githubEvent: step.githubEvent,
     }),
   );
   const again = "dh scenario " + source + " " + name;

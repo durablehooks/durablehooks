@@ -562,6 +562,7 @@ test("a custom GitHub event reaches the handler as GitHub names it, and only a s
     ["workflow_job\u001b[31m", "-d", "{}"],
     ["workflow_job\nx-evil: 1", "-d", "{}"],
     ["../workflow_job", "-d", "{}"],
+    ["push", "-H", "x-github-event: "],
   ]) {
     const refused = await run(root, "trigger", "--dev", "github", ...args);
     expect(refused.code, refused.out).toBe(1);
@@ -668,6 +669,27 @@ test("a custom GitHub event reaches the handler as GitHub names it, and only a s
       }),
       call(4, "trigger_event", { source: "github", event: "ci_failure" }),
       call(5, "get_example", { source: "github", event: "ci_failure" }),
+      call(6, "trigger_event", {
+        source: "github",
+        event: "ci_failure",
+        githubEvent: "workflow_run",
+      }),
+      call(7, "trigger_event", {
+        source: "github",
+        event: "ci_failure",
+        githubEvent: "",
+      }),
+      call(8, "trigger_event", {
+        source: "github",
+        event: "push",
+        githubEvent: "issues",
+      }),
+      call(9, "trigger_event", {
+        source: "github",
+        event: "ci_failure",
+        githubEvent: "workflow_run",
+        data: "{}",
+      }),
     ]
       .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
       .join("\n") + "\n";
@@ -684,8 +706,17 @@ test("a custom GitHub event reaches the handler as GitHub names it, and only a s
   expect(answer(4)).toContain('"isError":true');
   expect(answer(4)).toContain("does not guess it from the file's name");
   expect(answer(5)).toContain("[redacted]");
-  expect(seen.length).toBe(before + 1);
-  expect(seen.at(-1)).toMatchObject({
+  expect(answer(4)).toContain("githubEvent");
+  expect(answer(4)).not.toContain("-H");
+  expect(answer(6)).toContain('"ok":true');
+  expect(answer(7)).toContain('"error":{"code":-32602');
+  expect(answer(8)).toContain("only for GitHub project fixtures");
+  expect(answer(9)).toContain("without data");
+  expect(seen.slice(before).some((s) => s.event === "workflow_run")).toBe(true);
+  expect(seen.length).toBe(before + 2);
+  expect(
+    seen.slice(before).find((s) => s.event === "workflow_job"),
+  ).toMatchObject({
     event: "workflow_job",
     body: '{"action":"completed"}',
   });
@@ -708,6 +739,20 @@ test("a GitHub scenario sends a project fixture with the event its step names, c
     (await readdir(join(root, "..", "config"), { recursive: true })).filter(
       (file) => file.endsWith(".json") && file.includes("dev_"),
     ).length;
+
+  await scenario("siblings", [
+    "pull_request.opened",
+    "issues.opened",
+    "pull_request.opened",
+  ]);
+  await ok(root, "scenario", "github", "siblings");
+  const siblings = seen.slice(-3);
+  for (const sibling of siblings) {
+    expect(sibling.delivery).toMatch(uuid);
+    expect(sibling.hub).toStartWith("sha256=");
+  }
+  expect(new Set(siblings.map((s) => s.delivery)).size).toBe(3);
+  expect(siblings[0]?.body).toEqual(siblings[2]?.body);
 
   // The reported scenario: a bundled event, then a captured fixture by
   // its file's name. Refused before either is sent, saying how to name

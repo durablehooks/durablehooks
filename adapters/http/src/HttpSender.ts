@@ -98,17 +98,38 @@ const excerptOf = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
   });
 
 /**
- * Why a destination could not be reached, in words a person can act on:
- * the client's own message names the request, and what it wraps (refused,
- * not found) says what went wrong.
+ * Runtime messages can contain the entire URL and arbitrary nested prose.
+ * Only use known codes, including Node fetch's nested socket error.
  */
 const unreachableReason = (error: HttpClientError.HttpClientError): string => {
-  const cause: unknown = error.cause;
-  return Predicate.hasProperty(cause, "message") &&
-    Predicate.isString(cause.message) &&
-    cause.message !== ""
-    ? `${error.message}: ${cause.message}`
-    : error.message;
+  if (error.reason._tag === "InvalidUrlError")
+    return "Invalid destination URL.";
+  let cause: unknown = error.cause;
+  for (let depth = 0; depth < 5 && cause != null; depth++) {
+    if (Predicate.hasProperty(cause, "code")) {
+      switch (cause.code) {
+        case "ECONNREFUSED":
+          return "Connection refused. Check the destination port and that the server is running.";
+        case "ENOTFOUND":
+        case "EAI_AGAIN":
+          return "Could not resolve the destination hostname.";
+        case "ECONNRESET":
+        case "EPIPE":
+        case "UND_ERR_SOCKET":
+        case "ConnectionClosed":
+          return "The connection closed before the destination answered.";
+        case "ETIMEDOUT":
+        case "UND_ERR_CONNECT_TIMEOUT":
+          return "Connecting to the destination timed out.";
+        case "CERT_HAS_EXPIRED":
+        case "DEPTH_ZERO_SELF_SIGNED_CERT":
+        case "ERR_TLS_CERT_ALTNAME_INVALID":
+          return "Could not verify the destination TLS certificate.";
+      }
+    }
+    cause = Predicate.hasProperty(cause, "cause") ? cause.cause : undefined;
+  }
+  return "Could not reach the destination. Check the URL and server.";
 };
 
 /**
@@ -127,7 +148,6 @@ export const send = Effect.fn("HttpSender.send")(function* (job: DispatchJob) {
     "durablehooks.delivery.id": job.deliveryId,
     "durablehooks.request.id": job.requestId,
     "http.request.method": job.method,
-    "url.full": job.url,
   });
   const startedAt = yield* DateTime.now;
   const startedMillis = yield* Clock.currentTimeMillis;

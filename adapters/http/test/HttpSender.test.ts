@@ -323,18 +323,56 @@ describe("HttpSender", () => {
     }),
   );
 
+  it.effect(
+    "a nested socket code selects the reason without copying arbitrary error text",
+    () =>
+      Effect.gen(function* () {
+        const marker = "private)tail'\u001b[31m";
+        const cause = new Error(marker, {
+          cause: { code: "ECONNREFUSED", message: marker },
+        });
+        const sent = yield* HttpSender.send(job("/hook")).pipe(
+          Effect.provideService(
+            FetchHttpClient.Fetch,
+            Object.assign(() => Promise.reject(cause), {
+              preconnect: fetch.preconnect,
+            }),
+          ),
+        );
+        expect(sent.outcome._tag).toBe("Unreachable");
+        if (sent.outcome._tag === "Unreachable") {
+          expect(sent.outcome.reason).toMatch(/refused/i);
+          expect(sent.outcome.reason).not.toContain("private");
+        }
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.effect("an invalid destination URL is never repeated", () =>
+    Effect.gen(function* () {
+      const sent = yield* HttpSender.send(
+        job("/hook", { url: "http://name:private@bad host/hook?key=private" }),
+      );
+      expect(sent.outcome).toMatchObject({
+        _tag: "Unreachable",
+        reason: "Invalid destination URL.",
+      });
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
   it.live("reports a destination that cannot be reached", () =>
     Effect.gen(function* () {
       // Port 1 is reserved and nothing listens on it.
       const sent = yield* HttpSender.send(
-        job("/hook", { url: "http://localhost:1/hook" }),
+        job("/hook", {
+          url: "http://localhost:1/hook?label=left)synthetic_tail_131#frag",
+        }),
       );
 
       expect(sent.outcome._tag).toBe("Unreachable");
       // The request, and what went wrong with it.
       const reason =
         sent.outcome._tag === "Unreachable" ? sent.outcome.reason : "";
-      expect(reason).toContain("http://localhost:1/hook");
+      expect(reason).not.toContain("synthetic_tail_131");
       // In words a person tells apart from a connection cut off.
       expect(reason).toMatch(/refused/i);
       expect(reason).not.toMatch(/closed|reset/i);
@@ -352,7 +390,7 @@ describe("HttpSender", () => {
         expect(sent.outcome._tag).toBe("Unreachable");
         const reason =
           sent.outcome._tag === "Unreachable" ? sent.outcome.reason : "";
-        expect(reason).toContain(`http://localhost:${dropper.port}/hook`);
+
         // In words a person tells apart from a port nothing listens on.
         expect(reason).toMatch(/closed|reset|hung up|ended/i);
         expect(reason).not.toMatch(/refused/i);

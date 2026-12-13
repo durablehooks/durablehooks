@@ -41,12 +41,13 @@ const tools = Toolkit.make(
       source,
       event: Schema.optional(Project.Event),
       data: Schema.optional(Schema.String),
+      githubEvent: Schema.optionalKey(Project.GitHubEvent),
       repeat: Schema.optionalKey(Project.Copies),
       fault: Schema.optionalKey(Fault),
       seed: Schema.optionalKey(Schema.String),
     }),
     description:
-      "Send a fixture or custom test body to the handler dh dev selected for this source. For a GitHub event with no built-in example, name it as GitHub does (workflow_job.completed) and pass its body as data: it is sent with x-github-event and a new x-github-delivery. A project fixture's name is never taken as a GitHub event. With fault, ok means the handler rejected it with 400, 401 or 403; read note",
+      "Send a fixture or custom test body to the handler dh dev selected for this source. For a GitHub event with no built-in example, name it as GitHub does (workflow_job.completed) and pass its body as data: it is sent with x-github-event and a new x-github-delivery. For a GitHub project fixture, set event to the fixture name and githubEvent to the GitHub event name, such as workflow_run. With fault, ok means the handler rejected it with 400, 401 or 403; read note",
     success: Dev.Summary,
     failure: Schema.String,
   }),
@@ -86,13 +87,13 @@ const handlers = tools.toLayer({
       Effect.mapError((e) => e.message),
     ),
   get_example: ({ source, event }) =>
-    Project.example(source, event).pipe(
+    Project.example(source, event, { via: "mcp" }).pipe(
       Effect.provide(Path.layer),
       Effect.map(({ body }) => ({ body })),
       Effect.mapError((e) => e.message),
     ),
   trigger_event: (input) =>
-    Dev.send(input).pipe(
+    Dev.send({ ...input, via: "mcp" }).pipe(
       Effect.provide(Path.layer),
       Effect.mapError((e) => e.message),
     ),

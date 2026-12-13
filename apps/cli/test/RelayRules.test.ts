@@ -101,9 +101,9 @@ describe("RelayRules.endingText", () => {
     expect(
       RelayRules.endingText({
         _tag: "NotOpened",
-        why: "the API did not answer",
+        why: "http://localhost/?a=left)secret",
       }),
-    ).toBe("the API did not answer");
+    ).toBe("could not open the relay connection");
   });
 });
 

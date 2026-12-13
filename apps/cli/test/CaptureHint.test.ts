@@ -1,8 +1,6 @@
 /** What `dh fixtures capture` tells a developer to do next, worked out from
- * the stored verdict and the local target alone: never from the source's
- * name, the body or a header the sender chose. No hint ever says to turn a
- * signature check off, and none accepts a 2xx before the original failure
- * is reproduced. */
+ * the stored verdict and local setup. Never use a sender's body or header values. No hint ever says to turn a
+ * signature check off, and a successful capture does not imply a failed delivery. */
 import { expect, test } from "bun:test";
 import * as CaptureHint from "../src/CaptureHint.ts";
 import { selectCommand } from "../src/DevelopmentProject.ts";
@@ -25,14 +23,13 @@ test("a Stripe alias is told to sign as Stripe, restore the masked values and re
   const found = CaptureHint.make(facts());
   expect(found.checkedAs).toBe("stripe");
   expect(found.verification).toBe("verified");
-  expect(found.hints).toEqual([
-    "Verified as stripe when received. Sign local sends the same way: dh dev billing --as stripe --to <address>",
-    "If your handler checks the Durablehooks destination signature instead, use --as standard-webhooks.",
-    'Replace each "[redacted]" with a synthetic value. Masked numbers read 0. Restore the original event type in the body.',
-    "A 2xx counts only after a local send fails the way the original did, on the same code path.",
-    "Check the original error first: dh timeline req_01M8F9MCJBW473FFFN7ETJA5S0 --summary -e env_01M8F9MCJBW473FFFN7ETJA5S0 --local",
-    "Then: dh trigger billing regression --dev",
-  ]);
+  expect(text(found)).toContain(
+    "dh dev billing --as stripe --to localhost:8080/hook",
+  );
+  expect(text(found)).toContain("type and action");
+  expect(text(found)).toContain("If investigating a failure");
+  expect(text(found)).not.toContain("original error");
+  expect(found.hints.at(-1)).toBe("Then: dh trigger billing regression --dev");
   // A built-in event would pass on another code path.
   expect(text(found)).not.toContain("payment_intent");
 });
@@ -61,7 +58,7 @@ test("a source named after its preset is selected without --as", () => {
     }),
   );
   expect(found.hints[0]).toBe(
-    "Failed its stripe check when received. Sign local sends the same way: dh dev stripe --to <address>",
+    "Failed its stripe check when received. Sign local sends the same way: dh dev stripe --to localhost:8080/hook",
   );
 });
 
@@ -78,9 +75,7 @@ test("a custom check is signed with the sender's own helper and stays enabled", 
     );
     expect(text(found)).not.toContain("--as " + scheme);
     expect(text(found)).not.toMatch(unsafe);
-    expect(text(found)).toContain(
-      "Restore the original event type your handler routes on, in the body or with -H.",
-    );
+    expect(text(found)).toContain("synthetic event header");
   }
 });
 
@@ -90,11 +85,18 @@ test("an unchecked request is never given a scheme from its source's name, or to
   );
   expect(found.checkedAs).toBeNull();
   expect(found.verification).toBeNull();
-  expect(found.hints[0]).toBe(
-    "Not checked when received, so dh cannot tell which signature your handler expects. Select the one it checks with dh dev stripe --as <preset> --to <address>.",
-  );
+  expect(found.hints[0]).toContain("Not checked when received.");
   expect(text(found)).not.toContain("--as stripe");
   expect(text(found)).not.toMatch(unsafe);
+});
+
+test("a generic unchecked request does not require a signing preset or a previous error", () => {
+  const hint = CaptureHint.make(
+    facts({ source: "analytics", verification: null }),
+  );
+  expect(text(hint)).toContain("dh dev analytics --to localhost:8080/hook");
+  expect(text(hint)).not.toMatch(/<preset>|original error/);
+  expect(hint.hints.at(-1)).toBe("Then: dh trigger analytics regression --dev");
 });
 
 test("a scheme this dh does not know is not repeated or guessed", () => {
@@ -104,9 +106,7 @@ test("a scheme this dh does not know is not repeated or guessed", () => {
   expect(found.checkedAs).toBeNull();
   expect(found.verification).toBe("verified");
   expect(text(found)).not.toContain("future-preset");
-  expect(found.hints[0]).toBe(
-    "Checked by a scheme this dh does not know. Update dh, or select the signing your handler checks with dh dev billing --as <preset> --to <address>.",
-  );
+  expect(found.hints[0]).toContain("scheme this dh does not know");
 });
 
 test("providers that name the event in a header are told to add a synthetic one", () => {
@@ -119,11 +119,7 @@ test("providers that name the event in a header are told to add a synthetic one"
     const found = CaptureHint.make(
       facts({ verification: { status: "verified", scheme } }),
     );
-    expect(found.hints[2]).toContain(
-      "Add the original event as a synthetic " +
-        header +
-        " header with -H, since a capture never keeps headers.",
-    );
+    expect(found.hints.at(-1)).toContain(" --dev -H '" + header + ": ");
   }
 });
 
@@ -131,7 +127,7 @@ test("a body masked only to numbers is still told they read 0", () => {
   const found = CaptureHint.make(facts({ placeholders: false }));
   expect(text(found)).not.toContain("[redacted]");
   expect(text(found)).toContain("Masked numbers read 0.");
-  expect(text(found)).toContain("A 2xx counts only after");
+  expect(text(found)).not.toContain("A 2xx counts only after");
 });
 
 test("the timeline keeps the capture's API, and an API that cannot be shown is not echoed", () => {
@@ -143,7 +139,7 @@ test("the timeline keeps the capture's API, and an API that cannot be shown is n
   );
   const hidden = CaptureHint.make(facts({ target: undefined }));
   expect(text(hidden)).toContain(
-    "Check the original error first: dh timeline req_01M8F9MCJBW473FFFN7ETJA5S0 --summary on the API you captured from.",
+    "Review the original request: dh timeline req_01M8F9MCJBW473FFFN7ETJA5S0 --summary on the API you captured from.",
   );
   expect(text(hidden)).not.toContain(" -e ");
 });

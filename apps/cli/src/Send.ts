@@ -40,10 +40,6 @@ export class IngestRefused extends Schema.TaggedError<IngestRefused>()(
   { message: Schema.String },
 ) {}
 
-/** Text repeated to a terminal, with each control character escaped. */
-const visible = (text: string) =>
-  text.replace(/[\u0000-\u001f\u007f]/g, (c) => JSON.stringify(c).slice(1, -1));
-
 /** A header name, as HTTP allows it: a token. */
 const tokenPattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
@@ -53,10 +49,14 @@ export const header = (
 ): Result.Result<readonly [string, string], SendUsage> => {
   const colon = text.indexOf(":");
   const name = (colon === -1 ? text : text.slice(0, colon)).trim();
-  if (colon === -1 || !tokenPattern.test(name)) {
+  if (
+    colon === -1 ||
+    !tokenPattern.test(name) ||
+    /[\u0000-\u001f\u007f-\u009f]/.test(text.slice(0, colon))
+  ) {
     return Result.fail(
       new SendUsage({
-        message: `-H wants "name: value", such as "stripe-signature: t=1,v1=abc". Got: ${visible(text)}`,
+        message: `-H wants "name: value", such as "stripe-signature: t=1,v1=abc".`,
       }),
     );
   }
@@ -64,13 +64,19 @@ export const header = (
   // HTTP refuses a control character in a value, and a line break would
   // start another header: refused before anything is saved or sent, and
   // not repeated to the terminal.
-  if (/[\u0000-\u0008\u000a-\u001f\u007f]/.test(value)) {
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(text.slice(colon + 1))) {
     return Result.fail(
       new SendUsage({
         message: `-H ${name}: a header's value cannot hold a line break or another control character.`,
       }),
     );
   }
+  if (!value)
+    return Result.fail(
+      new SendUsage({
+        message: `-H ${name}: provide a non-empty header value.`,
+      }),
+    );
   return Result.succeed([name.toLowerCase(), value]);
 };
 

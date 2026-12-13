@@ -221,9 +221,7 @@ export const listen = Command.make(
               );
         case "Lost":
           return Console.error(
-            ShownUrl.scrubbed(
-              RelayRules.lostLine(event.ending, event.retryInMillis),
-            ),
+            RelayRules.lostLine(event.ending, event.retryInMillis),
           );
         case "Settled":
           return Console.log(

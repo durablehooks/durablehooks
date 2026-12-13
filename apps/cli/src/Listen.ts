@@ -15,9 +15,8 @@
  *   connection. However it ends, it is reported: a defect in sending is an
  *   `Unreachable` outcome, so a request that broke never holds a place in
  *   hand for good.
- * - An outcome's reason never carries more of a URL than `ShownUrl.shown`
- *   prints: an HTTP client's error names the request it made, query and
- *   all, and the reason goes to stdout, `--json` and the environment.
+ * - Reasons go to stdout, JSON and the environment. Keep only controlled
+ *   diagnostics, even when a defect embeds the URL in arbitrary prose.
  *
  * Its listener identifier is made by the caller, once per process.
  */
@@ -34,22 +33,13 @@ import { Unreachable } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as HttpSender from "@durablehooks/http/HttpSender";
-import {
-  Cause,
-  Effect,
-  Option,
-  Predicate,
-  type Redacted,
-  Ref,
-  Schema,
-} from "effect";
+import { Cause, Effect, Option, type Redacted, Ref, Schema } from "effect";
 import { HttpClient } from "effect/http";
 import * as ListenRules from "./ListenRules.ts";
 import * as ListenSigning from "./ListenSigning.ts";
 import * as RelayRules from "./RelayRules.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as SendTo from "./SendTo.ts";
-import * as ShownUrl from "./ShownUrl.ts";
 
 /** What happened, for `dh listen` to tell its user. */
 export type Event =
@@ -172,20 +162,9 @@ const send = Effect.fnUntraced(function* (
     deliveryId: job.deliveryId,
     ...(job.claimId === undefined ? {} : { claimId: job.claimId }),
     durationMillis: sent.durationMillis,
-    outcome:
-      sent.outcome._tag === "Unreachable"
-        ? new Unreachable({ reason: ShownUrl.scrubbed(sent.outcome.reason) })
-        : sent.outcome,
+    outcome: sent.outcome,
   });
 });
-
-/** What broke, in a line: the error's message, else the thing itself. */
-const whyBroken = (cause: Cause.Cause<unknown>): string => {
-  const squashed = Cause.squash(cause);
-  return Predicate.hasProperty(squashed, "message")
-    ? String(squashed.message)
-    : String(squashed);
-};
 
 /**
  * `send`, with a defect in it reported as the request not having been made:
@@ -207,9 +186,8 @@ const sendOrReport = (
               ...(job.claimId === undefined ? {} : { claimId: job.claimId }),
               durationMillis: 0,
               outcome: new Unreachable({
-                reason: ShownUrl.scrubbed(
-                  `dh could not make the request: ${whyBroken(cause)}`,
-                ),
+                reason:
+                  "dh could not make the request. Check the destination and request headers.",
               }),
             }),
           ),

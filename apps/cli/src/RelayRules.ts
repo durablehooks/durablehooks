@@ -88,7 +88,7 @@ export const endingText = (ending: Ending): string => {
     case "Silent":
       return "no answer to the heartbeat";
     case "NotOpened":
-      return ending.why;
+      return "could not open the relay connection";
   }
 };
 

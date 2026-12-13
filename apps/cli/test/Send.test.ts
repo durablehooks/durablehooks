@@ -25,16 +25,18 @@ describe("Send.header", () => {
     );
   });
 
-  test("an empty value is a value", () => {
-    expect(Send.header("x-empty:")).toEqual(
-      Result.succeed(["x-empty", ""] as const),
-    );
+  test("rejects empty values before they can override generated headers", () => {
+    for (const value of ["x-empty:", "x-github-event: "])
+      expect(failure(Send.header(value))).toContain("non-empty");
   });
 
   test("a value with a line break or another control character is refused, and not repeated", () => {
     for (const value of [
       "push\r\nx-evil: 1",
       "push\nx",
+      "push\n",
+      "\tpush",
+      "a\tb",
       "a\u0000b",
       "\u001b[31m",
     ]) {
@@ -43,16 +45,9 @@ describe("Send.header", () => {
         "-H x-github-event: a header's value cannot hold a line break or another control character.",
       );
     }
-    // A tab is allowed in a field's value.
-    expect(Send.header("x-tab: a\tb")).toEqual(
-      Result.succeed(["x-tab", "a\tb"] as const),
-    );
   });
-
-  test("a refused header is repeated with its control characters escaped", () => {
-    expect(failure(Send.header("bad name\u001b[2J"))).toContain(
-      "Got: bad name\\u001b[2J",
-    );
+  test("a refused header never repeats its value", () => {
+    expect(failure(Send.header("bad name: private"))).not.toContain("private");
   });
 
   for (const text of ["no colon", ": no name", "two words: value"]) {
@@ -70,7 +65,9 @@ describe("Send.headers", () => {
   });
 
   test("one bad header refuses them all", () => {
-    expect(failure(Send.headers(["x-ok: yes", "broken"]))).toContain("broken");
+    expect(failure(Send.headers(["x-ok: yes", "broken"]))).toContain(
+      "name: value",
+    );
   });
 });
 

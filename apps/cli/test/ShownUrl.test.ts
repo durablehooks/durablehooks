@@ -4,6 +4,10 @@ import * as ShownUrl from "../src/ShownUrl.ts";
 
 describe("ShownUrl.shown", () => {
   const cases: ReadonlyArray<readonly [string, string]> = [
+    [
+      "http://name:pw@localhost/hook?x=left)tail'quoted#frag",
+      "http://localhost/hook?…",
+    ],
     ["http://127.0.0.1:3000/hook", "http://127.0.0.1:3000/hook"],
     [
       "http://127.0.0.1:3000/hook?sample=synthetic_131",
@@ -25,8 +29,8 @@ describe("ShownUrl.shown", () => {
       "wss://relay.example.test/v1/relay?listener=lsn_1&machine=m",
       "wss://relay.example.test/v1/relay?…",
     ],
-    // Not a URL `URL` reads: still cut at the query and the user's part.
-    ["http://us er:pw@exa mple/x?token=t0k", "http://exa mple/x?…"],
+    // Not a URL `URL` reads: omit it entirely.
+    ["http://us er:pw@exa mple/x?token=t0k", "[invalid URL]"],
   ];
   for (const [url, expected] of cases)
     test(`${url} prints as ${expected}`, () => {
@@ -37,33 +41,5 @@ describe("ShownUrl.shown", () => {
     expect(
       ShownUrl.shown("http://localhost/a\u001b[31m?x\u001b"),
     ).not.toContain("\u001b");
-  });
-});
-
-describe("ShownUrl.scrubbed", () => {
-  test("an HTTP client's error keeps what failed and where, not the query", () => {
-    const said = ShownUrl.scrubbed(
-      "Transport error (POST http://127.0.0.1:9/hook?sample=synthetic_131): Unable to connect.",
-    );
-    expect(said).toBe(
-      "Transport error (POST http://127.0.0.1:9/hook?…): Unable to connect.",
-    );
-  });
-
-  test("every URL in a message, with the sentence's own punctuation kept", () => {
-    const said = ShownUrl.scrubbed(
-      "Tried https://a:b@one.test/x?k=1, then 'ws://[::1]:9/r?t=2'. See http://three.test.",
-    );
-    expect(said).toBe(
-      "Tried https://one.test/x?…, then 'ws://[::1]:9/r?…'. See http://three.test.",
-    );
-    for (const secret of ["k=1", "a:b", "t=2"])
-      expect(said).not.toContain(secret);
-  });
-
-  test("text without a URL is unchanged", () => {
-    expect(ShownUrl.scrubbed("the connection could not be opened")).toBe(
-      "the connection could not be opened",
-    );
   });
 });

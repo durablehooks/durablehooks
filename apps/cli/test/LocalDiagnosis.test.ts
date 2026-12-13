@@ -331,7 +331,7 @@ test("a pass with placeholders only shows receipt and offers no next test until 
     }),
   );
   expect(found.warning).toContain('"[redacted]" placeholders');
-  expect(found.warning).toContain("fails the way the original did");
+  expect(found.warning).toContain("If investigating a failure");
   expect(found.next).toBeUndefined();
 });
 

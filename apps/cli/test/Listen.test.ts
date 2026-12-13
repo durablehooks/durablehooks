@@ -480,7 +480,8 @@ describe("Listen.run", () => {
         for (const { outcome } of outcomes) {
           expect(outcome).toMatchObject({
             _tag: "Unreachable",
-            reason: "dh could not make the request: the sender broke",
+            reason:
+              "dh could not make the request. Check the destination and request headers.",
           });
         }
         yield* Fiber.interrupt(fiber);
@@ -488,14 +489,14 @@ describe("Listen.run", () => {
   );
 
   it.effect(
-    "an outcome's reason names the request without the destination's credentials, query or fragment",
+    "an outcome's reason omits the destination's credentials, query or fragment",
     () =>
       Effect.gen(function* () {
         // Nothing listens on port 9, so the request breaks as a transport
         // error, whose message names the whole URL; and a sender that dies
         // with the URL in its message.
         const secretUrl = (path: string) =>
-          `http://user:pw@localhost:9/${path}?sample=synthetic_131#frag`;
+          `http://user:pw@localhost:9/${path}?sample=left)synthetic_131'quoted#frag`;
         let jobs = 0;
         const outcomes: Array<Relay.Outcome> = [];
         const reported: Array<Listen.Event> = [];
@@ -555,9 +556,9 @@ describe("Listen.run", () => {
         const reason = (outcome: Relay.Outcome | undefined) =>
           outcome?.outcome._tag === "Unreachable" ? outcome.outcome.reason : "";
         // Still says what failed and where.
-        expect(reason(transport)).toContain("localhost:9/hook?…");
+        expect(reason(transport)).not.toBe("");
         expect(reason(defect)).toContain("dh could not make the request");
-        expect(reason(defect)).toContain("localhost:9/hook?…");
+        expect(reason(defect)).not.toContain("localhost");
         for (const said of [reason(transport), reason(defect)])
           for (const secret of ["synthetic_131", "user:pw", "frag", "t0k"])
             expect(said).not.toContain(secret);

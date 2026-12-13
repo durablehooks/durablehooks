@@ -29,16 +29,18 @@ Check `dh --help` and the project's existing handler and test conventions.
    and shows only the new answer. Do not suggest it when the handler has
    side effects; the developer runs it in their own terminal. A result
    with a `warning` sent a masked fixture's `"[redacted]"` placeholders.
-   Restore synthetic values and the original event type, never a built-in
+   Review keys and booleans. Restore synthetic values including type and action, never a built-in
    example, then trigger the restored fixture as a new send. A GitHub
    capture keeps no headers and its name is never taken as the event: pass
-   `-H 'x-github-event: <event>'`, or name the event and give the body
+   `-H 'x-github-event: <event>'`, or in MCP pass the fixture name as `event`
+   and the synthetic header value as `githubEvent`. Alternatively name the event and give the body
    (`dh trigger <source> workflow_job.completed --dev -d @<file>`; in MCP,
    `trigger_event` with `event` and `data`), which also sets a new
    `x-github-delivery`. In a GitHub scenario file, write such a step as
    `{"fixture": "<file name>", "githubEvent": "<event>"}`. A replay of the
-   earlier ID resends its saved body, placeholders included. Report a fix
-   only after a local send fails the way the original did and then passes. After `dh fixtures capture`, follow its `hints`.
+   earlier ID resends its saved body, placeholders included. A capture may
+   have succeeded or never been delivered. Follow its `hints` and check
+   the handler's behavior. For a bug, reproduce the failure before claiming a fix.
    Never turn verification off or send unsigned to make a test pass.
 4. For managed work, confirm the environment and destinations using
    `dh routing -e <env> --json`. Use `dh providers` for automated setup

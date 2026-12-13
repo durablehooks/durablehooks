@@ -363,11 +363,26 @@ dh trigger analytics regression --dev
 | A custom HMAC, token or basic check      | Sign with the sender's own helper and a synthetic secret, or `--as standard-webhooks` for the destination signature |
 | Not checked, or a scheme dh doesn't know | Select the signing your handler checks. dh never infers it from the source's name                                   |
 
-Keep verification enabled. GitHub, GitLab and Shopify name the event in a
-header, which a capture never keeps: add a synthetic one with `-H`. Check
-the original error with the `dh timeline <request-id> --summary` command
-the capture prints, which keeps its `-e`, `--local` or `--api-url`. A 2xx
-counts only after a local send fails the way the original did.
+Keep verification enabled where your handler expects it. For a generic
+handler that expects no signature, select it with `dh dev analytics --to localhost:8080/hook`.
+Review the original request using the printed timeline command. A captured
+request may have succeeded or had no destination. Check the expected result
+in your handler. When investigating a failure, reproduce it before testing the fix.
+
+GitHub, GitLab and Shopify name events in headers. Supply a synthetic value
+with `-H`. For example, after capturing a GitHub request as `run-failed` from
+a source named `hooks`, review the masked file, set `action` to `completed`
+and fill in synthetic workflow run fields. Adapt the address and event to your handler.
+
+```bash
+dh dev hooks --as github --to localhost:8080/hook
+dh trigger hooks run-failed --dev -H 'x-github-event: workflow_run'
+```
+
+With `dh mcp --dev`, pass `{"source":"hooks","event":"run-failed","githubEvent":"workflow_run"}`
+to `trigger_event`. In a project scenario use `{"fixture":"run-failed","githubEvent":"workflow_run"}`.
+Each GitHub step gets a distinct delivery ID, even when the same event appears twice.
+Repeats and replays keep the original ID. Capture never sends the fixture automatically.
 
 A local send whose body still has `"[redacted]"` values adds a `warning` to
 its result, in the terminal, in `--json` and in the MCP tools. After a 2xx it

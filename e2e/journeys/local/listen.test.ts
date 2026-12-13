@@ -47,6 +47,7 @@ import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import { journey } from "../../support/Journey.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
+import * as Ports from "../../support/Ports.ts";
 import * as Names from "../../support/Names.ts";
 
 /** `dh deliveries get --json`: a delivery and its attempts. */
@@ -58,6 +59,7 @@ const DeliveryDetail = Schema.Struct({
   }),
   attempts: Schema.Array(
     Schema.Struct({
+      url: Schema.NullOr(Schema.String),
       outcome: Schema.Struct({
         _tag: Schema.String,
         reason: Schema.optionalKey(Schema.String),
@@ -72,7 +74,16 @@ const Reported = Schema.fromJsonString(
     _tag: Schema.Literal("Outcome"),
     deliveryId: Schema.String,
     durationMillis: Schema.Number,
-    outcome: Schema.Struct({ _tag: Schema.String, status: Schema.Number }),
+    outcome: Schema.Union([
+      Schema.Struct({
+        _tag: Schema.Literal("Responded"),
+        status: Schema.Number,
+      }),
+      Schema.Struct({
+        _tag: Schema.Literal("Unreachable"),
+        reason: Schema.String,
+      }),
+    ]),
   }),
 );
 
@@ -177,6 +188,17 @@ journey(
     const appQuery = "sample=synthetic_131";
     const appUrl = `${acme.hook(app)}?${appQuery}`;
     const appShown = `${acme.hook(app)}?…`;
+    const marker = "synthetic_tail_131";
+    const offlineUrl = `http://127.0.0.1:${yield* Ports.free}/hook?label=left)${marker}`;
+    const offline = Effect.fnUntraced(function* () {
+      const [id = ""] = (yield* post("offline", { n: 1 })).deliveries;
+      const [attempt] = (yield* settled(id, "failed")).attempts;
+      expect(attempt?.url).toBe(offlineUrl);
+      expect(attempt?.outcome._tag).toBe("Unreachable");
+      expect(attempt?.outcome.reason).toBeTruthy();
+      expect(attempt?.outcome.reason).not.toContain(marker);
+      return id;
+    });
     const elsewhere = yield* Names.receiver("elsewhere");
     const elsewhereUrl = `http://0.0.0.0:${new URL(acme.url).port}/hooks/${elsewhere}`;
     yield* dh.write(
@@ -184,12 +206,14 @@ journey(
       `export default ${JSON.stringify({
         sources: { stripe: { verify: "stripe" } },
         destinations: {
+          offline: { url: offlineUrl, via: "listen" },
           app: { url: appUrl, via: "listen" },
           elsewhere: { url: elsewhereUrl, via: "listen" },
         },
         connections: [
           { source: "stripe", destination: "app" },
           { source: "orders", destination: "app" },
+          { source: "offline", destination: "offline" },
           { source: "remote", destination: "elsewhere" },
         ],
       })};\n`,
@@ -339,7 +363,7 @@ journey(
           `${refusedId}  failed         0ms  ${elsewhereUrl}  unreachable: ${reason}`,
         );
         expect((yield* settled(refusedId, "failed")).attempts).toEqual([
-          { outcome: { _tag: "Unreachable", reason } },
+          { url: elsewhereUrl, outcome: { _tag: "Unreachable", reason } },
         ]);
         // Nothing retries it: stderr says so, with the replay for here.
         const [, replay = ""] = yield* process.line(
@@ -348,6 +372,12 @@ journey(
         );
         expect(replay).toBe(
           `dh deliveries replay ${refusedId} -e ${environment} --local`,
+        );
+        const id = yield* offline();
+        yield* process.line(new RegExp(`^${id} .*unreachable:`), "15 seconds");
+        yield* process.line(
+          new RegExp(`^No automatic retry.*${id} `),
+          "15 seconds",
         );
         return { process, replay, refusedId, secret: printed };
       }),
@@ -359,7 +389,8 @@ journey(
       (yield* second.process.outputOf("stderr"));
     expect(secondSaid).not.toContain(second.secret);
     expect(secondSaid).not.toContain(appQuery);
-    expect(secondSaid.match(/No automatic retry/g)).toHaveLength(1);
+    expect(secondSaid).not.toContain(marker);
+    expect(secondSaid.match(/No automatic retry/g)).toHaveLength(2);
     expect(
       (yield* acme.received(elsewhere, { wait: 0 })).requests,
     ).toHaveLength(0);
@@ -409,17 +440,24 @@ journey(
           "Unreachable",
           "Responded",
         ]);
+        const id = yield* offline();
+        yield* process.line(
+          new RegExp(`^\\{.*${id}.*Unreachable`),
+          "15 seconds",
+        );
         return process;
       }),
     );
     expect(yield* third.exited).toBe(0);
     const outcomes = (yield* third.outputOf("stdout")).trim().split("\n");
-    expect(outcomes).toHaveLength(2);
+    expect(outcomes).toHaveLength(3);
     for (const each of outcomes)
       yield* Schema.decodeUnknownEffect(Reported)(each);
     expect(yield* third.outputOf("stderr")).not.toContain(second.secret);
     for (const stream of ["stdout", "stderr"] as const)
-      expect(yield* third.outputOf(stream)).not.toContain(appQuery);
+      expect(yield* third.outputOf(stream)).not.toMatch(
+        /sample=synthetic_131|synthetic_tail_131/,
+      );
 
     // 5. Asked with --show-secrets, the signing secret is printed whole, on
     // stderr: the one reveal prints.

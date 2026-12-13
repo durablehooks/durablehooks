@@ -252,16 +252,16 @@ journey(
       placeholders: true,
     });
     expect(told.hints.join("\n")).toContain(
-      "dh dev analytics --as standard-webhooks --to <address>",
+      "dh dev analytics --as standard-webhooks --to localhost:8080/hook",
     );
     // `dh use local` is the target, so the timeline needs only -e.
     expect(told.hints).toContain(
-      "Check the original error first: dh timeline " +
+      "Review the original request: dh timeline " +
         requestId +
         " --summary -e " +
         environment,
     );
-    expect(told.hints.join("\n")).toContain("fails the way the original did");
+    expect(told.hints.join("\n")).toContain("If investigating a failure");
     expect(told.hints.join("\n")).not.toMatch(/skip|unsigned/i);
     const fixture = readFileSync(
       join(dh.workDir, ".durablehooks/fixtures/analytics/regression.json"),
