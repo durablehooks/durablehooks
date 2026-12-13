@@ -112,6 +112,7 @@ export const list = (
   provider: string,
   source: string,
   chosenBy: "as" | "source" = "source",
+  target: string | null = "",
 ): string => {
   const fixtures = Fixtures.forProvider(provider);
   const width = Math.max(...fixtures.map((fixture) => fixture.event.length));
@@ -120,7 +121,9 @@ export const list = (
       (fixture) => `${fixture.event.padEnd(width)}  ${fixture.description}`,
     ),
     "",
-    `Send one: dh trigger ${source} <event>${chosenBy === "as" ? ` --as ${provider}` : ""}`,
+    target === null
+      ? "Use the same API and environment to send a test event."
+      : `Send one: dh trigger ${source} <event>${chosenBy === "as" ? ` --as ${provider}` : ""}${target ? " " + target : ""}`,
   ].join("\n");
 };
 

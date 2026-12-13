@@ -143,74 +143,64 @@ with `--dev`. Other managed commands keep their usual API target.
 
 ## Receive real webhooks
 
-[Sign in or create an account](/app/sign-up), then open your
-[local environment](/docs/local-development#your-local-environment).
-For [Polar or GitHub](/docs/cli#provider-connections), use the built-in setup.
-For a custom sender, authenticate the sender **before** connecting your app.
-The Durablehooks destination signature verifies the delivery from
-Durablehooks. It cannot authenticate the original sender.
+[Sign in or create an account](/app/sign-up) with your invited email.
+Open **Get started** in the [dashboard](/app) and choose **On my machine**.
+Or [sign in with the CLI](/docs/cli) and open the same local environment
+from your terminal. A local environment receives events through Durablehooks
+and forwards them to `dh listen`. The offline `dh dev` commands above don't
+require a managed account.
 
-The example below assumes the sender uses Standard Webhooks and you have
-its signing secret. For another scheme, choose a matching
-[signature check](/docs/verifying-signatures). If your sender has no
-supported check, keep the handler inactive until it can independently
-authenticate the original request and reject invalid requests.
-
-In an empty test environment, start with a source that has no destination.
-Save this as `durablehooks.config.ts`. In an existing environment, add the
-source to your current config instead. `dh apply` replaces the whole routing
-configuration.
-
-```ts
-export default {
-  sources: { analytics: { verify: "standard-webhooks" } },
-  destinations: {},
-  connections: [],
-};
-```
+For [Polar or GitHub](/docs/cli#provider-connections), use the built-in
+setup. For a provider you register yourself, choose a matching
+[signature check](/docs/verifying-signatures#providers). Here the sender
+uses Standard Webhooks and your app is running on port 3000.
+If `dh connect --help` lacks `--verify`, choose **Other provider** in the
+dashboard to set up verification.
 
 ```bash
 dh login
 export ENV_ID="$(dh environments local --id)"
-dh apply -e "$ENV_ID"
-dh secrets set analytics -e "$ENV_ID"
-dh trigger analytics --hosted -e "$ENV_ID" --data '{}' --fault unsigned --json
-dh trigger analytics --hosted -e "$ENV_ID" --data '{}' --json
+dh connect custom --source analytics --verify standard-webhooks --destination analytics-app --listen --url http://127.0.0.1:3000/hook -e "$ENV_ID"
 ```
 
-Enter the sender's signing secret at the hidden prompt. Check that the
-unsigned request is held and the signed test is verified. Stop if either
-check fails. If the provider only issues a secret after registration,
-enable verification in blocking mode with no destination first. Confirm
-unsigned requests are held before registering, then set the secret and
-repeat both tests. Keep report mode off.
-
-Now connect the verified source. `dh connect custom` preserves its checks
-but cannot set them up for you. Keep your handler stopped during setup.
+Copy the returned URL into your provider's sandbox. The route requires
+valid signatures from the moment you create it. Events are held until
+you set the provider's signing secret at the hidden prompt.
 
 ```bash
-dh connect custom --source analytics --listen --url http://127.0.0.1:3000/hook -e "$ENV_ID"
-dh routing -e "$ENV_ID"
+dh secrets set analytics -e "$ENV_ID"
 dh listen -e "$ENV_ID"
 ```
 
-Confirm the source still enforces verification. For Standard Webhooks,
-replace your app's local development key with the **destination signing
-secret** printed by `dh listen` (`DURABLEHOOKS_SIGNING_SECRET`). Keep secrets
-out of logs and agent prompts. Start the handler with delivery verification
-enabled, then register the ingress URL if you haven't already. For a verified
-Stripe source, check Stripe's own signature using its provider endpoint secret.
-
-From another terminal, set `ENV_ID` with the same export command and run a test through managed delivery.
+Keep the listener running. In the terminal where you start the handler,
+use the same environment ID and load the **destination signing secret**
+for Standard Webhooks. This also works if the listener was running before
+you added the destination.
 
 ```bash
+export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination analytics-app -e "$ENV_ID")"
+```
+
+Keep keys out of logs and chat. This secret shows a delivery came from
+Durablehooks. A Stripe handler that uses the Stripe SDK checks
+`Stripe-Signature` with the Stripe endpoint's signing secret, for example
+in `STRIPE_WEBHOOK_SECRET`. Use either check, or both.
+
+Send a sandbox event from the provider. In **Requests**, look for
+**Verified** and open the timeline to check the response. The source's
+page shows the same response under **Last from**. To test a saved
+fixture from a second terminal, use the same local environment.
+
+```bash
+export ENV_ID="$(dh environments local --id)"
 dh trigger analytics --hosted -e "$ENV_ID" --data @.durablehooks/fixtures/analytics/signup.json --wait --json
 ```
 
-This sends to every connected destination and can cause real changes.
-The dashboard shows the same request. On its timeline, **Copy for agent**
-copies IDs, states and a read-only summary command. Use a separate
-environment and an HTTPS destination for production retries.
+Managed tests reach every connected destination and can cause real changes.
+For a [custom HMAC, token or basic authentication](/docs/verifying-signatures#a-sender-of-your-own),
+configure the check in your routing file first. Without a check your app
+must authenticate the sender itself. A destination signature proves delivery
+from Durablehooks alone.
 
 ## Reproduce a managed request locally
 
@@ -228,10 +218,9 @@ to reproduce the shape on localhost without replaying to real destinations.
 
 ## Your local environment
 
-Everyone in a workspace has a local environment of their own in it. Open the
-environment's name in the bar across the top: under **Linked from a machine**,
-**local** comes first. Until you open it for the first time it says **not
-connected** and does not exist yet; choosing it makes it and opens it.
+Choose **On my machine** in **Get started**, or open **local** under
+**Linked from a machine** in the environment menu. You have one local
+environment per workspace. The first visit creates it.
 
 It is an ordinary environment in every other way: it has its own ingest
 address, routing, keys, requests and deliveries, and every member of the
@@ -240,16 +229,11 @@ yours, each with its owner's name.
 
 ## Connecting your machine
 
-A new local environment opens on **Get started**, as any environment does
-([Quickstart](/docs/quickstart)), with one more step. Under **Send it to
-your app**, give your app's address on your machine, such as
-`http://localhost:3000/webhooks`, and choose **Connect**: on your local
-environment the destination is sent by your machine (`via: "listen"`), not
-from the cloud, so it can be on `localhost`. A destination added with
-**New connection** on **Connections** is sent the same way.
-
-Then **Start listening** gives the commands, in order, each to copy,
-written for this environment so there is nothing to fill in:
+Choose the sender in **Get started** and use your local app's address,
+such as `http://localhost:3000/webhooks`. On your local environment, the
+CLI forwards deliveries to your machine. The same applies to destinations
+added through **Connections**. In **Get started**, the commands appear
+beside the field for your handler's URL.
 
 :::Steps
 
@@ -268,9 +252,8 @@ Run `dh listen` and leave it running.
 
 :::
 
-The step says **Waiting for your machine…** until one connects, then ticks
-with the machine's name, and **See it delivered** shows what your app
-answered.
+Once your machine is connected, send a sandbox event. Open **Requests**
+to check the signature and the response from your app.
 
 In a config file, a destination marked `via: "listen"` is sent through
 your machine in the same way; one without it is refused for `localhost`,

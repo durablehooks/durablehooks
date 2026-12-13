@@ -8,6 +8,13 @@
  * given; one already there is used as it is, and never changed: a URL or
  * sender (`via`) other than its own is refused (`DestinationExists`). A
  * connection already there changes nothing at all.
+ *
+ * With `verify`, a source not in routing yet is added enforcing that
+ * preset in the same write as its route, so it is never open first. A
+ * source already there must already enforce that same preset: one routed
+ * unchecked, with another preset or in report mode is refused
+ * (`SourceExists`) rather than changed. `exclusive` (a provider registering
+ * its own hook) refuses any source already there.
  */
 import { Result, Schema } from "effect";
 import { SourceExists } from "../application/SourceExists.ts";
@@ -76,8 +83,9 @@ export const connect = (
   ) {
     return Result.fail(
       new SourceExists({
-        message:
-          "Source already in use. Choose a new source name or connect the existing source.",
+        message: request.exclusive
+          ? "Source already in use. Choose a new source name or connect the existing source."
+          : `This source does not enforce ${verify} verification. Choose a new source name or update the existing source's signing method in your routing configuration.`,
       }),
     );
   }

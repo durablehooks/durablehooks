@@ -60,7 +60,9 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
   InvalidConnection: (error) =>
     messageOf(error) ?? "That is not a source or destination name.",
   InvalidDestination: (error) =>
-    messageOf(error) ?? "That address cannot be sent to.",
+    Predicate.hasProperty(error, "kind") && error.kind === "this-machine"
+      ? "Durablehooks cannot reach localhost from the cloud. Choose On my machine in Get started, or enter a public URL."
+      : (messageOf(error) ?? "That address cannot be sent to."),
   SetupError: (error) => messageOf(error) ?? "Could not connect this provider.",
   SourceExists: (error) => messageOf(error) ?? "Choose a new source name.",
   DestinationExists: (error) =>

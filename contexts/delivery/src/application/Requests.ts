@@ -310,6 +310,7 @@ export class Requests extends Context.Service<
         notBefore: query.since ? RequestId.floor(query.since) : undefined,
         receivedSince: query.since,
         source: query.source,
+        origin: query.origin,
         deliveries: query.deliveries,
         verification: query.verification,
       });

@@ -14,6 +14,11 @@
  * section has set, so what was typed is gone once it is set, and the
  * section is never written to the browser's history (`restore: false`).
  *
+ * While the source has no secret, the screen draws this section inside
+ * the step that asks for it (`embedded`): the same form, with no card of
+ * its own, the step's title for its heading, and where the provider shows
+ * the secret said under it, since a person needs it to act.
+ *
  * The API's refusals are said plainly: a secret the source's scheme cannot
  * use (`InvalidSecret`), or one secret too many accepted at once
  * (`TooManySecrets`), with what to do instead (`services/Failure.ts`).
@@ -71,7 +76,16 @@ export const SecretSectionMessage = UiSchema.TaggedEnum({
   ClickedConfirmRemoveSecret: {},
   CompletedRemoveSecret: { message: Schema.NullOr(Schema.String) },
   ClickedDismissSet: {},
+  ClickedRefreshVerification: {},
 });
+
+/** Retry just the read if the live update after setup is delayed. */
+export class RefreshVerification extends Command.Service<RefreshVerification>()(
+  "secrets/RefreshVerification",
+  { invalidates: () => [VerificationTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
 
 const decodeSource = Schema.decodeUnknownEffect(SourceName);
 
@@ -214,6 +228,8 @@ export const SecretSectionNoDeps = Html.component({
     now: Schema.DateTimeUtc,
     /** The page is Live: what a set or a remove changes is pushed to it. */
     pushed: Schema.Boolean,
+    /** Drawn inside a setup step: no card, and where to find it said. */
+    embedded: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     /**
@@ -244,8 +260,12 @@ export const SecretSectionNoDeps = Html.component({
     busy: null,
   }),
   update: {
+    ClickedRefreshVerification: ($) => $.run(RefreshVerification.make()),
     SubmittedSecretForm: ($, { secret, keepSeconds }) => {
-      if ($.model.busy !== null) {
+      if (
+        $.model.busy !== null ||
+        ($.props.embedded && $.model.done !== null)
+      ) {
         return $.evolve({});
       }
       const problem = typedProblem(Redacted.value(secret));
@@ -302,6 +322,7 @@ export const SecretSectionNoDeps = Html.component({
     const setting = h.isRunning(SetSourceSecret);
     const removingNow = model.busy === "removing";
     const rolling = secret !== null;
+    const embedded = h.props.embedded === true;
 
     // Which secret, by its last four, and when it was set; who set it is
     // said on hover, beside the moment. With none, the form is the whole
@@ -348,12 +369,21 @@ export const SecretSectionNoDeps = Html.component({
         // Each field's name, with why beside it in a tooltip: where the
         // provider shows the secret, and what keeping the old one is for.
         h.div.class(cn("flex flex-col gap-1.5")).children(
+          // In a step, its title names the field, and where to find the
+          // secret is said outright: a person cannot go on without it.
+          embedded &&
+            tip !== undefined &&
+            h.p
+              .attr("data-slot", "secret-where")
+              .class(cn("text-sm text-muted-foreground"))
+              .children(tip),
           h.div.class(cn("flex items-center gap-1")).children(
             h.label
               .attr("for", "source-secret")
-              .class(cn("text-sm font-medium"))
+              .class(cn("text-sm font-medium", embedded && "sr-only"))
               .children(rolling ? `New ${label.toLowerCase()}` : label),
-            tip !== undefined &&
+            !embedded &&
+              tip !== undefined &&
               InfoTip(h, {
                 key: "secret-tip",
                 props: {
@@ -422,34 +452,65 @@ export const SecretSectionNoDeps = Html.component({
         ),
       );
 
+    const content = [
+      state,
+      model.done !== null &&
+        Banner(h, {
+          variant: "success",
+          class: cn("mb-0 flex-nowrap items-start"),
+        })
+          .attr("role", "status")
+          .children(
+            h.span.class(cn("min-w-0 flex-1")).children(doneText(model.done)),
+            Button(h, {
+              variant: "ghost",
+              size: "sm",
+              class: cn("-my-1"),
+              onPress: SecretSectionMessage.ClickedDismissSet(),
+            }).children("Done"),
+          ),
+      form,
+      model.error !== null &&
+        Hint(h, { tone: "destructive" })
+          .attr("role", "alert")
+          .children(model.error),
+    ];
+
+    // The parent replaces the embedded form as soon as it sees the
+    // secret. A live update may arrive after this command succeeds.
+    if (embedded) {
+      if (model.done !== null) {
+        return h.div
+          .attrs({
+            id: "secret",
+            "data-slot": "secret-section",
+          })
+          .class(
+            cn(
+              "mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground",
+            ),
+          )
+          .children(
+            h.span.attr("role", "status").children("Refreshing verification…"),
+            Button(h, {
+              variant: "outline",
+              size: "sm",
+              onPress: SecretSectionMessage.ClickedRefreshVerification(),
+            }).children("Refresh"),
+          );
+      }
+      return h.div
+        .attrs({ id: "secret", "data-slot": "secret-section" })
+        .class(cn("mt-2 flex flex-col gap-3"))
+        .children(...content);
+    }
+
     return Card(h)
       .attrs({ id: "secret", "data-slot": "secret-section" })
       .children(
         CardHeader(h).children(CardTitle(h).children(label)),
         CardContent(h, { class: cn("flex flex-col gap-4") }).children(
-          state,
-          model.done !== null &&
-            Banner(h, {
-              variant: "success",
-              class: cn("mb-0 flex-nowrap items-start"),
-            })
-              .attr("role", "status")
-              .children(
-                h.span
-                  .class(cn("min-w-0 flex-1"))
-                  .children(doneText(model.done)),
-                Button(h, {
-                  variant: "ghost",
-                  size: "sm",
-                  class: cn("-my-1"),
-                  onPress: SecretSectionMessage.ClickedDismissSet(),
-                }).children("Done"),
-              ),
-          form,
-          model.error !== null &&
-            Hint(h, { tone: "destructive" })
-              .attr("role", "alert")
-              .children(model.error),
+          ...content,
         ),
         AlertDialog(h, {
           props: { open: model.removing },
@@ -508,5 +569,9 @@ export const SecretSectionNoDeps = Html.component({
 });
 
 export const SecretSection = SecretSectionNoDeps.pipe(
-  Component.provide([SetSourceSecret.layer, RemoveSourceSecret.layer]),
+  Component.provide([
+    SetSourceSecret.layer,
+    RemoveSourceSecret.layer,
+    RefreshVerification.layer,
+  ]),
 );

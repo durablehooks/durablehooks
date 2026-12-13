@@ -9,6 +9,7 @@
  */
 import { describe, expect } from "bun:test";
 import { catalogue } from "@durablehooks/api/Providers";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { it } from "@durablehooks/testing/it";
 import type { Component } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
@@ -24,10 +25,7 @@ import {
   AddToConfig,
   AddToConfigMessage,
 } from "../../src/app/pages/connections/AddToConfig.ts";
-import {
-  ConnectionsPageMessage,
-  ConnectionsPageNoDeps,
-} from "../../src/app/pages/connections/ConnectionsPage.ts";
+import { ConnectionsPageNoDeps } from "../../src/app/pages/connections/ConnectionsPage.ts";
 import {
   AwaitProviderNavigation,
   ProviderForm,
@@ -171,6 +169,64 @@ describe("adding a destination from Connections", () => {
     );
   }
 
+  it.effect(
+    "a fresh workspace is one empty state, its one action New connection",
+    () =>
+      Effect.gen(function* () {
+        const bare = routing({ destinations: {}, connections: [] });
+        const s = yield* open(
+          new AppliedRouting({ ...bare, appliedAt: null }),
+          {},
+          sources(),
+        );
+        s.expect(Locator.attr("data-slot", "no-connections")).toHaveText(
+          /No connections/,
+        );
+        s.expect(addDestination).toHaveCount(1);
+        for (const slot of ["connections", "sources", "destinations"]) {
+          s.expect(Locator.attr("data-slot", slot)).toBeAbsent();
+        }
+        // Nothing applied: no version to name.
+        s.expect(Locator.text("Version", { exact: false })).toBeAbsent();
+        s.click(addDestination);
+        s.expect(Locator.attr("data-slot", "connect-dialog")).toExist();
+      }),
+  );
+
+  it.effect(
+    "a source seen but not routed keeps the tables, so it can be connected",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(
+          routing({ destinations: {}, connections: [] }),
+          {},
+          sources(source("shopify", { inRouting: false, destinations: [] })),
+        );
+        s.expect(Locator.attr("data-slot", "no-connections")).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("button", { name: "Connect shopify" }),
+        ).toExist();
+      }),
+  );
+
+  it.effect(
+    "every provider Get started offers is in the dialog: Stripe takes the connect form with its check",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.click(addDestination);
+        for (const name of ["Stripe", "Shopify", "Polar", "GitHub"]) {
+          s.expect(HtmlLocator.role("button", { name })).toExist();
+        }
+        s.click(HtmlLocator.role("button", { name: "Stripe" }));
+        expect(formProps(s.view)).toMatchObject({
+          source: null,
+          verify: "stripe",
+        });
+        expect(Scene.children(s.view, ProviderForm)).toEqual([]);
+      }),
+  );
+
   it.effect("New connection opens the connect form with a source to type", () =>
     Effect.gen(function* () {
       const s = yield* open();
@@ -179,7 +235,7 @@ describe("adding a destination from Connections", () => {
       expect(formProps(s.view)).toBeUndefined();
 
       s.click(addDestination);
-      s.click(HtmlLocator.role("button", { name: "Custom webhook" }));
+      s.click(HtmlLocator.role("button", { name: "Other provider" }));
       s.expect(Locator.attr("data-slot", "connect-dialog")).toExist();
       s.expect(
         HtmlLocator.role("heading", { name: "New connection" }),
@@ -187,6 +243,7 @@ describe("adding a destination from Connections", () => {
       expect(formProps(s.view)).toEqual({
         environmentId,
         source: null,
+        verify: "choose",
         via: null,
         destinations: [{ name: "billing", url: "https://api.acme.test/hooks" }],
         pushed: true,
@@ -210,8 +267,26 @@ describe("adding a destination from Connections", () => {
         s.expect(
           HtmlLocator.role("heading", { name: "Connect shopify" }),
         ).toExist();
-        expect(formProps(s.view)?.source).toBe("shopify");
+        expect(formProps(s.view)).toMatchObject({
+          source: "shopify",
+          verify: "shopify",
+        });
       }),
+  );
+
+  it.effect("an unfamiliar sender must choose a signature check", () =>
+    Effect.gen(function* () {
+      const s = yield* open(
+        routing(fromFile),
+        {},
+        sources(source("events", { inRouting: false, destinations: [] })),
+      );
+      s.click(HtmlLocator.role("button", { name: "Connect events" }));
+      expect(formProps(s.view)).toMatchObject({
+        source: "events",
+        verify: "choose",
+      });
+    }),
   );
 
   it.effect("the dialog closes once the form connected, or on Cancel", () =>
@@ -225,7 +300,7 @@ describe("adding a destination from Connections", () => {
         ),
       );
       s.click(addDestination);
-      s.click(HtmlLocator.role("button", { name: "Custom webhook" }));
+      s.click(HtmlLocator.role("button", { name: "Other provider" }));
       s.childEmit(
         ConnectForm,
         "connect:",
@@ -251,7 +326,7 @@ describe("adding a destination from Connections", () => {
       Effect.gen(function* () {
         const s = yield* open(routing(fromFile), { via: "listen" });
         s.click(addDestination);
-        s.click(HtmlLocator.role("button", { name: "Custom webhook" }));
+        s.click(HtmlLocator.role("button", { name: "Other provider" }));
         expect(formProps(s.view)?.via).toBe("listen");
       }),
   );
@@ -464,13 +539,13 @@ describe("a provider's sign-in", () => {
           ).toHaveText(
             state === "pending"
               ? /Checking sign-in options/
-              : /Could not load sign-in options/,
+              : /Couldn’t load sign-in options/,
           );
           s.expect(
             Locator.text("Polar sign-in is unavailable here."),
           ).toBeAbsent();
           s.expect(
-            HtmlLocator.role("button", { name: "Create protected endpoint" }),
+            HtmlLocator.role("button", { name: "Create source" }),
           ).toHaveAttribute("type", "submit");
           s.fire(formSlot, "submit", filled("polar", []));
           expect(s.pending[0]?.command.args).toMatchObject({
@@ -607,7 +682,7 @@ describe("a provider's sign-in", () => {
             }),
           ).toExist();
           s.expect(
-            HtmlLocator.role("button", { name: "Create protected endpoint" }),
+            HtmlLocator.role("button", { name: "Create source" }),
           ).toHaveAttribute("type", "submit");
         }),
     );

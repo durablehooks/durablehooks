@@ -26,7 +26,8 @@
  * (`test/integration/destinations.test.ts`).
  */
 import { expect } from "e2e";
-import { Effect, Schema } from "effect";
+import { createHmac } from "node:crypto";
+import { DateTime, Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
 import { type Page } from "../../support/Page.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
@@ -36,7 +37,7 @@ import {
   press,
   signInToDashboard,
 } from "../../support/BrowserJourney.ts";
-import { HostedStack } from "../../support/LocalStack.ts";
+import { attemptsUntilFailed, HostedStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
@@ -103,7 +104,7 @@ browserJourney(
       );
       yield* page.shows('tr[data-destination="app"]', "30 seconds");
       yield* press(page, "New connection");
-      yield* press(page, "Custom webhook");
+      yield* press(page, "Other provider");
       yield* page.shows("[data-slot=connect-dialog] input[name=source]");
       yield* page.fill(
         "[data-slot=connect-dialog] input[name=source]",
@@ -113,6 +114,14 @@ browserJourney(
         "[data-slot=connect-dialog] input[name=url]",
         acme.hook(worker),
       );
+      yield* page.click(
+        "[data-slot=connect-dialog] [role=combobox][aria-required=true]",
+      );
+      yield* page.shows("[role=option]");
+      yield* page.activate("option", "Add no check");
+      expect(
+        yield* page.inputValue("[data-slot=connect-dialog] input[name=verify]"),
+      ).toBe("unsigned");
       yield* page.click("[data-slot=connect-dialog] button[type=submit]");
 
       // It is named for them, and marked as not yet in the file.
@@ -209,7 +218,7 @@ browserJourney(
         acme.hook(app),
       );
       yield* press(page, "Manual");
-      yield* press(page, "Create protected endpoint");
+      yield* press(page, "Create source");
       yield* page.shows("[data-slot=provider-result] pre", "20 seconds");
       expect(yield* page.text("[data-slot=provider-result] pre")).toBe(
         ingest(env) + "/polar",
@@ -255,6 +264,99 @@ browserJourney(
       expect(
         (yield* acme.received(app, { wait: 2, timeout: 30000 })).count,
       ).toBe(2);
+    }),
+  { timeout: 120000 },
+);
+
+browserJourney(
+  "Get started • protect a Stripe endpoint and recover the failed delivery on a phone",
+  (page) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      const acme = yield* Acme;
+      const { email, environment, ingest } = yield* owner;
+      const env = yield* environment("first-verified");
+      const receiver = yield* Names.receiver("first-verified");
+      const route = hosted.webUrl + "/app/env/" + env.id + "/setup";
+      const endpoint = ingest(env) + "/billing";
+      const key = "whsec_test_receiver_6a19";
+      yield* signInToDashboard(page, hosted.webUrl, {
+        email,
+        password: Owner.password,
+      });
+      yield* page.resize(390, 844);
+      yield* page.navigate(route);
+      yield* page.click("[data-slot=provider-picker] a[data-provider=stripe]");
+      const form = "[data-slot=connect-form]";
+      yield* page.shows(form);
+      expect(
+        yield* page.evaluate(
+          'document.querySelector("[data-slot=connect-form] input[name=url]").getBoundingClientRect().height < 64',
+        ),
+      ).toBe(true);
+      yield* page.fill(form + " input[name=source]", "billing");
+      yield* page.fill(form + " input[name=url]", acme.hook(receiver));
+      yield* press(page, "Create source");
+      yield* page.says("Connect Stripe");
+      expect(
+        yield* page.evaluate(
+          'document.querySelector("[data-slot=source-address] span[title]").title',
+        ),
+      ).toBe(endpoint);
+
+      const event = {
+        id: "evt_synthetic",
+        object: "event",
+        type: "invoice.paid",
+      };
+      const send = (secret: string) =>
+        Effect.gen(function* () {
+          const t = DateTime.toEpochSeconds(yield* DateTime.now);
+          const v1 = createHmac("sha256", secret)
+            .update(t + "." + JSON.stringify(event))
+            .digest("hex");
+          return yield* Http.send("POST", endpoint, {
+            json: event,
+            headers: { "stripe-signature": "t=" + t + ",v1=" + v1 },
+          });
+        });
+      // Before setup and with the wrong key, neither event reaches the app.
+      expect((yield* send(key)).status).toBe(401);
+      yield* page.fill("[data-slot=secret-form] input[name=secret]", key);
+      yield* page.click("[data-slot=secret-form] button[type=submit]");
+      // Wait for the saved secret in the refreshed source, not transient
+      // feedback from the form that submitted it.
+      yield* page.says("Ending 6a19");
+      expect((yield* send("whsec_wrong_key")).status).toBe(401);
+      expect((yield* acme.received(receiver)).count).toBe(0);
+
+      yield* acme.script(receiver, { status: 503 });
+      expect((yield* send(key)).status).toBe(200);
+      yield* page.navigate(route);
+      yield* page.shows("[data-step=send] [data-verdict=verified]");
+      yield* page.says(
+        "Failed after " + attemptsUntilFailed + " attempts",
+        "30 seconds",
+      );
+      yield* acme.script(receiver, { status: 204 });
+      yield* press(page, "Replay delivery");
+      // No replay until the developer confirms the selected destination.
+      expect((yield* acme.received(receiver)).count).toBe(attemptsUntilFailed);
+      yield* press(page, "Confirm replay");
+      yield* page.shows("[data-step=deliver][data-done=true]", "30 seconds");
+      yield* page.says("204 No Content");
+      const sent = yield* acme.received(receiver);
+      expect(sent.count).toBe(attemptsUntilFailed + 1);
+      expect(sent.requests[0]?.headers["webhook-id"]).toBeDefined();
+      expect(
+        new Set(sent.requests.map((r) => r.headers["webhook-id"])).size,
+      ).toBe(1);
+      expect(
+        sent.requests.every(
+          (r) => r.headers["x-durablehooks-verified"] === "true",
+        ),
+      ).toBe(true);
+      expect(yield* page.visible("[data-slot=replay-failed]")).toBe(false);
     }),
   { timeout: 120000 },
 );

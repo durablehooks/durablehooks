@@ -31,6 +31,7 @@ import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySett
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import {
   Delivery,
@@ -131,7 +132,7 @@ import {
   Setup,
   SetupError,
 } from "./Providers.ts";
-import { ConnectPayload, InvalidConnection } from "./Connections.ts";
+import { ConnectBody, InvalidConnection } from "./Connections.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
 import { AlertsChange, AlertsView, MailNotOffered } from "./Alerts.ts";
@@ -514,6 +515,8 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         limit: Schema.optional(PageSize),
         before: Schema.optional(RequestId),
         source: Schema.optional(Schema.String),
+        /** Exclude generated tests with sender, or return only tests. */
+        origin: Schema.optional(RequestOrigin),
         deliveries: Schema.optional(DeliveriesFilter),
         since: Schema.optional(Since),
         /** `verified`, `failed` (held or reported), or `none`: not checked. */
@@ -974,11 +977,12 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
         params: { environmentId: EnvironmentId },
         // Plain, so a name or URL refused is answered with what is wrong
         // (`Connections.ts`), not an empty 400.
-        payload: ConnectPayload,
+        payload: ConnectBody,
         success: CheckedAppliedRouting,
         error: [
           SourceExists.pipe(HttpApiSchema.status(409)),
           InvalidConnection.pipe(HttpApiSchema.status(400)),
+          InvalidVerify.pipe(HttpApiSchema.status(400)),
           InvalidDestination.pipe(HttpApiSchema.status(400)),
           DestinationNotFound.pipe(HttpApiSchema.status(404)),
           DestinationExists.pipe(HttpApiSchema.status(409)),
@@ -987,7 +991,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
       },
     ).annotateMerge(
       summary(
-        "Send a source's webhooks to a destination, adding the destination when it is new, without replacing routing. A destination already there is never changed",
+        "Send a source's webhooks to a destination, adding the destination when it is new, without replacing routing. A destination already there is never changed. Give target and verify. Choose a signing preset to hold requests until the secret is set and the signature passes. An existing source must enforce that preset. Choose none to keep any existing check and add no new one",
       ),
     ),
   )

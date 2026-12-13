@@ -12,7 +12,12 @@
  * request's page shows a verdict: its mark, the sentence, why it failed
  * when it did, and the check step by step, with a link to the request. A
  * fault that changed nothing says so; one that failed as asked needs no
- * word beyond the mark.
+ * word beyond the mark. It carries the Test mark, as its row does
+ * everywhere: signed with the source's own secret, it passes whatever the
+ * provider was given, so it never stands for a webhook from the provider.
+ *
+ * The source's screen draws this only once the event can be signed: a
+ * verifying source with no secret would send it unsigned, to fail.
  *
  * A source whose provider has no fixtures is sent the small sample `dh
  * trigger` sends. A source that does not verify takes no fault (there is
@@ -41,6 +46,7 @@ import { InfoTip } from "#ui/tooltip";
 import {
   CheckSteps,
   Reason,
+  TestMark,
   VerdictMark,
 } from "../../components/Verification.ts";
 import { field } from "../../domain/Form.ts";
@@ -319,6 +325,9 @@ export const TestEventSectionNoDeps = Html.component({
           h.div.class(cn("flex flex-wrap items-center gap-2")).children(
             h.strong.class(cn("font-medium")).children(resultTitle(received)),
             VerdictMark(h, verification),
+            // Signed here with the source's own secret: it passing says
+            // nothing of what the provider was given.
+            TestMark(h),
             h.span.class(cn("flex-1")),
             h.a
               .class(buttonVariants({ variant: "outline", size: "sm" }))

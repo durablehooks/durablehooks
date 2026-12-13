@@ -32,6 +32,15 @@
  * The commands are run exactly as the page prints them, with one addition:
  * `--no-browser` on `dh login`, since the person's browser here is the
  * journey's own Chrome, sent to the address `dh` prints.
+ *
+ * A second journey: a developer on Get started of their hosted
+ * environment, with a provider chosen, picks **On my machine** before
+ * pasting a `localhost` address there. It opens their own local
+ * environment on its Get started, with the same way and provider, the
+ * first time and every time after, and writes nothing of the hosted one;
+ * the environment menu leads back to it. Proven a layer down: the search
+ * it keeps, its refusal said, and where it is offered
+ * (`apps/web/test/app/SetupTarget.test.ts`).
  */
 import { expect } from "e2e";
 import { Effect, Schema } from "effect";
@@ -98,7 +107,7 @@ browserJourney(
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
         yield* confirmOnPage(page, email);
-        yield* page.says("Waiting for a webhook…", "30 seconds");
+        yield* page.says("Connect your first webhook", "30 seconds");
         const production = yield* page.address;
         const trigger = 'button[aria-label^="Environment:"]';
 
@@ -125,7 +134,7 @@ browserJourney(
           address,
         )?.[1];
         expect(environment).toBeDefined();
-        yield* page.says("Waiting for a webhook…", "30 seconds");
+        yield* page.says("Connect your first webhook", "30 seconds");
         // The live region starts empty. Presence can answer after the
         // setup page is already waiting for a webhook.
         expect(
@@ -134,6 +143,8 @@ browserJourney(
 
         // A webhook, sent with the command the page shows, to this
         // environment's own address.
+        yield* page.click('a[href*="way=curl"]');
+        yield* page.says("Waiting for a webhook…");
         const curl = yield* page.shows(
           "[data-step=send] [data-slot=command] pre",
         );
@@ -298,4 +309,94 @@ browserJourney(
       }),
     ),
   { timeout: 180_000 },
+);
+
+browserJourney(
+  "a developer on a hosted environment picks On my machine, lands on their own local environment's Get started with the provider kept, and the menu leads back",
+  (page) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const hosted = yield* HostedStack;
+        const email = yield* (yield* Accounts).next;
+
+        yield* page.navigate(`${hosted.webUrl}/app/sign-up`);
+        yield* page.says("Create your account");
+        yield* submit(page, { name: "Ines", email, password: Owner.password });
+        yield* confirmOnPage(page, email);
+        yield* page.says("Connect your first webhook", "30 seconds");
+        const production = /^\/app\/env\/(env_[0-9A-Z]{26})\/setup/.exec(
+          yield* page.address,
+        )?.[1];
+        expect(production).toBeDefined();
+
+        /** On my machine, from this environment's Get started with `provider`. */
+        const onMyMachine = (provider: "polar" | "stripe") =>
+          Effect.gen(function* () {
+            yield* page.navigate(
+              `${hosted.webUrl}/app/env/${production}/setup?way=provider&provider=${provider}`,
+            );
+            yield* page.says("App on localhost?", "30 seconds");
+            const before = (yield* page.requests).length;
+            yield* page.click("[data-slot=on-my-machine]");
+            const address = yield* eventually(
+              Effect.flatMap(page.address, (at) =>
+                holds(
+                  "the local environment's Get started",
+                  at,
+                  (here) =>
+                    !here.startsWith(`/app/env/${production}`) &&
+                    /^\/app\/env\/env_[0-9A-Z]{26}\/setup\?/.test(here),
+                ),
+              ),
+              { what: "the local environment to open", within: "30 seconds" },
+            );
+            const url = new URL(address, hosted.webUrl);
+            // Provider is the default way and the router omits defaults.
+            expect([...url.searchParams]).toEqual([["provider", provider]]);
+            // Opening it wrote one thing: the local environment, made or
+            // found. Nothing of the hosted one.
+            const writes = (yield* page.requests)
+              .slice(before)
+              .filter(({ method }) => method !== "GET" && method !== "HEAD");
+            expect(writes.map(({ method }) => method)).toEqual(["POST"]);
+            expect(
+              new URL(writes[0]?.url ?? "", hosted.apiUrl).pathname,
+            ).toMatch(/\/workspaces\/[^/]+\/environments\/local$/);
+            // Get started of the local one, which does not offer it again,
+            // and the bar names it.
+            yield* page.shows(
+              provider === "polar"
+                ? "[data-slot=provider-form]"
+                : "[data-slot=connect-form]",
+            );
+            yield* page.says("dh listen");
+            yield* page.shows("[data-slot=machine-status]:not(:empty)");
+            expect(yield* page.visible("[data-slot=setup-target]")).toBe(false);
+            return /^\/app\/env\/(env_[0-9A-Z]{26})\//.exec(address)?.[1];
+          });
+
+        const first = yield* onMyMachine("polar");
+        expect(first).toBeDefined();
+        expect(first).not.toBe(production);
+
+        // The menu leads back to the hosted environment.
+        yield* page.click('button[aria-label^="Environment:"]');
+        yield* page.says("Hosted");
+        yield* page.click(
+          `[data-menu=environments] a[href$="/env/${production}"]`,
+        );
+        yield* eventually(
+          Effect.flatMap(page.address, (at) =>
+            holds("production", at, (here) =>
+              here.startsWith(`/app/env/${production}`),
+            ),
+          ),
+          { what: "production to open", within: "15 seconds" },
+        );
+
+        // Asked again, it opens the same one, with this provider.
+        expect(yield* onMyMachine("stripe")).toBe(first);
+      }),
+    ),
+  { timeout: 120_000 },
 );

@@ -7,15 +7,23 @@
  *
  * Everything is read from the sources' overview (`SourcesOverview`), which
  * says how routing verifies a source, its secret's last four, and the
- * day's verdicts. The preset says what its secret is called, what it looks
- * like and where it is found at the provider. A source written out as a
- * pattern has no preset, and is told of in general words.
+ * day's verdicts, and from its newest requests. The preset says what its
+ * secret is called, what it looks like, where it is found at the provider
+ * and where the address goes there. A source written out as a pattern has
+ * no preset, and is told of in general words.
+ *
+ * A test event is signed by Durablehooks with the source's own secret, so
+ * it passes whatever the provider was given: it never marks a step done.
+ * The overview's counts include test events, so the steps are read from
+ * the newest requests, where each says whether it is one.
  *
  * Pure, so every case is a row in a table.
  */
 import type { SourceOverview, SourceVerify } from "@durablehooks/api/Sources";
+import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { titles } from "@durablehooks/signatures/domain/Patterns";
-import type { DateTime } from "effect";
+import * as Presets from "@durablehooks/signatures/domain/Presets";
+import { DateTime, Schema } from "effect";
 import * as Format from "#lib/format";
 
 /** How a source verifies, after its name: `Verifies as Stripe`. */
@@ -62,7 +70,13 @@ export const alertOf = (source: SourceOverview): Alert | undefined => {
     return { _tag: "Unsecured" };
   }
   const { counts } = source;
-  if (counts.failed > 0 && counts.verified === 0) {
+  // A rejection that preceded setup is still held. It says nothing about
+  // whether requests can verify with the secret the person just entered.
+  const beforeSetup =
+    source.lastFailure !== null &&
+    DateTime.toEpochMillis(source.lastFailure.at) <
+      DateTime.toEpochMillis(source.secret.setAt);
+  if (counts.failed > 0 && counts.verified === 0 && !beforeSetup) {
     return { _tag: "Failing", failed: counts.failed };
   }
   if (source.heldNow.count > 0) {
@@ -133,10 +147,17 @@ export const previousText = (
 // The steps.
 
 /**
+ * The newest of a source's requests that its sender sent: the first that
+ * is not a test event, of the newest first.
+ */
+export const fromSender = (
+  recent: ReadonlyArray<RequestListEntry>,
+): RequestListEntry | undefined => recent.find((request) => !request.test);
+
+/**
  * One step of connecting a source's provider: an imperative title, and
- * whether it is done. What a step needs is on the screen already (the
- * address under the source's name, the secret's form), so a step says
- * nothing more.
+ * whether it is done. What an open step needs (the address and where it
+ * goes, the secret's form) is drawn under its title.
  */
 export interface Step {
   /** Stable, for a key and a test. */
@@ -146,36 +167,57 @@ export interface Step {
 }
 
 /**
- * The steps that connect a verifying source's provider, in order:
+ * The steps that connect a verifying source's provider, in order, from
+ * the source and its newest requests (newest first):
  *
- * 1. The address added at the provider: done once a webhook has come
- *    from the source (in the last day, or ever failed).
+ * 1. The address added at the provider: done once a webhook its sender
+ *    sent has arrived, whatever its verdict.
  * 2. The secret set: done once it has one.
- * 3. A webhook verified: done once one was, in the last day.
+ * 3. A webhook from its sender verified.
+ *
+ * A test event marks neither the first nor the last done: it was sent by
+ * Durablehooks, and signed with the very secret it is checked with.
  */
-export const steps = (source: SourceOverview): ReadonlyArray<Step> => {
-  const verify = source.verify;
-  const arrived =
-    source.counts.received > 0 ||
-    source.lastFailure !== null ||
-    source.heldNow.count > 0;
+export const steps = (
+  source: SourceOverview,
+  recent: ReadonlyArray<RequestListEntry>,
+): ReadonlyArray<Step> => {
+  const provider = providerOf(source.verify);
+  const sent = recent.filter((request) => !request.test);
   return [
     {
       id: "address",
-      title: `Add this address at ${providerOf(verify)}`,
-      done: arrived,
+      title: `Add this address at ${provider}`,
+      done: sent.length > 0,
     },
     {
       id: "secret",
-      title: `Set the ${secretLabel(verify).toLowerCase()}`,
+      title: `Set the ${secretLabel(source.verify).toLowerCase()}`,
       done: source.secret !== null,
     },
     {
       id: "verified",
-      title: "Receive a verified webhook",
-      done: source.counts.verified > 0,
+      title: `Receive a verified webhook from ${provider}`,
+      done: sent.some((request) => request.verification?.status === "verified"),
     },
   ];
+};
+
+const isPresetName = Schema.is(Presets.PresetName);
+
+/**
+ * Where at the provider the address goes, as a line under the address:
+ * `In Stripe: Developers, Webhooks, Add destination`. `undefined` where no
+ * one place says it: a source written out as a pattern, or a preset for a
+ * standard many senders follow.
+ */
+export const addressWhere = (
+  verify: SourceVerify | null,
+): string | undefined => {
+  const preset = verify?.preset ?? null;
+  if (preset === null || !isPresetName(preset.name)) return undefined;
+  const at = Presets.presetOf(preset.name).addressAt;
+  return at === undefined ? undefined : `In ${preset.title}: ${at}`;
 };
 
 /**
@@ -279,14 +321,14 @@ export type Fix = "verify" | "secret" | "open" | "route";
  * alike.
  */
 export interface Standing {
-  readonly tone: "success" | "destructive" | "none";
+  readonly tone: "success" | "destructive" | "warning" | "none";
   readonly label: string;
   readonly fix: Fix | null;
 }
 
 export const standing = (source: SourceOverview): Standing => {
   if (!source.inRouting) {
-    return { tone: "none", label: "Not in routing", fix: "route" };
+    return { tone: "none", label: "Not connected", fix: "route" };
   }
   if (source.verify === null) {
     return { tone: "none", label: "Not verified", fix: "verify" };
@@ -294,18 +336,37 @@ export const standing = (source: SourceOverview): Standing => {
   const alert = alertOf(source);
   switch (alert?._tag) {
     case undefined:
-      return { tone: "success", label: "Verified", fix: null };
+      // These totals include our own test events, so they only tell us
+      // which rule is enabled. A provider event is evidence separately.
+      return source.verify.mode === "report"
+        ? { tone: "none", label: "Report only", fix: null }
+        : { tone: "success", label: "Enforced", fix: null };
     case "Unsecured":
       return { tone: "destructive", label: "No secret", fix: "secret" };
     case "Failing":
       return { tone: "destructive", label: "Failing", fix: "open" };
     case "Held":
       return {
-        tone: "destructive",
+        tone: "warning",
         label: `Held ${Format.capped(alert)}`,
         fix: "open",
       };
   }
+};
+
+/**
+ * Only the detail page knows which requests came from outside the test
+ * tool. Until that read completes, keep the configured policy. A failing
+ * or held source still needs attention even if it verified once.
+ */
+export const standingWhileSetUp = (
+  standing: Standing,
+  steps: ReadonlyArray<Step> | undefined,
+): Standing => {
+  if (standing.fix !== null || steps === undefined) return standing;
+  return steps.some((step) => step.id === "verified" && step.done)
+    ? { tone: "success", label: "Verified", fix: null }
+    : { tone: "none", label: "Awaiting verification", fix: null };
 };
 
 /**
@@ -317,7 +378,7 @@ export const fixWords = (fix: Fix, room: "short" | "whole"): string => {
     case "verify":
       return room === "short" ? "Set up" : "Set up verification";
     case "secret":
-      return "Set its secret";
+      return "Set secret";
     case "open":
       return "Open";
     case "route":

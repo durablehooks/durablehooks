@@ -70,25 +70,54 @@ Select a handler with `dh dev` first. Agents can list events, read examples,
 trigger, run scenarios, inspect and replay. A local tool cannot change the
 handler address.
 
-Before connecting a custom source, [configure and test sender authentication](/docs/local-development#receive-real-webhooks).
-A destination signature alone cannot verify the original sender.
-The example assumes `billing` already enforces verification.
+## Connect your provider
+
+Choose a test environment and check it with `dh whoami`. For Stripe, use
+the provider name to require a Stripe signature on every request. If
+`dh connect --help` doesn't list Stripe, use **Get started** in the
+[dashboard](/app) until you update the CLI.
 
 ```bash
-dh environments local --json
-dh connect custom --source billing --url https://example.com/billing
-dh trigger billing --hosted --data @sample.json --wait --json
+dh whoami
+dh connect stripe --destination billing --url https://example.com/billing
+```
+
+Register the returned URL with Stripe in a sandbox. Durablehooks holds
+incoming webhooks until you enter the endpoint's signing secret in the
+terminal. Replace the example URL with your own handler before connecting.
+
+```bash
+dh secrets set stripe
+```
+
+Send a test event to your connected app, then open its timeline.
+
+```bash
+dh trigger stripe invoice.paid --hosted --wait --json
 dh timeline <request-id> --summary --json
 dh attempt <delivery-id> <attempt-id>
 dh deliveries count --status failed
-dh deliveries replay <delivery-id> --json
 dh deliveries get <delivery-id> --json
 ```
 
-Confirm your environment with `dh whoami` or use `-e <environment>`.
-A custom connection returns an ingress address to register with the sender
-and leaves sender verification to you. A test on a managed source reaches
-its real destinations.
+Tests reach the source's real destinations. After fixing a failed delivery,
+confirm the endpoint and check for side effects before running
+`dh deliveries replay <delivery-id> --json`.
+
+Use `--source` to name a second source from the same provider. Use
+`--destination` to name a different endpoint. Omit `--url` and `--listen`
+to reuse a destination by name.
+
+For another sender, choose a [signing method](/docs/verifying-signatures#providers).
+
+```bash
+dh connect custom --source analytics --verify standard-webhooks --destination events --url https://example.com/events
+```
+
+The route and its check take effect together. An existing source must
+already enforce that method. Use `--verify none` only if your app
+authenticates requests or the source already has its own check. This adds
+no check and leaves existing checks in place.
 
 `dh trigger --wait` observes the first attempt on each new delivery for
 up to 12 seconds per delivery. The command exits 1 when there are no
@@ -247,8 +276,16 @@ change routing and send events to real destinations.
    For manual setup use `connect_provider`, finish in the provider console
    and use `dh secrets set` in a terminal. For unattended registration set
    `register` to true with the provider token configured in the server
-   process. Keep secrets out of chat. `connect_custom` adds a route without
-   setting up verification.
+   process. Keep secrets out of chat.
+
+   For a custom source, check `tools/list` **before connecting**. If
+   `connect_custom` doesn't require `verify`, use **Get started** in the
+   [dashboard](/app). CLI 0.0.3 drops this argument, so the hosted API
+   refuses the request. With an updated CLI, pass a preset such as
+   `"stripe"` and confirm the result includes
+   the same `verify` value. Requests are held until the developer sets the
+   secret in a terminal. Choose `"none"` only with approval to add no check.
+
 3. Choose a test event from `list_connections`. Run `test_connection` with
    `source` and `event`, then `get_delivery` with a returned `deliveryId`.
 
@@ -305,6 +342,8 @@ dh tail --json                          # one event per line, for a script
 
 dh requests list                        # newest first, 50 at a time
 dh requests list --source stripe --since 24h
+dh requests list --source stripe --origin sender --verification verified --limit 1
+dh requests list --origin test          # generated test events only
 dh requests list --deliveries failed    # or pending, or none
 dh requests list --verification failed  # or verified, or none (not checked)
 dh requests list --field data.object.amount  # a field of each JSON body, up to three

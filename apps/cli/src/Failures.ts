@@ -93,9 +93,11 @@ export const heldNotReplayed = (id: string): string =>
  * address the cloud does not send to.
  */
 export const destinationRefused = (
-  error: Pick<InvalidDestination, "destination" | "field" | "message">,
+  error: Pick<InvalidDestination, "destination" | "field" | "message" | "kind">,
 ): string =>
-  `Routing refused (unchanged):\ndestinations.${error.destination}.${error.field}: ${error.message}`;
+  error.kind === "this-machine"
+    ? "Durablehooks cannot reach localhost from the cloud. Use your local environment, add --listen to dh connect and run dh listen, or supply a public URL."
+    : `Routing refused (unchanged):\ndestinations.${error.destination}.${error.field}: ${error.message}`;
 
 /**
  * What a refusal for the workspace's plan is answered with: the API's own
@@ -243,7 +245,11 @@ export const handled = <A, R>(
       SetupError: (error) => exitWith(error.message),
       InvalidConnection: (error) => exitWith(error.message),
       SourceExists: (error) => exitWith(error.message),
-      DestinationExists: (error) => exitWith(error.message),
+      // The server message can include a destination's private URL.
+      DestinationExists: (error) =>
+        exitWith(
+          `Destination ${error.name} already uses a different URL or delivery method. Choose another name with --destination, or reuse the existing destination by omitting --url and --listen.`,
+        ),
       InvalidDestination: (error) => exitWith(destinationRefused(error)),
       InvalidField: (error) => exitWith(error.message),
       InvalidSearch: (error) => exitWith(error.message),

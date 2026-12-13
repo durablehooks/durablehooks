@@ -1,6 +1,6 @@
 /** A stdio server bound to one dh environment. Only expose setup and delivery
  * summaries. In particular, never offer raw requests, responses, keys or tokens. */
-import { ConnectPayload } from "@durablehooks/api/Connections";
+import { ConnectTarget } from "@durablehooks/api/Connections";
 import {
   Approval,
   Intent,
@@ -24,12 +24,14 @@ import {
   Schema,
 } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
+import * as NextCommand from "../NextCommand.ts";
 import * as DeliveryResult from "../DeliveryResult.ts";
 import * as DevelopmentTools from "../DevelopmentTools.ts";
 import { Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import {
   clientFor,
+  dh,
   environmentOf,
   sessionEnded,
   target,
@@ -37,7 +39,12 @@ import {
   whereLine,
 } from "../Dh.ts";
 import { version } from "../Version.ts";
-import { setupInput } from "./Connections.ts";
+import {
+  connectError,
+  noCheck,
+  setupInput,
+  Verification,
+} from "./Connections.ts";
 
 const tools = Toolkit.make(
   Tool.make("list_deliveries", {
@@ -121,7 +128,7 @@ const tools = Toolkit.make(
     description:
       "Use authorize_provider for browser sign-in. For manual or unattended setup create a verified source. Omit url for an existing destination. By default return manual setup steps. With explicit approval register=true creates a remote webhook using a preconfigured provider token. Supply repository (owner/repo) for GitHub or sandbox (true or false) for Polar. Never ask for credentials in chat.",
     parameters: Schema.Struct({
-      ...ConnectPayload.fields,
+      ...ConnectTarget.fields,
       provider: Setup.fields.provider,
       repository: Setup.fields.repository,
       sandbox: Setup.fields.sandbox,
@@ -134,10 +141,15 @@ const tools = Toolkit.make(
     success: Schema.Struct({
       environmentId: EnvironmentId,
       version: Schema.Number,
+      verify: Verification,
+      next: Schema.optionalKey(Schema.String),
     }),
     description:
-      "Route a source to a new URL or existing destination. Verify sender authentication before connecting. This tool cannot configure it. Use connect_provider for Polar or GitHub.",
-    parameters: ConnectPayload,
+      "Route a source to a new URL or existing destination. Give verify, the sender's signing preset, to hold webhooks unless they carry a valid signature; a new source is held entirely until its secret is set. A source already routed must already enforce that preset, or this is refused. Only choose none with explicit permission to add no check. It preserves existing checks. The app must authenticate unchecked senders. Use connect_provider for Polar or GitHub. Never ask for a signing secret in chat.",
+    parameters: Schema.Struct({
+      ...ConnectTarget.fields,
+      verify: Verification,
+    }),
   }),
   Tool.make("test_connection", {
     failure: Schema.String,
@@ -170,6 +182,12 @@ const safeError = (error: unknown) => {
   // DestinationExists includes the existing URL, which may contain a key.
   if (Predicate.isTagged(error, "DestinationExists"))
     return "This destination already points elsewhere. Choose a new name or omit the URL to reuse it.";
+  if (
+    Predicate.isTagged(error, "InvalidDestination") &&
+    Predicate.hasProperty(error, "kind") &&
+    error.kind === "this-machine"
+  )
+    return "Use the developer's local environment with via set to listen and run dh listen, or supply a public URL.";
   if (Predicate.isTagged(error, "DestinationNotFound"))
     return "Provide a URL for a new destination.";
 
@@ -229,6 +247,18 @@ export const mcp = Command.make(
     const apiUrl = where.api.url;
     const api = yield* clientFor(apiUrl, tokenOf(where.credential));
     const environmentId = yield* environmentOf(where);
+    const next = NextCommand.forEnvironment(environmentId, yield* dh);
+    const secretHint = (source: string) => {
+      const command = next.setSecret(source);
+      return (
+        (command === undefined
+          ? next.manual
+          : `If the secret is missing, run ${command} in a terminal.`) +
+        " Never paste a signing secret into chat."
+      );
+    };
+    const onMachine =
+      "Before sending, have the developer load the destination signing secret privately from Connections if their app verifies Durablehooks signatures, then run dh listen in this environment.";
     const changed = Console.error(whereLine(apiUrl, environmentId));
     const params = { environmentId };
     const sources = api.sources.list({ params });
@@ -311,21 +341,36 @@ export const mcp = Command.make(
           Effect.tap(() => changed),
           Effect.map((r) => ({
             ...r,
-            ...(r.registered
+            ...(r.registered && input.via !== "listen"
               ? {}
               : {
-                  next:
-                    "Run dh secrets set " +
-                    r.source +
-                    " in a terminal. Never paste a signing secret into chat.",
+                  next: [
+                    !r.registered && secretHint(r.source),
+                    input.via === "listen" && onMachine,
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
                 }),
           })),
           Effect.mapError(safeError),
         ),
-      connect_custom: (payload) =>
-        api.routing.connect({ params, payload }).pipe(
+      connect_custom: ({ verify, ...target }) =>
+        api.routing.connect({ params, payload: { target, verify } }).pipe(
+          Effect.mapError(connectError),
           Effect.tap(() => changed),
-          Effect.map((r) => ({ environmentId, version: r.version })),
+          Effect.map((r) => ({
+            environmentId,
+            version: r.version,
+            verify,
+            next: [
+              verify === "none"
+                ? noCheck
+                : NextCommand.held(verify) + " " + secretHint(target.source),
+              target.via === "listen" && onMachine,
+            ]
+              .filter(Boolean)
+              .join(" "),
+          })),
           Effect.mapError(safeError),
         ),
       test_connection: ({ source, event }) =>

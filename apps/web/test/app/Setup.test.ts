@@ -262,12 +262,12 @@ describe("sending the first webhook", () => {
     ],
     ["standard-webhooks", null],
   ] as const)("%s: where its address goes", (name, addressAt) => {
-    expect(Setup.providerOf(name).addressAt).toBe(addressAt);
+    expect(Setup.providerOf(name)?.addressAt).toBe(addressAt);
   });
 
-  test("an address that names no provider known chooses the first", () => {
-    expect(Setup.providerOf("nope").name).toBe("stripe");
-    expect(Setup.providerOf(undefined).name).toBe("stripe");
+  test("an unknown or absent provider leaves the choice open", () => {
+    expect(Setup.providerOf("nope")).toBeUndefined();
+    expect(Setup.providerOf(undefined)).toBeUndefined();
   });
 });
 

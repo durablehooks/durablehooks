@@ -24,12 +24,27 @@ A held webhook is kept like any other: you can read it, see why it failed,
 and once its source's secret is right, [check it again](#checking-again)
 to deliver it.
 
+Your app may also check a signature on each delivery. For a verified
+Stripe webhook, Durablehooks makes `Stripe-Signature` fresh at each
+attempt, so the Stripe SDK's check passes with the Stripe endpoint's
+signing secret. Only the [Durablehooks signature](/docs/signed-deliveries),
+checked with the destination signing secret, shows that a delivery came
+from Durablehooks. Use either check, or both.
+
 ## Turning it on for a source
 
-How a source verifies is part of its routing, which is set from the
-config file with `dh apply`: the dashboard cannot change it yet (see
-[Routing](/docs/routing#setting-routing)). Name the provider under
-`sources`:
+When you connect a new source, pick the provider in **Get started** or
+a signing method under **Connections** → **New connection** → **Other provider**.
+For Stripe, [connect from the CLI](/docs/cli#connect-your-provider) with `dh connect stripe --url https://example.com/webhooks`.
+Until you [set the secret](#setting-the-secret), the source holds incoming events.
+
+**Enforced** in Connections or Overview describes a rule. **Verified**
+on the request means the signature passed. A **Test** event checks your
+handler. Send an event from the provider to verify the full setup.
+
+To change an existing check or define your own, use a [routing file](/docs/routing#setting-routing).
+Include the rest of your routing when applying a file. This example starts
+with an empty environment.
 
 ```ts [durablehooks.config.ts]
 import { defineConfig } from "durablehooks/config";
@@ -145,17 +160,30 @@ with the rest.
 ## Setting the secret
 
 Open **Connections**, then the source under **Sources**, to reach its
-screen. The address to give the provider is under the source's name, with
-a button to copy it. **Connect Stripe** lists the steps, each marked done
-as the environment sees it happen: **Add this address at Stripe**; **Set
-the signing secret**; **Receive a verified webhook**. Once all three are
-done, the steps go.
+screen. Until it is connected, **Connect Stripe** comes first, with what
+each step needs under it:
 
-Paste the secret into the card beside them, named as the provider names
-it (**Signing secret** for Stripe), and choose **Set secret**. The ⓘ
-beside the field's name says where the provider shows it. It is checked
-first: a secret the provider's scheme cannot use is refused, such as a
-Standard Webhooks secret that is not base64 after `whsec_`.
+1. **Add this address at Stripe**: the address, with a button to copy
+   it, and where it goes at the provider (for Stripe, **In Stripe:
+   Developers, Webhooks, Add destination**).
+2. **Set the signing secret**: paste the secret, named as the provider
+   names it, under where the provider shows it, and choose **Set
+   secret**. It is checked first: a secret the provider's scheme cannot
+   use is refused, such as a Standard Webhooks secret that is not base64
+   after `whsec_`.
+3. **Receive a verified webhook from Stripe**: the step waits for one,
+   or shows why the newest one from Stripe failed.
+
+Each step is marked done as the environment sees it happen, and once all
+three are, the steps go and the address sits under the source's name. A
+test event never marks a step done: Durablehooks signs it with the secret
+you set, so it passes whatever Stripe was given. **Last from Stripe**
+is the newest webhook Stripe sent, never a test event, with its verdict;
+it opens that request's timeline. Once it is verified, it also shows your
+app's response for each connected destination, and **Replay delivery**
+for one that failed.
+
+Once a secret is set, its card is beside the facts, to roll or remove.
 
 A provider's secret is never shown again, here or anywhere: the screen
 shows only its last four characters and when it was set (**Ending 9f2c ·
@@ -220,7 +248,7 @@ do behind the ⓘ beside it:
 
 | Reason                       | What it says                                                         | What to do                                                                                                                                                            |
 | ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No secret                    | The source verifies and has no secret.                               | Set the source's secret.                                                                                                                                              |
+| No secret                    | No signing secret was configured for this check.                     | Set the source's secret.                                                                                                                                              |
 | A missing header             | No stripe-signature header. Is this sender Stripe?                   | Make sure the provider is what sends to this address, and that it signs what it sends (GitHub and GitLab sign only once the webhook has a secret).                    |
 | A header that cannot be read | The stripe-signature header could not be read as Stripe writes it: … | The sender does not sign as that provider does: check the source's `verify` names the right one.                                                                      |
 | Signed too long ago          | Signed 10 minutes before it arrived; 5 minutes allowed.              | A webhook sent again from a saved copy carries its old time and cannot pass: have the provider send it again. A time in the future means the sender's clock is ahead. |
@@ -311,7 +339,9 @@ your own sets it in `timestamp`.
 
 **Send test event** on a source's screen sends a webhook that Durablehooks
 signs with the source's own secret, as its provider would, so you can see
-the whole path work with nothing set up at the provider. For Stripe,
+the whole path work with nothing set up at the provider. It is offered once
+the source has a secret to sign with, and it is marked **Test** wherever
+it is shown. For Stripe,
 GitHub, Polar and Shopify choose one of their events under **Event**: each is
 built with fresh identifiers, as that provider shapes it. Any other
 source is sent a small sample.
@@ -355,12 +385,17 @@ dh trigger stripe payment_intent.succeeded
 dh trigger stripe invoice.paid --fault stale
 
 dh requests list --verification failed    # or verified, or none
+dh requests list --origin sender --verification verified   # from the sender, signature passed
 dh requests verify req_01...              # check one held webhook again
 dh requests verify --failed --source stripe
 
 dh verify --as stripe --secret-env STRIPE_WEBHOOK_SECRET \
   -H "stripe-signature: t=...,v1=..." -d @event.json --at 2026-12-01T12:00:00Z
 ```
+
+`--origin sender` leaves out test events but not failed signatures, so
+pair it with `--verification`. If `dh requests list --help` doesn't list
+`--origin`, upgrade the CLI.
 
 A secret is never given as an argument, so it never lands in your shell's
 history. `dh verify` needs no account: it runs the service's own check on

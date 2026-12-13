@@ -419,7 +419,7 @@ export const OverviewPageNoDeps = Html.component({
                   )
                   .children(
                     alert._tag === "Unsecured"
-                      ? "Set its secret"
+                      ? "Set secret"
                       : `Open ${source.name}`,
                   ),
               })

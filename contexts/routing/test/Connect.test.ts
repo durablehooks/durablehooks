@@ -177,6 +177,136 @@ describe("connect", () => {
   });
 });
 
+describe("connect with verify", () => {
+  const routing = decode({
+    destinations: {
+      billing: { url: "https://billing.example.com/in" },
+      app: { url: "https://app.example.com/webhooks" },
+    },
+    connections: [
+      { source: "stripe", destination: "billing" },
+      { source: "open", destination: "app" },
+      { source: "watched", destination: "app" },
+    ],
+    sources: {
+      stripe: { verify: "stripe" },
+      watched: { verify: { as: "stripe", mode: "report" } },
+    },
+  });
+  const refusedAsInUse = (result: ReturnType<typeof connect>) =>
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "SourceExists",
+    });
+
+  test("a new source enforces the preset in the same write as its route, and nothing else changes", () => {
+    const connected = Result.getOrThrow(
+      connect(
+        routing,
+        request({
+          source: "orders",
+          verify: "shopify",
+          destination: "shop",
+          url: "https://shop.example.com/hooks",
+        }),
+      ),
+    );
+
+    const before = plain(routing);
+    const after = plain(connected.definition);
+    expect(after.sources).toEqual({
+      ...before.sources,
+      orders: { verify: "shopify" },
+    });
+    expect(after.connections).toEqual([
+      ...before.connections,
+      { source: "orders", destination: "shop" },
+    ]);
+    expect(after.destinations).toEqual({
+      ...before.destinations,
+      shop: { url: "https://shop.example.com/hooks" },
+    });
+    expect(connected.verification).toEqual({
+      name: request({ source: "orders", destination: "shop" }).source,
+      verify: "shopify",
+    });
+  });
+
+  test("a source that already enforces the same preset gains only the connection", () => {
+    const connected = Result.getOrThrow(
+      connect(
+        routing,
+        request({ source: "stripe", verify: "stripe", destination: "app" }),
+      ),
+    );
+
+    expect(connected.verification).toBeUndefined();
+    expect(plain(connected.definition).sources).toEqual(plain(routing).sources);
+    expect(connected.connection).toMatchObject({
+      source: "stripe",
+      destination: "app",
+    });
+  });
+
+  test("an unverified source, another preset, or report mode is refused and never overwritten", () => {
+    for (const asked of [
+      { source: "open", verify: "stripe", destination: "app" },
+      { source: "stripe", verify: "github", destination: "billing" },
+      { source: "watched", verify: "stripe", destination: "billing" },
+    ]) {
+      const result = connect(routing, request(asked));
+      refusedAsInUse(result);
+      expect(Result.isFailure(result) && result.failure.message).toContain(
+        `enforce ${asked.verify}`,
+      );
+    }
+  });
+
+  test("provider setup's exclusive reservation is refused over a source a person connected", () => {
+    const connected = Result.getOrThrow(
+      connect(
+        routing,
+        request({ source: "sales", verify: "polar", destination: "app" }),
+      ),
+    ).definition;
+
+    refusedAsInUse(
+      connect(
+        connected,
+        request({
+          source: "sales",
+          verify: "polar",
+          exclusive: true,
+          destination: "app",
+        }),
+      ),
+    );
+  });
+
+  test("connecting a verified source without verify keeps its preset", () => {
+    const connected = Result.getOrThrow(
+      connect(routing, request({ source: "stripe", destination: "app" })),
+    );
+
+    expect(plain(connected.definition).sources).toEqual(plain(routing).sources);
+  });
+
+  test("a refused destination adds no verification either", () => {
+    const result = connect(
+      routing,
+      request({
+        source: "orders",
+        verify: "shopify",
+        destination: "billing",
+        url: "https://elsewhere.example.com/in",
+      }),
+    );
+
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "DestinationExists",
+    });
+  });
+});
+
 describe("Added", () => {
   const connection = (source: string, destination: string) =>
     Schema.decodeUnknownSync(RoutingDefinition)({

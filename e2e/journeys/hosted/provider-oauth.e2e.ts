@@ -76,12 +76,20 @@ for (const provider of ["github", "polar"] as const) {
           receiver,
         );
 
-        yield* page.navigate(path + "/connections");
-        yield* page.shows("[data-slot=new-connection]");
-        yield* press(page, "New connection");
-        yield* page.click(
-          "[data-slot=connect-dialog] button[data-provider=" + provider + "]",
-        );
+        if (provider === "polar") {
+          yield* page.navigate(path + "/setup");
+          yield* page.says("Connect your first webhook");
+          yield* page.click(
+            "[data-slot=provider-picker] a[data-provider=polar]",
+          );
+        } else {
+          yield* page.navigate(path + "/connections");
+          yield* page.shows("[data-slot=new-connection]");
+          yield* press(page, "New connection");
+          yield* page.click(
+            "[data-slot=connect-dialog] button[data-provider=github]",
+          );
+        }
         yield* page.shows(
           provider === "github" ? "input[name=repo]" : "select[name=mode]",
         );

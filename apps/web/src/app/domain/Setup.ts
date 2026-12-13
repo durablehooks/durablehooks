@@ -69,9 +69,24 @@ export const providers: ReadonlyArray<Provider> = Presets.presetNames.map(
   },
 );
 
-/** The provider the address names, or the first when it names none known. */
-export const providerOf = (name: string | undefined): Provider =>
-  providers.find((each) => each.name === name) ?? (providers[0] as Provider);
+/** Only a known choice can determine how an endpoint verifies. */
+export const providerOf = (name: string | undefined): Provider | undefined =>
+  providers.find((each) => each.name === name);
+
+/** A source that already belongs to routing keeps its own check. */
+export const verificationFor = (
+  routing: AppliedRouting | undefined,
+  source: string | null,
+): Presets.PresetName | "choose" | undefined => {
+  if (source === null) return "choose";
+  const definition = routing?.definition;
+  if (
+    Object.hasOwn(definition?.sources ?? {}, source) ||
+    definition?.connections.some((route) => route.source === source)
+  )
+    return undefined;
+  return providerOf(source)?.name ?? "choose";
+};
 
 // The steps.
 

@@ -4,6 +4,7 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
+import type { RequestOrigin } from "../domain/RequestOrigin.ts";
 import type { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
@@ -52,6 +53,7 @@ export class RequestRepository extends Context.Service<
       readonly notBefore: RequestId | undefined;
       readonly receivedSince?: DateTime.Utc | undefined;
       readonly source: string | undefined;
+      readonly origin?: RequestOrigin | undefined;
       readonly deliveries: DeliveriesFilter | undefined;
       readonly verification: VerificationFilter | undefined;
     }) => Effect.Effect<

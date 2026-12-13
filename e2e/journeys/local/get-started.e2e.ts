@@ -55,11 +55,17 @@ browserJourney(
         yield* page.says("No webhooks yet");
         yield* page.shows(sidebarLink);
         yield* page.click("main [data-slot=get-started] a");
-        yield* page.says("Waiting for a webhook…");
+        yield* page.says("Connect your first webhook");
         const setup = `/app/env/${environment}/setup`;
         expect((yield* page.address).startsWith(setup)).toBe(true);
         yield* page.says("Live");
 
+        // A provider starts verified setup. curl is an explicit sample.
+        yield* page.shows(
+          "[data-slot=provider-picker] a[data-provider=stripe]",
+        );
+        yield* page.click('a[href*="way=curl"]');
+        yield* page.says("Waiting for a webhook…");
         // The command it shows, run as shown.
         const command = yield* page.shows(
           "[data-step=send] [data-slot=command] pre",

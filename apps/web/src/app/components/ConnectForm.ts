@@ -1,7 +1,7 @@
 /**
  * Connecting one source to one destination from the dashboard, as Get
  * started's second step does it (and Connections, in a dialog): the
- * source (fixed, or a field), `→`, the address of the app, and **Connect**.
+ * source, how to check its signature and the address of the app.
  * It calls the API's connect endpoint (`api.routing.connect`), which adds
  * the destination when it is new and connects the source to it, merged
  * into the routing in force.
@@ -12,6 +12,10 @@
  * `app-2`, `app-3`. A destination for a machine (`via: "listen"`) is added
  * so, and its field suggests where an app listens on the machine.
  *
+ * How a new source is verified is the kit's Select, named `verify` so the
+ * form sends it, and required: nothing is assumed for a sender we do not
+ * know. Its Model holds only whether its list is open and what was picked.
+ *
  * The form is read when it is sent, as every form here is. A refusal's
  * message, which the API writes for a person, is shown as it is, by the
  * field it is about. What was connected is told to the screen (`Connected`),
@@ -19,18 +23,32 @@
  * page is Live, and otherwise read again by what this invalidates.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
+import { Select } from "@effect/ui-kit";
 import { Effect, Layer, Predicate, Schema } from "effect";
 import { cn } from "#lib/cn";
 import { Button } from "#ui/button";
 import { Code } from "#ui/code";
 import { inputVariants } from "#ui/input";
 import { Hint } from "#ui/label";
+import { TextLink } from "#ui/link";
+import {
+  SelectIcon,
+  SelectItem,
+  SelectItemIndicator,
+  SelectItemText,
+  SelectLabel,
+  SelectPopup,
+  SelectPositioner,
+  SelectTrigger,
+  SelectValue,
+} from "#ui/select";
 import { field } from "../domain/Form.ts";
 import * as Local from "../domain/Local.ts";
 import * as Setup from "../domain/Setup.ts";
-import { RoutingTag, unlessPushed } from "../queries/tags.ts";
+import { RoutingTag, unlessPushed, VerificationTag } from "../queries/tags.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 
@@ -38,23 +56,39 @@ import * as Failure from "../services/Failure.ts";
 const Field = Schema.Literals(["source", "url", "form"]);
 type Field = typeof Field.Type;
 
+const connected = {
+  source: Schema.String,
+  destination: Schema.String,
+  url: Schema.String,
+  verify: Schema.optionalKey(PresetName),
+};
+const isPreset = Schema.is(PresetName);
+
+/** The checks a new source can be given, and no check, last. */
+const methods = [
+  ...Setup.providers.map((preset) => ({
+    value: preset.name,
+    label: preset.title,
+  })),
+  { value: "unsigned", label: "Add no check" },
+];
+
 export const ConnectFormEvents = UiSchema.TaggedEnum({
   /** The source is connected to the destination, as routing now has it. */
-  Connected: {
-    source: Schema.String,
-    destination: Schema.String,
-    url: Schema.String,
-  },
+  Connected: connected,
 });
 
 export const ConnectFormMessage = UiSchema.TaggedEnum({
-  SubmittedConnect: { source: Schema.String, url: Schema.String },
-  SucceededConnect: {
+  SubmittedConnect: {
     source: Schema.String,
-    destination: Schema.String,
     url: Schema.String,
+    method: Schema.optionalKey(Schema.String),
   },
+  SucceededConnect: connected,
   FailedConnect: { field: Field, message: Schema.String },
+  RequestedOpenVerify: {},
+  RequestedCloseVerify: {},
+  PickedVerify: { value: Schema.NullOr(Schema.String) },
 });
 
 /** Which field an error of the connect endpoint is about. */
@@ -104,9 +138,7 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
   {
     args: {
       environmentId: EnvironmentId,
-      source: Schema.String,
-      destination: Schema.String,
-      url: Schema.String,
+      ...connected,
       via: Schema.NullOr(Schema.Literal("listen")),
       /** Routing has the destination already: it is named, not added. */
       existing: Schema.Boolean,
@@ -114,17 +146,31 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
       pushed: Schema.Boolean,
     },
     success: ConnectFormMessage,
-    invalidates: ({ pushed }) => unlessPushed(pushed, [RoutingTag]),
+    invalidates: ({ pushed, verify }) =>
+      verify === undefined
+        ? unlessPushed(pushed, [RoutingTag])
+        : [RoutingTag, VerificationTag],
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, source, destination, url, via, existing }) =>
+      return ({
+        environmentId,
+        source,
+        destination,
+        url,
+        via,
+        existing,
+        verify,
+      }) =>
         api.routing
           .connect({
             params: { environmentId },
-            payload: payloadOf({ source, destination, url, via, existing }),
+            payload: {
+              target: payloadOf({ source, destination, url, via, existing }),
+              verify: verify ?? "none",
+            },
           })
           .pipe(
             Effect.match({
@@ -133,6 +179,7 @@ export class ConnectDestination extends Command.Service<ConnectDestination>()(
                   source,
                   destination,
                   url,
+                  ...(verify === undefined ? {} : { verify }),
                 }),
               onFailure: (error) =>
                 ConnectFormMessage.FailedConnect({
@@ -151,6 +198,11 @@ export const ConnectFormNoDeps = Html.component({
     environmentId: EnvironmentId,
     /** The source to connect, fixed; `null` for a field to type it in. */
     source: Schema.NullOr(Schema.String),
+    /** Fixed for a known provider, chosen explicitly for a custom one.
+     * Omitted for the sample and for routes already configured. */
+    verify: Schema.optionalKey(
+      Schema.Union([PresetName, Schema.Literal("choose")]),
+    ),
     /** `listen`: the destination is added for a machine running `dh listen`. */
     via: Schema.NullOr(Schema.Literal("listen")),
     /** Routing's destinations now, so a name is reused or not taken. */
@@ -165,14 +217,28 @@ export const ConnectFormNoDeps = Html.component({
     error: Schema.NullOr(
       Schema.Struct({ field: Field, message: Schema.String }),
     ),
+    /** The list of checks is open. */
+    choosing: Schema.Boolean,
+    /** The check picked, `""` until one is. */
+    method: Schema.String,
   }),
   message: ConnectFormMessage,
   events: ConnectFormEvents,
   restore: false,
 }).make({
-  init: () => ({ error: null }),
+  init: () => ({ error: null, choosing: false, method: "" }),
   update: {
-    SubmittedConnect: ($, { source, url }) => {
+    SubmittedConnect: ($, { source, url, method }) => {
+      const verify = $.props.verify === "choose" ? method : $.props.verify;
+      if (
+        $.props.verify === "choose" &&
+        verify !== "unsigned" &&
+        !isPreset(verify)
+      ) {
+        return $.evolve({
+          error: { field: "form", message: "Choose how to verify." },
+        });
+      }
       const typed = ($.props.source ?? source).trim();
       const address = url.trim();
       const destination = Setup.destinationName($.props.destinations, address);
@@ -180,6 +246,7 @@ export const ConnectFormNoDeps = Html.component({
         ConnectDestination.make({
           environmentId: $.props.environmentId,
           source: typed,
+          ...(isPreset(verify) ? { verify } : {}),
           destination,
           url: address,
           via: $.props.via,
@@ -190,19 +257,28 @@ export const ConnectFormNoDeps = Html.component({
         }),
       );
     },
-    SucceededConnect: ($, connected) =>
+    SucceededConnect: ($, { source, destination, url, verify }) =>
       $.evolve({ error: null }).emit(
         ConnectFormEvents.Connected({
-          source: connected.source,
-          destination: connected.destination,
-          url: connected.url,
+          source,
+          destination,
+          url,
+          ...(verify === undefined ? {} : { verify }),
         }),
       ),
     FailedConnect: ($, { field: about, message }) =>
       $.evolve({ error: { field: about, message } }),
+    RequestedOpenVerify: ($) => $.evolve({ choosing: true }),
+    RequestedCloseVerify: ($) => $.evolve({ choosing: false }),
+    PickedVerify: ($, { value }) =>
+      $.evolve(
+        value === null
+          ? { choosing: false }
+          : { choosing: false, method: value },
+      ),
   },
   view: (h, model) => {
-    const { source, via } = h.props;
+    const { source, via, verify } = h.props;
     const connecting = h.isRunning(ConnectDestination);
     const errorOf = (about: Field) =>
       model.error !== null &&
@@ -216,49 +292,135 @@ export const ConnectFormNoDeps = Html.component({
         ConnectFormMessage.SubmittedConnect({
           source: field(entries, "source"),
           url: field(entries, "url"),
+          ...(verify === "choose" ? { method: field(entries, "verify") } : {}),
         }),
       )
       .children(
+        verify === "choose" &&
+          h.div.class(cn("mb-4 grid gap-1.5")).children(
+            Select(h, {
+              props: {
+                open: model.choosing,
+                value: model.method,
+                placeholder: "Choose…",
+                items: methods,
+                name: "verify",
+                required: true,
+                // The list drops under the field, as it does on a phone, and
+                // the dialog around it stays as it is: it is modal already.
+                alignItemWithTrigger: false,
+                align: "start",
+                sideOffset: 4,
+                modal: false,
+              },
+              onEmit: {
+                RequestedOpen: () => ConnectFormMessage.RequestedOpenVerify(),
+                RequestedClose: () => ConnectFormMessage.RequestedCloseVerify(),
+                Picked: ({ value: picked }) =>
+                  ConnectFormMessage.PickedVerify({
+                    value: typeof picked === "string" ? picked : null,
+                  }),
+                Settled: () => undefined,
+              },
+              view: (select) =>
+                h.div.class(cn("grid min-w-0 gap-1.5")).children(
+                  SelectLabel(h, select, {
+                    class: cn("mb-0 text-sm"),
+                  }).children("Verify with"),
+                  // The trigger is a block in a block, so the kit's hidden
+                  // input falls under it and the browser's "fill out this
+                  // field" points there, not at the label.
+                  h.div.children(
+                    SelectTrigger(h, select, {
+                      class: cn("flex w-full min-w-0"),
+                    }).children(SelectValue(h, select), SelectIcon(h, select)),
+                  ),
+                  SelectPositioner(h, select).children(
+                    SelectPopup(h, select).children(
+                      methods.map((method) =>
+                        SelectItem(h, select, { value: method.value })
+                          .key(method.value)
+                          .children(
+                            SelectItemText(h, select).children(method.label),
+                            SelectItemIndicator(h, select, {
+                              value: method.value,
+                            }),
+                          ),
+                      ),
+                    ),
+                  ),
+                ),
+            }),
+            Hint(h).children(
+              "Existing checks stay in place. If you add no check to a new source, authenticate the sender in your app. ",
+              TextLink(h, { href: "/docs/verifying-signatures" }).children(
+                "Custom HMAC or token",
+              ),
+            ),
+          ),
         h.div
           .class(
             cn(
-              "flex flex-wrap items-center gap-2 max-sm:flex-col max-sm:items-stretch",
+              "flex flex-wrap items-end gap-3 max-sm:flex-col max-sm:items-stretch",
             ),
           )
           .children(
             source === null
-              ? h.input
-                  .class(inputVariants({ class: cn("w-40 max-sm:w-full") }))
-                  .attrs({
-                    name: "source",
-                    "aria-label": "Source",
-                    placeholder: "stripe",
-                    "aria-invalid":
-                      model.error?.field === "source" ? "true" : undefined,
-                  })
-              : Code(h).attr("data-slot", "connect-source").children(source),
-            h.span
-              .attr("aria-hidden", "true")
-              .class(cn("text-muted-foreground max-sm:hidden"))
-              .children("→"),
-            h.input
-              .class(inputVariants({ class: cn("min-w-0 flex-1 basis-64") }))
-              .attrs({
-                name: "url",
-                inputmode: "url",
-                "aria-label": "Your app's URL",
-                placeholder:
-                  via === "listen"
-                    ? Local.exampleApp
-                    : "https://example.com/webhooks",
-                autocomplete: "off",
-                "aria-invalid":
-                  model.error?.field === "url" ? "true" : undefined,
-              }),
+              ? h.label
+                  .class(
+                    cn("grid w-40 gap-1.5 text-sm font-medium max-sm:w-full"),
+                  )
+                  .children(
+                    "Source",
+                    h.input.class(inputVariants()).attrs({
+                      name: "source",
+                      value: isPreset(verify) ? verify : undefined,
+                      required: "",
+                      placeholder: "billing",
+                      "aria-invalid":
+                        model.error?.field === "source" ? "true" : undefined,
+                    }),
+                  )
+              : Code(h, { class: cn("self-center max-sm:self-start") })
+                  .attr("data-slot", "connect-source")
+                  .children(source),
+            h.label
+              .class(
+                cn(
+                  "grid min-w-0 gap-1.5 text-sm font-medium sm:flex-1 sm:basis-60",
+                ),
+              )
+              .children(
+                "Destination URL",
+                h.input.class(inputVariants()).attrs({
+                  name: "url",
+                  required: "",
+                  inputmode: "url",
+                  placeholder:
+                    via === "listen"
+                      ? Local.exampleApp
+                      : "https://example.com/webhooks",
+                  autocomplete: "off",
+                  "aria-invalid":
+                    model.error?.field === "url" ? "true" : undefined,
+                }),
+              ),
             Button(h, {
               loading: connecting,
               props: { type: "submit" },
-            }).children(connecting ? "Connecting…" : "Connect"),
+            }).children(
+              connecting
+                ? source === null && verify !== undefined
+                  ? "Creating…"
+                  : "Connecting…"
+                : source === null && verify !== undefined
+                  ? "Create source"
+                  : "Connect",
+            ),
+          ),
+        isPreset(verify) &&
+          Hint(h, { class: cn("mt-2") }).children(
+            "Webhooks are held until you set the signing secret.",
           ),
         errorOf("source"),
         errorOf("url"),

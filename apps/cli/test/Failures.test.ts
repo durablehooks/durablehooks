@@ -39,6 +39,20 @@ describe("Failures", () => {
     );
   });
 
+  test("a localhost connection names the CLI flag and keeps apply's advice separate", () => {
+    const message = destinationRefused(
+      new InvalidDestination({
+        destination: "app",
+        field: "url",
+        kind: "this-machine",
+        message: 'give the destination via: "listen"',
+      }),
+    );
+    expect(message).toContain("--listen");
+    expect(message).toContain("dh listen");
+    expect(message).not.toContain("via:");
+  });
+
   test("an address on the developer's machine says how to reach it", () => {
     const refused = refusedDestination(
       Schema.decodeUnknownSync(RoutingDefinition)({

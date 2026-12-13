@@ -22,5 +22,7 @@ same shape or edit the fixtures for your actual template. The receiver is
 unsigned and local only. For a real integration, configure sender authentication
 first and test that an invalid request is blocked. Require delivery verification
 in your app as well. Keep side effects off until both checks work. Only then use
-`dh connect custom --source posthog --url https://example.com/analytics -e "$ENV_ID"`
+`dh connect custom --source posthog --verify none --url https://example.com/analytics -e "$ENV_ID"`
 with your own app address and give the returned ingress URL to the sender.
+`--verify none` adds no signing check. It preserves a check already configured
+for the source.

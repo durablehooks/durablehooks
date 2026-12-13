@@ -69,7 +69,7 @@ browserJourney(
 
       // They land in an environment made for them, on Get started, and are
       // shown where to send a webhook.
-      yield* page.says("Waiting for a webhook…", "30 seconds");
+      yield* page.says("Connect your first webhook", "30 seconds");
       yield* page.says("Personal");
       yield* page.says("production");
       const address = yield* page.address;
@@ -77,6 +77,8 @@ browserJourney(
         address,
       )?.[1];
       expect(environment).toBeDefined();
+      yield* page.click('a[href*="way=curl"]');
+      yield* page.says("Waiting for a webhook…");
       const command = yield* page.shows(
         "[data-step=send] [data-slot=command] pre",
       );

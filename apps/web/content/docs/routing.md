@@ -8,50 +8,34 @@ webhooks to one destination, a URL of your app.
 
 ## The Connections screen
 
-**Connections** says which version of routing is in force and when it
-came into force: each change is a new version, whether applied from the
-config file or added here. **dh apply** copies the command that applies
-the config file, and **New connection** adds a destination (see
-[Adding a destination](#adding-a-destination)). Before there is any routing
-it says **Nothing applied yet**, and webhooks are stored and sent nowhere.
+Select **New connection** and choose your provider. Once you have a
+connection, **Where webhooks go** shows the last day of activity. Follow a
+line from a source to see which endpoints receive its webhooks. A dashed
+red line marks a destination that needs attention.
 
-It opens on **Where webhooks go**, a map of the last day: each source the
-routing names on one side, each destination on the other, and a line for
-each connection. A source says how many webhooks it received. A
-destination (a machine's drawn with a terminal) says how it stands, in
-the Overview's words (**Healthy**,
-**Retrying**, **Failing**, **Failed**, **Unknown** or **No deliveries**), how many were
-delivered and what it last answered, such as `0 of 12 delivered · last
-answer 503`. A route to a destination that is failing, or whose
-deliveries ran out of retries, is drawn red and dashed. A destination no
-source is connected to is marked **Not connected**.
+### Sources
 
-Of the sources that sent webhooks in the last day but that the routing
-does not name, the three busiest are drawn after the others, dashed,
-**Not in routing**; the Sources table below lists the rest. Each one's
-row there has **Connect**, which sends it to a destination. The map offers nothing
-to do; the tables below do.
+Copy the URL to give your provider. Open the source to set its signing
+secret or inspect its most recent provider request. **Enforced** means
+Durablehooks requires a valid signature. **Report only** records signature
+failures and still delivers the request. Check the request itself for the
+verification result.
 
-Below the map are the two ends, each a table:
+Durablehooks also lists the busiest sources that have received a request
+without a route. Choose **Connect** on a **Not connected** source to give
+it a destination.
 
-- **Sources**: where providers send webhooks. Each source the routing
-  names and the fifty busiest others a webhook came from in the last day
-  (a line under them says how many more there were), with the address to
-  give the provider, how it stands with
-  [verification](/docs/verifying-signatures) (**Held** and how many, for
-  one) and its secret, which is the provider's (**Stripe signing secret
-  ending a2ed**, or what becomes of its webhooks with none), and what puts
-  it right: **Set up verification**, **Set its secret**, **Open**, or
-  **Connect** for a source **Not in routing**. Open one for its own
-  screen. What each received in the last day is on the map.
-- **Destinations**: where webhooks are delivered, the one that most needs
-  you first. Each with its URL (and **via dh listen** for a machine's) and
-  its **Signing secret**, which is ours, and which your app checks each
-  delivery with ([Signed deliveries](/docs/signed-deliveries)): **Reveal**
-  and **Roll**. How each stands is on the map. **Verify in your code**,
-  under them, opens on the code that does it. A destination marked
-  **Not in config** was added here, and the config file does not have it
-  yet (see [When the config file is behind](#when-the-config-file-is-behind)).
+### Destinations
+
+Each destination lists the URL of your app and its signing secret. If
+your app checks [Durablehooks signatures](/docs/signed-deliveries), use
+**Reveal** to configure the key in your app. You can do this before
+sending the first event. **Verify in your code** includes examples for
+Node.js, Python, Go and Ruby.
+
+**via dh listen** means the destination receives webhooks through a
+connected machine. **Not in config** means a connection made here has
+yet to be added to your [configuration file](#when-the-config-file-is-behind).
 
 ## Connecting Polar or GitHub
 
@@ -73,7 +57,7 @@ reaches your app. To test the provider itself, trigger a selected event
 there and check the verified request and delivery in Durablehooks.
 Change event subscriptions or remove the remote webhook at the provider.
 
-With **Manual**, select **Create protected endpoint** and copy the URL.
+With **Manual**, select **Create source** and copy the URL.
 For Polar, add a Raw endpoint using version `2026-10` and Standard Webhooks.
 For GitHub, add a repository webhook using `application/json` and choose a
 secret. Select the same events at the provider. Choose **Set signing secret**
@@ -91,13 +75,18 @@ You can also [connect from the CLI or MCP](/docs/cli#provider-connections).
 The dashboard adds a destination and connects a source to it, one at a
 time, beside the routing in force: nothing else changes.
 
-- **New connection** → **Custom webhook**, at the top of **Connections**, asks for a source and
-  your app's URL. **Connect** adds the destination and connects the source
-  to it.
-- **Connect**, on a source **Not in routing**, does the same for that
-  source.
-- **Get started**, on a new environment, connects the source of its first
-  webhook (see [Quickstart](/docs/quickstart)).
+- Choose **New connection**, select your provider and enter your app's
+  **Destination URL**. Select **Create source** and follow the provider's
+  instructions to register the URL and set the signing secret.
+- For **Other provider**, name the source and choose **Verify with**.
+  A [signing preset](/docs/verifying-signatures#providers) holds invalid
+  requests from the start. **Add no check** keeps a source's existing
+  verification. For a new source, use it only if your app authenticates
+  the sender itself.
+- For a source marked **Not connected**, use **Connect** to add the
+  destination.
+- To receive real events on localhost, open **Get started** and choose
+  **On my machine** before creating the connection.
 
 The destination is named for you: `app`, then `app-2`, `app-3`. A URL
 routing already has is the destination it already is, so connecting

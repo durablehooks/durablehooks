@@ -146,7 +146,7 @@ describe("Send.accepted", () => {
     ).toBe(
       [
         `Received    ${requestId}  failed (report mode)`,
-        "Reason      The source verifies and has no secret.",
+        "Reason      No signing secret was configured for this check.",
         `Deliveries  ${first}`,
       ].join("\n"),
     );

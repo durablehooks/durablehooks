@@ -631,6 +631,13 @@ export const EnvironmentPageNoDeps = Html.component({
     // Who replayed is named from the workspace's members, which a stack
     // with sign-in off does not have.
     const workspaceId = here?.place.workspace.id ?? null;
+    // Get started offers the person's own local environment only from a
+    // shared one: not from theirs, not from another member's, and not with
+    // sign-in off, where the one environment is local already.
+    const offersLocal =
+      here !== undefined &&
+      viewer._tag === "SignedIn" &&
+      Local.whose(here.environment, viewer.person.id) === "shared";
 
     const pending = () =>
       Page(h, { width: "full" }).children(
@@ -665,6 +672,7 @@ export const EnvironmentPageNoDeps = Html.component({
               freshness,
               signIn: !local,
               local: own,
+              localWorkspace: offersLocal ? here.place.workspace.id : undefined,
             },
           });
         case "Overview":

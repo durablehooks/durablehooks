@@ -31,7 +31,7 @@ A source needs no setting up. A source name is lower-case letters, digits,
 webhook whose path does not start with one is still stored, with no
 source, so routing never sends it anywhere. **Connections** lists each source under
 **Sources**, with the address it is sent to; open one for its own screen.
-One that routing does not name is marked **Not in routing**, with
+One that routing does not name is marked **Not connected**, with
 **Connect**, which sends it to a destination.
 
 A source can also check that each of its webhooks was signed by its

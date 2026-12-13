@@ -1,81 +1,65 @@
 /**
- * **Copy agent prompt**, on Get started: the text a person pastes into a
- * coding agent so it builds the route in their app that takes this
- * environment's webhooks. It says what to build (a route that takes the
- * webhook, checks our signature, acknowledges durable acceptance), where webhooks come
- * from, our signature check in the words "Verify in your code" uses
- * (`VerifySnippets.ts`, whole, not rewritten), and where the docs are.
- *
- * It names the variable the signing secret is read from
- * (`VerifySnippets.variable`) and never holds a secret, a key or a token:
- * a prompt is pasted into tools and kept in their history. A test fails
- * anything shaped like one.
+ * A short brief to take to a coding agent. Its only inputs from the
+ * workspace are a known provider and, for a personal relay, its ID.
+ * Never interpolate sender-controlled text, request data or ingest URLs.
  */
-import * as VerifySnippets from "./VerifySnippets.ts";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { PresetName, presetOf } from "@durablehooks/signatures/domain/Presets";
+import { Schema } from "effect";
 
-/** The docs pages the prompt links to, under the dashboard's origin. */
 export const docs = {
+  cli: "/docs/cli",
   signing: "/docs/signed-deliveries",
-  quickstart: "/docs/quickstart",
-  receiving: "/docs/receiving",
+  local: "/docs/local-development",
 } as const;
 
 export interface Input {
-  /** Where the webhooks are sent, the source's path included. */
-  readonly address: string;
-  /** The source they come from: `hello`, `stripe`. */
-  readonly source: string;
-  /** The dashboard's origin, which serves the docs: `https://example.com`. */
   readonly origin: string;
+  readonly source?: string | undefined;
+  readonly relay?: EnvironmentId | undefined;
 }
 
-const fenced = (language: string, code: string): string =>
-  ["```" + language, code, "```"].join("\n");
+const isPreset = Schema.is(PresetName);
+// dh 0.0.3 looks up fixtures under the signing scheme. Use synthetic
+// bodies when the sender and destination schemes differ, so the prompt
+// works even before the developer upgrades their CLI.
+const examples: Partial<Record<PresetName, string>> = {
+  stripe: "invoice.paid",
+  polar: "subscription.active",
+  github: `--data '{"ref":"refs/heads/main","repository":{"full_name":"example/app"}}'`,
+  shopify: `--data '{"id":1001,"financial_status":"paid"}'`,
+};
 
-/** The prompt, whole. */
 export const build = (input: Input): string => {
-  const snippetSections = VerifySnippets.snippets.map((snippet) =>
-    [
-      `### ${snippet.label}`,
-      snippet.install === null ? null : fenced("sh", snippet.install),
-      fenced(snippet.id === "hmac" ? "js" : snippet.id, snippet.code),
-    ]
-      .filter((line) => line !== null)
-      .join("\n\n"),
-  );
+  const preset = isPreset(input.source) ? input.source : undefined;
+  const source = preset ?? "sample";
+  const provider = preset ? presetOf(preset).title + " " : "";
+  const example = preset ? examples[preset] : undefined;
+  const payload = example ?? `--data '{"type":"example.created"}'`;
+  const stripe = preset === "stripe";
+  const scheme = stripe || preset === "polar" ? "" : " --as standard-webhooks";
+  const trigger = `dh trigger ${source} ${payload} --dev`;
+  const variable = stripe
+    ? "STRIPE_WEBHOOK_SECRET"
+    : "DURABLEHOOKS_SIGNING_SECRET";
   return [
-    "Add a webhook endpoint to this app that receives webhooks from Durablehooks.",
+    `Build and test a ${provider}webhook handler in this project. Follow the app’s conventions and reuse an existing route if possible. Keep all tests on localhost with synthetic data.`,
     "",
-    "## What to build",
+    `1. Check dh dev --help. Adjust the port and path, then run dh dev ${source}${scheme} --to localhost:3000/webhooks --json. Check before replacing an existing target. Load signingKeyFile into ${variable} for the local process only. Never print or commit a key or put it in chat.`,
+    stripe
+      ? "2. Verify Stripe-Signature on the raw POST body using Stripe’s SDK. Reject invalid signatures before doing any work. Deduplicate by Stripe event ID."
+      : "2. Verify the raw POST body and webhook-id, webhook-timestamp and webhook-signature with a Standard Webhooks library. Reject invalid signatures before doing any work. Deduplicate by webhook-id.",
+    "3. Return 2xx only after the work succeeds or a durable queue accepts it. Queue slow work before the default 30 seconds runs out. Return an error for transient failures.",
+    `4. Start the app. Run ${trigger} --repeat 2 --json and prove the action happened once. Run ${trigger} --fault tampered --json and check for rejection. Inspect with dh inspect latest --json. For a failed local delivery, fix the handler and run dh replay <dev_id> --json.`,
     "",
-    "- A POST route, such as `/webhooks`, that reads the request's raw body, exactly as it arrived, before any JSON parsing.",
-    `- Check the signature on every request before acting on it, with the signing secret read from the environment variable \`${VerifySnippets.variable}\`. Answer 401 when it does not verify.`,
-    "- Answer 2xx only after the work has succeeded or a durable queue has accepted it. Queue slow work before the destination timeout (30 seconds by default). Return an error on transient failure so delivery can be retried.",
-    "- The same delivery can arrive more than once: use the `webhook-id` header to skip one already handled.",
-    `- Do not put the secret in code or in any committed file; add \`${VerifySnippets.variable}\` to the app's example environment file with an empty value.`,
+    "Report the route, status codes and evidence of duplicate handling. Ask me before connecting to a managed environment, changing routing or replaying a real event.",
+    input.relay
+      ? `For my machine, show me how to sign in to this dashboard with the CLI and run dh listen -e ${input.relay}. Leave the listener running while testing.`
+      : "Tell me the path to use with my public HTTPS app URL. If the app is on localhost, use On my machine in Get started.",
+    stripe
+      ? "For managed delivery, Stripe-Signature alone does not prove delivery through Durablehooks. Verify the Standard Webhooks signature over the raw body, webhook-id and webhook-timestamp with the destination signing secret in DURABLEHOOKS_SIGNING_SECRET. To keep the Stripe SDK check too, use the new Stripe endpoint’s signing secret in STRIPE_WEBHOOK_SECRET. Reject either failed check before acting."
+      : "For managed deliveries, replace the development key with the destination signing secret. The sender’s secret belongs in Durablehooks.",
     "",
-    "## Test in this project",
-    "",
-    `- Check dh dev --help first. Install instructions: ${input.origin}/docs/cli#install-the-cli.`,
-    "- With the development CLI, run `dh dev sample --as standard-webhooks --to localhost:3000/webhooks --json` using the app’s port and path. Use its signingKeyFile only for local testing. Use the destination signing secret for managed deliveries.",
-    "- Run `dh trigger --dev --data '{}' --repeat 2 --json` with a representative synthetic payload, then check that a duplicate has no second effect. Test rejection with `--fault tampered`.",
-    "- Inspect attempts with `dh inspect latest --json`. Keep payloads and secrets private. Ask before connecting to a hosted environment or replaying a real delivery.",
-    "",
-    "## Where webhooks come from",
-    "",
-    `Senders post to ${input.address}, the source \`${input.source}\`. Durablehooks forwards each to the app's route and signs it in the Standard Webhooks format: the headers \`webhook-id\`, \`webhook-timestamp\` and \`webhook-signature\`.`,
-    "",
-    "## Checking the signature",
-    "",
-    "Use the snippet for this app's language:",
-    "",
-    ...snippetSections.flatMap((section) => [section, ""]),
-    "## Docs",
-    "",
-    `- Signed deliveries: ${input.origin}${docs.signing}`,
-    `- Receiving webhooks: ${input.origin}${docs.receiving}`,
-    `- Quickstart: ${input.origin}${docs.quickstart}`,
-    "",
-    "When it is done, tell me the route's path, so I can give its URL to Durablehooks.",
+    ...Object.values(docs).map((path) => input.origin + path),
   ].join("\n");
 };

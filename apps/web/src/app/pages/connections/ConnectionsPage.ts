@@ -54,7 +54,7 @@ import type { DestinationActivity } from "@durablehooks/delivery/application/Act
 import { SourceOverview, SourcesOverview } from "@durablehooks/api/Sources";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import type { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
-import { Component, Head, UiSchema } from "@effect/ui";
+import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { AlertDialog } from "@effect/ui-kit";
 import { Schema } from "effect";
@@ -100,7 +100,9 @@ import { BadgeTip } from "#ui/tooltip";
 import { ConnectForm } from "../../components/ConnectForm.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
-import { Provider, catalogue } from "@durablehooks/api/Providers";
+import { Provider } from "@durablehooks/api/Providers";
+import { PresetName } from "@durablehooks/signatures/domain/Presets";
+import { providerChoices } from "../setup/ProviderPicker.ts";
 import { GetProviders } from "../../queries/GetProviders.ts";
 import { ProviderSetup } from "./ProviderForm.ts";
 import { SourceMark, ProviderMark } from "../../components/Provider.ts";
@@ -118,9 +120,12 @@ import { ListSecrets } from "../../queries/ListSecrets.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { AddToConfig } from "./AddToConfig.ts";
 import { DestinationSecret } from "./DestinationSecret.ts";
-import { docsPage, VerifyInCode } from "./VerifyInCode.ts";
+import { VerifyInCode } from "./VerifyInCode.ts";
 
 const ConnectionsRoute = AppRoute.subset(["Connections"]);
+
+/** A provider that can be set up at the provider (`ProviderForm`). */
+const isGuided = Schema.is(Provider);
 
 /** The address without its scheme, as the map writes it. */
 const bare = (address: string): string => address.replace(/^https?:\/\//, "");
@@ -137,17 +142,17 @@ export const carries = (
   const verifying = sources.filter((source) => source.verify !== null);
   const fresh = verifying.filter((source) => source.verify?.goesStale === true);
   return [
-    "webhook-id, webhook-timestamp and webhook-signature: our signature, with the destination's secret, unless the sender sent webhook-* headers of its own that are not a whole Standard Webhooks set: those go as sent, with none of ours.",
+    "webhook-id, webhook-timestamp, webhook-signature: our signature, with the destination's secret. A sender's own incomplete webhook-* set goes as sent, without ours.",
     ...(verifying.length === 0
       ? []
       : [
-          `x-durablehooks-verified: true or false, from ${verifying.map((source) => source.name).join(", ")}, which ${verifying.length === 1 ? "verifies" : "verify"}.`,
+          `x-durablehooks-verified: true or false, from ${verifying.map((source) => source.name).join(", ")}.`,
         ]),
     ...fresh.map(
       (source) =>
-        `A fresh ${source.verify?.preset?.title ?? source.verify?.scheme ?? ""} signature on what ${source.name} verified, made with ${source.name}'s own secret at every attempt.`,
+        `A fresh ${source.verify?.preset?.title ?? source.verify?.scheme ?? ""} signature from ${source.name}, made with its secret at each attempt.`,
     ),
-    "x-durablehooks-test: true on a test event's deliveries, and on no other.",
+    "x-durablehooks-test: true on test events only.",
   ];
 };
 
@@ -168,8 +173,8 @@ export const carriesNow = (
     : [
         ...carries([]),
         AsyncResult.isFailure(sources)
-          ? "The sources could not be read just now, so whether they add x-durablehooks-verified or a provider's fresh signature is not said here."
-          : "The sources are still being read, so whether they add x-durablehooks-verified or a provider's fresh signature is not said yet.",
+          ? "Sources unavailable: x-durablehooks-verified and fresh provider signatures not shown."
+          : "Reading sources…",
       ];
 
 /**
@@ -196,12 +201,14 @@ export const routedBy = (
 export const ConnectionsPageMessage = UiSchema.TaggedEnum({
   /** **New connection**: the dialog, with a source to type. */
   ClickedAddDestination: {},
-  ChoseProvider: { provider: Schema.NullOr(Provider) },
+  /** A provider of the grid, or `null` for **Other provider**. */
+  ChoseProvider: { provider: Schema.NullOr(PresetName) },
   /** **Connect** on a source routing does not name: the dialog, fixed to it. */
   ClickedConnect: { source: Schema.String },
   ClosedConnect: {},
   /** The form connected: the dialog closes. */
   Connected: {},
+  PreparedSource: { source: Schema.String },
 });
 
 /** A destination's health as a badge on the map. */
@@ -239,7 +246,7 @@ export const ConnectionsPageNoDeps = Html.component({
     connecting: Schema.NullOr(
       Schema.Struct({
         source: Schema.NullOr(Schema.String),
-        provider: Schema.optionalKey(Schema.NullOr(Provider)),
+        provider: Schema.optionalKey(Schema.NullOr(PresetName)),
       }),
     ),
   }),
@@ -289,6 +296,18 @@ export const ConnectionsPageNoDeps = Html.component({
     ClickedConnect: ($, { source }) => $.evolve({ connecting: { source } }),
     ClosedConnect: ($) => $.evolve({ connecting: null }),
     Connected: ($) => $.evolve({ connecting: null }),
+    PreparedSource: ($, { source }) =>
+      $.evolve({ connecting: null }).run(
+        Router.push(
+          AppRoute,
+          AppRoute.Source({
+            params: {
+              environmentId: $.props.route.params.environmentId,
+              source,
+            },
+          }),
+        ).pipe(Command.asNoop),
+      ),
   },
   head: () => [Head.title("Connections")],
   view: (h, model) => {
@@ -348,8 +367,10 @@ export const ConnectionsPageNoDeps = Html.component({
 
     // The head.
 
-    // What the version counts is said on hover.
+    // What the version counts is said on hover. Before anything is
+    // applied there is no version to name, so there is no badge.
     const versionBadge = (applied: AppliedRouting) =>
+      applied.appliedAt !== null &&
       Badge(h)
         .attr(
           "title",
@@ -357,12 +378,19 @@ export const ConnectionsPageNoDeps = Html.component({
         )
         .children(
           Icons.File(h, 12),
-          applied.appliedAt === null
-            ? "Nothing applied yet"
-            : `Version ${applied.version} · applied ${Format.ago(now, applied.appliedAt)}`,
+          `Version ${applied.version} · applied ${Format.ago(now, applied.appliedAt)}`,
         );
 
-    const head = (applied: AppliedRouting | undefined) =>
+    /** **New connection**: in the head, or the empty screen's one action. */
+    const newConnection = () =>
+      Button(h, {
+        size: "sm",
+        onPress: ConnectionsPageMessage.ClickedAddDestination(),
+      })
+        .attr("data-slot", "new-connection")
+        .children(Icons.Plus(h, 14), "New connection");
+
+    const head = (applied: AppliedRouting | undefined, empty = false) =>
       PageHeader(h, {
         title: "Connections",
         actions: h.div.class(cn("flex flex-wrap items-center gap-2")).children(
@@ -375,13 +403,7 @@ export const ConnectionsPageNoDeps = Html.component({
               caption: "dh apply",
             },
           }),
-          applied !== undefined &&
-            Button(h, {
-              size: "sm",
-              onPress: ConnectionsPageMessage.ClickedAddDestination(),
-            })
-              .attr("data-slot", "new-connection")
-              .children(Icons.Plus(h, 14), "New connection"),
+          applied !== undefined && !empty && newConnection(),
         ),
       });
 
@@ -439,7 +461,8 @@ export const ConnectionsPageNoDeps = Html.component({
 
     /**
      * A source routing does not name, which sent webhooks all the same:
-     * its row below offers **Add to config**.
+     * drawn faint, with no line. How it stands, and **Connect**, are its
+     * row's below.
      */
     const unroutedEnd = (overview: SourceOverview) =>
       RouteEnd(h, { look: "faint" })
@@ -461,9 +484,6 @@ export const ConnectionsPageNoDeps = Html.component({
                 .class(cn("text-xs whitespace-nowrap"))
                 .children(`${Format.count(overview.counts.received)} received`),
             ),
-          h.div
-            .class(cn("mt-1 text-xs text-muted-foreground"))
-            .children("Not in routing"),
         );
 
     /**
@@ -572,7 +592,7 @@ export const ConnectionsPageNoDeps = Html.component({
             starts === 0 && destinations.length === 0
               ? State(h, {
                   title: "No connections",
-                  text: "Webhooks are stored, not delivered.",
+                  text: "Connect a provider to deliver webhooks to your app.",
                 })
               : RouteMap(h).children(
                   RouteSide(h).children(
@@ -705,6 +725,7 @@ export const ConnectionsPageNoDeps = Html.component({
                   ),
                 }).children(Dot(h, { tone: standing.tone }), standing.label),
                 source.verify?.mode === "report" &&
+                  standing.fix !== null &&
                   Badge(h, { variant: "warning" }).children("Report"),
               ),
               source.verify !== null &&
@@ -790,7 +811,7 @@ export const ConnectionsPageNoDeps = Html.component({
         marked: state !== null && DestinationHealth.needsPerson(state),
       })
         .key(name)
-        .attr("data-destination", name)
+        .attrs({ "data-destination": name, id: `destination-${name}` })
         .children(
           TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("flex min-w-0 items-center gap-2")).children(
@@ -916,13 +937,7 @@ export const ConnectionsPageNoDeps = Html.component({
       return Section(h)
         .attr("data-slot", "destinations")
         .children(
-          SectionHeader(h, {
-            title: "Destinations",
-            actions: TextLink(h, {
-              href: docsPage,
-              class: cn("text-xs"),
-            }).children("Verify signatures"),
-          }),
+          SectionHeader(h, { title: "Destinations" }),
           names.length === 0
             ? Card(h).children(State(h, { title: "No destinations" }))
             : TableFrame(h, { class: cn("overflow-x-auto") }).children(
@@ -966,7 +981,32 @@ export const ConnectionsPageNoDeps = Html.component({
     const connectDialog = (applied: AppliedRouting) => {
       const source = model.connecting?.source ?? null;
       const provider = model.connecting?.provider;
-      const choosing = source === null && provider === undefined;
+      // Polar and GitHub can be set up at the provider; any other preset,
+      // and Other provider, take the connect form, as on Get started.
+      const guided =
+        provider !== undefined && provider !== null && isGuided(provider)
+          ? provider
+          : undefined;
+      const verify =
+        provider !== undefined && provider !== null
+          ? provider
+          : Setup.verificationFor(applied, source);
+      const option = (
+        key: string,
+        pressed: boolean,
+        onPress: typeof ConnectionsPageMessage.Type,
+      ) =>
+        Button(h, {
+          variant: pressed ? "secondary" : "outline",
+          class: cn(
+            "h-auto min-w-0 justify-start gap-2 px-3 py-2.5 text-left whitespace-normal",
+            pressed && "border-foreground",
+          ),
+          onPress,
+        })
+          .key(key)
+          .attr("aria-pressed", pressed ? "true" : "false")
+          .attr("data-provider", key);
       return AlertDialog(h, {
         props: { open: model.connecting !== null },
         onEmit: {
@@ -996,7 +1036,7 @@ export const ConnectionsPageNoDeps = Html.component({
                           : `Connect ${source}`,
                       ),
                     ),
-                    provider &&
+                    guided !== undefined &&
                       Button(h, {
                         variant: "ghost",
                         size: "icon-sm",
@@ -1006,53 +1046,33 @@ export const ConnectionsPageNoDeps = Html.component({
                         .attr("aria-label", "Close")
                         .children(Icons.X(h)),
                     source === null &&
-                      h.div.class(cn("grid grid-cols-3 gap-2")).children(
-                        ...catalogue.map((item) =>
-                          Button(h, {
-                            variant:
-                              provider === item.name ? "secondary" : "outline",
-                            class: cn(
-                              "h-auto min-w-0 flex-col gap-2 px-1 py-3 sm:flex-row",
-                              provider === item.name && "border-foreground",
-                            ),
-                            onPress: ConnectionsPageMessage.ChoseProvider({
-                              provider: item.name,
-                            }),
-                          })
-                            .attr(
-                              "aria-pressed",
-                              provider === item.name ? "true" : "false",
-                            )
-                            .attr("data-provider", item.name)
-                            .children(ProviderMark(h, item), item.title),
-                        ),
-                        Button(h, {
-                          variant: provider === null ? "secondary" : "outline",
-                          class: cn(
-                            "h-auto min-w-0 flex-col gap-2 px-1 py-3 whitespace-normal sm:flex-row",
-                            provider === null && "border-foreground",
+                      h.div
+                        .class(cn("grid grid-cols-2 gap-2 sm:grid-cols-4"))
+                        .children(
+                          providerChoices.map((item) =>
+                            option(
+                              item.name,
+                              provider === item.name,
+                              ConnectionsPageMessage.ChoseProvider({
+                                provider: item.name,
+                              }),
+                            ).children(ProviderMark(h, item), item.title),
                           ),
-                          onPress: ConnectionsPageMessage.ChoseProvider({
-                            provider: null,
-                          }),
-                        })
-                          .attr(
-                            "aria-pressed",
-                            provider === null ? "true" : "false",
-                          )
-                          .children(Icons.Globe(h, 16), "Custom webhook"),
-                      ),
-                    choosing
-                      ? h.p
-                          .class(cn("text-sm text-muted-foreground"))
-                          .children(
-                            "Choose a provider for signed webhooks, or use a custom webhook to route any source.",
-                          )
-                      : provider
+                          option(
+                            "other",
+                            provider === null,
+                            ConnectionsPageMessage.ChoseProvider({
+                              provider: null,
+                            }),
+                          ).children(Icons.Webhook(h, 18), "Other provider"),
+                        ),
+                    source === null && provider === undefined
+                      ? null
+                      : guided !== undefined
                         ? ProviderSetup(
                             h,
                             {
-                              provider,
+                              provider: guided,
                               environmentId,
                               via,
                               destinations: Setup.destinationsOf(applied),
@@ -1060,20 +1080,25 @@ export const ConnectionsPageNoDeps = Html.component({
                             local ? undefined : h.queries.providers,
                           )
                         : ConnectForm(h, {
-                            key: `connect:${source ?? ""}`,
+                            key: `connect:${source ?? provider ?? ""}`,
                             props: {
                               environmentId,
                               source,
+                              ...(verify === undefined ? {} : { verify }),
                               via,
                               destinations: Setup.destinationsOf(applied),
                               pushed,
                             },
                             onEmit: {
-                              Connected: () =>
-                                ConnectionsPageMessage.Connected(),
+                              Connected: (event) =>
+                                event.verify !== undefined
+                                  ? ConnectionsPageMessage.PreparedSource({
+                                      source: event.source,
+                                    })
+                                  : ConnectionsPageMessage.Connected(),
                             },
                           }),
-                    !provider &&
+                    guided === undefined &&
                       AlertDialogFooter(h).children(
                         Button(h, {
                           variant: "outline",
@@ -1095,16 +1120,45 @@ export const ConnectionsPageNoDeps = Html.component({
           const sources = AsyncResult.isSuccess(h.queries.sources)
             ? routedBy(applied, h.queries.sources.value)
             : undefined;
+          const cancelled =
+            route.search.approval === "cancelled" &&
+            model.connecting === null &&
+            h.p
+              .attr("role", "status")
+              .class(cn("text-sm text-muted-foreground"))
+              .children("Authorization cancelled. No connection was created.");
+          // Nothing routed and nothing received: one empty state, not an
+          // empty map, an empty table of sources and one of destinations.
+          const bare =
+            RoutingMap.mapOf(applied.definition).length === 0 &&
+            Object.keys(applied.definition.destinations).length === 0;
+          if (bare && AsyncResult.isInitial(h.queries.sources)) {
+            return [head(applied, true), Loading(h, { shape: "detail" })];
+          }
+          if (
+            bare &&
+            sources !== undefined &&
+            sources.sources.length === 0 &&
+            sources.unlisted === 0
+          ) {
+            return [
+              head(applied, true),
+              cancelled,
+              Card(h)
+                .attr("data-slot", "no-connections")
+                .children(
+                  State(h, {
+                    title: "No connections",
+                    text: "Connect a provider to deliver webhooks to your app.",
+                    action: newConnection(),
+                  }),
+                ),
+              connectDialog(applied),
+            ];
+          }
           return [
             head(applied),
-            route.search.approval === "cancelled" &&
-              model.connecting === null &&
-              h.p
-                .attr("role", "status")
-                .class(cn("text-sm text-muted-foreground"))
-                .children(
-                  "Authorization cancelled. No connection was created.",
-                ),
+            cancelled,
             mapSection(applied, sources),
             AsyncResult.match(h.queries.sources, {
               onInitial: () =>

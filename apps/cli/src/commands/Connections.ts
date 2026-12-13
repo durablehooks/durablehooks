@@ -1,4 +1,12 @@
-/** Provider setup for people and MCP. Credentials never come from flags or tool input. */
+/**
+ * Provider setup for people and MCP. Credentials never come from flags or
+ * tool input.
+ *
+ * `dh connect stripe` or `dh connect custom --verify <preset>` enforce a preset on a new
+ * source in the same write as its route, so nothing reaches the app
+ * unchecked: until `dh secrets set` gives the source its secret, what it
+ * is sent is held. Adding no check requires an explicit choice.
+ */
 import {
   Approval,
   Catalogue,
@@ -8,17 +16,39 @@ import {
   problem,
   Setup,
 } from "@durablehooks/api/Providers";
+import * as Presets from "@durablehooks/signatures/domain/Presets";
+import * as Fixtures from "@durablehooks/fixtures/Fixtures";
+import * as NextCommand from "../NextCommand.ts";
 import * as Ingest from "../Ingest.ts";
 import { Config, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { HttpClientError } from "effect/http";
 import {
   actedOnEnvironment,
   client,
+  dh,
   environment,
   sessionEnded,
   target,
   show,
 } from "../Dh.ts";
+
+// Keep the choice explicit all the way to the API, including "none".
+export const Verification = Schema.Literals([...Presets.presetNames, "none"]);
+export const noCheck =
+  "No signature check added. Existing checks stay in effect. Authenticate new senders in your app.";
+
+// A server predating protected connections cannot decode the new body.
+// Ordinary input errors already arrive as typed failures with guidance.
+export const connectError = <E>(error: E): E | SetupError =>
+  HttpClientError.isHttpClientError(error) &&
+  error.reason._tag === "StatusCodeError" &&
+  error.reason.response.status === 400
+    ? new SetupError({
+        message:
+          "The API rejected the connection format. Update the Durablehooks server and CLI together, or use Get started in the dashboard.",
+      })
+    : error;
 
 export const setupInput = Effect.fn("Connections.setupInput")(function* (
   input: Omit<Setup, "token">,
@@ -89,7 +119,7 @@ export const providers = Command.make(
 export const connect = Command.make(
   "connect",
   {
-    provider: Argument.Literals("provider", [...Provider.literals, "custom"]),
+    provider: Argument.Literals("provider", [...Presets.presetNames, "custom"]),
     source: Flag.String("source").pipe(
       Flag.withDescription("Source name (defaults to provider)"),
       Flag.optional,
@@ -105,6 +135,12 @@ export const connect = Command.make(
     listen: Flag.Boolean("listen").pipe(
       Flag.withDescription("Deliver through dh listen"),
       Flag.withDefault(false),
+    ),
+    verify: Flag.Literals("verify", Verification.literals).pipe(
+      Flag.withDescription(
+        "For custom, require a signing preset or choose none to add no check.",
+      ),
+      Flag.optional,
     ),
     events: Flag.String("event").pipe(
       Flag.withDescription("Webhook event to subscribe to, repeatable"),
@@ -137,6 +173,7 @@ export const connect = Command.make(
     destination,
     url,
     listen,
+    verify,
     events,
     repository,
     mode,
@@ -147,11 +184,67 @@ export const connect = Command.make(
       return yield* new SetupError({
         message: "Choose --oauth or --register.",
       });
+    if (provider !== "custom" && Option.isSome(verify))
+      return yield* new SetupError({
+        message:
+          "--verify is for dh connect custom. " +
+          provider +
+          " setup always verifies with its own preset.",
+      });
+    if (provider === "custom" && Option.isNone(verify))
+      return yield* new SetupError({
+        message:
+          "Choose a signing method with --verify (" +
+          Presets.presetNames.join(", ") +
+          "). Use --verify none only if your app authenticates the sender or the source already has a check.",
+      });
     const environmentId = yield* environment;
+    const next = NextCommand.forEnvironment(environmentId, yield* dh);
+    const load = next.loadDestination(destination);
+    const listener =
+      listen && load && next.target
+        ? [
+            "If your app verifies Durablehooks signatures, load the destination key before starting the app",
+            load,
+            "Keep one listener running for this environment",
+            `dh listen ${next.target}`,
+          ]
+        : [];
+    const help = (
+      source: string,
+      verify: Presets.PresetName,
+      manual: boolean,
+    ) => {
+      const secret = next.setSecret(source);
+      if (secret === undefined || next.trigger === undefined)
+        return [next.manual];
+      return [
+        ...(manual
+          ? ["If the secret is missing, set it in your terminal", secret]
+          : []),
+        ...listener,
+        "Send a sandbox event from your provider to check the connection.",
+        ...(Fixtures.forProvider(verify).length > 0
+          ? [
+              `List test events with dh trigger ${source} --list ${next.trigger}`,
+            ]
+          : []),
+      ];
+    };
     const api = yield* client;
-    if (provider === "custom") {
+    if (!Schema.is(Provider)(provider)) {
+      const name =
+        provider === "custom"
+          ? Option.getOrUndefined(source)
+          : Option.getOrElse(source, () => provider);
+      const choice =
+        provider === "custom" ? Option.getOrUndefined(verify) : provider;
+      if (name === undefined || choice === undefined)
+        return yield* new SetupError({
+          message:
+            "Use dh connect custom --source <name> --verify <preset> --url <url>.",
+        });
       if (
-        Option.isNone(source) ||
         oauth ||
         register ||
         events.length ||
@@ -159,8 +252,7 @@ export const connect = Command.make(
         Option.isSome(mode)
       )
         return yield* new SetupError({
-          message:
-            "Use dh connect custom --source <name> --url <url> without provider flags.",
+          message: `Connect ${provider} with a URL or destination. Registration and event selection are available for Polar and GitHub.`,
         });
       const origin = yield* Ingest.originOf(api);
       const address = yield* Ingest.addressOf(
@@ -168,26 +260,43 @@ export const connect = Command.make(
         environmentId,
         (yield* target).api.local,
       );
-      const result = yield* api.routing.connect({
-        params: { environmentId },
-        payload: {
-          source: source.value,
-          destination,
-          ...(Option.isSome(url) ? { url: url.value } : {}),
-          ...(listen ? { via: "listen" } : {}),
-        },
-      });
+      const result = yield* api.routing
+        .connect({
+          params: { environmentId },
+          payload: {
+            target: {
+              source: name,
+              destination,
+              ...(Option.isSome(url) ? { url: url.value } : {}),
+              ...(listen ? { via: "listen" } : {}),
+            },
+            verify: choice,
+          },
+        })
+        .pipe(Effect.mapError(connectError));
       yield* actedOnEnvironment(environmentId);
       return yield* show(
-        Schema.Struct({ endpoint: Schema.String, version: Schema.Number }),
+        Schema.Struct({
+          endpoint: Schema.String,
+          version: Schema.Number,
+          verify: Verification,
+        }),
         {
-          endpoint: origin + "/in/" + address + "/" + source.value,
+          endpoint: origin + "/in/" + address + "/" + name,
           version: result.version,
+          verify: choice,
         },
         (r) =>
-          "Webhook URL: " +
-          r.endpoint +
-          "\nNo provider signature check configured by this command.",
+          [
+            "Webhook URL: " + r.endpoint,
+            ...(r.verify === "none"
+              ? [noCheck, ...listener]
+              : [
+                  NextCommand.held(r.verify),
+                  "Register this URL with the provider.",
+                  ...help(name, r.verify, true),
+                ]),
+          ].join("\n"),
       );
     }
     const payload = yield* setupInput(
@@ -217,7 +326,9 @@ export const connect = Command.make(
           provider +
           "\n" +
           approval.url +
-          "\nThen check dh routing.",
+          (next.target === undefined
+            ? "\nCheck Connections in the same dashboard."
+            : "\nThen check dh routing " + next.target),
       );
     }
     const result = yield* api.routing.setup({
@@ -234,18 +345,13 @@ export const connect = Command.make(
           (r.registered ? "Webhook registered" : "Manual setup"),
         r.endpoint,
         r.events.join(", "),
-        ...(r.registered
-          ? []
-          : [
-              r.instructions,
-              "Set the signing secret with dh secrets set " + r.source,
-            ]),
-        "List signed examples with dh trigger " + r.source + " --list",
+        ...(r.registered ? [] : [r.instructions]),
+        ...help(r.source, r.provider, !r.registered),
       ].join("\n"),
     );
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Connect a custom webhook with --source and --url. For Polar and GitHub use --oauth for browser approval or --register for unattended setup.",
+    "Connect a signed webhook, for example dh connect stripe --url https://example.com/webhooks. For custom senders choose --source and --verify. Polar and GitHub also support --oauth and --register.",
   ),
 );

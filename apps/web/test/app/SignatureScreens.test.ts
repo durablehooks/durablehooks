@@ -6,8 +6,9 @@
  * sources and destinations, and their two kinds of secret) and
  * a destination's signing secret, and the Overview's figure and banners.
  */
+import { SourceDelivery } from "../../src/app/pages/sources/SourceDelivery.ts";
 import { SourcesOverview } from "@durablehooks/api/Sources";
-import { describe, expect } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
 import {
@@ -16,7 +17,7 @@ import {
 } from "@durablehooks/signatures/domain/SecretSummary";
 import { Component, Query, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Story, TestHost } from "@effect/ui/testing";
+import { Locator, Scene, Story, TestHost } from "@effect/ui/testing";
 import { DateTime, Effect, Redacted } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
@@ -57,12 +58,17 @@ import {
 } from "../../src/app/pages/sources/CheckHeldSection.ts";
 import {
   doneText,
+  RefreshVerification,
   RemoveSourceSecret,
+  SecretSection,
   SecretSectionMessage,
   SecretSectionNoDeps,
   SetSourceSecret,
 } from "../../src/app/pages/sources/SecretSection.ts";
-import { SourcePageNoDeps } from "../../src/app/pages/sources/SourcePage.ts";
+import {
+  signable,
+  SourcePageNoDeps,
+} from "../../src/app/pages/sources/SourcePage.ts";
 import {
   SendTestEvent,
   TestEventSectionMessage,
@@ -690,7 +696,13 @@ describe("a source's screen", () => {
       ingest,
       local,
       freshness: "polling",
-    });
+    }).pipe(
+      Effect.tap((scene) =>
+        Effect.sync(() => {
+          scene.loaded("routing", routing());
+        }),
+      ),
+    );
   const failedPage = {
     items: [
       new RequestListEntry({
@@ -711,18 +723,91 @@ describe("a source's screen", () => {
           reason: "unreachable",
           message: "Durablehooks could not be reached. Try again.",
         }),
-      ).loaded("failures", { items: [], next: null });
+      )
+        .loaded("failures", { items: [], next: null })
+        .loaded("recent", { items: [], next: null });
       s.expect(HtmlLocator.role("alert")).toHaveText(/could not be reached/);
     }),
+  );
+
+  it.effect(
+    "a failed sender read is unknown, and a successful refresh restores proof",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", { verify: "stripe", secret: sourceSecret() }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loadFailed(
+            "recent",
+            new Failure({
+              reason: "unreachable",
+              message: "Cannot load the latest webhook.",
+            }),
+          );
+        s.expect(HtmlLocator.role("alert")).toHaveText(
+          /Cannot load the latest webhook/,
+        );
+        s.expect(Locator.attr("data-step", "address")).toBeAbsent();
+        s.expect(Locator.text("Awaiting verification")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "last-from-sender")).toBeAbsent();
+        s.loaded("recent", {
+          items: [
+            new RequestListEntry({
+              ...request(4),
+              verification: verdict(passed()),
+            }),
+          ],
+          next: null,
+        });
+        s.expect(HtmlLocator.role("alert")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Verified",
+        );
+        s.expect(Locator.attr("data-slot", "last-from-sender")).toExist();
+      }),
+  );
+
+  it.effect(
+    "a failed sender read still leaves the signing secret form accessible",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("sources", sources(source("stripe", { verify: "stripe" })))
+          .loaded("failures", { items: [], next: null })
+          .loadFailed(
+            "recent",
+            new Failure({
+              reason: "unreachable",
+              message: "Could not load webhooks.",
+            }),
+          );
+        s.expect(HtmlLocator.role("alert")).toHaveText(
+          /Could not load webhooks/,
+        );
+        s.expect(Locator.attr("data-step", "address")).toBeAbsent();
+        s.expect(Locator.text("Waiting for Stripe…")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "No secret",
+        );
+        s.expect(Locator.attr("data-slot", "source-address")).toExist();
+        expect(Scene.children(s.view, SecretSection)).toHaveLength(1);
+      }),
   );
 
   it.effect("a source it does not know", () =>
     Effect.gen(function* () {
       const s = yield* open("nothing");
-      s.loaded("sources", sources(source("stripe"))).loaded("failures", {
-        items: [],
-        next: null,
-      });
+      s.loaded("sources", sources(source("stripe")))
+        .loaded("failures", {
+          items: [],
+          next: null,
+        })
+        .loaded("recent", { items: [], next: null });
       s.expect(Locator.text("No such source")).toExist();
     }),
   );
@@ -735,7 +820,9 @@ describe("a source's screen", () => {
         s.loaded(
           "sources",
           new SourcesOverview({ ...sources(source("stripe")), unlisted: 1 }),
-        ).loaded("failures", { items: [], next: null });
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", { items: [], next: null });
         s.expect(Locator.text("No such source")).toBeAbsent();
         s.expect(Locator.text("nothing has come from it")).toBeAbsent();
         s.expect(
@@ -761,14 +848,16 @@ describe("a source's screen", () => {
               heldNow: { count: 3, more: false },
             }),
           ),
-        ).loaded("failures", failedPage);
+        )
+          .loaded("failures", failedPage)
+          .loaded("recent", failedPage);
         s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
-          "Every webhook is held Set its secret",
+          "Every webhook is held Set secret",
         );
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "source-alert"),
-            HtmlLocator.role("link", { name: "Set its secret" }),
+            HtmlLocator.role("link", { name: "Set secret" }),
           ),
         ).toHaveAttribute("href", "#secret");
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
@@ -792,6 +881,12 @@ describe("a source's screen", () => {
         s.expect(
           Locator.text("https://in.acme.test/in/k3x9/stripe"),
         ).toHaveCount(1);
+        // The secret's form is the open step's, where the banner leads;
+        // the last step waits for it.
+        s.expect(Locator.attr("data-step", "verified")).toHaveAttribute(
+          "data-upcoming",
+          "true",
+        );
         // Its failures, titled for all of them: the count held is the
         // head's and the button's, and each row is marked held or
         // delivered.
@@ -811,16 +906,19 @@ describe("a source's screen", () => {
         s.expect(Locator.text("Held now")).toBeAbsent();
         s.expect(Locator.text("Verifies")).toBeAbsent();
         s.expect(Locator.text("3 received · 3 failed verification")).toExist();
-        // One CLI disclosure for the screen, with what its buttons do.
+        // One CLI disclosure for the screen, with what its buttons do;
+        // no test event, which could not be signed yet.
         const cli = Locator.attr("data-slot", "cli");
-        s.expect(Locator.attr("data-slot", "command")).toHaveCount(3);
+        s.expect(Locator.attr("data-slot", "command")).toHaveCount(2);
         for (const command of [
           "dh requests verify --failed --source stripe --local",
-          "dh trigger stripe payment_intent.succeeded --local",
           "dh secrets set stripe --local",
         ]) {
           s.expect(Locator.inside(cli, Locator.text(command))).toExist();
         }
+        s.expect(
+          Locator.text("dh trigger stripe payment_intent.succeeded --local"),
+        ).toBeAbsent();
         s.expect(
           Locator.text(
             "No signature matched the secret ending 9f2c, nor the previous one ending 1a2b.",
@@ -833,6 +931,246 @@ describe("a source's screen", () => {
         s.expect(Locator.attr("data-slot", "not-verifying")).toBeAbsent();
       }),
   );
+
+  it.effect(
+    "a new one: the address and where it goes at Stripe, then the secret's form, in the steps",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("sources", sources(source("stripe", { verify: "stripe" })))
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", { items: [], next: null });
+        const step = (id: string) => Locator.attr("data-step", id);
+        // The address is in its step, with where it goes, and nowhere else.
+        s.expect(
+          Locator.inside(
+            step("address"),
+            Locator.text("https://in.acme.test/in/k3x9/stripe"),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.text("https://in.acme.test/in/k3x9/stripe"),
+        ).toHaveCount(1);
+        s.expect(
+          Locator.inside(
+            step("address"),
+            Locator.text("In Stripe: Developers, Webhooks, Add destination"),
+          ),
+        ).toExist();
+        // The last waits for a secret to check with.
+        s.expect(step("verified")).toHaveAttribute("data-upcoming", "true");
+        s.expect(Locator.text("Waiting for Stripe…")).toBeAbsent();
+        // The facts say nothing has come from Stripe.
+        s.expect(Locator.text("Last from Stripe")).toExist();
+        s.expect(Locator.attr("data-slot", "last-from-sender")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "with a secret and only test events: still waiting for Stripe, and a test event offered",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 1, verified: 1 },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", {
+            items: [
+              new RequestListEntry({
+                ...request(4, { test: true }),
+                verification: verdict(passed()),
+              }),
+            ],
+            next: null,
+          });
+        s.expect(Locator.attr("data-step", "address")).toHaveAttribute(
+          "data-done",
+          "false",
+        );
+        s.expect(Locator.attr("data-step", "secret")).toHaveAttribute(
+          "data-done",
+          "true",
+        );
+        s.expect(Locator.attr("data-step", "verified")).toHaveAttribute(
+          "data-done",
+          "false",
+        );
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-step", "verified"),
+            Locator.text("Waiting for Stripe…"),
+          ),
+        ).toExist();
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
+        s.expect(Locator.attr("data-slot", "test-explanation")).toHaveText(
+          /Send a webhook from Stripe/,
+        );
+        // Nothing from Stripe has verified: the head never says it has.
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Awaiting verification",
+        );
+        s.expect(Locator.attr("data-slot", "last-from-sender")).toBeAbsent();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "cli"),
+            Locator.text("dh trigger stripe payment_intent.succeeded --local"),
+          ),
+        ).toExist();
+      }),
+  );
+
+  it.effect(
+    "with a secret, the newest from Stripe failing: why, beside the step that waits for one to verify",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 2, verified: 1, failed: 1, held: 1 },
+            }),
+          ),
+        )
+          .loaded("failures", failedPage)
+          .loaded("recent", {
+            items: [
+              new RequestListEntry({
+                ...request(4, { test: true }),
+                verification: verdict(passed()),
+              }),
+              ...failedPage.items,
+            ],
+            next: null,
+          });
+        const newest = Locator.attr("data-slot", "newest-from-sender");
+        s.expect(newest).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(1)}`,
+        );
+        s.expect(
+          Locator.inside(newest, Locator.attr("data-verdict", "held")),
+        ).toExist();
+      }),
+  );
+
+  it.effect(
+    "a source on a laptop offers the right listener command even before the first request",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("stripe", false);
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", { verify: "stripe", secret: sourceSecret() }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded(
+            "routing",
+            routing({
+              destinations: {
+                billing: { url: "http://localhost:3000/hook", via: "listen" },
+              },
+              connections: [{ source: "stripe", destination: "billing" }],
+            }),
+          );
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Enforced",
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "Signing secret for billing" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/connections#destination-billing`,
+        );
+        s.expect(Locator.text("billing via dh listen")).toExist();
+        s.expect(
+          Locator.text(
+            `export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination billing -e ${environmentId})"`,
+          ),
+        ).toExist();
+        s.expect(Locator.text(`dh listen -e ${environmentId}`)).toExist();
+        s.loaded("recent", { items: [], next: null });
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Awaiting verification",
+        );
+        s.loaded("routing", routing());
+        s.expect(Locator.text(`dh listen -e ${environmentId}`)).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "connected: no steps, and the newest from Stripe with where its deliveries stand",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 1, verified: 1 },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", {
+            items: [
+              new RequestListEntry({
+                ...request(2),
+                verification: verdict(passed()),
+              }),
+            ],
+            next: null,
+          });
+        s.expect(Locator.attr("data-slot", "connect-source")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Verified",
+        );
+        const proof = Scene.children(s.view, SourceDelivery);
+        expect(proof).toHaveLength(1);
+        expect(proof[0]?.props).toMatchObject({
+          environmentId,
+          requestId: requestId(2),
+          source: "stripe",
+          destinations: ["billing"],
+        });
+        const last = Locator.attr("data-slot", "last-from-sender");
+        s.expect(last).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(2)}`,
+        );
+        s.expect(
+          Locator.inside(last, Locator.attr("data-verdict", "verified")),
+        ).toExist();
+        s.expect(
+          Locator.inside(last, Locator.text("2 of 2 delivered")),
+        ).toExist();
+        s.expect(
+          Locator.text("https://in.acme.test/in/k3x9/stripe"),
+        ).toHaveCount(1);
+      }),
+  );
+
+  test("offers a test event only once it can be signed", () => {
+    expect(signable(source("stripe"))).toBe(true);
+    expect(signable(source("stripe", { verify: "stripe" }))).toBe(false);
+    expect(
+      signable(source("stripe", { verify: "stripe", secret: sourceSecret() })),
+    ).toBe(true);
+  });
 
   it.effect(
     "one in report mode: what fails is delivered anyway, and how to enforce",
@@ -848,7 +1186,9 @@ describe("a source's screen", () => {
               secret: sourceSecret(),
             }),
           ),
-        ).loaded("failures", { items: [], next: null });
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", { items: [], next: null });
         s.expect(Locator.attr("data-slot", "report-mode")).toHaveText(
           /Hold failures/,
         );
@@ -865,10 +1205,12 @@ describe("a source's screen", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open("stripe", false);
-        s.loaded("sources", sources(source("stripe"))).loaded("failures", {
-          items: [],
-          next: null,
-        });
+        s.loaded("sources", sources(source("stripe")))
+          .loaded("failures", {
+            items: [],
+            next: null,
+          })
+          .loaded("recent", { items: [], next: null });
         s.expect(Locator.attr("data-slot", "not-verifying")).toExist();
         s.expect(
           Locator.text('  sources: { "stripe": { verify: "stripe" } },'),
@@ -887,7 +1229,9 @@ describe("a source's screen", () => {
         s.loaded(
           "sources",
           sources(source("stripe", { heldNow: { count: 3, more: false } })),
-        ).loaded("failures", { items: [], next: null });
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", { items: [], next: null });
         s.expect(Locator.attr("data-slot", "not-verifying")).toExist();
         s.expect(Locator.attr("data-slot", "source-failures")).toExist();
         // How many is the button's; the command beside the others.
@@ -920,6 +1264,72 @@ describe("a source's secret", () => {
     setBy: "anyone",
     previous: [],
   });
+
+  it.effect(
+    "in a setup step: no card of its own, and where Stripe shows the secret said outright",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SecretSectionNoDeps, {
+          ...props,
+          embedded: true,
+        });
+        s.expect(Locator.attr("data-slot", "secret-where")).toHaveText(
+          "In Stripe: Developers, Webhooks, your endpoint, Signing secret",
+        );
+        // The step's title heads it: no heading of its own.
+        s.expect(HtmlLocator.role("heading")).toBeAbsent();
+        s.expect(HtmlLocator.label("Signing secret")).toHaveAttribute(
+          "type",
+          "password",
+        );
+        s.expect(Locator.attr("id", "secret")).toExist();
+        // The same form, read on submit as a redacted secret.
+        s.fire(Locator.attr("data-slot", "secret-form"), "submit", {
+          entries: [["secret", "whsec_right"]],
+        }).expectExact(SetSourceSecret);
+        const args = s.pending[0]?.command.args as {
+          readonly secret: Redacted.Redacted<string>;
+        };
+        expect(Redacted.isRedacted(args.secret)).toBe(true);
+        expect(Redacted.value(args.secret)).toBe("whsec_right");
+        s.resolve(
+          SetSourceSecret,
+          SecretSectionMessage.SucceededSetSecret({ summary }),
+        );
+        // Live updates can take a moment. Never offer a second first set
+        // or contradict the page's old "No secret" in the meantime.
+        s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
+        s.expect(HtmlLocator.role("status")).toHaveText(
+          "Refreshing verification…",
+        );
+        s.click(HtmlLocator.role("button", { name: "Refresh" })).expectExact(
+          RefreshVerification,
+        );
+        s.resolve(RefreshVerification, Component.noop);
+        s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "ignores a second setup submission while the parent refreshes",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(SecretSectionNoDeps, {
+          ...props,
+          embedded: true,
+        });
+        const submit = SecretSectionMessage.SubmittedSecretForm({
+          secret: Redacted.make("whsec_right"),
+          keepSeconds: 0,
+        });
+        story.send(submit).expectExact(SetSourceSecret);
+        story.resolve(
+          SetSourceSecret,
+          SecretSectionMessage.SucceededSetSecret({ summary }),
+        );
+        story.send(submit).expectNone();
+      }),
+  );
 
   it.effect("sets it from the form, read on submit as a redacted secret", () =>
     Effect.gen(function* () {
@@ -1212,7 +1622,7 @@ describe("sending a test event", () => {
         // Why, with what to do behind its ⓘ (`Verdict.reasonTip`), which
         // never says to check it again.
         s.expect(Locator.attr("data-slot", "reason")).toHaveText(
-          "The source verifies and has no secret.",
+          "No signing secret was configured for this check.",
         );
         s.expect(Locator.text("check this request again")).toBeAbsent();
       }),
@@ -1502,7 +1912,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           /^stripe\s*12 received(To billing, audit)?$/,
         );
         s.expect(Locator.attr("data-source", "github")).toHaveText(
-          /Verified\s*Report/,
+          /Report only/,
         );
         for (const line of [
           "stripe billing",
@@ -1600,9 +2010,11 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(Locator.attr("data-health", "Healthy")).toHaveCount(2);
         s.expect(Locator.attr("data-unrouted")).toHaveCount(0);
         s.expect(Locator.text("Add to config")).toBeAbsent();
-        for (const name of ["stripe", "github"]) {
-          s.expect(Locator.attr("data-source", name)).toHaveText(/Verified/);
-        }
+        s.expect(Locator.attr("data-source", "stripe")).toHaveText(/Enforced/);
+        s.expect(Locator.attr("data-source", "github")).toHaveText(
+          /Report only/,
+        );
+        s.expect(Locator.text("Verified")).toBeAbsent();
       }),
   );
 
@@ -1625,8 +2037,9 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           )
           .loaded("secrets", [])
           .loaded("activity", allHealthy);
+        // Faint and with no line: how it stands is said once, by its row.
         s.expect(Locator.attr("data-unrouted", "shopify")).toHaveText(
-          /shopify\s*1 received\s*Not in routing/,
+          /^shopify\s*1 received$/,
         );
         // What puts it right is its row's, not the map's too.
         s.expect(
@@ -1638,7 +2051,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         // Not a route: no line from it.
         s.expect(Locator.attr("data-line")).toHaveCount(3);
         s.expect(Locator.attr("data-source", "shopify")).toHaveText(
-          /Not in routing/,
+          /Not connected/,
         );
         s.expect(
           Locator.inside(
@@ -1790,7 +2203,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(
           Locator.inside(
             Locator.attr("data-source", "shopify"),
-            HtmlLocator.role("link", { name: "Set its secret" }),
+            HtmlLocator.role("link", { name: "Set secret" }),
           ),
         ).toHaveAttribute(
           "href",
@@ -1855,21 +2268,21 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
         s.expect(
           Locator.inside(
             Locator.attr("data-route", "github"),
-            Locator.text("Not in routing"),
+            Locator.text("Not connected"),
           ),
         ).toBeAbsent();
         s.expect(Locator.attr("data-unrouted", "github")).toBeAbsent();
         s.expect(
           Locator.inside(
             Locator.attr("data-source", "github"),
-            Locator.text("Not in routing"),
+            Locator.text("Not connected"),
           ),
         ).toBeAbsent();
         s.expect(Locator.attr("data-unrouted", "shopify")).toExist();
         s.expect(
           Locator.inside(
             Locator.attr("data-source", "shopify"),
-            Locator.text("Not in routing"),
+            Locator.text("Not connected"),
           ),
         ).toExist();
       }),
@@ -1886,10 +2299,10 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           ),
         );
         expect(carriesNow(read, connected)).toContain(
-          "x-durablehooks-verified: true or false, from stripe, which verifies.",
+          "x-durablehooks-verified: true or false, from stripe.",
         );
         const reading = carriesNow(AsyncResult.initial(true), connected);
-        expect(reading.at(-1)).toMatch(/^The sources are still being read/);
+        expect(reading.at(-1)).toBe("Reading sources…");
         expect(
           reading.some((line) => line.startsWith("x-durablehooks-verified")),
         ).toBe(false);
@@ -1900,7 +2313,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
             ),
             connected,
           ).at(-1),
-        ).toMatch(/^The sources could not be read just now/);
+        ).toMatch(/^Sources unavailable/);
       }),
   );
 
@@ -1913,14 +2326,14 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           source("github"),
         ]);
         expect(lines[0]).toMatch(
-          /our signature, with the destination's secret, unless the sender sent webhook-\* headers of its own/,
+          /our signature, with the destination's secret\. A sender's own incomplete webhook-\* set goes as sent/,
         );
         expect(lines).toContain(
-          "x-durablehooks-verified: true or false, from stripe, which verifies.",
+          "x-durablehooks-verified: true or false, from stripe.",
         );
         expect(
           lines.some((line) =>
-            line.startsWith("A fresh Stripe signature on what stripe verified"),
+            line.startsWith("A fresh Stripe signature from stripe"),
           ),
         ).toBe(true);
       }),
@@ -1954,8 +2367,8 @@ describe("a destination's signing secret", () => {
           lookup: "failed",
           pushed: false,
         });
-        s.expect(Locator.text("Not made yet")).toBeAbsent();
-        s.expect(Locator.text("Could not be read just now")).toExist();
+        s.expect(Locator.text("Not generated yet")).toBeAbsent();
+        s.expect(Locator.text("Unavailable")).toExist();
         s.expect(
           HtmlLocator.role("button", { name: "Reveal app's signing secret" }),
         ).toExist();
@@ -2183,12 +2596,12 @@ describe("the Overview, where sources verify", () => {
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "source-alert"),
-            HtmlLocator.role("link", { name: "Set its secret" }),
+            HtmlLocator.role("link", { name: "Set secret" }),
           ),
         ).toHaveAttribute("href", `/env/${environmentId}/sources/github`);
         // The Sources table says it too, beside github.
         s.expect(Locator.attr("data-source", "github")).toHaveText(
-          /No secret · Set its secret/,
+          /No secret · Set secret/,
         );
       }),
   );
