@@ -27,10 +27,12 @@ import {
   actedOnEnvironment,
   answerOf,
   client,
+  dh,
   environment,
   sessionEnded,
   show,
 } from "../Dh.ts";
+import * as NextCommand from "../NextCommand.ts";
 import * as Paging from "../Paging.ts";
 import * as Replay from "../Replay.ts";
 import * as RequestFormat from "../RequestFormat.ts";
@@ -179,8 +181,9 @@ const replay = Command.make(
       payload: { destination: Option.getOrUndefined(destination) },
     });
     yield* actedOnEnvironment(environmentId);
+    const next = NextCommand.forEnvironment(environmentId, yield* dh);
     yield* show(answerOf(endpoints.replay), replayed, (all) =>
-      Replay.requestReplayed(all, destination),
+      Replay.requestReplayed(all, destination, next.requestDeliveries(id)),
     );
   }, sessionEnded),
 ).pipe(

@@ -4,7 +4,6 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Option, Result } from "effect";
-import { summaryLine } from "../src/DeliveryFormat.ts";
 import * as Replay from "../src/Replay.ts";
 
 const deliveryId = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
@@ -92,18 +91,102 @@ describe("dh requests replay", () => {
     claimedUntil: null,
   });
 
-  test("shows each delivery it was replayed to", () => {
-    expect(Replay.requestReplayed([delivery], Option.none())).toBe(
-      summaryLine(delivery),
+  const check = "dh requests deliveries req_01JDK3V8Q2Z5X7W9B4N6M0R1TC -e env";
+
+  test("shows each delivery it was replayed to, and how to read the results", () => {
+    expect(Replay.requestReplayed([delivery], Option.none(), check)).toBe(
+      [
+        "Replay accepted.",
+        `${deliveryId} to app: pending, attempt 1 next`,
+        `Check the results: ${check}`,
+      ].join("\n"),
     );
   });
 
   test("with none, says routing sends the source nowhere, or not there", () => {
-    expect(Replay.requestReplayed([], Option.none())).toContain(
+    expect(Replay.requestReplayed([], Option.none(), check)).toContain(
       "the request's source is not routed.",
     );
-    expect(Replay.requestReplayed([], Option.some("billing"))).toBe(
+    expect(Replay.requestReplayed([], Option.some("billing"), check)).toBe(
       "Nothing replayed: the request's source is not routed to billing.",
     );
+  });
+});
+
+describe("a replay accepted", () => {
+  const at = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
+  /** Reopened after one attempt that got a 500: what the API answers. */
+  const reopened = (
+    fields: Partial<ConstructorParameters<typeof Delivery>[0]> = {},
+  ) =>
+    new Delivery({
+      id: deliveryId,
+      environmentId: EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+      requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+      source: "stripe",
+      destination: "app",
+      url: "http://localhost:3000/hooks",
+      timeoutSeconds: 30,
+      status: "pending",
+      createdAt: at,
+      completedAt: null,
+      readyAt: at,
+      attemptCount: 1,
+      retries: 0,
+      lastOutcome: "Responded",
+      lastDurationMillis: 12,
+      responseStatus: 500,
+      dueAt: at,
+      claimedUntil: null,
+      ...fields,
+    });
+  const check = `dh deliveries get ${deliveryId} -e env_x`;
+
+  test("says the last status is from before the replay, and how to read the new one", () => {
+    expect(Replay.accepted(reopened(), check)).toBe(
+      [
+        `Replay accepted. ${deliveryId} to app: pending, attempt 2 next; before the replay, attempt 1 got 500`,
+        `Check the result: ${check}`,
+      ].join("\n"),
+    );
+  });
+
+  test("an attempt that got no answer is said as such", () => {
+    expect(
+      Replay.acceptedLine(
+        reopened({
+          attemptCount: 3,
+          lastOutcome: "TimedOut",
+          responseStatus: null,
+        }),
+      ),
+    ).toBe(
+      `${deliveryId} to app: pending, attempt 4 next; before the replay, attempt 3 timed out`,
+    );
+    expect(
+      Replay.acceptedLine(
+        reopened({ lastOutcome: "Unreachable", responseStatus: null }),
+      ),
+    ).toContain("attempt 1 could not reach it");
+  });
+
+  test("one sent by dh listen says it waits for it", () => {
+    expect(Replay.acceptedLine(reopened({ via: "listen" }))).toBe(
+      `${deliveryId} to app: pending, attempt 2 next, waiting for dh listen; before the replay, attempt 1 got 500`,
+    );
+  });
+
+  test("one found settled says how, as its own result", () => {
+    expect(
+      Replay.acceptedLine(
+        reopened({
+          status: "delivered",
+          responseStatus: 200,
+          attemptCount: 2,
+          completedAt: at,
+          dueAt: null,
+        }),
+      ),
+    ).toBe(`${deliveryId} to app: delivered (200)`);
   });
 });

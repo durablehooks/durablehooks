@@ -18,7 +18,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { catalogue, Intent } from "@durablehooks/api/Providers";
+import { AttemptDetail } from "@durablehooks/delivery/application/AttemptDetail";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import { Attempt, Responded } from "@durablehooks/delivery/domain/Attempt";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -38,6 +41,56 @@ const environment = "env_01M8F9MCJBW473FFFN7ETJA5S0";
 const requestId = "req_01M8F9MCJBW473FFFN7ETJA5S0";
 const deliveryId = "dlv_01M8F9MCJBW473FFFN7ETJA5S0";
 const listedId = "dlv_01M8F9MCJBW473FFFN7ETJA5S1";
+const attemptId = "att_01M8F9MCJBW473FFFN7ETJA5S0";
+
+/**
+ * An attempt a destination answered with an error, as `dh attempt` reads
+ * it: a JSON body carrying a bidi override, a header carrying an escape
+ * sequence, a session header, a cookie that was not kept, and a URL with credentials
+ * and a token in its query.
+ */
+const failedAttempt = new AttemptDetail({
+  attempt: new Attempt({
+    id: AttemptId.make(attemptId),
+    deliveryId: DeliveryId.make(deliveryId),
+    number: 1,
+    url: "https://user:hunter2@example.test/webhooks?token=sk_live_secret",
+    startedAt: DateTime.makeUnsafe("2026-12-01T00:00:00Z"),
+    durationMillis: 22,
+    outcome: new Responded({
+      status: 500,
+      contentType: "application/json",
+      bodyExcerpt: new TextEncoder().encode(
+        '{"error":"database unavailable","detail":"\\u001b[2J red \u202Egnp.exe","id":12345678901234567890}',
+      ),
+      headers: {
+        headers: [
+          { name: "content-type", value: "application/json" },
+          { name: "x-request-id", value: "req-1\u001B[2J" },
+          { name: "x-session-token", value: "sess_do_not_print" },
+          { name: "set-cookie", value: null },
+        ],
+        cut: false,
+      },
+    }),
+  }),
+  sent: {
+    added: [
+      { _tag: "Shown", name: "webhook-id", value: "msg_1" },
+      {
+        _tag: "Signature",
+        name: "webhook-signature",
+        signers: [
+          {
+            _tag: "Ours",
+            secrets: [{ lastFour: "a3f9", standing: "current" }],
+          },
+        ],
+      },
+    ],
+    forwarded: ["content-type", "user-agent"],
+  },
+});
 /** An environment the caller may not reach: every call about it is refused. */
 const notYours = "env_01M8F9MCJBW473FFFN7ETJA5S1";
 
@@ -150,6 +203,14 @@ beforeAll(async () => {
             connections: [{ source: "incoming", destination: "app" }],
           },
         });
+      }
+      if (
+        path ===
+        `/v1/environments/${environment}/deliveries/${deliveryId}/attempts/${attemptId}`
+      ) {
+        return Response.json(
+          Schema.encodeSync(Schema.toCodecJson(AttemptDetail))(failedAttempt),
+        );
       }
       if (path === `/v1/environments/${environment}/requests`) {
         listed.push(Object.fromEntries(url.searchParams));
@@ -690,6 +751,79 @@ describe("dh, run as a person runs it", () => {
     expect(result.stderr).toBe(
       `Nothing answered at http://localhost:${nowhere}.\nStart the local stack (bun run dev), or pass --api-url.\n`,
     );
+  });
+
+  test("dh attempt shows the response as text, laid out, without anything a terminal obeys or a credential", async () => {
+    const result = await run(["attempt", deliveryId, attemptId, "--local"]);
+    expect(result.code, result.stderr).toBe(0);
+    // The body was printed as a numbered map of its bytes.
+    expect(result.stdout).not.toMatch(/"0":\s*123/);
+    expect(result.stdout).toContain(`attempt 1 of ${deliveryId}  ${attemptId}`);
+    expect(result.stdout).toContain("response  500  application/json");
+    expect(result.stdout).toContain('  "error": "database unavailable",');
+    // Every digit the destination sent, not what a double keeps of them.
+    expect(result.stdout).toContain('"id": 12345678901234567890');
+    expect(result.stdout).toContain(
+      "https://***@example.test/webhooks?token=***",
+    );
+    expect(result.stdout).toContain("  x-session-token: (hidden)");
+    expect(result.stdout).toContain("  set-cookie: (not kept)");
+    expect(result.stdout).toContain(
+      "  webhook-signature: signed with your destination's secret ending a3f9",
+    );
+    expect(result.stdout).toContain(
+      "  forwarded from the request: content-type, user-agent",
+    );
+    for (const never of [
+      "hunter2",
+      "sk_live_secret",
+      "sess_do_not_print",
+      "\u001B",
+      "\u202E",
+    ]) {
+      expect(result.stdout).not.toContain(never);
+    }
+  });
+
+  test("dh attempt --json is the API's encoding, the body in base64", async () => {
+    const result = await run([
+      "attempt",
+      deliveryId,
+      attemptId,
+      "--local",
+      "--json",
+    ]);
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(
+      Schema.encodeSync(Schema.toCodecJson(AttemptDetail))(failedAttempt),
+    );
+  });
+
+  test("dh deliveries replay says the replay was accepted and the 500 came before it, and how to read the result", async () => {
+    const result = await run(["deliveries", "replay", deliveryId, "--local"]);
+    expect(result.code, result.stderr).toBe(0);
+    // It read `pending  500`, as if the replay had failed.
+    expect(result.stdout).not.toMatch(/pending\s+500/);
+    expect(result.stdout.trim()).toBe(
+      [
+        `Replay accepted. ${deliveryId} to app: pending, attempt 2 next; before the replay, attempt 1 got 500`,
+        `Check the result: dh deliveries get ${deliveryId} -e ${environment} --local`,
+      ].join("\n"),
+    );
+    const json = await run([
+      "deliveries",
+      "replay",
+      deliveryId,
+      "--local",
+      "--json",
+    ]);
+    expect(json.code, json.stderr).toBe(0);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      id: deliveryId,
+      status: "pending",
+      responseStatus: 500,
+      attemptCount: 1,
+    });
   });
 
   test("--json with a mistyped identifier prints nothing on stdout", async () => {

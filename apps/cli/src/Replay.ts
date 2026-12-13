@@ -8,11 +8,17 @@
  * (`--failed`), narrowed by `--destination` and `--since`. Exactly one form
  * is given; anything else is refused before the API is called. The words
  * are "replay" throughout: a retry is what Durablehooks does on its own.
+ *
+ * A replay answers with the delivery reopened, before anything is sent: it
+ * is pending, and its last status is still the attempt before the replay.
+ * Printed as a delivery's line, that read `pending  500`, as if the replay
+ * had failed. So a person is told it was accepted, which attempt comes
+ * next, what the one before got, and the command that reads the result
+ * where the replay was made. Nothing waits for it.
  */
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Option, Result, Schema } from "effect";
-import { summaryLine } from "./DeliveryFormat.ts";
 
 /** A call of `dh deliveries replay` that names neither form, or both. */
 export class ReplayUsage extends Schema.TaggedError<ReplayUsage>()(
@@ -69,6 +75,52 @@ export const choose = <Since>(input: {
   });
 };
 
+/** What the attempt before a replay came to, after "attempt 2". */
+const previousWords = (delivery: Delivery): string | null => {
+  switch (delivery.lastOutcome) {
+    case "Responded":
+      return delivery.responseStatus === null
+        ? "got a response"
+        : `got ${delivery.responseStatus}`;
+    case "Unreachable":
+      return "could not reach it";
+    case "TimedOut":
+      return "timed out";
+    case null:
+      return null;
+  }
+};
+
+/**
+ * One delivery a replay was accepted for: where it goes, that it is
+ * pending and which attempt comes next, and what the attempt before the
+ * replay got, said as the past. A delivery found in any other state (the
+ * attempt under way settled it first) says that state instead.
+ */
+export const acceptedLine = (delivery: Delivery): string => {
+  const where = `${delivery.id} to ${delivery.destination}`;
+  if (delivery.status !== "pending") {
+    return `${where}: ${delivery.status}${delivery.responseStatus === null ? "" : ` (${delivery.responseStatus})`}`;
+  }
+  const previous = previousWords(delivery);
+  const before =
+    previous === null || delivery.attemptCount === 0
+      ? ""
+      : `; before the replay, attempt ${delivery.attemptCount} ${previous}`;
+  const sender = delivery.via === "listen" ? ", waiting for dh listen" : "";
+  return `${where}: pending, attempt ${delivery.attemptCount + 1} next${sender}${before}`;
+};
+
+/**
+ * What `dh deliveries replay <id>` says: accepted, the delivery's line,
+ * and `check`, the command that reads its result.
+ */
+export const accepted = (delivery: Delivery, check: string): string =>
+  [
+    `Replay accepted. ${acceptedLine(delivery)}`,
+    `Check the result: ${check}`,
+  ].join("\n");
+
 /** What a bulk replay did, once every batch has been replayed. */
 export const replayedCount = (count: number): string =>
   count === 0
@@ -76,15 +128,21 @@ export const replayedCount = (count: number): string =>
     : `Replayed ${count} failed ${count === 1 ? "delivery" : "deliveries"}`;
 
 /**
- * The deliveries a request was replayed to, one line each, or why there
- * were none: routing sends its source nowhere, or not to the one named.
+ * The deliveries a request was replayed to, one line each (`acceptedLine`),
+ * then `check`, the command that reads their results; or why there were
+ * none: routing sends its source nowhere, or not to the one named.
  */
 export const requestReplayed = (
   replayed: ReadonlyArray<Delivery>,
   destination: Option.Option<string>,
+  check: string,
 ): string => {
   if (replayed.length > 0) {
-    return replayed.map(summaryLine).join("\n");
+    return [
+      "Replay accepted.",
+      ...replayed.map(acceptedLine),
+      `Check the results: ${check}`,
+    ].join("\n");
   }
   return Option.match(destination, {
     onNone: () => "Nothing replayed: the request's source is not routed.",
