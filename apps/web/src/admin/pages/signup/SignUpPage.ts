@@ -9,8 +9,10 @@
  * An address is allowed in one of two ways. The deployment's list
  * (`DURABLEHOOKS_SIGNUP_ALLOWLIST`) only a deploy changes, so those are
  * marked and cannot be removed here. An operator can add one here, with no
- * deploy, and take it back. Taking one back stops new sign-ups only: an
- * account already made with it is untouched, and the question says so.
+ * deploy, and take it back. Taking one back stops new sign-ups only, and
+ * only while sign-up is closed: an account already made with it is
+ * untouched, and the question says both. Open, or while the screen cannot
+ * tell, the question promises no stop.
  * An operator's own address may sign up as well, whatever this screen
  * lists; the operators' list is kept in Cloudflare, and shown on the
  * Operators screen.
@@ -536,13 +538,26 @@ export const SignUpPageNoDeps = Html.component({
       ReasonDialog(h, {
         key: "remove",
         open: model.removing !== null,
-        title: `Stop ${model.removing ?? "this address"} from signing up?`,
-        description:
-          "No new account can be made with it, unless it is an operator's.",
+        // Only closed does taking it off stop it signing up. Open, or not
+        // yet known, the question promises no more than is true.
+        ...(open === false
+          ? {
+              title: `Stop ${model.removing ?? "this address"} from signing up?`,
+              description:
+                "No new account can be made with it, unless it is an operator's.",
+              confirm: "Stop sign-up",
+            }
+          : {
+              title: `Remove ${model.removing ?? "this address"}?`,
+              description:
+                open === true
+                  ? "Sign-up is open to anyone, so it can still sign up."
+                  : "It can still sign up if sign-up is open to anyone, or if it is an operator's.",
+              confirm: "Remove",
+            }),
         points: [
           "An account already made with it is not affected; disable it to stop them.",
         ],
-        confirm: "Stop sign-up",
         reason: "optional",
         destructive: true,
         busy: h.isRunning(DisallowAddress),

@@ -267,10 +267,29 @@ describe("an address in the address bar", () => {
     expect(sent).not.toContain("canary");
     expect(sent).not.toContain("example.test");
 
-    const error = errorOf(
-      new Error(`fetch /app/sign-in/confirm?email=${encoded} failed`),
-    );
-    expect(JSON.stringify(error)).not.toContain("canary");
+    // An Error's message and stack are not enumerable, so serialising the
+    // whole error says nothing: each is read as it would be sent.
+    for (const address of [canary, encoded]) {
+      const original = new Error(
+        `fetch /app/sign-in/confirm?email=${address} failed`,
+      );
+      original.stack = [
+        `Error: fetch /app/sign-in/confirm?email=${address} failed`,
+        `    at confirm (https://dash.test/app/sign-in/confirm?email=${address})`,
+      ].join("\n");
+
+      const error = errorOf(original);
+
+      expect(error.name).toBe("Error");
+      expect(error.message).toBe("fetch /app/sign-in/confirm failed");
+      expect(error.stack).toEndWith(
+        "    at confirm (https://dash.test/app/sign-in/confirm)",
+      );
+      for (const field of [error.name, error.message, error.stack]) {
+        expect(field).not.toContain("canary");
+        expect(field).not.toContain("example.test");
+      }
+    }
   });
 });
 
