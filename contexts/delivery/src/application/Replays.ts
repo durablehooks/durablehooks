@@ -110,6 +110,7 @@ export class Replays extends Context.Service<
         given: ReadonlyArray<Delivery>,
         now: DateTime.Utc,
         by: string | undefined,
+        targets?: ReplayRequestInput["targets"],
       ) {
         // Owed while nobody may be told of it: due at once, rather than
         // after a check meant for a delivery whose sender was told.
@@ -123,6 +124,29 @@ export class Replays extends Context.Service<
         const result: Array<Delivery> = [];
         for (const delivery of existing) {
           const replay = delivery.replay(now);
+          // Only explicit request replay selects today's subscribers. Never
+          // change the authorization of an attempt already in flight.
+          const target = targets?.find(
+            (t) => t.destination === delivery.destination,
+          );
+          if (
+            replay._tag !== "Sending" &&
+            target?.queuedVersion !== undefined &&
+            target.queuedSubscribers !== undefined
+          ) {
+            const next = owedNow(
+              new Delivery({
+                ...(replay._tag === "Owed" ? delivery : replay.delivery),
+                queuedVersion: target.queuedVersion,
+                queuedSubscribers: target.queuedSubscribers,
+              }),
+            );
+            reopened.push(next);
+            events.push(DeliveryReplayed.of(delivery, next, now, by));
+            owed.push(next);
+            result.push(next);
+            continue;
+          }
           switch (replay._tag) {
             case "Reopened": {
               const reopenedNow = owedNow(replay.delivery);
@@ -245,7 +269,7 @@ export class Replays extends Context.Service<
             }),
           );
         }
-        const result = yield* reopen(existing, created, now, by);
+        const result = yield* reopen(existing, created, now, by, input.targets);
         // In the targets' order, whichever were replayed or created.
         return input.targets.flatMap((target) =>
           result.filter(

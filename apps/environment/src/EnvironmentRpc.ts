@@ -137,7 +137,10 @@ import { type Effect, Schema } from "effect";
 export const RouteOrigin = Schema.Struct({
   parent: RequestId,
   queuedVersion: Schema.Int,
-  botApproved: Schema.optionalKey(Schema.Boolean),
+  queuedSubscribers: Schema.Array(Schema.String),
+  approval: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  ),
   version: Schema.Int,
 });
 export const ReceivedWire = Schema.toCodecJson(Received);

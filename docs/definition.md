@@ -170,11 +170,13 @@ locally. The incoming delivery publishes a minimal `github.notice` in the
 same environment, using a stable ID derived from repository and notice.
 Verified publications have a separate ID namespace from application events.
 They reserve an ID only when the reviewed routing version still matches
-and at least one matching subscriber predates or belongs to the queued
-transformation’s routing version. New and recreated subscribers cannot
-inherit pending transformations. A retry can still recover a committed
-receipt after removal. Bot-approved receipts have their own namespace. The outgoing event records its
-first incoming request ID. The incoming
+and at least one current subscriber matched the event when queued and
+has remained installed. An automatic retry keeps that snapshot. Explicit
+request replay selects current subscribers unless an attempt is in flight.
+A committed receipt survives routing changes. Bot-approved receipts have
+their own namespace. The same incoming request can recover its original
+receipt across a change of approval. The outgoing event records its first
+incoming request ID and any signed Slack approval. The incoming
 attempt stores the outgoing ID. Retry a failed Slack post on the outgoing
 delivery. Both directions use normal retention, metering and recovery.
 Unsupported events and generated tests do not publish. Slack is opt-in for

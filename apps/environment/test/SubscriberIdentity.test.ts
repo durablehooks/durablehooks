@@ -2,7 +2,7 @@
 import { standardVerifies } from "./support/Signatures.ts";
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Latch, Redacted, Schema } from "effect";
+import { Effect, Latch, Option, Redacted, Schema } from "effect";
 import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Publication } from "@durablehooks/routing/domain/Publication";
 import * as Destinations from "./support/Destinations.ts";
@@ -246,7 +246,12 @@ it.effect(
       const parent = (yield* h.receive("/github")).request.id;
       const before = yield* h.client.getRouting();
       const send = (version: number) =>
-        h.client.publish(notice, { parent, version, queuedVersion: version });
+        h.client.publish(notice, {
+          parent,
+          version,
+          queuedVersion: version,
+          queuedSubscribers: ["team.main"],
+        });
       expect((yield* Effect.flip(send(before.version)))._tag).toBe(
         "EventConflict",
       );
@@ -268,6 +273,7 @@ it.effect("an application cannot claim a verified publication's receipt", () =>
       parent,
       version: current.version,
       queuedVersion: current.version,
+      queuedSubscribers: ["team.main"],
     });
     const native = yield* send;
     expect(native.request.id).not.toBe(app.request.id);
@@ -287,12 +293,14 @@ it.effect(
       const origin = {
         parent,
         queuedVersion: first.version,
+        queuedSubscribers: ["team.main"],
         version: first.version,
       };
       const original = yield* h.client.publish(notice, origin);
       const dedicated = yield* h.client.publish(notice, {
         ...origin,
-        botApproved: true,
+        parent: (yield* h.receive("/github")).request.id,
+        approval: "a".repeat(64),
       });
       expect(dedicated.request.id).not.toBe(original.request.id);
       const removed = yield* h.client.applyRouting(
@@ -319,5 +327,61 @@ it.effect(
           queuedVersion: next.version,
         })).deliveries,
       ).toHaveLength(1);
+    }),
+);
+
+it.effect("broadening a subscriber filter does not admit a queued notice", () =>
+  Effect.gen(function* () {
+    const h = yield* ObjectHarness.make();
+    const routes = (topic: string) =>
+      routing({
+        destinations: {
+          app: { url: "https://actions.invalid/github/team/all" },
+          "team.main": { url: urlOf("main"), events: [topic] },
+        },
+        connections: [{ source: "github", destination: "app" }],
+      });
+    const first = yield* h.client.applyRouting(routes("invoice.paid"));
+    const received = yield* h.receive("/github");
+    const [id] = received.deliveries;
+    if (!id) throw new Error("expected transformation");
+    const next = yield* h.client.applyRouting(routes("github.notice"));
+    const job = Option.getOrThrow(yield* h.client.claimDelivery(id));
+    expect(job.queuedVersion).toBe(first.version);
+    expect(job.queuedSubscribers).toEqual([]);
+    if (job.queuedVersion === undefined || !job.queuedSubscribers)
+      throw new Error("missing subscriber snapshot");
+    const result = yield* Effect.result(
+      h.client.publish(notice, {
+        parent: job.requestId,
+        version: next.version,
+        queuedVersion: job.queuedVersion,
+        queuedSubscribers: job.queuedSubscribers,
+      }),
+    );
+    expect(result._tag).toBe("Failure");
+  }),
+);
+
+it.effect(
+  "a replay after bot key rotation recovers the same parent's receipt",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const { version } = yield* h.client.applyRouting(subscribed);
+      const parent = (yield* h.receive("/github")).request.id;
+      const origin = {
+        parent,
+        version,
+        queuedVersion: version,
+        queuedSubscribers: ["team.main"],
+      };
+      const first = yield* h.client.publish(notice, {
+        ...origin,
+        approval: "a".repeat(64),
+      });
+      const retry = yield* h.client.publish(notice, origin);
+      expect(retry.request.id).toBe(first.request.id);
+      expect(retry.deliveries).toEqual(first.deliveries);
     }),
 );

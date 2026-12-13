@@ -64,6 +64,9 @@ export type IncomingRequest = typeof IncomingRequest.Type;
 export const ReceiveRequestInput = Schema.Struct({
   ...IncomingRequest.fields,
   publishKey: Schema.optionalKey(Schema.String),
+  prior: Schema.optionalKey(
+    Schema.Struct({ key: Schema.String, parent: RequestId.RequestId }),
+  ),
   /**
    * The source the path names, or `null` when it names none. Like the
    * targets, it is the caller's reading of the request: this context keeps
@@ -147,6 +150,7 @@ export class Requests extends Context.Service<
     readonly publication: (
       key: string,
       body: Uint8Array,
+      prior?: ReceiveRequestInput["prior"],
     ) => Effect.Effect<Received | undefined, PersistenceError>;
     /**
      * Stores an incoming webhook with a delivery for each of its targets,
@@ -257,7 +261,13 @@ export class Requests extends Context.Service<
           return yield* new PayloadTooLarge({ size, limit: maxBodyBytes });
         }
 
-        const { targets, publishKey, receivedAt: given, ...received } = input;
+        const {
+          targets,
+          publishKey,
+          prior,
+          receivedAt: given,
+          ...received
+        } = input;
         const receivedAt = given ?? (yield* DateTime.now);
         const request = new ReceivedRequest({
           ...received,
@@ -310,6 +320,7 @@ export class Requests extends Context.Service<
           deliveries,
           events,
           publishKey,
+          prior,
         );
         if (previous) {
           return duplicate(previous, request.body);
@@ -489,9 +500,9 @@ export class Requests extends Context.Service<
       });
 
       return Requests.of({
-        publication: (key, body) =>
+        publication: (key, body, prior) =>
           repository
-            .publication(key)
+            .publication(key, prior)
             .pipe(Effect.map((prior) => prior && duplicate(prior, body))),
         receive,
         accepting,

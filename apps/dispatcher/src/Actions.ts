@@ -8,7 +8,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Client } from "@durablehooks/environment/EnvironmentClient";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import * as Actions from "@durablehooks/routing/domain/Actions";
-import { EventKey } from "@durablehooks/routing/domain/Publication";
+import { bodyOf, EventKey } from "@durablehooks/routing/domain/Publication";
 import { Repository, Notification } from "@durablehooks/routing/domain/GitHub";
 import { announce } from "@durablehooks/slack/Announce";
 import { Clock, DateTime, Effect, Option, Redacted, Schema } from "effect";
@@ -48,6 +48,27 @@ type Bot = NonNullable<Effect.Success<typeof Actions.configured>> & {
 // Environment writers can replace any source secret. Only the deployment
 // can enroll a GitHub webhook for this bot. Verify the original bytes.
 const signature = Schema.decodeUnknownOption(Schema.Uint8ArrayFromHex);
+const hmac = (bot: Bot) =>
+  crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(Redacted.value(bot.githubSecret)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+// This prefix cannot start a JSON webhook. Bind the attestation to the
+// exact stored bytes, original request and current deployment scope.
+const evidence = (bot: Bot, parent: RequestId, body: string) =>
+  new TextEncoder().encode(
+    "durablehooks.slack.v1\0" +
+      JSON.stringify([
+        bot.environment,
+        bot.action.source,
+        Actions.slack(bot.action),
+        parent,
+        body,
+      ]),
+  );
 const approved = Effect.fn("Actions.approved")(function* (
   request: ReceivedRequest,
   bot: Bot,
@@ -58,13 +79,7 @@ const approved = Effect.fn("Actions.approved")(function* (
   const bytes = signature(header.slice(7));
   if (Option.isNone(bytes)) return false;
   return yield* Effect.promise(async () => {
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(Redacted.value(bot.githubSecret)),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["verify"],
-    );
+    const key = await hmac(bot);
     return crypto.subtle.verify(
       "HMAC",
       key,
@@ -85,7 +100,7 @@ const handle = Effect.fn("Actions.handle")(function* (
   if (Option.isNone(body)) return respond(400);
   const target = Actions.publication(job.url);
   if (target) {
-    if (job.queuedVersion === undefined)
+    if (job.queuedVersion === undefined || !job.queuedSubscribers)
       return respond(409, "Replay the request to select subscribers");
     const verdict = request.verification;
     if (
@@ -101,8 +116,7 @@ const handle = Effect.fn("Actions.handle")(function* (
     const repository = parsed.value.repository.full_name;
     const notice = Actions.match(filter, kind, body.value, repository);
     if (Option.isNone(notice)) return respond(204);
-    const { definition, version } = yield* client.getRouting();
-    const subscribers = definition.subscribers(recipient, "github.notice");
+    const { version } = yield* client.getRouting();
     // Keep the bot's receipt namespace independent even while its
     // subscription is absent or temporarily replaced by an HTTP endpoint.
     const botApproved =
@@ -110,23 +124,32 @@ const handle = Effect.fn("Actions.handle")(function* (
       config?.environment === environment &&
       config.action.repository.toLowerCase() === repository.toLowerCase() &&
       (yield* approved(request, config));
-    if (!botApproved && subscribers.some((d) => d.url.startsWith(Actions.root)))
-      return respond(403);
-    const data = yield* Schema.encodeEffect(Notification)(notice.value);
-    const result = yield* client.publish(
-      {
-        recipient,
-        id: yield* keyOf(repository, notice.value.key),
-        type: "github.notice",
-        data,
-      },
-      {
-        parent: request.id,
-        version,
-        botApproved,
-        queuedVersion: job.queuedVersion,
-      },
-    );
+    const publication = {
+      recipient,
+      id: yield* keyOf(repository, notice.value.key),
+      type: "github.notice",
+      data: yield* Schema.encodeEffect(Notification)(notice.value),
+    };
+    const approval = botApproved
+      ? yield* Effect.promise(async () =>
+          Hex.encode(
+            new Uint8Array(
+              await crypto.subtle.sign(
+                "HMAC",
+                await hmac(config),
+                evidence(config, request.id, bodyOf(publication)),
+              ),
+            ),
+          ),
+        )
+      : undefined;
+    const result = yield* client.publish(publication, {
+      parent: request.id,
+      version,
+      ...(approval ? { approval } : {}),
+      queuedVersion: job.queuedVersion,
+      queuedSubscribers: job.queuedSubscribers,
+    });
     return respond(result.deliveries.length ? 200 : 409, result.request.id);
   }
   if (
@@ -141,9 +164,19 @@ const handle = Effect.fn("Actions.handle")(function* (
   );
   const parsed = event(body.value);
   if (Option.isNone(parent) || Option.isNone(parsed)) return respond(403);
-  // Recheck on hand-out too: an HTTP subscriber can be retargeted
-  // to the bot after publication, or the deployment credential rotated.
-  if (!(yield* approved(yield* client.getRequest(parent.value), config)))
+  // Retention may already have deleted the incoming webhook.
+  const proof = signature(request.headers["x-durablehooks-approval"]);
+  if (
+    Option.isNone(proof) ||
+    !(yield* Effect.promise(async () =>
+      crypto.subtle.verify(
+        "HMAC",
+        await hmac(config),
+        new Uint8Array(proof.value),
+        evidence(config, parent.value, new TextDecoder().decode(request.body)),
+      ),
+    ))
+  )
     return respond(403);
   const { id, data } = parsed.value;
   const repository = config.action.repository;

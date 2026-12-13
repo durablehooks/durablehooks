@@ -23,11 +23,21 @@ import type {
 } from "../domain/Verification.ts";
 import type { LastFailure } from "./SourceVerdicts.ts";
 
+/** An approval change may select another namespace for the same parent.
+ * Never recover a different parent's receipt across that boundary. */
+export interface PriorPublication {
+  readonly key: string;
+  readonly parent: RequestId;
+}
+
 export class RequestRepository extends Context.Service<
   RequestRepository,
   {
     /** Read an already committed publication without admitting a new one. */
-    readonly publication: (key: string) => Effect.Effect<
+    readonly publication: (
+      key: string,
+      prior?: PriorPublication,
+    ) => Effect.Effect<
       | {
           readonly request: ReceivedRequest;
           readonly deliveries: ReadonlyArray<DeliveryId>;
@@ -45,6 +55,7 @@ export class RequestRepository extends Context.Service<
       deliveries: ReadonlyArray<Delivery>,
       events: ReadonlyArray<DeliveryEvent>,
       publishKey?: string,
+      prior?: PriorPublication,
     ) => Effect.Effect<
       | {
           readonly request: ReceivedRequest;

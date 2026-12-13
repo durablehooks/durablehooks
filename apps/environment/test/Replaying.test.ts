@@ -178,3 +178,30 @@ it.effect(
       expect(batch.next).toBeNull();
     }),
 );
+
+it.effect(
+  "request replay replaces a former HTTP target's missing subscriber snapshot",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(routingTo({ app: urlOf("app") }, "github"));
+      h.destinations.answer(urlOf("app"), Destinations.ok);
+      const received = yield* h.receive("/github");
+      const [id] = received.deliveries;
+      if (!id) throw new Error("no delivery");
+      yield* h.settled(id);
+      const current = yield* h.client.applyRouting(
+        routing({
+          destinations: {
+            app: { url: "https://actions.invalid/github/team/all" },
+            "team.main": { url: urlOf("main"), events: ["github.notice"] },
+          },
+          connections: [{ source: "github", destination: "app" }],
+        }),
+      );
+      yield* h.client.replayRequest(received.request.id, null, "anyone");
+      const { delivery } = yield* h.client.getDelivery(id);
+      expect(delivery.queuedVersion).toBe(current.version);
+      expect(delivery.queuedSubscribers).toEqual(["team.main"]);
+    }),
+);

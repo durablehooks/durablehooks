@@ -305,6 +305,7 @@ export class Deliveries extends Context.Service<
             ...(claimId === null ? {} : { claimId }),
             deliveryId: delivery.id,
             queuedVersion: delivery.queuedVersion,
+            queuedSubscribers: delivery.queuedSubscribers,
             requestId: request.value.id,
             url: delivery.url,
             timeoutSeconds: delivery.timeoutSeconds,

@@ -217,6 +217,9 @@ export const deliveries = sqliteTable(
     /** The destination's name: fixed, as the delivery is one per name. */
     destination: text("destination").notNull(),
     queuedVersion: integer("queued_version"),
+    queuedSubscribers: text("queued_subscribers", { mode: "json" }).$type<
+      ReadonlyArray<string>
+    >(),
     endpointGeneration: integer("endpoint_generation"),
     /** Explicit subscriber limit at creation or the last hand-out. */
     endpointRetryLimit: integer("endpoint_retry_limit"),

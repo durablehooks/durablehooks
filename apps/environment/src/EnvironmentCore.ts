@@ -196,6 +196,7 @@ import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import * as Actions from "@durablehooks/routing/domain/Actions";
 import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
+  bodyOf,
   EventConflict,
   Publication,
 } from "@durablehooks/routing/domain/Publication";
@@ -661,10 +662,17 @@ const targetsOf = (
   source: string | null,
 ) =>
   source !== null && isSourceName(source)
-    ? definition.targetsFor(source).map((t) => ({
-        ...deliveryTarget(t),
-        ...(Actions.publication(t.url) ? { queuedVersion: version } : {}),
-      }))
+    ? definition.targetsFor(source).map((t) => {
+        const route = Actions.publication(t.url);
+        if (!route) return deliveryTarget(t);
+        return {
+          ...deliveryTarget(t),
+          queuedVersion: version,
+          queuedSubscribers: definition
+            .subscribers(route.recipient, "github.notice")
+            .map((s) => s.destination),
+        };
+      })
     : [];
 
 /** What the object is given beside its ports, by the Cloudflare side. */
@@ -1845,30 +1853,34 @@ export const make = (options: Options) =>
                 .filter(
                   (target) =>
                     !origin ||
-                    (endpointGenerations?.[target.destination] ?? 0) <=
-                      origin.queuedVersion,
+                    (origin.queuedSubscribers.includes(target.destination) &&
+                      (endpointGenerations?.[target.destination] ?? 0) <=
+                        origin.queuedVersion),
                 );
-              const publishKey = JSON.stringify(
-                origin
-                  ? [
-                      origin.botApproved ? "github-bot" : "github",
-                      event.recipient,
-                      event.id,
-                    ]
-                  : [event.recipient, event.id],
-              );
-              const body = new TextEncoder().encode(
-                JSON.stringify({
-                  id: event.id,
-                  type: event.type,
-                  data: event.data,
-                }),
-              );
+              const routeKey = (approved: boolean) =>
+                JSON.stringify([
+                  approved ? "github-bot" : "github",
+                  event.recipient,
+                  event.id,
+                ]);
+              const publishKey = origin
+                ? routeKey(!!origin.approval)
+                : JSON.stringify([event.recipient, event.id]);
+              const prior =
+                origin && event.recipient === "team"
+                  ? { key: routeKey(!origin.approval), parent: origin.parent }
+                  : undefined;
+              const body = new TextEncoder().encode(bodyOf(event));
+              const denied =
+                origin &&
+                !origin.approval &&
+                subscribers.some((t) => Actions.internal(t.url));
               // A stale attempt may recover a committed receipt, never insert.
               // The ordinary insert checks for duplicates in its transaction.
               const received =
-                origin && (version !== origin.version || !subscribers.length)
-                  ? yield* requests.publication(publishKey, body)
+                origin &&
+                (denied || version !== origin.version || !subscribers.length)
+                  ? yield* requests.publication(publishKey, body, prior)
                   : yield* requests.receive({
                       environmentId: id,
                       method: "POST",
@@ -1876,12 +1888,16 @@ export const make = (options: Options) =>
                       query: "",
                       source: "@" + event.recipient,
                       publishKey,
+                      ...(prior ? { prior } : {}),
                       headers: {
                         "content-type": "application/json",
                         ...(origin === undefined
                           ? {}
                           : {
                               "x-durablehooks-parent": origin.parent,
+                              ...(origin.approval
+                                ? { "x-durablehooks-approval": origin.approval }
+                                : {}),
                             }),
                       },
                       body,
@@ -1895,7 +1911,9 @@ export const make = (options: Options) =>
                     });
               if (!received)
                 return yield* new EventConflict({
-                  message: "Routing changed or no original subscriber matches.",
+                  message: denied
+                    ? "This webhook is not approved for Slack."
+                    : "Routing changed or no original subscriber matches.",
                 });
               if (received.duplicate === "conflict")
                 return yield* new EventConflict({

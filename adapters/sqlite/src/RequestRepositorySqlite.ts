@@ -19,7 +19,10 @@
  * stored body and headers, for a bounded handful of rows at a time.
  */
 import type { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
-import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
+import {
+  RequestRepository,
+  type PriorPublication,
+} from "@durablehooks/delivery/application/RequestRepository";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import {
@@ -617,12 +620,25 @@ export const layer = Layer.effect(
     const receipt = Effect.fnUntraced(function* (
       tx: Pick<Database["Service"], "select">,
       publishKey: string,
+      prior?: PriorPublication,
     ) {
-      const [existing] = yield* tx
-        .select()
-        .from(requests)
-        .where(eq(requests.publishKey, publishKey))
-        .limit(1);
+      // Check the same input first, even if another input already owns
+      // the current namespace. Both lookups use the unique key index.
+      const [alternate] = prior
+        ? yield* tx
+            .select()
+            .from(requests)
+            .where(eq(requests.publishKey, prior.key))
+            .limit(1)
+        : [];
+      const [existing] =
+        prior && alternate?.headers["x-durablehooks-parent"] === prior.parent
+          ? [alternate]
+          : yield* tx
+              .select()
+              .from(requests)
+              .where(eq(requests.publishKey, publishKey))
+              .limit(1);
       if (existing) {
         const row = yield* decodeRequestRow(existing);
         const previous = yield* tx
@@ -643,8 +659,9 @@ export const layer = Layer.effect(
     });
     const publication = Effect.fn("RequestRepository.publication")(function* (
       key: string,
+      prior?: PriorPublication,
     ) {
-      return yield* db.transaction((tx) => receipt(tx, key));
+      return yield* db.transaction((tx) => receipt(tx, key, prior));
     }, failAs("RequestRepository.publication"));
 
     const add = Effect.fn("RequestRepository.add")(function* (
@@ -652,6 +669,7 @@ export const layer = Layer.effect(
       owed: ReadonlyArray<Delivery>,
       events: ReadonlyArray<DeliveryEvent>,
       publishKey?: string,
+      prior?: PriorPublication,
     ) {
       const logRows = yield* ChangeLog.rows(events, {
         encode: encodeEvent,
@@ -663,7 +681,7 @@ export const layer = Layer.effect(
           // Serialized with the insert. A concurrent retry must neither enqueue
           // nor meter again, even if subscriptions changed in the meantime.
           if (publishKey !== undefined) {
-            const existing = yield* receipt(tx, publishKey);
+            const existing = yield* receipt(tx, publishKey, prior);
             if (existing) return existing;
           }
           yield* tx.insert(requests).values({

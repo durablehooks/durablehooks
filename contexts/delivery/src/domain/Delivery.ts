@@ -84,6 +84,7 @@ export const DeliveryTarget = Schema.Struct({
   destination: Schema.NonEmptyString,
   /** Routing snapshot that first authorized a queued transformation. */
   queuedVersion: Schema.optional(Schema.Int),
+  queuedSubscribers: Schema.optional(Schema.Array(Schema.String)),
   endpointGeneration: Schema.optional(EndpointGeneration),
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
@@ -312,6 +313,7 @@ export class Delivery extends Schema.Class<Delivery>(
     source: Schema.NullOr(Schema.String),
     destination: Schema.NonEmptyString,
     queuedVersion: Schema.optionalKey(Schema.Int),
+    queuedSubscribers: Schema.optionalKey(Schema.Array(Schema.String)),
     endpointGeneration: Schema.optionalKey(EndpointGeneration),
     /** The subscriber's last explicit limit if its routing has since gone. */
     endpointRetryLimit: DeliveryTarget.fields.retries,
@@ -385,6 +387,9 @@ export class Delivery extends Schema.Class<Delivery>(
       requestId: input.requestId,
       source: input.source,
       destination: input.target.destination,
+      ...(input.target.queuedSubscribers === undefined
+        ? {}
+        : { queuedSubscribers: input.target.queuedSubscribers }),
       ...(input.target.queuedVersion === undefined
         ? {}
         : { queuedVersion: input.target.queuedVersion }),

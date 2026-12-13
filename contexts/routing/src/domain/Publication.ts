@@ -13,6 +13,10 @@ export const Publication = Schema.Struct({
 });
 export type Publication = typeof Publication.Type;
 
+/** The dispatcher signs exactly the outgoing bytes the environment stores. */
+export const bodyOf = ({ id, type, data }: Publication) =>
+  JSON.stringify({ id, type, data });
+
 export class EventConflict extends Schema.TaggedError<EventConflict>()(
   "EventConflict",
   {

@@ -23,15 +23,19 @@ disposable local stage with a loopback Slack fixture.
    This prevents a workspace reader from reusing a generated signature.
    Rotate the source and GitHub together in a maintenance window. Never
    reuse this secret on another source. Drain pending transformations and
-   posts before future rotations. The bot rechecks the original signature
-   on every attempt. Keep the operator bot separate. Leaving the environment
-   unset disables native Slack. Deploying enables the choice on Routes
+   posts before future rotations. The bot verifies a signed approval stored
+   with each outgoing notice. Changing the secret invalidates old approvals.
+   Keep the operator bot separate. Leaving the environment unset disables native Slack. Deploying enables the choice on Routes
    without changing tenant routing.
-3. Suspend manual replays. In a first reviewed apply remove only the old
-   GitHub → Slack connections, retaining their destinations for rollback.
+3. Suspend manual replays. In a first reviewed apply remove the old
+   GitHub → Slack connections. Also remove `github.notice` from any
+   legacy `team.*` subscription such as `team.legacy`. Remove the destination
+   if it has no other events. Keep its original definition in the private
+   rollback copy. Preserve unrelated routes and subscriptions.
    Reconcile protected additions with the checked-in config first. Use
    `dh apply --preview` and apply the exact reviewed plan with `--confirm`.
-   Confirm the connections are gone, allow in-flight intake to finish,
+   Confirm no legacy connection or matching subscription remains.
+   Allow in-flight intake using the prior routing to finish,
    then drain the old deliveries, scheduled retries and any work inside
    the old Worker. Verify no live claims or unfinished posts remain.
    Record the boundary in incoming history. Webhooks received during this
@@ -57,8 +61,11 @@ disposable local stage with a loopback Slack fixture.
    accepts a message but before the sent mark commits can duplicate it.
 6. Verify one real GitHub event, its linked outgoing delivery and one Slack
    post. For rollback, remove the incoming publication connection first.
-   Keep the Slack subscriber installed and suspend manual replays. Drain or
-   cancel all pending incoming transformations, including scheduled retries.
+   Keep the Slack subscriber installed and suspend manual replays. Confirm
+   removal and wait for every in-flight intake using the old routing to
+   finish verification and storage. If that cannot be confirmed, keep the
+   legacy sender off. Then drain or cancel all incoming transformations,
+   including scheduled retries.
    Cancellation cannot stop an active claim. Wait for those attempts to
    finish and recheck that no incoming transformation can publish again.
    Only then drain or cancel outgoing Slack deliveries, wait for active
