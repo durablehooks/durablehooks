@@ -28,7 +28,7 @@ export class HourTotals extends Schema.Class<HourTotals>(
   /** The start of the hour, in UTC. */
   hour: Schema.DateTimeUtc,
   version: Version,
-  /** The total of each meter, by name. A meter left out counted nothing. */
+  /** The total of each meter, by name. Omitted verified meters are unsupported. Other omissions count as zero. */
   meters: MeterTotals,
 }) {}
 

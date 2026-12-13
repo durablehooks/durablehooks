@@ -413,15 +413,18 @@ round the retries. The rest are one `Ledger.record`:
    a total we one day have to correct downward must be able to replace
    the wrong one. A meter named as zero resets an existing row at the new
    version. An omitted meter does the same except for the three verified
-   counters. For these the ledger advances the version but retains the
-   previous quantity when an older producer omits the field. A zero never
-   creates a new row. The statements for positive counts and remaining
-   rows both skip hours already at a newer version.
+   counters. Each verified counter keeps the newest report version that
+   explicitly measured it, both within a batch and across batches. A
+   queued version 4 can therefore supply verified receipts after a legacy
+   version 6 supplied only ordinary counts. Settlement still uses version 6.
+   Explicit verified zeros occupy rows so a delayed positive count cannot
+   undo a newer correction. This costs up to three additional hourly rows
+   per reported hour and three daily rows per environment per day.
 
    Keep this meter Worker or a compatible reader when rolling back an
    environment producer. An older ledger implementation would still zero
-   omitted fields. Preservation covers counts already recorded in D1.
-   Activity never reported by a compatible producer cannot be inferred.
+   omitted fields. Activity never reported by a compatible producer cannot
+   be inferred.
 
 3. **Roll up.** One statement recomputes the day's totals for the
    environments and days in the batch, from the hours. Derived numbers are
@@ -529,8 +532,8 @@ Queues API.
 | `usage_dead_letters`  | `id`                          | Reports that could not be recorded: when, which environment, why, the message as text.                       |
 
 A meter is any name: one an object starts counting later is stored and
-read back with no change here. A row's version is its hour's: every meter
-of an hour is written at the version of the report that wrote it. A dead
+read back with no change here. Each row keeps the version of the report
+that wrote it. Verified counters may lag the ordinary hour version. A dead
 letter's `id` is the queue's identifier of the message, so one delivered
 twice is kept once. Times are milliseconds since the epoch, a day by its
 start in UTC.
@@ -723,8 +726,7 @@ way out is taken), the architecture's list of Workers and stores, and
   be written for longer than the queue's retries. A purged object cannot
   send again, so that report stays a dead letter, kept with its text, to
   be put right by hand.
-- **The ledger keeps an hour's version on its meter rows, and no row for
-  zero.** So an hour corrected to nothing at all by a newer version leaves
+- **Ordinary meters only create rows for positive totals.** So an hour corrected to nothing at all by a newer version leaves
   no row, and an older report arriving after it would be stored. Nothing
   sends such a correction: an object only adds. If a tool that restates
   hours is ever written, the ledger needs the hour's version kept apart
