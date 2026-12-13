@@ -807,11 +807,18 @@ export class LogGroup extends HttpApiGroup.make("log")
  * Whether this deployment mails the addresses an operator lets sign up:
  * it sends mail, and knows where the dashboard is. Off, letting an
  * address sign up sends nothing, and there is no mail to send again.
+ *
+ * And whether its sign-up is open to anyone (`DURABLEHOOKS_SIGNUP_OPEN`),
+ * which only a deploy changes. An answer without it, from an admin Worker
+ * deployed before it was said, reads as closed, as that deployment was.
  */
 export class SignUpMailing extends Schema.Class<SignUpMailing>(
   "@durablehooks/api/SignUpMailing",
 )({
   mail: Schema.Boolean,
+  open: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+  ),
 }) {}
 
 export class SignUpGroup extends HttpApiGroup.make("signUp")
@@ -820,7 +827,7 @@ export class SignUpGroup extends HttpApiGroup.make("signUp")
       success: SignUpMailing,
     }).annotateMerge(
       summary(
-        "Say whether letting an address sign up mails it, and so whether its mail can be sent again",
+        "Say whether letting an address sign up mails it, and so whether its mail can be sent again, and whether sign-up is open to anyone",
       ),
     ),
     HttpApiEndpoint.get("list", "/sign-up/addresses", {

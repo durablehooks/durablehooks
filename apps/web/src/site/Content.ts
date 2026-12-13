@@ -98,10 +98,16 @@ export interface Action {
   readonly link: LinkName;
 }
 
-/** The header's two ways in, after its links. */
+/**
+ * The header's two ways in, after its links: Sign in, and a button. On a
+ * deployment whose sign-up is open to anyone, the button makes an account
+ * (`signUp`). Closed, most visitors could not make one, so it starts
+ * locally (`start`), and no page of the site claims sign-up is open.
+ */
 export const headerActions = {
   signIn: { label: "Sign in", link: "signIn" },
-  signUp: { label: "Get started", link: "localDocs" },
+  start: { label: "Get started", link: "localDocs" },
+  signUp: { label: "Sign up", link: "signUp" },
 } as const satisfies Record<string, Action>;
 
 /** The footer's line, after the mark. */

@@ -30,6 +30,14 @@ const notices: ReadonlyArray<Notice> = [
     admission: "listed",
     at,
   }),
+  new SignedUp({
+    userId: "usr_2",
+    email: "grace@example.com",
+    name: null,
+    admission: null,
+    open: true,
+    at,
+  }),
   new WorkspaceCreated({
     workspaceId: "org_1",
     name: "Analytical Engines",
@@ -143,6 +151,89 @@ test("a body that is not a notice does not decode", () => {
     },
   ]) {
     expect(Result.isFailure(Schema.decodeUnknownResult(Json)(body))).toBe(true);
+  }
+});
+
+/**
+ * `SignedUp` as it was before sign-up could be open: what a notifier
+ * deployed a moment before the API Worker decodes with.
+ */
+class SignedUpBefore extends Schema.TaggedClass<SignedUpBefore>()("SignedUp", {
+  userId: Schema.NonEmptyString,
+  email: Schema.String,
+  name: Schema.NullOr(Schema.String),
+  admission: Schema.NullOr(
+    Schema.Literals(["listed", "added", "invited", "operator"]),
+  ),
+  at: Schema.DateTimeUtc,
+}) {}
+
+test("a sign-up let in by open sign-up reads to a notifier from before, and one from before reads now", () => {
+  const Before = Schema.toCodecJson(SignedUpBefore);
+  const open = new SignedUp({
+    userId: "usr_2",
+    email: "grace@example.com",
+    name: "Grace",
+    admission: null,
+    open: true,
+    at,
+  });
+  const sent: unknown = JSON.parse(
+    JSON.stringify(Schema.encodeSync(Json)(open)),
+  );
+
+  // An older notifier reads it as a sign-up it cannot say the way in of.
+  expect(Schema.decodeUnknownSync(Before)(sent)).toEqual(
+    new SignedUpBefore({
+      userId: "usr_2",
+      email: "grace@example.com",
+      name: "Grace",
+      admission: null,
+      at,
+    }),
+  );
+
+  const older: unknown = JSON.parse(
+    JSON.stringify(
+      Schema.encodeSync(Before)(
+        new SignedUpBefore({
+          userId: "usr_1",
+          email: "ada@example.com",
+          name: null,
+          admission: "added",
+          at,
+        }),
+      ),
+    ),
+  );
+  const read = Schema.decodeUnknownSync(Json)(older);
+  expect(read).toEqual(
+    new SignedUp({
+      userId: "usr_1",
+      email: "ada@example.com",
+      name: null,
+      admission: "added",
+      at,
+    }),
+  );
+  expect(read._tag === "SignedUp" && read.open).toBeUndefined();
+});
+
+test("open sign-up is never said any way but one", () => {
+  for (const open of [false, "true", "yes", null]) {
+    expect(
+      Result.isFailure(
+        Schema.decodeUnknownResult(Json)({
+          _tag: "SignedUp",
+          userId: "usr_1",
+          email: "ada@example.com",
+          name: null,
+          admission: null,
+          open,
+          at: "2026-11-30T12:04:31.250Z",
+        }),
+      ),
+    ).toBe(true);
   }
 });
 

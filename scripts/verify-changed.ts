@@ -64,6 +64,11 @@ export const routes: readonly Route[] = [
   },
   { path: /^apps\/api\/src\/(Passkeys|RelyingParty)/, integration: "passkeys" },
   {
+    path: /^(apps\/api\/src\/OpenSignUp|contexts\/tenancy\/src\/(domain\/SignUpOpen|application\/SignInPolicy))/,
+    integration: "signup-open",
+    note: boundary,
+  },
+  {
     path: /^(apps\/api\/src\/(PlanLimits|WorkspaceUsage)|packages\/api\/src\/Billing|apps\/environment\/src\/Terms)/,
     integration: "billing",
   },

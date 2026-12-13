@@ -643,7 +643,7 @@ test(
     ).items.filter((entry) => entry.target?.id === su);
 
     expect(signedIn.status).toBe(200);
-    expect(mailing.body).toEqual({ mail: true });
+    expect(mailing.body).toEqual({ mail: true, open: false });
     expect(allowed.status).toBe(200);
     expect(allowed.body).toMatchObject({ email: su, mail: "sent" });
     expect(mail.link).toBe(

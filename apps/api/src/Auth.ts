@@ -13,6 +13,12 @@
  * (`OperatorListSecret`), and read at most every 30 seconds. With no list
  * and nobody added, only an operator can sign up.
  *
+ * A deployment may open sign-up to anyone (`DURABLEHOOKS_SIGNUP_OPEN=true`,
+ * `OpenSignUp.ts`), which is off unless set, and only where mail confirms
+ * each address. Then any address may make an account, through the same
+ * hooks, limits and confirmation as every other: open sign-up makes
+ * nobody an operator and lets no disabled account back in.
+ *
  * An account an operator disabled is refused a new session, whatever
  * signs it in: a password, a code that confirms its address, or
  * `dh login`'s device flow, which all make their session through Better
@@ -230,6 +236,7 @@ import {
   Schema,
 } from "effect";
 import { clientAddress } from "./ClientAddress.ts";
+import * as OpenSignUp from "./OpenSignUp.ts";
 import * as Passkeys from "./Passkeys.ts";
 import * as RelyingParty from "./RelyingParty.ts";
 import * as SignInWaits from "./SignInWaits.ts";
@@ -768,11 +775,13 @@ const make = Effect.gen(function* () {
   // unless a local stack says less (`SignInWaits.ts`).
   const codeMailInterval = yield* SignInWaits.codeMailInterval;
   const devicePollSeconds = yield* SignInWaits.devicePollSeconds;
+  // Open to anyone only if the deployment says so, and only with mail.
+  const open = yield* OpenSignUp.read(Option.isSome(mailer));
   const policy = yield* Effect.provide(
     Effect.gen(function* () {
       return yield* SignInPolicy;
     }),
-    SignInPolicy.layer(yield* allowlist).pipe(
+    SignInPolicy.layer(yield* allowlist, { open }).pipe(
       Layer.provide([
         SignUpAllowlistRepositoryD1.layer,
         PeopleRepositoryD1.layer,
@@ -981,20 +990,22 @@ const make = Effect.gen(function* () {
           after: (user, context) =>
             notify(
               notices,
-              Effect.map(
-                timeOf(user.createdAt),
-                (at) =>
-                  new SignedUp({
-                    userId: user.id,
-                    email: user.email,
-                    name: user.name.trim() === "" ? null : user.name,
-                    admission:
-                      context === null
-                        ? null
-                        : (admissions.get(context) ?? null),
-                    at,
-                  }),
-              ),
+              Effect.map(timeOf(user.createdAt), (at) => {
+                const admission =
+                  context === null ? null : (admissions.get(context) ?? null);
+                return new SignedUp({
+                  userId: user.id,
+                  email: user.email,
+                  name: user.name.trim() === "" ? null : user.name,
+                  // Open sign-up is said beside the others, not as one of
+                  // them, so a notifier from before it still reads the
+                  // notice (`SignedUp.open`).
+                  ...(admission === "open"
+                    ? { admission: null, open: true as const }
+                    : { admission }),
+                  at,
+                });
+              }),
               // With mail, Better Auth has no handler for background work
               // (`withMail`), and its `runInBackground` would leave the
               // send running after the answer: wait for it instead.

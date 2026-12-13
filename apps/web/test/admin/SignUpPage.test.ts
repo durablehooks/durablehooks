@@ -22,8 +22,9 @@ import { Failure } from "../../src/admin/services/Failure.ts";
 import { added, both, configured, now, rowWith } from "./fixtures.ts";
 
 const props = { now };
-const mailOff = new SignUpMailing({ mail: false });
-const mailOn = new SignUpMailing({ mail: true });
+const mailOff = new SignUpMailing({ mail: false, open: false });
+const mailOn = new SignUpMailing({ mail: true, open: false });
+const openToAnyone = new SignUpMailing({ mail: true, open: true });
 
 describe("SignUpPage", () => {
   it.effect(
@@ -177,6 +178,11 @@ describe("SignUpPage", () => {
         s.expect(
           Locator.text("Stop mara@example.test from signing up?"),
         ).toExist();
+        // Closed, taking it off is what stops it.
+        s.expect(Locator.text("No new account can be made with it")).toExist();
+        s.expect(
+          HtmlLocator.role("button", { name: "Stop sign-up" }),
+        ).toExist();
         s.expect(
           Locator.text("An account already made with it is not affected"),
         ).toExist();
@@ -200,6 +206,114 @@ describe("SignUpPage", () => {
           "No operator added this address.",
         );
       }),
+  );
+
+  it.effect(
+    "says sign-up is open to anyone where the deployment opened it, and not that nobody may",
+    () =>
+      Effect.gen(function* () {
+        const open = yield* HtmlScene.make(SignUpPageNoDeps, props);
+        open.loaded("mailing", openToAnyone);
+        open.loaded("addresses", []);
+
+        open.expect(Locator.text("Open to anyone")).toExist();
+        open.expect(Locator.text("Nobody may sign up")).toBeAbsent();
+        open.expect(Locator.text("No addresses listed")).toExist();
+
+        const closed = yield* HtmlScene.make(SignUpPageNoDeps, props);
+        closed.loaded("mailing", mailOn);
+        closed.loaded("addresses", []);
+
+        closed.expect(Locator.text("Open to anyone")).toBeAbsent();
+        closed.expect(Locator.text("Nobody may sign up")).toExist();
+      }),
+  );
+
+  it.effect(
+    "where sign-up is open, or it cannot tell, promises no stop when an address is removed",
+    () =>
+      Effect.gen(function* () {
+        const open = yield* HtmlScene.make(SignUpPageNoDeps, props);
+        open.loaded("mailing", openToAnyone);
+        open.loaded("addresses", [added]);
+        open
+          .click(
+            HtmlLocator.role("button", { name: "Remove mara@example.test" }),
+          )
+          .expectNone();
+        open.expect(Locator.text("Remove mara@example.test?")).toExist();
+        open
+          .expect(Locator.text("Sign-up is open to anyone, so it can still"))
+          .toExist();
+        open.expect(Locator.text("from signing up?")).toBeAbsent();
+        open
+          .expect(Locator.text("No new account can be made with it"))
+          .toBeAbsent();
+        open
+          .expect(
+            Locator.text("An account already made with it is not affected"),
+          )
+          .toExist();
+        open
+          .fire(Locator.attr("data-slot", "reason-form"), "submit", {
+            entries: [["reason", ""]],
+          })
+          .expectExact(DisallowAddress);
+        // It is still removed, as it would be closed.
+        open.resolve(
+          DisallowAddress,
+          SignUpPageMessage.SucceededDisallowAddress({
+            email: "mara@example.test",
+          }),
+        );
+        open
+          .expect(HtmlLocator.role("status"))
+          .toHaveText(/mara@example\.test removed/);
+
+        const unknown = yield* HtmlScene.make(SignUpPageNoDeps, props);
+        unknown.loadFailed(
+          "mailing",
+          new Failure({
+            reason: "unreachable",
+            message: "The service could not be reached. Try again.",
+          }),
+        );
+        unknown.loaded("addresses", [added]);
+        unknown
+          .click(
+            HtmlLocator.role("button", { name: "Remove mara@example.test" }),
+          )
+          .expectNone();
+        unknown.expect(Locator.text("Remove mara@example.test?")).toExist();
+        unknown
+          .expect(
+            Locator.text("It can still sign up if sign-up is open to anyone"),
+          )
+          .toExist();
+        unknown
+          .expect(Locator.text("No new account can be made with it"))
+          .toBeAbsent();
+        unknown
+          .expect(HtmlLocator.role("button", { name: "Stop sign-up" }))
+          .toBeAbsent();
+      }),
+  );
+
+  it.effect("when it cannot tell whether sign-up is open, says neither", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SignUpPageNoDeps, props);
+      s.loadFailed(
+        "mailing",
+        new Failure({
+          reason: "unreachable",
+          message: "The service could not be reached. Try again.",
+        }),
+      );
+      s.loaded("addresses", []);
+
+      s.expect(Locator.text("Open to anyone")).toBeAbsent();
+      s.expect(Locator.text("Nobody may sign up")).toBeAbsent();
+    }),
   );
 
   it.effect("says when the list could not be read", () =>

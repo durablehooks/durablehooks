@@ -120,7 +120,11 @@ const signedUp = (notice: SignedUp): SlackMessage => {
       ? ""
       : ` (${escape(notice.name.trim())})`;
   const admission =
-    notice.admission === null ? "" : `, ${admissionWords[notice.admission]}`;
+    notice.admission !== null
+      ? `, ${admissionWords[notice.admission]}`
+      : notice.open === true
+        ? ", through open sign-up"
+        : "";
   return message(`New sign-up: ${escape(notice.email)}${name}${admission}`, [
     `account ${code(notice.userId)}`,
     when(notice.at),

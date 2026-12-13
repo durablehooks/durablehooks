@@ -43,6 +43,16 @@ import { HomePage } from "./pages/HomePage.ts";
 import { NotFoundPage } from "./pages/NotFoundPage.ts";
 import { PricingPage } from "./pages/PricingPage.ts";
 
+/**
+ * What the deployment decides that the pages show, read where the web
+ * Worker is built: `DURABLEHOOKS_BILLING` and `DURABLEHOOKS_SIGNUP_OPEN`,
+ * each off with sign-in off.
+ */
+export interface Settings {
+  readonly billing?: boolean;
+  readonly signUpOpen?: boolean;
+}
+
 /** The site, rendered: a document for each address, and one for every other. */
 export interface Rendered {
   /** By path: `/`, `/pricing`, `/docs`, `/docs/cli`. */
@@ -207,6 +217,10 @@ export const robots = (origin: Option.Option<string>): string =>
  * no sitemap, `robots.txt` names none, and no page names its canonical
  * address; the `llms.txt` files link by path.
  *
+ * `settings` are what the deployment decides that a page shows: whether
+ * billing is on, for the pricing page, and whether anyone may sign up, for
+ * the header's way in. Both are off unless given.
+ *
  * The docs pages are rendered with the rest, so the first request an
  * isolate serves pays for all of them: a few milliseconds a page.
  */
@@ -214,14 +228,15 @@ export const render = (
   links: Links,
   origin: Option.Option<string> = Option.none(),
   given?: DocsKit.Manifest,
-  billing = false,
+  settings: Settings = {},
 ): Effect.Effect<Rendered> =>
   Effect.gen(function* () {
     const manifest = given ?? (yield* DocsManifest.load);
     const site = Option.getOrElse(origin, () => "");
+    const signUpOpen = settings.signUpOpen === true;
     const home = yield* HtmlServer.renderToHtml(
       HomePage,
-      { links },
+      { links, signUpOpen },
       options,
     ).pipe(
       Effect.flatMap(
@@ -234,7 +249,7 @@ export const render = (
     );
     const pricing = yield* HtmlServer.renderToHtml(
       PricingPage,
-      { links, billing },
+      { links, billing: settings.billing === true, signUpOpen },
       options,
     ).pipe(
       Effect.flatMap(
@@ -250,7 +265,7 @@ export const render = (
     );
     const notFound = yield* HtmlServer.renderToHtml(
       NotFoundPage,
-      { links },
+      { links, signUpOpen },
       options,
     ).pipe(Effect.flatMap(finished("not-found")));
     const DocsPage = makeDocsPage(manifest);
@@ -269,7 +284,7 @@ export const render = (
         page.path,
         yield* HtmlServer.renderToHtml(
           DocsPage,
-          { links, path: page.path },
+          { links, path: page.path, signUpOpen },
           options,
         ).pipe(
           Effect.flatMap(

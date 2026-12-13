@@ -524,7 +524,27 @@ tests set. The API, ingest and admin Workers all read that switch.
   `DURABLEHOOKS_SIGNUP_ALLOWLIST` (optional; the hosted service does not
   set it), one an operator added (`sign_up_allowlist`), one with a pending
   invitation to a workspace (only with mail), or an operator's
-  own, which is how the first operator gets in. With mail, an operator
+  own, which is how the first operator gets in. A deployment may open
+  sign-up to anyone (`DURABLEHOOKS_SIGNUP_OPEN=true`, `SignUpOpen` in
+  `contexts/tenancy`, read in `apps/api/src/OpenSignUp.ts`): off unless
+  set, a value other than `true` or `false` stops the deploy, and `true`
+  stops it too where there is no mail, since a code to the mailbox is
+  then the only proof of an address. Open, an address nothing above allows
+  may sign up as well, asked last, so a store or operators' list that
+  cannot answer is still a 503 and never a yes. It goes through the same
+  hooks, limits and confirmation, grants no operator (that is only the
+  operators' list) and lets no disabled account in. Nothing at run time
+  changes it: no endpoint, no control plane switch; the admin Worker only
+  reads it, for `GET /v1/sign-up/mail`'s `open`, which the Sign-up screen
+  shows. `prod`'s deploy step passes `vars.DURABLEHOOKS_SIGNUP_OPEN`,
+  `false` when none reaches it (`.github/workflows/deploy.yml`). It is set
+  only as the `production` environment's variable and closed by setting
+  that to `false`: GitHub would otherwise fall back to a repository or
+  organization variable of the name, which could open it unseen
+  (CONTRIBUTING.md, "Opening sign-up"). Without mail the API no longer
+  requires a confirmed address, so accounts left unconfirmed by open
+  sign-up are disabled before mail is ever turned off.
+  With mail, an operator
   adding an address also mails it a link to the dashboard's sign-up
   (`SignUpInvitation`, `<web origin>/app/sign-up?email=<address>`; the
   admin Worker is bound the sender and, by the stack, the web origin,
@@ -546,6 +566,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   account and a new workspace are announced (docs/notices.md): `Auth.ts`
   sends `SignedUp`, with which of the four let the address in
   (`SignInPolicy.admission`: `listed`, `added`, `invited` or `operator`),
+  or, for `open`, `admission` null and `open: true`, a field of its own so
+  a notifier deployed before it still decodes the notice,
   from `user.create.after`, in the background (with mail, waited for, as
   Better Auth's other background work is there),
   and `WorkspaceCreated` from the organization plugin's

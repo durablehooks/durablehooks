@@ -50,6 +50,15 @@ const documents: ReadonlyArray<readonly [string, string]> = [
   ...docsDocuments,
 ];
 
+// The same site on a deployment whose sign-up is open to anyone.
+const open = await Effect.runPromise(
+  Render.render(links, undefined, undefined, { signUpOpen: true }),
+);
+const openDocuments: ReadonlyArray<readonly [string, string]> = [
+  ...open.pages,
+  ["an unknown address", open.notFound],
+];
+
 const styles = (name: string) =>
   Bun.file(new URL(`../../src/styles/${name}`, import.meta.url)).text();
 
@@ -249,6 +258,120 @@ describe("every page", () => {
       expect(body.match(/<dialog[^>]*\sopen/g) ?? []).toHaveLength(0);
     });
   }
+});
+
+describe("sign-up", () => {
+  /** The header of a rendered document, where the way in is. */
+  const headerOf = (body: string) =>
+    /<header[\s\S]*?<\/header>/.exec(body)?.[0] ?? "";
+
+  /**
+   * The text of a rendered document, each text node joined by `separator`.
+   * Bun's HTML parser reads it, so a `>` in an attribute or a comment is
+   * not taken for text, as stripping tags with a pattern would.
+   */
+  const textOf = (html: string, separator: string) => {
+    const nodes: Array<string> = [];
+    let node = "";
+    new HTMLRewriter()
+      .onDocument({
+        text(chunk) {
+          node += chunk.text;
+          if (chunk.lastInTextNode) {
+            nodes.push(node);
+            node = "";
+          }
+        },
+      })
+      .transform(html);
+    return nodes.join(separator);
+  };
+
+  for (const [name, page] of pages) {
+    it.effect(
+      `${name} offers Sign up in its header where anyone may sign up`,
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(page, { links, signUpOpen: true });
+          const header = HtmlLocator.role("banner");
+
+          s.expect(
+            Locator.inside(
+              header,
+              HtmlLocator.role("link", { name: "Sign up" }),
+            ),
+          ).toHaveAttribute("href", "/app/sign-up");
+          s.expect(
+            Locator.inside(
+              header,
+              HtmlLocator.role("link", { name: "Get started" }),
+            ),
+          ).toHaveCount(0);
+          s.expect(
+            Locator.inside(
+              header,
+              HtmlLocator.role("link", { name: "Sign in" }),
+            ),
+          ).toHaveCount(2);
+        }),
+    );
+  }
+
+  test("open, every document's header leads to making an account, the docs' included", () => {
+    expect(openDocuments.length).toBe(documents.length);
+    for (const [path, body] of openDocuments) {
+      const header = headerOf(body);
+      expect({ path, signUp: header.includes('href="/app/sign-up"') }).toEqual({
+        path,
+        signUp: true,
+      });
+    }
+  });
+
+  test("closed, no document's header offers to make an account", () => {
+    for (const [path, body] of documents) {
+      const header = headerOf(body);
+      expect({ path, signUp: header.includes("/app/sign-up") }).toEqual({
+        path,
+        signUp: false,
+      });
+      expect(header).toContain(`href="${links.localDocs}"`);
+    }
+  });
+
+  test("open, the home page still starts with the local demo, which needs no account", () => {
+    const body = open.pages.get("/") ?? "";
+    const main = body.slice(body.indexOf("<main"));
+    const text = textOf(main, "");
+
+    expect(main.indexOf("Try it locally")).toBeGreaterThan(0);
+    expect(main.indexOf("Try it locally")).toBeLessThan(
+      main.indexOf("Set up with an agent"),
+    );
+    expect(text).toContain("npx durablehooks@latest demo");
+    expect(text).toContain("No account required.");
+    // The body is the same either way: only the header changes.
+    expect(main).toBe(home.slice(home.indexOf("<main")));
+  });
+
+  test("no page says sign-up needs an invitation, nor that it is open", () => {
+    for (const [path, body] of [...documents, ...openDocuments]) {
+      const text = textOf(body, " ").toLowerCase();
+      for (const claim of [
+        "invited email",
+        "requires an invitation",
+        "private preview",
+        "open to anyone",
+        "anyone can sign up",
+      ]) {
+        expect({ path, claim, said: text.includes(claim) }).toEqual({
+          path,
+          claim,
+          said: false,
+        });
+      }
+    }
+  });
 });
 
 describe("the home page", () => {

@@ -58,6 +58,14 @@ export class SignedUp extends Schema.TaggedClass<SignedUp>()("SignedUp", {
   name: Schema.NullOr(Schema.String),
   /** How the address was let in, or null if the sign-up's hook could not tell. */
   admission: Schema.NullOr(Admission),
+  /**
+   * `true` when nothing above let the address in, but the deployment's
+   * sign-up is open to anyone; sent with `admission` null, and absent
+   * otherwise. It is a field of its own, not an `Admission`, so a notifier
+   * deployed before sign-up could be open still decodes the notice (and
+   * says no way in) rather than drop it.
+   */
+  open: Schema.optionalKey(Schema.Literal(true)),
   at: Schema.DateTimeUtc,
 }) {}
 

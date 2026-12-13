@@ -227,6 +227,19 @@ jobs:
           # lists the channels operators choose from; unset (empty) is no
           # Slack. Given to this step alone: no other step needs it.
           DURABLEHOOKS_SLACK_BOT_TOKEN: ${{ secrets.DURABLEHOOKS_SLACK_BOT_TOKEN }}
+          # Whether anyone may make an account, or only an operator and the
+          # addresses operators let in or members invite (docs/definition.md,
+          # Sign-up). Set only as the `production` environment's variable:
+          # `vars` also holds repository and organization variables, and the
+          # environment's wins only where it exists, so one of this name
+          # anywhere else would open sign-up whenever the environment has
+          # none. None reaching this step is `false`. Closing is setting the
+          # environment's to `false`, not deleting it (CONTRIBUTING.md,
+          # "Opening sign-up"). Read when the stack is built and bound to the
+          # API, admin and web Workers, so a change takes a deploy. Any value
+          # other than `true` or `false` stops the deploy, and so does `true`
+          # without the job's sender.
+          DURABLEHOOKS_SIGNUP_OPEN: ${{ vars.DURABLEHOOKS_SIGNUP_OPEN || 'false' }}
           # Leave checkout and plan enforcement off until the live catalog
           # has been verified. Only this step receives provider credentials.
           DURABLEHOOKS_BILLING: ${{ vars.DURABLEHOOKS_BILLING || 'false' }}

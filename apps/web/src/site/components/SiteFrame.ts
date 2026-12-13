@@ -30,15 +30,19 @@ export const SiteFrame = <M, C extends View.Input<M, unknown>>(
   options: {
     readonly links: Links;
     readonly current?: LinkName | undefined;
+    /** Whether the header offers to sign up (`SiteHeader`). */
+    readonly signUpOpen?: boolean | undefined;
     /** The page itself: the contents of `main`. */
     readonly children: C;
   },
 ) =>
-  h.div
-    .class(cn("flex min-h-screen flex-col"))
-    .children(
-      SkipLink(h),
-      SiteHeader(h, { links: options.links, current: options.current }),
-      h.main.attr("id", "main").class(cn("flex-1")).children(options.children),
-      SiteFooter(h, { links: options.links }),
-    );
+  h.div.class(cn("flex min-h-screen flex-col")).children(
+    SkipLink(h),
+    SiteHeader(h, {
+      links: options.links,
+      current: options.current,
+      signUpOpen: options.signUpOpen,
+    }),
+    h.main.attr("id", "main").class(cn("flex-1")).children(options.children),
+    SiteFooter(h, { links: options.links }),
+  );

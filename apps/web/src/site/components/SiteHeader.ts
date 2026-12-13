@@ -27,9 +27,13 @@ export const SiteHeader = <M>(
     readonly links: Links;
     /** The link to mark as the page being read. */
     readonly current?: LinkName | undefined;
+    /** Whether anyone may make an account (`DURABLEHOOKS_SIGNUP_OPEN`). */
+    readonly signUpOpen?: boolean | undefined;
   },
 ) => {
   const { links, current } = options;
+  const button =
+    options.signUpOpen === true ? headerActions.signUp : headerActions.start;
   return h.header
     .class(
       cn(
@@ -72,9 +76,9 @@ export const SiteHeader = <M>(
         .class(cn(link, "whitespace-nowrap max-md:hidden"))
         .children(headerActions.signIn.label),
       h.a
-        .attr("href", links[headerActions.signUp.link])
+        .attr("href", links[button.link])
         .class(buttonVariants({ class: cn("h-7.5 px-3") }))
-        .children(headerActions.signUp.label),
+        .children(button.label),
       h.details.class(cn("group md:hidden")).children(
         h.summary
           .class(

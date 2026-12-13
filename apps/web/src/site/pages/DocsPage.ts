@@ -48,7 +48,11 @@ export const docsHead = (
 export const makeDocsPage = (manifest: Manifest.Manifest) =>
   Html.component({
     name: "DocsPage",
-    props: Schema.Struct({ links: Links, path: Schema.String }),
+    props: Schema.Struct({
+      links: Links,
+      path: Schema.String,
+      signUpOpen: Schema.optionalKey(Schema.Boolean),
+    }),
     model: Schema.Struct({}),
     message: Schema.Never,
   }).make({
@@ -66,11 +70,14 @@ export const makeDocsPage = (manifest: Manifest.Manifest) =>
       ];
     },
     view: (h) => {
-      const { links, path } = h.props;
+      const { links, path, signUpOpen } = h.props;
       return DocsLayout(h, {
         manifest,
         page: pageOf(manifest, path),
-        header: [SkipLink(h), SiteHeader(h, { links, current: "docs" })],
+        header: [
+          SkipLink(h),
+          SiteHeader(h, { links, current: "docs", signUpOpen }),
+        ],
         // Lined up with the docs' columns, which run wider than a page of
         // the site's.
         footer: SiteFooter(h, { links, class: cn("max-w-7xl px-5") }),

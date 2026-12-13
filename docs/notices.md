@@ -321,7 +321,13 @@ that decides whether it may, and left on the request's context for the
 `after` hook: `listed` (the deployment's sign-up list), `added` (an
 operator added it, whether or not it was also mailed that it may sign
 up), `invited` (a member invited it to a workspace, and the invitation
-is still pending) or `operator` (an operator's own). The notice is sent
+is still pending) or `operator` (an operator's own). On a deployment
+whose sign-up is open (`DURABLEHOOKS_SIGNUP_OPEN`), an address none of
+those let in is sent with `admission` null and `open: true`, worded
+`through open sign-up`. That is a field of its own rather than a fifth
+admission so that a notifier deployed a moment before the API Worker
+still decodes it (and says no way in) instead of dropping it, and a
+notice from before has no `open` and reads as it did. The notice is sent
 in the background: Better Auth's `runInBackground`, which Alchemy keeps
 the request alive for with `waitUntil` after the answer has gone. On a
 deployment that sends mail, Better Auth is given no handler for
