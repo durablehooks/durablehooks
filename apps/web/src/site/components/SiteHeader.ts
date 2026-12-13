@@ -37,7 +37,7 @@ export const SiteHeader = <M>(
   return h.header
     .class(
       cn(
-        "suite-header sticky top-0 z-10 flex h-13 items-center gap-2.5 border-b bg-background/85 px-5 backdrop-blur-md max-md:gap-1 max-md:px-3.5",
+        "suite-header sticky top-0 has-open:relative z-10 flex h-13 items-center gap-2.5 border-b bg-background/85 px-5 backdrop-blur-md max-md:gap-1 max-md:px-3.5",
       ),
     )
     .children(

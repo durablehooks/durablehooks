@@ -199,8 +199,9 @@ new test event from the same source: see
 ### The timeline
 
 The **Timeline** groups attempts by destination. Choose an attempt to see
-its response. On a wide screen, open **Timing chart** to compare attempts
-and waits across destinations. Both views show the same stages.
+its response. If the request opens in a side panel, select **Open on its own page**.
+On a wide screen, open **Timing chart** there to compare attempts and waits
+across destinations. Both views show the same stages.
 
 | Row          | What it says                                                                                                                                                                                                                                                                       |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

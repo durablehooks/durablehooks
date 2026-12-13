@@ -106,7 +106,7 @@ describe("every page", () => {
           const inSite = (label: string) =>
             Locator.inside(site, HtmlLocator.role("link", { name: label }));
           s.expect(inSite("Product")).toHaveAttribute("href", "/#receive");
-          s.expect(inSite("CLI")).toHaveAttribute("href", "/#local");
+          s.expect(inSite("CLI")).toHaveAttribute("href", "/docs/cli");
           s.expect(inSite("Pricing")).toHaveAttribute("href", "/pricing");
           s.expect(inSite("GitHub")).toHaveAttribute("href", Links.repository);
           s.expect(
@@ -474,6 +474,7 @@ describe("the home page", () => {
       "10,000 deliveries per month",
       "Polar or GitHub",
       "Automatic retries",
+      "Cloud destinations retry automatically",
       "Signature mismatch",
       "View payload",
       "Stripe-Signature",

@@ -642,13 +642,8 @@ export const OverviewPageNoDeps = Html.component({
         }),
         Stat(h, {
           label: "Failed",
-          // Failures are the current backlog, including older deliveries.
-          href: href(
-            AppRoute.Deliveries({
-              params: route.params,
-              search: { status: "failed" },
-            }),
-          ),
+          // The window follows failure time. Deliveries filters by creation
+          // time, so even the same window would link to a different set.
           // Past the cap, how many is not known, only that it is more;
           // on an answer from before it was counted, not even that.
           value:

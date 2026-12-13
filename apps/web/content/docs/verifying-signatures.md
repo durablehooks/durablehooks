@@ -38,7 +38,7 @@ a signing method under **Endpoints** → **New endpoint** → **Any HTTP sender*
 For Stripe, [connect from the CLI](/docs/cli#connect-your-provider) with `dh connect stripe --url https://example.com/webhooks`.
 Until you [set the secret](#setting-the-secret), the source holds incoming events.
 
-**Enforced** in Connections or Overview describes a rule. **Verified**
+**Enforced** in Endpoints or Overview describes a rule. **Verified**
 on the request means the signature passed. A **Test** event checks your
 handler. Send an event from the provider to verify the full setup.
 

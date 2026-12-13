@@ -19,9 +19,11 @@ copy: send it anything to see what arrives, before setting up a sender.
 
 ### Choose a sender
 
-Choose **Set up forwarding** for any HTTP sender. For a provider preset,
-choose **Guided setup** or **Change provider**. If you
-haven't written a handler yet, **Copy agent prompt** gives your coding agent
+In **Activity**, choose **Set up forwarding** for any HTTP sender.
+For a provider preset, choose **Set up forwarding** → **Change provider**.
+If you haven't received a webhook yet, **Guided setup** opens the presets directly.
+
+If you haven't written a handler yet, **Copy agent prompt** gives your coding agent
 a local test for your choice. It leaves out your webhook URL and secrets.
 
 To try delivery without a provider, choose **Test event** or **curl** instead.

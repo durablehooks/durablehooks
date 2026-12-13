@@ -86,7 +86,7 @@ export interface NavItem {
 
 export const nav: ReadonlyArray<NavItem> = [
   { label: "Product", link: "receive" },
-  { label: "CLI", link: "local" },
+  { label: "CLI", link: "cli" },
   { label: "Pricing", link: "pricing" },
   { label: "Docs", link: "docs", optional: true },
   { label: "GitHub", link: "github", optional: true },
@@ -334,7 +334,7 @@ export const workflows: ReadonlyArray<FeatureBand> = [
   {
     id: "forward",
     heading: "One webhook, multiple destinations.",
-    lede: "Forward the same event to billing and analytics. Each destination gets its own signing secret and retry policy.",
+    lede: "Forward the same event to billing and analytics. Each destination gets its own signing secret. Cloud destinations retry automatically by default.",
     action: { label: "Set up forwarding", link: "quickstart" },
     tiles: [
       {
@@ -365,7 +365,7 @@ export const workflows: ReadonlyArray<FeatureBand> = [
         title: "Automatic retries",
         // The schedule's waits run from 30 seconds to 8 hours, nine in a day
         // (`RetrySchedule.ts`); a destination may set its own count, 0 to 20.
-        body: "Set a retry limit per destination and see when the next attempt is due.",
+        body: "Set a retry limit for each cloud destination. Deliveries through dh listen get one attempt.",
         preview: lines(
           line(
             dot("failed"),

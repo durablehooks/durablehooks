@@ -837,10 +837,10 @@ describe("OverviewPage", () => {
         s.expect(
           HtmlLocator.role("link", { name: "Requests received" }),
         ).toHaveAttribute("href", `/env/${environmentId}/requests?since=7d`);
-        s.expect(HtmlLocator.role("link", { name: "Failed" })).toHaveAttribute(
-          "href",
-          `/env/${environmentId}/deliveries?status=failed`,
-        );
+        // This figure counts failures in the window. The sidebar owns the
+        // link to the full backlog, which can include older failures.
+        s.expect(Locator.text("Failed")).toExist();
+        s.expect(HtmlLocator.role("link", { name: "Failed" })).toBeAbsent();
         s.expect(windowLink("24h")).toExist();
         s.expect(Locator.text("Requests received")).toExist();
         s.expect(Locator.attr("data-slot", "destination-alert")).toExist();
