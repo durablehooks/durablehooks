@@ -97,6 +97,17 @@ const polar = Bun.serve({
           })
         : missing();
     }
+    if (path.startsWith("/v1/checkouts/session-")) {
+      const id = path.slice("/v1/checkouts/".length);
+      return Response.json({
+        id,
+        customer_id: id.slice(8),
+        organization_id: "organization",
+        product_id: "prod-pro",
+        status: "open",
+        url: url.origin + "/resume",
+      });
+    }
     if (path === "/v1/checkouts/") {
       const id = payload["customer_id"];
       if (
@@ -105,7 +116,16 @@ const polar = Bun.serve({
         !customers.has(id.slice(5))
       )
         return missing();
-      return Response.json({ customer_id: id, url: url.origin + "/checkout" });
+      return Response.json({
+        id: "session-" + id,
+        status: "open",
+        organization_id: "organization",
+        product_id: Array.isArray(payload["products"])
+          ? payload["products"][0]
+          : null,
+        customer_id: id,
+        url: url.origin + "/checkout",
+      });
     }
     if (path === "/v1/customer-sessions/") {
       const workspace = payload["external_customer_id"];
@@ -519,8 +539,13 @@ test(
     });
     expect(link.url).toBe(polar.url.origin + "/checkout");
     expect(
-      yield* outcome(api.usage.checkout({ params, payload: { plan: "pro" } })),
+      yield* outcome(
+        api.usage.checkout({ params, payload: { plan: "scale" } }),
+      ),
     ).toBe("BillingConflict");
+    expect(
+      (yield* api.usage.checkout({ params, payload: { plan: "pro" } })).url,
+    ).toBe(polar.url.origin + "/resume");
     expect(customers.has(workspace.id)).toBe(true);
     products.set(workspace.id, "prod-pro");
     const { body, send } = yield* activation(workspace.id);

@@ -22,6 +22,9 @@ export const Details = Schema.Struct({
   grant: Schema.NullOr(Schema.Struct({ plan: Paid, until: Schema.Int })),
   grace: Schema.NullOr(Schema.Struct({ plan: Paid, until: Schema.Int })),
   checkoutUntil: Schema.Int,
+  checkout: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ id: Schema.NonEmptyString, plan: Paid })),
+  ),
   payer: Schema.NullOr(Schema.String),
   customer: Schema.NullOr(Schema.String),
 });
@@ -48,7 +51,14 @@ export const reconcile = (
   endedAt?: number | null,
 ): Details => {
   if (subscription !== null)
-    return { ...old, subscription, grant: null, grace: null, checkoutUntil: 0 };
+    return {
+      ...old,
+      subscription,
+      grant: null,
+      grace: null,
+      checkout: null,
+      checkoutUntil: 0,
+    };
   const grace =
     old.subscription === null
       ? old.grace

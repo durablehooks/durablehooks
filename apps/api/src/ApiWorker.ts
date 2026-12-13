@@ -378,7 +378,7 @@ export default ApiWorker.make(
     );
 
     const { limits } = auth;
-    const { usageGroup, webhook } = yield* Edition.api(db, web, limits);
+    const { usageGroup, webhook } = yield* Edition.api(db, web, limits, auth);
 
     const principals = { signIn, auth };
 
@@ -444,6 +444,7 @@ export default ApiWorker.make(
     const signInMethods = new SignInMethods({
       mail: auth.mail,
       passkeys: auth.passkeys,
+      ...(Edition.closure ? { closure: true } : {}),
     });
     const signInGroup = HttpApiBuilder.group(Api, "signIn", (handlers) =>
       handlers.handle("methods", () => Effect.succeed(signInMethods)),

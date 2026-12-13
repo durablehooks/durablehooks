@@ -104,3 +104,40 @@ it.effect("an unpaid subscription has ended", () =>
     });
   }),
 );
+
+it.effect(
+  "resume only reads the same open checkout for the configured team, organization and product",
+  () =>
+    Effect.gen(function* () {
+      const session = {
+        id: "saved",
+        organization_id: "org",
+        product_id: "pro",
+        customer_id: "team",
+        status: "open",
+        url: "https://sandbox.polar.sh/checkout",
+      };
+      for (const change of [
+        { id: "other" },
+        { organization_id: "other" },
+        { product_id: "scale" },
+        { customer_id: "other" },
+        { status: "confirmed" },
+        { status: "expired" },
+        { url: "https://example.test/checkout" },
+        {},
+      ]) {
+        const provider = make(sandbox, (url, init) => {
+          expect(url).toBe("https://sandbox-api.polar.sh/v1/checkouts/saved");
+          expect(init.method).toBe("GET");
+          return Promise.resolve(Response.json({ ...session, ...change }));
+        });
+        const result = yield* Effect.result(
+          provider.checkout("team", "pro", "https://example.test", "saved"),
+        );
+        expect(result._tag).toBe(
+          Object.keys(change).length ? "Failure" : "Success",
+        );
+      }
+    }),
+);

@@ -197,6 +197,7 @@ test(
     expect({ ...(yield* nobody.signIn.methods()) }).toEqual({
       mail: true,
       passkeys: true,
+      closure: true,
     });
   }),
   timeout,

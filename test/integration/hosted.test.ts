@@ -70,7 +70,12 @@ import * as Stack from "./Stack.ts";
 // control plane is built as it is deployed, with operators; nobody here
 // signs in to it: `admin.test.ts` does.
 const { test, stack } = Stack.make({
-  signUp: ["Owner@Example.com", "Newcomer@Example.com", "Teammate@Example.com"],
+  signUp: [
+    "Owner@Example.com",
+    "Newcomer@Example.com",
+    "Teammate@Example.com",
+    "closure@example.com",
+  ],
 });
 const { timeout } = Stack;
 
@@ -178,7 +183,11 @@ test(
     const methods = yield* (yield* apiAs(apiUrl)).signIn.methods();
 
     // Served on `localhost`, so passkeys are bound to it (`RelyingParty`).
-    expect({ ...methods }).toEqual({ mail: false, passkeys: true });
+    expect({ ...methods }).toEqual({
+      mail: false,
+      passkeys: true,
+      closure: true,
+    });
   }),
   timeout,
 );
@@ -2194,6 +2203,77 @@ test(
     expect(activity.items.map((i) => i.path)).toEqual([
       "/" + Guest.sourceOf(address),
     ]);
+  }),
+  timeout,
+);
+
+test(
+  "only a fresh owner can close an unshared free workspace and their last account",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const page = browser(webUrl);
+    const email = "closure@example.com";
+    yield* page.post("/api/auth/sign-up/email", {
+      email,
+      password,
+      name: "Closure",
+    });
+    expect(
+      (yield* page.post("/api/auth/sign-in/email", { email, password })).status,
+    ).toBe(200);
+    const create = Effect.fn("create")(function* (name: string) {
+      return (yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ id: Schema.String }),
+      )((yield* page.post("/v1/workspaces", { name })).body)).id;
+    });
+    const first = yield* create("First");
+    const last = yield* create("Last");
+    const path = "/v1/workspaces/" + first;
+    const close = (
+      id: string,
+      account: boolean,
+      confirmation = account ? "DELETE ACCOUNT" : "DELETE WORKSPACE",
+    ) =>
+      page.post("/v1/workspaces/" + id + "/close", { account, confirmation });
+    const env = yield* page.post(path + "/environments", {
+      name: "production",
+    });
+    expect(env.status).toBe(200);
+    expect((yield* close(first, true)).status).toBe(409);
+    expect((yield* close(first, false, "delete")).status).toBe(409);
+    const other = browser(webUrl);
+    yield* ownerToken;
+    yield* other.post("/api/auth/sign-in/email", {
+      email: "owner@example.com",
+      password,
+    });
+    expect(
+      (yield* other.post(path + "/close", {
+        account: false,
+        confirmation: "DELETE WORKSPACE",
+      })).status,
+    ).toBe(403);
+    inControlDatabase(
+      "insert into member(id,organizationId,userId,role,createdAt) select 'shared-closure',?,id,'member',createdAt from user where email='owner@example.com'",
+      first,
+    );
+    expect((yield* close(first, false)).status).toBe(409);
+    inControlDatabase("delete from member where id='shared-closure'");
+    inControlDatabase(
+      "insert into workspace_plans(workspace_id,plan,updated_at) values (?,'pro',0)",
+      first,
+    );
+    expect((yield* close(first, false)).status).toBe(409);
+    inControlDatabase(
+      "update workspace_plans set plan='free' where workspace_id=?",
+      first,
+    );
+    expect((yield* page.get(path + "/environments")).body).toEqual([env.body]);
+    expect((yield* close(first, false)).status).toBe(200);
+    expect((yield* page.get(path + "/environments")).status).toBe(403);
+    expect((yield* page.get("/v1/workspaces")).status).toBe(200);
+    expect((yield* close(last, true)).status).toBe(200);
+    expect((yield* page.get("/v1/workspaces")).status).toBe(401);
   }),
   timeout,
 );

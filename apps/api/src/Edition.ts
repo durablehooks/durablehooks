@@ -28,6 +28,15 @@ import * as Polar from "@durablehooks/polar/Polar";
 import { BillingQueue } from "@durablehooks/environment/BillingQueueResource";
 import * as WorkspaceUsage from "./WorkspaceUsage.ts";
 
+import * as Closure from "@durablehooks/d1/Closure";
+import { Forbidden } from "@durablehooks/tenancy/application/Access";
+import { BillingConflict } from "@durablehooks/api/Billing";
+import { customerKey } from "@durablehooks/billing/domain/Subscription";
+import { Clock } from "effect";
+import { HttpServerRequest } from "effect/http";
+import type { Auth } from "./Auth.ts";
+import { serviceUnavailable } from "./Unavailable.ts";
+export const closure = true;
 export const disabledPaths: string[] = [];
 export const organizations = (plugin: Organizations) => Effect.succeed(plugin);
 
@@ -57,8 +66,11 @@ export const api = (
   db: ControlDatabase["Service"],
   web: Option.Option<string>,
   limits: Checks,
+  auth: Auth["Service"],
 ) =>
   Effect.gen(function* () {
+    const commit = yield* Closure.bind;
+
     const caller = Effect.service(CurrentPrincipal);
     const catalog = yield* BillingSettings.catalog;
     // The ledger, for what a workspace used; read nowhere else here.
@@ -111,6 +123,76 @@ export const api = (
           environments: yield* Environments,
         });
         return handlers
+          .handle(
+            "closeWorkspace",
+            ({ params: { workspaceId: id }, payload }) =>
+              Effect.gen(function* () {
+                const principal = yield* caller;
+                const request = yield* HttpServerRequest.HttpServerRequest;
+                const denied = new Forbidden({
+                  message:
+                    "Sign in again from the dashboard as the workspace owner.",
+                });
+                if (
+                  principal._tag !== "SignedInUser" ||
+                  request.headers.authorization ||
+                  Option.isNone(web) ||
+                  request.headers.origin !== web.value
+                )
+                  return yield* denied;
+                const session = yield* auth
+                  .getSession()
+                  .pipe(Effect.mapError(() => serviceUnavailable()));
+                const now = yield* Clock.currentTimeMillis;
+                if (
+                  !session ||
+                  session.user.id !== principal.userId ||
+                  now - session.session.createdAt.getTime() > 900000
+                )
+                  return yield* denied;
+                if (
+                  payload.confirmation !==
+                  (payload.account ? "DELETE ACCOUNT" : "DELETE WORKSPACE")
+                )
+                  return yield* new BillingConflict({
+                    message: "Type the confirmation exactly.",
+                  });
+                if (!(yield* Closure.owns(db, id, principal.userId)))
+                  return yield* denied;
+                const account = yield* subscriptions.read(id);
+                const d = account.details;
+                const conflict = new BillingConflict({
+                  message:
+                    "Check ownership, other memberships, pending invitations and billing before deleting.",
+                });
+                if (
+                  d.subscription ||
+                  d.checkoutUntil > now ||
+                  account.plan !== "free" ||
+                  d.grant
+                )
+                  return yield* conflict;
+                if (
+                  d.customer &&
+                  (!provider ||
+                    (yield* provider
+                      .current(d.customer, customerKey(id, d))
+                      .pipe(Effect.mapError(() => serviceUnavailable())))
+                      .subscription)
+                )
+                  return yield* conflict;
+                if (
+                  !(yield* commit(
+                    id,
+                    principal.userId,
+                    payload.account,
+                    account.revision,
+                  ))
+                )
+                  return yield* conflict;
+                return { accepted: true };
+              }).pipe(unavailable),
+          )
           .handle("checkout", ({ params, payload }) =>
             Effect.flatMap(caller, (p) =>
               payments.checkout(params.workspaceId, p, payload.plan),

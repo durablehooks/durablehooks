@@ -614,3 +614,27 @@ tests set. The API, ingest and admin Workers all read that switch.
   Auth's `user`, `session`, `organization`, `member` and `invitation`
   tables through `authTables.ts`; it deletes `session` rows to sign a person out, and
   never reads a session's token.
+
+## Hosted closure
+
+A POST to `/v1/workspaces/:workspaceId/close` requires the dashboard origin
+and a cookie session created within 15 minutes. API keys, bearer sessions,
+open access and self-hosted installations cannot use it. The signed-in
+person must be the only member and an owner. The literal confirmation
+is `DELETE WORKSPACE` or, to remove the account and its final workspace,
+`DELETE ACCOUNT`. No caller can supply another account ID.
+
+Check the local plan and reservation, then ask Polar about a linked
+customer. Missing provider access or an inconclusive response blocks
+closure. A native D1 batch checks ownership, invitations, memberships
+and plan revision again. A successful claim fences future environment
+and plan inserts, queues the environment IDs and revokes directory access,
+API keys and saved views. Account deletion also removes device codes and
+uses the auth database's cascades for sessions, credentials and passkeys.
+
+Meter scans up to 25 pending objects every five minutes. It attributes
+usage, purges each object and records its final reports before removing
+the job. A failed step leaves the job for another sweep. Until purge,
+previously scheduled deliveries can still run. Billing, usage, audit and
+provider records follow their own retention. The closure fence retains
+only a workspace ID and random request ID.

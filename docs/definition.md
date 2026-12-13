@@ -783,9 +783,12 @@ Each line binds whoever builds its part. A part that is built moves to
   signing in, nothing else: their environments keep receiving and
   delivering webhooks, and their API keys keep working until revoked one
   by one, unless an operator suspends each environment.
-- **A workspace or an account cannot be deleted.** Only an environment
-  can, one at a time; a workspace's other records, and a person's account,
-  stay.
+- **Hosted closure is limited to a sole owner.** Settings → General can
+  close one free workspace, optionally deleting the signed-in account if
+  it has no other memberships. Shared workspaces, outstanding invitations,
+  grants, subscriptions and open checkout reservations block closure.
+  Access ends in the control database before the asynchronous object purge.
+  Usage and audit records survive. See [closure](authorization.md#hosted-closure).
 - **A delete that stops part-way leaves a gap until it is run again.** The
   directory row goes before the object is emptied, so if the purge fails
   the operator log says so (`failed`), the environment is unreachable, and

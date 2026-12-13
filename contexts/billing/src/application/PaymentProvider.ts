@@ -18,7 +18,8 @@ export class PaymentProvider extends Context.Service<
       customer: string,
       plan: Paid,
       origin: string,
-    ) => Call<string>;
+      existing?: string,
+    ) => Call<{ id: string; url: string }>;
     readonly portal: (
       workspace: string,
       userId: string,

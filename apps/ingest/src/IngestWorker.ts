@@ -122,6 +122,17 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const path = new URL(request.url, "http://ingest").pathname;
+        if (
+          request.method === "GET" &&
+          path === "/.well-known/durablehooks-health"
+        )
+          return HttpServerResponse.empty({
+            status: 204,
+            headers: {
+              "cache-control": "no-store",
+              "x-durablehooks-ingest": "ready",
+            },
+          });
         if (!path.startsWith("/try/")) return yield* normal;
         return yield* GuestCapture.capture(
           path.slice(5),

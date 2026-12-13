@@ -381,3 +381,14 @@ export const relations = defineRelations({
   savedViews,
   workspacePlans,
 });
+
+/** Permanent fence against late writes after a closure. No identity or customer data. */
+export const closedWorkspaces = sqliteTable("closed_workspaces", {
+  workspaceId: text("workspace_id").primaryKey(),
+  requestId: text("request_id").notNull(),
+});
+/** Removed only after the object is purged and final usage has reached the ledger. */
+export const pendingPurges = sqliteTable("pending_purges", {
+  environmentId: text("environment_id").primaryKey(),
+  workspaceId: text("workspace_id").notNull(),
+});

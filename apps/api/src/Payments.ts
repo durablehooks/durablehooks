@@ -44,6 +44,28 @@ export const make = (
         const { person, account, polar, web } = yield* owner(id, principal);
         const now = yield* Clock.currentTimeMillis;
         const d = reconcile(account.details, account.details.subscription, now);
+        if (
+          !d.subscription &&
+          !d.grant &&
+          d.checkoutUntil > now &&
+          d.checkout?.plan === plan &&
+          d.customer &&
+          d.payer === person.userId
+        ) {
+          if (
+            (yield* polar.current(d.customer, customerKey(id, d))).subscription
+          )
+            return yield* conflict(
+              "A subscription already exists. Refresh Usage.",
+            );
+          const session = yield* polar.checkout(
+            d.customer,
+            plan,
+            web,
+            d.checkout.id,
+          );
+          return { url: session.url };
+        }
         if (d.subscription || d.grant || d.checkoutUntil > now)
           return yield* conflict("A plan or checkout is already in progress.");
         // Claim the payer before creating a team. A lost provider response
@@ -79,13 +101,26 @@ export const make = (
               ...d,
               customer,
               payer: person.userId,
+              checkout: null,
               checkoutUntil: now + 86460000,
             },
             now,
           ))
         )
           return yield* conflict("Billing changed. Refresh Usage.");
-        return { url: yield* polar.checkout(customer, plan, web) };
+        const session = yield* polar.checkout(customer, plan, web);
+        // Only attach the opaque ID to our reservation. A webhook may have won the race.
+        const reserved = yield* repo.read(id);
+        if (
+          reserved.revision === claimed.revision + 1 &&
+          reserved.details.checkoutUntil === now + 86460000
+        )
+          yield* repo.save(
+            reserved,
+            { ...reserved.details, checkout: { id: session.id, plan } },
+            now,
+          );
+        return { url: session.url };
       },
       Effect.catchTag("PaymentFailure", (e) =>
         Effect.logWarning("Polar operation failed", e.operation).pipe(

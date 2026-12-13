@@ -52,7 +52,14 @@ it.effect(
               return "team";
             }),
           current: () => Effect.succeed({ subscription: null, endedAt: null }),
-          checkout: () => Effect.succeed("https://polar.sh/checkout"),
+          checkout: (_customer, _plan, _web, id) =>
+            Effect.succeed({
+              id: "session",
+              url:
+                id === "session"
+                  ? "https://polar.sh/resumed"
+                  : "https://polar.sh/checkout",
+            }),
           portal: () => Effect.die("unexpected portal"),
           change: () => Effect.void,
           push: () => Effect.void,
@@ -71,5 +78,7 @@ it.effect(
       yield* Deferred.succeed(resume, undefined);
       expect(second._tag).toBe("Failure");
       expect((yield* Fiber.join(first)).url).toBe("https://polar.sh/checkout");
+      expect((yield* checkout("first")).url).toBe("https://polar.sh/resumed");
+      expect((yield* Effect.flip(checkout("second")))._tag).toBe("Forbidden");
     }).pipe(Effect.orDie),
 );

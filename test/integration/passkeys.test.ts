@@ -140,7 +140,11 @@ test(
     const methods = yield* send(`${apiUrl}/v1/sign-in`);
     const operators = yield* send(`${adminUrl}/v1/operator-sign-in`);
 
-    expect(methods.body).toEqual({ mail: false, passkeys: true });
+    expect(methods.body).toEqual({
+      mail: false,
+      passkeys: true,
+      closure: true,
+    });
     expect(operators.status).toBe(200);
     expect(operators.body).toEqual({ passkeys: true });
   }),

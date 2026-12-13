@@ -166,6 +166,14 @@ export const make = (options: {
               ? "pending"
               : "free",
         next: sub?.next ?? null,
+        ...(owner &&
+        details.payer === principal.userId &&
+        details.checkoutUntil > now &&
+        details.checkout &&
+        !sub &&
+        !details.grant
+          ? { resume: details.checkout.plan }
+          : {}),
         manage: owner && (!details.payer || details.payer === principal.userId),
         graceUntil: details.grace
           ? DateTime.makeUnsafe(details.grace.until)

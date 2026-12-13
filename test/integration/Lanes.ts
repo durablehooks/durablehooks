@@ -176,6 +176,7 @@ export const lanes = {
         "Owner@Example.com",
         "Newcomer@Example.com",
         "Teammate@Example.com",
+        "closure@example.com",
         ...passkeys.map((who) => person("passkeys", who)),
       ),
     },

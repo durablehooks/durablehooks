@@ -124,6 +124,7 @@ export const core = (admin: boolean) =>
     const web = yield* WebWorker;
     yield* WebOrigin.bind(api, web.url.as<string>());
     yield* IngestOrigin.bind(api, ingest.url.as<string>());
+    yield* IngestOrigin.bind(web, ingest.url.as<string>());
     yield* AlerterWebOrigin.bind(alerter, web.url.as<string>());
     return {
       notifier,

@@ -226,7 +226,18 @@ describe("every page", () => {
         const allowed =
           reference.startsWith("#") ||
           reference.startsWith("/") ||
-          ((path === "/terms" || path === "/privacy") &&
+          (path === "/status" &&
+            reference ===
+              "mailto:hello@durablehooks.com?subject=Service%20incident") ||
+          ([
+            "/terms",
+            "/privacy",
+            "/status",
+            "/security",
+            "/reliability",
+            "/support",
+            "/changelog",
+          ].includes(path) &&
             reference === "mailto:hello@durablehooks.com") ||
           reference.startsWith(Links.repository) ||
           (path === "/docs/guides/clerk" &&

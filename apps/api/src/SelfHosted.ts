@@ -15,6 +15,7 @@ import { HttpApiBuilder } from "effect/http-api";
 import type { Checks } from "./Checks.ts";
 import { unavailable } from "./Unavailable.ts";
 
+export const closure = false;
 export const disabledPaths = ["/organization/create", "/organization/update"];
 export const organizations = (_plugin: Organizations) => SingleWorkspace.bind;
 
@@ -59,12 +60,14 @@ export const api = (
   _db: ControlDatabase["Service"],
   _web: Option.Option<string>,
   _limits: Checks,
+  _auth: unknown,
 ) =>
   Effect.gen(function* () {
     const usageGroup = HttpApiBuilder.group(Api, "usage", (handlers) =>
       Effect.gen(function* () {
         const environments = yield* Environments;
         return handlers
+          .handle("closeWorkspace", disabled)
           .handle("checkout", disabled)
           .handle("portal", disabled)
           .handle("change", disabled)
