@@ -12,7 +12,9 @@
  * `--seed`, or `dh scenario github ci-rerun`), the two share the run, the
  * pull request and the repository, as GitHub's two deliveries do, while
  * each has a delivery ID of its own, so a handler that drops a repeated
- * delivery still sees the rerun.
+ * delivery still sees the rerun. Their times tell one history, counted
+ * back from the moment each is built: the run was made and failed, a
+ * minute later it was rerun, and the rerun has just passed.
  */
 import { type Built, type Fixture, json } from "../Fixture.ts";
 import type { Fresh } from "../Fresh.ts";
@@ -82,11 +84,30 @@ const event = (
 
 /** How a run of the CI workflow ended, and on which attempt. */
 interface Completed {
-  readonly attempt: number;
+  readonly attempt: 1 | 2;
   readonly conclusion: "failure" | "success";
-  /** How long the attempt took, in seconds. */
-  readonly took: number;
 }
+
+// The run's history, in seconds: the first attempt took 4m 12s, the rerun
+// started a minute after it ended and took 3m 58s.
+const firstTook = 252;
+const rerunAfter = 60;
+const rerunTook = 238;
+
+/**
+ * When each attempt started and ended, in seconds before the rerun ended,
+ * which is when the pair is built: the first attempt is delivered as
+ * having ended a while ago, and both say the run was made when its first
+ * attempt started.
+ */
+const timeline = {
+  created: firstTook + rerunAfter + rerunTook,
+  1: {
+    started: firstTook + rerunAfter + rerunTook,
+    ended: rerunAfter + rerunTook,
+  },
+  2: { started: rerunTook, ended: 0 },
+} as const;
 
 /**
  * The CI workflow's run on a pull request, completed. Everything that
@@ -106,7 +127,8 @@ const workflowRun = (fresh: Fresh, completed: Completed): Built => {
   const actor = user(fresh);
   const path = ".github/workflows/ci.yml";
   const runUrl = `https://github.com/example-org/example-repo/actions/runs/${runId}`;
-  const { attempt, conclusion, took } = completed;
+  const { attempt, conclusion } = completed;
+  const { started, ended } = timeline[attempt];
   return {
     headers: headers(fresh, "workflow_run", hookId, repo.id, attempt),
     body: json({
@@ -125,9 +147,9 @@ const workflowRun = (fresh: Fresh, completed: Completed): Built => {
         conclusion,
         run_number: runNumber,
         run_attempt: attempt,
-        run_started_at: fresh.isoBefore(took),
-        created_at: fresh.isoBefore(took),
-        updated_at: fresh.iso,
+        run_started_at: fresh.isoBefore(started),
+        created_at: fresh.isoBefore(timeline.created),
+        updated_at: fresh.isoBefore(ended),
         html_url: runUrl,
         previous_attempt_url:
           attempt > 1
@@ -286,14 +308,12 @@ export const githubFixtures: ReadonlyArray<Fixture> = [
     provider: "github",
     event: "workflow_run.completed",
     description: "CI failed on a pull request, on the run's first attempt",
-    build: (fresh) =>
-      workflowRun(fresh, { attempt: 1, conclusion: "failure", took: 252 }),
+    build: (fresh) => workflowRun(fresh, { attempt: 1, conclusion: "failure" }),
   },
   {
     provider: "github",
     event: "workflow_run.completed.rerun",
     description: "The same CI run passed when rerun: attempt 2, a new delivery",
-    build: (fresh) =>
-      workflowRun(fresh, { attempt: 2, conclusion: "success", took: 238 }),
+    build: (fresh) => workflowRun(fresh, { attempt: 2, conclusion: "success" }),
   },
 ];

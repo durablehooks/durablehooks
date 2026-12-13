@@ -182,9 +182,17 @@ Check the attempt's status there instead.
 
 For a sender without a built-in example, send its body directly. An event
 name with no example and no project file says which are built in and
-where to save one. Pass the header the provider names events in, such as
-`-H 'x-github-event: workflow_job'`, since a project file carries only its
-body.
+where to save one. Event names are letters, digits and `. _ - / :`.
+
+For a GitHub event without an example, name it as GitHub does and pass
+its body: `dh trigger --dev github workflow_job.completed -d @event.json`
+sends `X-GitHub-Event: workflow_job` and a new `X-GitHub-Delivery`. A
+`--repeat` or a replay sends the same delivery again, as GitHub's
+redelivery does, and `-H` replaces either header. A project file carries
+only its body, and its name is yours, so pass the event with
+`-H 'x-github-event: workflow_job'` when you trigger it. For other
+providers, pass the header they name events in, such as
+`-H 'x-shopify-topic: orders/updated'`.
 
 ```bash
 dh dev analytics --to localhost:3000/hook

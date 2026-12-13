@@ -186,6 +186,9 @@ const decodeRun = Schema.decodeUnknownSync(
         conclusion: Schema.String,
         event: Schema.String,
         previous_attempt_url: Schema.NullOr(Schema.String),
+        created_at: Schema.String,
+        run_started_at: Schema.String,
+        updated_at: Schema.String,
         pull_requests: Schema.Array(
           Schema.Struct({
             number: Schema.Number,
@@ -262,6 +265,21 @@ describe("GitHub's workflow run and its rerun", () => {
       failure.headers["x-github-delivery"],
     );
   });
+
+  test("tell one history: made and failed, rerun a minute later, just passed", () => {
+    const first = failure.body.workflow_run;
+    const second = rerun.body.workflow_run;
+    expect(first).toMatchObject({
+      created_at: "2026-12-01T11:50:50Z",
+      run_started_at: "2026-12-01T11:50:50Z",
+      updated_at: "2026-12-01T11:55:02Z",
+    });
+    expect(second).toMatchObject({
+      created_at: "2026-12-01T11:50:50Z",
+      run_started_at: "2026-12-01T11:56:02Z",
+      updated_at: "2026-12-01T12:00:00Z",
+    });
+  });
 });
 
 describe("Fixtures.eventHeader", () => {
@@ -279,6 +297,25 @@ describe("Fixtures.eventHeader", () => {
       Option.none(),
     );
   });
+
+  test("never makes a header of a name the provider would not send", () => {
+    for (const name of [
+      "Workflow_Job",
+      "ci-failure",
+      "workflow_job.completed.again",
+      "workflow_job.",
+      "1push",
+      "push\r\nx-evil: 1",
+      "a".repeat(65),
+    ])
+      expect(Fixtures.eventOf("github", name)).toEqual(Option.none());
+    for (const name of ["orders", "orders/paid/now", "Orders/Paid"])
+      expect(Fixtures.eventOf("shopify", name)).toEqual(Option.none());
+    expect(Fixtures.eventHeaderName("github")).toEqual(
+      Option.some("x-github-event"),
+    );
+    expect(Fixtures.eventHeaderName("polar")).toEqual(Option.none());
+  });
 });
 
 describe("Fresh", () => {
@@ -289,7 +326,14 @@ describe("Fresh", () => {
     expect(fresh.seconds).toBe(1_796_126_400);
     expect(fresh.iso).toBe("2026-12-01T12:00:00.000Z");
     expect(fresh.secondsAfter(60)).toBe(1_796_126_460);
-    expect(fresh.isoBefore(252)).toBe("2026-12-01T11:55:48.000Z");
+    expect(fresh.isoBefore(252)).toBe("2026-12-01T11:55:48Z");
+    // To the second, as GitHub writes a run's times.
+    expect(
+      Fresh.make(
+        DateTime.makeUnsafe("2026-12-01T12:00:00.987Z"),
+        new Uint8Array([1]),
+      ).isoBefore(0),
+    ).toBe("2026-12-01T12:00:00Z");
   });
 
   test("makes identifiers of the length asked, from the bytes given", () => {

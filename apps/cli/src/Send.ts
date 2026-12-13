@@ -40,6 +40,10 @@ export class IngestRefused extends Schema.TaggedError<IngestRefused>()(
   { message: Schema.String },
 ) {}
 
+/** Text repeated to a terminal, with each control character escaped. */
+const visible = (text: string) =>
+  text.replace(/[\u0000-\u001f\u007f]/g, (c) => JSON.stringify(c).slice(1, -1));
+
 /** A header name, as HTTP allows it: a token. */
 const tokenPattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
@@ -52,11 +56,22 @@ export const header = (
   if (colon === -1 || !tokenPattern.test(name)) {
     return Result.fail(
       new SendUsage({
-        message: `-H wants "name: value", such as "stripe-signature: t=1,v1=abc". Got: ${text}`,
+        message: `-H wants "name: value", such as "stripe-signature: t=1,v1=abc". Got: ${visible(text)}`,
       }),
     );
   }
-  return Result.succeed([name.toLowerCase(), text.slice(colon + 1).trim()]);
+  const value = text.slice(colon + 1).trim();
+  // HTTP refuses a control character in a value, and a line break would
+  // start another header: refused before anything is saved or sent, and
+  // not repeated to the terminal.
+  if (/[\u0000-\u0008\u000a-\u001f\u007f]/.test(value)) {
+    return Result.fail(
+      new SendUsage({
+        message: `-H ${name}: a header's value cannot hold a line break or another control character.`,
+      }),
+    );
+  }
+  return Result.succeed([name.toLowerCase(), value]);
 };
 
 /** Every `-H`, later ones replacing earlier ones of the same name. */

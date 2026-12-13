@@ -141,7 +141,7 @@ describe("Trigger.choose", () => {
       event: Option.some("invoice.sent"),
     });
     expect(Result.isFailure(chosen) && chosen.failure.message).toBe(
-      "No stripe event invoice.sent. Events: payment_intent.succeeded, checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.created, customer.subscription.deleted, charge.refunded.",
+      "No stripe event invoice.sent. Events: payment_intent.succeeded, checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.created, customer.subscription.deleted, charge.refunded. Another event is sent to a local handler: dh trigger --dev stripe invoice.sent -d @event.json",
     );
   });
 
@@ -201,13 +201,20 @@ describe("Trigger.browse", () => {
     ]);
   });
 
-  test("only --as with no source, nor anything that sends, browses offline", () => {
+  test("--as with no source is offline, whatever else is asked with it", () => {
     for (const rest of [
       ["--as", "github"],
       ["--as", "github", "--list"],
       ["--as=github", "--json"],
       ["--list", "true", "--as", "github"],
       ["-e", "env_x", "--as", "github", "--list"],
+      // Refused offline by the command, so offline here too.
+      ["--as", "github", "-d", "{}"],
+      ["--as", "github", "--header=x: y"],
+      ["--as", "github", "--wait"],
+      ["--as", "github", "--seed", "a"],
+      ["--as", "github", "--repeat", "1"],
+      ["--as", "github", "--dev", "--hosted"],
     ])
       expect(Trigger.browsing(rest)).toBe(true);
     for (const rest of [
@@ -215,10 +222,10 @@ describe("Trigger.browse", () => {
       ["--list"],
       ["github", "--list"],
       ["orders", "--as", "github", "push"],
-      ["--as", "github", "-d", "{}"],
-      ["--as", "github", "--header=x: y"],
-      ["--as", "github", "--wait"],
-      ["--as", "github", "--seed", "a"],
+      ["--as", "github", "--", "orders"],
+      // A word it cannot place is a source: the update check stays.
+      ["--as", "github", "--no-list", "true"],
+      ["--as", "github", "--unknown", "orders"],
     ])
       expect(Trigger.browsing(rest)).toBe(false);
   });

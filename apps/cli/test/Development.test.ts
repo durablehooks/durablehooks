@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { Schema } from "effect";
 import { Summary } from "../src/Development.ts";
 import { Listed } from "../src/ProjectFixtures.ts";
+import * as Trigger from "../src/Trigger.ts";
 import { createHmac } from "node:crypto";
 
 /** Run dh from source in a directory, with a private config directory and
@@ -62,6 +63,7 @@ const project = async (failFirst = false) => {
     time: string | null;
     event: string | null;
     delivery: string | null;
+    hub: string | null;
   }[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -75,6 +77,7 @@ const project = async (failFirst = false) => {
         time: h.get("webhook-timestamp"),
         event: h.get("x-github-event"),
         delivery: h.get("x-github-delivery"),
+        hub: h.get("x-hub-signature-256"),
       });
       return new Response("private customer data", {
         status: failFirst && seen.length === 1 ? 500 : 200,
@@ -94,6 +97,10 @@ const project = async (failFirst = false) => {
     return r.out;
   };
 
+  // `dh mcp --dev` from source, given a whole session on stdin.
+  const mcp = (cwd: string, input: string) =>
+    command(cwd, ["mcp", "--dev"], input);
+
   return {
     root,
     other,
@@ -103,6 +110,7 @@ const project = async (failFirst = false) => {
     server,
     run,
     ok,
+    mcp,
     async [Symbol.asyncDispose]() {
       await server.stop(true);
       await rm(base, { recursive: true, force: true });
@@ -350,6 +358,29 @@ test("a provider's bundled events browse offline: no project, session, file or r
     const bare = await command(empty, ["trigger", "--list"]);
     expect(bare.code).toBe(1);
     expect(bare.err).toContain("dh trigger --as github --list");
+    // Every call that main.ts leaves the update check out of stays
+    // offline: it browses, or refuses what was asked with it.
+    for (const [args, refusal] of [
+      [["--as", "github", "--dev", "--hosted"], "Choose one of --dev"],
+      [["--as", "github", "--local", "--hosted"], "Choose one of --dev"],
+      [["--as", "github", "--repeat", "1"], "takes only --list and --json"],
+      [["--as", "github", "--dev"], "takes only --list and --json"],
+      [["--as", "github", "--hosted", "--list"], "takes only --list"],
+      [["--as", "github", "-d", "{}"], "takes only --list and --json"],
+      [["--as", "github", "--seed", "a"], "takes only --list and --json"],
+      [["--as", "github", "--wait", "false"], null],
+      [["--as", "github", "--no-list"], null],
+    ] as const) {
+      expect(Trigger.browsing(args)).toBe(true);
+      const result = await command(empty, ["trigger", ...args]);
+      if (refusal === null) {
+        expect(result.code, result.err).toBe(0);
+        expect(result.out).toContain("workflow_run.completed");
+      } else {
+        expect(result.code).toBe(1);
+        expect(result.err).toContain(refusal);
+      }
+    }
     expect(asked).toBe(0);
     expect(await readdir(empty)).toEqual([]);
     expect(await readdir(base)).toEqual(["empty"]);
@@ -408,8 +439,26 @@ test("a CI run fails then passes on its rerun, and an unbundled event says how t
   expect(ciRun(-1).id).toBe(ciRun(-2).id);
   expect(ciRun(-1).id).not.toBe(failure.id);
 
+  // One history: the run was made when its first attempt started, which
+  // ended before the rerun started, which ended last.
+  const times = (n: number) =>
+    decodeTimes(seen.at(n)?.body ?? "{}").workflow_run;
+  await ok(root, "scenario", "github", "ci-rerun");
+  const [first, second] = [times(-2), times(-1)];
+  expect(second.created_at).toBe(first.created_at);
+  expect(first.run_started_at).toBe(first.created_at);
+  expect(Date.parse(first.updated_at) - Date.parse(first.run_started_at)).toBe(
+    252_000,
+  );
+  expect(Date.parse(second.run_started_at)).toBeGreaterThan(
+    Date.parse(first.updated_at),
+  );
+  expect(
+    Date.parse(second.updated_at) - Date.parse(second.run_started_at),
+  ).toBe(238_000);
+
   // An event GitHub sends that is not bundled: what there is, and how to
-  // write it, with the header it needs.
+  // send it.
   const missing = await run(
     root,
     "trigger",
@@ -418,42 +467,230 @@ test("a CI run fails then passes on its rerun, and an unbundled event says how t
   );
   expect(missing.code).toBe(1);
   expect(missing.err).toContain(
-    "No github event workflow_job.completed. Built in: ping, push, pull_request.opened, issues.opened, workflow_run.completed, workflow_run.completed.rerun. For another, save its JSON body as .durablehooks/fixtures/github/workflow_job.completed.json in the project, or pass it with -d @event.json, and add -H 'x-github-event: workflow_job'.",
+    "No github event workflow_job.completed. Built in: ping, push, pull_request.opened, issues.opened, workflow_run.completed, workflow_run.completed.rerun. For another, pass its JSON body with -d @event.json: it is sent with x-github-event: workflow_job and a new x-github-delivery. A file saved as .durablehooks/fixtures/github/workflow_job.completed.json also needs -H 'x-github-event: workflow_job'.",
   );
-  // A body and header given are enough: no file is needed.
-  const before = seen.length;
+}, 30000);
+
+/** The parts of a `workflow_run` body that tell its history. */
+const decodeTimes = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      workflow_run: Schema.Struct({
+        created_at: Schema.String,
+        run_started_at: Schema.String,
+        updated_at: Schema.String,
+      }),
+    }),
+  ),
+);
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+test("a custom GitHub event reaches the handler as GitHub names it, and only a safe name is taken", async () => {
+  await using app = await project();
+  const { root, run, ok, server, seen } = app;
+  await ok(root, "dev", "github", "--to", server.url.href);
+  const latest = async () => decode(await ok(root, "inspect", "latest")).id;
+
+  // The reported case: a body and an event GitHub could send, no -H.
+  const first = decode(
+    await ok(
+      root,
+      "trigger",
+      "--dev",
+      "github",
+      "workflow_job",
+      "-d",
+      '{"action":"completed"}',
+    ),
+  );
+  expect(first.ok).toBe(true);
+  expect(seen.at(-1)).toMatchObject({
+    event: "workflow_job",
+    body: '{"action":"completed"}',
+  });
+  expect(seen.at(-1)?.hub).toStartWith("sha256=");
+  const delivery = seen.at(-1)?.delivery ?? "";
+  expect(delivery).toMatch(uuid);
+  // Its action after a dot is the body's; the delivery is new each time.
   await ok(
     root,
     "trigger",
+    "--dev",
     "github",
     "workflow_job.completed",
     "-d",
     '{"action":"completed"}',
-    "-H",
-    "x-github-event: workflow_job",
+    "--repeat",
+    "2",
   );
-  expect(seen.length).toBe(before + 1);
-  expect(sent(-1)).toMatchObject({
-    event: "workflow_job",
-    body: { action: "completed" },
-  });
-  // A project file still works, with the header passed by hand.
-  const folder = join(root, ".durablehooks/fixtures/github");
-  await mkdir(folder, { recursive: true });
-  await writeFile(join(folder, "star.created.json"), '{"action":"created"}');
+  const repeated = seen.slice(-2);
+  expect(repeated.map((r) => r.event)).toEqual([
+    "workflow_job",
+    "workflow_job",
+  ]);
+  expect(repeated[0]?.delivery).toMatch(uuid);
+  expect(repeated[0]?.delivery).not.toBe(delivery);
+  // A repeat and a replay are the same delivery, as GitHub redelivers.
+  expect(repeated[1]?.delivery).toBe(repeated[0]?.delivery);
+  await ok(root, "replay", "latest");
+  expect(seen.at(-1)?.delivery).toBe(repeated[0]?.delivery);
+  // Headers given win, whatever their case.
   await ok(
     root,
     "trigger",
+    "--dev",
     "github",
-    "star.created",
+    "workflow_job.completed",
+    "-d",
+    "{}",
     "-H",
-    "x-github-event: star",
+    "X-GitHub-Event: check_run",
+    "-H",
+    "x-github-delivery: 00000000-0000-4000-8000-000000000001",
   );
-  expect(sent(-1)).toMatchObject({
-    event: "star",
-    body: { action: "created" },
+  expect(seen.at(-1)).toMatchObject({
+    event: "check_run",
+    delivery: "00000000-0000-4000-8000-000000000001",
   });
-}, 30000);
+
+  // Never sent, saved or repeated to the terminal: a name with a control
+  // character, a name GitHub would not send as its event, a header that
+  // would start another.
+  const sent = seen.length;
+  const saved = await latest();
+  for (const args of [
+    ["workflow_job\u001b[31m", "-d", "{}"],
+    ["workflow_job\nx-evil: 1", "-d", "{}"],
+    ["../workflow_job", "-d", "{}"],
+  ]) {
+    const refused = await run(root, "trigger", "--dev", "github", ...args);
+    expect(refused.code, refused.out).toBe(1);
+    expect(refused.out + refused.err).not.toContain("\u001b");
+    expect(refused.out + refused.err).not.toContain("x-evil: 1");
+  }
+  const notGitHub = await run(
+    root,
+    "trigger",
+    "--dev",
+    "github",
+    "Workflow-Job",
+    "-d",
+    "{}",
+  );
+  expect(notGitHub.code).toBe(1);
+  expect(notGitHub.err).toContain(
+    "Workflow-Job is not a GitHub event name, so dh cannot set x-github-event. Name it as GitHub does, such as workflow_job.completed, or add -H 'x-github-event: <event>'.",
+  );
+  const split = await run(
+    root,
+    "trigger",
+    "--dev",
+    "github",
+    "workflow_job",
+    "-d",
+    "{}",
+    "-H",
+    "x-github-event: push\r\nx-evil: 1",
+  );
+  expect(split.code).toBe(1);
+  expect(split.err).toContain(
+    "-H x-github-event: a header's value cannot hold a line break or another control character.",
+  );
+  expect(split.err).not.toContain("x-evil: 1");
+  expect(seen.length).toBe(sent);
+  expect(await latest()).toBe(saved);
+
+  // A captured fixture: masked, named by the person, so its name never
+  // becomes the event. Said how to name it, then sent as named.
+  await ok(root, "fixtures", "save", first.id, "--name", "ci_failure");
+  const folder = join(root, ".durablehooks/fixtures/github");
+  const unnamed = await run(root, "trigger", "--dev", "github", "ci_failure");
+  expect(unnamed.code).toBe(1);
+  expect(unnamed.err).toContain(
+    "GitHub names the event in x-github-event, which a project fixture does not keep, and dh does not guess it from the file's name. Add -H 'x-github-event: <event>', such as workflow_job, or name the event and give the file as the body: dh trigger --dev github workflow_job.completed -d @.durablehooks/fixtures/github/ci_failure.json",
+  );
+  expect(seen.length).toBe(sent);
+  expect(await latest()).toBe(saved);
+  await ok(
+    root,
+    "trigger",
+    "--dev",
+    "github",
+    "ci_failure",
+    "-H",
+    "x-github-event: check_run",
+  );
+  expect(seen.at(-1)?.event).toBe("check_run");
+  expect(seen.at(-1)?.delivery).toMatch(uuid);
+  expect(seen.at(-1)?.body).toBe(
+    await readFile(join(folder, "ci_failure.json"), "utf8"),
+  );
+  await ok(
+    root,
+    "trigger",
+    "--dev",
+    "github",
+    "workflow_job.completed",
+    "-d",
+    "@.durablehooks/fixtures/github/ci_failure.json",
+  );
+  expect(seen.at(-1)?.event).toBe("workflow_job");
+
+  // The same through an agent's tools: a named event and its body, then a
+  // name with a control character and a capture alone, neither sent.
+  const before = seen.length;
+  const call = (id: number, name: string, args: object) => ({
+    id,
+    method: "tools/call",
+    params: { name, arguments: args },
+  });
+  const input =
+    [
+      {
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1" },
+        },
+      },
+      { method: "notifications/initialized" },
+      call(2, "trigger_event", {
+        source: "github",
+        event: "workflow_job.completed",
+        data: '{"action":"completed"}',
+      }),
+      call(3, "trigger_event", {
+        source: "github",
+        event: "workflow_job\u001b]0;x\u0007",
+        data: "{}",
+      }),
+      call(4, "trigger_event", { source: "github", event: "ci_failure" }),
+      call(5, "get_example", { source: "github", event: "ci_failure" }),
+    ]
+      .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
+      .join("\n") + "\n";
+  const agent = await app.mcp(root, input);
+  expect(agent.code, agent.err).toBe(0);
+  const answer = (id: number) =>
+    agent.out.split("\n").find((line) => line.includes(`"id":${id},`)) ?? "";
+  expect(answer(2)).toContain('"ok":true');
+  expect(answer(2)).not.toContain('"isError":true');
+  // Refused as parameters, before the tool runs, and not repeated.
+  expect(answer(3)).toContain('"error":{"code":-32602');
+  expect(answer(3)).toContain("An event name is letters, digits");
+  expect(answer(3)).not.toContain("]0;x");
+  expect(answer(4)).toContain('"isError":true');
+  expect(answer(4)).toContain("does not guess it from the file's name");
+  expect(answer(5)).toContain("[redacted]");
+  expect(seen.length).toBe(before + 1);
+  expect(seen.at(-1)).toMatchObject({
+    event: "workflow_job",
+    body: '{"action":"completed"}',
+  });
+  expect(seen.at(-1)?.delivery).toMatch(uuid);
+}, 60000);
 
 test("pasting each setup export keeps the previous signing keys, including aliases", async () => {
   const base = await mkdtemp(join(tmpdir(), "dh-key-names-"));

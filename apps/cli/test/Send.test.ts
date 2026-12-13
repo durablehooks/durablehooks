@@ -31,6 +31,30 @@ describe("Send.header", () => {
     );
   });
 
+  test("a value with a line break or another control character is refused, and not repeated", () => {
+    for (const value of [
+      "push\r\nx-evil: 1",
+      "push\nx",
+      "a\u0000b",
+      "\u001b[31m",
+    ]) {
+      const message = failure(Send.header("x-github-event: " + value));
+      expect(message).toBe(
+        "-H x-github-event: a header's value cannot hold a line break or another control character.",
+      );
+    }
+    // A tab is allowed in a field's value.
+    expect(Send.header("x-tab: a\tb")).toEqual(
+      Result.succeed(["x-tab", "a\tb"] as const),
+    );
+  });
+
+  test("a refused header is repeated with its control characters escaped", () => {
+    expect(failure(Send.header("bad name\u001b[2J"))).toContain(
+      "Got: bad name\\u001b[2J",
+    );
+  });
+
   for (const text of ["no colon", ": no name", "two words: value"]) {
     test(`refuses ${JSON.stringify(text)}`, () => {
       expect(failure(Send.header(text))).toContain('"name: value"');

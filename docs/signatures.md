@@ -180,7 +180,23 @@ naming none lists them; any other is offered none unless `--as
 <provider>` chooses whose, and with neither `dh trigger <source>` sends
 the small sample `dh send` sends. `--as <provider>` with no source lists
 the bundled events and reads nothing else, so it works before signing in
-or choosing a handler, and `main.ts` leaves out the update check for it. `-d` replaces the body and `-H` adds
+or choosing a handler. Asked with a flag that sends or picks a target
+(`--dev`, `--hosted`, `-d`, `--repeat 1`), it refuses, still offline, so
+`main.ts` leaves out the update check for every call with `--as` and no
+source (`Trigger.browsing`). Through the API only bundled events are
+sent; an event's name is checked (letters, digits, `. _ - / :`) before
+anything is read, sent or saved, and the refusal never repeats it.
+
+Locally, an unbundled GitHub event sent with its body (`dh trigger --dev
+github workflow_job.completed -d @event.json`, or an agent's
+`trigger_event` with `event` and `data`) carries `x-github-event:
+workflow_job`, taken from the name only when GitHub could send it
+(`Fixtures.eventOf`), and a new `x-github-delivery`, saved with the
+delivery so `--repeat` and a replay send the same one. A project file's
+name is never taken as the event, since a person chose it and it may be
+a masked capture's: it needs `-H 'x-github-event: …'`, and is refused
+with that said when it has none. `-H` wins over both headers, and a
+header value with a control character is refused. `-d` replaces the body and `-H` adds
 headers, as `dh send` takes them. A test event held when no fault was
 asked for exits 1, as a held `dh send` does; one held by the fault asked
 for exits 0.

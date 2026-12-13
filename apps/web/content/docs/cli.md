@@ -573,7 +573,10 @@ lists them, as does naming none); `--as` chooses whose events for any
 other source; with neither, it sends a small sample. `--as` with no
 source lists that provider's bundled events and does nothing else: no
 sign-in, project, `dh dev` session or network, with `--json` for a
-script. `--fault` is
+script. It takes only `--list` and `--json`, and refuses a flag that
+sends or picks a target. Through the API only bundled events are sent;
+send another to a local handler with `dh trigger --dev <source> <event> -d
+@event.json` ([Local development](/docs/local-development)). `--fault` is
 `tampered`, `stale`, `unsigned` or `wrong-secret`. `-d` replaces the body
 and `-H` adds headers, as `dh send` takes them. It says the verdict as
 `dh send` does, and exits with 1 when the event was held and no fault was

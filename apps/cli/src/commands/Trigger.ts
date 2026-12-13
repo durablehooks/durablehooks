@@ -67,6 +67,8 @@ export const trigger = Command.make(
       Argument.withDescription(
         "Event name, such as invoice.paid (omit to list them, or send a sample)",
       ),
+      // Checked in the handler, whose refusal does not repeat it: the
+      // parser's would, line breaks and all.
       Argument.optional,
     ),
     dev: Flag.Boolean("dev").pipe(
@@ -87,10 +89,12 @@ export const trigger = Command.make(
         "Wait for the first delivery attempt at each destination",
       ),
     ),
+    // Optional rather than defaulted, so `--repeat 1` is seen as asked:
+    // browsing refuses it as it refuses every flag that sends.
     repeat: Flag.Int("repeat").pipe(
       Flag.withSchema(Project.Copies),
       Flag.withDescription("Send the same local delivery 1 to 20 times"),
-      Flag.withDefault(1),
+      Flag.optional,
     ),
     seed: Flag.String("seed").pipe(
       Flag.withDescription("Reuse generated resource IDs in local fixtures"),
@@ -139,25 +143,37 @@ export const trigger = Command.make(
     dev,
     hosted,
     wait,
-    repeat,
+    repeat: repeated,
     seed,
     response,
   }) {
+    // A label is saved and printed: refused before anything is read.
+    if (Option.isSome(event) && !Schema.is(Project.Event)(event.value))
+      return yield* Project.badEvent();
     const added = yield* Effect.fromResult(Send.headers(header));
     const flags = yield* dh;
+    const repeat = Option.getOrElse(repeated, () => 1);
+    if ((flags.local && hosted) || (dev && (hosted || flags.local)))
+      return yield* problem("Choose one of --dev, --local or --hosted.");
     // A provider and no source: its bundled events, read from this build
     // alone, before any project, session, credential or API is looked for.
-    if (
-      Option.isSome(as) &&
-      Option.isNone(given) &&
-      Option.isNone(data) &&
-      Option.isNone(fault) &&
-      header.length === 0 &&
-      !wait &&
-      !response &&
-      repeat === 1 &&
-      Option.isNone(seed)
-    ) {
+    // Anything else is refused here, as offline, so `main.ts` can leave
+    // out the update check for every call of this form (`Trigger.browsing`).
+    if (Option.isSome(as) && Option.isNone(given)) {
+      if (
+        dev ||
+        hosted ||
+        Option.isSome(data) ||
+        Option.isSome(fault) ||
+        header.length > 0 ||
+        wait ||
+        response ||
+        Option.isSome(repeated) ||
+        Option.isSome(seed)
+      )
+        return yield* problem(
+          `--as with no source lists a provider's bundled events offline, and takes only --list and --json. To send one, name the source: dh trigger --dev <source> <event> for a local handler, or dh trigger <source> <event> --as ${as.value} through the API.`,
+        );
       // Refuses a provider with no events, naming those there are.
       yield* Effect.fromResult(
         Trigger.providerOf({ as, preset: Option.none() }),
@@ -170,8 +186,6 @@ export const trigger = Command.make(
           )
         : yield* show(Schema.String, Trigger.browse(chosen), (text) => text);
     }
-    if ((flags.local && hosted) || (dev && (hosted || flags.local)))
-      return yield* problem("Choose one of --dev, --local or --hosted.");
     const project =
       flags.local || hosted ? undefined : yield* dev ? Dev.required : current;
     if (response && !project)

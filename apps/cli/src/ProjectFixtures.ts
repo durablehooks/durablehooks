@@ -1,6 +1,6 @@
 /** Worktree fixtures are data only. An unfamiliar source can exercise the same
  * local delivery loop as a bundled provider without importing project code. */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile, readdir, mkdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
@@ -9,10 +9,23 @@ import { SourceName } from "@durablehooks/routing/domain/Names";
 import { DateTime, Effect, Option, Predicate, Schema } from "effect";
 import * as PrivateFile from "./PrivateFile.ts";
 import { nearest, current, type Active } from "./DevelopmentProject.ts";
-import { problem } from "./CommandResult.ts";
-// Provider topics such as orders/paid are external identifiers. Only project
-// filenames need the narrower grammar, enforced again at the I/O boundary.
-export const Event = Schema.NonEmptyString;
+import { CommandProblem, problem } from "./CommandResult.ts";
+// An event's name is a label a person or an agent chose. It is saved in
+// history and printed, so it is checked before anything reads a project,
+// a file or the network. Provider topics such as orders/paid are external
+// identifiers, so it takes a slash; only project filenames need the
+// narrower grammar (`Name`), enforced again at the I/O boundary.
+export const Event = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,149}$/, {
+    message:
+      "An event name is letters, digits and . _ - / : up to 150 characters, starting with a letter or digit, such as workflow_job.completed",
+  }),
+);
+/** Refused before anything is read, sent or saved. */
+export const badEvent = () =>
+  problem(
+    "An event name is letters, digits and . _ - / : up to 150 characters, such as workflow_job.completed.",
+  );
 export const Listed = Schema.Array(
   Schema.Struct({ event: Event, description: Schema.String }),
 );
@@ -84,29 +97,106 @@ const read = Effect.fn("ProjectFixtures.read")(function* (
   });
 });
 // Said when an event is neither bundled nor a project file: whether the
-// name was mistyped (the bundled ones), and how to write one, with the
-// header a provider names its events in, which a file does not carry.
+// name was mistyped (the bundled ones), and how to send another. GitHub
+// names its events in a header that a project file does not keep: a body
+// given with -d under a name GitHub could send is sent with that header,
+// and a file needs it passed with -H.
 const unknownEvent = (source: string, provider: string, event: string) => {
   const bundled = Fixtures.forProvider(provider).map((f) => f.event);
-  const header = Option.match(Fixtures.eventHeader(provider, event), {
-    onNone: () => "",
-    onSome: (h) => ", and add -H '" + h + "'",
-  });
-  return (
+  const said =
     "No " +
     source +
     " event " +
     event +
     "." +
-    (bundled.length > 0 ? " Built in: " + bundled.join(", ") + "." : "") +
-    " For another, save its JSON body as .durablehooks/fixtures/" +
-    source +
-    "/" +
+    (bundled.length > 0 ? " Built in: " + bundled.join(", ") + "." : "");
+  const file = ".durablehooks/fixtures/" + source + "/";
+  if (provider === "github")
+    return Option.match(Fixtures.eventOf(provider, event), {
+      onSome: ({ name, value }) =>
+        said +
+        " For another, pass its JSON body with -d @event.json: it is sent with " +
+        name +
+        ": " +
+        value +
+        " and a new x-github-delivery. A file saved as " +
+        file +
+        event +
+        ".json also needs -H '" +
+        name +
+        ": " +
+        value +
+        "'.",
+      onNone: () =>
+        said +
+        " Name another as GitHub does, such as workflow_job.completed, and pass its JSON body with -d @event.json, or save it in " +
+        file +
+        " and add -H 'x-github-event: <event>'.",
+    });
+  const header = Option.match(Fixtures.eventHeader(provider, event), {
+    onNone: () =>
+      Option.match(Fixtures.eventHeaderName(provider), {
+        onNone: () => "",
+        onSome: (name) => ", and add -H '" + name + ": <event>'",
+      }),
+    onSome: (h) => ", and add -H '" + h + "'",
+  });
+  return (
+    said +
+    " For another, save its JSON body as " +
+    file +
     event +
     ".json in the project, or pass it with -d @event.json" +
     header +
     "."
   );
+};
+/** How a send says what it carries, when the event is not bundled. */
+export interface Sending {
+  /** `-d` (or an agent's `data`) supplies the body. */
+  readonly bodyGiven: boolean;
+  /** `-H`, by lower-cased name. */
+  readonly headers: Readonly<Record<string, string>>;
+}
+// GitHub names an event in `x-github-event` and each delivery in
+// `x-github-delivery`; a handler (Octokit's among them) refuses one
+// without them. An unbundled event is sent with both: the event as -H
+// gives it, else from a name GitHub could send when the body is given
+// with it, never from a project file's name, which a person chose and
+// which may be a masked capture's. The delivery is new for each send and
+// saved with it, so --repeat and a replay send the same one, as GitHub's
+// own redelivery does. A header given with -H wins.
+const githubHeaders = (
+  source: string,
+  event: string,
+  sending: Sending,
+): Effect.Effect<Record<string, string>, CommandProblem> => {
+  const given = sending.headers["x-github-event"]?.trim();
+  const value =
+    given || !sending.bodyGiven
+      ? undefined
+      : Option.getOrUndefined(Fixtures.eventOf("github", event))?.value;
+  if (!given && value === undefined)
+    return Effect.fail(
+      problem(
+        sending.bodyGiven
+          ? event +
+              " is not a GitHub event name, so dh cannot set x-github-event. Name it as GitHub does, such as workflow_job.completed, or add -H 'x-github-event: <event>'."
+          : "GitHub names the event in x-github-event, which a project fixture does not keep, and dh does not guess it from the file's name. Add -H 'x-github-event: <event>', such as workflow_job, or name the event and give the file as the body: dh trigger --dev " +
+              source +
+              " workflow_job.completed -d @.durablehooks/fixtures/" +
+              source +
+              "/" +
+              event +
+              ".json",
+      ),
+    );
+  return Effect.succeed({
+    ...(value === undefined ? {} : { "x-github-event": value }),
+    ...(sending.headers["x-github-delivery"]?.trim()
+      ? {}
+      : { "x-github-delivery": randomUUID() }),
+  });
 };
 export const list = Effect.fn("ProjectFixtures.list")(function* (
   source: string,
@@ -135,14 +225,24 @@ export const list = Effect.fn("ProjectFixtures.list")(function* (
       .map((event) => ({ event, description: "Project fixture" })),
   ];
 });
+/**
+ * An event's body and headers: a bundled fixture built now, or a project
+ * file. `sending` is given when it is about to be sent rather than shown:
+ * then a body given with it stands in for a file, and an unbundled
+ * GitHub event gets the headers GitHub names it in (`githubHeaders`).
+ */
 export const example = Effect.fn("ProjectFixtures.example")(function* (
   source: string,
   event: string,
-  seed?: string,
-  active?: Active,
-  // `-d` supplies the body: an event with no file of its own is only a name.
-  bodyGiven = false,
+  options: {
+    readonly seed?: string | undefined;
+    readonly active?: Active | undefined;
+    readonly sending?: Sending | undefined;
+  } = {},
 ) {
+  // Before the project, a file or anything is sent or saved.
+  if (!Schema.is(Event)(event)) return yield* badEvent();
+  const { seed, active, sending } = options;
   const provider = active
     ? examplesOf(source, active.session.preset)
     : yield* providerFor(source);
@@ -160,18 +260,26 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
           );
     return fixture.value.build(Fresh.make(yield* DateTime.now, bytes));
   }
-  if (bodyGiven)
-    return { body: "", headers: { "content-type": "application/json" } };
-  const body = yield* read(
-    "fixtures",
-    source,
-    event,
-    active,
-    unknownEvent(source, provider, event),
-  );
-  if (Option.isNone(Schema.decodeUnknownOption(json)(body)))
+  const plain = { "content-type": "application/json" };
+  const body = sending?.bodyGiven
+    ? ""
+    : yield* read(
+        "fixtures",
+        source,
+        event,
+        active,
+        unknownEvent(source, provider, event),
+      );
+  if (
+    !sending?.bodyGiven &&
+    Option.isNone(Schema.decodeUnknownOption(json)(body))
+  )
     return yield* problem("Project fixtures must contain valid JSON.");
-  return { body, headers: { "content-type": "application/json" } };
+  const headers =
+    sending !== undefined && provider === "github"
+      ? { ...plain, ...(yield* githubHeaders(source, event, sending)) }
+      : plain;
+  return { body, headers };
 });
 // Sequences of bundled events sharing one seed, so they name the same
 // resources: a subscription through its life, a CI run failing and then

@@ -46,7 +46,7 @@ const tools = Toolkit.make(
       seed: Schema.optionalKey(Schema.String),
     }),
     description:
-      "Send a fixture or custom test body to the handler dh dev selected for this source. With fault, ok means the handler rejected it with 400, 401 or 403; read note",
+      "Send a fixture or custom test body to the handler dh dev selected for this source. For a GitHub event with no built-in example, name it as GitHub does (workflow_job.completed) and pass its body as data: it is sent with x-github-event and a new x-github-delivery. A project fixture's name is never taken as a GitHub event. With fault, ok means the handler rejected it with 400, 401 or 403; read note",
     success: Dev.Summary,
     failure: Schema.String,
   }),

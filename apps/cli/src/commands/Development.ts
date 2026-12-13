@@ -326,7 +326,8 @@ export const example = Command.make(
   "example",
   {
     source,
-    name: Argument.String("event").pipe(Argument.withSchema(Project.Event)),
+    // `Project.example` checks it, without repeating it.
+    name: Argument.String("event"),
   },
   Effect.fn(function* ({ source, name }) {
     const built = yield* Project.example(source, name);

@@ -704,13 +704,14 @@ const prepareEntry = Effect.fn("Development.prepareEntry")(function* (
   const bound = yield* bind(project, source);
   const target = bound.session;
   const built = event
-    ? yield* Fixtures.example(
-        source,
-        event,
-        input.seed,
-        bound,
-        input.data !== undefined,
-      )
+    ? yield* Fixtures.example(source, event, {
+        seed: input.seed,
+        active: bound,
+        sending: {
+          bodyGiven: input.data !== undefined,
+          headers: input.headers ?? {},
+        },
+      })
     : { body: "{}", headers: { "content-type": "application/json" } };
   const body = input.data ?? built.body;
   if (Buffer.byteLength(body) > 5242880)
@@ -753,6 +754,9 @@ export const sendShowing = Effect.fn("Development.sendShowing")(function* (
   active: Project | undefined,
   showAnswer: boolean,
 ) {
+  // A label is saved and printed: refused before the project is read.
+  if (input.event !== undefined && !Schema.is(Fixtures.Event)(input.event))
+    return yield* Fixtures.badEvent();
   const project = active ?? (yield* required);
   const entry = yield* prepareEntry(project, input);
   const count = input.repeat ?? 1;

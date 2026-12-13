@@ -42,27 +42,68 @@ export const find = (provider: string, event: string): Option.Option<Fixture> =>
     ),
   );
 
-/**
- * The header a provider names an event in, as `name: value`, for an event
- * that has no fixture here: a project's own JSON file sends only its body,
- * so a handler that dispatches on this header needs it passed with `-H`.
- * None for a provider that names the event in the body (Stripe's and
- * Polar's `type`).
- */
-export const eventHeader = (
-  provider: string,
-  event: string,
-): Option.Option<string> => {
+/** A provider's event, as the provider would name it in a header. */
+export interface EventHeader {
+  readonly name: string;
+  readonly value: string;
+}
+
+// GitHub names an event in snake case, such as `workflow_job`, and its
+// action, after a dot in our names, in the body. Shopify's topic is a
+// resource and a verb, such as `orders/updated`. Nothing else is taken as
+// one: an event's name may come from a file a person named.
+const githubEvent = /^([a-z][a-z_]{0,63})(?:\.[a-z][a-z_]{0,63})?$/;
+const shopifyTopic = /^[a-z][a-z_]{0,63}\/[a-z][a-z_]{0,63}$/;
+
+/** The header a provider names its events in, whatever the event. */
+export const eventHeaderName = (provider: string): Option.Option<string> => {
   switch (provider) {
     case "github":
-      // GitHub names the event; the action after the dot is in the body.
-      return Option.some(`x-github-event: ${event.split(".")[0] ?? event}`);
+      return Option.some("x-github-event");
     case "shopify":
-      return Option.some(`x-shopify-topic: ${event}`);
+      return Option.some("x-shopify-topic");
     default:
       return Option.none();
   }
 };
+
+/**
+ * The header a provider names an event in, for an event that has no
+ * fixture here, when its name is one that provider could send: a
+ * project's own JSON file sends only its body, so a handler that
+ * dispatches on this header needs it. None for a provider that names the
+ * event in the body (Stripe's and Polar's `type`), and for a name the
+ * provider would not send, which is never put in a header.
+ */
+export const eventOf = (
+  provider: string,
+  event: string,
+): Option.Option<EventHeader> => {
+  switch (provider) {
+    case "github": {
+      const name = githubEvent.exec(event)?.[1];
+      return name === undefined
+        ? Option.none()
+        : Option.some({ name: "x-github-event", value: name });
+    }
+    case "shopify":
+      return shopifyTopic.test(event)
+        ? Option.some({ name: "x-shopify-topic", value: event })
+        : Option.none();
+    default:
+      return Option.none();
+  }
+};
+
+/** `eventOf` as `-H` takes it: `name: value`. */
+export const eventHeader = (
+  provider: string,
+  event: string,
+): Option.Option<string> =>
+  Option.map(
+    eventOf(provider, event),
+    ({ name, value }) => `${name}: ${value}`,
+  );
 
 /** How many random bytes one build draws. */
 const freshBytes = 1024;

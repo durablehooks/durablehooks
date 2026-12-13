@@ -15,8 +15,12 @@
  * `--as <provider>` with no source browses that provider's bundled events
  * and nothing else: no project, session, credentials, API or network are
  * read, so a person can see what ships before signing in or choosing a
- * handler (`browsing`, which `main.ts` also asks, to leave out the update
- * check).
+ * handler. Asked with a flag that sends or picks a target, it refuses,
+ * still offline (`browsing`, which `main.ts` also asks, to leave out the
+ * update check).
+ *
+ * Through the API only bundled events are sent. An event of the person's
+ * own goes to a local handler (`ProjectFixtures.example`).
  *
  * What was received is said as `dh send` says it (`Send.accepted`,
  * `VerdictFormat.reasonBlock`), so the two say the same things, with a
@@ -103,7 +107,9 @@ export const choose = (input: {
             provider,
           )
             .map((fixture) => fixture.event)
-            .join(", ")}.`,
+            .join(
+              ", ",
+            )}. Another event is sent to a local handler: dh trigger --dev ${source} ${event} -d @event.json`,
         }),
       ),
   });
@@ -150,8 +156,9 @@ export const browse = (provider: string): string =>
     `From a source: dh trigger <source> <event> --as ${provider}`,
   ].join("\n");
 
-/** The `dh trigger` options that send, and the values they take. */
-const sendingFlags = new Set([
+/** The options `dh trigger` and `dh` take a value after. */
+const valueFlags = new Set([
+  "--as",
   "--data",
   "-d",
   "--header",
@@ -159,20 +166,20 @@ const sendingFlags = new Set([
   "--fault",
   "--repeat",
   "--seed",
-]);
-const otherValueFlags = new Set([
-  "--as",
   "--api-url",
   "--environment",
   "-e",
   "--api-key",
 ]);
+/** Its booleans, each of which may be followed by a literal value. */
 const booleanFlags = new Set([
   "--list",
   "--json",
   "--local",
   "--dev",
   "--hosted",
+  "--wait",
+  "--response",
 ]);
 const booleanValues = new Set([
   "true",
@@ -188,20 +195,26 @@ const booleanValues = new Set([
 ]);
 
 /**
- * Whether the words after `dh trigger` only browse a provider's events:
- * `--as` with no source, nor anything that sends. `main.ts` asks before
- * the command is parsed (`Demo.commandAt` finds `trigger`), so browsing
- * neither reads the config directory nor asks npm for an update.
+ * Whether the words after `dh trigger` name a provider with `--as` and no
+ * source. The command then lists that provider's bundled events, or
+ * refuses whatever else was asked with them, offline either way, before
+ * any project, credential or API is read (`commands/Trigger.ts`). `main.ts`
+ * asks before the command is parsed (`Demo.commandAt` finds `trigger`),
+ * so such a call neither reads the config directory nor asks npm for an
+ * update.
+ *
+ * A word it cannot place is taken as the source, so an unfamiliar spelling
+ * only ever keeps the update check, never leaves it out of a call that
+ * reaches the API.
  */
 export const browsing = (rest: ReadonlyArray<string>): boolean => {
   let as = false;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i] ?? "";
+    if (arg === "--") return false;
     const [name = ""] = arg.split("=", 1);
     if (name === "--as") as = true;
-    if (sendingFlags.has(name) || ["--wait", "--response"].includes(name))
-      return false;
-    if (otherValueFlags.has(arg)) i++;
+    if (valueFlags.has(arg)) i++;
     else if (booleanFlags.has(arg) && booleanValues.has(rest[i + 1] ?? "")) i++;
     else if (!arg.startsWith("-")) return false;
   }
