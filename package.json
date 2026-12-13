@@ -107,6 +107,7 @@
     "@durablehooks/billing-worker": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/dispatcher": "workspace:*",
+    "@durablehooks/directory": "workspace:*",
     "@durablehooks/environment": "workspace:*",
     "@durablehooks/ingest": "workspace:*",
     "@durablehooks/kernel": "workspace:*",

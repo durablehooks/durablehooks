@@ -312,7 +312,7 @@ import {
   type Scope,
 } from "effect";
 import { Aead, Kdf, Mac, SecureRandom } from "effect/crypto";
-import { HttpServerResponse } from "effect/http";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Alarm from "./Alarm.ts";
 import { AlarmStore } from "./AlarmStore.ts";
 import * as Milestones from "./Milestones.ts";
@@ -520,6 +520,9 @@ const changeOf = (event: IssueEvent): IssueChange | null => {
   }
 };
 
+const decodeRelayPath = Schema.decodeUnknownOption(
+  Schema.TemplateLiteralParser(["/v1/environments/", EnvironmentId, "/relay"]),
+);
 const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeStoredIssueId = Schema.decodeUnknownOption(IssueId);
 
@@ -652,7 +655,7 @@ export interface Options {
   /** The runtime's identifier of this object, said when it starts. */
   readonly objectId: string;
   /** Directory check for established relay connections. Open stacks have no directory. */
-  readonly listenerAccess:
+  readonly directoryAccess:
     | ((id: EnvironmentId) => Effect.Effect<boolean, PersistenceError>)
     | undefined;
   /** The deployment's retry waits (`Schedules.retryWaits`), if it sets them. */
@@ -946,8 +949,19 @@ export const make = (options: Options) =>
       DatabaseSize.of({ bytes: databaseSize }),
     );
 
+    // A socket can survive directory revocation. Fail closed if the check
+    // fails, including when a purge starts during the service call.
+    const socketAccess = Effect.gen(function* () {
+      if (purged) return false;
+      if (!options.directoryAccess) return true;
+      const id = yield* environmentId;
+      if (Option.isNone(id)) return false;
+      const allowed = yield* options.directoryAccess(id.value);
+      return allowed && !purged;
+    }).pipe(Effect.orElseSucceed(() => false));
+
     // Watchers read the change log of this instance's own database.
-    const watchers = WatcherSockets.make(sockets, {
+    const watchers = WatcherSockets.make(sockets, socketAccess, {
       latest: ChangeLog.latest.pipe(Effect.provideService(Database, db)),
       after: (sequence, limit) =>
         ChangeLog.after(sequence, limit).pipe(
@@ -1588,29 +1602,10 @@ export const make = (options: Options) =>
           };
         });
 
-    // Upgrade authorization cannot outlive a deleted environment. A new object
-    // with no recorded ID has no deliveries to hand out. Recheck the purge
-    // marker after the remote read, which can yield to another object call.
     const listenerMessage = (socket: Socket, message: string | ArrayBuffer) =>
       Effect.gen(function* () {
-        if (options.listenerAccess) {
-          const allowed = yield* environmentId.pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.succeed(true),
-                onSome: options.listenerAccess,
-              }),
-            ),
-            Effect.option,
-          );
-          if (Option.isNone(allowed))
-            return yield* closeSocket(
-              socket,
-              "Environment directory unavailable.",
-            );
-          if (!allowed.value || purged)
-            return yield* goneHandlers.webSocketMessage(socket, message);
-        }
+        if (!(yield* socketAccess))
+          return yield* closeSocket(socket, "Environment unavailable.");
         return yield* published(
           relay
             .webSocketMessage(socket, message)
@@ -1624,7 +1619,22 @@ export const make = (options: Options) =>
     return {
       // The runtime's handlers for the relay socket, which only the runtime
       // calls. Not type-checked against anything: see `RelaySockets.ts`.
-      fetch: Effect.suspend(() => (purged ? goneHandlers.fetch : relay.fetch)),
+      fetch: Effect.gen(function* () {
+        if (purged) return yield* goneHandlers.fetch;
+        if (options.directoryAccess) {
+          // The API routes this exact path to its authorized object. Keep
+          // the ID even on an empty object before its first request.
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const path = decodeRelayPath(
+            new URL(request.url, "http://environment").pathname,
+          );
+          if (Option.isNone(path))
+            return HttpServerResponse.empty({ status: 403 });
+          yield* rememberId(path.value[1]);
+          if (purged) return yield* goneHandlers.fetch;
+        }
+        return yield* relay.fetch;
+      }),
       webSocketMessage: (socket: Socket, message: string | ArrayBuffer) =>
         Effect.suspend(() =>
           purged

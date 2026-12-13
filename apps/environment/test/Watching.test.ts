@@ -31,6 +31,7 @@ import {
 } from "@durablehooks/api/Relay";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { Effect, Latch, Option, Schema } from "effect";
 import * as Destinations from "./support/Destinations.ts";
@@ -487,5 +488,56 @@ it.effect(
         body: "The relay's query is not valid.",
         client: null,
       });
+    }),
+);
+
+for (const mode of ["revoked", "unavailable"] as const) {
+  it.effect(
+    `a directory that is ${mode} closes watchers and listeners before sending data`,
+    () =>
+      Effect.gen(function* () {
+        let allowed = true;
+        const h = yield* ObjectHarness.make({
+          directoryAccess: () =>
+            allowed || mode === "revoked"
+              ? Effect.succeed(allowed)
+              : Effect.fail(
+                  new PersistenceError({
+                    operation: "directory",
+                    cause: "offline",
+                  }),
+                ),
+        });
+        yield* h.receive("/stripe");
+        const listener = yield* h.relay.listen();
+        yield* listener.nextFrame;
+        const watcher = yield* h.relay.watch();
+        yield* welcomed(watcher);
+        allowed = false;
+        yield* h.receive("/stripe");
+        expect(watcher.pending()).toEqual([]);
+        expect(watcher.closed()?.code).toBe(1001);
+        yield* listener.send(encodeUp(new Take({})));
+        expect(listener.closed()?.code).toBe(1001);
+        expect(listener.pending()).toEqual([]);
+      }),
+  );
+}
+
+it.effect(
+  "a positive directory reply cannot revive a listener after purge",
+  () =>
+    Effect.gen(function* () {
+      let purge: Effect.Effect<void> = Effect.void;
+      const h = yield* ObjectHarness.make({
+        directoryAccess: () => Effect.as(purge, true),
+      });
+      yield* h.receive("/stripe");
+      const listener = yield* h.relay.listen();
+      yield* listener.nextFrame;
+      purge = h.purgeDuringLookup().pipe(Effect.orDie);
+      yield* listener.send(encodeUp(new Take({})));
+      expect(listener.closed()?.code).toBe(1001);
+      expect(listener.pending()).toEqual([]);
     }),
 );

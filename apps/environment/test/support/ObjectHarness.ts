@@ -86,6 +86,7 @@ import type * as Sockets from "./Sockets.ts";
 import * as Wire from "./Wire.ts";
 
 export interface Options {
+  readonly directoryAccess?: EnvironmentCore.Options["directoryAccess"];
   /** The deployment's retry waits; the schedule's own when left out. */
   readonly retryWaits?: ReadonlyArray<Duration.Input>;
   /** The deployment's flush interval; usage's own when left out. */
@@ -180,7 +181,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
 
   const core = yield* EnvironmentCore.make({
     objectId: `harness-${environmentId}`,
-    listenerAccess: undefined,
+    directoryAccess: options.directoryAccess,
     retryWaits: Option.fromNullishOr(options.retryWaits).pipe(
       Option.map((waits) => waits.map(Duration.fromInputUnsafe)),
     ),
@@ -509,6 +510,8 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
     environmentId,
     /** The object, through the client every Worker calls it with. */
     client,
+    /** Model a purge interleaving while a socket handler awaits a remote read. */
+    purgeDuringLookup: () => Effect.asVoid(core.purge()),
     /**
      * The object's stub, under the client: each call answers what crosses
      * the boundary, encoded, as the calling Worker receives it.

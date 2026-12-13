@@ -644,14 +644,18 @@ A kept inbox URL points directly to an environment ID. With sign-in on,
 ingress checks that ID against the directory on each submission. An
 absent row returns 404 and a failed lookup returns 503. An existing
 listener cannot rely on its earlier upgrade to take another delivery.
-For an object with stored work, the host checks the directory before
-servicing listener frames and closes the socket on absence or lookup
-failure. This adds a control database read for each such frame. Heartbeats
-handled by the runtime do not need a read.
+EnvironmentHost uses a private Directory Worker with no public route.
+The host can check an environment ID for existence but has no Control
+database binding. The host records the ID from the API-authorized relay
+path on upgrade. Listeners are checked before processing a frame and watchers
+before sending each page of changes or announcing a listener change.
+Each check costs a service call and a directory read. A missing ID, a
+missing row or a failed check closes the socket. Runtime heartbeats
+need no read.
 
 ### Rolling back hosted closure
 
-Deploy the compatible Meter, EnvironmentHost and Ingest Workers before
+Deploy the private Directory service, compatible Meter, EnvironmentHost and Ingest Workers before
 accepting closures. If rolling back, disable new closures by reverting
 the API first. Keep the directory checks and purge-capable Meter running.
 The previous Meter does not consume `pending_purges`. If it was restored,

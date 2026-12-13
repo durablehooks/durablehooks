@@ -102,6 +102,7 @@ const changeOf = (row: Logged): WatchDown =>
  */
 export const make = (
   sockets: ObjectSockets["Service"],
+  access: Effect.Effect<boolean>,
   log: ChangeLogReader,
 ) => {
   const send = (socket: Socket, frame: WatchDown) =>
@@ -137,6 +138,16 @@ export const make = (
     }
     return sorted.live;
   });
+
+  // Check only with live watchers, once per page before any rows leave.
+  const authorized = (live: ReadonlyArray<Watcher.Live<Socket>>) =>
+    Effect.gen(function* () {
+      if (live.length === 0) return false;
+      if (yield* access) return true;
+      for (const watcher of live)
+        yield* close(watcher.socket, 1001, "Environment unavailable.");
+      return false;
+    });
 
   /** Closes a watcher that could not be sent what it is owed. */
   const fail = (socket: Socket) =>
@@ -213,6 +224,7 @@ export const make = (
             ),
           ),
         );
+      if (!(yield* authorized(live))) return;
       at = yield* Effect.forEach(at, ({ watcher, sequence }) =>
         Option.match(sequence, {
           onNone: () => Effect.succeed({ watcher, sequence }),
@@ -332,6 +344,7 @@ export const make = (
    */
   const announceListener = Effect.gen(function* () {
     const live = yield* watchers;
+    if (!(yield* authorized(live))) return;
     for (const watcher of live) {
       yield* send(watcher.socket, new ListenerChanged({})).pipe(
         Effect.catchCause((cause) =>

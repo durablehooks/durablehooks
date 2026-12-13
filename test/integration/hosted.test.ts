@@ -1927,12 +1927,24 @@ test(
     );
     expect(waiting.status).toBe(200);
     expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    const watcher = yield* RelaySocket.open(
+      `${apiUrl.replace(/^http/, "ws")}/v1/environments/${environment.id}/relay?${RelaySocket.watchQuery("now")}`,
+      { headers: { authorization: `Bearer ${Redacted.value(key.secret)}` } },
+    );
+    expect((yield* watcher.nextWatch)._tag).toBe("Watching");
     yield* closeAsOwner(webUrl, workspace.id);
     yield* socket.send(encodeUp(new Take({})));
     expect(
       yield* Effect.race(
         socket.closed.pipe(Effect.map((c) => c.code)),
         socket.nextFrame.pipe(Effect.map((frame) => frame._tag)),
+      ),
+    ).toBe(1001);
+    // A listener disconnect also announces a presence change to watchers.
+    expect(
+      yield* Effect.race(
+        watcher.closed.pipe(Effect.map((c) => c.code)),
+        watcher.nextWatch.pipe(Effect.map((frame) => frame._tag)),
       ),
     ).toBe(1001);
   }).pipe(Effect.scoped),

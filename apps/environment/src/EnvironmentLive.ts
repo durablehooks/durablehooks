@@ -27,8 +27,9 @@ import {
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
-import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
-import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import { DirectoryWorker } from "./DirectoryWorker.ts";
+import { failAs } from "@durablehooks/kernel/PersistenceError";
+import { HttpClientRequest } from "effect/http";
 import * as Retention from "@durablehooks/delivery/domain/Retention";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
@@ -102,7 +103,9 @@ export default Environment.make(
       Config.withDefault(true),
       Effect.orDie,
     );
-    const control = signIn ? yield* ControlDatabaseResource.bind : undefined;
+    const directory = signIn
+      ? yield* Cloudflare.Workers.Fetch(DirectoryWorker)
+      : undefined;
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const usageQueue = yield* Cloudflare.Queues.WriteQueue(UsageReportQueue);
     // Where a tenant's alerts are handed off: never fails its caller.
@@ -238,8 +241,20 @@ export default Environment.make(
 
       const core = yield* EnvironmentCore.make({
         objectId: state.id.toString(),
-        listenerAccess: control
-          ? (id) => EnvironmentRepositoryD1.exists(control, id)
+        directoryAccess: directory
+          ? (id) =>
+              run(
+                directory(
+                  HttpClientRequest.get("https://directory.internal/" + id),
+                ),
+              ).pipe(
+                Effect.flatMap(({ status }) =>
+                  status === 204 || status === 404
+                    ? Effect.succeed(status === 204)
+                    : Effect.fail(status),
+                ),
+                failAs("Directory.exists"),
+              )
           : undefined,
         retryWaits,
         flushInterval,

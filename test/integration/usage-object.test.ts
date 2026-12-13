@@ -33,6 +33,7 @@ import {
   ReceivedWire,
   SettledHoursWire,
 } from "@durablehooks/environment/EnvironmentRpc";
+import DirectoryLive from "@durablehooks/directory/DirectoryLive";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
@@ -56,7 +57,7 @@ const UsageStack = Alchemy.Stack(
     yield* DispatcherWorker;
     const probe = yield* UsageProbe;
     return { probeUrl: probe.url.as<string>() };
-  }).pipe(Effect.provide(EnvironmentHostLive)),
+  }).pipe(Effect.provide(EnvironmentHostLive), Effect.provide(DirectoryLive)),
 );
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
