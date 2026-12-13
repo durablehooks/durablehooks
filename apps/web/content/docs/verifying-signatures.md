@@ -183,7 +183,8 @@ you set, so it passes whatever Stripe was given. **Last from Stripe**
 is the newest webhook Stripe sent, never a test event, with its verdict;
 it opens that request's timeline. Once it is verified, it also shows your
 app's response for each connected destination, and **Replay delivery**
-for one that failed.
+for one that failed. A response sent before you changed a destination's
+URL says **sent to a previous URL**.
 
 Once a secret is set, its card is beside the facts, to roll or remove.
 
