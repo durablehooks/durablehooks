@@ -507,6 +507,7 @@ export interface EnvironmentRpc {
     environmentId: EnvironmentId,
     definition: (typeof RoutingDefinitionWire)["Encoded"],
     force: boolean,
+    expectedVersion?: number,
   ) => Call<typeof AppliedRoutingWire, InvalidVerify | RoutingAhead>;
 
   /**

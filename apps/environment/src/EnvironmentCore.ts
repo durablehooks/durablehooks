@@ -2079,6 +2079,7 @@ export const make = (options: Options) =>
         environmentId: unknown,
         definition: unknown,
         force: unknown,
+        expectedVersion?: unknown,
       ) =>
         published(
           refuseIfPurged(
@@ -2086,6 +2087,9 @@ export const make = (options: Options) =>
               environmentId: decodeEnvironmentId(environmentId),
               definition: decodeDefinition(definition),
               force: decodeForce(force),
+              expectedVersion: decode(Schema.UndefinedOr(Schema.Int))(
+                expectedVersion,
+              ),
             }).pipe(
               Effect.map(({ force: forced, ...input }) =>
                 forced === true ? { ...input, force: true } : input,

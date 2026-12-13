@@ -910,6 +910,9 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
          * `true`: apply it even if it leaves out what was added one at a
          * time since routing was last applied whole, removing that.
          */
+        expectedVersion: Schema.optional(
+          Schema.NumberFromString.check(Schema.isInt()),
+        ),
         force: Schema.optional(Schema.Literal("true")),
       },
       // Plain, so a `verify` the registry refuses is answered as

@@ -34,6 +34,7 @@ export const ApplyRoutingInput = Schema.Struct({
    * Apply it even if it leaves out what was added one at a time since a
    * definition was last applied whole, which it then removes.
    */
+  expectedVersion: Schema.optional(Schema.Int),
   force: Schema.optionalKey(Schema.Boolean),
 });
 export type ApplyRoutingInput = typeof ApplyRoutingInput.Type;
@@ -172,6 +173,17 @@ export class Routing extends Context.Service<
           "Routing.apply",
           Effect.gen(function* () {
             const previous = yield* current;
+            // Recheck on every compare-and-swap retry, including forced writes.
+            if (
+              input.expectedVersion !== undefined &&
+              input.expectedVersion !== previous.version
+            )
+              return yield* new RoutingAhead({
+                version: previous.version,
+                destinations: [],
+                connections: [],
+                message: "Routing changed. Preview again.",
+              });
             if (input.force !== true) {
               const out = Added.leftOut(previous.added, input.definition);
               if (!Added.isNothing(out)) {

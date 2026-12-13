@@ -18,12 +18,14 @@ a temporary inbox from `/start` or `npx durablehooks init receive`. It has a
 write-only URL and a private browser or CLI reader, expires after one hour
 and holds at most 20 UTF-8 POST bodies of 32 KiB each. This is a separate
 Durable Object with no tenant or forwarding rights. Before expiry, a signed-in
-browser reader can choose **Keep this URL** in Activity for an environment
-they manage. This binds the write address once to that environment. Only
+reader can choose **Keep this URL** in Activity or run `dh inbox --keep -e <environment-id>` for an environment they manage. This binds the write address once to that environment. Only
 future requests enter routing, billing and retention. Private test history
-expires on its original clock. CLI readers stay temporary.
+expires on its original clock. The CLI requires a session and its own reader for the same API.
 For sending, `init send` writes a local subscriber
-configuration without changing a remote environment.
+configuration without changing a remote environment. With an active local
+handler, remote `dh apply` requires a preview and explicit confirmation bound
+to the target, routing version, proposed definition and force flag. Local
+signing material stays local. The API enforces the reviewed version on write.
 
 Start with an ordinary HTTP handler. A developer or their agent can send
 an example, inspect a failed attempt, fix the handler and replay the event
@@ -124,7 +126,7 @@ Elastic License 2.0. [Licensing](../LICENSING.md) defines the boundary.
 ### Sending events
 
 An authenticated publisher posts JSON to `/v1/environments/:environmentId/events`
-or uses `dh publish`. One environment object owns both directions so acceptance,
+or uses `dh publish` or `durablehooks/sdk`. One environment object owns both directions so acceptance,
 fan-out, metering and deduplication commit together. Each customer is a recipient
 named in configuration or by `dh subscribe`. The subscription API adds one destination with a conditional routing write and refuses to replace an existing one. An exact event subscription on `recipient.endpoint`
 cannot connect to an ingest source. A delivery keeps that name through retry

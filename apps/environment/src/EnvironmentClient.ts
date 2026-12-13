@@ -365,10 +365,16 @@ export const make = <Stub extends EnvironmentStub>(
      * With `force`, even if it leaves out what was added one at a time,
      * which it then removes.
      */
-    applyRouting: (definition: RoutingDefinition, force = false) =>
+    applyRouting: (
+      definition: RoutingDefinition,
+      force = false,
+      expectedVersion?: number,
+    ) =>
       encodeDefinition(definition).pipe(
         Effect.flatMap((wire) =>
-          reachable(stub.applyRouting(environmentId, wire, force)),
+          reachable(
+            stub.applyRouting(environmentId, wire, force, expectedVersion),
+          ),
         ),
         Effect.flatMap(decodeRouting),
       ),

@@ -1051,6 +1051,7 @@ export default ApiWorker.make(
                   return yield* object.applyRouting(
                     payload,
                     query.force === "true",
+                    query.expectedVersion,
                   );
                 }),
               ),

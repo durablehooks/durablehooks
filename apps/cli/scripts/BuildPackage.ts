@@ -215,6 +215,17 @@ export const buildPackage = async (
     join(directory, "config.d.ts"),
     configDeclarations(await readFile(join(scratch, "config.d.ts"), "utf8")),
   );
+  await built(
+    Bun.build({
+      entrypoints: [join(root, "src/sdk.ts")],
+      target: "browser",
+      format: "esm",
+      outdir: directory,
+      naming: "sdk.js",
+      dts: true,
+      minify: true,
+    } as Parameters<typeof Bun.build>[0]),
+  );
   await rm(scratch, { recursive: true, force: true });
 
   await mkdir(join(directory, "skills", "durablehooks"), { recursive: true });
@@ -240,6 +251,7 @@ export const buildPackage = async (
     type: "module",
     bin: { dh: "dh.js", durablehooks: "dh.js" },
     exports: {
+      "./sdk": { types: "./sdk.d.ts", default: "./sdk.js" },
       "./config": { types: "./config.d.ts", default: "./config.js" },
       "./package.json": "./package.json",
     },
@@ -248,6 +260,8 @@ export const buildPackage = async (
       "skills/durablehooks/SKILL.md",
       "config.js",
       "config.d.ts",
+      "sdk.js",
+      "sdk.d.ts",
       "README.md",
       "LICENSE",
       "NOTICE",

@@ -75,6 +75,7 @@ import { logout } from "./commands/Logout.ts";
 import { requests } from "./commands/Requests.ts";
 import { init } from "./commands/Init.ts";
 import { inbox } from "./commands/Inbox.ts";
+import { doctor } from "./commands/Doctor.ts";
 import { apply, routing } from "./commands/Routing.ts";
 import { secrets } from "./commands/Secrets.ts";
 import { send } from "./commands/Send.ts";
@@ -120,6 +121,7 @@ const checkingUpdates = <A, E, R>(command: Effect.Effect<A, E, R>) =>
 
 dh.pipe(
   Command.withSubcommands([
+    doctor,
     init,
     demo,
     send,

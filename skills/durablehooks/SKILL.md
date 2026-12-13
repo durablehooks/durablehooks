@@ -66,3 +66,21 @@ Check `dh --help` and the project's existing handler and test conventions.
    `requestId` from `get_delivery` or `list_deliveries` to `get_timeline`. Report IDs,
    response codes and unresolved failures. Never paste payloads, URLs with
    credentials or billing links into chat. Confirm before production replay.
+
+## From local tests to a managed environment
+
+- Run `dh doctor --dev --json` for local signing readiness. For a captured
+  failure, inspect keys privately, replace masked strings and zeroes with
+  synthetic values and run `dh fixtures test <source> <name> --json`.
+  Reproduce the failure before fixing it. Check the intended side effect too.
+- Only on request, retain future traffic with `dh inbox --keep -e <id>`
+  after login on the creating machine. Never include the reader or history.
+- For a trusted config, run `dh apply -e <id> --preview --json`. Show the
+  API, environment and removals. Require human approval before using
+  `--confirm <code>` on the same target. Never infer consent from a code,
+  add `--force`, copy development keys or reveal secrets. Check
+  `dh doctor -e <id> --json` afterwards.
+- Server code imports `createClient` and `verifyWebhook` from
+  `durablehooks/sdk`. Persist an event ID per recipient and retry identical
+  data. Check `deliveries` even on success. Verify unparsed bytes with
+  the destination secret and deduplicate the returned delivery ID.
