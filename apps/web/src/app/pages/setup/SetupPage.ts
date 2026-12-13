@@ -237,7 +237,9 @@ export class SendFirstTestEvent extends Command.Service<SendFirstTestEvent>()(
 /**
  * Replays the newest request once its source is connected, so its
  * delivery to the new destination is made and sent (`Setup.replayAfterConnect`
- * decides when).
+ * decides when). Only to the destination the person just connected, the
+ * one the form showed: a destination routing gained meanwhile, from `dh`
+ * or another tab, gets nothing nobody asked for.
  */
 export class ReplayFirstRequest extends Command.Service<ReplayFirstRequest>()(
   "setup/ReplayFirstRequest",
@@ -245,6 +247,7 @@ export class ReplayFirstRequest extends Command.Service<ReplayFirstRequest>()(
     args: {
       environmentId: EnvironmentId,
       requestId: RequestId,
+      destination: Schema.String,
       pushed: Schema.Boolean,
     },
     success: SetupPageMessage,
@@ -258,10 +261,27 @@ export class ReplayFirstRequest extends Command.Service<ReplayFirstRequest>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, requestId }) =>
+      return ({ environmentId, requestId, destination }) =>
         api.requests
-          .replay({ params: { environmentId, requestId }, payload: {} })
+          .replayPlan({
+            params: { environmentId, requestId },
+            query: { destination },
+          })
           .pipe(
+            // Only a first delivery was requested. A concurrent delivery,
+            // removal or retarget after this read must not send another.
+            Effect.flatMap(({ routingVersion }) =>
+              api.requests.replay({
+                params: { environmentId, requestId },
+                payload: {
+                  destination,
+                  expect: {
+                    routingVersion,
+                    targets: [{ destination, delivery: null }],
+                  },
+                },
+              }),
+            ),
             Effect.match({
               onSuccess: () => SetupPageMessage.SucceededReplay(),
               onFailure: (error) =>
@@ -283,10 +303,12 @@ const replayFirst = (
     readonly freshness: WatchRules.Freshness;
   },
   requestId: RequestId,
+  destination: string,
 ) =>
   ReplayFirstRequest.make({
     environmentId: props.route.params.environmentId,
     requestId,
+    destination,
     pushed: WatchRules.pushes(props.freshness),
   });
 
@@ -396,16 +418,17 @@ export const SetupPageNoDeps = Html.component({
     /** Why the replay after connecting failed. */
     replayError: Schema.NullOr(Schema.String),
     /**
-     * `hello` was connected before the example's own deliveries were read:
-     * whether it is replayed is decided once they are, and only once.
+     * `hello` was connected, to this destination, before the example's own
+     * deliveries were read: whether it is replayed to it is decided once
+     * they are, and only once.
      */
-    awaitingOwn: Schema.Boolean,
+    awaitingOwn: Schema.NullOr(Schema.String),
     /** The agent prompt was copied a moment ago. */
     promptCopied: Schema.Boolean,
   }),
   message: SetupPageMessage,
   // A restored page never sends on its own: only a connection made on it.
-  restore: (model) => ({ ...model, promptCopied: false, awaitingOwn: false }),
+  restore: (model) => ({ ...model, promptCopied: false, awaitingOwn: null }),
   queries: {
     providers: {
       query: GetProviders,
@@ -477,7 +500,7 @@ export const SetupPageNoDeps = Html.component({
     reopened: null,
     testError: null,
     replayError: null,
-    awaitingOwn: false,
+    awaitingOwn: null,
     promptCopied: false,
   }),
   update: {
@@ -504,7 +527,7 @@ export const SetupPageNoDeps = Html.component({
           }),
         ).pipe(Command.asNoop),
       ),
-    Connected: ($, { source }) => {
+    Connected: ($, { source, destination }) => {
       const newest = valueOf($.queries.newest)?.items[0];
       const decided =
         source === Setup.firstSource
@@ -517,14 +540,15 @@ export const SetupPageNoDeps = Html.component({
       const next = $.evolve({
         reopened: null,
         replayError: null,
-        awaitingOwn: decided === "wait",
+        awaitingOwn: decided === "wait" ? destination : null,
       });
       return decided === "replay" && newest !== undefined
-        ? next.run(replayFirst($.props, newest.id))
+        ? next.run(replayFirst($.props, newest.id, destination))
         : next;
     },
     ReadOwn: ($) => {
-      if (!$.model.awaitingOwn) {
+      const destination = $.model.awaitingOwn;
+      if (destination === null) {
         return $.model;
       }
       const newest = valueOf($.queries.newest)?.items[0];
@@ -536,9 +560,9 @@ export const SetupPageNoDeps = Html.component({
       if (decided === "wait") {
         return $.model;
       }
-      const next = $.evolve({ awaitingOwn: false });
+      const next = $.evolve({ awaitingOwn: null });
       return decided === "replay" && newest !== undefined
-        ? next.run(replayFirst($.props, newest.id))
+        ? next.run(replayFirst($.props, newest.id, destination))
         : next;
     },
     ClickedReadOwnAgain: ($) => {
@@ -1140,7 +1164,7 @@ export const SetupPageNoDeps = Html.component({
                 ),
           // Connected before they were read, and their read failed: the
           // replay waits on them, wherever the steps have moved on to.
-          model.awaitingOwn &&
+          model.awaitingOwn !== null &&
             ownFailure !== undefined &&
             !connectOpen &&
             ownUnread(),

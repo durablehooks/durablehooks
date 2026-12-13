@@ -19,7 +19,10 @@
  * What a replay must find first is `ReplayConditions.ts`: a request its
  * source now enforces verification for is replayed only if it was
  * verified (`RequestUnverified`), and a caller that says what a person
- * was shown is refused if any of it changed (`ReplayStale`). The store
+ * was shown is refused if any of it changed (`ReplayStale`). A delivery
+ * that would not follow routing, its destination removed or moved to the
+ * other sender, is never replayed by hand (`DestinationMoved`): it would
+ * reach an address nobody was shown. The store
  * itself is made only over the deliveries as they were read
  * (`DeliveryRepository.replay`), so nothing that came between the read
  * and the write is overwritten.
@@ -39,16 +42,22 @@ import {
   generate as generateDeliveryId,
 } from "../domain/DeliveryId.ts";
 import * as Announce from "./Announce.ts";
+import { type DestinationMoved, refuseMoved } from "./DestinationMoved.ts";
 import { DeliveryNotFound } from "./DeliveryNotFound.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { PauseRepository } from "./PauseRepository.ts";
 import {
+  currentOf,
   type DeliveryExpectation,
+  type DeliveryReplayPlan,
+  deliveryPlanOf,
   firstChanged,
+  firstMoved,
   noPolicy,
   planOf,
   type ReplayPlan,
   type ReplayPolicy,
+  recipientOf,
   refusedBy,
   unchanged,
 } from "./ReplayConditions.ts";
@@ -59,6 +68,7 @@ import {
 } from "./ReplayedBatch.ts";
 import type { ReplayRequestInput } from "./ReplayRequestInput.ts";
 import {
+  addressChanged,
   changedMeanwhile,
   deliveryChanged,
   type ReplayStale,
@@ -81,6 +91,12 @@ export interface ReplayOptions {
    * is no longer so. Absent: replayed as it is.
    */
   readonly expect?: DeliveryExpectation | undefined;
+  /**
+   * The person was shown its last attempt, not where a replay goes now:
+   * refused (`ReplayStale`, `address`) if routing points its destination
+   * at another address than that attempt went to.
+   */
+  readonly toLastAddress?: boolean | undefined;
 }
 
 /** What `Replays.planRequest` is given: a request and routing's reading. */
@@ -89,6 +105,14 @@ export interface PlanRequestInput {
   /** The version of routing `targets` were read from. */
   readonly routingVersion: number;
   readonly targets: ReplayRequestInput["targets"];
+  readonly policy?: ReplayPolicy | undefined;
+}
+
+/** What `Replays.planDelivery` is given: a delivery and routing's reading. */
+export interface PlanDeliveryInput {
+  readonly id: DeliveryId;
+  /** The version of routing `policy` was read from. */
+  readonly routingVersion: number;
   readonly policy?: ReplayPolicy | undefined;
 }
 
@@ -104,8 +128,9 @@ export class Replays extends Context.Service<
      * is only told of again. Returns the delivery as it now is. `by` is
      * who asked, kept on the replay's event (`DeliveryReplayed`). Refused
      * if its request's source now enforces verification and the request
-     * was never verified (`RequestUnverified`), and, when `expect` says
-     * how it was shown, if it is no longer so (`ReplayStale`).
+     * was never verified (`RequestUnverified`), if it would not follow
+     * routing (`DestinationMoved`), and, when `expect` says how it was
+     * shown, if it is no longer so (`ReplayStale`).
      */
     readonly replay: (
       id: DeliveryId,
@@ -113,7 +138,11 @@ export class Replays extends Context.Service<
       options?: ReplayOptions,
     ) => Effect.Effect<
       Delivery,
-      DeliveryNotFound | RequestUnverified | ReplayStale | PersistenceError
+      | DeliveryNotFound
+      | RequestUnverified
+      | DestinationMoved
+      | ReplayStale
+      | PersistenceError
     >;
 
     /**
@@ -121,7 +150,8 @@ export class Replays extends Context.Service<
      * newest first, at most `replayBatchSize` of them, in one write. The
      * rest are reached by calling again with `before` set to `next`.
      * One whose request `replay` would refuse as unverified is left
-     * failed, and named in `withheld`.
+     * failed, and named in `withheld`; one that would not follow routing,
+     * in `moved`.
      */
     readonly replayMatching: (
       query: ReplayDeliveriesQuery,
@@ -138,8 +168,10 @@ export class Replays extends Context.Service<
      * A held request is refused (`RequestHeld`): a replay never goes round
      * verification. Nor does one its source now enforces verification for
      * and that was never verified (`RequestUnverified`), whether it would
-     * reopen a delivery or create one. With `expect`, refused unless the
-     * targets and their deliveries are as shown (`ReplayStale`).
+     * reopen a delivery or create one. Nor one whose delivery to a target
+     * is for the other sender than routing has now (`DestinationMoved`).
+     * With `expect`, refused unless the targets and their deliveries are
+     * as shown (`ReplayStale`).
      */
     readonly replayRequest: (
       input: ReplayRequestInput,
@@ -149,6 +181,7 @@ export class Replays extends Context.Service<
       | RequestNotFound
       | RequestHeld
       | RequestUnverified
+      | DestinationMoved
       | ReplayStale
       | PersistenceError
     >;
@@ -162,6 +195,16 @@ export class Replays extends Context.Service<
     readonly planRequest: (
       input: PlanRequestInput,
     ) => Effect.Effect<ReplayPlan, RequestNotFound | PersistenceError>;
+
+    /**
+     * What `replay` would do now with one delivery, for a person to
+     * confirm: who sends it and where (an origin at most), whether that
+     * is another address than its last attempt went to, and whether it
+     * would be refused. Reads only.
+     */
+    readonly planDelivery: (
+      input: PlanDeliveryInput,
+    ) => Effect.Effect<DeliveryReplayPlan, DeliveryNotFound | PersistenceError>;
   }
 >()("@durablehooks/delivery/application/Replays") {
   static readonly layer = Layer.effect(
@@ -246,17 +289,19 @@ export class Replays extends Context.Service<
       });
 
       /**
-       * The source that would refuse the request of a delivery from
-       * `source` now, if any. Its request is read only when that source
-       * enforces verification.
+       * The source that would refuse a delivery's request now, if any. Its
+       * request is read only when a source enforces verification: that of
+       * the delivery, or any, for a delivery made before sources were
+       * copied onto deliveries, whose source only its request knows.
        */
       const refusing = Effect.fnUntraced(function* (
         delivery: Delivery,
         policy: ReplayPolicy,
       ) {
         if (
-          delivery.source === null ||
-          !policy.enforced.includes(delivery.source)
+          delivery.source === null
+            ? policy.enforced.length === 0
+            : !policy.enforced.includes(delivery.source)
         ) {
           return undefined;
         }
@@ -265,6 +310,18 @@ export class Replays extends Context.Service<
           ? undefined
           : refusedBy(request.value, policy);
       });
+
+      /**
+       * Why a delivery's replay would not follow routing now, if it would
+       * not: routing removed its destination, or has the other sender
+       * take it. Not asked when the host gave no destinations.
+       */
+      const moved = (delivery: Delivery, policy: ReplayPolicy) => {
+        const current = currentOf(policy, delivery.destination);
+        if (current === "unknown") return undefined;
+        const recipient = recipientOf(delivery, current);
+        return recipient._tag === "Moved" ? recipient : undefined;
+      };
 
       const replay = Effect.fn("Replays.replay")(function* (
         id: DeliveryId,
@@ -283,11 +340,30 @@ export class Replays extends Context.Service<
         if (refusedSource !== undefined) {
           return yield* refuseUnverified(found.value.requestId, refusedSource);
         }
+        const policy = options?.policy ?? noPolicy;
+        const away = moved(found.value, policy);
+        if (away !== undefined) {
+          return yield* refuseMoved(
+            found.value.destination,
+            away.reason,
+            found.value.via,
+          );
+        }
         if (
           options?.expect !== undefined &&
           !unchanged(found.value, options.expect)
         ) {
           return yield* deliveryChanged(found.value.destination);
+        }
+        if (options?.toLastAddress === true) {
+          const current = currentOf(policy, found.value.destination);
+          if (
+            current !== "unknown" &&
+            current !== undefined &&
+            current.url !== found.value.url
+          ) {
+            return yield* addressChanged(found.value.destination);
+          }
         }
         const [replayed = found.value] = yield* reopen(
           [found.value],
@@ -318,11 +394,14 @@ export class Replays extends Context.Service<
         const batch = rows.slice(0, replayBatchSize);
         const allowed: Array<Delivery> = [];
         const withheld: Array<DeliveryId> = [];
+        const left: Array<DeliveryId> = [];
         for (const delivery of batch) {
-          if ((yield* refusing(delivery, policy)) === undefined) {
-            allowed.push(delivery);
-          } else {
+          if ((yield* refusing(delivery, policy)) !== undefined) {
             withheld.push(delivery.id);
+          } else if (moved(delivery, policy) !== undefined) {
+            left.push(delivery.id);
+          } else {
+            allowed.push(delivery);
           }
         }
         yield* reopen(allowed, [], yield* DateTime.now, by);
@@ -334,6 +413,7 @@ export class Replays extends Context.Service<
           replayed: allowed.map((delivery) => delivery.id),
           next: rows.length > replayBatchSize && last ? last.id : null,
           withheld,
+          moved: left,
         };
       });
 
@@ -362,6 +442,12 @@ export class Replays extends Context.Service<
         }
         const now = yield* DateTime.now;
         const owned = yield* deliveries.ofRequest(input.id);
+        // Reopened, a delivery for the other sender would go to the
+        // address it had, not where routing sends the destination now.
+        const away = firstMoved(input.targets, owned);
+        if (away !== undefined) {
+          return yield* refuseMoved(away.destination, "moved", away.via);
+        }
         if (input.expect !== undefined) {
           const changed = firstChanged(input.targets, owned, input.expect);
           if (changed !== undefined) {
@@ -422,7 +508,33 @@ export class Replays extends Context.Service<
         });
       });
 
-      return Replays.of({ replay, replayMatching, replayRequest, planRequest });
+      const planDelivery = Effect.fn("Replays.planDelivery")(function* (
+        input: PlanDeliveryInput,
+      ) {
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.delivery.id": input.id,
+        });
+        const found = yield* deliveries.findById(input.id);
+        if (Option.isNone(found)) {
+          return yield* new DeliveryNotFound({ id: input.id });
+        }
+        const policy = input.policy ?? noPolicy;
+        return deliveryPlanOf({
+          routingVersion: input.routingVersion,
+          delivery: found.value,
+          unverified: (yield* refusing(found.value, policy)) !== undefined,
+          current: currentOf(policy, found.value.destination),
+          now: yield* DateTime.now,
+        });
+      });
+
+      return Replays.of({
+        replay,
+        replayMatching,
+        replayRequest,
+        planRequest,
+        planDelivery,
+      });
     }),
   );
 }

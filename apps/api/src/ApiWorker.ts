@@ -821,6 +821,11 @@ export default ApiWorker.make(
               ),
             ),
           )
+          .handle("replayPlan", ({ params }) =>
+            onEnvironment(params, (object) =>
+              object.deliveryReplayPlan(params.deliveryId),
+            ),
+          )
           .handle("cancel", ({ params }) =>
             Effect.flatMap(caller, (who) =>
               onEnvironment(params, (object) =>

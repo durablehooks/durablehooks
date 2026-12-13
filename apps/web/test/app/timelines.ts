@@ -109,7 +109,12 @@ const lane = (
   destination: string,
   status: Lane["status"],
   steps: ReadonlyArray<Step>,
-  options: { readonly via?: Lane["via"]; readonly createdAt?: number } = {},
+  options: {
+    readonly via?: Lane["via"];
+    readonly createdAt?: number;
+    /** As the environment counts them; absent, as from an older server. */
+    readonly attemptCount?: number;
+  } = {},
 ): Lane => ({
   deliveryId: deliveryId(index),
   destination,
@@ -118,6 +123,9 @@ const lane = (
   status,
   createdAt: at(options.createdAt ?? 0),
   attempts: steps.filter((step) => step._tag === "Attempt").length,
+  ...(options.attemptCount === undefined
+    ? {}
+    : { attemptCount: options.attemptCount }),
   steps,
 });
 

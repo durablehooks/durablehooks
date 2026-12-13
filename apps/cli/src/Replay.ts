@@ -16,15 +16,21 @@
  * next, what the one before got, and the command that reads the result
  * where the replay was made. Nothing waits for it.
  *
- * `dh requests replay --dry-run` sends nothing: it says what a replay
- * would do now, as the environment reads it (`ReplayPlan`): each
- * destination, how it is reached (an origin at most, never a path or
- * query), and whether its handler would run again or get it for the
- * first time; or why it would not be replayed at all.
+ * `dh requests replay --dry-run` and `dh deliveries replay <id> --dry-run`
+ * send nothing: they say what a replay would do now, as the environment
+ * reads it (`ReplayPlan`, `DeliveryReplayPlan`): each destination, how it
+ * is reached (an origin at most, never a path or query), whether its
+ * handler would run again, get it for the first time, or be another
+ * handler than its last attempt reached; or why it would not be replayed
+ * at all. A dry run reserves nothing: the replay that follows it goes
+ * where routing points when it runs, and says so, so the dry run never
+ * reads as a confirmation the command then holds it to.
  */
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { movedReason } from "@durablehooks/delivery/application/DestinationMoved";
 import type {
+  DeliveryReplayPlan,
   ReplayPlan,
   ReplayTarget,
 } from "@durablehooks/delivery/application/ReplayConditions";
@@ -41,7 +47,7 @@ export class ReplayUsage extends Schema.TaggedError<ReplayUsage>()(
  * read: this module only checks that it was given with `--failed`.
  */
 export type DeliveriesReplay<Since> =
-  | { readonly _tag: "One"; readonly id: DeliveryId }
+  | { readonly _tag: "One"; readonly id: DeliveryId; readonly dryRun: boolean }
   | {
       readonly _tag: "Failed";
       readonly destination: Option.Option<string>;
@@ -54,7 +60,9 @@ export const choose = <Since>(input: {
   readonly failed: boolean;
   readonly destination: Option.Option<string>;
   readonly since: Option.Option<Since>;
+  readonly dryRun?: boolean;
 }): Result.Result<DeliveriesReplay<Since>, ReplayUsage> => {
+  const dryRun = input.dryRun === true;
   if (Option.isSome(input.id)) {
     if (
       input.failed ||
@@ -68,13 +76,21 @@ export const choose = <Since>(input: {
         }),
       );
     }
-    return Result.succeed({ _tag: "One", id: input.id.value });
+    return Result.succeed({ _tag: "One", id: input.id.value, dryRun });
   }
   if (!input.failed) {
     return Result.fail(
       new ReplayUsage({
         message:
           "Which delivery? Give one (dh deliveries replay dlv_01...) or --failed for every failed one.",
+      }),
+    );
+  }
+  if (dryRun) {
+    return Result.fail(
+      new ReplayUsage({
+        message:
+          "--dry-run reads one delivery's replay: give a delivery (dh deliveries replay dlv_01... --dry-run).",
       }),
     );
   }
@@ -131,14 +147,32 @@ export const accepted = (delivery: Delivery, check: string): string =>
     `Check the result: ${check}`,
   ].join("\n");
 
-/** What a bulk replay did, once every batch has been replayed. */
-export const replayedCount = (count: number, withheld = 0): string =>
-  (count === 0 && withheld === 0
-    ? "No failed deliveries to replay."
-    : `Replayed ${count} failed ${count === 1 ? "delivery" : "deliveries"}`) +
-  (withheld === 0
-    ? ""
-    : `. Left ${withheld} failed: their source now enforces verification and they were never verified.`);
+/**
+ * What a bulk replay did, once every batch has been replayed: how many it
+ * replayed, and how many it left failed and why (`withheld`, never
+ * verified under a source that enforces now; `moved`, their destination
+ * removed from routing or moved to the other sender).
+ */
+export const replayedCount = (
+  count: number,
+  withheld = 0,
+  moved = 0,
+): string => {
+  const left = [
+    withheld === 0
+      ? undefined
+      : `Left ${withheld} failed: their source now enforces verification and they were never verified.`,
+    moved === 0
+      ? undefined
+      : `Left ${moved} failed: routing removed their destination or moved it to or from dh listen, so a replay would reach their old address.`,
+  ].filter((line) => line !== undefined);
+  if (left.length === 0) {
+    return count === 0
+      ? "No failed deliveries to replay."
+      : `Replayed ${count} failed ${count === 1 ? "delivery" : "deliveries"}`;
+  }
+  return `Replayed ${count} failed ${count === 1 ? "delivery" : "deliveries"}. ${left.join(" ")}`;
+};
 
 /**
  * The deliveries a request was replayed to, one line each (`acceptedLine`),
@@ -165,7 +199,7 @@ export const requestReplayed = (
 };
 
 /** What a replay would do at one destination, in a few words. */
-const plannedImpact = (target: ReplayTarget): string => {
+const plannedImpact = (target: Pick<ReplayTarget, "delivery">): string => {
   const delivery = target.delivery;
   if (delivery === null) return "first delivery";
   switch (delivery.status) {
@@ -177,10 +211,21 @@ const plannedImpact = (target: ReplayTarget): string => {
       return "cancelled: sent again";
     case "pending":
       return delivery.nextAttemptAt === null
-        ? "pending: sent as due"
-        : "retry scheduled: sent now";
+        ? "pending: already due or in progress"
+        : "retry moves up if still scheduled for later";
   }
 };
+
+/**
+ * What follows every dry run: nothing was sent, and nothing was reserved.
+ * The replay that follows is not held to what the dry run read.
+ */
+const notHeld =
+  "Nothing was sent. This is not a confirmation: a replay goes where routing points when it runs.";
+
+/** Where a destination's delivery is reached, an origin at most. */
+const reachOf = (via: "dispatch" | "listen", origin: string) =>
+  via === "listen" ? "via dh listen" : origin;
 
 /**
  * What `dh requests replay --dry-run` says: the destinations a replay
@@ -196,6 +241,16 @@ export const requestPlanned = (
       return "Would not replay: the request is held. Check it again with dh requests verify.";
     case "unverified":
       return "Would not replay: its source now enforces signature verification, and this request was never verified. Send a test event instead.";
+    case "moved":
+    case "removed": {
+      const moved = plan.targets.find(
+        (target) =>
+          target.delivery !== null && target.delivery.via !== target.via,
+      );
+      return moved?.delivery == null
+        ? "Would not replay: a delivery would go to an address routing no longer has."
+        : `Would not replay: ${movedReason(moved.destination, "moved", moved.delivery.via)}`;
+    }
     case null:
       break;
   }
@@ -209,8 +264,7 @@ export const requestPlanned = (
   const width = Math.max(
     ...plan.targets.map((target) => target.destination.length),
   );
-  const reach = (target: ReplayTarget) =>
-    target.via === "listen" ? "via dh listen" : target.origin;
+  const reach = (target: ReplayTarget) => reachOf(target.via, target.origin);
   const reachWidth = Math.max(
     ...plan.targets.map((target) => reach(target).length),
   );
@@ -218,8 +272,39 @@ export const requestPlanned = (
     `Would replay to ${plan.targets.length === 1 ? "1 destination" : `${plan.targets.length} destinations`} now:`,
     ...plan.targets.map(
       (target) =>
-        `  ${target.destination.padEnd(width)}  ${reach(target).padEnd(reachWidth)}  ${plannedImpact(target)}`,
+        `  ${target.destination.padEnd(width)}  ${reach(target).padEnd(reachWidth)}  ${plannedImpact(target)}${target.addressChanged ? " (a different address than its last attempt)" : ""}`,
     ),
-    "Nothing was sent.",
+    notHeld,
+  ].join("\n");
+};
+
+/**
+ * What `dh deliveries replay <id> --dry-run` says: where the replay would
+ * go now and what it would do there, whether that is another address than
+ * its last attempt reached, or why it would not be replayed.
+ */
+export const deliveryPlanned = (plan: DeliveryReplayPlan): string => {
+  switch (plan.refusal) {
+    case "unverified":
+      return "Would not replay: its source now enforces signature verification, and its request was never verified. Send a test event instead.";
+    case "moved":
+    case "removed":
+      return `Would not replay: ${movedReason(plan.destination, plan.refusal, plan.via)}`;
+    case "held":
+      return "Would not replay: its request is held. Check it again with dh requests verify.";
+    case null:
+      break;
+  }
+  const impact = plannedImpact({
+    delivery: { ...plan.delivery, via: plan.via },
+  });
+  return [
+    `Would replay ${plan.delivery.id} to ${plan.destination} ${reachOf(plan.via, plan.origin)}: ${impact}.`,
+    ...(plan.addressChanged
+      ? [
+          `${plan.destination} points to a different address than its last attempt: the replay reaches that handler.`,
+        ]
+      : []),
+    notHeld,
   ].join("\n");
 };

@@ -471,7 +471,7 @@ test(
 test(
   "a request stored unchecked is not replayed once its source enforces verification, by request or by delivery, from any client, and stays unchecked",
   Effect.gen(function* () {
-    const { ingestUrl } = yield* stack;
+    const { ingestUrl, apiUrl } = yield* stack;
     const { api, environmentId } = yield* setUp;
     // Received before stripe verified anything: stored, delivered, unchecked.
     const response = yield* HttpClient.execute(
@@ -528,12 +528,13 @@ test(
       api.requests.replay({ params, payload: {} }),
     );
     // A client older than the precondition sends no body at all.
-    const byDelivery = yield* Effect.flip(
-      api.deliveries.replay({
-        params: { environmentId, deliveryId: before[0]!.id },
-        payload: undefined,
-      }),
+    const byDelivery = yield* HttpClient.execute(
+      HttpClientRequest.post(
+        `${apiUrl}/v1/environments/${environmentId}/deliveries/${before[0]!.id}/replay`,
+      ),
     );
+    expect(byDelivery.status).toBe(409);
+    expect(yield* byDelivery.json).toMatchObject({ _tag: "RequestUnverified" });
     const after = (yield* api.requests.deliveries({ params })).map(
       (detail) => detail.delivery,
     );
@@ -542,7 +543,7 @@ test(
     expect(stale._tag).toBe("ReplayStale");
     expect(now.refusal).toBe("unverified");
     expect(byRequest._tag).toBe("RequestUnverified");
-    expect(byDelivery._tag).toBe("RequestUnverified");
+
     // No delivery made for it. (Its own retries to an address nothing
     // answers go on; that a refusal reopens nothing is the object's test,
     // `apps/environment/test/Replaying.test.ts`.)

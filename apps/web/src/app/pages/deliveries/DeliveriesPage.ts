@@ -120,7 +120,17 @@ export const DeliveriesPageMessage = UiSchema.TaggedEnum({
   ClickedReplayFailed: {},
   CancelledReplayFailed: {},
   ClickedConfirmReplayFailed: {},
-  SucceededReplayFailed: { replayed: Schema.Int },
+  /**
+   * Every batch replayed: how many, and how many were left failed because
+   * the environment would not replay them (`withheld`: never verified
+   * under a source that enforces now; `moved`: their destination was
+   * removed from routing or moved to or from `dh listen`).
+   */
+  SucceededReplayFailed: {
+    replayed: Schema.Int,
+    withheld: Schema.Int,
+    moved: Schema.Int,
+  },
   /** A batch failed after `replayed` deliveries had been replayed. */
   FailedReplayFailed: { replayed: Schema.Int, message: Schema.String },
 });
@@ -205,17 +215,31 @@ const moveTo = (
       ]),
 ];
 
+/** What every batch of a bulk replay came to, counted. */
+export interface ReplayedCounts {
+  readonly replayed: number;
+  /** Left failed: never verified under a source that enforces now. */
+  readonly withheld: number;
+  /** Left failed: their destination was removed or moved to the other sender. */
+  readonly moved: number;
+}
+
 /**
  * Replays every batch a bulk replay has, one after the other: each call is
  * given the last one's `next`, until it is `null`. Gives how many were
- * replayed, and the failure that stopped it, if one did, with how many had
- * been replayed by then.
+ * replayed and how many were left failed, and the failure that stopped
+ * it, if one did, with how many had been replayed by then.
  */
 export const replayEveryBatch = <E>(
   batch: (before: DeliveryId | undefined) => Effect.Effect<ReplayedBatch, E>,
-): Effect.Effect<number, { readonly replayed: number; readonly error: E }> =>
+): Effect.Effect<
+  ReplayedCounts,
+  { readonly replayed: number; readonly error: E }
+> =>
   Effect.gen(function* () {
     let replayed = 0;
+    let withheld = 0;
+    let moved = 0;
     let before: DeliveryId | undefined;
     while (true) {
       const result = yield* Effect.result(batch(before));
@@ -223,10 +247,28 @@ export const replayEveryBatch = <E>(
         return yield* Effect.fail({ replayed, error: result.failure });
       }
       replayed += result.success.replayed.length;
-      if (result.success.next === null) return replayed;
+      withheld += result.success.withheld.length;
+      moved += result.success.moved.length;
+      if (result.success.next === null) return { replayed, withheld, moved };
       before = result.success.next;
     }
   });
+
+/** What a bulk replay that ran to its end says. */
+export const replayedWords = (counts: ReplayedCounts): string =>
+  [
+    counts.replayed === 0 && counts.withheld === 0 && counts.moved === 0
+      ? "No failed deliveries were left to replay."
+      : `Replayed ${Format.count(counts.replayed)} failed ${counts.replayed === 1 ? "delivery" : "deliveries"}.`,
+    counts.withheld === 0
+      ? undefined
+      : `${Format.count(counts.withheld)} left failed: their source now enforces signature verification and they were never verified.`,
+    counts.moved === 0
+      ? undefined
+      : `${Format.count(counts.moved)} left failed: their destination was removed from routing or moved to or from dh listen, so a replay would reach the old address.`,
+  ]
+    .filter((line) => line !== undefined)
+    .join(" ");
 
 /**
  * Replays the failed deliveries to `destination` (or to every destination)
@@ -267,8 +309,8 @@ export class ReplayFailed extends Command.Service<ReplayFailed>()(
           ),
         ).pipe(
           Effect.match({
-            onSuccess: (replayed) =>
-              DeliveriesPageMessage.SucceededReplayFailed({ replayed }),
+            onSuccess: (counts) =>
+              DeliveriesPageMessage.SucceededReplayFailed(counts),
             onFailure: ({ replayed, error }) =>
               DeliveriesPageMessage.FailedReplayFailed({
                 replayed,
@@ -311,6 +353,9 @@ export const DeliveriesPageNoDeps = Html.component({
     outcome: Schema.NullOr(
       Schema.Struct({
         replayed: Schema.Int,
+        /** Left failed, the environment refusing them (`ReplayedCounts`). */
+        withheld: Schema.Int,
+        moved: Schema.Int,
         error: Schema.NullOr(Schema.String),
       }),
     ),
@@ -467,10 +512,12 @@ export const DeliveriesPageNoDeps = Html.component({
             }),
           )
         : $.model,
-    SucceededReplayFailed: ($, { replayed }) =>
-      $.evolve({ outcome: { replayed, error: null } }),
+    SucceededReplayFailed: ($, { replayed, withheld, moved }) =>
+      $.evolve({ outcome: { replayed, withheld, moved, error: null } }),
     FailedReplayFailed: ($, { replayed, message }) =>
-      $.evolve({ outcome: { replayed, error: message } }),
+      $.evolve({
+        outcome: { replayed, withheld: 0, moved: 0, error: message },
+      }),
     SelectedStatus: ($, { status }) =>
       $.run(
         Router.patchSearch(
@@ -703,13 +750,15 @@ export const DeliveriesPageNoDeps = Html.component({
       }),
       model.outcome !== null &&
         (model.outcome.error === null
-          ? Banner(h, { variant: "success" })
+          ? // Some left failed is not all done: said as a warning.
+            Banner(h, {
+              variant:
+                model.outcome.withheld + model.outcome.moved === 0
+                  ? "success"
+                  : "warning",
+            })
               .attr("role", "status")
-              .children(
-                model.outcome.replayed === 0
-                  ? "No failed deliveries were left to replay."
-                  : `Replayed ${Format.count(model.outcome.replayed)} failed ${model.outcome.replayed === 1 ? "delivery" : "deliveries"}.`,
-              )
+              .children(replayedWords(model.outcome))
           : Hint(h, { tone: "destructive", class: cn("mb-3") })
               .attr("role", "alert")
               .children(

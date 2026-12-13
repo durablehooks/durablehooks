@@ -3,6 +3,7 @@ import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import {
+  DeliveryReplayPlan,
   ReplayPlan,
   ReplayTarget,
 } from "@durablehooks/delivery/application/ReplayConditions";
@@ -24,8 +25,17 @@ const usage = (result: Result.Result<unknown, Replay.ReplayUsage>) =>
 describe("dh deliveries replay", () => {
   test("a delivery named is replayed on its own", () => {
     expect(Replay.choose({ ...none, id: Option.some(deliveryId) })).toEqual(
-      Result.succeed({ _tag: "One", id: deliveryId }),
+      Result.succeed({ _tag: "One", id: deliveryId, dryRun: false }),
     );
+    expect(
+      Replay.choose({ ...none, id: Option.some(deliveryId), dryRun: true }),
+    ).toEqual(Result.succeed({ _tag: "One", id: deliveryId, dryRun: true }));
+  });
+
+  test("--dry-run reads one delivery only, never the failed ones in bulk", () => {
+    expect(
+      usage(Replay.choose({ ...none, failed: true, dryRun: true })),
+    ).toContain("give a delivery");
   });
 
   test("--failed replays the failed ones, narrowed as asked", () => {
@@ -77,6 +87,12 @@ describe("dh deliveries replay", () => {
     );
     expect(Replay.replayedCount(1, 1)).toMatch(
       /^Replayed 1 failed delivery\. Left 1 failed:/,
+    );
+  });
+
+  test("says how many it left failed because routing moved their destination", () => {
+    expect(Replay.replayedCount(0, 0, 3)).toBe(
+      "Replayed 0 failed deliveries. Left 3 failed: routing removed their destination or moved it to or from dh listen, so a replay would reach their old address.",
     );
   });
 });
@@ -214,6 +230,7 @@ describe("dh requests replay --dry-run", () => {
       destination,
       via,
       origin: via === "dispatch" ? `https://${destination}.example.com` : "",
+      addressChanged: false,
       delivery,
     });
   const plan = (
@@ -229,6 +246,7 @@ describe("dh requests replay --dry-run", () => {
             id: deliveryId,
             status: "delivered",
             attemptCount: 1,
+            via: "dispatch",
             nextAttemptAt: null,
           }),
           target("app", null, "listen"),
@@ -240,8 +258,54 @@ describe("dh requests replay --dry-run", () => {
         "Would replay to 2 destinations now:",
         "  analytics  https://analytics.example.com  delivered before: its handler runs again",
         "  app        via dh listen                  first delivery",
-        "Nothing was sent.",
+        "Nothing was sent. This is not a confirmation: a replay goes where routing points when it runs.",
       ].join("\n"),
+    );
+  });
+
+  test("a destination given a new address since says so, and one moved to dh listen is refused, naming no address", () => {
+    const moved = Replay.requestPlanned(
+      plan(
+        [
+          target(
+            "analytics",
+            {
+              id: deliveryId,
+              status: "delivered",
+              attemptCount: 1,
+              via: "dispatch",
+              nextAttemptAt: null,
+            },
+            "listen",
+          ),
+        ],
+        "moved",
+      ),
+      Option.none(),
+    );
+    expect(moved).toBe(
+      "Would not replay: analytics now goes through dh listen, but the delivery to it was sent directly and would go to its old address. Switch analytics back to direct delivery to replay it, or send a new event.",
+    );
+    const changed = Replay.requestPlanned(
+      plan([
+        new ReplayTarget({
+          destination: "analytics",
+          via: "dispatch",
+          origin: "https://analytics.example.com",
+          addressChanged: true,
+          delivery: {
+            id: deliveryId,
+            status: "delivered",
+            attemptCount: 1,
+            via: "dispatch",
+            nextAttemptAt: null,
+          },
+        }),
+      ]),
+      Option.none(),
+    );
+    expect(changed).toContain(
+      "delivered before: its handler runs again (a different address than its last attempt)",
     );
   });
 
@@ -258,5 +322,58 @@ describe("dh requests replay --dry-run", () => {
     expect(Replay.requestPlanned(plan([]), Option.some("app"))).toBe(
       "Would replay nowhere: the request's source is not routed to app.",
     );
+  });
+});
+
+describe("dh deliveries replay --dry-run", () => {
+  const planned = (
+    options: Partial<{
+      refusal: DeliveryReplayPlan["refusal"];
+      via: DeliveryReplayPlan["via"];
+      addressChanged: boolean;
+      status: DeliveryReplayPlan["delivery"]["status"];
+    }> = {},
+  ) =>
+    new DeliveryReplayPlan({
+      routingVersion: 4,
+      refusal: options.refusal ?? null,
+      destination: "analytics",
+      via: options.via ?? "dispatch",
+      origin: "https://analytics.example.com",
+      addressChanged: options.addressChanged ?? false,
+      delivery: {
+        id: deliveryId,
+        status: options.status ?? "failed",
+        attemptCount: 2,
+        nextAttemptAt: null,
+      },
+    });
+
+  test("says where it would go and what it does there, and that nothing is held to it", () => {
+    expect(Replay.deliveryPlanned(planned())).toBe(
+      [
+        `Would replay ${deliveryId} to analytics https://analytics.example.com: failed: tried again.`,
+        "Nothing was sent. This is not a confirmation: a replay goes where routing points when it runs.",
+      ].join("\n"),
+    );
+  });
+
+  test("a destination that points to a new address says another handler gets it", () => {
+    expect(
+      Replay.deliveryPlanned(
+        planned({ addressChanged: true, status: "delivered" }),
+      ),
+    ).toContain(
+      "analytics points to a different address than its last attempt: the replay reaches that handler.",
+    );
+  });
+
+  test("refused when routing removed or moved its destination, saying what to change", () => {
+    expect(Replay.deliveryPlanned(planned({ refusal: "removed" }))).toBe(
+      "Would not replay: analytics is no longer in routing, so the delivery to it would go to its old address. Add analytics back to routing to replay it.",
+    );
+    expect(
+      Replay.deliveryPlanned(planned({ refusal: "moved", via: "listen" })),
+    ).toContain("would wait for a machine");
   });
 });

@@ -14,6 +14,7 @@ import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import {
+  DeliveryReplayPlan,
   type ReplayRefusal,
   ReplayPlan,
   ReplayTarget,
@@ -538,11 +539,15 @@ export interface PlannedTarget {
   readonly destination: string;
   readonly via?: "dispatch" | "listen";
   readonly origin?: string;
+  /** Its delivery last went to another address than routing's now. */
+  readonly addressChanged?: boolean;
   /** The delivery the request has there already; absent: none. */
   readonly delivery?: {
     readonly id: DeliveryId;
     readonly status: "pending" | "delivered" | "failed" | "cancelled";
     readonly attemptCount: number;
+    /** Who sends it; absent: the target's sender. */
+    readonly via?: "dispatch" | "listen";
     readonly nextAttemptAt?: DateTime.Utc;
   };
 }
@@ -567,6 +572,7 @@ export const replayPlan = (
           destination: target.destination,
           via: target.via ?? "dispatch",
           origin: target.origin ?? `https://${target.destination}.example.com`,
+          addressChanged: target.addressChanged ?? false,
           delivery:
             target.delivery === undefined
               ? null
@@ -574,8 +580,44 @@ export const replayPlan = (
                   id: target.delivery.id,
                   status: target.delivery.status,
                   attemptCount: target.delivery.attemptCount,
+                  via: target.delivery.via ?? target.via ?? "dispatch",
                   nextAttemptAt: target.delivery.nextAttemptAt ?? null,
                 },
         }),
     ),
+  });
+
+/**
+ * What replaying one delivery would do now (`GET .../deliveries/:id/replay`):
+ * at routing version 3 unless said, sent directly to its destination's
+ * example origin, not refused.
+ */
+export const deliveryReplayPlan = (
+  delivery: {
+    readonly id: DeliveryId;
+    readonly destination: string;
+    readonly status: "pending" | "delivered" | "failed" | "cancelled";
+    readonly attemptCount: number;
+  },
+  options: {
+    readonly refusal?: ReplayRefusal | null;
+    readonly routingVersion?: number;
+    readonly via?: "dispatch" | "listen";
+    readonly origin?: string;
+    readonly addressChanged?: boolean;
+  } = {},
+) =>
+  new DeliveryReplayPlan({
+    routingVersion: options.routingVersion ?? 3,
+    refusal: options.refusal ?? null,
+    destination: delivery.destination,
+    via: options.via ?? "dispatch",
+    origin: options.origin ?? `https://${delivery.destination}.example.com`,
+    addressChanged: options.addressChanged ?? false,
+    delivery: {
+      id: delivery.id,
+      status: delivery.status,
+      attemptCount: delivery.attemptCount,
+      nextAttemptAt: null,
+    },
   });

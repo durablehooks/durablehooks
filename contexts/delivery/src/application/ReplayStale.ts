@@ -1,8 +1,10 @@
 /**
  * The error for a replay whose caller said what it expected to replay
  * (`ReplayConditions.ts`), and found it changed: routing sends the source
- * somewhere else now, or a delivery it showed has moved on (another
- * attempt, another replay, a settle). Nothing was stored and nothing sent.
+ * somewhere else now, a delivery it showed has moved on (another attempt,
+ * another replay, a settle), or a delivery replayed from its last attempt
+ * alone would now go to another address than that attempt did. Nothing
+ * was stored and nothing sent.
  *
  * The caller is to look again and ask again, deliberately: a dashboard
  * clears the question it asked and never sends again on its own. Its
@@ -11,8 +13,12 @@
  */
 import { Schema } from "effect";
 
-/** What changed: routing for the source, or a delivery shown. */
-export const StaleReason = Schema.Literals(["routing", "delivery"]);
+/**
+ * What changed: routing for the source, a delivery shown, or where a
+ * delivery confirmed without a recipient shown would go (`address`): a
+ * dashboard then shows where it goes and asks.
+ */
+export const StaleReason = Schema.Literals(["routing", "delivery", "address"]);
 export type StaleReason = typeof StaleReason.Type;
 
 export class ReplayStale extends Schema.TaggedError<ReplayStale>()(
@@ -36,6 +42,17 @@ export const deliveryChanged = (destination: string): ReplayStale =>
   new ReplayStale({
     reason: "delivery",
     message: `Nothing was sent: the delivery to ${destination} changed since you looked. Review it, then replay again.`,
+  });
+
+/**
+ * A delivery replayed from its last attempt, with no recipient shown,
+ * would go to another address than that attempt did: its destination
+ * kept its name and routing gave it a new URL.
+ */
+export const addressChanged = (destination: string): ReplayStale =>
+  new ReplayStale({
+    reason: "address",
+    message: `Nothing was sent: ${destination} points to a different address than its last attempt. Review where it goes now, then replay again.`,
   });
 
 /**

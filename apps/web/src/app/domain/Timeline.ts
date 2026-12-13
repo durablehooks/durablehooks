@@ -567,6 +567,15 @@ export const alreadyDelivered = (lane: Lane): boolean =>
   lane.status === "delivered" ||
   (lane.status !== "failed" && attemptsOf(lane).some(succeeded));
 
+/**
+ * How many attempts the environment counts for a lane's delivery: what a
+ * replay of it is confirmed with. Not how many are drawn (`attempts`): a
+ * machine's delivery the sweep gave up has an attempt counted and none
+ * drawn. From a server that does not say, the drawn count.
+ */
+export const attemptCountOf = (lane: Lane): number =>
+  lane.attemptCount ?? lane.attempts;
+
 /** What a bar's label says: `503 · 312 ms`, or `Timed out`. */
 export const attemptLabel = (attempt: Attempt): string =>
   attempt.outcome === "Responded"

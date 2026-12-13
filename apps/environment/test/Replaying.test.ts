@@ -13,6 +13,12 @@
  * confirmed against what a person was shown sends nothing once routing or
  * a delivery has moved on, and exactly what was shown once it is read and
  * confirmed again.
+ *
+ * And where it goes: one delivery confirmed is held to the routing it was
+ * shown under, as a request is; one whose destination moved to or from
+ * `dh listen` is refused, whoever asks, rather than sent to the address it
+ * had; and a machine's delivery no machine took is confirmed with the
+ * attempt the environment counts, not the none its lane draws.
  */
 import { expect } from "bun:test";
 import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
@@ -315,7 +321,12 @@ it.effect(
       expect(replayed.status).toBe("pending");
       expect(delivered.delivery.status).toBe("delivered");
       expect(refused._tag).toBe("RequestUnverified");
-      expect(bulk).toEqual({ replayed: [], next: null, withheld: [forgedId] });
+      expect(bulk).toEqual({
+        replayed: [],
+        next: null,
+        withheld: [forgedId],
+        moved: [],
+      });
       expect(h.destinations.arrivals().length - before).toBe(1);
       expect(h.destinations.arrivalsOf(forgedId)).toHaveLength(forgedSent);
     }),
@@ -459,5 +470,185 @@ it.effect(
 
       const unconfirmed = yield* h.client.replayDelivery(deliveryId, "anyone");
       expect(unconfirmed.status).toBe("pending");
+    }),
+);
+
+it.effect(
+  "a delivered delivery's replay confirmed while its destination was given a new URL under the same name is refused: nothing reaches either URL; read again, it is sent once to the new one",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const first = urlOf("analytics", "/analytics");
+      const second = urlOf("analytics", "/second");
+      yield* h.client.applyRouting(routingTo({ analytics: first }));
+      h.destinations.answer(first, Destinations.status(204));
+      h.destinations.answer(second, Destinations.ok);
+      const received = yield* h.receive("/stripe");
+      const [deliveryId] = received.deliveries;
+      if (deliveryId === undefined) throw new Error("no delivery");
+      const delivered = yield* h.settled(deliveryId);
+      // The question is open: what it shows was read now.
+      const shown = yield* h.client.deliveryReplayPlan(deliveryId);
+      expect(shown).toMatchObject({
+        refusal: null,
+        origin: "https://analytics.example.com",
+        addressChanged: false,
+        delivery: { status: "delivered", attemptCount: 1 },
+      });
+
+      yield* h.client.applyRouting(routingTo({ analytics: second }));
+      const before = h.destinations.arrivals().length;
+      const stale = yield* Effect.flip(
+        h.client.replayDelivery(deliveryId, "anyone", {
+          status: "delivered",
+          attemptCount: delivered.delivery.attemptCount,
+          routingVersion: shown.routingVersion,
+        }),
+      );
+      yield* h.drain;
+      expect(stale).toMatchObject({ _tag: "ReplayStale", reason: "routing" });
+      expect(h.destinations.arrivals().length).toBe(before);
+
+      // Read again: it says another handler gets it, and only then is sent.
+      const again = yield* h.client.deliveryReplayPlan(deliveryId);
+      expect(again.addressChanged).toBe(true);
+      expect(JSON.stringify(again)).not.toContain("/second");
+      yield* h.client.replayDelivery(deliveryId, "anyone", {
+        status: "delivered",
+        attemptCount: delivered.delivery.attemptCount,
+        routingVersion: again.routingVersion,
+      });
+      yield* h.settled(deliveryId);
+      expect(h.destinations.arrivals().length).toBe(before + 1);
+      expect(h.destinations.arrivals().at(-1)?.url).toBe(second);
+    }),
+);
+
+it.effect(
+  "a failed delivery sent at once from its last attempt is refused once its destination points elsewhere, and nothing is sent",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(routingTo({ app: urlOf("app") }));
+      h.destinations.answer(urlOf("app"), Destinations.status(500));
+      h.destinations.answer(urlOf("app", "/v2"), Destinations.ok);
+      const received = yield* h.receive("/stripe");
+      const [deliveryId] = received.deliveries;
+      if (deliveryId === undefined) throw new Error("no delivery");
+      const failed = yield* h.settled(deliveryId);
+      yield* h.client.applyRouting(routingTo({ app: urlOf("app", "/v2") }));
+      const before = h.destinations.arrivals().length;
+
+      const stale = yield* Effect.flip(
+        h.client.replayDelivery(deliveryId, "anyone", {
+          status: "failed",
+          attemptCount: failed.delivery.attemptCount,
+        }),
+      );
+      yield* h.drain;
+
+      expect(stale).toMatchObject({ _tag: "ReplayStale", reason: "address" });
+      expect(h.destinations.arrivals().length).toBe(before);
+    }),
+);
+
+it.effect(
+  "a delivery sent directly, its destination since moved to dh listen, is never replayed to its old URL: by request, by delivery, with or without a plan; a new webhook waits for a machine",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const old = urlOf("monitor", "/analytics");
+      yield* h.client.applyRouting(routingTo({ monitor: old }));
+      h.destinations.answer(old, Destinations.status(204));
+      const received = yield* h.receive("/stripe");
+      const [deliveryId] = received.deliveries;
+      if (deliveryId === undefined) throw new Error("no delivery");
+      yield* h.settled(deliveryId);
+      yield* h.client.applyRouting(
+        routingTo({
+          monitor: { url: "http://localhost:3999/newphone", via: "listen" },
+        }),
+      );
+      const before = h.destinations.arrivalsOf(deliveryId).length;
+
+      const plan = yield* h.client.replayPlan(received.request.id);
+      const deliveryPlan = yield* h.client.deliveryReplayPlan(deliveryId);
+      const byRequest = yield* Effect.flip(
+        h.client.replayRequest(received.request.id, null, "anyone"),
+      );
+      const confirmed = yield* Effect.flip(
+        h.client.replayRequest(
+          received.request.id,
+          null,
+          "anyone",
+          expectationOf(plan),
+        ),
+      );
+      const byDelivery = yield* Effect.flip(
+        h.client.replayDelivery(deliveryId, "anyone"),
+      );
+      const fresh = yield* h.receive("/stripe");
+      yield* h.drain;
+
+      expect(plan.refusal).toBe("moved");
+      expect(plan.targets[0]).toMatchObject({
+        destination: "monitor",
+        via: "listen",
+        delivery: { via: "dispatch" },
+      });
+      expect(deliveryPlan.refusal).toBe("moved");
+      for (const refused of [byRequest, confirmed, byDelivery]) {
+        expect(refused).toMatchObject({
+          _tag: "DestinationMoved",
+          destination: "monitor",
+          reason: "moved",
+          via: "dispatch",
+        });
+        expect(JSON.stringify(refused)).not.toContain("/analytics");
+      }
+      expect(h.destinations.arrivalsOf(deliveryId)).toHaveLength(before);
+      const [freshId] = fresh.deliveries;
+      if (freshId === undefined) throw new Error("no fresh delivery");
+      const waiting = yield* h.client.getDelivery(freshId);
+      expect(waiting.delivery).toMatchObject({
+        status: "pending",
+        via: "listen",
+      });
+    }),
+);
+
+it.effect(
+  "a machine's delivery no machine took, given up at the hour, shows no attempt on its lane but counts one: replayed confirmed with that count, it is not refused as stale",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(
+        routingTo({
+          phone: { url: "http://localhost:3999/hooks", via: "listen" },
+        }),
+      );
+      const received = yield* h.receive("/stripe");
+      const [deliveryId] = received.deliveries;
+      if (deliveryId === undefined) throw new Error("no delivery");
+      const givenUp = yield* h.settled(deliveryId);
+      const timeline = yield* h.client.requestTimeline(received.request.id);
+      const [lane] = timeline.lanes;
+      if (lane === undefined) throw new Error("no lane");
+
+      const replayed = yield* h.client.replayDelivery(deliveryId, "anyone", {
+        status: lane.status,
+        attemptCount: lane.attemptCount ?? lane.attempts,
+      });
+
+      expect(givenUp.delivery).toMatchObject({
+        status: "failed",
+        attemptCount: 1,
+      });
+      expect(lane).toMatchObject({
+        status: "failed",
+        attempts: 0,
+        attemptCount: 1,
+      });
+      expect(replayed.status).toBe("pending");
     }),
 );

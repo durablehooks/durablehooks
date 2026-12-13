@@ -23,6 +23,7 @@ import {
 } from "../../src/app/pages/deliveries/DeliveriesPage.ts";
 import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts";
 import {
+  PlanDeliveryReplay,
   PlanReplay,
   ReplayDelivery,
   ReplayRequest,
@@ -48,6 +49,7 @@ import {
   receivedBefore,
   neverReceived,
   replayPlan,
+  deliveryReplayPlan,
 } from "./fixtures.ts";
 import { chip, choicesOf } from "../ui/chips.ts";
 import {
@@ -878,14 +880,26 @@ describe("RequestPage", () => {
         const toApi = HtmlLocator.role("button", {
           name: "Replay delivery to api-prod",
         });
-        s.click(toApi).expectNone();
+        s.click(toApi).expectExact(PlanDeliveryReplay);
+        s.resolve(
+          PlanDeliveryReplay,
+          RequestPageMessage.SucceededPlanDeliveryReplay({
+            deliveryId: deliveryId(1),
+            plan: deliveryReplayPlan({
+              id: deliveryId(1),
+              destination: "api-prod",
+              status: "delivered",
+              attemptCount: 1,
+            }),
+          }),
+        );
         s.expect(
           Locator.text("Replay the delivery to api-prod in production?"),
         ).toExist();
         s.click(
           Locator.inside(
             HtmlLocator.role("alertdialog"),
-            HtmlLocator.role("button", { name: "Replay delivery" }),
+            HtmlLocator.role("button", { name: "Replay to api-prod" }),
           ),
         ).expectExact(ReplayDelivery, Router.PatchSearch);
         expect(s.pending[0]?.command.args).toEqual({
@@ -893,7 +907,7 @@ describe("RequestPage", () => {
           requestId: requestId(1),
           pushed: false,
           deliveryId: deliveryId(1),
-          expect: { status: "delivered", attemptCount: 1 },
+          expect: { status: "delivered", attemptCount: 1, routingVersion: 3 },
         });
         s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
         s.expect(toApi).toHaveAttribute("data-loading");
@@ -1071,10 +1085,36 @@ describe("DeliveriesPage", () => {
         ).toHaveAttribute("data-loading");
         s.resolve(
           ReplayFailed,
-          DeliveriesPageMessage.SucceededReplayFailed({ replayed: 2 }),
+          DeliveriesPageMessage.SucceededReplayFailed({
+            replayed: 2,
+            withheld: 0,
+            moved: 0,
+          }),
         );
         s.expect(HtmlLocator.role("status")).toHaveText(
           "Replayed 2 failed deliveries.",
+        );
+      }),
+  );
+
+  it.effect(
+    "a bulk replay that left some failed says how many and why, never that none were left",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("failed", counted(3));
+        s.click(HtmlLocator.role("button", { name: "Replay 3 failed" }));
+        s.click(HtmlLocator.role("button", { name: "Replay 3" }));
+        s.resolve(
+          ReplayFailed,
+          DeliveriesPageMessage.SucceededReplayFailed({
+            replayed: 0,
+            withheld: 1,
+            moved: 2,
+          }),
+        );
+        s.expect(HtmlLocator.role("status")).toHaveText(
+          "Replayed 0 failed deliveries. 1 left failed: their source now enforces signature verification and they were never verified. 2 left failed: their destination was removed from routing or moved to or from dh listen, so a replay would reach the old address.",
         );
       }),
   );
@@ -1119,6 +1159,8 @@ describe("DeliveriesPage", () => {
         );
         expect(story.model.outcome).toEqual({
           replayed: 100,
+          withheld: 0,
+          moved: 0,
           error: "Durablehooks could not be reached. Try again.",
         });
 
@@ -1146,9 +1188,15 @@ describe("DeliveriesPage", () => {
         {
           replayed: [deliveryId(9), deliveryId(8)],
           next: deliveryId(8),
-          withheld: [],
+          withheld: [deliveryId(6)],
+          moved: [],
         },
-        { replayed: [deliveryId(7)], next: null, withheld: [] },
+        {
+          replayed: [deliveryId(7)],
+          next: null,
+          withheld: [],
+          moved: [deliveryId(5)],
+        },
       ];
       const replayed = yield* replayEveryBatch((before) =>
         Effect.sync(() => {
@@ -1158,11 +1206,12 @@ describe("DeliveriesPage", () => {
               replayed: [],
               next: null,
               withheld: [],
+              moved: [],
             }
           );
         }),
       );
-      expect(replayed).toBe(3);
+      expect(replayed).toEqual({ replayed: 3, withheld: 1, moved: 1 });
       expect(asked).toEqual([undefined, deliveryId(8)]);
 
       // A batch that fails stops it, and says how many came before.
@@ -1171,7 +1220,12 @@ describe("DeliveriesPage", () => {
         calls += 1;
         return before === undefined
           ? Effect.succeed(
-              batches[0] ?? { replayed: [], next: null, withheld: [] },
+              batches[0] ?? {
+                replayed: [],
+                next: null,
+                withheld: [],
+                moved: [],
+              },
             )
           : Effect.fail("unreachable" as const);
       }).pipe(Effect.flip);

@@ -18,6 +18,7 @@ import type { DeliverySettled } from "@durablehooks/delivery/application/Deliver
 import type { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
 import type { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import type { ReplayStale } from "@durablehooks/delivery/application/ReplayStale";
+import type { DestinationMoved } from "@durablehooks/delivery/application/DestinationMoved";
 import type { RequestUnverified } from "@durablehooks/delivery/application/RequestUnverified";
 import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
@@ -124,6 +125,7 @@ export type Failure =
   | RequestHeld
   | RequestUnverified
   | ReplayStale
+  | DestinationMoved
   | DeliveryNotFound
   | DeliverySending
   | DeliverySettled
@@ -222,6 +224,7 @@ export const handled = <A, R>(
       RequestHeld: (error) => exitWith(heldNotReplayed(error.id)),
       RequestUnverified: (error) => exitWith(printable(error.message)),
       ReplayStale: (error) => exitWith(printable(error.message)),
+      DestinationMoved: (error) => exitWith(printable(error.message)),
       DeliveryNotFound: (error) =>
         exitWith(`No delivery ${error.id} in this environment.`),
       DeliverySending: (error) => exitWith(stillSending(error.id)),

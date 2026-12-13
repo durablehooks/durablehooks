@@ -46,6 +46,7 @@ import {
   RequestPageNoDeps,
   ReplayDelivery,
   CancelDelivery,
+  PlanDeliveryReplay,
   PlanReplay,
   ReplayRequest,
 } from "../../src/app/pages/requests/RequestPage.ts";
@@ -506,6 +507,7 @@ describe("a request's Verification card", () => {
               ),
               ReplayRequest.toLayer(() => Effect.never),
               PlanReplay.toLayer(() => Effect.never),
+              PlanDeliveryReplay.toLayer(() => Effect.never),
               GetReplayPlan.toLayer(() => Effect.never),
               ReplayDelivery.toLayer(() => Effect.never),
               CancelDelivery.toLayer(() => Effect.never),

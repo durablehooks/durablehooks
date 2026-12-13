@@ -133,12 +133,28 @@ const replay = Command.make(
       Flag.withSchema(Ago),
       Flag.optional,
     ),
+    dryRun: Flag.Boolean("dry-run").pipe(
+      Flag.withDescription(
+        "With a delivery: say where it would go now and what it would do there; send nothing",
+      ),
+      Flag.withDefault(false),
+    ),
   },
   Effect.fn(function* (input) {
     const chosen = yield* Effect.fromResult(Replay.choose(input));
     const environmentId = yield* environment;
     const api = yield* client;
 
+    if (chosen._tag === "One" && chosen.dryRun) {
+      const plan = yield* api.deliveries.replayPlan({
+        params: { environmentId, deliveryId: chosen.id },
+      });
+      return yield* show(
+        answerOf(endpoints.replayPlan),
+        plan,
+        Replay.deliveryPlanned,
+      );
+    }
     if (chosen._tag === "One") {
       const delivery = yield* api.deliveries.replay({
         params: { environmentId, deliveryId: chosen.id },
@@ -156,6 +172,7 @@ const replay = Command.make(
     const from = yield* Paging.sinceTime(chosen.since);
     const replayed: Array<DeliveryId> = [];
     const withheld: Array<DeliveryId> = [];
+    const moved: Array<DeliveryId> = [];
     let before: DeliveryId | undefined;
     do {
       const batch = yield* api.deliveries.replayMatching({
@@ -169,6 +186,7 @@ const replay = Command.make(
       });
       replayed.push(...batch.replayed);
       withheld.push(...batch.withheld);
+      moved.push(...batch.moved);
       before = batch.next ?? undefined;
     } while (before !== undefined);
     yield* actedOnEnvironment(environmentId);
@@ -176,8 +194,13 @@ const replay = Command.make(
     // there been no limit.
     yield* show(
       answerOf(endpoints.replayMatching),
-      { replayed, next: null, withheld },
-      (all) => Replay.replayedCount(all.replayed.length, all.withheld.length),
+      { replayed, next: null, withheld, moved },
+      (all) =>
+        Replay.replayedCount(
+          all.replayed.length,
+          all.withheld.length,
+          all.moved.length,
+        ),
     );
   }, sessionEnded),
 ).pipe(Command.withDescription("Replay a delivery, or every failed one"));

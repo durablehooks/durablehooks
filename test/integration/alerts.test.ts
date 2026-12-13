@@ -258,7 +258,7 @@ test(
     fixed.add(key);
     yield* ownerApi.deliveries.replay({
       params: { environmentId, deliveryId: first.deliveries[0]! },
-      payload: undefined,
+      payload: {},
     });
     yield* Stack.settled(ownerApi, environmentId, first.deliveries[0]!);
     yield* eventually(

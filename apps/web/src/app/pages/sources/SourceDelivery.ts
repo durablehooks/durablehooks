@@ -162,7 +162,9 @@ export const SourceDeliveryNoDeps = Html.component({
                       environmentId,
                       requestId,
                       deliveryId: lane.deliveryId,
-                      attempts: lane.attempts,
+                      // As the environment counts them: a replay is
+                      // confirmed with these, not with those drawn.
+                      attempts: Timeline.attemptCountOf(lane),
                       destination,
                     },
                   }),

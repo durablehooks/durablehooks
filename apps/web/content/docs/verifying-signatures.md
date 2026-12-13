@@ -279,13 +279,15 @@ secret on your machine, with the body saved as `body.json` (see
 
 ## Checking again
 
-A held webhook is never replayed: a replay would deliver it round the
-check. Nor, once a source enforces, is one it stored before without a
-check, or one that failed in report mode: see
-[Deliveries](/docs/deliveries#after-a-source-starts-verifying). Once the source's secret is right, it is checked again instead,
-with the secrets the source has now and its time read against when it
-first arrived. One that passes is delivered to where routing sends its
-source now.
+Only held webhooks can be checked again. Fix the source's secret, then
+check the webhook with the current secrets. Durablehooks checks its time
+against when it first arrived. If it passes, Durablehooks delivers it
+where routing sends its source now.
+
+A request stored unchecked or one that failed in report mode is not held.
+Once the source enforces verification, you cannot replay those requests
+or check them again. Send a [test event](/docs/deliveries#edit-and-send)
+instead.
 
 - **One webhook:** **Check again** on its page, or **Set as stripe's
   secret and check again** once a secret you tested there passes. The

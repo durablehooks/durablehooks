@@ -16,6 +16,8 @@ import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
+import { Timelines } from "@durablehooks/delivery/application/Timelines";
+import { DestinationMoved } from "@durablehooks/delivery/application/DestinationMoved";
 import { describe, expect } from "bun:test";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import {
@@ -35,7 +37,11 @@ import { asc, eq } from "drizzle-orm";
 import { DateTime, Duration, Effect, Option, Random, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
-import { changeLog, requests as requestsTable } from "../src/schema.ts";
+import {
+  changeLog,
+  deliveries as deliveriesTable,
+  requests as requestsTable,
+} from "../src/schema.ts";
 import {
   receiveInput,
   TestLayer,
@@ -445,7 +451,12 @@ describe("Failed deliveries replayed in bulk", () => {
         const status = (id: DeliveryId) =>
           Effect.map(reads.get(id), (detail) => detail.delivery.status);
 
-        expect(batch).toEqual({ replayed: [failed], next: null, withheld: [] });
+        expect(batch).toEqual({
+          replayed: [failed],
+          next: null,
+          withheld: [],
+          moved: [],
+        });
         expect(yield* queued).toEqual([failed]);
         expect(yield* status(failed)).toBe("pending");
         expect(yield* status(old)).toBe("failed");
@@ -505,6 +516,7 @@ describe("Failed deliveries replayed in bulk", () => {
         replayed: [],
         next: null,
         withheld: [],
+        moved: [],
       });
       expect(yield* queued).toEqual([]);
     }).pipe(Effect.provide(NoRetries)),
@@ -714,6 +726,7 @@ describe("A replay under the source's check as routing has it now", () => {
           replayed: [],
           next: null,
           withheld: [reported.deliveries[0]!],
+          moved: [],
         });
         expect(yield* queued).toEqual([]);
         expect(
@@ -934,5 +947,257 @@ describe("A replay under the source's check as routing has it now", () => {
           ),
         ).toEqual([billingId]);
       }).pipe(Effect.provide(NoRetries)),
+  );
+});
+
+describe("A replay goes only where a person could see it going", () => {
+  /** What routing has now, as the host gives it with the policy. */
+  const routed = (...destinations: ReadonlyArray<DeliveryTarget>) => ({
+    enforced: [],
+    destinations,
+  });
+  const billingMoved = { ...billing, url: "http://localhost:3000/second" };
+  const billingOnListen = {
+    ...billing,
+    via: "listen",
+  } satisfies DeliveryTarget;
+
+  it.effect(
+    "a delivery whose destination moved to dh listen, or left routing, is refused by delivery, by request and in bulk, and nothing is sent to its old address",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        const reads = yield* DeliveryReads;
+        yield* TestClock.setTime(start);
+        const received = yield* receiveFor(billing);
+        const [billingId] = received.deliveries as [DeliveryId];
+        yield* attempt(billingId, serverError);
+        yield* queued;
+
+        const byDelivery = yield* replays
+          .replay(billingId, undefined, { policy: routed(billingOnListen) })
+          .pipe(Effect.flip);
+        const removed = yield* replays
+          .replay(billingId, undefined, { policy: routed(audit) })
+          .pipe(Effect.flip);
+        const byRequest = yield* replays
+          .replayRequest({
+            id: received.request.id,
+            targets: [billingOnListen],
+            policy: routed(billingOnListen),
+          })
+          .pipe(Effect.flip);
+        const bulk = yield* replays.replayMatching(
+          { status: "failed" },
+          undefined,
+          routed(billingOnListen),
+        );
+        const plan = yield* replays.planRequest({
+          id: received.request.id,
+          routingVersion: 5,
+          targets: [billingOnListen],
+          policy: routed(billingOnListen),
+        });
+        const deliveryPlan = yield* replays.planDelivery({
+          id: billingId,
+          routingVersion: 5,
+          policy: routed(audit),
+        });
+
+        expect(byDelivery).toBeInstanceOf(DestinationMoved);
+        expect(byDelivery).toMatchObject({
+          destination: "billing",
+          reason: "moved",
+          via: "dispatch",
+        });
+        expect(removed).toMatchObject({ reason: "removed" });
+        expect(byRequest).toBeInstanceOf(DestinationMoved);
+        expect(bulk).toEqual({
+          replayed: [],
+          next: null,
+          withheld: [],
+          moved: [billingId],
+        });
+        expect(plan.refusal).toBe("moved");
+        expect(deliveryPlan.refusal).toBe("removed");
+        // Nothing reopened, nothing queued: no attempt at the old address.
+        expect(yield* queued).toEqual([]);
+        expect((yield* reads.get(billingId)).delivery.status).toBe("failed");
+        for (const said of [byDelivery, removed, byRequest]) {
+          expect(JSON.stringify(said)).not.toContain("localhost");
+        }
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "a destination given a new URL under the same name is said in the plan, without path or query; one confirmed from its last attempt alone is refused, the one confirmed with the plan is sent",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        yield* TestClock.setTime(start);
+        const received = yield* receiveFor(billing);
+        const [billingId] = received.deliveries as [DeliveryId];
+        yield* attempt(billingId, serverError);
+        yield* queued;
+        const secret = {
+          ...billingMoved,
+          url: "https://user:pw@hooks.example.com/second/tok_secret?key=k",
+        };
+
+        const plan = yield* replays.planDelivery({
+          id: billingId,
+          routingVersion: 6,
+          policy: routed(secret),
+        });
+        const requestPlan = yield* replays.planRequest({
+          id: received.request.id,
+          routingVersion: 6,
+          targets: [secret],
+          policy: routed(secret),
+        });
+        const fromLast = yield* replays
+          .replay(billingId, undefined, {
+            policy: routed(secret),
+            expect: { status: "failed", attemptCount: 1 },
+            toLastAddress: true,
+          })
+          .pipe(Effect.flip);
+        const sentAfterFromLast = yield* queued;
+        const unchanged = yield* replays.planDelivery({
+          id: billingId,
+          routingVersion: 6,
+          policy: routed(billing),
+        });
+        const confirmed = yield* replays.replay(billingId, undefined, {
+          policy: routed(secret),
+          expect: { status: "failed", attemptCount: 1 },
+        });
+
+        expect(plan).toMatchObject({
+          routingVersion: 6,
+          refusal: null,
+          destination: "billing",
+          via: "dispatch",
+          origin: "https://hooks.example.com",
+          addressChanged: true,
+          delivery: { id: billingId, status: "failed", attemptCount: 1 },
+        });
+        expect(requestPlan.targets[0]?.addressChanged).toBe(true);
+        expect(JSON.stringify([plan, requestPlan])).not.toContain("tok_secret");
+        expect(JSON.stringify([plan, requestPlan])).not.toContain("second");
+        expect(JSON.stringify([plan, requestPlan])).not.toContain("pw");
+        expect(fromLast).toBeInstanceOf(ReplayStale);
+        expect(fromLast).toMatchObject({ reason: "address" });
+        expect(sentAfterFromLast).toEqual([]);
+        expect(unchanged.addressChanged).toBe(false);
+        expect(confirmed.status).toBe("pending");
+        expect(yield* queued).toEqual([billingId]);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "a delivery from before sources were kept on deliveries is checked by its request's source: never verified, it is refused under enforcement",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        const db = yield* Database;
+        const received = yield* receiveFor(billing);
+        const [billingId] = received.deliveries as [DeliveryId];
+        yield* attempt(billingId, serverError);
+        yield* queued;
+        // The row as one written before deliveries kept their source.
+        yield* db
+          .update(deliveriesTable)
+          .set({ source: null })
+          .where(eq(deliveriesTable.id, billingId));
+
+        const refused = yield* replays
+          .replay(billingId, undefined, {
+            policy: { enforced: [received.request.source ?? ""] },
+          })
+          .pipe(Effect.flip);
+        const bulk = yield* replays.replayMatching(
+          { status: "failed" },
+          undefined,
+          { enforced: [received.request.source ?? ""] },
+        );
+
+        expect(received.request.source).not.toBeNull();
+        expect(refused).toBeInstanceOf(RequestUnverified);
+        expect(bulk.withheld).toEqual([billingId]);
+        expect(yield* queued).toEqual([]);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "destinations confirmed are matched one for one: the same one twice never stands for two",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        const received = yield* receiveFor(billing);
+        const [billingId] = received.deliveries as [DeliveryId];
+        yield* attempt(billingId, serverError);
+        yield* queued;
+        const shown = {
+          destination: "billing",
+          delivery: {
+            id: billingId,
+            status: "failed" as const,
+            attemptCount: 1,
+          },
+        };
+
+        const twice = yield* replays
+          .replayRequest({
+            id: received.request.id,
+            targets: [billing, audit],
+            expect: [shown, shown],
+          })
+          .pipe(Effect.flip);
+
+        expect(twice).toBeInstanceOf(ReplayStale);
+        expect(twice).toMatchObject({ reason: "routing" });
+        expect(yield* queued).toEqual([]);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "a machine's delivery no machine took, given up at the hour, counts the attempt its lane does not draw, and is replayed confirmed with that count",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        const sweep = yield* Sweep;
+        const timelines = yield* Timelines;
+        yield* TestClock.setTime(start);
+        const received = yield* receiveFor(mine);
+        const [mineId] = received.deliveries as [DeliveryId];
+        yield* TestClock.setTime(
+          start +
+            Duration.toMillis(
+              Duration.sum(maxWaitForMachine, Duration.minutes(1)),
+            ),
+        );
+        const swept = yield* sweep.run;
+        const timeline = yield* timelines.read(received.request.id);
+        const [lane] = timeline.lanes;
+        const plan = yield* replays.planDelivery({
+          id: mineId,
+          routingVersion: 1,
+          policy: routed(mine),
+        });
+        // What the lane shows, as the dashboard sends it back.
+        const replayed = yield* replays.replay(mineId, undefined, {
+          policy: routed(mine),
+          expect: { status: "failed", attemptCount: lane!.attemptCount! },
+          toLastAddress: true,
+        });
+
+        expect(swept.givenUp).toEqual([mineId]);
+        expect(lane).toMatchObject({ status: "failed", attempts: 0 });
+        expect(lane!.attemptCount).toBe(1);
+        expect(plan.delivery.attemptCount).toBe(1);
+        expect(plan.via).toBe("listen");
+        expect(replayed.status).toBe("pending");
+      }).pipe(Effect.provide(TestLayer)),
   );
 });

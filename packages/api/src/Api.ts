@@ -27,10 +27,12 @@ import {
 } from "@durablehooks/delivery/application/IssuePage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import {
-  DeliveryExpectation,
+  DeliveryReplayExpectation,
+  DeliveryReplayPlan,
   ReplayPlan,
   RequestExpectation,
 } from "@durablehooks/delivery/application/ReplayConditions";
+import { DestinationMoved } from "@durablehooks/delivery/application/DestinationMoved";
 import { ReplayStale } from "@durablehooks/delivery/application/ReplayStale";
 import { RequestUnverified } from "@durablehooks/delivery/application/RequestUnverified";
 import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
@@ -642,24 +644,29 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
           /**
            * What was confirmed (`replayPlan`): refused, with nothing sent,
            * unless routing is at that version and each delivery is as it
-           * was. Absent: replayed as routing has it now.
+           * was, destination for destination. Absent: replayed as routing
+           * has it now.
            */
-          expect: Schema.optional(RequestExpectation),
+          expect: Schema.optionalKey(RequestExpectation),
         }),
         success: Schema.Array(Delivery),
         error: [
           RequestNotFound.pipe(HttpApiSchema.status(404)),
           RequestHeld.pipe(HttpApiSchema.status(409)),
           RequestUnverified.pipe(HttpApiSchema.status(409)),
+          DestinationMoved.pipe(HttpApiSchema.status(409)),
           ReplayStale.pipe(HttpApiSchema.status(409)),
           ...refused,
         ],
       },
-    ).annotateMerge(
-      summary(
-        "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created. Refused if verification holds it, or if its source now enforces verification and it was never verified. With `expect`, refused with nothing sent if routing or a delivery changed since",
+    )
+      .annotate(HttpApi.ParseOptions, { onExcessProperty: "error" })
+      .annotate(HttpApi.HeadersParseOptions, {})
+      .annotateMerge(
+        summary(
+          "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created. Refused if verification holds it, if its source now enforces verification and it was never verified, or if a delivery it has was made for the other sender than routing now gives its destination, since it would go to its old address. With `expect`, refused with nothing sent if routing or a delivery changed since",
+        ),
       ),
-    ),
   )
   .prefix("/v1")
   .annotateMerge(
@@ -718,26 +725,50 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
       {
         params: { environmentId: EnvironmentId, deliveryId: DeliveryId },
         // No body, as every client sent before `expect`, reads as none.
-        payload: Schema.UndefinedOr(
+        // Effect maps an empty JSON body to null only for an explicit
+        // null payload alternative. Keep invalid nonempty bodies invalid.
+        payload: [
+          Schema.Null,
           Schema.Struct({
             /**
-             * The delivery as it was shown: refused, with nothing sent,
-             * if its status or attempts changed since.
+             * The delivery as it was shown: refused, with nothing sent, if
+             * its status or attempts changed since, or if routing is not
+             * at `routingVersion` (from `replayPlan`); without a version,
+             * if its destination now points elsewhere than its last
+             * attempt went.
              */
-            expect: Schema.optional(DeliveryExpectation),
+            expect: Schema.optionalKey(DeliveryReplayExpectation),
           }),
-        ),
+        ],
         success: Delivery,
         error: [
           DeliveryNotFound.pipe(HttpApiSchema.status(404)),
           RequestUnverified.pipe(HttpApiSchema.status(409)),
+          DestinationMoved.pipe(HttpApiSchema.status(409)),
           ReplayStale.pipe(HttpApiSchema.status(409)),
           ...refused,
         ],
       },
+    )
+      .annotate(HttpApi.ParseOptions, { onExcessProperty: "error" })
+      .annotate(HttpApi.HeadersParseOptions, {})
+      .annotateMerge(
+        summary(
+          "Replay a delivery: attempt it again, whatever its status, as another attempt of its own. Refused if its request's source now enforces verification and the request was never verified, or if routing removed its destination or moved it to the other sender, since it would go to its old address. With `expect`, refused with nothing sent if it changed since",
+        ),
+      ),
+    // The same path as `replay`, read: what a replay would do now.
+    HttpApiEndpoint.get(
+      "replayPlan",
+      "/environments/:environmentId/deliveries/:deliveryId/replay",
+      {
+        params: { environmentId: EnvironmentId, deliveryId: DeliveryId },
+        success: DeliveryReplayPlan,
+        error: [DeliveryNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
     ).annotateMerge(
       summary(
-        "Replay a delivery: attempt it again, whatever its status, as another attempt of its own. Refused if its request's source now enforces verification and the request was never verified. With `expect`, refused with nothing sent if it changed since",
+        "Read what replaying a delivery would do now, without doing it: the routing version, who sends it, its origin without path or query, whether that is another address than its last attempt went to, the delivery's status and attempts, and whether it would be refused. Send the version, status and attempts back as `expect` to replay only that",
       ),
     ),
     HttpApiEndpoint.post(
@@ -769,7 +800,7 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
       },
     ).annotateMerge(
       summary(
-        "Replay failed deliveries, newest first, up to 100 a call: call again with `before` set to `next` until it is null. Those whose source now enforces verification and were never verified stay failed, listed in `withheld`",
+        "Replay failed deliveries, newest first, up to 100 a call: call again with `before` set to `next` until it is null. Those whose source now enforces verification and were never verified stay failed, listed in `withheld`; those whose destination routing removed or moved to the other sender stay failed, listed in `moved`",
       ),
     ),
   )

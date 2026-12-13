@@ -24,7 +24,7 @@ import type { ListDeliveriesQuery } from "@durablehooks/delivery/application/Del
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import type { ReplayDeliveriesQuery } from "@durablehooks/delivery/application/ReplayedBatch";
 import type {
-  DeliveryExpectation,
+  DeliveryReplayExpectation,
   RequestExpectation,
 } from "@durablehooks/delivery/application/ReplayConditions";
 import type { IncomingRequest } from "@durablehooks/delivery/application/Requests";
@@ -62,7 +62,8 @@ import {
   CountQueryWire,
   DeliveriesQueryWire,
   DeliveriesWire,
-  DeliveryExpectationWire,
+  DeliveryReplayExpectationWire,
+  DeliveryReplayPlanWire,
   ReplayPlanWire,
   RequestExpectationWire,
   DeliveryCountWire,
@@ -138,7 +139,8 @@ const encodeReplayQuery = encode(ReplayQueryWire);
 const decodeReplayed = decode(ReplayedBatchWire);
 const decodeDeliveries = decode(DeliveriesWire);
 const decodeReplayPlan = decode(ReplayPlanWire);
-const encodeDeliveryExpectation = encode(DeliveryExpectationWire);
+const decodeDeliveryReplayPlan = decode(DeliveryReplayPlanWire);
+const encodeDeliveryExpectation = encode(DeliveryReplayExpectationWire);
 const encodeRequestExpectation = encode(RequestExpectationWire);
 const encodeSettledHours = encode(SettledHoursWire);
 const encodeTerms = encode(TermsWire);
@@ -341,23 +343,29 @@ export const make = <Stub extends EnvironmentStub>(
 
     /**
      * `by` is who asked, as `SetBy.ts` labels a caller. With `expect`,
-     * only if the delivery is still as the caller showed it.
+     * only if the delivery is still as the caller showed it, by a call of
+     * its own that an object from before it does not have: there it fails,
+     * sending nothing, instead of replaying what was not confirmed.
      */
     replayDelivery: (
       id: DeliveryId,
       by?: string,
-      expect?: DeliveryExpectation,
+      expect?: DeliveryReplayExpectation,
     ) =>
-      // Sent only when given, so an object from before it was passed is
-      // called exactly as it was.
       (expect === undefined
         ? reachable(stub.replayDelivery(id, by ?? null))
         : encodeDeliveryExpectation(expect).pipe(
             Effect.flatMap((wire) =>
-              reachable(stub.replayDelivery(id, by ?? null, wire)),
+              reachable(stub.replayDeliveryAsShown(id, by ?? null, wire)),
             ),
           )
       ).pipe(Effect.flatMap(decodeDelivery)),
+
+    /** What replaying a delivery would do now. */
+    deliveryReplayPlan: (id: DeliveryId) =>
+      reachable(stub.deliveryReplayPlan(id)).pipe(
+        Effect.flatMap(decodeDeliveryReplayPlan),
+      ),
 
     /** `by` is who asked, as `SetBy.ts` labels a caller. */
     cancelDelivery: (id: DeliveryId, by?: string) =>
@@ -376,7 +384,7 @@ export const make = <Stub extends EnvironmentStub>(
     /**
      * To `destination` only, or with `null` to every one routing gives.
      * With `expect`, only if routing and the deliveries are as the caller
-     * showed them (`replayPlan`).
+     * showed them (`replayPlan`), by a call of its own, as for a delivery.
      */
     replayRequest: (
       id: RequestId,
@@ -388,7 +396,9 @@ export const make = <Stub extends EnvironmentStub>(
         ? reachable(stub.replayRequest(id, destination, by ?? null))
         : encodeRequestExpectation(expect).pipe(
             Effect.flatMap((wire) =>
-              reachable(stub.replayRequest(id, destination, by ?? null, wire)),
+              reachable(
+                stub.replayRequestAsShown(id, destination, by ?? null, wire),
+              ),
             ),
           )
       ).pipe(Effect.flatMap(decodeDeliveries)),

@@ -580,11 +580,32 @@ test(
 
     // Replayed once its destination answers: one more attempt, delivered.
     fixed.add("cancel-one");
-    const replayed = yield* api.deliveries.replay({
-      params: { environmentId, deliveryId },
-      payload: undefined,
+    const { apiUrl } = yield* stack;
+    const url = `${apiUrl}/v1/environments/${environmentId}/deliveries/${deliveryId}/replay`;
+    // A malformed precondition must never become an unconditional send.
+    for (const body of [
+      "{",
+      '{"expect":null}',
+      '{"expec":{}}',
+      '{"expect":{"status":"cancelled","attemptCount":1,"routingVersio":1}}',
+    ]) {
+      const rejected = yield* Effect.promise(() =>
+        fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        }),
+      );
+      expect(rejected.status).toBe(400);
+    }
+    // The published CLI sends an empty POST, without a JSON payload.
+    const replayed = yield* Effect.promise(() =>
+      fetch(url, { method: "POST" }),
+    );
+    expect(replayed.status).toBe(200);
+    expect(yield* Effect.promise(() => replayed.json())).toMatchObject({
+      status: "pending",
     });
-    expect(replayed.status).toBe("pending");
     const delivered = yield* settled(deliveryId);
     expect(delivered.delivery.status).toBe("delivered");
     expect(delivered.attempts.map((attempt) => attempt.number)).toEqual([1, 2]);

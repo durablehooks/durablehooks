@@ -221,6 +221,7 @@ import { Listeners } from "@durablehooks/delivery/application/Listeners";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
 import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Replays } from "@durablehooks/delivery/application/Replays";
+import type { RequestExpectation } from "@durablehooks/delivery/application/ReplayConditions";
 import { routingChanged } from "@durablehooks/delivery/application/ReplayStale";
 import { Cancels } from "@durablehooks/delivery/application/Cancels";
 import {
@@ -348,7 +349,8 @@ import {
   ReceivedWire,
   RecordAttemptWire,
   DeliveriesWire,
-  DeliveryExpectationWire,
+  DeliveryReplayExpectationWire,
+  DeliveryReplayPlanWire,
   ReplayPlanWire,
   RequestExpectationWire,
   ReplayedBatchWire,
@@ -429,13 +431,9 @@ const decodeConnect = decode(ConnectWire);
 const decodeForce = decode(Schema.UndefinedOr(Schema.Boolean));
 const decodeReplayQuery = decode(ReplayQueryWire);
 const decodeDestinationName = decode(Schema.NullOr(Schema.String));
-/** Absent, or `null`, from a caller that showed nothing: not confirmed. */
-const decodeDeliveryExpectation = decode(
-  Schema.NullishOr(DeliveryExpectationWire),
-);
-const decodeRequestExpectation = decode(
-  Schema.NullishOr(RequestExpectationWire),
-);
+/** What a caller showed before a replay was confirmed: always given. */
+const decodeDeliveryExpectation = decode(DeliveryReplayExpectationWire);
+const decodeRequestExpectation = decode(RequestExpectationWire);
 const decodeSettledHours = decode(SettledHoursWire);
 /** Absent from a meter from before terms: nothing kept of them changes. */
 const decodeTerms = decode(Schema.UndefinedOr(TermsWire));
@@ -469,6 +467,7 @@ const encodePresence = encode(PresenceWire);
 const encodeReplayed = encode(ReplayedBatchWire);
 const encodeDeliveries = encode(DeliveriesWire);
 const encodeReplayPlan = encode(ReplayPlanWire);
+const encodeDeliveryReplayPlan = encode(DeliveryReplayPlanWire);
 const encodeSince = encode(SinceWire);
 const encodePausedSince = encode(PausedSinceWire);
 const encodeMeterHours = encode(MeterHoursWire);
@@ -656,9 +655,11 @@ const targetsOf = (definition: RoutingDefinition, source: string | null) =>
     : [];
 
 /**
- * The sources this routing enforces verification for: what a replay is
- * given to refuse a request that was never verified (`ReplayConditions`).
- * A source that only reports, or does not verify, is not among them.
+ * What a replay is given of this routing (`ReplayConditions`): the sources
+ * it enforces verification for, to refuse a request that was never
+ * verified (a source that only reports, or does not verify, is not among
+ * them), and every destination it has, to refuse a delivery that would
+ * not follow routing to where it points now.
  */
 const policyOf = (definition: RoutingDefinition) =>
   Effect.map(
@@ -669,7 +670,15 @@ const policyOf = (definition: RoutingDefinition) =>
           scheme?.mode === "enforce" ? [source] : [],
         ),
     ),
-    (each) => ({ enforced: each.flat() }),
+    (each) => ({
+      enforced: each.flat(),
+      destinations: Object.keys(definition.destinations)
+        .filter(isDestinationName)
+        .flatMap((name) => {
+          const target = definition.target(name);
+          return target === undefined ? [] : [deliveryTarget(target)];
+        }),
+    }),
   );
 
 /**
@@ -899,18 +908,23 @@ export const make = (options: Options) =>
       attempt: (_deliveryId: unknown, _attemptId: unknown) => gone,
       claimDelivery: (_id: unknown) => gone,
       recordAttempt: (_input: unknown) => gone,
-      replayDelivery: (_id: unknown, _by: unknown, _expect?: unknown) => gone,
+      replayDelivery: (_id: unknown, _by: unknown) => gone,
+      replayDeliveryAsShown: (_id: unknown, _by: unknown, _expect: unknown) =>
+        gone,
+      deliveryReplayPlan: (_id: unknown) => gone,
       cancelDelivery: (_id: unknown, _by: unknown) => gone,
       replayDeliveries: (_query: unknown, _by: unknown) => gone,
       listIssues: (_query: unknown) => gone,
       getIssue: (_id: unknown) => gone,
       acknowledgeIssue: (_id: unknown, _by: unknown) => gone,
       resolveIssue: (_id: unknown, _by: unknown) => gone,
-      replayRequest: (
+      replayRequest: (_id: unknown, _destination: unknown, _by: unknown) =>
+        gone,
+      replayRequestAsShown: (
         _id: unknown,
         _destination: unknown,
         _by: unknown,
-        _expect?: unknown,
+        _expect: unknown,
       ) => gone,
       replayPlan: (_id: unknown, _destination: unknown) => gone,
       applyRouting: (
@@ -1622,6 +1636,65 @@ export const make = (options: Options) =>
           };
         });
 
+    /**
+     * A request replayed to where routing sends its source now, or to the
+     * one destination named; with `expected`, only if routing is at the
+     * version shown and every delivery is as shown. The check and the
+     * write run at once (`atOnce`).
+     */
+    const replayRequestWith = <E>(
+      id: unknown,
+      destination: unknown,
+      by: unknown,
+      expectation: Effect.Effect<RequestExpectation | undefined, E>,
+    ) =>
+      published(
+        refuseIfPurged(
+          Effect.gen(function* () {
+            const requestId = yield* decodeRequestId(id);
+            const only = yield* decodeDestinationName(destination);
+            const asked = yield* decodeBy(by);
+            const expected = yield* expectation;
+            const replayed = yield* atOnce(
+              Effect.gen(function* () {
+                // Where the request goes now is routing's answer for the
+                // source it came from, as for a webhook received now.
+                const request = yield* requests.get(requestId);
+                const { version, definition } = yield* routing.current;
+                // Confirmed against another routing: what was shown may
+                // name a destination that now has another URL, or leave
+                // out one added since. Nothing is stored or sent.
+                if (
+                  expected !== undefined &&
+                  expected.routingVersion !== version
+                ) {
+                  return yield* routingChanged();
+                }
+                const targets = targetsOf(definition, request.source).filter(
+                  (target) => only === null || target.destination === only,
+                );
+                return yield* replays.replayRequest(
+                  {
+                    id: requestId,
+                    targets,
+                    policy: yield* policyOf(definition),
+                    ...(expected === undefined
+                      ? {}
+                      : { expect: expected.targets }),
+                  },
+                  asked,
+                );
+              }),
+            );
+            return yield* encodeDeliveries(replayed);
+          }).pipe(
+            // A delivery it created is counted, and nothing may
+            // follow to ask for the report: paused, it is not sent.
+            Effect.ensuring(counted),
+          ),
+        ),
+      );
+
     return {
       // The runtime's handlers for the relay socket, which only the runtime
       // calls. Not type-checked against anything: see `RelaySockets.ts`.
@@ -1975,7 +2048,30 @@ export const make = (options: Options) =>
             ),
           ),
         ),
-      replayDelivery: (id: unknown, by: unknown, expect?: unknown) =>
+      // Unconfirmed, as every caller from before confirming called it:
+      // still refused if unverified, or if it would not follow routing.
+      replayDelivery: (id: unknown, by: unknown) =>
+        published(
+          refuseIfPurged(
+            Effect.all([decodeDeliveryId(id), decodeBy(by)]).pipe(
+              Effect.flatMap(([delivery, asked]) =>
+                atOnce(
+                  Effect.gen(function* () {
+                    const { definition } = yield* routing.current;
+                    return yield* replays.replay(delivery, asked, {
+                      policy: yield* policyOf(definition),
+                    });
+                  }),
+                ),
+              ),
+              Effect.flatMap(encodeDelivery),
+            ),
+          ),
+        ),
+      // A call of its own, not an argument more: an object from before it
+      // has no such method, so a newer API's confirmed replay fails there
+      // with nothing sent rather than being replayed unchecked.
+      replayDeliveryAsShown: (id: unknown, by: unknown, expect: unknown) =>
         published(
           refuseIfPurged(
             Effect.all([
@@ -1986,10 +2082,22 @@ export const make = (options: Options) =>
               Effect.flatMap(([delivery, asked, expected]) =>
                 atOnce(
                   Effect.gen(function* () {
-                    const { definition } = yield* routing.current;
+                    const { version, definition } = yield* routing.current;
+                    // Shown where it would go under another routing: its
+                    // destination may point elsewhere now.
+                    if (
+                      expected.routingVersion !== undefined &&
+                      expected.routingVersion !== version
+                    ) {
+                      return yield* routingChanged();
+                    }
                     return yield* replays.replay(delivery, asked, {
                       policy: yield* policyOf(definition),
-                      expect: expected ?? undefined,
+                      expect: {
+                        status: expected.status,
+                        attemptCount: expected.attemptCount,
+                      },
+                      toLastAddress: expected.routingVersion === undefined,
                     });
                   }),
                 ),
@@ -1997,6 +2105,22 @@ export const make = (options: Options) =>
               Effect.flatMap(encodeDelivery),
             ),
           ),
+        ),
+      // Reading only: nothing is written, so it is not published.
+      deliveryReplayPlan: (id: unknown) =>
+        refuseIfPurged(
+          Effect.flatMap(decodeDeliveryId(id), (delivery) =>
+            atOnce(
+              Effect.gen(function* () {
+                const { version, definition } = yield* routing.current;
+                return yield* replays.planDelivery({
+                  id: delivery,
+                  routingVersion: version,
+                  policy: yield* policyOf(definition),
+                });
+              }),
+            ),
+          ).pipe(Effect.flatMap(encodeDeliveryReplayPlan)),
         ),
       // Paused or not: a person cleaning up. It counts nothing, so asks
       // for no usage wake-up.
@@ -2066,58 +2190,22 @@ export const make = (options: Options) =>
             ),
           ),
         ),
-      replayRequest: (
+      // Unconfirmed, as every caller from before confirming called it.
+      replayRequest: (id: unknown, destination: unknown, by: unknown) =>
+        replayRequestWith(id, destination, by, Effect.succeed(undefined)),
+      // Its own call, as `replayDeliveryAsShown` is: an object from before
+      // it refuses the call instead of replaying unchecked.
+      replayRequestAsShown: (
         id: unknown,
         destination: unknown,
         by: unknown,
-        expect?: unknown,
+        expect: unknown,
       ) =>
-        published(
-          refuseIfPurged(
-            Effect.gen(function* () {
-              const requestId = yield* decodeRequestId(id);
-              const only = yield* decodeDestinationName(destination);
-              const asked = yield* decodeBy(by);
-              const expected = yield* decodeRequestExpectation(expect);
-              const replayed = yield* atOnce(
-                Effect.gen(function* () {
-                  // Where the request goes now is routing's answer for the
-                  // source it came from, as for a webhook received now.
-                  const request = yield* requests.get(requestId);
-                  const { version, definition } = yield* routing.current;
-                  // Confirmed against another routing: what was shown may
-                  // name a destination that now has another URL, or leave
-                  // out one added since. Nothing is stored or sent.
-                  if (
-                    expected !== null &&
-                    expected !== undefined &&
-                    expected.routingVersion !== version
-                  ) {
-                    return yield* routingChanged();
-                  }
-                  const targets = targetsOf(definition, request.source).filter(
-                    (target) => only === null || target.destination === only,
-                  );
-                  return yield* replays.replayRequest(
-                    {
-                      id: requestId,
-                      targets,
-                      policy: yield* policyOf(definition),
-                      ...(expected === null || expected === undefined
-                        ? {}
-                        : { expect: expected.targets }),
-                    },
-                    asked,
-                  );
-                }),
-              );
-              return yield* encodeDeliveries(replayed);
-            }).pipe(
-              // A delivery it created is counted, and nothing may
-              // follow to ask for the report: paused, it is not sent.
-              Effect.ensuring(counted),
-            ),
-          ),
+        replayRequestWith(
+          id,
+          destination,
+          by,
+          decodeRequestExpectation(expect),
         ),
       // Reading only: nothing is written, so it is not published.
       replayPlan: (id: unknown, destination: unknown) =>

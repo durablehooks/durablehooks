@@ -48,5 +48,15 @@ export const ReplayedBatch = Schema.Struct({
   withheld: Schema.Array(DeliveryId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
+  /**
+   * The failed deliveries the batch left alone because they would not go
+   * where routing points their destination now: routing removed it, or
+   * moved it to the other sender (`DestinationMoved`), so a replay would
+   * reach their old address. They stay failed. Absent from an older
+   * server's answer, which reads as none.
+   */
+  moved: Schema.Array(DeliveryId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
 });
 export type ReplayedBatch = typeof ReplayedBatch.Type;

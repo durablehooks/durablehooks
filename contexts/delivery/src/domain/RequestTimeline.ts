@@ -295,8 +295,18 @@ export const Lane = Schema.Struct({
   via: DeliveryVia,
   status: DeliveryStatus,
   createdAt: Schema.DateTimeUtc,
-  /** How many attempts it has had, those folded away included. */
+  /**
+   * How many attempts it has drawn, those folded away included. A
+   * machine's delivery given up by the sweep is drawn as its end, not as
+   * an attempt, so this can be fewer than `attemptCount`.
+   */
   attempts: Schema.Int,
+  /**
+   * How many attempts the environment counts for it (`Delivery.attemptCount`):
+   * what a replay of it confirms. Absent from a timeline read from a
+   * server from before it was given.
+   */
+  attemptCount: Schema.optionalKey(Schema.Int),
   steps: Schema.Array(Step),
 });
 export type Lane = typeof Lane.Type;
@@ -852,6 +862,7 @@ const laneOf = (
     status: delivery.status,
     createdAt: delivery.createdAt,
     attempts: made,
+    attemptCount: delivery.attemptCount,
     steps: folded(steps),
   };
 };

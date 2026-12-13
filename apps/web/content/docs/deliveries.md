@@ -151,13 +151,13 @@ fails, the retries start again.
 
 - **One delivery:** on a request, beside the list or on its own page,
   choose one of its attempts on the timeline, and **Replay delivery** on
-  the attempt. A failed one is sent at once. One already delivered is
-  asked about first, naming the environment and the destination, since
-  your handler, which succeeded, runs again. Its latest attempt stays
-  shown while the replay runs and after, until you choose something
-  else.
+  the attempt. A failed delivery goes out immediately if its
+  address is unchanged. If the address changed or the delivery already
+  succeeded, review the destination name and its current origin or
+  `dh listen` before confirming. Choose **Cancel** to send nothing.
+  The latest attempt stays visible until you choose another.
 - **A whole request:** **Replay request** at the top of a request. Each of
-  its deliveries is sent again, and it gets a delivery to any destination
+  its current destinations gets the request, including any destination
   its source has been connected to since it arrived. So a webhook that came
   before its connection existed can still be delivered. Durablehooks asks
   first, listing each destination it would go to now, how it is reached
@@ -170,13 +170,22 @@ fails, the retries start again.
   billing alone.
 - **Every failed delivery:** **Replay N failed** on **Deliveries** replays
   the failed deliveries the **Destination** and **Created** filters name,
-  after it asks how many and where.
+  after it asks how many and where. The result counts deliveries skipped
+  because verification now blocks them or their destination changed
+  transport or was removed.
 
 A replay is signed afresh, as every attempt is. A webhook held because it
 failed its source's signature check has no deliveries and cannot be
 replayed, since a replay would deliver it round the check: once the
 source's secret is right, it is
 [checked again](/docs/verifying-signatures#checking-again) instead.
+
+Use `dh deliveries replay dlv_01... --dry-run` to preview a delivery.
+The preview sends nothing. A later CLI replay uses routing as it stands
+when you run it. If the destination was removed or switched between
+direct delivery and `dh listen`, Durablehooks refuses to replay the
+delivery to its old address. Restore the destination or send a new test
+event. A scheduled retry moves forward only if it is still due later.
 
 ### When something changed since you looked
 

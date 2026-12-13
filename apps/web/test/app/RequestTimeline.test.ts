@@ -20,6 +20,8 @@ import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
 import {
   CancelDelivery,
+  PlanDeliveryReplay,
+  PlanReplay,
   ReplayDelivery,
   RequestPageMessage,
   RequestPageNoDeps,
@@ -29,6 +31,7 @@ import { Failure } from "../../src/app/services/Failure.ts";
 import { AppRoute, type TimelineStep } from "../../src/app/routes.ts";
 import {
   deliveryId,
+  deliveryReplayPlan,
   environmentId,
   now,
   replayPlan,
@@ -625,11 +628,35 @@ describe("replaying from a failed delivery", () => {
   }
 });
 
+/**
+ * Where a replay of billing's delivery would go, as the environment
+ * answers the question's read: delivered, four attempts, as its lane
+ * shows it, unless said.
+ */
+const billingPlanned = (
+  options: Parameters<typeof deliveryReplayPlan>[1] & {
+    readonly status?: "pending" | "delivered" | "failed" | "cancelled";
+    readonly attemptCount?: number;
+  } = {},
+) =>
+  RequestPageMessage.SucceededPlanDeliveryReplay({
+    deliveryId: deliveryId(2),
+    plan: deliveryReplayPlan(
+      {
+        id: deliveryId(2),
+        destination: "billing",
+        status: options.status ?? "delivered",
+        attemptCount: options.attemptCount ?? 4,
+      },
+      options,
+    ),
+  });
+
 describe("replaying a delivery already delivered", () => {
   const dialog = HtmlLocator.role("alertdialog");
   const confirm = Locator.inside(
     dialog,
-    HtmlLocator.role("button", { name: "Replay delivery" }),
+    HtmlLocator.role("button", { name: "Replay to billing" }),
   );
   const replay = HtmlLocator.role("button", {
     name: "Replay delivery to billing",
@@ -653,14 +680,26 @@ describe("replaying a delivery already delivered", () => {
             .loaded("attempt", billingReplayAnswered());
           s.expect(attemptCard).toHaveText(/Attempt 4 of 4 to billing/);
 
-          // One press sends nothing: a 2xx was answered already.
-          s.click(replay).expectNone();
+          // One press sends nothing: a 2xx was answered already. Where it
+          // would go is read for the question, which says so meanwhile.
+          s.click(replay).expectExact(PlanDeliveryReplay);
+          s.expect(
+            Locator.inside(dialog, Locator.text("Reading where it goes now…")),
+          ).toExist();
+          s.expect(confirm).toBeAbsent();
+          s.resolve(PlanDeliveryReplay, billingPlanned());
           s.expect(
             Locator.inside(
               dialog,
               Locator.text("Replay the delivery to billing in production?"),
             ),
           ).toExist();
+          // Who gets it, by origin only.
+          s.expect(
+            Locator.inside(dialog, Locator.attr("data-destination", "billing")),
+          ).toHaveText(
+            /billing\s*https:\/\/billing\.example\.com\s*Delivered: handler runs again/,
+          );
           s.expect(
             Locator.inside(
               dialog,
@@ -677,10 +716,18 @@ describe("replaying a delivery already delivered", () => {
           ).expectNone();
           s.expect(dialog).toBeAbsent();
 
-          s.click(replay).expectNone();
+          s.click(replay).expectExact(PlanDeliveryReplay);
+          s.resolve(PlanDeliveryReplay, billingPlanned({ routingVersion: 8 }));
           s.click(confirm).expectExact(ReplayDelivery);
+          // Held to what was shown: the delivery, and the routing its
+          // recipient was read under.
           expect(s.pending[0]?.command.args).toMatchObject({
             deliveryId: deliveryId(2),
+            expect: {
+              status: "delivered",
+              attemptCount: 4,
+              routingVersion: 8,
+            },
           });
           s.keepPending(ReplayDelivery);
           s.expect(dialog).toBeAbsent();
@@ -708,7 +755,8 @@ describe("replaying a delivery already delivered", () => {
         });
         s.loaded("attempt", billingAnswered());
         s.expect(attemptCard).toHaveText(/Attempt 3 of 4 to billing/);
-        s.click(replay).expectNone();
+        s.click(replay).expectExact(PlanDeliveryReplay);
+        s.resolve(PlanDeliveryReplay, billingPlanned());
         s.expect(dialog).toExist();
         // Sent, the address's choice goes, and the delivery's latest
         // attempt is shown: the replay's outcome.
@@ -735,13 +783,27 @@ describe("replaying a delivery already delivered", () => {
           deliveryId: deliveryId(2),
         });
 
-        story.send(press).expectNone();
+        story
+          .send(press)
+          .expectExact(PlanDeliveryReplay)
+          .keepPending(PlanDeliveryReplay);
+        // Before where it goes is read, a confirm sends nothing: the read
+        // is all that is under way.
+        story.send(RequestPageMessage.ConfirmedReplayDelivery());
+        expect(story.pending).toHaveLength(1);
+        expect(story.model.replayDeliveryAsked).toBeNull();
+        // The read for the question gone is not a question asked.
+        story.resolve(PlanDeliveryReplay, billingPlanned());
+        expect(story.model.replayDeliveryAsked).toBeNull();
+
+        story.send(press).expectExact(PlanDeliveryReplay);
+        story.resolve(PlanDeliveryReplay, billingPlanned());
         story.send(RequestPageMessage.DismissedReplayDelivery()).expectNone();
         // The question gone, a confirm sends nothing.
         story.send(RequestPageMessage.ConfirmedReplayDelivery()).expectNone();
 
+        story.send(press).resolve(PlanDeliveryReplay, billingPlanned());
         story
-          .send(press)
           .send(RequestPageMessage.ConfirmedReplayDelivery())
           .expectExact(ReplayDelivery)
           .keepPending(ReplayDelivery);
@@ -762,7 +824,15 @@ describe("replaying a delivery already delivered", () => {
         story.loaded("timeline", billingReplayedTwice()).keepPending("attempt");
 
         // Asked, then Back to the page: the question is not asked again.
-        story.send(press);
+        const twice = billingReplayedTwice().lanes.find(
+          (lane) => lane.deliveryId === deliveryId(2),
+        );
+        story
+          .send(press)
+          .resolve(
+            PlanDeliveryReplay,
+            billingPlanned({ attemptCount: twice?.attempts ?? 0 }),
+          );
         // Asked about as shown: delivered, so a confirm sends that, and
         // the environment refuses it if it is no longer.
         expect(story.model.replayDeliveryAsked).toMatchObject({
@@ -814,6 +884,152 @@ describe("replaying a delivery already delivered", () => {
         s.loaded("attempt", billingAnswered());
         s.click(replay).expectExact(ReplayDelivery);
         s.expect(dialog).toBeAbsent();
+        // Sent at once, it is held to the address its last attempt went
+        // to: no routing version, since no recipient was shown.
+        expect(s.pending[0]?.command.args).toMatchObject({
+          expect: { status: "failed", attemptCount: 3 },
+        });
+        expect(s.pending[0]?.command.args).not.toHaveProperty(
+          "expect.routingVersion",
+        );
+        s.resolve(ReplayDelivery, Component.noop);
+      }),
+  );
+
+  it.effect(
+    "a failed delivery whose destination now points elsewhere sends nothing at once: the question says another handler gets it, and a confirm is held to what it showed",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(failedToBilling());
+        s.loaded("attempt", billingAnswered());
+        s.click(replay).expectExact(ReplayDelivery);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.AddressChangedReplayDelivery({
+            deliveryId: deliveryId(2),
+            shown: { status: "failed", attemptCount: 3 },
+          }),
+        );
+        s.expectExact(PlanDeliveryReplay);
+        s.resolve(
+          PlanDeliveryReplay,
+          billingPlanned({
+            status: "failed",
+            attemptCount: 3,
+            addressChanged: true,
+            routingVersion: 9,
+          }),
+        );
+        s.expect(
+          Locator.inside(
+            dialog,
+            Locator.text(
+              "billing points to a different address than its last attempt.",
+            ),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(dialog, Locator.attr("data-slot", "address-changed")),
+        ).toHaveText(
+          "Address changed since its last attempt: the replay goes to the new one",
+        );
+        // The replay is not under way while it is asked about.
+        s.expect(replay).toHaveAttribute("data-loading", false);
+        s.click(
+          Locator.inside(
+            dialog,
+            HtmlLocator.role("button", { name: "Replay to billing" }),
+          ),
+        ).expectExact(ReplayDelivery);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          expect: { status: "failed", attemptCount: 3, routingVersion: 9 },
+        });
+        s.resolve(ReplayDelivery, Component.noop);
+      }),
+  );
+
+  it.effect(
+    "a delivery the environment would refuse, its destination moved to dh listen, is said so with only Close, naming no address",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(billingReplayed());
+        s.loaded("attempt", billingReplayAnswered());
+        s.click(replay).expectExact(PlanDeliveryReplay);
+        s.resolve(
+          PlanDeliveryReplay,
+          billingPlanned({ refusal: "moved", via: "dispatch" }),
+        );
+        s.expect(
+          Locator.inside(
+            dialog,
+            Locator.text(
+              "Not replayed: billing now goes through dh listen, but the delivery to it was sent directly and would go to its old address. Switch billing back to direct delivery to replay it, or send a new event.",
+            ),
+          ),
+        ).toExist();
+        s.expect(confirm).toBeAbsent();
+        s.expect(
+          Locator.inside(dialog, HtmlLocator.role("button", { name: "Close" })),
+        ).toExist();
+        s.expectNone();
+      }),
+  );
+
+  it.effect(
+    "a delivery that changed between the press and the read is not asked about: why is said once, and a press on another clears it",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(RequestPageNoDeps, props());
+        story
+          .loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", billingReplayed())
+          .keepPending("attempt");
+        story
+          .send(
+            RequestPageMessage.ClickedReplayDelivery({
+              deliveryId: deliveryId(2),
+            }),
+          )
+          .resolve(PlanDeliveryReplay, billingPlanned({ attemptCount: 5 }));
+        expect(story.model.replayDeliveryAsked).toBeNull();
+        expect(story.model.deliveryError).toEqual({
+          deliveryId: deliveryId(2),
+          message:
+            "Nothing was sent: the delivery changed since you looked. Review it, then replay again.",
+        });
+        // Replay request asked next: the delivery's refusal goes, so two
+        // stale messages are never stacked.
+        story.send(RequestPageMessage.ClickedReplayRequest()).resolve(
+          PlanReplay,
+          RequestPageMessage.FailedPlanReplay({
+            requestId: requestId(1),
+            message: "Offline",
+          }),
+        );
+        expect(story.model.deliveryError).toBeNull();
+      }),
+  );
+
+  it.effect(
+    "a machine's delivery given up with no attempt drawn is confirmed with the attempt the environment counts",
+    () =>
+      Effect.gen(function* () {
+        const counted = failedToBilling();
+        const s = yield* open(
+          new Timeline({
+            ...counted,
+            lanes: counted.lanes.map((lane) =>
+              lane.deliveryId === deliveryId(2)
+                ? { ...lane, attemptCount: 4 }
+                : lane,
+            ),
+          }),
+        );
+        s.loaded("attempt", billingAnswered());
+        s.click(replay).expectExact(ReplayDelivery);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          expect: { status: "failed", attemptCount: 4 },
+        });
         s.resolve(ReplayDelivery, Component.noop);
       }),
   );
@@ -902,8 +1118,16 @@ describe("replaying one of two failed deliveries", () => {
         );
         s.expect(attemptCard).toHaveText(/Attempt 4 of 4 to billing/);
         s.expect(replayBilling).toHaveAttribute("data-loading", false);
-        s.click(replayBilling).expectNone();
+        // Delivered, it asks: where it would go is read for the question.
+        s.click(replayBilling).expectExact(PlanDeliveryReplay);
         s.expect(HtmlLocator.role("alertdialog")).toExist();
+        s.resolve(
+          PlanDeliveryReplay,
+          RequestPageMessage.FailedPlanDeliveryReplay({
+            deliveryId: deliveryId(2),
+            message: "Durablehooks could not be reached. Try again.",
+          }),
+        );
       }),
   );
 
@@ -941,8 +1165,16 @@ describe("replaying one of two failed deliveries", () => {
         );
         s.expect(attemptCard).toHaveText(/Attempt 4 of 4 to billing/);
         s.expect(replayBilling).toHaveAttribute("data-loading", false);
-        s.click(replayBilling).expectNone();
+        // Delivered, it asks: where it would go is read for the question.
+        s.click(replayBilling).expectExact(PlanDeliveryReplay);
         s.expect(HtmlLocator.role("alertdialog")).toExist();
+        s.resolve(
+          PlanDeliveryReplay,
+          RequestPageMessage.FailedPlanDeliveryReplay({
+            deliveryId: deliveryId(2),
+            message: "Durablehooks could not be reached. Try again.",
+          }),
+        );
       }),
   );
 
@@ -1007,8 +1239,16 @@ describe("replaying one of two failed deliveries", () => {
         );
         s.expect(attemptCard).toHaveText(/Attempt 3 of 3 to billing/);
         s.expect(replayBilling).toHaveAttribute("data-loading", false);
-        s.click(replayBilling).expectNone();
+        // Delivered, it asks: where it would go is read for the question.
+        s.click(replayBilling).expectExact(PlanDeliveryReplay);
         s.expect(HtmlLocator.role("alertdialog")).toExist();
+        s.resolve(
+          PlanDeliveryReplay,
+          RequestPageMessage.FailedPlanDeliveryReplay({
+            deliveryId: deliveryId(2),
+            message: "Durablehooks could not be reached. Try again.",
+          }),
+        );
       }),
   );
 
@@ -1071,8 +1311,16 @@ describe("replaying one of two failed deliveries", () => {
           billingRetryAnswered(204),
         );
         s.expect(replayBilling).toHaveAttribute("data-loading", false);
-        s.click(replayBilling).expectNone();
+        // Delivered, it asks: where it would go is read for the question.
+        s.click(replayBilling).expectExact(PlanDeliveryReplay);
         s.expect(HtmlLocator.role("alertdialog")).toExist();
+        s.resolve(
+          PlanDeliveryReplay,
+          RequestPageMessage.FailedPlanDeliveryReplay({
+            deliveryId: deliveryId(2),
+            message: "Durablehooks could not be reached. Try again.",
+          }),
+        );
       }),
   );
 

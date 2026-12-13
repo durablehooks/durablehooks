@@ -13,6 +13,7 @@ import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { it } from "@durablehooks/testing/it";
+import { HtmlCommand } from "@effect/ui/html";
 import { Component } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Scene, Story } from "@effect/ui/testing";
@@ -40,6 +41,7 @@ import {
   SetupReplay,
   SetupReplayNoDeps,
   ReplayMessage,
+  PlanRetry,
   RetryDelivery,
 } from "../../src/app/pages/setup/SetupReplay.ts";
 import { catalogue } from "@durablehooks/api/Providers";
@@ -55,6 +57,7 @@ import {
   request,
   requestId,
   routing,
+  deliveryReplayPlan,
 } from "./fixtures.ts";
 import { failures, verdict } from "./verdicts.ts";
 
@@ -880,6 +883,24 @@ describe("fixing a failed first delivery", () => {
         s.expect(status("deliver")).toHaveText("Waiting for a delivery…");
       }),
   );
+  it.effect("a later failure cannot replace the attempt being confirmed", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SetupReplayNoDeps, {
+        ...details,
+        destination: "app",
+      });
+      s.click(replay).expectExact(PlanRetry);
+      s.resolve(
+        PlanRetry,
+        ReplayMessage.Planned({ plan: deliveryReplayPlan(failed) }),
+      );
+      s.resolve(HtmlCommand.Focus, { found: true });
+      s.props((props) => ({ ...props, attempts: details.attempts + 1 }));
+      s.click(confirm).expectNone();
+      s.expect(confirm).toBeAbsent();
+      s.expect(HtmlLocator.role("alert")).toHaveText(/delivery changed/);
+    }),
+  );
   it.effect(
     "confirms a single delivery, supports cancel and explains a failed replay",
     () =>
@@ -888,25 +909,25 @@ describe("fixing a failed first delivery", () => {
           ...details,
           destination: "app",
         });
-        s.click(replay).expectNone();
+        const plan = deliveryReplayPlan(failed);
+        s.click(replay).expectExact(PlanRetry);
+        s.resolve(PlanRetry, ReplayMessage.Planned({ plan }));
+        s.resolve(HtmlCommand.Focus, { found: true });
         s.expect(confirm).toExist();
-        // Where it goes is decided when it is sent: the destination's URL
-        // then, or the one it last had if routing dropped it or moved it to
-        // the other sender. Never a URL shown, and never "at send time"
-        // alone, which a removed destination would contradict.
         const said = Locator.attr("data-slot", "replay-question");
-        s.expect(said).toHaveText(
-          /Sent to its current URL, or its last one if app was removed or moved to or from dh listen\./,
-        );
+        s.expect(said).toHaveText(/Sent to https:\/\/app\.example\.com/);
         s.expect(said).toHaveText(/Your app may repeat an action\./);
-        s.expect(Locator.text("send time")).toBeAbsent();
-        s.expect(Locator.text("https://")).toBeAbsent();
         s.expect(Locator.text(details.environmentId)).toExist();
         s.click(HtmlLocator.role("button", { name: "Cancel" })).expectNone();
         s.expect(confirm).toBeAbsent();
-        s.click(replay);
+        s.click(replay).expectExact(PlanRetry);
+        s.resolve(PlanRetry, ReplayMessage.Planned({ plan }));
+        s.resolve(HtmlCommand.Focus, { found: true });
         s.click(confirm).expectExact(RetryDelivery);
-        expect(s.pending[0]?.command.args).toEqual(details);
+        expect(s.pending[0]?.command.args).toEqual({
+          ...details,
+          routingVersion: plan.routingVersion,
+        });
         s.resolve(
           RetryDelivery,
           ReplayMessage.Failed({ message: "Already retrying." }),
@@ -994,6 +1015,7 @@ describe("replaying once connected", () => {
       expect(s.pending[0]?.command.args).toEqual({
         environmentId,
         requestId: requestId(1),
+        destination: "app",
         pushed: true,
       });
       s.resolve(
@@ -1093,6 +1115,7 @@ describe("replaying once connected", () => {
           expect(s.pending[0]?.command.args).toEqual({
             environmentId,
             requestId: requestId(1),
+            destination: "app",
             pushed: true,
           });
           s.resolve(ReplayFirstRequest, SetupPageMessage.SucceededReplay());
