@@ -5,6 +5,7 @@
 import { expect } from "bun:test";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { Take, Outcome, UpFrame } from "@durablehooks/api/Relay";
 import { DirectoryWorker } from "@durablehooks/environment/DirectoryWorker";
@@ -159,7 +160,7 @@ const queued = (id: string) =>
   });
 
 test(
-  "revocation during Take withholds the claimed job",
+  "revocation during Take withholds the job",
   Effect.gen(function* () {
     const socket = yield* queued("env_00000000000000000000000006");
     expect((yield* socket.closed).code).toBe(1001);
@@ -176,6 +177,24 @@ test(
     const job = yield* socket.nextFrame;
     if (job._tag !== "Job") return yield* Effect.die(new Error("expected job"));
     expect((yield* Stack.probe(directory, "/offline")).status).toBe(204);
+    const missing = DeliveryId.make("dlv_01M8F0TE5CYABT9AWXMDS4RYV2");
+    yield* socket.send(
+      Schema.encodeSync(UpFrame)(
+        new Outcome({
+          deliveryId: missing,
+          durationMillis: 7,
+          outcome: new Responded({
+            status: 204,
+            contentType: null,
+            bodyExcerpt: new Uint8Array(),
+          }),
+        }),
+      ),
+    );
+    expect(yield* socket.nextFrame).toEqual({
+      _tag: "Forgotten",
+      deliveryId: missing,
+    });
     yield* socket.send(
       Schema.encodeSync(UpFrame)(
         new Outcome({
@@ -196,6 +215,19 @@ test(
     yield* socket.send(Schema.encodeSync(UpFrame)(new Take({})));
     expect((yield* socket.closed).code).toBe(1001);
     expect(yield* socket.pending).toEqual([]);
+  }).pipe(Effect.scoped),
+  Stack.timeout,
+);
+
+test(
+  "a directory failure before handoff leaves the job for a legacy reconnect",
+  Effect.gen(function* () {
+    const id = "env_00000000000000000000000008";
+    const original = yield* queued(id);
+    expect((yield* original.closed).code).toBe(1001);
+    expect(yield* original.pending).toEqual([]);
+    const next = yield* take(id);
+    expect((yield* next.nextFrame)._tag).toBe("Job");
   }).pipe(Effect.scoped),
   Stack.timeout,
 );

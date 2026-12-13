@@ -12,6 +12,7 @@ let pending = false;
 let checks = 0;
 let online = true;
 let admissions = 0;
+let recoverable = 0;
 export default DirectoryWorker.make(
   { main: import.meta.url },
   Effect.succeed({
@@ -32,6 +33,11 @@ export default DirectoryWorker.make(
           // Admit storage and the initial Take, revoke before handoff.
           return HttpServerResponse.empty({
             status: ++admissions <= 2 ? 204 : 404,
+          });
+        case "/env_00000000000000000000000008":
+          // Only the first handoff's final directory check fails.
+          return HttpServerResponse.empty({
+            status: ++recoverable === 3 ? 503 : 204,
           });
         case "/env_00000000000000000000000007":
           return HttpServerResponse.empty({ status: 404 });

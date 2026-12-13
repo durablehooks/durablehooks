@@ -117,10 +117,13 @@ export class Deliveries extends Context.Service<
       SigningUnavailable | PersistenceError
     >;
 
-    /** A legacy listener can safely take only a delivery with no prior hand-out. */
-    readonly takeLegacy: Effect.Effect<
+    /** Recheck the listener after signing, before consuming any claim. */
+    readonly takeForListener: <E>(
+      claims: boolean,
+      authorize: Effect.Effect<void, E>,
+    ) => Effect.Effect<
       Option.Option<DispatchJob>,
-      SigningUnavailable | PersistenceError | ListenerUpgradeRequired
+      SigningUnavailable | PersistenceError | ListenerUpgradeRequired | E
     >;
 
     /** A legacy listener needs an upgrade and has no more active jobs to finish. */
@@ -217,10 +220,11 @@ export class Deliveries extends Context.Service<
        * longer as it was read (another hand-out claimed it, an attempt or a
        * replay landed) or the environment was paused meanwhile.
        */
-      const handOut = Effect.fnUntraced(function* (
+      const handOut = Effect.fnUntraced(function* <E>(
         { delivery: found, lastClaim }: WithClaim,
         now: DateTime.Utc,
         claimId: ClaimId.ClaimId | null,
+        authorize: Effect.Effect<void, E>,
       ) {
         const request = yield* requests.findById(found.requestId);
         if (Option.isNone(request)) {
@@ -233,6 +237,9 @@ export class Deliveries extends Context.Service<
           request: request.value,
           at: now,
         });
+        // A refused handoff must never consume a lease or the one legacy
+        // handout. Recheck mutable local state after the remote call.
+        yield* authorize;
         if (yield* paused) {
           return Option.none<DispatchJob>();
         }
@@ -310,7 +317,7 @@ export class Deliveries extends Context.Service<
         ) {
           return Option.none<DispatchJob>();
         }
-        return yield* handOut(found.value, now, yield* nextClaim);
+        return yield* handOut(found.value, now, yield* nextClaim, Effect.void);
       });
 
       /**
@@ -320,8 +327,9 @@ export class Deliveries extends Context.Service<
        */
       const takeTries = 3;
 
-      const takeFor = <E>(
+      const takeFor = <E, A>(
         identify: (row: WithClaim) => Effect.Effect<ClaimId.ClaimId | null, E>,
+        authorize: Effect.Effect<void, A>,
       ) =>
         Effect.gen(function* () {
           for (let tried = 0; tried < takeTries; tried++) {
@@ -343,6 +351,7 @@ export class Deliveries extends Context.Service<
               found.value,
               now,
               yield* identify(found.value),
+              authorize,
             );
             if (Option.isSome(job)) {
               return job;
@@ -351,14 +360,13 @@ export class Deliveries extends Context.Service<
           return Option.none<DispatchJob>();
         }).pipe(Effect.withSpan("Deliveries.take"));
 
-      const take = takeFor(() => nextClaim);
+      const take = takeFor(() => nextClaim, Effect.void);
       // A legacy Outcome names only the delivery. Never grant a second
       // such hand-out, even after cancellation, replay or a cold start.
-      const takeLegacy = takeFor(({ lastClaim }) =>
+      const legacy = ({ lastClaim }: WithClaim) =>
         lastClaim === "fresh"
           ? Effect.succeed(null)
-          : Effect.fail(new ListenerUpgradeRequired({})),
-      );
+          : Effect.fail(new ListenerUpgradeRequired({}));
 
       // Older listeners pipeline Takes. Closing on the first refusal would
       // interrupt unrelated HTTP requests. Leases survive a reconnect or
@@ -433,7 +441,8 @@ export class Deliveries extends Context.Service<
       return Deliveries.of({
         claim,
         take,
-        takeLegacy,
+        takeForListener: (claims, authorize) =>
+          takeFor(claims ? () => nextClaim : legacy, authorize),
         legacyUpgradeReady,
         recordAttempt,
       });

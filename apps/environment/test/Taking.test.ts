@@ -602,6 +602,21 @@ it.effect(
       yield* socket.nextFrame;
       const job = yield* takeJob(socket, true);
       online = false;
+      const unknown = "dlv_01M8F0TE5CYABT9AWXMDS4RYV2" as DeliveryId;
+      yield* socket.send(outcomeFor(unknown, ok, 42, job.claimId));
+      expect(yield* socket.nextFrame).toEqual({
+        _tag: "Forgotten",
+        deliveryId: unknown,
+        claimId: job.claimId,
+      });
+      yield* socket.send(outcomeFor(job.deliveryId));
+      expect(yield* socket.nextFrame).toEqual({
+        _tag: "Forgotten",
+        deliveryId: job.deliveryId,
+      });
+      expect(
+        (yield* h.client.getDelivery(job.deliveryId)).delivery.status,
+      ).toBe("pending");
       yield* socket.send(outcomeFor(job.deliveryId, ok, 42, job.claimId));
       expect(
         (yield* h.client.getDelivery(job.deliveryId)).delivery.status,
@@ -613,38 +628,51 @@ it.effect(
     }),
 );
 
-for (const mode of ["revoked", "unmatched"] as const) {
-  it.effect(`no settlement or acknowledgement when the claim is ${mode}`, () =>
-    Effect.gen(function* () {
-      let online = true;
-      const h = yield* setUp({
-        directoryAccess: () =>
-          online || mode === "revoked"
-            ? Effect.succeed(online)
-            : Effect.fail(
-                new PersistenceError({
-                  operation: "directory",
-                  cause: "offline",
-                }),
-              ),
-      });
-      yield* h.receive("/stripe");
-      const socket = yield* listen(h);
-      const job = yield* takeJob(socket, true);
-      online = false;
-      yield* socket.send(
-        outcomeFor(
-          job.deliveryId,
-          ok,
-          42,
-          mode === "revoked" ? job.claimId : undefined,
-        ),
-      );
-      expect(
-        (yield* h.client.getDelivery(job.deliveryId)).delivery.status,
-      ).toBe("pending");
-      expect(socket.closed()?.code).toBe(1001);
-      expect(socket.pending()).toEqual([]);
-    }),
+it.effect("explicit revocation blocks even a matching claim", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const h = yield* setUp({ directoryAccess: () => Effect.succeed(allowed) });
+    yield* h.receive("/stripe");
+    const socket = yield* listen(h);
+    const job = yield* takeJob(socket, true);
+    allowed = false;
+    yield* socket.send(outcomeFor(job.deliveryId, ok, 42, job.claimId));
+    expect((yield* h.client.getDelivery(job.deliveryId)).delivery.status).toBe(
+      "pending",
+    );
+    expect(socket.closed()?.code).toBe(1001);
+    expect(socket.pending()).toEqual([]);
+  }),
+);
+
+for (const claims of [true, undefined] as const) {
+  it.effect(
+    `a refused ${claims ? "claim-aware" : "legacy"} handoff is immediately available on reconnect`,
+    () =>
+      Effect.gen(function* () {
+        let checks = 0;
+        const h = yield* setUp({
+          directoryAccess: () =>
+            ++checks === 3
+              ? Effect.fail(
+                  new PersistenceError({
+                    operation: "directory",
+                    cause: "offline",
+                  }),
+                )
+              : Effect.succeed(true),
+        });
+        const received = yield* h.receive("/stripe");
+        const socket = yield* listen(h);
+        yield* socket.send(encodeUp(new Take({ claims })));
+        expect(socket.closed()?.code).toBe(1001);
+        expect(socket.pending()).toEqual([]);
+        const id = received.deliveries[0]!;
+        expect(
+          (yield* h.client.getDelivery(id)).delivery.claimedUntil,
+        ).toBeNull();
+        const next = yield* listen(h);
+        expect((yield* takeJob(next, claims)).deliveryId).toBe(id);
+      }),
   );
 }

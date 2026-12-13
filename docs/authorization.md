@@ -649,8 +649,9 @@ An absent row returns 404 and a failed lookup returns 503.
 EnvironmentHost uses a private Directory Worker with no public route.
 The host can check an environment ID for existence but has no Control
 database binding. The host records the ID from the API-authorized relay
-path on upgrade. It checks before a listener claims work, again before
-sending a claimed job, and before sending each watcher page or announcing
+path on upgrade. It checks when a listener asks for work and again after
+signing, before persisting the claim. A refusal consumes no lease or
+legacy handoff. It also checks before sending each watcher page or announcing
 a listener change. Each check costs a service call and a directory read,
 with a one-second timeout. Runtime heartbeats need no read.
 
@@ -658,7 +659,9 @@ A missing ID or row closes the socket. An outage also closes watchers
 and blocks new claims. A listener can still settle an existing matching
 claim during an outage so that a completed HTTP call is not repeated
 solely because its acknowledgement was lost. No new job is sent on
-that authority. An explicit revocation overrides this exception.
+that authority. Missing and superseded reports receive only their submitted
+IDs in `Forgotten`, so the listener can discard them and finish its other
+reports. An explicit revocation overrides this exception.
 
 The final directory read is the admission point. Control, object storage
 and socket sends do not share a transaction. An operation that passes

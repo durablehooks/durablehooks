@@ -93,6 +93,11 @@ import {
 import type { ObjectSockets, Socket } from "./ObjectSockets.ts";
 import { principalHeader, PrincipalHeader } from "./PrincipalHeader.ts";
 
+class HandoffRefused extends Schema.TaggedError<HandoffRefused>()(
+  "HandoffRefused",
+  {},
+) {}
+
 const encodeDown = Schema.encodeSync(DownFrame);
 const decodeUp = Schema.decodeUnknownOption(UpFrame);
 const decodeConnect = Schema.decodeUnknownOption(Connect);
@@ -244,7 +249,14 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
       return yield* Effect.logInfo("relay: a Take from a socket not listening");
     }
     const deliveries = yield* Deliveries;
-    const job = yield* (claims ? deliveries.take : deliveries.takeLegacy).pipe(
+    const authorize = Effect.gen(function* () {
+      if ((yield* access) !== "active" || !(yield* isListener(socket)))
+        return yield* new HandoffRefused({});
+    });
+    const job = yield* deliveries.takeForListener(claims, authorize).pipe(
+      Effect.catchTag("HandoffRefused", () =>
+        Effect.succeed("refused" as const),
+      ),
       Effect.catchTag("ListenerUpgradeRequired", () =>
         Effect.map(deliveries.legacyUpgradeReady, (ready) =>
           ready ? ("upgrade" as const) : Option.none(),
@@ -265,9 +277,7 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
         "Update dh to take a delivery again.",
       );
     }
-    // Selecting, signing and claiming work can yield. Check again at
-    // handoff so a revocation during those steps cannot expose a payload.
-    if (Option.isSome(job) && (yield* access) !== "active")
+    if (job === "refused")
       return yield* close(socket, 1001, "Environment unavailable.");
     yield* send(
       socket,
@@ -335,9 +345,16 @@ export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
     // retried. recordAttempt checks the outstanding claim atomically.
     // Do not disclose unrelated delivery state or offer additional work.
     if (settlementOnly) {
-      if (answer?._tag === "Settled" && !answer.ignored)
-        return yield* send(socket, answer);
-      return yield* close(socket, 1001, "Environment unavailable.");
+      // Only a failed write needs a retry. For stale reports echo just
+      // the submitted IDs so the machine can discard them and keep draining.
+      if (answer === undefined)
+        return yield* close(socket, 1001, "Environment unavailable.");
+      return yield* send(
+        socket,
+        answer._tag === "Settled" && !answer.ignored
+          ? answer
+          : new Forgotten({ deliveryId: reported.deliveryId, ...correlation }),
+      );
     }
     if (answer !== undefined) {
       yield* send(socket, answer);
