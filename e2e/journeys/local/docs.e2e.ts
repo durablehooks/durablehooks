@@ -67,6 +67,10 @@ test("a reader searches the docs and copies a command", async ({
   await expect
     .poll(() => browser.evaluate(() => navigator.clipboard.readText()))
     .toBe(command);
+  await screen.getByRole("button", "Copy Markdown").tap();
+  await expect
+    .poll(() => browser.evaluate(() => navigator.clipboard.readText()))
+    .toContain("## Install the CLI");
 });
 
 test("the home page leads to a local test or a copyable agent prompt without signing in", async ({

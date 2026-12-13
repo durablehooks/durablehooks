@@ -7,7 +7,7 @@ description: Replaying with the Durablehooks CLI.
 dh deliveries replay dlv_01...          # one delivery, whatever became of it
 dh deliveries replay --failed           # every failed delivery
 dh deliveries replay --failed --destination app --since 24h
-dh deliveries cancel dlv_01...          # a pending delivery, never attempted again
+dh deliveries cancel dlv_01...          # stop automatic attempts until you replay it
 dh requests replay req_01...            # to every destination its source goes to now
 dh requests replay req_01... --destination app
 ```

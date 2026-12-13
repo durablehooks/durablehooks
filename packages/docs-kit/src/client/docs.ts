@@ -353,12 +353,25 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(
   const copyPage = async () => {
     button.disabled = true;
     try {
-      const response = await fetch(path, {
-        mode: "same-origin",
-        credentials: "omit",
-      });
-      if (!response.ok) throw new Error("Markdown unavailable");
-      await navigator.clipboard.writeText(await response.text());
+      const markdown = async () => {
+        const response = await fetch(path, {
+          mode: "same-origin",
+          credentials: "omit",
+        });
+        if (!response.ok) throw new Error("Markdown unavailable");
+        return response.text();
+      };
+      // WebKit needs write() within the click, before the network round trip.
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+        const text = markdown().then(
+          (body) => new Blob([body], { type: "text/plain" }),
+        );
+        await navigator.clipboard.write([
+          new ClipboardItem({ "text/plain": text }),
+        ]);
+      } else {
+        await navigator.clipboard.writeText(await markdown());
+      }
       button.textContent = "Copied";
     } catch {
       button.textContent = "Use View source";

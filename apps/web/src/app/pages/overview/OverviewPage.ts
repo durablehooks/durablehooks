@@ -679,8 +679,8 @@ export const OverviewPageNoDeps = Html.component({
           }),
         Stat(h, {
           label: "Median response",
-          // Two by two below `md`: with Held, the fifth figure fills its row.
-          class: cn(withHeld && "max-md:col-span-2"),
+          // Two by two below `md`: without Held, the fifth figure fills its row.
+          class: cn(!withHeld && "max-md:col-span-2"),
           value:
             activity.responseMillis === null
               ? "—"

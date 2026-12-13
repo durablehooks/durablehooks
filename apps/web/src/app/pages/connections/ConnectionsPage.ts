@@ -896,7 +896,8 @@ export const ConnectionsPageNoDeps = Html.component({
         ) ?? null;
       const health = healthOf(name);
       const state = stateOf(health);
-      const totals = health && DestinationHealth.deliveredOf(health);
+      const totals =
+        health && !retryingMore ? DestinationHealth.deliveredOf(health) : null;
       const url = destination?.url ?? "";
       // Where it is, and how it is reached where that is not as usual:
       // which sources go there is the map's lines, and its health the

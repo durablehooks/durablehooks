@@ -22,7 +22,10 @@ selected (`null` for the local stack).
 
 With no flag, commands go to the API `dh login` signed in to, else to
 Durablehooks itself. `dh use local` goes to the stack on this machine until
-`dh use` names an environment again, keeping your session to go back to.
+you select another environment. It keeps your sessions. After `dh use local`,
+`dh use staging` uses the only saved session if there is one. With multiple
+sessions it defaults to Durablehooks. To choose a specific API, run
+`dh use staging --api-url https://api.example.com`. Check the API it prints.
 `localhost`, `127.0.0.1` and `[::1]` on its port are all that same stack.
 To develop against your own app, use your
 [local environment](/docs/local-development) and `dh listen` instead.

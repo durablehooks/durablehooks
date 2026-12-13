@@ -1437,6 +1437,28 @@ describe("ConnectionsPage", () => {
     );
 
   it.effect(
+    "withholds the delivered percentage when pending counts are incomplete",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(false);
+        s.loaded("routing", routing());
+        const destinations = [
+          {
+            destination: "billing",
+            delivered: 1,
+            failed: 0,
+            retried: 0,
+            lastAttempt: null,
+          },
+        ];
+        s.loaded("activity", activity({ destinations }));
+        s.expect(Locator.text("100%")).toExist();
+        s.loaded("activity", activity({ destinations, retryingMore: true }));
+        s.expect(Locator.text("100%")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
     "says no number of retries for a destination a machine sends to, which is never retried",
     () =>
       Effect.gen(function* () {

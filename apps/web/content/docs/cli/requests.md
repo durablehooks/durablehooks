@@ -82,6 +82,8 @@ it stops before the oldest, it ends with how many it searched and the
 `--json` the page is the API's, with `searched` (`rows`, and `until`,
 `null` once the oldest was reached).
 
-A list shows up to 100 with `--limit`, and the next page with `--before`
-and the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.
+Use `--limit` to list up to 100 items. For an unfiltered list, pass the last
+ID shown to `--before`. For a search, use the cursor printed after
+`More: --before`, even when the page has no matches.
+`--since` takes `90m`, `24h`, `7d` and the like.
 `dh requests ls` and `dh deliveries ls` are the same as `list`.

@@ -9,12 +9,13 @@ permissions. To prepare a verified source and register it yourself, run
 ```sh
 dh connect polar --source sales --url https://example.com/billing
 dh secrets set sales
-dh trigger sales subscription.active
+dh trigger sales subscription.active --hosted
 ```
 
 Between the first and second commands, add the URL and selected events
 at the provider. Enter the endpoint signing secret at the hidden prompt.
-The last command sends a signed example to your app.
+The last command sends a signed example through the selected API, even
+when the current directory contains a local development project.
 
 To register a webhook, choose the hosted environment first. Check
 `dh providers` for browser approval. Each command prints a private link
