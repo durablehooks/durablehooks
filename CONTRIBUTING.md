@@ -379,22 +379,54 @@ domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 `prod`'s sign-up is closed: only an operator, an address an operator let
 in from the control plane, and an address a workspace invited may make an
 account. It opens to anyone only with `DURABLEHOOKS_SIGNUP_OPEN=true`,
-which `deploy.yml` reads from the `production` environment's variable of
-that name and passes as `false` when it is unset. It is read when the
-stack is built, so opening or closing it takes a deploy:
+which the Deploy step of `deploy.yml` reads as
+`vars.DURABLEHOOKS_SIGNUP_OPEN` and passes as `false` when no variable of
+that name reaches it. It is read when the stack is built, so opening or
+closing it takes a deploy.
+
+Set it in one place only: the `production` environment's variable.
+GitHub fills `vars` from the organization, the repository and the
+environment, and when more than one has the name the environment's wins
+(docs.github.com, "Configuration variable precedence"). So a repository
+or organization variable of this name would open `prod` whenever the
+environment has none. Neither should ever have one. Check all three before
+opening or closing, and expect at most the environment's:
+
+```bash
+gh variable list --env production --repo durablehooks/durablehooks
+gh variable list --repo durablehooks/durablehooks
+gh api repos/durablehooks/durablehooks/actions/organization-variables --jq '.variables[].name'
+```
+
+To open it, plan the rollback first (below), then:
 
 ```bash
 gh variable set DURABLEHOOKS_SIGNUP_OPEN --env production --body true --repo durablehooks/durablehooks
 gh workflow run deploy.yml --ref main --repo durablehooks/durablehooks
 ```
 
-To close it, set the variable to `false`, or delete it, and run the
-deploy again:
+To close it, set the environment's variable to `false` and deploy again.
+Do not delete it: an explicit `false` in the environment outranks any
+repository or organization variable, while a deleted one lets either
+through.
 
 ```bash
-gh variable delete DURABLEHOOKS_SIGNUP_OPEN --env production --repo durablehooks/durablehooks
+gh variable set DURABLEHOOKS_SIGNUP_OPEN --env production --body false --repo durablehooks/durablehooks
 gh workflow run deploy.yml --ref main --repo durablehooks/durablehooks
 ```
+
+The site's header, the Sign-up screen and the Deploy step's log (which
+prints the step's environment) say what the deploy was built with, not
+whether the API admits an address. Check admission itself, with a mailbox
+the team controls that is not an operator's, not on the control plane's
+list and not invited:
+
+- Open: sign up with it at `https://durablehooks.com/app/sign-up`. It
+  must be mailed a code. Disable the account it makes afterwards.
+- Closed, after the rollback: sign up with another such mailbox (the
+  first already has an account). It must be refused with `Sign-up is
+closed.` and be mailed nothing. If it is not refused, check the three
+  lists above again before anything else.
 
 Only `true` and `false` are read: anything else stops
 the deploy, and so does `true` on a stack that sends no mail, since the
@@ -418,9 +450,23 @@ does not hold anyone back:
   removes one whose address is never confirmed.
 - With billing off, as `prod` is, a workspace has no plan, and nothing
   it receives or delivers is refused for one.
+- Each sign-up is a Slack post from the notifier, the same path and app
+  token as Worker errors, alerts and deploys. A burst of sign-ups can
+  make Slack answer 429, and then every waiting post, error reports
+  included, waits at least as long as Slack asks (docs/notices.md,
+  "Retrying"). Watch the Alerts channel while sign-up is open, and close
+  it if posts fall behind.
 
 Closing sign-up again leaves every account made while it was open. An
 operator disables one from its page in the control plane's People.
+
+Accounts whose address was never confirmed stay too, and are held back
+only by mail: without `DURABLEHOOKS_MAIL_FROM` the API stops requiring a
+confirmed address, so any of them could sign in with its password,
+including one made with someone else's address. Before `prod` ever stops
+sending mail, close sign-up, find every account in the control database's
+`user` table with `emailVerified` 0, and disable each in People (or
+confirm it is one an operator knows).
 
 ### The canary
 
