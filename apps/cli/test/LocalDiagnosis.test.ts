@@ -43,7 +43,9 @@ test("a refused signature points at the key for a signed source and the preset f
   const unsigned = LocalDiagnosis.diagnose(
     facts({ preset: null, attempts: [{ status: 401, error: null }] }),
   );
-  expect(unsigned.hint).toContain("--as");
+  expect(unsigned.hint).toContain(
+    "dh dev stripe --as <preset> --to localhost:3000/billing.",
+  );
   expect(unsigned.hint).not.toContain("skip");
   expect(signed.hint).not.toContain("refused the signature");
   const limited = LocalDiagnosis.diagnose(

@@ -69,7 +69,8 @@ Run `dh mcp --dev` in the same directory for the local MCP tools.
 Select a handler with `dh dev` first. Agents can list the selected handlers
 with `list_targets`, list events, read examples, trigger, run scenarios,
 inspect and replay. A local tool cannot add or change a handler, and never
-returns a key, a header value or the handler's response body.
+returns a key, a header value or the handler's response body. CLI 0.0.3
+has no `list_targets`.
 
 ## Connect your provider
 
@@ -131,8 +132,9 @@ replay` says the delivery is pending, which attempt comes next and what
 the attempt before the replay got. It then prints the `dh deliveries get`
 command that shows the new result in the same environment. With `--json`
 it returns the reopened delivery, whose `responseStatus` is still the
-previous attempt's. The MCP tool `replay_delivery` returns `accepted`
-and `deliveryId`.
+previous attempt's. CLI 0.0.3 prints that reopened delivery as one line,
+so `pending` beside the previous status. The MCP tool `replay_delivery`
+returns `accepted` and `deliveryId`.
 With a delivery ID, use `get_delivery` for the current status, attempt count
 and latest recorded outcome. To see individual attempts, run
 `dh deliveries get <delivery-id>` or pass the `requestId` returned by
@@ -146,8 +148,9 @@ as it can include URLs and response data.
 is laid out and a long body is cut. A body that is not text is described
 by its size. `--json` keeps the API's encoding, with the body in base64.
 The text view hides header values that look like credentials, and the
-URL's user name, password and query values. It also replaces characters
-a terminal would act on or reorder.
+URL's user name, password and query values, including in a `Location`
+header. It also replaces characters a terminal would act on or reorder.
+CLI 0.0.3 prints the API's JSON answer instead.
 
 ## Saved views and workspace commands
 

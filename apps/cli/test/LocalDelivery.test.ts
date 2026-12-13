@@ -202,14 +202,16 @@ test("a fault passes only when the handler rejects it, and says what that proves
     expect(output.out + output.err).not.toContain(key);
   }
 }, 30000);
-test("a 503 is explained once, with the next command and sent header names, never values or the answer", async () => {
-  await using app = await fixture(
+const unavailable = () =>
+  fixture(
     () =>
       new Response("private response", {
         status: 503,
         headers: { "content-type": "text/plain" },
       }),
   );
+test("a 503 is explained once, with the next command and sent header names, never values or the answer", async () => {
+  await using app = await unavailable();
   await app.setup("stripe");
   const sent = await app.human("trigger", "stripe", "invoice.paid", "--dev");
   expect(sent.code).toBe(1);
@@ -223,39 +225,47 @@ test("a 503 is explained once, with the next command and sent header names, neve
   expect(sent.out).toContain("stripe-signature");
   const signature = app.seen[0]?.get("stripe-signature") ?? "";
   expect(signature).not.toBe("");
+  // Both reads only open the saved history, so they can run together.
+  const [inspected, read] = await Promise.all([
+    app.human("inspect", id),
+    app.run("inspect", id),
+  ]);
   // Inspect never tells a person to run the inspect they just ran.
-  const inspected = await app.human("inspect", id);
   expect(inspected.code, inspected.err).toBe(0);
   expect(inspected.out).not.toContain("dh inspect");
   expect(inspected.out.split("\n")).toContain("Next: dh replay " + id);
   expect(inspected.out).not.toContain("--response");
-  const json = summary((await app.run("inspect", id)).out);
+  expect(read.code, read.err).toBe(0);
+  const json = summary(read.out);
   expect(json.hint).toContain("not be ready");
   expect(json.next).toBe("dh replay " + id);
   expect(json.attempts[0]?.sentHeaders).toContain("stripe-signature");
-  for (const output of [sent, inspected]) {
+  for (const output of [sent, inspected, read]) {
     expect(output.out + output.err).not.toContain(signature);
     expect(output.out + output.err).not.toContain("private response");
   }
-  // The answer is shown only on a terminal, and asking elsewhere is
-  // refused before the handler is called again.
-  const piped = await app.human("replay", id, "--response");
+  expect(app.seen).toHaveLength(1);
+});
+test("the answer is shown only on a terminal, and asking elsewhere is refused before the handler is called again", async () => {
+  await using app = await unavailable();
+  await app.setup("stripe");
+  const sent = await app.run("trigger", "stripe", "invoice.paid", "--dev");
+  expect(sent.code).toBe(1);
+  const id = summary(sent.out).id;
+  // Each is refused before it reads history or sends, so they can run together.
+  const [piped, scripted, hosted] = await Promise.all([
+    app.human("replay", id, "--response"),
+    app.run("replay", id, "--response"),
+    app.human("trigger", "stripe", "invoice.paid", "--hosted", "--response"),
+  ]);
   expect(piped.code).toBe(1);
   expect(piped.err).toContain("terminal");
-  const scripted = await app.run("replay", id, "--response");
   expect(scripted.code).toBe(1);
   expect(scripted.out + scripted.err).toContain("--json");
-  const hosted = await app.human(
-    "trigger",
-    "stripe",
-    "invoice.paid",
-    "--hosted",
-    "--response",
-  );
   expect(hosted.code).toBe(1);
   expect(hosted.err).toContain("--dev");
   expect(app.seen).toHaveLength(1);
-  for (const output of [piped, scripted, hosted])
+  for (const output of [sent, piped, scripted, hosted])
     expect(output.out + output.err).not.toContain("private response");
 });
 test("a fault with no response is not a pass", async () => {

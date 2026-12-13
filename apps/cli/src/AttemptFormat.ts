@@ -14,7 +14,8 @@
  * What could let someone in is not repeated. A response header named for
  * a credential or a session shows that it was there, not its value; a
  * cookie was never kept. The URL loses its user name, password and query
- * values. A signature is described by its secret's last four, as the API
+ * values, and so does a `Location` or `Content-Location` header, where a
+ * redirect can carry a token in its query. A signature is described by its secret's last four, as the API
  * gives it. The request's own headers are named and never valued.
  */
 import type { AttemptDetail } from "@durablehooks/delivery/application/AttemptDetail";
@@ -67,6 +68,30 @@ export const shownUrl = (url: string): string => {
   return printable(
     `${parsed.protocol}//${who}${parsed.host}${parsed.pathname}${query === "" ? "" : `?${query}`}`,
   );
+};
+
+/** Response headers whose value is a URL, shown as `shownUrl` shows one. */
+const urlHeader = /^(?:content-)?location$/;
+
+/**
+ * A header's URL without what could let someone in. A relative one, as a
+ * redirect may give, keeps its path and loses its query values and
+ * fragment.
+ */
+const shownLocation = (value: string): string => {
+  if (URL.canParse(value)) {
+    return shownUrl(value);
+  }
+  const [path = "", query] = (value.split("#")[0] ?? "").split(/\?(.*)/s);
+  if (query === undefined) {
+    return printable(path);
+  }
+  const names = query
+    .split("&")
+    .filter((pair) => pair !== "")
+    .map((pair) => `${pair.split("=")[0]}=***`)
+    .join("&");
+  return printable(names === "" ? path : `${path}?${names}`);
 };
 
 /**
@@ -191,12 +216,16 @@ export const excerptText = (
 };
 
 const headerLine = (name: string, value: string | null): string => {
+  const lower = name.toLowerCase();
   const shown =
     value === null
       ? "(not kept)"
-      : credential.test(name.toLowerCase())
+      : credential.test(lower)
         ? "(hidden)"
-        : clipped(printable(value), maxHeaderValue);
+        : clipped(
+            urlHeader.test(lower) ? shownLocation(value) : printable(value),
+            maxHeaderValue,
+          );
   return `  ${printable(name)}: ${shown}`;
 };
 

@@ -181,6 +181,32 @@ describe("an attempt's response", () => {
     }
   });
 
+  test("a redirect's location keeps its path but never a query value", () => {
+    const said = AttemptFormat.detail(
+      detail(
+        responded(bytes(""), {
+          headers: {
+            headers: [
+              {
+                name: "location",
+                value: "https://user:pw@example.com/next?token=tok_1&a=b#frag",
+              },
+              { name: "Content-Location", value: "/done?code=code_1" },
+            ],
+            cut: false,
+          },
+        }),
+      ),
+    );
+    expect(said).toContain(
+      "  location: https://***@example.com/next?token=***&a=***",
+    );
+    expect(said).toContain("  Content-Location: /done?code=***");
+    for (const never of ["tok_1", "code_1", "pw", "frag"]) {
+      expect(said).not.toContain(never);
+    }
+  });
+
   test("headers from before they were kept say so", () => {
     expect(AttemptFormat.detail(detail(responded(bytes("{}"))))).toContain(
       "  headers not recorded for this attempt",

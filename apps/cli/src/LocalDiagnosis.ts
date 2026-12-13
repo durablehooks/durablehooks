@@ -23,7 +23,7 @@
  * signature, which placeholders do not change, so it is not warned. */
 import type { Fault } from "@durablehooks/signatures/domain/Fault";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
-import { address } from "./DevelopmentProject.ts";
+import { address, selectCommand } from "./DevelopmentProject.ts";
 
 export interface Facts {
   readonly id: string;
@@ -70,7 +70,13 @@ const hintFor = (
       return {
         hint: signed
           ? "Check the route’s authentication and this source’s development key from dh dev. Verify the raw body before parsing it."
-          : "This source sends unsigned requests. Select the signing preset your handler expects with dh dev <source> --as <preset> --to <address>.",
+          : "This source sends unsigned requests. Select the signing preset your handler expects with " +
+            selectCommand({
+              source: facts.source,
+              to: facts.to,
+              preset: "<preset>",
+            }) +
+            ".",
         next: "select",
       };
     case 404:

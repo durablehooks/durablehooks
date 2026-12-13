@@ -94,6 +94,11 @@ again to see every target and whether its signing key is ready. Use
 `dh trigger --dev` in scripts and agent prompts so a missing session fails
 before any API call.
 
+Run `dh --version` to check your CLI. Version 0.0.3 keeps one target per
+directory, so selecting another source replaces it, and `dh dev` in a
+subdirectory starts a separate session. Later sections note other
+behaviour that differs in 0.0.3.
+
 You can name the source after its role. For example, `dh dev billing --as polar --to localhost:3000/polar`
 makes Polar examples available through `dh events billing`, `dh trigger billing subscription.active --dev`
 and `dh scenario billing subscription-lifecycle`. Your own files still live under
@@ -103,7 +108,7 @@ An unfamiliar source sends unsigned requests unless you select a signing
 preset such as `dh dev analytics --as standard-webhooks --to localhost:3000/hook`.
 
 One app can take several senders. Select each source, then name the source
-when you trigger.
+when you trigger. This needs a CLI newer than 0.0.3.
 
 ```bash
 dh dev stripe --to localhost:3000/stripe
@@ -127,6 +132,8 @@ For a failed delivery, that can be a replay or `dh dev` to check your setup.
 For a successful one, it can be a new test with a bad signature or a duplicate.
 A body that still has a masked fixture's `"[redacted]"` values adds a
 `warning` ([Reproduce a managed request locally](#reproduce-a-managed-request-locally)).
+CLI 0.0.3 returns the attempts without `sentHeaders`, `hint`, `next` or
+`warning`.
 
 To read your handler's answer, add `--response` to `dh trigger --dev` or
 `dh replay` in your own terminal. It shows the answer to that send only. The CLI reads up to 2 KiB and
@@ -136,7 +143,7 @@ headers and the development key are replaced with `[redacted]`. Your app
 may return other private data. Keep the output out of logs and chat. The answer
 is never saved, and never goes into `--json`, a pipe or the MCP tools.
 Asking for it elsewhere, or with `--hosted`, is refused before anything is
-sent.
+sent. CLI 0.0.3 has no `--response`.
 
 To see the original local body privately, run `dh inspect latest --body`. Replay sends the
 original payload again with a fresh signature to the same handler. Use
@@ -153,6 +160,8 @@ The result shows the status, the fault and a `note`. A rejection alone does
 not show that the signature check caused it. First send the same event
 without `--fault` and confirm a 2xx. The CLI never sends that control for
 you. Replay sends a delivery again with its original fault.
+CLI 0.0.3 exits 1 for every non-2xx, including the expected rejection.
+Check the attempt's status there instead.
 
 For a sender without a built-in example, send its body directly.
 
@@ -272,7 +281,9 @@ a built-in event's name.
 
 The capture says how the original request was checked and suggests the
 `dh dev` command that signs local sends the same way. With `--json` it
-adds `verification`, `checkedAs`, `placeholders` and `hints`.
+adds `verification`, `checkedAs`, `placeholders` and `hints`. CLI 0.0.3
+saves the same masked file and prints only its path. Check the request's
+verification in its timeline instead.
 
 ```bash
 dh dev analytics --as standard-webhooks --to localhost:3000/hook

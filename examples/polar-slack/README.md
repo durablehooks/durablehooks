@@ -47,7 +47,8 @@ dh scenario polar subscription-lifecycle
 ```
 
 The repeat and replay produce a single preview between them. The tampered
-request returns 401 and passes the fault test. The scenario uses fresh
+request returns 401 and passes the fault test. CLI 0.0.3 reports the
+same 401 as a failure and exits 1. The scenario uses fresh
 message IDs and the same subscription. Run `bun test handler.test.js` to
 exercise a failed Slack post, retries and the live test guard offline.
 
