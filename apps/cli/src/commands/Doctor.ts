@@ -2,7 +2,7 @@
 import { Effect, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as Dev from "../Development.ts";
-import { client, target, environmentOf, show, sessionEnded } from "../Dh.ts";
+import { clientAt, target, environmentOf, show, sessionEnded } from "../Dh.ts";
 import { applyWarnings } from "../SourcesFormat.ts";
 
 const Report = Schema.Struct({
@@ -46,7 +46,7 @@ export const doctor = Command.make(
     }
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
-    const api = yield* client;
+    const api = yield* clientAt(where);
     const params = { environmentId };
     const applied = yield* api.routing.get({ params });
     const warnings = applyWarnings(yield* api.sources.list({ params }));

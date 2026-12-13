@@ -1,13 +1,15 @@
 /** Preview only names, origins and changed fields. URLs can carry credentials in paths. */
 import { createHash } from "node:crypto";
-import { Schema } from "effect";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as NextCommand from "./NextCommand.ts";
+import { Option, Schema } from "effect";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { verifiesIn, verifyWords } from "./SourcesFormat.ts";
 
 export const Plan = Schema.Struct({
   api: Schema.String,
-  environmentId: Schema.String,
+  environmentId: EnvironmentId,
   version: Schema.Int,
   force: Schema.Boolean,
   changes: Schema.Array(Schema.String),
@@ -52,7 +54,7 @@ const rows = (definition: RoutingDefinition) => {
 };
 export const plan = (
   api: string,
-  environmentId: string,
+  environmentId: EnvironmentId,
   current: AppliedRouting,
   next: RoutingDefinition,
   force: boolean,
@@ -96,8 +98,12 @@ export const plan = (
     confirm,
   };
 };
-export const describe = (p: typeof Plan.Type) =>
-  [
+export const describe = (p: typeof Plan.Type) => {
+  const next = NextCommand.forEnvironment(p.environmentId, {
+    local: false,
+    apiUrl: Option.some(p.api),
+  });
+  return [
     p.api + " · " + p.environmentId + " · routing v" + p.version,
     ...(p.force
       ? ["FORCE removes dashboard additions omitted from this file."]
@@ -106,7 +112,8 @@ export const describe = (p: typeof Plan.Type) =>
     "Destination paths and verification details hidden. Review the local file. No secrets copied.",
     ...p.missingSecrets.map(
       (name) =>
-        "Missing secret: dh secrets set " + name + " -e " + p.environmentId,
+        "Missing secret: " +
+        (next.setSecret(name) ?? name + ". " + next.manual),
     ),
     ...(p.missingSecrets.length
       ? ["Set secrets on this target and preview again."]
@@ -115,3 +122,4 @@ export const describe = (p: typeof Plan.Type) =>
             p.confirm,
         ]),
   ].join("\n");
+};

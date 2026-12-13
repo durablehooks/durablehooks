@@ -26,14 +26,15 @@ import * as Promotion from "../Promotion.ts";
 import * as ConfigFile from "../ConfigFile.ts";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
 import {
-  actedOnEnvironment,
+  describe,
+  whereLine,
   answerOf,
   type ApiClient,
   environmentOf,
   sessionEnded,
   show,
   target,
-  client,
+  clientAt,
 } from "../Dh.ts";
 import { exitWith } from "../Failures.ts";
 import * as Ingest from "../Ingest.ts";
@@ -102,7 +103,7 @@ export const apply = Command.make(
           : error,
       ),
     );
-    const api = yield* client;
+    const api = yield* clientAt(where);
     let expectedVersion: number | undefined;
     if (reviewing) {
       const params = { environmentId };
@@ -161,7 +162,9 @@ export const apply = Command.make(
       return;
     }
     const applied = ahead.value;
-    yield* actedOnEnvironment(environmentId);
+    yield* Console.error(
+      whereLine(where.api.url, yield* describe(environmentId, api)),
+    );
     if (reviewing)
       return yield* show(
         PromotionResult,
@@ -201,7 +204,7 @@ export const routing = Command.make(
   Effect.fn(function* () {
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
-    const api = yield* client;
+    const api = yield* clientAt(where);
     const applied = yield* api.routing.get({ params: { environmentId } });
     yield* show(
       answerOf(endpoints.get),

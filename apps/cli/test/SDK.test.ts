@@ -142,3 +142,28 @@ test("unknown API errors and transport failures never echo credentials or respon
     expect(String(error)).not.toContain("private");
   }
 });
+
+test("an abort while reading a successful response preserves the caller's reason", async () => {
+  const controller = new AbortController();
+  const reason = new Error("cancelled after headers");
+  const client = createClient<Events>({
+    environmentId,
+    apiKey: "sample",
+    fetch: () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(stream) {
+              controller.signal.addEventListener("abort", () =>
+                stream.error(reason),
+              );
+            },
+          }),
+        ),
+      ),
+  });
+  const pending = client.publish(event, controller.signal);
+  await Promise.resolve();
+  controller.abort(reason);
+  await expect(pending).rejects.toBe(reason);
+});

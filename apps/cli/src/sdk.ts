@@ -128,7 +128,10 @@ export function createClient<Events = Record<string, unknown>>(options: {
         "Outcome unknown. Retry the same event ID or inspect subscriptions before retrying.",
       );
     }
-    const value: unknown = await response.json().catch(() => null);
+    const value: unknown = await response.json().catch(() => {
+      if (signal?.aborted) throw signal.reason;
+      return null;
+    });
     if (!response.ok) {
       const tag = Schema.is(failure)(value) ? value._tag : "";
       if (Object.hasOwn(messages, tag))

@@ -19,7 +19,9 @@ destination's signing secret. Replace the example response with your durable,
 idempotent business operation. Never expose a publisher API key to a receiver.
 
 See [publish.ts](publish.ts) for typed onboarding and publishing. To test
-idempotency against a **disposable sign-in-off local stack** with an HTTP
-receiver listening on 127.0.0.1 at /hooks, run
+idempotency, start a **disposable local stack** with `bun run dev`. It disables
+sign-in and sets `DURABLEHOOKS_DESTINATIONS=any` for local testing. The
+default `public` policy rejects loopback receivers. Keep that protection in
+production. With an HTTP receiver listening on 127.0.0.1 at /hooks, run
 `node examples/sdk/local.ts <api-port> <receiver-port>`. It adds one
 subscription and sends a synthetic invoice to that receiver.
