@@ -968,7 +968,9 @@ describe("OverviewPage", () => {
         s.expect(Locator.attr("data-slot", "destination-alert")).toHaveText(
           /crm-import is failing/,
         );
-        s.expect(Locator.text("14 retrying")).toExist();
+        s.expect(
+          Locator.inside(Locator.attr("data-slot", "stat"), Locator.text("14")),
+        ).toExist();
         s.expect(
           HtmlLocator.role("link", { name: "crm-import" }),
         ).toHaveAttribute(

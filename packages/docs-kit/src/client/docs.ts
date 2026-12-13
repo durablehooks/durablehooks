@@ -341,3 +341,78 @@ const parts = searchParts();
 if (parts !== undefined) {
   startSearch(parts);
 }
+
+// The Markdown alternate is public and same-origin. Keep its source link
+// available when a browser refuses clipboard permission or a fetch fails.
+for (const button of document.querySelectorAll<HTMLButtonElement>(
+  "button[data-copy-page]",
+)) {
+  const path = button.dataset.copyPage;
+  if (!path || !navigator.clipboard) continue;
+  button.hidden = false;
+  const copyPage = async () => {
+    button.disabled = true;
+    try {
+      const markdown = async () => {
+        const response = await fetch(path, {
+          mode: "same-origin",
+          credentials: "omit",
+        });
+        if (!response.ok) throw new Error("Markdown unavailable");
+        return response.text();
+      };
+      // WebKit needs write() within the click, before the network round trip.
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+        const text = markdown().then(
+          (body) => new Blob([body], { type: "text/plain" }),
+        );
+        await navigator.clipboard.write([
+          new ClipboardItem({ "text/plain": text }),
+        ]);
+      } else {
+        await navigator.clipboard.writeText(await markdown());
+      }
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Use View source";
+    } finally {
+      announce(button.textContent ?? "");
+      setTimeout(() => {
+        button.disabled = false;
+        button.textContent = "Copy Markdown";
+      }, 2000);
+    }
+  };
+  button.addEventListener("click", () => {
+    void copyPage();
+  });
+}
+
+for (const button of document.querySelectorAll<HTMLButtonElement>(
+  "button[data-theme-toggle]",
+)) {
+  const root = document.documentElement;
+  const label = () =>
+    root.dataset.mode ??
+    (window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light");
+  const apply = (theme: string) => {
+    if (theme === "light" || theme === "dark") root.dataset.mode = theme;
+    button.textContent = label() === "dark" ? "Light mode" : "Dark mode";
+  };
+  try {
+    apply(localStorage.getItem("docs-theme") ?? "");
+  } catch {
+    apply("");
+  }
+  button.hidden = false;
+  button.addEventListener("click", () => {
+    apply(label() === "dark" ? "light" : "dark");
+    try {
+      localStorage.setItem("docs-theme", label());
+    } catch {
+      /* The current page still changes. */
+    }
+  });
+}

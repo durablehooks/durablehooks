@@ -6,7 +6,7 @@
 import { RequestOrigin } from "../domain/RequestOrigin.ts";
 import { Effect, Schema } from "effect";
 import { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
-import { DeliveryCounts } from "../domain/DeliveryCounts.ts";
+import { DeliveryCounts, SingleDelivery } from "../domain/DeliveryCounts.ts";
 import { FieldPaths, FieldValues } from "../domain/FieldPath.ts";
 import { ReceivedRequestSummary } from "../domain/ReceivedRequest.ts";
 import { RequestId } from "../domain/RequestId.ts";
@@ -53,6 +53,8 @@ export class RequestListItem extends Schema.Class<RequestListItem>(
 )({
   ...ReceivedRequestSummary.fields,
   deliveries: DeliveryCounts,
+  /** Omitted on fan-out, capture only and older servers. */
+  singleDelivery: Schema.optionalKey(SingleDelivery),
   /**
    * The value at each path the list asked for (`fields`), as compact JSON
    * text, cut to 200 characters: `null` where the body has nothing there

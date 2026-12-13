@@ -24,7 +24,7 @@ import {
   TimeoutSeconds,
 } from "@durablehooks/delivery/domain/Delivery";
 import {
-  type DeliveryCounts,
+  type RequestDeliveries,
   noDeliveries,
 } from "@durablehooks/delivery/domain/DeliveryCounts";
 import {
@@ -149,6 +149,13 @@ const decodeCounts = Schema.decodeUnknownEffect(
     Schema.Struct({
       requestId: RequestId,
       status: DeliveryStatus,
+      destination: DeliveryRow.fields.destination,
+      readyAt: DeliveryRow.fields.readyAt,
+      createdAt: DeliveryRow.fields.createdAt,
+      attemptCount: DeliveryRow.fields.attemptCount,
+      lastOutcome: DeliveryRow.fields.lastOutcome,
+      lastDurationMillis: DeliveryRow.fields.lastDurationMillis,
+      responseStatus: DeliveryRow.fields.responseStatus,
       count: Schema.Int,
     }),
   ),
@@ -737,7 +744,7 @@ export const layer = Layer.effect(
 
     const countsByRequest = Effect.fn("DeliveryRepository.countsByRequest")(
       function* (ids: ReadonlyArray<RequestId>) {
-        const counts = new Map<RequestId, DeliveryCounts>();
+        const counts = new Map<RequestId, RequestDeliveries>();
         if (ids.length === 0) {
           return counts;
         }
@@ -751,6 +758,15 @@ export const layer = Layer.effect(
               .select({
                 requestId: deliveries.requestId,
                 status: deliveries.status,
+                // SQLite's bare columns are used only for a group of one,
+                // and only if this request has no other status group.
+                destination: deliveries.destination,
+                readyAt: deliveries.readyAt,
+                createdAt: deliveries.createdAt,
+                attemptCount: deliveries.attemptCount,
+                lastOutcome: deliveries.lastOutcome,
+                lastDurationMillis: deliveries.lastDurationMillis,
+                responseStatus: deliveries.responseStatus,
                 count: count(),
               })
               .from(deliveries)
@@ -758,9 +774,26 @@ export const layer = Layer.effect(
               .groupBy(deliveries.requestId, deliveries.status),
         );
         for (const row of yield* decodeCounts(runs.flat())) {
-          counts.set(row.requestId, {
-            ...(counts.get(row.requestId) ?? noDeliveries),
-            [row.status]: row.count,
+          const previous = counts.get(row.requestId);
+          const {
+            requestId,
+            count: total,
+            createdAt,
+            readyAt,
+            ...singleDelivery
+          } = row;
+          counts.set(requestId, {
+            counts: {
+              ...(previous?.counts ?? noDeliveries),
+              [row.status]: total,
+            },
+            ...(previous === undefined &&
+              total === 1 && {
+                singleDelivery: {
+                  ...singleDelivery,
+                  readyAt: readyAt ?? createdAt,
+                },
+              }),
           });
         }
         return counts;

@@ -266,7 +266,9 @@ export const SignInFormNoDeps = Html.component({
         SignInFormMessage.ClickedSwitchMode({ mode: other }),
       );
 
-    return Centered(h).children(
+    return Centered(h, {
+      class: cn("max-w-96 rounded-xl border bg-card p-7 shadow-sm max-sm:p-5"),
+    }).children(
       CenteredMark(h),
       // With nothing under it, the title keeps the line's space.
       CenteredTitle(h, { class: cn(reason === undefined && "mb-6") }).children(
@@ -283,7 +285,7 @@ export const SignInFormNoDeps = Html.component({
         // the other; and for a fixed address, which arrives once the way in
         // knows whether mail is sent.
         .key(`${mode}:${fixedEmail ?? ""}`)
-        .class(cn("flex flex-col gap-3 text-left"))
+        .class(cn("flex flex-col gap-4 text-left"))
         .on("submit", ({ entries }) =>
           SignInFormMessage.SubmittedForm({
             name: field(entries, "name"),

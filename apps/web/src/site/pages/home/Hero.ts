@@ -7,13 +7,13 @@ import { ShortArrow } from "#ui/icons";
 import { hero } from "../../Content.ts";
 import { Actions, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
-import { Diagram } from "./Diagram.ts";
+import { SignatureExample } from "./SignatureExample.ts";
 
 export const Hero = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
   h.div.class(cn("overflow-hidden")).children(
     Wrap(h, {
       class: cn(
-        "suite-width grid items-center pt-10 pb-5 md:grid-cols-2 md:py-10",
+        "suite-width grid items-center gap-9 py-10 lg:grid-cols-2 lg:gap-14 lg:py-20",
       ),
     }).children(
       h.div.class(cn("relative z-1")).children(
@@ -60,6 +60,6 @@ export const Hero = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
           )
           .children(hero.local.label),
       ),
-      Diagram(h),
+      SignatureExample(h),
     ),
   );

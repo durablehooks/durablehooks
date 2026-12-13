@@ -37,7 +37,7 @@ import { ToolsPage } from "./pages/ToolsPage.ts";
 import { PolicyPage } from "./pages/PolicyPage.ts";
 import {
   policies,
-  toolsHead,
+  toolPages,
   homeHead,
   pricingHead,
   startHead,
@@ -269,18 +269,33 @@ export const render = (
         ),
       ),
     );
-    const tools = yield* HtmlServer.renderToHtml(
-      ToolsPage,
-      { links, signUpOpen },
-      options,
-    ).pipe(
-      Effect.flatMap(
-        finished(
-          "tools",
-          '<script defer src="/assets/tools.js"></script>',
-          metaTags({ path: "/tools", type: "website", ...toolsHead }, origin),
-        ),
-      ),
+    const tools = yield* Effect.forEach(
+      ["tester", "generator", "verifier"] as const,
+      (tool) => {
+        const page = toolPages[tool];
+        return HtmlServer.renderToHtml(
+          ToolsPage,
+          { links, signUpOpen, tool },
+          options,
+        ).pipe(
+          Effect.flatMap(
+            finished(
+              tool,
+              '<script defer src="/assets/tools.js"></script>',
+              metaTags(
+                {
+                  path: page.path,
+                  type: "website",
+                  title: page.title,
+                  description: page.description,
+                },
+                origin,
+              ),
+            ),
+          ),
+          Effect.map((html) => [page.path, html] as const),
+        );
+      },
     );
     const pricing = yield* HtmlServer.renderToHtml(
       PricingPage,
@@ -361,7 +376,7 @@ export const render = (
       ["/", home],
       ["/start", start],
       ["/pricing", pricing],
-      ["/tools", tools],
+      ...tools,
       ...policyPages,
       ...docsPages,
     ]);
@@ -369,7 +384,7 @@ export const render = (
     if (settings.analytics) {
       for (const [path, html] of pages) {
         // The verifier accepts signing secrets. Keep its no-connect policy even with analytics enabled.
-        if (path === "/tools") continue;
+        if (path === "/tools" || path.startsWith("/tools/")) continue;
         pages.set(path, html.replace("</head>", Head.analyticsTag + "</head>"));
         scripted.add(path);
       }

@@ -4,7 +4,7 @@ import { Router } from "@effect/ui";
 import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Scene } from "@effect/ui/testing";
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
 import { BadgeTip } from "#ui/tooltip";
 import { partsOf } from "../../src/app/components/CaptureAddress.ts";
@@ -247,6 +247,44 @@ describe("RequestsPage", () => {
     }),
   );
 
+  it.effect(
+    "a waiting retry shows its destination and last response while an unattempted delivery stays pending",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        const first = {
+          destination: "billing",
+          status: "pending",
+          readyAt: DateTime.addDuration(now, "30 seconds"),
+          attemptCount: 0,
+          lastOutcome: null,
+          lastDurationMillis: null,
+          responseStatus: null,
+        } as const;
+        const deliveries = { pending: 1, delivered: 0, failed: 0 };
+        s.loaded("routing", routing).loaded("page", {
+          items: [
+            request(1, { deliveries, singleDelivery: first }),
+            request(2, {
+              deliveries,
+              singleDelivery: {
+                ...first,
+                attemptCount: 1,
+                lastOutcome: "Responded",
+                responseStatus: 503,
+                lastDurationMillis: 23,
+              },
+            }),
+          ],
+          next: null,
+        });
+        s.expect(Locator.text("Retrying", { exact: false })).toExist();
+        s.expect(Locator.text("Pending", { exact: true })).toExist();
+        s.expect(Locator.text("billing")).toExist();
+        s.expect(Locator.text("503")).toExist();
+        s.expect(Locator.text("23 ms")).toExist();
+      }),
+  );
   it.effect("lists each request with where its deliveries stand", () =>
     Effect.gen(function* () {
       const s = yield* open();

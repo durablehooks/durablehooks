@@ -88,7 +88,7 @@ if (provider && body && key && signature && label && result) {
     signature.value = "";
   });
   window.addEventListener("pagehide", clear);
-  invalidate();
+  if (!body.value && !key.value && !signature.value) sample();
   for (const [id, run] of Object.entries({
     generate: sample,
     clear,

@@ -149,9 +149,9 @@ The new request shows **Test** and carries `x-durablehooks-test: true`. Durableh
 ## Cancel
 
 Cancel a delivery you no longer want sent, such as one retrying against
-an app you know is down for the day. A cancelled delivery is never
-attempted again, counts as neither delivered nor failed, and opens no
-[issue](/docs/issues). Replay it to send it after all.
+an app you know is down for the day. Cancellation stops automatic attempts. The delivery
+counts as neither delivered nor failed and opens no [issue](/docs/issues).
+You can still replay it manually.
 
 On a request, choose an attempt of a pending delivery on the timeline, and
 **Cancel delivery** on the attempt; for one not attempted yet, it is on the

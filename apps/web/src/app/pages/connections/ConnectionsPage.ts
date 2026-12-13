@@ -914,7 +914,10 @@ export const ConnectionsPageNoDeps = Html.component({
         secrets?.find(
           (secret) => secret.kind === "destination" && secret.name === name,
         ) ?? null;
-      const state = stateOf(healthOf(name));
+      const health = healthOf(name);
+      const state = stateOf(health);
+      const totals =
+        health && !retryingMore ? DestinationHealth.deliveredOf(health) : null;
       const url = Actions.describe(destination?.url ?? "");
       // Where it is, and how it is reached where that is not as usual:
       // which sources go there is the map's lines, and its health the
@@ -944,7 +947,7 @@ export const ConnectionsPageNoDeps = Html.component({
         )
         .attrs({ "data-destination": name, id: `destination-${name}` })
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
+          TableCell(h, { class: cn("py-2 max-sm:max-w-36") }).children(
             h.div.class(cn("flex min-w-0 items-center gap-2")).children(
               destinationMark(listen),
               h.div.class(cn("min-w-0 leading-snug")).children(
@@ -997,20 +1000,37 @@ export const ConnectionsPageNoDeps = Html.component({
               ),
             ),
           ),
+          TableCell(h, { class: cn("max-sm:px-1") }).children(
+            state &&
+              Badge(h, { variant: healthBadge[state] }).children(
+                DestinationHealth.label(state),
+              ),
+          ),
+          TableCell(h, { hideBelow: "md" }).children(
+            health?.lastAttempt
+              ? DestinationHealth.lastAnswer(health.lastAttempt)
+              : "—",
+          ),
+          TableCell(h, { hideBelow: "md" }).children(
+            totals?.of ? Format.percent(totals.delivered, totals.of) : "—",
+          ),
           TableCell(h, {
             class: cn("w-0 max-w-none py-2 whitespace-normal"),
           }).children(
-            h.div.class(cn("w-64 max-sm:w-44")).children(
-              destination && Actions.internal(destination.url)
-                ? TextLink(h, {
-                    href: href(
-                      AppRoute.Connections({
-                        params: { environmentId },
-                        search: { section: "routes" },
-                      }),
-                    ),
-                  }).children("View route")
-                : DestinationSecret(h, {
+            destination && Actions.internal(destination.url)
+              ? TextLink(h, {
+                  href: href(
+                    AppRoute.Connections({
+                      params: { environmentId },
+                      search: { section: "routes" },
+                    }),
+                  ),
+                }).children("View route")
+              : h.details.class(cn("min-w-20 open:min-w-60")).children(
+                  h.summary
+                    .class(cn("cursor-pointer text-sm font-medium"))
+                    .children("Manage"),
+                  DestinationSecret(h, {
                     key: name,
                     props: {
                       environmentId,
@@ -1021,7 +1041,7 @@ export const ConnectionsPageNoDeps = Html.component({
                       pushed,
                     },
                   }),
-            ),
+                ),
           ),
           TableCell(h, { align: "end", class: cn("py-2") }).children(
             destination &&
@@ -1134,7 +1154,17 @@ export const ConnectionsPageNoDeps = Html.component({
                   TableHeader(h).children(
                     h.tr.children(
                       TableHead(h).children("Destination"),
-                      TableHead(h).children("Signing secret"),
+                      TableHead(h).children("State"),
+                      TableHead(h, { hideBelow: "md" }).children(
+                        "Last response",
+                      ),
+                      TableHead(h, { hideBelow: "md" }).children("Delivered"),
+                      TableHead(h).children(
+                        h.span
+                          .class(cn("max-sm:hidden"))
+                          .children("Signing secret"),
+                        h.span.class(cn("sm:hidden")).children("Secret"),
+                      ),
                       TableHead(h).children(
                         h.span.class(cn("sr-only")).children("Actions"),
                       ),

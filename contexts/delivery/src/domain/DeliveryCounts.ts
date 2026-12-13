@@ -4,6 +4,22 @@
  * go on changing after their request, which never does.
  */
 import { Schema } from "effect";
+import { Delivery } from "./Delivery.ts";
+
+/** Only display fields. Neither destination URLs nor request data belong in the list. */
+export const SingleDelivery = Schema.Struct({
+  destination: Delivery.fields.destination,
+  status: Delivery.fields.status,
+  attemptCount: Delivery.fields.attemptCount,
+  readyAt: Delivery.fields.readyAt,
+  lastOutcome: Delivery.fields.lastOutcome,
+  responseStatus: Delivery.fields.responseStatus,
+  lastDurationMillis: Delivery.fields.lastDurationMillis,
+});
+export interface RequestDeliveries {
+  readonly counts: DeliveryCounts;
+  readonly singleDelivery?: typeof SingleDelivery.Type;
+}
 
 export const DeliveryCounts = Schema.Struct({
   pending: Schema.Int,
