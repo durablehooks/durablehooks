@@ -1015,6 +1015,28 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
       { method: "notifications/initialized" },
       { id: 2, method: "tools/list", params: {} },
       {
+        id: 97,
+        method: "tools/call",
+        params: {
+          name: "list_outgoing_events",
+          arguments: { recipient: "acme", deliveries: "failed" },
+        },
+      },
+      {
+        id: 98,
+        method: "tools/call",
+        params: {
+          name: "subscribe_endpoint",
+          arguments: {
+            recipient: "acme",
+            endpoint: "main",
+            url: "https://example.com/events",
+            events: ["invoice.paid"],
+            confirmed: true,
+          },
+        },
+      },
+      {
         id: 99,
         method: "tools/call",
         params: {
@@ -1185,10 +1207,12 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     "get_timeline",
     "list_connections",
     "list_deliveries",
+    "list_outgoing_events",
     "list_providers",
     "list_subscriptions",
     "publish_event",
     "replay_delivery",
+    "subscribe_endpoint",
     "test_connection",
     "test_custom",
   ]);
@@ -1201,9 +1225,20 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
   expect(JSON.stringify(messages.find((m) => m.id === 8)?.result)).toContain(
     "--allow-custom-test",
   );
+  expect(JSON.stringify(messages.find((m) => m.id === 98)?.result)).toContain(
+    "--allow-subscribe",
+  );
   expect(JSON.stringify(messages.find((m) => m.id === 99)?.result)).toContain(
     "--allow-publish",
   );
+  expect(messages.find((m) => m.id === 97)?.result).toMatchObject({
+    structuredContent: { items: [], next: null },
+  });
+  expect(listed.at(-1)).toMatchObject({
+    origin: "outgoing",
+    source: "@acme",
+    deliveries: "failed",
+  });
   const providers = JSON.stringify(messages.find((m) => m.id === 3)?.result);
   expect(providers).toContain("structuredContent");
   expect(providers).toContain("subscription.active");

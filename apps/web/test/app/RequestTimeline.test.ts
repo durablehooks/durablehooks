@@ -182,6 +182,26 @@ describe("the timeline's states", () => {
         s.expect(Locator.text("Replay request")).toBeAbsent();
         s.expect(Locator.text("Copy as cURL")).toBeAbsent();
         s.expect(Locator.text("Replay delivery")).toExist();
+        s.click(
+          HtmlLocator.role("button", { name: "Replay delivery to billing" }),
+        ).expectNone();
+        const dialog = HtmlLocator.role("alertdialog");
+        s.expect(dialog).toHaveText(/repeat customer side effects/);
+        s.click(
+          Locator.inside(
+            dialog,
+            HtmlLocator.role("button", { name: "Replay delivery" }),
+          ),
+        ).expectExact(ReplayDelivery);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          deliveryId: deliveryId(2),
+        });
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
       }),
   );
   it.effect(

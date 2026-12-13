@@ -94,7 +94,7 @@ import {
   RoutingTag,
   VerificationTag,
 } from "../queries/tags.ts";
-import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
+import { AppRoute, EnvironmentRoute, href, sendingHref } from "../routes.ts";
 import { ConnectionsPage } from "./connections/ConnectionsPage.ts";
 import { DeliveriesPage } from "./deliveries/DeliveriesPage.ts";
 import { IssuesPage } from "./issues/IssuesPage.ts";
@@ -600,6 +600,8 @@ export const EnvironmentPageNoDeps = Html.component({
           }
         : null;
 
+    const sending =
+      route._tag === "Requests" && route.search.origin === "outgoing";
     const current = screenOf(route, model.setUp);
     // Get started, first, until a delivery was ever delivered: only once
     // the read has said none was, so it does not flash on an environment
@@ -612,7 +614,7 @@ export const EnvironmentPageNoDeps = Html.component({
       SidebarItem(h, {
         href: href(AppRoute[tag]({ params: { environmentId } })),
         label,
-        current: current === tag,
+        current: current === tag && !sending,
         icon: icon(h),
         trailing:
           tag === "Issues" && liveIssues !== undefined
@@ -627,6 +629,12 @@ export const EnvironmentPageNoDeps = Html.component({
     const nav = SidebarSection(h).children(
       item(screens.overview),
       item(screens.activity),
+      SidebarItem(h, {
+        href: sendingHref(environmentId),
+        label: "Sending",
+        current: sending,
+        icon: Icons.Send(h),
+      }).key("sending"),
       failed !== undefined &&
         failed.count > 0 &&
         SidebarItem(h, {

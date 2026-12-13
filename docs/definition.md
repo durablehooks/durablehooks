@@ -124,7 +124,11 @@ Elastic License 2.0. [Licensing](../LICENSING.md) defines the boundary.
 ### Sending events
 
 An authenticated publisher posts JSON to `/v1/environments/:environmentId/events`
-or uses `dh publish`. One environment object owns both directions so acceptance,
+or uses `dh publish`. The dashboard's **Sending** opens outgoing Activity,
+with subscriber setup and publication in the selected environment. Confirm
+each outgoing replay, even after a failure, because the customer may already
+have acted on the event. Managed MCP subscription, publication and replay
+each require a separate opt-in flag and explicit confirmation. One environment object owns both directions so acceptance,
 fan-out, metering and deduplication commit together. Each customer is a recipient
 named in configuration or by `dh subscribe`. The subscription API adds one destination with a conditional routing write and refuses to replace an existing one. An exact event subscription on `recipient.endpoint`
 cannot connect to an ingest source. A delivery keeps that name through retry

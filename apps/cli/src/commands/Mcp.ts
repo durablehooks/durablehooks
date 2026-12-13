@@ -13,8 +13,11 @@ import * as TimelineSummary from "../TimelineSummary.ts";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
+import { DeliveryCounts } from "@durablehooks/delivery/domain/DeliveryCounts";
+import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
+import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Publication } from "@durablehooks/routing/domain/Publication";
-import { SourceName } from "@durablehooks/routing/domain/Names";
+import { SourceName, Recipient } from "@durablehooks/routing/domain/Names";
 import {
   Console,
   Effect,
@@ -63,9 +66,40 @@ const tools = Toolkit.make(
     description:
       "List outgoing recipient.endpoint names and subscribed event types without URLs or keys.",
   }).annotate(Tool.Readonly, true),
+  Tool.make("subscribe_endpoint", {
+    description:
+      "Add one recipient.endpoint for future events without replacing routing. Requires --allow-subscribe and explicit approval of the environment, URL and events. Never include secrets in URLs. Verify with list_subscriptions.",
+    parameters: Schema.Struct({
+      ...Subscription.fields,
+      confirmed: Schema.Literal(true),
+    }),
+    success: Schema.Struct({ destination: Schema.String, version: Schema.Int }),
+    failure: Schema.String,
+  }),
+  Tool.make("list_outgoing_events", {
+    description:
+      "Find published events, including those with no subscribers. Filter by recipient or deliveries (failed, pending, none). Use requestId with get_timeline, then get_delivery before considering a replay.",
+    parameters: Schema.Struct({
+      recipient: Schema.optionalKey(Recipient),
+      deliveries: Schema.optionalKey(DeliveriesFilter),
+      before: Schema.optionalKey(RequestId),
+    }),
+    success: Schema.Struct({
+      items: Schema.Array(
+        Schema.Struct({
+          requestId: RequestId,
+          recipient: Schema.String,
+          type: Schema.NullOr(Schema.String),
+          deliveries: DeliveryCounts,
+        }),
+      ),
+      next: Schema.NullOr(RequestId),
+    }),
+    failure: Schema.String,
+  }).annotate(Tool.Readonly, true),
   Tool.make("publish_event", {
     description:
-      "Publish real JSON data to a recipient. Confirm recipient, event and data first. Retry with the same id and data.",
+      "Check list_subscriptions first. Requires --allow-publish and explicit approval of environment, recipient, event and data. Retry uncertainty with identical id and body. Empty deliveries means no match. Check receipt id with get_timeline.",
     parameters: Schema.Struct({
       ...Publication.fields,
       confirmed: Schema.Literal(true),
@@ -209,6 +243,8 @@ const tools = Toolkit.make(
   }).annotate(Tool.Readonly, true),
 );
 const safeError = (error: unknown) => {
+  if (Predicate.isTagged(error, "EventConflict"))
+    return "This event ID already has different content. Retrieve the original event or use a new ID for a new event.";
   // DestinationExists includes the existing URL, which may contain a key.
   if (Predicate.isTagged(error, "DestinationExists"))
     return "This destination already points elsewhere. Choose a new name or omit the URL to reuse it.";
@@ -244,6 +280,12 @@ export const mcp = Command.make(
         "Allow custom test bodies to reach managed destinations with real side effects.",
       ),
     ),
+    allowSubscribe: Flag.Boolean("allow-subscribe").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Allow adding subscriber endpoints for future events.",
+      ),
+    ),
     allowPublish: Flag.Boolean("allow-publish").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
@@ -263,7 +305,13 @@ export const mcp = Command.make(
       Flag.withDefault(false),
     ),
   },
-  Effect.fn(function* ({ dev, allowReplay, allowCustomTest, allowPublish }) {
+  Effect.fn(function* ({
+    dev,
+    allowReplay,
+    allowCustomTest,
+    allowPublish,
+    allowSubscribe,
+  }) {
     if (dev)
       return yield* Layer.launch(
         McpServer.layerStdio({
@@ -310,6 +358,48 @@ export const mcp = Command.make(
           })),
           Effect.mapError(safeError),
         ),
+      subscribe_endpoint: ({ recipient, endpoint, url, events }) =>
+        !allowSubscribe
+          ? Effect.fail(
+              "Subscription changes disabled. Start dh mcp with --allow-subscribe to opt in.",
+            )
+          : api.routing
+              .subscribe({
+                params,
+                payload: { recipient, endpoint, url, events },
+              })
+              .pipe(
+                Effect.tap(() => changed),
+                Effect.mapError((error) =>
+                  Predicate.isTagged(error, "DestinationExists")
+                    ? "That endpoint already exists. Check list_subscriptions or choose a new name."
+                    : "Could not subscribe. Check environment access, event types and the public HTTPS URL.",
+                ),
+              ),
+      list_outgoing_events: ({ recipient, deliveries, before }) =>
+        api.requests
+          .list({
+            params,
+            query: {
+              origin: "outgoing",
+              limit: 20,
+              before,
+              deliveries,
+              source: recipient === undefined ? undefined : "@" + recipient,
+            },
+          })
+          .pipe(
+            Effect.map(({ items, next }) => ({
+              items: items.map((item) => ({
+                requestId: item.id,
+                recipient: item.source?.slice(1) ?? "",
+                type: item.eventType,
+                deliveries: item.deliveries,
+              })),
+              next,
+            })),
+            Effect.mapError(safeError),
+          ),
       publish_event: ({ id, type, recipient, data }) =>
         !allowPublish
           ? Effect.fail(
@@ -482,4 +572,8 @@ export const mcp = Command.make(
       }),
     ).pipe(Effect.provideService(Logger.LogToStderr, true), Effect.orDie);
   }, sessionEnded),
-).pipe(Command.withDescription("Serve connection tools over MCP on stdio"));
+).pipe(
+  Command.withDescription(
+    "Manage receiving, subscribers, publishing and delivery recovery over MCP on stdio",
+  ),
+);

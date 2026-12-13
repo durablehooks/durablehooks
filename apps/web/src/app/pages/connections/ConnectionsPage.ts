@@ -71,7 +71,7 @@ import {
 } from "#ui/alert-dialog";
 import { Badge, type BadgeVariant } from "#ui/badge";
 import { glyphSize, MarkTile } from "#ui/brand";
-import { Button } from "#ui/button";
+import { Button, buttonVariants } from "#ui/button";
 import { Card } from "#ui/card";
 import { Code } from "#ui/code";
 import * as Icons from "#ui/icons";
@@ -118,7 +118,7 @@ import { GetActivity } from "../../queries/GetActivity.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import { ListSecrets } from "../../queries/ListSecrets.ts";
-import { AppRoute, href } from "../../routes.ts";
+import { AppRoute, href, sendingHref } from "../../routes.ts";
 import { AddToConfig } from "./AddToConfig.ts";
 import { DestinationSecret } from "./DestinationSecret.ts";
 import { VerifyInCode } from "./VerifyInCode.ts";
@@ -422,6 +422,10 @@ export const ConnectionsPageNoDeps = Html.component({
         title: "Endpoints",
         actions: h.div.class(cn("flex flex-wrap items-center gap-2")).children(
           applied !== undefined && versionBadge(applied),
+          h.a
+            .class(buttonVariants({ variant: "outline", size: "sm" }))
+            .attr("href", sendingHref(environmentId))
+            .children("Sending & subscribers"),
           CopyButton(h, {
             key: "apply",
             props: {

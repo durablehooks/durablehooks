@@ -1,0 +1,88 @@
+/** Check consent, privacy and recovery on the two outgoing forms. */
+import { expect } from "bun:test";
+import { it } from "@durablehooks/testing/it";
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
+import { Locator, Story } from "@effect/ui/testing";
+import { Effect, Redacted } from "effect";
+import {
+  SendingMessage,
+  SendingNoDeps,
+  SubmitSending,
+} from "../../src/app/pages/requests/Sending.ts";
+import { environmentId, requestId } from "./fixtures.ts";
+
+const props = {
+  environmentId,
+  environment: "production",
+  pushed: false,
+  subscribers: [{ destination: "acme.billing", events: ["invoice.paid"] }],
+};
+const form = Locator.attr("data-slot", "sending-form");
+for (const publish of [false, true]) {
+  const action = publish ? "Publish event" : "Add subscriber";
+  it.effect(action + " requires confirmation and keeps contents private", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SendingNoDeps, props);
+      s.click(HtmlLocator.role("button", { name: action }));
+      const value = publish
+        ? '{"amount":4200}'
+        : "https://customer.example.com/events";
+      const entries: Array<readonly [string, string]> = [
+        ["recipient", "acme"],
+        ["type", "invoice.paid"],
+        [publish ? "id" : "endpoint", publish ? "inv_42" : "billing"],
+        [publish ? "data" : "url", value],
+      ];
+      s.fire(form, "submit", { entries }).expectNone();
+      s.expect(HtmlLocator.role("alert")).toExist();
+      s.fire(form, "submit", {
+        entries: [...entries, ["confirmed", "yes"]],
+      }).expectExact(SubmitSending);
+      expect(JSON.stringify(s.pending[0]?.command.args)).not.toContain(
+        publish ? "4200" : value,
+      );
+      s.resolve(
+        SubmitSending,
+        SendingMessage.Saved({
+          request: publish ? requestId(3) : null,
+          message: "Accepted",
+        }),
+      );
+      s.expect(form).toBeAbsent();
+      if (publish)
+        s.expect(
+          HtmlLocator.role("link", { name: "View event" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?origin=outgoing&request=${requestId(3)}`,
+        );
+    }),
+  );
+}
+it.effect(
+  "an uncertain publication leaves the form open for a safe retry",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(SendingNoDeps, props);
+      s.send(SendingMessage.Open({ publish: true }));
+      s.send(
+        SendingMessage.Submit({
+          draft: {
+            recipient: "acme",
+            type: "invoice.paid",
+            name: "inv_42",
+            publish: true,
+            content: Redacted.make("{}"),
+          },
+        }),
+      ).expectExact(SubmitSending);
+      s.resolve(
+        SubmitSending,
+        SendingMessage.Failed({ message: "Retry with the same ID." }),
+      );
+      expect(s.model).toMatchObject({
+        mode: "publish",
+        error: "Retry with the same ID.",
+      });
+    }),
+);

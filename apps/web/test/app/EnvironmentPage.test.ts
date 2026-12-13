@@ -207,6 +207,7 @@ describe("EnvironmentPage", () => {
         // every link to the list already made keeps.
         for (const [name, path] of [
           ["Activity", "/requests"],
+          ["Sending", "/requests?origin=outgoing"],
           ["Overview", ""],
           ["Endpoints", "/connections"],
         ] as const) {

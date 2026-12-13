@@ -228,3 +228,12 @@ export type EnvironmentRoute = typeof EnvironmentRoute.Type;
 
 /** The address of a route, as a link's `href`. */
 export const href = (route: AppRoute): string => AppRoute.print(route);
+
+/** Sending is the outgoing Activity history, including existing bookmarks. */
+export const sendingHref = (environmentId: EnvironmentId) =>
+  href(
+    AppRoute.Requests({
+      params: { environmentId },
+      search: { origin: "outgoing" },
+    }),
+  );

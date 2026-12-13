@@ -143,7 +143,7 @@ import { GetSources } from "../../queries/GetSources.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import * as Usage from "../../domain/Usage.ts";
 import { GetWorkspaceUsage } from "../../queries/GetWorkspaceUsage.ts";
-import { AppRoute, href } from "../../routes.ts";
+import { AppRoute, href, sendingHref } from "../../routes.ts";
 
 const OverviewRoute = AppRoute.subset(["Overview"]);
 
@@ -617,7 +617,11 @@ export const OverviewPageNoDeps = Html.component({
         ),
       }).children(
         Stat(h, {
-          label: "Requests received",
+          label:
+            hasSubscribers ||
+            activity.sources.some((row) => row.source?.startsWith("@"))
+              ? "Events"
+              : "Requests received",
           href: href(
             AppRoute.Requests({
               params: route.params,
@@ -817,11 +821,14 @@ export const OverviewPageNoDeps = Html.component({
       // until it has answered, a source with nothing delivered is said as
       // nothing, never as not routed.
       const sourcesRead = AsyncResult.isSuccess(h.queries.sources);
+      const hasRecipients = rows.some((row) => row.source?.startsWith("@"));
       return Card(h, { class: cn("overflow-hidden") })
         .attr("data-slot", "sources")
         .children(
           CardHeader(h).children(
-            CardTitle(h).children("Sources"),
+            CardTitle(h).children(
+              hasRecipients ? "Sources and recipients" : "Sources",
+            ),
             h.span.class(cn("flex-1")),
             more(
               "Endpoints",
@@ -833,7 +840,9 @@ export const OverviewPageNoDeps = Html.component({
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
-                    TableHead(h).children("Source"),
+                    TableHead(h).children(
+                      hasRecipients ? "Source or recipient" : "Source",
+                    ),
                     TableHead(h).children("Verification"),
                     TableHead(h, { align: "end", hideBelow: "sm" }).children(
                       "Received",
@@ -873,13 +882,26 @@ export const OverviewPageNoDeps = Html.component({
                                 href: href(
                                   AppRoute.Requests({
                                     params: { environmentId },
-                                    search: { source: source.source },
+                                    search: {
+                                      source: source.source,
+                                      origin: source.source.startsWith("@")
+                                        ? "outgoing"
+                                        : undefined,
+                                    },
                                   }),
                                 ),
                                 class: cn("font-medium"),
-                              }).children(source.source),
+                              }).children(
+                                source.source.startsWith("@")
+                                  ? "To " + source.source.slice(1)
+                                  : source.source,
+                              ),
                         ),
-                        TableCell(h).children(verification(source.source)),
+                        TableCell(h).children(
+                          source.source?.startsWith("@")
+                            ? "Outgoing"
+                            : verification(source.source),
+                        ),
                         [
                           TableCell(h, {
                             align: "end",
@@ -931,19 +953,23 @@ export const OverviewPageNoDeps = Html.component({
                                       ? h.span
                                           .class(cn("text-faint-foreground"))
                                           .children("—")
-                                      : routed === 0
-                                        ? Status(h, {
-                                            class: cn("text-muted-foreground"),
-                                          })
-                                            .attr("title", capturedTitle)
-                                            .children(
-                                              Dot(h, { tone: "none" }),
-                                              "Captured",
-                                            )
-                                        : Status(h).children(
-                                            Dot(h, { tone: "warning" }),
-                                            "Pending",
-                                          ),
+                                      : source.source?.startsWith("@")
+                                        ? Status(h).children("No deliveries")
+                                        : routed === 0
+                                          ? Status(h, {
+                                              class: cn(
+                                                "text-muted-foreground",
+                                              ),
+                                            })
+                                              .attr("title", capturedTitle)
+                                              .children(
+                                                Dot(h, { tone: "none" }),
+                                                "Captured",
+                                              )
+                                          : Status(h).children(
+                                              Dot(h, { tone: "warning" }),
+                                              "Pending",
+                                            ),
                           ),
                         ],
                       );
@@ -1052,7 +1078,7 @@ export const OverviewPageNoDeps = Html.component({
             icon: Icons.Webhook(h),
             class: cn("py-12"),
             title: "No webhooks yet",
-            text: "Connect a source and verify its first webhook.",
+            text: "Get started with incoming webhooks or open Sending to add a subscriber.",
             action: h.a
               .class(buttonVariants({}))
               .attr("href", href(AppRoute.Setup({ params: { environmentId } })))
@@ -1121,7 +1147,13 @@ export const OverviewPageNoDeps = Html.component({
     const fresh = activityNow === undefined ? undefined : isNew(activityNow);
     // Set up, with no request kept and nothing in the window: the way to
     // send one, which Get started's step of that name has.
+    const hasSubscribers =
+      AsyncResult.isSuccess(h.queries.routing) &&
+      Object.values(h.queries.routing.value.definition.destinations).some(
+        (d) => d.events !== undefined,
+      );
     const sendOne =
+      !hasSubscribers &&
       fresh === false &&
       newest === null &&
       activityNow !== undefined &&
@@ -1140,8 +1172,13 @@ export const OverviewPageNoDeps = Html.component({
         meta:
           newest === undefined || newest === null
             ? undefined
-            : `Last received ${Format.ago(now, newest.receivedAt)}`,
+            : `Last ${newest.source?.startsWith("@") ? "published" : "received"} ${Format.ago(now, newest.receivedAt)}`,
         actions: [
+          h.a
+            .key("sending")
+            .class(buttonVariants({ variant: "outline", size: "sm" }))
+            .attr("href", sendingHref(environmentId))
+            .children("Sending"),
           sendOne,
           newest &&
             h.a
@@ -1151,7 +1188,12 @@ export const OverviewPageNoDeps = Html.component({
                 href(
                   AppRoute.Requests({
                     params: route.params,
-                    search: { request: newest.id },
+                    search: {
+                      request: newest.id,
+                      origin: newest.source?.startsWith("@")
+                        ? "outgoing"
+                        : undefined,
+                    },
                   }),
                 ),
               )
