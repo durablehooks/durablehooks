@@ -68,7 +68,10 @@ export class RequestRepository extends Context.Service<
       claim?: PublicationClaim,
     ) => Effect.Effect<
       | "lost"
-      | { readonly inserted: ReadonlyArray<Delivery> }
+      | {
+          readonly inserted: ReadonlyArray<Delivery>;
+          readonly sharedConflict: boolean;
+        }
       | {
           readonly request: ReceivedRequest;
           readonly deliveries: ReadonlyArray<DeliveryId>;

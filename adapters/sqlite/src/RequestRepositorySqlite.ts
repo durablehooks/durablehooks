@@ -719,23 +719,22 @@ export const layer = Layer.effect(
             publishKey === undefined
               ? undefined
               : yield* receipt(tx, publishKey, prior);
-          // Return mismatches to Requests for the normal conflict response
-          // before creating even a single additional delivery.
-          if (
-            existing &&
-            (!existing.sharedOnly ||
-              !claim ||
-              !existing.request.hasBody(request.body))
-          )
-            return existing;
+          if (existing && (!existing.sharedOnly || !claim)) return existing;
+          // A different authority can conflict on shared HTTP work, but
+          // cannot reserve the exclusive action's ID. Keep its delivery
+          // independent and remember the partial conflict across retries.
+          const mismatch = existing && !existing.request.hasBody(request.body);
+          if (mismatch && !claim?.exclusive.length) return existing;
           const owed = existing
             ? proposed.filter(
                 (d) =>
                   claim?.exclusive.includes(d.destination) ||
-                  existing.covered.get(d.destination) !==
-                    (d.endpointGeneration ?? null),
+                  (!mismatch &&
+                    existing.covered.get(d.destination) !==
+                      (d.endpointGeneration ?? null)),
               )
             : proposed;
+          const sharedConflict = !!mismatch && owed.length < proposed.length;
           const subjects = existing
             ? new Set<string>([request.id, ...owed.map((d) => d.id)])
             : undefined;
@@ -774,7 +773,9 @@ export const layer = Layer.effect(
             path: request.path,
             query: request.query,
             source: request.source,
-            headers: request.headers,
+            headers: sharedConflict
+              ? { ...request.headers, "x-durablehooks-shared-conflict": "1" }
+              : request.headers,
             contentType: request.headers["content-type"] ?? null,
             bodySize: request.body.byteLength,
             deliveryCount: owed.length,
@@ -804,7 +805,7 @@ export const layer = Layer.effect(
           yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
             tx.insert(changeLog).values(run),
           );
-          return { inserted: owed };
+          return { inserted: owed, sharedConflict };
         }),
       );
     }, failAs("RequestRepository.add"));

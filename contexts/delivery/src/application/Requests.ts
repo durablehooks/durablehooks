@@ -108,6 +108,7 @@ export class Received extends Schema.Class<Received>(
   "@durablehooks/delivery/Received",
 )({
   request: ReceivedRequestSummary,
+  sharedConflict: Schema.optionalKey(Schema.Boolean),
   duplicate: Schema.optionalKey(Schema.Literals(["same", "conflict"])),
   /**
    * The deliveries created for it, one per target, in the targets' order.
@@ -141,6 +142,9 @@ const duplicate = (
   return new Received({
     request: previous.request.summary,
     deliveries: previous.deliveries,
+    ...(previous.request.headers["x-durablehooks-shared-conflict"] === "1"
+      ? { sharedConflict: true }
+      : {}),
     duplicate: same ? "same" : "conflict",
   });
 };
@@ -354,6 +358,7 @@ export class Requests extends Context.Service<
 
         return new Received({
           request: request.summary,
+          ...(stored.sharedConflict ? { sharedConflict: true } : {}),
           deliveries: inserted.map((delivery) => delivery.id),
         });
       });

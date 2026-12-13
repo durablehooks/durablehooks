@@ -139,7 +139,7 @@ subscription, publication and replay each require a separate opt-in flag and
 explicit confirmation. One environment object owns both directions so acceptance,
 fan-out, metering and deduplication commit together. Each customer is a recipient
 named in configuration or by `dh subscribe`. The subscription API adds one destination with a conditional routing write and refuses to replace an existing one. An exact event subscription on `recipient.endpoint`
-cannot connect to an ingest source. A delivery keeps its subscriber identity through retry and replay. A continuous subscription follows URL corrections and retains its signing key. After removal, reusing the name through either config or subscribe creates a new identity and key. Historical work keeps its last recorded URL and original signing identity. The first routing version of a continuous subscription identifies it. Existing rows without that version share the pre-migration identity until removal. Cancel pending work before retiring an endpoint.
+cannot connect to an ingest source. A delivery keeps its subscriber identity through retry and replay. A continuous HTTP subscription follows URL corrections and retains its signing key. Switching between HTTP and Slack or changing Slack actions starts a new subscription. After removal, reusing the name through either config or subscribe creates a new identity and key. Historical work keeps its last recorded URL and original signing identity. The first routing version of a continuous subscription identifies it. Existing rows without that version share the pre-migration identity until removal. Cancel pending work before retiring an endpoint.
 
 A subscriber delivery records its explicit retry limit at creation and
 each hand-out. Active routing governs retries while the same subscription
@@ -177,9 +177,10 @@ request replay selects current subscribers unless an attempt is in flight.
 A committed receipt survives routing changes. Bot-approved receipts have
 their own namespace. The same incoming request can recover its original
 receipt across a change of approval. A GitHub redelivery with different
-approval must have the same encoded body. It reuses HTTP deliveries for
-the same destination and endpoint generation and queues only uncovered
-targets. When all targets are covered, the incoming delivery records the
+approval reuses HTTP deliveries only for the same encoded body,
+destination and endpoint generation. A different body conflicts for HTTP.
+The enrolled source still queues its own Slack delivery, and retries
+report the HTTP conflict without duplicating the Slack post. When all targets are covered, the incoming delivery records the
 receipt it accepted so a retry can recover it after routing changes.
 The outgoing event records its first incoming request ID and any signed
 Slack approval. The incoming attempt stores the outgoing ID. Retry a failed Slack post on the outgoing

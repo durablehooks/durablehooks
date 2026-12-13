@@ -1944,6 +1944,10 @@ export const make = (options: Options) =>
                 yield* counted;
                 yield* pruning.checkSize;
               }
+              if (received.sharedConflict)
+                return yield* new EventConflict({
+                  message: `HTTP content conflicts with an earlier event. Slack delivery recorded on ${received.request.id}.`,
+                });
               return yield* encodeReceived(received);
             }),
           ),

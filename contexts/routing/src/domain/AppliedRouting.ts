@@ -5,7 +5,7 @@
  * dashboard show, so it is a value of the domain, not of the use case that
  * applies it.
  */
-import { Action } from "./Actions.ts";
+import { Action, internal } from "./Actions.ts";
 import { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import { Schema } from "effect";
 import { Added, AddedField } from "./Added.ts";
@@ -42,7 +42,14 @@ export class AppliedRouting extends Schema.Class<AppliedRouting>(
     const generations: Record<string, EndpointGeneration> = {};
     for (const [name, target] of Object.entries(definition.destinations)) {
       if (!target.events) continue;
-      const generation = this.definition.destinations[name]?.events
+      const previous = this.definition.destinations[name];
+      // HTTP address corrections follow the subscription. Switching to
+      // or from a privileged action retires it, as does changing actions.
+      const continuous =
+        previous?.events &&
+        (previous.url === target.url ||
+          (!internal(previous.url) && !internal(target.url)));
+      const generation = continuous
         ? this.endpointGenerations?.[name]
         : EndpointGeneration.make(this.version + 1);
       if (generation !== undefined) generations[name] = generation;

@@ -482,19 +482,30 @@ it.effect(
     Effect.gen(function* () {
       const h = yield* ObjectHarness.make();
       yield* h.client.applyRouting(mixed);
-      yield* h.client.publish(notice, yield* claim(h));
+      const earlier = yield* h.client.publish(notice, yield* claim(h));
       const approved = { ...(yield* claim(h)), approval };
+      const other = { ...notice, data: { text: "changed" } };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(
+          (yield* Effect.flip(h.client.publish(other, approved)))._tag,
+        ).toBe("EventConflict");
+      }
+      const events = (yield* h.client.listRequests({ limit: 50 })).items.filter(
+        (r) => r.source === "@team",
+      );
+      expect(events).toHaveLength(2);
+      const child = events.find((r) => r.id !== earlier.request.id);
+      if (!child) throw new Error("missing approved event");
       expect(
-        (yield* Effect.flip(
-          h.client.publish({ ...notice, data: { text: "changed" } }, approved),
-        ))._tag,
-      ).toBe("EventConflict");
-      const result = yield* h.client.publish(notice, approved);
-      expect(
-        (yield* h.client.requestDeliveries(result.request.id)).map(
+        (yield* h.client.requestDeliveries(child.id)).map(
           (d) => d.delivery.destination,
         ),
       ).toEqual(["team.slack"]);
+      expect(
+        (yield* h.client.getRequest(child.id)).headers[
+          "x-durablehooks-approval"
+        ],
+      ).toBe(approval);
     }),
 );
 
@@ -536,3 +547,66 @@ for (const change of ["add", "replace"] as const) {
       }),
   );
 }
+
+it.effect(
+  "a queued HTTP delivery cannot become a Slack post on a URL edit",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(subscribed);
+      const approved = { ...(yield* claim(h)), approval };
+      const [id] = (yield* h.client.publish(notice, approved)).deliveries;
+      if (!id) throw new Error("missing HTTP delivery");
+      const slack = "https://actions.invalid/slack/C0123456789/acme/widgets";
+      const { version } = yield* h.client.applyRouting(
+        routesFor({ "team.main": { url: slack, events: ["github.notice"] } }),
+        true,
+      );
+      expect(Option.getOrThrow(yield* h.client.claimDelivery(id)).url).toBe(
+        urlOf("main"),
+      );
+      expect(
+        (yield* Effect.flip(
+          h.client.publish(
+            { ...notice, id: "github:old" },
+            { ...approved, version },
+          ),
+        ))._tag,
+      ).toBe("EventConflict");
+      const [next] = (yield* h.client.publish(
+        { ...notice, id: "github:new" },
+        { ...(yield* claim(h)), approval },
+      )).deliveries;
+      if (!next) throw new Error("missing Slack delivery");
+      expect(Option.getOrThrow(yield* h.client.claimDelivery(next)).url).toBe(
+        slack,
+      );
+    }),
+);
+
+it.effect(
+  "an unrelated HTTP receipt cannot block a Slack-only publication",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(subscribed);
+      yield* h.client.publish(notice, yield* claim(h));
+      yield* h.client.applyRouting(
+        routesFor({
+          "team.main": { url: urlOf("main"), events: ["invoice.paid"] },
+          "team.slack": mixed.destinations["team.slack"],
+        }),
+      );
+      const approved = { ...(yield* claim(h)), approval };
+      const other = { ...notice, data: { text: "enrolled" } };
+      const result = yield* h.client.publish(other, approved);
+      expect(
+        (yield* h.client.requestDeliveries(result.request.id)).map(
+          (d) => d.delivery.destination,
+        ),
+      ).toEqual(["team.slack"]);
+      expect((yield* h.client.publish(other, approved)).request.id).toBe(
+        result.request.id,
+      );
+    }),
+);
