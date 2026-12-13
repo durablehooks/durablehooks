@@ -3,6 +3,7 @@
  * serves and its clients read, in its own module so they need not load the
  * use case that reads it.
  */
+import { Direction } from "../domain/RequestOrigin.ts";
 import { Schema } from "effect";
 import { Delivery, DeliveryStatus } from "../domain/Delivery.ts";
 import { DeliveryId } from "../domain/DeliveryId.ts";
@@ -15,6 +16,7 @@ export const ListDeliveriesQuery = Schema.Struct({
   /** Return only deliveries in this state. */
   status: Schema.optional(DeliveryStatus),
   /** Return only deliveries to this destination. */
+  direction: Schema.optional(Direction),
   destination: Schema.optional(Schema.String),
   /** Return only deliveries created at or after this time. */
   since: Schema.optional(Schema.DateTimeUtc),

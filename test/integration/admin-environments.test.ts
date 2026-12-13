@@ -768,7 +768,7 @@ const DeliveryPage = Schema.Struct({
 });
 
 test(
-  "an operator is shown an environment's counts step by step and by host, its failed deliveries a page at a time, and its history",
+  "an operator is shown an environment's counts step by step and by host and its failed deliveries a page at a time",
   Effect.gen(function* () {
     const { cookie, api, environment } = yield* tenantEnvironment("hosts");
     const params = { environmentId: environment.id };
@@ -794,11 +794,14 @@ test(
         ],
       });
     yield* api.routing.apply({ query: {}, params, payload: routing(true) });
-    expect((yield* post(environment.slug)).status).toBe(200);
-    expect((yield* post(environment.slug)).status).toBe(200);
+    const accepted = yield* Effect.all(
+      [post(environment.slug), post(environment.slug)],
+      { concurrency: 2 },
+    );
+    for (const response of accepted) expect(response.status).toBe(200);
 
     // Each delivery to the failing host fails once its two retries are used.
-    const failedPage = (query: string) =>
+    const deliveryPage = (query: string) =>
       Effect.gen(function* () {
         const sent = yield* admin(cookie, `${path}/deliveries?${query}`);
         expect(sent.status).toBe(200);
@@ -806,20 +809,25 @@ test(
       });
     // And the four to the host that answers settle on their own: the
     // counts read below are exact only once every delivery has settled.
-    yield* Stack.eventually(
-      Effect.all([
-        failedPage("status=failed"),
-        failedPage("status=delivered&limit=100"),
-      ]),
-      ([failed, settled]) =>
-        failed.items.length === 2 && settled.items.length === 4,
-      "not yet settled",
+    const [, delivered] = yield* Effect.all(
+      [
+        Stack.eventually(
+          deliveryPage("status=failed"),
+          (page) => page.items.length === 2,
+          "failures not yet settled",
+        ),
+        Stack.eventually(
+          deliveryPage("status=delivered&limit=100"),
+          (page) => page.items.length === 4,
+          "successes not yet settled",
+        ),
+      ],
+      { concurrency: 2 },
     );
-    const first = yield* failedPage("status=failed&limit=1");
-    const second = yield* failedPage(
+    const first = yield* deliveryPage("status=failed&limit=1");
+    const second = yield* deliveryPage(
       `status=failed&limit=1&before=${first.next ?? ""}`,
     );
-    const delivered = yield* failedPage("status=delivered&limit=100");
     const shown = yield* admin(cookie, path);
     const hosts = yield* Schema.decodeUnknownEffect(Hosts)(json(shown));
 
@@ -862,6 +870,21 @@ test(
       { host: `localhost:${port}`, delivered: 4, failed: 0, retried: 0 },
     ]);
 
+    expect(
+      (yield* admin(
+        cookie,
+        `${path.replace(environment.id, "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC")}/deliveries`,
+      )).status,
+    ).toBe(404);
+  }),
+  timeout,
+);
+
+test(
+  "an operator pages through one environment’s history and filters the log by action, outcome and operator",
+  Effect.gen(function* () {
+    const { cookie, environment } = yield* tenantEnvironment("history");
+    const path = `/v1/directory/environments/${environment.id}`;
     // Its history: what was done to it, and nothing done to anything else.
     yield* admin(cookie, `${path}/suspend`, { reason: "checking history" });
     yield* admin(cookie, `${path}/resume`, { reason: "checked" });
@@ -907,12 +930,6 @@ test(
           item.action === "environment.resume" && item.outcome === "succeeded",
       ),
     ).toBe(true);
-    expect(
-      (yield* admin(
-        cookie,
-        `${path.replace(environment.id, "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC")}/deliveries`,
-      )).status,
-    ).toBe(404);
   }),
   timeout,
 );

@@ -169,12 +169,15 @@ export class Deliveries extends Context.Service<
       });
 
       /** How many retries routing gives a destination now, if it says. */
-      const retriesOf = (name: string) =>
+      const retriesOf = (delivery: Delivery) =>
         destinations
-          .find(name)
+          .find(delivery.destination)
           .pipe(
             Effect.map((found) =>
-              Option.isSome(found) ? found.value.retries : undefined,
+              Option.isSome(found) &&
+              found.value.endpointGeneration === delivery.endpointGeneration
+                ? found.value.retries
+                : delivery.endpointRetryLimit,
             ),
           );
 
@@ -192,11 +195,24 @@ export class Deliveries extends Context.Service<
         const current = yield* destinations.find(delivery.destination);
         if (
           Option.isNone(current) ||
-          current.value.via !== delivery.via ||
-          (current.value.url === delivery.url &&
-            current.value.timeoutSeconds === delivery.timeoutSeconds)
+          current.value.endpointGeneration !== delivery.endpointGeneration ||
+          current.value.via !== delivery.via
         ) {
           return { delivery, events: [] };
+        }
+        if (
+          current.value.url === delivery.url &&
+          current.value.timeoutSeconds === delivery.timeoutSeconds
+        ) {
+          // A policy-only edit changes no address on the timeline.
+          return {
+            delivery:
+              delivery.source?.startsWith("@") &&
+              current.value.retries !== delivery.endpointRetryLimit
+                ? delivery.retargeted(current.value)
+                : delivery,
+            events: [],
+          };
         }
         const retargeted = delivery.retargeted(current.value);
         return {

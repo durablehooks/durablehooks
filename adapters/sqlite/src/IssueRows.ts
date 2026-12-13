@@ -21,6 +21,7 @@ import type { IssueStep } from "@durablehooks/delivery/domain/IssueStep";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { inArray, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
+import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
@@ -71,14 +72,14 @@ const setAll = {
 
 /**
  * Stores what an attempt or a person did to issues, inside `tx`: each
- * issue as it now is, one statement each (a row binds twelve values), the
+ * issue as it now is, one statement each (a row binds thirteen values), the
  * delivery remembered in the issue it is new to, the resolved issues'
  * deliveries forgotten, and the events in the change log.
  */
 export const write = (
   tx: Transaction,
   step: Pick<IssueStep, "saved" | "counts" | "resolved" | "events">,
-  delivery: DeliveryId | null,
+  delivery: Pick<Delivery, "id" | "endpointGeneration"> | null,
 ) =>
   Effect.gen(function* () {
     if (
@@ -97,13 +98,16 @@ export const write = (
     for (const row of rows) {
       yield* tx
         .insert(issues)
-        .values(row)
+        .values({
+          ...row,
+          endpointGeneration: delivery?.endpointGeneration ?? null,
+        })
         .onConflictDoUpdate({ target: issues.id, set: setAll });
     }
     if (step.counts !== null && delivery !== null) {
       yield* tx
         .insert(issueDeliveries)
-        .values({ issueId: step.counts, deliveryId: delivery })
+        .values({ issueId: step.counts, deliveryId: delivery.id })
         .onConflictDoNothing();
     }
     for (const run of BoundParameters.chunks(step.resolved, 1)) {
@@ -122,6 +126,8 @@ export const write = (
  * planner never prefers `issues_state_id`, with whether each has counted
  * `delivery`, by the primary key of `issue_deliveries`. The live condition
  * is written into the SQL, as the partial index's is, so it can be used.
+ * IS matches null to null for ordinary routes and pre-generation rows.
+ * A replacement with the same name has its own failures and recoveries.
  */
 export const liveOfStatement = (destination: string, delivery: DeliveryId) =>
   sql`
@@ -137,6 +143,9 @@ export const liveOfStatement = (destination: string, delivery: DeliveryId) =>
       ) AS hasDelivery
     FROM issues INDEXED BY issues_live_destination
     WHERE destination = ${destination} AND state <> 'resolved'
+      AND endpoint_generation IS (
+        SELECT endpoint_generation FROM deliveries WHERE id = ${delivery}
+      )
   `;
 
 /**

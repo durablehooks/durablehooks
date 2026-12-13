@@ -40,7 +40,7 @@ export interface Settling {
    */
   readonly retriesOf?:
     | ((
-        destination: string,
+        delivery: WithClaim["delivery"],
       ) => Effect.Effect<number | undefined, PersistenceError>)
     | undefined;
   readonly issues: IssueRepository["Service"];
@@ -84,10 +84,7 @@ export const settle = Effect.fnUntraced(function* (
     retriesOf !== undefined &&
     delivery.isDispatched &&
     !succeeded(attempt.outcome)
-      ? RetrySchedule.forDestination(
-          waits,
-          yield* retriesOf(delivery.destination),
-        )
+      ? RetrySchedule.forDestination(waits, yield* retriesOf(delivery))
       : waits;
   const settled = delivery.afterAttempt(attempt, now, {
     waits: destinationWaits,

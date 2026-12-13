@@ -193,6 +193,7 @@ export class Routing extends Context.Service<
             }
             const appliedAt = yield* DateTime.now;
             const next = new AppliedRouting({
+              ...previous.generationsFor(input.definition),
               version: previous.version + 1,
               appliedAt,
               definition: input.definition,
@@ -262,6 +263,7 @@ export class Routing extends Context.Service<
             }
             const appliedAt = yield* DateTime.now;
             const next = new AppliedRouting({
+              ...previous.generationsFor(result.definition),
               version: previous.version + 1,
               appliedAt,
               definition: result.definition,
@@ -331,6 +333,7 @@ export class Routing extends Context.Service<
             });
             const appliedAt = yield* DateTime.now;
             const next = new AppliedRouting({
+              ...previous.generationsFor(definition),
               definition,
               appliedAt,
               version: previous.version + 1,

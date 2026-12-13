@@ -125,10 +125,11 @@ import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
-import { AppRoute, href } from "../../routes.ts";
+import { AppRoute, href, sendingHref } from "../../routes.ts";
 import { cn } from "#lib/cn";
 import { SetupTarget } from "../setup/SetupTarget.ts";
 import { setupLink } from "../setup/ProviderPicker.ts";
+import { Sending } from "./Sending.ts";
 import { RequestPage } from "./RequestPage.ts";
 
 const RequestsRoute = AppRoute.subset(["Requests"]);
@@ -502,6 +503,10 @@ export const RequestsPageNoDeps = Html.component({
           $.props.route,
           {
             origin: Schema.is(RequestOrigin)(origin) ? origin : undefined,
+            verification:
+              origin === "outgoing"
+                ? undefined
+                : $.props.route.search.verification,
             before: undefined,
             source: undefined,
           },
@@ -607,7 +612,15 @@ export const RequestsPageNoDeps = Html.component({
         ).pipe(Command.asNoop),
       ),
   },
-  head: () => [Head.title("Activity")],
+  head: ({ props }) => [
+    Head.title(
+      props.route.search.origin === "outgoing"
+        ? "Outgoing events"
+        : props.route.search.origin
+          ? "Incoming events"
+          : "Activity",
+    ),
+  ],
   // ⌘K or Ctrl+K wherever focus is, a field included: it types nothing.
   // The letters only while focus is in the list or the panel: a letter is
   // typing, or another screen's, anywhere else. Esc closes an open request
@@ -638,6 +651,7 @@ export const RequestsPageNoDeps = Html.component({
     const { route, now, ingest, local, freshness } = h.props;
     const { environmentId } = route.params;
     const { search } = route;
+    const sending = search.origin === "outgoing";
     const open = search.request;
     // With a request open beside it, the list has room for fewer columns.
     const selected = Selection.selected(
@@ -648,7 +662,7 @@ export const RequestsPageNoDeps = Html.component({
     const q = search.q?.trim() === "" ? undefined : search.q;
     const narrowed =
       q !== undefined ||
-      search.origin !== undefined ||
+      (search.origin !== undefined && search.origin !== "incoming") ||
       search.source !== undefined ||
       search.deliveries !== undefined ||
       search.verification !== undefined ||
@@ -905,12 +919,38 @@ export const RequestsPageNoDeps = Html.component({
      * send one, the way to connect a provider instead, and the same URL
      * from the terminal.
      */
+    const definition = AsyncResult.isSuccess(h.queries.routing)
+      ? h.queries.routing.value.definition
+      : undefined;
+    const subscribersOnly =
+      definition !== undefined &&
+      definition.connections.length === 0 &&
+      Object.keys(definition.sources ?? {}).length === 0 &&
+      Object.values(definition.destinations).some(
+        (d) => d.events !== undefined,
+      );
     const firstWebhook = () =>
       h.div
         .attr("data-slot", "first-webhook")
         .class(cn("px-6 py-9 max-md:px-4 max-md:py-6"))
         .children(
           h.div.class(cn("mx-auto grid max-w-2xl gap-3")).children(
+            subscribersOnly &&
+              h.div
+                .class(
+                  cn(
+                    "flex flex-wrap items-center justify-between gap-2 border-b pb-4",
+                  ),
+                )
+                .children(
+                  h.h2
+                    .class(cn("font-medium"))
+                    .children("Your subscribers are ready"),
+                  h.a
+                    .class(buttonVariants({ size: "sm" }))
+                    .attr("href", sendingHref(environmentId))
+                    .children("Publish an event"),
+                ),
             h.div.children(
               h.h2
                 .class(cn("flex items-center gap-2 font-medium"))
@@ -947,6 +987,11 @@ export const RequestsPageNoDeps = Html.component({
                   "data-slot": "connect-provider",
                 })
                 .children("Guided setup"),
+              !subscribersOnly &&
+                h.a
+                  .class(buttonVariants({ variant: "outline", size: "sm" }))
+                  .attr("href", sendingHref(environmentId))
+                  .children("Send webhooks to customers"),
               h.props.localWorkspace === undefined &&
                 h.a
                   .class(buttonVariants({ variant: "ghost", size: "sm" }))
@@ -975,13 +1020,18 @@ export const RequestsPageNoDeps = Html.component({
 
     // While loading we don't yet know which setup actions belong in the
     // header. Avoid briefly replacing Guided setup with a different link.
-    const showActions = !fresh && !AsyncResult.isInitial(h.queries.page);
+    const showActions =
+      !sending && !fresh && !AsyncResult.isInitial(h.queries.page);
     const list = Page(h, { width: "full" }).children(
       // One row on a phone, or beside an open request, for the title and
       // Set up forwarding, and the capture URL under them; one row when
       // wide. With nothing received, the URL is the list's, not said twice.
       PageHeader(h, {
-        title: "Activity",
+        title: sending
+          ? "Outgoing events"
+          : search.origin
+            ? "Incoming events"
+            : "Activity",
         beside: ActivitySwitch(h, route),
         class: cn("max-md:gap-y-2"),
         actions: [
@@ -999,7 +1049,27 @@ export const RequestsPageNoDeps = Html.component({
               .children("Set up forwarding"),
         ],
       }),
-      !local &&
+      sending &&
+        open === undefined &&
+        AsyncResult.match(h.queries.routing, {
+          onInitial: () => Loading(h, { shape: "table" }),
+          onFailure: (failed) => Problem(h, failureOf(failed)),
+          onSuccess: ({ value }) =>
+            Sending(h, {
+              key: environmentId,
+              props: {
+                environmentId,
+                environment: h.props.environment,
+                pushed: WatchRules.pushes(freshness),
+                manage: false,
+                subscriberCount: Object.values(
+                  value.definition.destinations,
+                ).filter((d) => d.events).length,
+              },
+            }),
+        }),
+      !sending &&
+        !local &&
         KeepInbox(h, {
           key: environmentId,
           props: { environmentId, environment: h.props.environment },
@@ -1031,7 +1101,8 @@ export const RequestsPageNoDeps = Html.component({
               value: search.origin ?? "",
               choices: [
                 { value: "", label: "All" },
-                { value: "sender", label: "Incoming" },
+                { value: "incoming", label: "Incoming" },
+                { value: "sender", label: "From senders" },
                 { value: "outgoing", label: "Outgoing" },
                 { value: "test", label: "Test" },
               ],
@@ -1067,20 +1138,21 @@ export const RequestsPageNoDeps = Html.component({
                 RequestsPageMessage.SelectedSource({ source: value }),
             },
           }),
-          Filter(h, {
-            key: "verification",
-            props: {
-              label: "Verification",
-              value: search.verification ?? "",
-              choices: verificationChoices,
-            },
-            onEmit: {
-              Picked: ({ value }) =>
-                RequestsPageMessage.SelectedVerification({
-                  verification: value,
-                }),
-            },
-          }),
+          (!sending || search.verification !== undefined) &&
+            Filter(h, {
+              key: "verification",
+              props: {
+                label: "Verification",
+                value: search.verification ?? "",
+                choices: verificationChoices,
+              },
+              onEmit: {
+                Picked: ({ value }) =>
+                  RequestsPageMessage.SelectedVerification({
+                    verification: value,
+                  }),
+              },
+            }),
           Filter(h, {
             key: "deliveries",
             props: {
@@ -1182,12 +1254,23 @@ export const RequestsPageNoDeps = Html.component({
                       .attr("data-slot", "search-older")
                       .children("Search older"),
                   })
-                : narrowed || search.before !== undefined
+                : sending &&
+                    q === undefined &&
+                    search.before === undefined &&
+                    search.source === undefined &&
+                    search.since === "all" &&
+                    search.deliveries === undefined &&
+                    search.verification === undefined
                   ? State(h, {
-                      title: "No webhooks match",
-                      text: "Try a wider choice above.",
+                      title: "No outgoing events yet",
+                      text: "Published events appear here, including events with no matching subscribers.",
                     })
-                  : firstWebhook()
+                  : narrowed || search.before !== undefined
+                    ? State(h, {
+                        title: "No webhooks match",
+                        text: "Try a wider choice above.",
+                      })
+                    : firstWebhook()
               : [
                   Table(h)
                     .ref(ListRef)
@@ -1195,7 +1278,7 @@ export const RequestsPageNoDeps = Html.component({
                     .children(
                       TableHeader(h).children(
                         h.tr.children(
-                          TableHead(h).children("Webhook"),
+                          TableHead(h).children(sending ? "Event" : "Webhook"),
                           columns.map((path) =>
                             TableHead(h, { class: cn("@max-2xl:hidden") })
                               .key(`column:${path}`)

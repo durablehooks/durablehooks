@@ -3,7 +3,7 @@ title: Signed deliveries
 description: Verify requests from Durablehooks with your destination signing secret.
 ---
 
-Open **Endpoints**, select the destination and choose **Reveal**. Store the key privately in your app and [verify the raw request](#checking-it-in-your-app) before processing it.
+Open **Destinations**, select the destination and choose **Reveal**. Store the key privately in your app and [verify the raw request](#checking-it-in-your-app) before processing it.
 
 Reject missing or invalid signatures. If a sender supplies incomplete `webhook-*` headers, Durablehooks [passes them through](#what-a-delivery-carries) without adding its own signature.
 
@@ -26,7 +26,7 @@ signature, in any language.
 
 Keep the destination's signing secret in `DURABLEHOOKS_SIGNING_SECRET`
 and check each delivery before you act on it. These are the snippets
-**Verify in your code** shows on **Endpoints**, under the destinations
+**Verify in your code** shows on **Destinations**, under the destinations
 (choose **Show code**):
 
 :::CodeGroup
@@ -144,12 +144,18 @@ bytes, and fails the check.
 
 ## Where the secret is
 
-Open **Endpoints**. Each destination under **Destinations** has a
+Open **Receive → Destinations** or **Send → Subscribers**. Each endpoint has a
 **Signing secret**, by its last four characters: ours, not a
 provider's. **Reveal** shows it, with a button to copy it, until
 you choose **Done**. It is made the first time it is needed, and it can
-always be read again. It belongs to the destination's name, so a
-destination taken out of routing and put back keeps it.
+be revealed again while the endpoint is configured.
+
+A receiving destination keeps its secret if you remove it and add it back
+under the same name. A subscriber keeps its secret when you edit its URL.
+Removing and re-adding a subscriber creates a new key, even with the same
+name. Give the new key to the receiver before publishing again. Retries and
+replays of earlier deliveries still use the original key and the delivery’s
+last recorded URL.
 
 `dh listen` prints the signing secret of each destination it sends to
 when it starts, and `dh secrets reveal --destination app` prints it alone,

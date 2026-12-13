@@ -20,6 +20,7 @@
  * it, and nobody may send it before then. One a machine sends is never
  * retried: its one attempt settles it.
  */
+import { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Duration, Effect, Option, Schema } from "effect";
 import {
@@ -81,13 +82,14 @@ export type DeliveryVia = typeof DeliveryVia.Type;
 export const DeliveryTarget = Schema.Struct({
   /** The destination's name, for people. */
   destination: Schema.NonEmptyString,
+  endpointGeneration: Schema.optional(EndpointGeneration),
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
   via: DeliveryVia,
   /**
    * How many retries its destination has, when routing says
    * (`destinations.<name>.retries`). Absent: the schedule's. Read when a
-   * failed attempt's wait is decided, never kept on the delivery.
+   * failed attempt's wait is decided. Subscribers keep a fallback for retirement.
    */
   retries: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -307,6 +309,9 @@ export class Delivery extends Schema.Class<Delivery>(
      */
     source: Schema.NullOr(Schema.String),
     destination: Schema.NonEmptyString,
+    endpointGeneration: Schema.optionalKey(EndpointGeneration),
+    /** The subscriber's last explicit limit if its routing has since gone. */
+    endpointRetryLimit: DeliveryTarget.fields.retries,
     /**
      * Where its next attempt goes: its destination's URL when it was
      * created, or when it was last handed out, if routing had changed it by
@@ -377,6 +382,12 @@ export class Delivery extends Schema.Class<Delivery>(
       requestId: input.requestId,
       source: input.source,
       destination: input.target.destination,
+      ...(input.target.endpointGeneration === undefined
+        ? {}
+        : { endpointGeneration: input.target.endpointGeneration }),
+      ...(input.source?.startsWith("@") && input.target.retries !== undefined
+        ? { endpointRetryLimit: input.target.retries }
+        : {}),
       url: input.target.url,
       timeoutSeconds: input.target.timeoutSeconds,
       via: input.target.via,
@@ -492,15 +503,20 @@ export class Delivery extends Schema.Class<Delivery>(
   }
 
   /**
-   * The delivery bound for its destination as routing has it now. Only
-   * where it goes and how long it is given change: who sends it never does.
+   * Refresh the URL, timeout and subscriber retry limit at hand-out.
+   * The sender and the subscriber identity stay fixed.
    */
   retargeted(target: {
     readonly url: string;
     readonly timeoutSeconds: number;
+    readonly retries?: number;
   }): Delivery {
+    const { endpointRetryLimit: _, ...previous }: Delivery = this;
     return new Delivery({
-      ...this,
+      ...previous,
+      ...(this.source?.startsWith("@") && target.retries !== undefined
+        ? { endpointRetryLimit: target.retries }
+        : {}),
       url: target.url,
       timeoutSeconds: target.timeoutSeconds,
     });

@@ -1,3 +1,4 @@
+import { Direction } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveryCount } from "@durablehooks/delivery/application/DeliveryCount";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -23,6 +24,7 @@ export class CountDeliveries extends Query.Service<CountDeliveries>()(
     args: {
       environmentId: EnvironmentId,
       status: DeliveryStatus,
+      direction: Schema.optional(Direction),
       destination: Schema.optional(Schema.String),
       since: Since.Since,
     },

@@ -5,6 +5,22 @@ description: Publish a signed event to a customer's endpoints, confirm delivery 
 
 Send a signed event to a customer’s URL. [Use a coding agent](#with-a-coding-agent) or follow the steps below.
 
+## From the dashboard
+
+Open [the dashboard](/app), check the workspace and environment, then
+open **Send → Subscribers**.
+
+1. Choose **Add subscriber**. Enter a stable customer ID such as `acme`,
+   an endpoint name like `billing`, the exact event types separated by
+   commas, and your customer's HTTPS URL. Keep secrets out of URLs.
+   Confirm the destination. Only future matching events go there.
+2. Open **Outgoing events** and choose **Publish event**. Enter the same recipient ID, a stable event ID,
+   an event type and customer-visible JSON. Confirm before publishing.
+   This sends real data to every matching endpoint for that customer.
+3. Choose **View event** to see each attempt. If there are no subscribers,
+   fix the subscription and publish with a new ID. If the result is
+   uncertain, retry with the same ID and identical data.
+
 ## Add a subscriber
 
 Choose who should receive the webhook, where to send it and which event
@@ -68,7 +84,7 @@ For a local stack running with `bun run dev`, use a localhost URL and pass
 
 ### Share the signing secret
 
-Share the key from **Endpoints** through a secure channel. For your own
+Share the key from **Subscribers** through a secure channel. For your own
 receiver, load it directly into its environment. Use the destination name
 from your config, such as `acme.main` for a customer created with `init send`.
 
@@ -173,8 +189,7 @@ returns HTTP 409. Once the event expires its ID can be accepted again.
 
 ## Confirm and recover
 
-Open [**Activity**](/app), choose **Outgoing** under **Origin** and select the
-event to inspect each endpoint's response and next retry. Or run
+Open **Send → Outgoing events** and select **Outcome → Failed**. Open an event to inspect each endpoint's response and next retry. Or run
 
 ```bash
 dh requests deliveries <request-id> --json
@@ -182,12 +197,34 @@ dh deliveries replay <failed-delivery-id>
 dh deliveries get <failed-delivery-id> --json
 ```
 
-Replay just the failed delivery after fixing the receiver. Every attempt
-uses the current URL for that destination, or its last known URL if removed.
+After fixing the receiver, choose **Replay delivery** on the failed attempt. Confirm the environment and destination. A replay may repeat side effects. Check the new attempt before retrying again. Use the **Deliveries** tab to see attempts across outgoing events.
+
+Correcting an active subscriber’s URL keeps its signing key and redirects retries to the corrected URL. Removing and adding the same name creates a new subscriber with a new key. Earlier deliveries still use the old key and their last recorded URL, including on replay.
+Earlier deliveries keep the retry limit recorded when they were created or
+last sent. If no limit was recorded, the default retry schedule applies.
+A successful replay to a retired URL cannot resolve an issue at the new one.
+
 Unsubscribing stops new events. Cancel pending deliveries separately
 before retiring a URL. Each new delivery counts towards usage.
 
 ## With a coding agent
+
+In the selected environment, start `dh mcp` and ask for `list_subscriptions`
+and `list_outgoing_events`. The first omits URLs. The second returns event
+types, request IDs, recipients and outcome counts without bodies. Use
+`{"deliveries":"none"}` for events without matches, or
+`{"recipient":"acme","deliveries":"failed"}` for failures. Pass a request ID
+to `get_timeline`, then the affected delivery ID to `get_delivery`.
+
+For changes, enable only the flag you need on the server. Confirm the
+environment and inputs with the user before passing `confirmed: true`.
+
+- `--allow-subscribe` enables `subscribe_endpoint` with `recipient`, `endpoint`,
+  a public `url` and an `events` array.
+- `--allow-publish` enables `publish_event` with `recipient`, `id`, `type` and
+  `data`. Check the returned `id` with `get_timeline`.
+- `--allow-replay` enables `replay_delivery` with a single `deliveryId`.
+  Check `get_delivery` for a new attempt. Acceptance alone doesn't mean delivery.
 
 Copy this prompt into an agent working in your project. You can build and
 test the publisher locally without signing in.
@@ -211,4 +248,4 @@ create subscriptions, use real credentials or contact external services.
 ```
 
 When you're ready for a real delivery, [add a subscriber](#add-a-subscriber)
-and [check the result in Activity](#confirm-and-recover).
+and [check the result in Outgoing events](#confirm-and-recover).

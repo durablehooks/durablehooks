@@ -72,19 +72,20 @@ import { Dot } from "#ui/status";
 import { EnvironmentShell } from "../components/EnvironmentShell.ts";
 import { SavedViewsNav } from "../components/SavedViewsNav.ts";
 import { failureOf, Freshness, Problem } from "../components/Parts.ts";
-import * as Format from "#lib/format";
+
 import * as Issues from "../domain/Issues.ts";
 import * as Local from "../domain/Local.ts";
 import * as Setup from "../domain/Setup.ts";
 import { Viewer } from "../domain/Viewer.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
-import { CountDeliveries } from "../queries/CountDeliveries.ts";
+
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { ListRequests } from "../queries/ListRequests.ts";
 import { GetRouting } from "../queries/GetRouting.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
 import { requestOwn } from "../queries/GetTimeline.ts";
 import { ListDeliveries } from "../queries/ListDeliveries.ts";
+import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { ListIssues, liveArgs } from "../queries/ListIssues.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import {
@@ -94,7 +95,13 @@ import {
   RoutingTag,
   VerificationTag,
 } from "../queries/tags.ts";
-import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
+import {
+  AppRoute,
+  EnvironmentRoute,
+  href,
+  directoryHref,
+  sendingHref,
+} from "../routes.ts";
 import { ConnectionsPage } from "./connections/ConnectionsPage.ts";
 import { DeliveriesPage } from "./deliveries/DeliveriesPage.ts";
 import { IssuesPage } from "./issues/IssuesPage.ts";
@@ -107,15 +114,11 @@ import { deliveredArgs, SetupPage } from "./setup/SetupPage.ts";
 import { SourcePage } from "./sources/SourcePage.ts";
 import { type Signal, Watcher } from "../services/Watcher.ts";
 
-/**
- * Activity owns both lists. Only a live backlog gets an additional
- * shortcut, directly to the deliveries that still need recovery.
- */
+/** Overview and Issues span both directions. */
 const screens = {
   overview: { tag: "Overview", label: "Overview", icon: Icons.LayoutDashboard },
-  activity: { tag: "Requests", label: "Activity", icon: Icons.Inbox },
+
   issues: { tag: "Issues", label: "Issues", icon: Icons.TriangleAlert },
-  endpoints: { tag: "Connections", label: "Endpoints", icon: Icons.Route },
 } as const;
 type Screen = (typeof screens)[keyof typeof screens];
 
@@ -128,7 +131,7 @@ type Screen = (typeof screens)[keyof typeof screens];
 const screenOf = (
   route: EnvironmentRoute,
   setUp: boolean,
-): Screen["tag"] | "Setup" | "Settings" =>
+): Screen["tag"] | "Requests" | "Connections" | "Setup" | "Settings" =>
   route._tag === "Request" || route._tag === "Deliveries"
     ? "Requests"
     : route._tag === "Source"
@@ -393,20 +396,6 @@ export const EnvironmentPageNoDeps = Html.component({
       query: ListPlaces,
       args: ({ props }) => (props.viewer._tag === "SignedIn" ? {} : undefined),
     },
-    // For the count beside the Deliveries tab: those failed now, which a
-    // replay that delivers them takes away. Not a window's failures. Held
-    // with the screens.
-    failed: {
-      query: CountDeliveries,
-      args: ({ props, model }) =>
-        model.open
-          ? {
-              environmentId: props.route.params.environmentId,
-              status: "failed" as const,
-              since: "all" as const,
-            }
-          : undefined,
-    },
     // For the count beside Issues: those open or acknowledged now. The
     // Overview reads the same entry for its banners' issues. Held with
     // the screens.
@@ -570,9 +559,6 @@ export const EnvironmentPageNoDeps = Html.component({
       ? h.queries.places.value
       : [];
     const here = local ? undefined : find(places, environmentId);
-    const failed = AsyncResult.isSuccess(h.queries.failed)
-      ? h.queries.failed.value
-      : undefined;
     const liveIssues = AsyncResult.isSuccess(h.queries.issues)
       ? Issues.badgeText(h.queries.issues.value.live)
       : undefined;
@@ -600,6 +586,9 @@ export const EnvironmentPageNoDeps = Html.component({
           }
         : null;
 
+    const sending =
+      (route._tag === "Requests" && route.search.origin === "outgoing") ||
+      (route._tag === "Deliveries" && route.search.direction === "outgoing");
     const current = screenOf(route, model.setUp);
     // Get started, first, until a delivery was ever delivered: only once
     // the read has said none was, so it does not flash on an environment
@@ -626,27 +615,51 @@ export const EnvironmentPageNoDeps = Html.component({
       }).key(tag);
     const nav = SidebarSection(h).children(
       item(screens.overview),
-      item(screens.activity),
-      failed !== undefined &&
-        failed.count > 0 &&
-        SidebarItem(h, {
-          href: href(
-            AppRoute.Deliveries({
-              params: { environmentId },
-              search: { status: "failed" },
-            }),
-          ),
-          label: "Deliveries",
-          current: false,
-          icon: Icons.Send(h),
-          trailing: Badge(h, { variant: "destructive" }).children(
-            `${Format.capped(failed)} failed`,
-          ),
-        }).key("failed"),
       item(screens.issues),
     );
+    const directory = (
+      section: "sources" | "destinations" | "subscribers",
+      label: string,
+      icon: typeof Icons.Route,
+    ) =>
+      SidebarItem(h, {
+        href: directoryHref(environmentId, section),
+        label,
+        icon: icon(h),
+        current:
+          current === "Connections" &&
+          (route._tag === "Connections"
+            ? (route.search.section ?? "sources")
+            : "sources") === section,
+      }).key(section);
+    const send = SidebarSection(h, { heading: "Send" }).children(
+      SidebarItem(h, {
+        href: sendingHref(environmentId),
+        label: "Outgoing events",
+        icon: Icons.Send(h),
+        current: sending,
+      }).key("outgoing"),
+      directory("subscribers", "Subscribers", Icons.Globe),
+    );
     const receive = SidebarSection(h, { heading: "Receive" }).children(
-      item(screens.endpoints),
+      SidebarItem(h, {
+        href: href(
+          AppRoute.Requests({
+            params: { environmentId },
+            search: { origin: "incoming" },
+          }),
+        ),
+        label: "Incoming events",
+        icon: Icons.Inbox(h),
+        current:
+          (route._tag === "Requests" &&
+            route.search.origin !== undefined &&
+            !sending) ||
+          (route._tag === "Deliveries" &&
+            route.search.direction === "incoming"),
+      }).key("incoming"),
+      directory("sources", "Sources", Icons.Webhook),
+      directory("destinations", "Destinations", Icons.Route),
       settingUp &&
         SidebarItem(h, {
           href: href(AppRoute.Setup({ params: { environmentId } })),
@@ -755,7 +768,7 @@ export const EnvironmentPageNoDeps = Html.component({
           });
         case "Deliveries":
           return DeliveriesPage(h, {
-            key,
+            key: key + "-" + route.search.direction,
             props: {
               route,
               now,
@@ -778,8 +791,9 @@ export const EnvironmentPageNoDeps = Html.component({
           });
         case "Connections":
           return ConnectionsPage(h, {
-            key,
+            key: key + "-" + route.search.section,
             props: {
+              environment,
               route,
               now,
               ingest,
@@ -848,7 +862,7 @@ export const EnvironmentPageNoDeps = Html.component({
         requests: route._tag === "Requests" ? route : undefined,
       },
       slots: {
-        nav: [nav, receive, views],
+        nav: [nav, receive, send, views],
         settings,
         status: saysFreshness(route) && Freshness(h, freshness),
         // Every screen shows an address to post to: it waits for the API
@@ -896,6 +910,7 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
     GetRouting.layer,
     // Webhooks' Source filter, read as its list is prefetched.
     GetSources.layer,
+
     CountDeliveries.layer,
     ListIssues.layer,
     ListDeliveries.layer,

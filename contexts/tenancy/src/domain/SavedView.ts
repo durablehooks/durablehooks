@@ -67,7 +67,7 @@ export const searchKeys: Readonly<
     "columns",
     "q",
   ],
-  deliveries: ["status", "destination", "since"],
+  deliveries: ["direction", "status", "destination", "since"],
 };
 
 /** The longest value a view keeps: as long as a search may be. */

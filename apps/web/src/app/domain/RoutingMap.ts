@@ -72,7 +72,7 @@ export const unconnected = (
     definition.connections.map((connection) => connection.destination),
   );
   return Object.keys(definition.destinations)
-    .filter((name) => !sent.has(name))
+    .filter((name) => !sent.has(name) && !definition.destinations[name]?.events)
     .sort();
 };
 

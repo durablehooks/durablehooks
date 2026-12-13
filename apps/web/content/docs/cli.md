@@ -355,6 +355,8 @@ endpoint, events, registration status and instructions otherwise.
 
 ### MCP server
 
+For [sending webhooks](/docs/sending#with-a-coding-agent), discover subscribers with `list_subscriptions` and check outcomes with `list_outgoing_events`. Adding an endpoint requires `--allow-subscribe` and confirmation in `subscribe_endpoint`.
+
 Start `dh mcp` as a stdio server in your MCP client. For example, after
 `dh login` and `dh use`, a client that reads `mcpServers` can use
 

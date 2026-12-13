@@ -3,11 +3,11 @@ title: Receiving webhooks
 description: Find the URL to give a provider and understand the HTTP response it gets.
 ---
 
-Open **Activity** and copy the **Capture URL** to inspect a sample. Anyone with this URL can post. Requests appear as **Captured** until you set up forwarding and verification.
+Open **Receive → Incoming events** and copy the **Capture URL** to inspect a sample. Anyone with this URL can post. Requests appear as **Captured** until you set up forwarding and verification.
 
 ## Your ingest address
 
-For a configured provider, copy its source URL in **Endpoints**. To build one yourself, find **Send webhooks to** in **Settings** and append a source name.
+For a configured provider, copy its source URL in **Sources**. To build one yourself, find **Send webhooks to** in **Settings** and append a source name.
 
 ## Sources
 

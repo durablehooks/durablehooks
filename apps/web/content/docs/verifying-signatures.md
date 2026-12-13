@@ -18,7 +18,7 @@ Review this app’s webhook route locally. Identify the provider, which key it e
 ## Turning it on for a source
 
 When you connect a new source, pick the provider in **Get started** or
-a signing method under **Endpoints** → **New endpoint** → **Any HTTP sender**.
+a signing method under **Sources** → **New endpoint** → **Any HTTP sender**.
 For Stripe, [connect from the CLI](/docs/cli#connect-your-provider) with `dh connect stripe --url https://example.com/webhooks`.
 Until you [set the secret](#setting-the-secret), the source holds incoming events.
 
@@ -143,7 +143,7 @@ with the rest.
 
 ## Setting the secret
 
-Open **Endpoints**, then the source under **Sources**, to reach its
+Open **Receive → Sources**, then select a source, to reach its
 screen. Until it is connected, **Connect Stripe** comes first, with what
 each step needs under it:
 
@@ -202,7 +202,7 @@ Apply the source with `mode: "report"`, and set its secret.
 
 ### Watch what fails
 
-**Endpoints** shows what each source received over the last day, and
+**Sources** shows what each source received over the last day, and
 its own screen how many of those failed (**Last day**, such as `9
 received · 3 failed verification`). On
 **Activity**, **Verification**: **Failed** lists what failed, each marked

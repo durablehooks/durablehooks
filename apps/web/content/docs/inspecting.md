@@ -3,16 +3,16 @@ title: Inspecting requests
 description: Find a webhook in Activity and see what happened at each destination.
 ---
 
-Open **Activity**. Use **Received** to find an incoming webhook or **Deliveries** to investigate one destination. [Jump to replay options](#a-request).
+Open **Receive → Incoming events** for webhooks from senders or **Send → Outgoing events** for events you publish. [Jump to replay options](#a-request).
 
 ## The Activity list
 
-An environment opens on **Activity**. Choose **Received** for one row per
+An environment opens on **Activity**. Choose **Events** for one row per
 webhook or **Deliveries** for one row per destination delivery. Switching
 keeps the time range and any open webhook. Filters specific to the previous
 view stay in your browser history.
 
-**Received** lists every webhook the environment received,
+**Incoming events** lists every webhook the environment received,
 newest first: what it is about (its event type, or its method and path),
 its status, and when it arrived. Its status is one of:
 

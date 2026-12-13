@@ -241,6 +241,7 @@ export const routing = (
       string,
       {
         readonly url: string;
+        readonly events?: ReadonlyArray<string>;
         readonly timeoutSeconds?: number;
         readonly retries?: number;
         readonly via?: "listen";

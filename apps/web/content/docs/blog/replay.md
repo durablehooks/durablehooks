@@ -30,7 +30,7 @@ The interesting result is the second 204. You can’t tell from the response cod
 
 Imagine that the same order also went to the receipts service. It sent the receipt successfully. Resending the event from the provider could issue another receipt while you're trying to fix shipping.
 
-In Durablehooks, open **Activity** and switch from **Received** to **Deliveries**. Look for the warehouse destination and its attempt history. Check the warehouse database before replaying. A timeout could mean the write succeeded and the response got lost.
+In Durablehooks, open **Receive → Incoming events** and switch to **Deliveries**. Look for the warehouse destination and its attempt history. Check the warehouse database before replaying. A timeout could mean the write succeeded and the response got lost.
 
 ## The test worth keeping
 

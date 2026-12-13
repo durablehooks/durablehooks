@@ -37,7 +37,10 @@ import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySett
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
-import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
+import {
+  Direction,
+  RequestOrigin,
+} from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import {
   Delivery,
@@ -672,6 +675,7 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
         limit: Schema.optional(PageSize),
         before: Schema.optional(DeliveryId),
         status: Schema.optional(DeliveryStatus),
+        direction: Schema.optional(Direction),
         destination: Schema.optional(Schema.String),
         since: Schema.optional(Since),
       },
@@ -687,6 +691,7 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
         params: { environmentId: EnvironmentId },
         query: {
           status: DeliveryStatus,
+          direction: Schema.optional(Direction),
           destination: Schema.optional(Schema.String),
           since: Schema.optional(Since),
         },

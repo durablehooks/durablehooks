@@ -1,4 +1,6 @@
 /** `DeliveryRepository` on the environment database. */
+import type { Direction } from "@durablehooks/delivery/domain/RequestOrigin";
+import { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import {
   DeliveryRepository,
   type HandOut,
@@ -63,6 +65,8 @@ const DeliveryRow = Schema.Struct({
   requestId: RequestId,
   source: Schema.NullOr(Schema.String),
   destination: Schema.NonEmptyString,
+  endpointGeneration: Schema.NullOr(EndpointGeneration),
+  endpointRetryLimit: Schema.NullOr(Schema.Int),
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
   via: DeliveryVia,
@@ -177,8 +181,17 @@ const millisOrNull = (time: DateTime.Utc | null): number | null =>
  * A delivery from its decoded row. One stored before retries has no
  * `ready_at`: it was ready when it was created.
  */
-const toDelivery = (row: typeof DeliveryRow.Type): Delivery =>
-  new Delivery({ ...row, readyAt: row.readyAt ?? row.createdAt });
+const toDelivery = ({
+  endpointGeneration,
+  endpointRetryLimit,
+  ...row
+}: typeof DeliveryRow.Type): Delivery =>
+  new Delivery({
+    ...row,
+    ...(endpointRetryLimit === null ? {} : { endpointRetryLimit }),
+    ...(endpointGeneration === null ? {} : { endpointGeneration }),
+    readyAt: row.readyAt ?? row.createdAt,
+  });
 
 /** A delivery as a row of `deliveries`. */
 export const deliveryRow = (
@@ -189,6 +202,8 @@ export const deliveryRow = (
   requestId: delivery.requestId,
   source: delivery.source,
   destination: delivery.destination,
+  endpointGeneration: delivery.endpointGeneration ?? null,
+  endpointRetryLimit: delivery.endpointRetryLimit ?? null,
   url: delivery.url,
   timeoutSeconds: delivery.timeoutSeconds,
   via: delivery.via,
@@ -217,6 +232,7 @@ const changes = (delivery: Delivery) => {
   return {
     url: row.url,
     timeoutSeconds: row.timeoutSeconds,
+    endpointRetryLimit: row.endpointRetryLimit,
     status: row.status,
     completedAt: row.completedAt,
     readyAt: row.readyAt,
@@ -492,6 +508,16 @@ const inState = (status: DeliveryStatus) =>
  * to a state, the page's identifiers are read where `inState` says, then
  * its rows by primary key.
  */
+// The reserved @recipient marker is outside ingest's source grammar.
+// Apply the predicate before LIMIT, including the indexed state subquery.
+const directionClause = (direction: Direction | undefined) =>
+  direction === "outgoing"
+    ? sql`source GLOB '@*'`
+    : direction === "incoming"
+      ? sql`(source IS NULL OR source NOT GLOB '@*')`
+      : undefined;
+const directionAnd = (direction: Direction | undefined) =>
+  direction === undefined ? sql`` : sql` AND ${directionClause(direction)}`;
 export const listQuery = (
   db: Database["Service"],
   query: {
@@ -499,10 +525,12 @@ export const listQuery = (
     readonly before: DeliveryId | undefined;
     readonly notBefore: DeliveryId | undefined;
     readonly status: DeliveryStatus | undefined;
+    readonly direction?: Direction | undefined;
     readonly destination: string | undefined;
   },
 ) => {
   const bounds = and(
+    directionClause(query.direction),
     query.before ? lt(deliveries.id, query.before) : undefined,
     query.notBefore ? gte(deliveries.id, query.notBefore) : undefined,
     query.destination === undefined
@@ -534,7 +562,7 @@ export const listQuery = (
         deliveries.id,
         sql`(
           SELECT id FROM ${from}
-          WHERE ${where}${before}${notBefore}${destination}
+          WHERE ${where}${before}${notBefore}${destination}${directionAnd(query.direction)}
           ORDER BY id DESC
           LIMIT ${query.limit}
         )`,
@@ -560,6 +588,7 @@ export const countQuery = (query: {
   readonly limit: number;
   readonly notBefore: DeliveryId | undefined;
   readonly status: DeliveryStatus;
+  readonly direction?: Direction | undefined;
   readonly destination: string | undefined;
 }) => {
   const { from, where, newestFirst } = inState(query.status);
@@ -572,7 +601,7 @@ export const countQuery = (query: {
   return sql<{ count: number }>`
     SELECT count(*) AS count FROM (
       SELECT 1 FROM ${from}
-      WHERE ${where}${notBefore}${destination}${newestFirst}
+      WHERE ${where}${notBefore}${destination}${directionAnd(query.direction)}${newestFirst}
       LIMIT ${query.limit}
     )
   `;
@@ -665,6 +694,7 @@ export const layer = Layer.effect(
       readonly before: DeliveryId | undefined;
       readonly notBefore: DeliveryId | undefined;
       readonly status: DeliveryStatus | undefined;
+      readonly direction?: Direction | undefined;
       readonly destination: string | undefined;
     }) {
       const rows = yield* listQuery(db, query);
@@ -676,6 +706,7 @@ export const layer = Layer.effect(
       readonly limit: number;
       readonly notBefore: DeliveryId | undefined;
       readonly status: DeliveryStatus;
+      readonly direction?: Direction | undefined;
       readonly destination: string | undefined;
     }) {
       const rows = yield* db.all<{ count: number }>(countQuery(query));
@@ -1123,7 +1154,7 @@ export const layer = Layer.effect(
             );
             // What it did to its destination's issues, its events after
             // the attempt's in the log.
-            yield* IssueRows.write(tx, issueStep, delivery.id);
+            yield* IssueRows.write(tx, issueStep, delivery);
             return true;
           }),
         );

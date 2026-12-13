@@ -11,7 +11,7 @@ import { Effect, Layer, Schema } from "effect";
 import * as WatchRules from "../domain/WatchRules.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
-import { VerificationTag } from "./tags.ts";
+import { RoutingTag, VerificationTag } from "./tags.ts";
 
 export class ListSecrets extends Query.Service<ListSecrets>()(
   "secrets/ListSecrets",
@@ -21,7 +21,8 @@ export class ListSecrets extends Query.Service<ListSecrets>()(
     error: Failure.Failure,
     staleTime: "10 seconds",
     refetchInterval: WatchRules.safetyRead,
-    tags: [VerificationTag],
+    // Removing a subscriber hides its key even if no secret was written.
+    tags: [VerificationTag, RoutingTag],
   },
 ) {
   static readonly layer = this.toLayer(

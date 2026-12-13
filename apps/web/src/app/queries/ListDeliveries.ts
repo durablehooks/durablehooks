@@ -2,6 +2,7 @@
  * A page of an environment's deliveries, narrowed as the address says, for
  * the Deliveries screen and Overview's list of what failed.
  */
+import { Direction } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveryPage } from "@durablehooks/delivery/application/DeliveryPage";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -25,6 +26,7 @@ export class ListDeliveries extends Query.Service<ListDeliveries>()(
     args: {
       environmentId: EnvironmentId,
       status: Schema.optional(DeliveryStatus),
+      direction: Schema.optional(Direction),
       destination: Schema.optional(Schema.String),
       since: Since.Since,
       before: Schema.optional(DeliveryId),

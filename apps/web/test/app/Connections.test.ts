@@ -737,3 +737,42 @@ describe("a provider's sign-in", () => {
       }),
   );
 });
+
+it.effect(
+  "the three directories keep receiving routes and subscribers separate",
+  () =>
+    Effect.gen(function* () {
+      const mixed = routing({
+        ...fromFile,
+        destinations: {
+          ...fromFile.destinations,
+          "acme.main": {
+            url: "https://customer.example.com",
+            events: ["invoice.paid"],
+          },
+        },
+      });
+      for (const section of [
+        "sources",
+        "destinations",
+        "subscribers",
+      ] as const) {
+        const s = yield* open(mixed, {
+          route: AppRoute.Connections({
+            params: { environmentId },
+            search: { section },
+          }),
+        });
+        for (const [directory, locator] of [
+          ["sources", Locator.attr("data-source", "stripe")],
+          ["destinations", Locator.attr("data-destination", "billing")],
+          ["subscribers", Locator.attr("data-destination", "acme.main")],
+        ] as const) {
+          if (section === directory) s.expect(locator).toExist();
+          else s.expect(locator).toBeAbsent();
+        }
+        if (section === "subscribers")
+          s.expect(Locator.attr("data-slot", "new-connection")).toBeAbsent();
+      }
+    }),
+);

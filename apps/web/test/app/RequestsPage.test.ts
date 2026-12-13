@@ -67,6 +67,50 @@ const open = (
   );
 
 describe("RequestsPage", () => {
+  it.effect(
+    "Activity offers publication first when only subscribers are configured",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "routing",
+          makeRouting({
+            destinations: {
+              "acme.main": {
+                url: "https://acme.test/events",
+                events: ["invoice.paid"],
+              },
+            },
+            connections: [],
+          }),
+        ).loaded("page", { items: [], next: null });
+        s.expect(
+          HtmlLocator.role("link", { name: "Publish an event" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?origin=outgoing`,
+        );
+        s.expect(Locator.attr("data-slot", "capture-url")).toExist();
+      }),
+  );
+  it.effect("outgoing starts with subscribers, without receive setup", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ origin: "outgoing" });
+      s.loaded("routing", routing).loaded("page", { items: [], next: null });
+      s.expect(Locator.text("No outgoing events yet")).toExist();
+      s.expect(
+        HtmlLocator.role("link", { name: "Deliveries" }),
+      ).toHaveAttribute(
+        "href",
+        `/env/${environmentId}/deliveries?direction=outgoing`,
+      );
+      s.expect(Locator.attr("data-slot", "setup-forwarding")).toBeAbsent();
+      s.expect(Locator.attr("data-slot", "capture-url")).toBeAbsent();
+      s.expect(
+        HtmlLocator.role("heading", { name: "Outgoing events" }),
+      ).toExist();
+    }),
+  );
   it.effect("outgoing events show the recipient and no-match outcome", () =>
     Effect.gen(function* () {
       const s = yield* open({ origin: "outgoing" });

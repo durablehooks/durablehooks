@@ -31,6 +31,15 @@ Search this reference by subsystem or error. Paths start at the repository root.
   does not match.** It does not fail. Where a bad key must be an error, key
   the record by `Schema.String` and check the keys in a filter, as
   `RoutingDefinition` does.
+- **Keep subscriber-aware Environment code during recovery.** Once an
+  environment writes routing with subscriber generations, its stored
+  definition uses a versioned wrapper. Pre-generation workers cannot read
+  that routing, even after the last subscriber is removed. Rolling back
+  only that worker can interrupt both receiving and sending in that
+  environment. Roll forward with the generation-aware reader, dispatch
+  and signing code. Keep the migration history, generation map and
+  retired signing keys intact. Removing the wrapper would let old code
+  deliver an earlier customer's payload to a replacement URL.
 - **`Cloudflare.SqlMigrations` takes a path from the workspace root.** An
   absolute path differs between deploy time and run time, and the object
   starts without its migrations. Use `migrationsFromWorkspaceRoot`.

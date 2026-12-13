@@ -4,6 +4,7 @@
  * Deliveries are created with their request, through `RequestRepository`,
  * and later only by a replay of the request, through `replay` here.
  */
+import type { Direction } from "../domain/RequestOrigin.ts";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { Attempt } from "../domain/Attempt.ts";
@@ -73,6 +74,7 @@ export class DeliveryRepository extends Context.Service<
       readonly before: DeliveryId | undefined;
       readonly notBefore: DeliveryId | undefined;
       readonly status: DeliveryStatus | undefined;
+      readonly direction?: Direction | undefined;
       readonly destination: string | undefined;
     }) => Effect.Effect<ReadonlyArray<Delivery>, PersistenceError>;
 
@@ -84,6 +86,7 @@ export class DeliveryRepository extends Context.Service<
       readonly limit: number;
       readonly notBefore: DeliveryId | undefined;
       readonly status: DeliveryStatus;
+      readonly direction?: Direction | undefined;
       readonly destination: string | undefined;
     }) => Effect.Effect<number, PersistenceError>;
 

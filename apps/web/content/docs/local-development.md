@@ -252,7 +252,7 @@ Durablehooks. A Stripe handler that uses the Stripe SDK checks
 `Stripe-Signature` with the Stripe endpoint's signing secret, for example
 in `STRIPE_WEBHOOK_SECRET`. Use either check, or both.
 
-Send a sandbox event from the provider. In **Activity**, look for
+Send a sandbox event from the provider. In **Receive → Incoming events**, look for
 **Verified** and open the timeline to check the response. The source's
 page shows the same response under **Last from**. To test a saved
 fixture from a second terminal, use the same local environment.
@@ -340,7 +340,7 @@ yours, each with its owner's name.
 Choose the sender in **Get started** and use your local app's address,
 such as `http://localhost:3000/webhooks`. On your local environment, the
 CLI forwards deliveries to your machine. The same applies to destinations
-added through **Endpoints**. In **Get started**, the commands appear
+added through **Sources**. In **Get started**, the commands appear
 beside the field for your handler's URL.
 
 :::Steps
@@ -360,7 +360,7 @@ Run `dh listen` and leave it running.
 
 :::
 
-Once your machine is connected, send a sandbox event. Open **Activity**
+Once your machine is connected, send a sandbox event. Open **Receive → Incoming events**
 to check the signature and the response from your app.
 
 In a config file, a destination marked `via: "listen"` is sent through

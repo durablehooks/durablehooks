@@ -3,6 +3,7 @@
  * reopened. In its own module so the API and its clients can name it
  * without loading `Replays`, which does it.
  */
+import { Direction } from "../domain/RequestOrigin.ts";
 import { Schema } from "effect";
 import { DeliveryId } from "../domain/DeliveryId.ts";
 
@@ -21,6 +22,7 @@ export const replayBatchSize = 100;
 export const ReplayDeliveriesQuery = Schema.Struct({
   status: Schema.Literal("failed"),
   /** Only deliveries to this destination. */
+  direction: Schema.optional(Direction),
   destination: Schema.optional(Schema.String),
   /** Only deliveries created at or after this time. */
   since: Schema.optional(Schema.DateTimeUtc),

@@ -8,10 +8,10 @@ Suppose a store sends one paid order. Fulfilment should ship it once, even when 
 ## Wire the two destinations
 
 1. [Connect Shopify](/docs/quickstart) to a test fulfilment endpoint. Confirm a signed order reaches it.
-2. Open **Endpoints** and [add a destination](/docs/routing#adding-a-destination) for analytics on the same source. Use a separate test URL.
+2. Open **Sources** and [add a destination](/docs/routing#adding-a-destination) for analytics on the same source. Use a separate test URL.
 3. Have analytics return 503 and fulfilment return 204. Send one new test order.
 
-Open **Activity** → **Received**. You should see one webhook. Switch to **Deliveries** and find the two results.
+Open **Receive → Incoming events**. You should see one webhook. Switch to **Deliveries** and find the two results.
 
 ## Recover analytics
 

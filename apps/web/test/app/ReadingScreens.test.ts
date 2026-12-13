@@ -700,6 +700,13 @@ describe("OverviewPage", () => {
         const quiet = activity({
           sources: [
             {
+              source: "@acme",
+              received: 1,
+              delivered: 0,
+              failed: 0,
+              retried: 0,
+            },
+            {
               source: "stripe",
               received: 3,
               delivered: 0,
@@ -717,6 +724,14 @@ describe("OverviewPage", () => {
           sources(source("stripe", { inRouting: false, destinations: [] })),
         );
         s.expect(stripe).toHaveText(/Captured/);
+        const recipient = Locator.attr("data-source", "@acme");
+        s.expect(recipient).toHaveText(/No deliveries/);
+        s.expect(
+          Locator.inside(
+            recipient,
+            HtmlLocator.role("link", { name: "To acme" }),
+          ),
+        ).toHaveAttribute("href", /origin=outgoing/);
       }),
   );
 
