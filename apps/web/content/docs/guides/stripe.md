@@ -3,16 +3,15 @@ title: Stripe webhook signature verification
 description: Fix No signatures found matching the expected signature for payload, and verify Stripe webhooks in Express, Next.js, Workers or by hand.
 ---
 
-Stripe's library throws
-`No signatures found matching the expected signature for payload` when
-the HMAC it computes from the request body and your signing secret
-matches none of the `v1` signatures in the `Stripe-Signature` header.
-Almost always the body is not the bytes Stripe sent, because a JSON
-parser read it first, or the secret is not the one of the endpoint that
-sent it. Pass the raw body
-(`express.raw({ type: "application/json" })` on the route in Express,
-`await req.text()` in a Next.js route handler) and that endpoint's
-`whsec_...` secret, and the check passes.
+Seeing `No signatures found matching the expected signature for payload`? Check the original body and the endpoint’s `whsec_...` secret first.
+
+- [Express](#express) — use `express.raw({ type: "application/json" })` before parsing JSON.
+- [Next.js](#nextjs-app-router) — read `await req.text()` once.
+- [Testing locally](#testing-on-your-machine) — use the key printed by the listener.
+
+```text [Agent prompt]
+Find the Stripe webhook route. Check middleware order, the raw body and which environment variable provides the endpoint signing secret. With synthetic local test data, prove the original body passes and changing one byte fails. Never print secrets or call a live Stripe account.
+```
 
 ## How Stripe signs a webhook
 
@@ -297,51 +296,8 @@ sends to your server.
 
 ## With Durablehooks
 
-[Durablehooks](/docs/quickstart) receives Stripe's webhooks at an address
-of its own, checks each one as above before anything reaches your app,
-and delivers it to your app's URL:
+To test offline, [start a local Stripe handler](/docs/guides/localhost). Run `dh trigger stripe payment_intent.succeeded --dev` with the development key loaded. Repeat with `--fault tampered` and confirm the handler refuses it.
 
-- **Verify before your app.** Give Stripe your environment's ingest address
-  with the source on the end (`<ingest address>/stripe`), name the source
-  with `verify: "stripe"` in the config file and apply it, and set the
-  endpoint's signing secret with `dh secrets set stripe`, or on the
-  source's screen under **Sources**. A forged webhook, or one signed
-  with another secret, is held: answered `401`, stored with why it failed,
-  and not delivered. See
-  [Verifying signatures](/docs/verifying-signatures).
-- **Put a wrong secret right.** Once the secret is right, **Check again**
-  on a held webhook, or **Check N again** on the source's screen, checks
-  it with the secret you have now and delivers it. Nothing Stripe sent is
-  lost while you fix it.
-- **Your check keeps passing.** Each delivery of a verified webhook
-  carries a fresh `Stripe-Signature`, made with the source's own secret,
-  the one your app already has: `constructEvent` passes on a retry hours
-  later and on a replay next week. Each also carries our own signature,
-  in the Standard Webhooks format. See
-  [Signed deliveries](/docs/signed-deliveries#the-providers-own-check-keeps-working).
-- **Test with nothing set up at Stripe.**
-  `dh trigger stripe payment_intent.succeeded` sends one of Stripe's
-  events, signed with the source's secret; `--fault tampered`, `stale`,
-  `unsigned` or `wrong-secret` sends one that fails. `dh listen` passes deliveries to
-  your app on `localhost`, each with its fresh `Stripe-Signature`. See
-  [Developing on your machine](/docs/local-development).
+For real events, [connect Stripe](/docs/quickstart) and save the endpoint’s signing secret. A failed check returns 401 and holds the webhook. Fix the secret and [check again](/docs/verifying-signatures#checking-again) while the event is still in history.
 
-```ts [durablehooks.config.ts]
-import { defineConfig } from "durablehooks/config";
-
-export default defineConfig({
-  sources: {
-    stripe: { verify: "stripe" },
-  },
-  destinations: {
-    app: { url: "https://example.com/webhooks/stripe" },
-  },
-  connections: [{ source: "stripe", destination: "app" }],
-});
-```
-
-```bash
-dh apply
-dh secrets set stripe
-dh trigger stripe payment_intent.succeeded
-```
+Each delivery of a verified event gets a fresh `Stripe-Signature` so your SDK can verify retries. To check that the delivery came through Durablehooks, also [verify the destination signature](/docs/signed-deliveries).

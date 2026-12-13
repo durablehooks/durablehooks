@@ -1,10 +1,9 @@
 ---
 title: Routing
-description: Connections, destinations and fan-out, how to inspect incoming routes, adding a destination from the dashboard, and setting routing from a config file.
+description: Connect providers to destinations and control which apps receive each webhook.
 ---
 
-An environment's routing is its connections: each one sends one source's
-webhooks to one destination, a URL of your app.
+A route connects a source to a destination. [Connect a provider](#adding-a-destination), [send to multiple apps](/docs/guides/fan-out) or [manage routes in code](#setting-routing).
 
 ## Incoming routes
 

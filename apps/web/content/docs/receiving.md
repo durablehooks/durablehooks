@@ -1,47 +1,19 @@
 ---
 title: Receiving webhooks
-description: Your environment's ingest address, sources, and what a provider is answered.
+description: Find the URL to give a provider and understand the HTTP response it gets.
 ---
 
-Everything posted under an environment's ingest address is received and
-stored, whether or not it is sent anywhere.
+Open **Receive → Incoming events** and copy the **Capture URL** to inspect a sample. Anyone with this URL can post. Requests appear as **Captured** until you set up forwarding and verification.
 
 ## Your ingest address
 
-The dashboard shows it under **Settings**, as **Send webhooks to**, with a
-button to copy it; and on **Get started**, under **Send a webhook**, in the
-`curl` command and, with a source on the end, as the address to give a
-provider.
-
-**Activity** offers a **Capture URL** beside its title: the address with a
-source routing does not use yet (`inbox`, or `inbox-2` and so on), ready
-to copy and send anything to. What arrives there is kept and listed as
-**Captured**, not forwarded or verified, until you connect that source.
-`dh inbox` prints the same URL.
-
-Each environment has its own address. It ends in a random name that cannot
-be guessed, and is not a secret: anyone who has it can send the environment
-webhooks, and nothing more.
+For a configured provider, copy its source URL in **Sources**. To build one yourself, find **Send webhooks to** in **Settings** and append a source name.
 
 ## Sources
 
-Add a source to the end of the address and give that to the provider:
-`<ingest address>/stripe` for Stripe, `<ingest address>/github` for GitHub.
-The first part of the path after the address names the source. The whole
-path after the address is kept as the request's path, source included: a
-webhook posted to `<ingest address>/stripe/events` has the source `stripe`
-and the path `/stripe/events`.
+A request to `<ingest address>/stripe/events` has source `stripe` and path `/stripe/events`. The first path segment must start with a lowercase letter or digit and may include hyphens and underscores. The limit is 63 characters. Requests without a valid source are stored without routing.
 
-A source needs no setting up. A source name is lower-case letters, digits,
-`-` and `_`, starting with a letter or digit, up to 63 characters. A
-webhook whose path does not start with one is still stored, with no
-source, so routing never sends it anywhere. **Receive → Sources** lists each source, with the address it is sent to; open one for its own screen.
-One that routing does not name is marked **Not connected**, with
-**Connect**, which sends it to a destination.
-
-A source can also check that each of its webhooks was signed by its
-provider, and hold back any that was not: see
-[Verifying signatures](/docs/verifying-signatures).
+Open a **Not connected** source and choose **Connect** to [forward events](/docs/routing). [Enable verification](/docs/verifying-signatures) to hold invalid requests.
 
 ## What the provider is answered
 

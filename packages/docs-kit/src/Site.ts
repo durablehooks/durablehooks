@@ -44,6 +44,8 @@ export const SiteDefinition = Schema.Struct({
   /** One line about the site, for `llms.txt` and pages without their own. */
   description: Schema.optionalKey(Schema.String),
   basePath: BasePath,
+  /** Top-level folders served at the origin alongside the docs, e.g. /blog. */
+  rootSections: Schema.optionalKey(Schema.Array(SourceName)),
   navigation: Schema.NonEmptyArray(NavigationGroup),
 });
 export type SiteDefinition = typeof SiteDefinition.Type;

@@ -3,8 +3,7 @@ title: Send webhooks
 description: Publish a signed event to a customer's endpoints, confirm delivery and retry a failure.
 ---
 
-Tell Durablehooks when an invoice is paid. It signs the webhook, sends it
-to your customer’s URL and retries if their app is down.
+Send a signed event to a customer’s URL. [Use a coding agent](#with-a-coding-agent) or follow the steps below.
 
 ## From the dashboard
 

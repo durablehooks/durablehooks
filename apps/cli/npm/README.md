@@ -100,6 +100,8 @@ on npm. It never does in CI or when standard error is not a terminal. Set
 
 ## Docs
 
+- [Webhook tutorials](https://durablehooks.com/docs/guides)
+- [Test with a coding agent](https://durablehooks.com/docs/guides/agents)
 - [CLI reference](https://durablehooks.com/docs/cli)
 - [Quickstart](https://durablehooks.com/docs/quickstart)
 - [Developing on your machine](https://durablehooks.com/docs/local-development)

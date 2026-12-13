@@ -1,13 +1,11 @@
 ---
 title: CLI
-description: dh, the command-line client of Durablehooks. Every command, and the flags they share.
+description: Install dh and look up commands for local tests, routing and delivery.
 ---
 
-`dh` does what the dashboard does, from a terminal or a CI job. Its output
-keeps to two rules: standard output is only the result, so `--json` prints
-a structured result, and a command that changes something says on
-standard error where it acted, as one line (`→ staging (env_01...) at
-https://api...`). `dh <command> --help` describes each command and flag.
+[Try a local event](/docs/local-development) · [Receive](#start-without-an-account) · [Send](#publish-a-customer-event) · [Replay](#replaying) · [Use an agent](/docs/guides/agents)
+
+Run `dh <command> --help` for flags. Use `--json` for structured output on stdout. Commands that change state identify their target on stderr.
 
 ## Install the CLI
 

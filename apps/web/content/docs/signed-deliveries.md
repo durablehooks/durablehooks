@@ -1,15 +1,11 @@
 ---
 title: Signed deliveries
-description: Deliveries are signed with their destination's own secret, so your app can tell they came from Durablehooks. How to check it, and what each delivery carries.
+description: Verify requests from Durablehooks with your destination signing secret.
 ---
 
-Anyone who finds your app's webhook URL can post to it. So every delivery
-Durablehooks sends carries a signature of its own, made with a secret that
-belongs to its destination, and your app checks it before it trusts what
-it was sent. The one exception is a sender that sends `webhook-*` headers
-of its own that are not a whole Standard Webhooks set: those go as sent,
-with none of ours (see [What a delivery carries](#what-a-delivery-carries)),
-and your app refuses them as it refuses anything that does not verify.
+Open **Destinations**, select the destination and choose **Reveal**. Store the key privately in your app and [verify the raw request](#checking-it-in-your-app) before processing it.
+
+Reject missing or invalid signatures. If a sender supplies incomplete `webhook-*` headers, Durablehooks [passes them through](#what-a-delivery-carries) without adding its own signature.
 
 ## Our signature
 

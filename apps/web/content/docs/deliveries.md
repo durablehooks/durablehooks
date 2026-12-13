@@ -1,31 +1,15 @@
 ---
 title: Deliveries
-description: What happens to a webhook after it is received, what each delivery status means, cancelling one, and what your app receives.
+description: Find a failed attempt, check the response and replay a delivery.
 ---
 
-Each received webhook is a request. Durablehooks makes one delivery of it
-for each destination its source is connected to, and sends each one to your
-app. Each try is an attempt.
+Open **Activity** → **Deliveries** and filter by **State**, **Destination** or **Created**. Each row represents one webhook going to one destination.
 
 ## Where to see them
 
-**Activity** → **Deliveries** lists every delivery, newest first, with its status,
-destination, request, your app's last response, and how many attempts it
-took.
-Narrow it with the filters above the list: **State** (**All**, **Failed**,
-**Pending**, **Delivered**, **Cancelled**; the choices say how many are failed and pending
-now), **Destination** and **Created**. Each is a chip: click it to pick,
-and its **×** sets it back to all. It stays up to date while it is open
-(**Live**).
+Select a row to see the latest attempt. The [timeline](/docs/inspecting#the-timeline) shows responses, timeouts and the next retry. Open an attempt for the response details.
 
-Click a delivery to open its request beside the list, on that delivery's
-own latest attempt, as on [Activity](/docs/inspecting#a-request) (**J**,
-**K**, **Enter** and **Esc** work the same). A request draws its deliveries on its timeline, a lane
-each, with every attempt: the status your app answered with, or that it
-could not be reached, or that it did not answer in time, and how long it
-waited before each retry. A delivery that is being retried counts down to
-its next attempt. Choose an attempt to read your app's response and what
-Durablehooks added: see [The timeline](/docs/inspecting#the-timeline).
+For a failed delivery, [check the URL and replay](/docs/deliveries#replay) only after confirming it’s safe to repeat the action.
 
 ## Statuses
 
@@ -144,60 +128,23 @@ as sent (and so the same at every destination), and where the sender's
 
 ## Replay
 
-A replay sends a delivery again when you ask. It is another attempt of the
-same delivery, whatever became of it: one that failed, one that was
-delivered, or one waiting for a retry, which is sent now. If the attempt
-fails, the retries start again.
+If an invoice reached your API but failed at billing, open the billing attempt and choose **Replay delivery**. Check whether the handler already acted. A replay runs it again.
 
-- **One delivery:** on a request, beside the list or on its own page,
-  choose one of its attempts on the timeline, and **Replay delivery** on
-  the attempt. A failed one is sent at once. One already delivered is
-  asked about first, naming the environment and the destination, since
-  your handler, which succeeded, runs again. Its latest attempt stays
-  shown while the replay runs and after, until you choose something
-  else.
-- **A whole request:** **Replay request** at the top of a request. Each of
-  its deliveries is sent again, and it gets a delivery to any destination
-  its source has been connected to since it arrived. So a webhook that came
-  before its connection existed can still be delivered. Those already
-  delivered get it again too, so Durablehooks asks first. If
-  `invoice.paid` reached **api-prod** and failed at **billing**, use
-  **Replay delivery** on billing's attempt to send it to billing alone.
-- **Every failed delivery:** **Replay N failed** on **Deliveries** replays
-  the failed deliveries the **Destination** and **Created** filters name,
-  after it asks how many and where.
+| Action              | What gets sent                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Replay delivery** | One more attempt, even for a delivered or cancelled item. A pending retry runs now.                             |
+| **Replay request**  | The original body to all current destinations, including new ones and those that succeeded.                     |
+| **Replay N failed** | Failed deliveries matching **Destination** and **Created**. Review the count and environment before confirming. |
 
-A replay is signed afresh, as every attempt is. A webhook held because it
-failed its source's signature check has no deliveries and cannot be
-replayed, since a replay would deliver it round the check: once the
-source's secret is right, it is
-[checked again](/docs/verifying-signatures#checking-again) instead.
+The delivery uses the current URL, or its last URL if the destination was removed or switched to or from `dh listen`. Signatures are refreshed. A failure restarts the retry schedule where retries apply.
 
-A cancelled delivery is replayed the same way, and is pending again.
-
-A request's **Copy as cURL** does something else: its command sends the
-same request to your ingest address, which makes a new request and new
-deliveries.
+For **Held** webhooks, [fix verification and check again](/docs/verifying-signatures#checking-again). Running **Copy as cURL** creates a new request.
 
 ### Edit and send
 
-A replay always sends the body as it arrived. To send it changed (a
-field set otherwise, an event your app has not seen yet), use **Edit and
-send** at the top of a request. It opens the request's body and the
-headers your app reads, to edit as text, and **Send test event** sends
-them from the same source as a new test event:
+Choose **Edit and send** to change text up to 256 KB. **Send test event** creates a new POST to the same source without a query string. It reaches the current destinations and can trigger real actions.
 
-- It is a new request, not a replay, marked **Test**, and each of its
-  deliveries carries `x-durablehooks-test: true`.
-- If the source verifies, Durablehooks signs it with the source's own
-  secret, as the provider signs, so the dialog leaves the signature
-  headers out. Our own headers, and those that only described the
-  connection it arrived on, are left out too.
-- It goes where the source is connected now, as `POST` to the source,
-  with no query.
-
-Once sent, the new request opens. A body that is not text, or is larger
-than 256 KB, cannot be edited there: replay it instead.
+The new request shows **Test** and carries `x-durablehooks-test: true`. Durablehooks omits connection and signature headers from the editor and signs again for verified sources. Replay the original for binary or larger bodies.
 
 ## Cancel
 

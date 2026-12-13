@@ -299,6 +299,7 @@ export const build = async (options: Options = {}): Promise<Built> => {
         `${source}/app/main.ts`,
         ...(analytics ? [`${source}/siteAnalytics.ts`] : []),
         `${source}/inbox.ts`,
+        `${source}/tools.ts`,
         `${source}/quickstart.ts`,
         docsScript,
       ],
