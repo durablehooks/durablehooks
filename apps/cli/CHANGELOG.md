@@ -1,5 +1,13 @@
 # durablehooks
 
+## 0.0.6
+
+### Patch Changes
+
+- 86c74a3: Add `dh inbox`, which prints the environment's capture URL: the first of `inbox`, `inbox-2` and so on that routing gives no handler or signature check, the same one the dashboard's Webhooks screen offers. It only reads. `--json` adds the source, environment and routing version. On stderr it says the URL is capture only and points to `dh connect --help`, rather than a command that would not carry the environment it was given.
+- 53046e3: Add customer destinations with `dh subscribe` or in your config and send signed events with `dh publish invoice.paid --to acme --id inv_42 -d @event.json`. Filter activity with `dh requests list --origin outgoing`.
+- d4d58e1: Run `npx durablehooks init` to get a test URL without an account or set up customer webhooks in a local config file. Inspect incoming test requests with `dh inbox --guest`.
+
 ## 0.0.5
 
 ### Patch Changes
