@@ -20,7 +20,9 @@
  *   batch with an older report, running beside one with a newer, cannot
  *   write over it. Then the hour's rows the report did not name, or named
  *   as zero, are set to zero at its version, so a total corrected down
- *   reaches the ledger. A zero is never written as a new row.
+ *   reaches the ledger. Verified meters instead use their own latest
+ *   explicit version, including zero, so delayed reports can still fill
+ *   gaps after a producer rollback without undoing later corrections.
  * - A day is recomputed from its hours, never added to.
  * - A report's times and reading are kept as the earliest, latest and
  *   newest, whatever order they arrive in.
@@ -44,7 +46,11 @@ import type {
   ReportNote,
   StorageDay,
 } from "@durablehooks/usage/domain/LedgerBatch";
-import { MeterCount, type MeterTotals } from "@durablehooks/usage/domain/Meter";
+import {
+  MeterCount,
+  type MeterTotals,
+  verifiedMeters,
+} from "@durablehooks/usage/domain/Meter";
 import { UsageBucket } from "@durablehooks/usage/domain/UsageBucket";
 import type { UsageRange } from "@durablehooks/usage/domain/UsageRange";
 import {
@@ -121,15 +127,20 @@ export const writeHoursStatement = (
   at: DateTime.Utc,
 ): SQL => {
   const rows = run.flatMap((hour) =>
-    Object.entries(hour.meters)
-      .filter(([, quantity]) => quantity > 0)
-      .map(([meter, quantity]) => [
-        hour.environmentId,
-        millis(hour.hour),
-        meter,
-        quantity,
-        hour.version,
-      ]),
+    Object.entries(hour.meters).flatMap(([meter, quantity]) => {
+      const verified = Object.hasOwn(hour.verifiedVersions, meter);
+      if (!verified && quantity === 0) return [];
+      return [
+        [
+          hour.environmentId,
+          millis(hour.hour),
+          meter,
+          quantity,
+          verified ? hour.verifiedVersions[meter] : hour.version,
+          verified,
+        ],
+      ];
+    }),
   );
   return sql`
     INSERT INTO usage_hourly (environment_id, hour, meter, quantity, version, updated_at)
@@ -139,10 +150,11 @@ export const writeHoursStatement = (
              json_extract(value, '$[1]') AS hour,
              json_extract(value, '$[2]') AS meter,
              json_extract(value, '$[3]') AS quantity,
-             json_extract(value, '$[4]') AS version
+             json_extract(value, '$[4]') AS version,
+             json_extract(value, '$[5]') AS verified
       FROM json_each(${json(rows)})
     ) AS r
-    WHERE NOT EXISTS (
+    WHERE r.verified OR NOT EXISTS (
       SELECT 1 FROM usage_hourly AS newer
       WHERE newer.environment_id = r.environment_id
         AND newer.hour = r.hour
@@ -158,8 +170,8 @@ export const writeHoursStatement = (
 
 /**
  * The rows of each hour of a run that its version did not write (a meter
- * it counted nothing of), set to zero at that version, unless a newer
- * version of the hour is already there.
+ * it counted nothing of), advanced to that version unless a newer one
+ * is already there. Verified meters are fully handled by the upsert.
  */
 export const zeroHoursStatement = (
   run: ReadonlyArray<HourWrite>,
@@ -171,7 +183,9 @@ export const zeroHoursStatement = (
     hour.version,
   ]);
   return sql`
-    UPDATE usage_hourly SET quantity = 0, version = w.version, updated_at = ${millis(at)}
+    UPDATE usage_hourly SET
+      quantity = 0,
+      version = w.version, updated_at = ${millis(at)}
     FROM (
       SELECT json_extract(value, '$[0]') AS environment_id,
              json_extract(value, '$[1]') AS hour,
@@ -180,6 +194,7 @@ export const zeroHoursStatement = (
     ) AS w
     WHERE usage_hourly.environment_id = w.environment_id
       AND usage_hourly.hour = w.hour
+      AND usage_hourly.meter NOT IN (SELECT value FROM json_each(${json(verifiedMeters)}))
       AND usage_hourly.version < w.version
       AND NOT EXISTS (
         SELECT 1 FROM usage_hourly AS newer

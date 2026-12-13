@@ -234,6 +234,145 @@ describe("Recording a batch", () => {
       }).pipe(Effect.provide(UsageTestLayer)),
   );
 
+  it.effect(
+    "Admin and Meter recording the same legacy final report preserve verified counts",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* Ledger;
+        const measured = report(acme, [
+          [noon, 4, { requests: 2, verified_receipts: 2 }],
+        ]);
+        const final = report(acme, [[noon, 5, { requests: 3 }]], {
+          final: true,
+        });
+        yield* ledger.record([measured]);
+        // Admin records the purge response directly. Meter records its queued copy.
+        yield* ledger.record([final]);
+        yield* ledger.record([final]);
+        expect((yield* rowOf(acme))?.finalReportAt).toBe(millis(noon));
+        expect(yield* hourOf(acme, noon)).toEqual({
+          requests: [3, 5],
+          verified_receipts: [2, 4],
+        });
+        expect(yield* dayOf(acme, "2026-11-30T00:00:00Z")).toEqual({
+          requests: 3,
+          verified_receipts: 2,
+        });
+      }).pipe(Effect.provide(UsageTestLayer)),
+  );
+
+  it.effect(
+    "an older producer cannot erase verified counts by omitting unsupported meters",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* Ledger;
+        yield* ledger.record([
+          report(acme, [
+            [
+              noon,
+              4,
+              {
+                requests: 2,
+                verified_receipts: 2,
+                verified_dispatches: 1,
+                verified_recoveries: 1,
+              },
+            ],
+          ]),
+        ]);
+        yield* ledger.record([report(acme, [[noon, 5, { requests: 3 }]])]);
+        expect(yield* hourOf(acme, noon)).toEqual({
+          requests: [3, 5],
+          verified_receipts: [2, 4],
+          verified_dispatches: [1, 4],
+          verified_recoveries: [1, 4],
+        });
+        yield* ledger.record([
+          report(acme, [
+            [
+              noon,
+              6,
+              {
+                requests: 4,
+                verified_receipts: 3,
+                verified_dispatches: 2,
+                verified_recoveries: 0,
+              },
+            ],
+          ]),
+        ]);
+        expect(yield* dayOf(acme, "2026-11-30T00:00:00Z")).toEqual({
+          requests: 4,
+          verified_receipts: 3,
+          verified_dispatches: 2,
+          verified_recoveries: 0,
+        });
+      }).pipe(Effect.provide(UsageTestLayer)),
+  );
+
+  it.effect(
+    "queued verified totals survive rollback in either batch order or a later batch",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* Ledger;
+        const queued = report(acme, [
+          [
+            noon,
+            4,
+            { requests: 4, verified_receipts: 2, verified_dispatches: 1 },
+          ],
+        ]);
+        const legacy = report(acme, [[noon, 6, { requests: 6 }]]);
+        const stale = report(acme, [
+          [noon, 3, { requests: 3, verified_receipts: 1 }],
+        ]);
+        yield* ledger.record([
+          legacy,
+          queued,
+          stale,
+          report(globex, [
+            [
+              noon,
+              4,
+              { requests: 4, verified_receipts: 2, verified_dispatches: 1 },
+            ],
+          ]),
+          report(globex, [[noon, 6, { requests: 6 }]]),
+        ]);
+        const expected = {
+          requests: [6, 6],
+          verified_receipts: [2, 4],
+          verified_dispatches: [1, 4],
+        };
+        expect(yield* hourOf(acme, noon)).toEqual(expected);
+        expect(yield* hourOf(globex, noon)).toEqual(expected);
+        yield* ledger.record([
+          report(acme, [
+            [
+              noon,
+              5,
+              { requests: 5, verified_receipts: 3, verified_recoveries: 0 },
+            ],
+          ]),
+        ]);
+        yield* ledger.record([
+          queued,
+          report(acme, [[noon, 4, { verified_recoveries: 1 }]]),
+        ]);
+        expect(yield* hourOf(acme, noon)).toEqual({
+          ...expected,
+          verified_receipts: [3, 5],
+          verified_recoveries: [0, 5],
+        });
+        expect(yield* dayOf(acme, "2026-11-30T00:00:00Z")).toEqual({
+          requests: 6,
+          verified_receipts: 3,
+          verified_dispatches: 1,
+          verified_recoveries: 0,
+        });
+      }).pipe(Effect.provide(UsageTestLayer)),
+  );
+
   it.effect("stores no row for a zero, unless one is there", () =>
     Effect.gen(function* () {
       const ledger = yield* Ledger;

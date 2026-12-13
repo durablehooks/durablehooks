@@ -374,6 +374,11 @@ The deploy needs no Worker's address: the stack gives each Worker the
 addresses of the others that Alchemy reports, `workers.dev` ones without a
 domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 
+Before a partial rollout or rollback, check [both usage ledger
+writers](docs/usage.md#verified-counter-rollout-and-rollback). Keep the
+Meter and Admin Workers compatible with verified counters. Defer environment
+deletions and purge retries while either writer is incompatible.
+
 ### Opening sign-up
 
 `prod`'s sign-up is closed: only an operator, an address an operator let

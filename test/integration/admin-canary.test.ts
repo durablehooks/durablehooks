@@ -105,6 +105,7 @@ const scenarioNames = ["steady", "retry"];
  * whether it is a canary from before runs.
  */
 const standIn = {
+  polls: 0,
   refusing: false,
   withoutRuns: false,
   asked: [] as Array<{
@@ -149,7 +150,16 @@ const run = (body: string): Response => {
 const answer = async (request: Request): Promise<Response> => {
   const url = new URL(request.url);
   const body = await request.text();
-  standIn.asked.push({ url, headers: request.headers, body });
+  // A scheduled probe can land during any assertion, including a refusal.
+  // Keep every admin request observable, even an unexpected report read.
+  if (
+    url.pathname === "/report" &&
+    request.headers.get("user-agent") === "Durablehooks-Notifier"
+  ) {
+    standIn.polls++;
+  } else {
+    standIn.asked.push({ url, headers: request.headers, body });
+  }
   if (
     standIn.refusing ||
     request.headers.get("authorization") !== `Bearer ${canaryToken}`
@@ -341,6 +351,16 @@ test(
   "an operator lists the canary's events, with the query passed on",
   Effect.gen(function* () {
     standIn.asked.length = 0;
+    // The notifier reads the same canary on a five-minute schedule.
+    // Exercise a poll inside the observation window without waiting for cron.
+    const { notifierUrl } = yield* stack;
+    const cron = new URLSearchParams({ cron: "*/5 * * * *" });
+    const before = standIn.polls;
+    const poll = yield* send(
+      `${notifierUrl}/cdn-cgi/handler/scheduled?${cron}`,
+    );
+    expect(poll.status).toBe(200);
+    expect(standIn.polls).toBeGreaterThan(before);
     const sent = yield* asOperator(
       "/v1/canary/events?limit=10&before=evt_9&scenario=steady&verdict=open",
     );
@@ -516,6 +536,31 @@ test(
 );
 
 test(
+  "Growth reads the canary target privately and fails closed when it cannot be checked",
+  Effect.gen(function* () {
+    standIn.asked.length = 0;
+    const path = "/v1/directory/usage/growth";
+    const growth = yield* asOperator(path);
+    expect(growth.status).toBe(200);
+    expect(standIn.asked.map(({ url }) => url.pathname)).toEqual(["/report"]);
+    expect(growth.text).not.toContain(reportBody.target.environmentId);
+    expect(growth.text).not.toContain(canaryToken);
+
+    standIn.refusing = true;
+    const failed = yield* asOperator(path).pipe(
+      Effect.ensuring(Effect.sync(() => (standIn.refusing = false))),
+    );
+    expect(failed.status).toBe(502);
+    expect(json(failed)).toMatchObject({
+      _tag: "CanaryUnreadable",
+      reason: "refused",
+    });
+    expect(failed.text).not.toContain(canaryToken);
+  }),
+  Stack.timeout,
+);
+
+test(
   "a canary that refuses the token is said so, as a 502",
   Effect.gen(function* () {
     yield* operatorCookie;
@@ -570,6 +615,7 @@ test(
 
     for (const [path, payload] of [
       ["/v1/canary", undefined],
+      ["/v1/directory/usage/growth", undefined],
       ["/v1/canary/events", undefined],
       ["/v1/canary/events/evt_2", undefined],
       ["/v1/canary/runs", {}],

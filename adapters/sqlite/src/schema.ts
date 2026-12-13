@@ -540,6 +540,9 @@ export const usageHours = sqliteTable(
      * added it, with no backfill.
      */
     billable: meter("billable"),
+    verifiedReceipts: meter("verified_receipts"),
+    verifiedDispatches: meter("verified_dispatches"),
+    verifiedRecoveries: meter("verified_recoveries"),
     attempts: meter("attempts"),
     relayAttempts: meter("relay_attempts"),
     delivered: meter("delivered"),

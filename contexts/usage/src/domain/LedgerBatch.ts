@@ -4,8 +4,9 @@
  *
  * Several reports in one batch may name the same environment and hour
  * (one sent again, and one sent after it): only the highest version of
- * each goes on, whatever the order of the batch, as the ledger would keep
- * it had they come one at a time. The days the batch touches are the ones
+ * each goes on, except verified counters keep their newest explicit
+ * reading across producer rollbacks. This matches recording each report
+ * separately. The days the batch touches are the ones
  * rolled up again. Each environment's reports are noted once, with the
  * first and last time it sent, its newest storage reading, and when its
  * final report was sent, if one was. And each environment is told every
@@ -16,7 +17,7 @@
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Schema } from "effect";
 import * as Day from "./Day.ts";
-import { MeterCount, MeterTotals } from "./Meter.ts";
+import { MeterCount, MeterTotals, verifiedMeters } from "./Meter.ts";
 import { SettledHour } from "./SettledHour.ts";
 import { Settlement } from "./Settlement.ts";
 import { type UsageReport, Version } from "./UsageReport.ts";
@@ -29,6 +30,7 @@ export class HourWrite extends Schema.Class<HourWrite>(
   hour: Schema.DateTimeUtc,
   version: Version,
   meters: MeterTotals,
+  verifiedVersions: Schema.Record(Schema.String, Version),
 }) {}
 
 /** One UTC day of one environment, to be rolled up again from its hours. */
@@ -108,17 +110,34 @@ export class LedgerBatch extends Schema.Class<LedgerBatch>(
       for (const totals of report.hours) {
         const key = keyOf(environmentId, millis(totals.hour));
         const held = hours.get(key);
-        if (held === undefined || totals.version > held.version) {
-          hours.set(
-            key,
-            new HourWrite({
-              environmentId,
-              hour: totals.hour,
-              version: totals.version,
-              meters: totals.meters,
-            }),
-          );
+        const newest =
+          held === undefined || totals.version > held.version ? totals : held;
+        const meters = { ...newest.meters };
+        const verifiedVersions = { ...held?.verifiedVersions };
+        for (const meter of verifiedMeters) {
+          const version = held?.verifiedVersions[meter];
+          const previous = held?.meters[meter];
+          const value = totals.meters[meter];
+          if (
+            value !== undefined &&
+            (version === undefined || totals.version > version)
+          ) {
+            verifiedVersions[meter] = totals.version;
+            meters[meter] = value;
+          } else if (previous !== undefined) {
+            meters[meter] = previous;
+          }
         }
+        hours.set(
+          key,
+          new HourWrite({
+            environmentId,
+            hour: totals.hour,
+            version: newest.version,
+            meters,
+            verifiedVersions,
+          }),
+        );
       }
 
       const reading =

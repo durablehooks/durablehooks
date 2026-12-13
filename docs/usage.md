@@ -85,17 +85,26 @@ marks:
 
 One row per hour in each object, a column per meter:
 
-| Meter               | Counts                                                   | Billable?          |
-| ------------------- | -------------------------------------------------------- | ------------------ |
-| `requests`          | Webhooks accepted and stored, or released.               | Recorded.          |
-| `request_bytes`     | The bodies of those, in bytes.                           | Recorded.          |
-| `deliveries`        | Deliveries created for those, not retries.               | Recorded.          |
-| `billable`          | Billable deliveries: deliveries (at least one) × chunks. | The unit.          |
-| `attempts`          | Attempts the dispatcher made, a retry included.          | Recorded.          |
-| `relay_attempts`    | Attempts a machine running `dh listen` made.             | Recorded.          |
-| `delivered`         | Deliveries settled as delivered.                         | No: for health.    |
-| `failed`            | Deliveries settled as failed.                            | No: for health.    |
-| `requests_rejected` | Webhooks stored and held by verification.                | For a limit alone. |
+| Meter                 | Counts                                                   | Billable?          |
+| --------------------- | -------------------------------------------------------- | ------------------ |
+| `requests`            | Webhooks accepted and stored, or released.               | Recorded.          |
+| `request_bytes`       | The bodies of those, in bytes.                           | Recorded.          |
+| `deliveries`          | Deliveries created for those, not retries.               | Recorded.          |
+| `billable`            | Billable deliveries: deliveries (at least one) × chunks. | The unit.          |
+| `attempts`            | Attempts the dispatcher made, a retry included.          | Recorded.          |
+| `relay_attempts`      | Attempts a machine running `dh listen` made.             | Recorded.          |
+| `delivered`           | Deliveries settled as delivered.                         | No: for health.    |
+| `failed`              | Deliveries settled as failed.                            | No: for health.    |
+| `requests_rejected`   | Webhooks stored and held by verification.                | For a limit alone. |
+| `verified_receipts`   | Verified non-test receipts excluding relay-only routes.  | No.                |
+| `verified_dispatches` | Hosted 2xx deliveries for verified non-test requests.    | No.                |
+| `verified_recoveries` | Those successes with automatic retries in this run.      | No.                |
+
+The [Growth report](growth/README.md) uses the last three meters. They
+have no backfill. Producers send explicit zeros so the ledger can tell
+a correction from an older producer that omits these fields. A successful hosted
+delivery reads its request's test flag and verdict by primary key in
+the transaction that records the attempt.
 
 A webhook refused (paused, unknown address, too large) is never stored, so
 it is not counted. A delivery the sweep fails as `Unreachable` counts as
@@ -402,11 +411,20 @@ round the retries. The rest are one `Ledger.record`:
    batch holds for it, whatever the batch's order, and a row is kept only
    if that version is newer than the one stored. Not "the larger number":
    a total we one day have to correct downward must be able to replace
-   the wrong one. A report is an hour's whole totals, so a meter it leaves
-   out, or names as zero, is set to zero at its version if the ledger has
-   a row for it; a zero is never written as a new row. Two statements per
-   run of hours: one writes the meters, one sets the rest to zero; both
-   pass over an hour the ledger holds a newer version of.
+   the wrong one. A meter named as zero resets an existing row at the new
+   version. An omitted meter does the same except for the three verified
+   counters. Each verified counter keeps the newest report version that
+   explicitly measured it, both within a batch and across batches. A
+   queued version 4 can therefore supply verified receipts after a legacy
+   version 6 supplied only ordinary counts. Settlement still uses version 6.
+   Explicit verified zeros occupy rows so a delayed positive count cannot
+   undo a newer correction. This costs up to three additional hourly rows
+   per reported hour and three daily rows per environment per day.
+
+   Both the meter and admin Workers write these rows. Follow the
+   [rollout and rollback procedure](#verified-counter-rollout-and-rollback)
+   when changing either writer or the environment producer.
+
 3. **Roll up.** One statement recomputes the day's totals for the
    environments and days in the batch, from the hours. Derived numbers are
    always recomputed, never added to: the control database code has no
@@ -442,6 +460,28 @@ The meter also consumes the dead-letter queue: each dead letter is logged
 as an error and kept in `usage_dead_letters`, so the control plane can say
 that reports are failing. A report holds only counts, so keeping one
 breaks no rule.
+
+### Verified counter rollout and rollback
+
+The Meter Worker consumes queued reports. The Admin Worker also writes
+final reports directly during environment deletion. Both need the ledger
+that keeps each verified counter's latest explicit version. Check the
+deployed revisions of **both** writers before relying on verified history.
+
+- During a partial rollout, defer environment deletions and retries of
+  unfinished purges until both writers are compatible. Suspend an
+  environment if traffic must stop immediately. Allow in-flight deletes
+  to finish before changing writer versions.
+- When rolling back the environment producer, keep the compatible Meter
+  Worker consuming the queue and the compatible Admin Worker handling
+  deletes. If Admin runs older code, defer purges until it is restored.
+  Deferring purges alone cannot protect ordinary queued reports from an
+  older Meter Worker. Keep the ledger fix in any rollback build.
+- An old writer can replace a verified total with zero when a newer
+  report omits it. Replaying that same report cannot restore the value.
+  A purged object cannot supply a correction. Treat affected hours as
+  incomplete. Activity never measured by a compatible producer is also
+  unavailable. These counters do not affect invoices.
 
 ### Deleting an environment
 
@@ -513,8 +553,8 @@ Queues API.
 | `usage_dead_letters`  | `id`                          | Reports that could not be recorded: when, which environment, why, the message as text.                       |
 
 A meter is any name: one an object starts counting later is stored and
-read back with no change here. A row's version is its hour's: every meter
-of an hour is written at the version of the report that wrote it. A dead
+read back with no change here. Each row keeps the version of the report
+that wrote it. Verified counters may lag the ordinary hour version. A dead
 letter's `id` is the queue's identifier of the message, so one delivered
 twice is kept once. Times are milliseconds since the epoch, a day by its
 start in UTC.
@@ -707,8 +747,7 @@ way out is taken), the architecture's list of Workers and stores, and
   be written for longer than the queue's retries. A purged object cannot
   send again, so that report stays a dead letter, kept with its text, to
   be put right by hand.
-- **The ledger keeps an hour's version on its meter rows, and no row for
-  zero.** So an hour corrected to nothing at all by a newer version leaves
+- **Ordinary meters only create rows for positive totals.** So an hour corrected to nothing at all by a newer version leaves
   no row, and an older report arriving after it would be stored. Nothing
   sends such a correction: an object only adds. If a tool that restates
   hours is ever written, the ledger needs the hour's version kept apart

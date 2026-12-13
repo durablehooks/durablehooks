@@ -43,6 +43,7 @@ import { UsageRange } from "@durablehooks/usage/domain/UsageRange";
 import * as UsageScope from "@durablehooks/usage/domain/UsageScope";
 import type { WorkspaceUsage } from "@durablehooks/usage/domain/WorkspaceUsage";
 import { type DateTime, Effect, Option } from "effect";
+import { FetchHttpClient } from "effect/http";
 
 /** A window of whole hours, as the ledger is asked about one. */
 export const rangeOf = (window: Rules.Window): UsageRange =>
@@ -304,6 +305,10 @@ export const operatorList = Effect.fn("Checks.operatorList")(function* () {
 export const canary = Effect.fn("Checks.canary")(function* (now: DateTime.Utc) {
   const reader = yield* Canary;
   return yield* reader.report.pipe(
+    // Distinguish scheduled probes from operator reads of the same report.
+    Effect.provideService(FetchHttpClient.RequestInit, {
+      headers: { "user-agent": "Durablehooks-Notifier" },
+    }),
     Effect.map(({ report }): Option.Option<ReadonlyArray<Found>> => {
       if (report === null) {
         return Option.none();

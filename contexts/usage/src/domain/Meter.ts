@@ -10,6 +10,14 @@
  */
 import { Schema } from "effect";
 
+/** Omission means unsupported for these counters. A producer that
+ * measures them always includes them, even when the count is zero. */
+export const verifiedMeters = [
+  "verified_receipts",
+  "verified_dispatches",
+  "verified_recoveries",
+] as const;
+
 /** Every meter an environment's object counts today, in the order of docs/usage.md. */
 export const meters = [
   /** Webhooks accepted and stored. */
@@ -45,6 +53,7 @@ export const meters = [
    * out.
    */
   "requests_rejected",
+  ...verifiedMeters,
 ] as const;
 
 export const Meter = Schema.Literals(meters);

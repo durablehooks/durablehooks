@@ -21,6 +21,7 @@
  * whole pipeline through the meter and the ledger `usage.test.ts`'s.
  */
 import { expect } from "bun:test";
+import { createHmac } from "node:crypto";
 import type { UsageReport } from "@durablehooks/usage/domain/UsageReport";
 import { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import * as FlushSchedule from "@durablehooks/usage/domain/FlushSchedule";
@@ -326,6 +327,7 @@ it.effect(
       });
       expect(checked.outcome).toBe("released");
       expect(checked.verification).toBeNull();
+      expect(counted[0]?.meters["verified_receipts"]).toBe(0);
       expect(again.outcome).toBe("notHeld");
       expect(counted[0]?.meters).toMatchObject({
         requests: 1,
@@ -354,6 +356,8 @@ it.effect(
       );
       const counted = yield* hours(h);
 
+      expect(counted[0]?.meters["verified_dispatches"]).toBe(0);
+      expect(counted[0]?.meters["verified_recoveries"]).toBe(0);
       expect(sent.request.test).toBe(true);
       expect(sent.deliveries).toHaveLength(1);
       expect(counted[0]?.meters).toMatchObject({
@@ -425,5 +429,58 @@ it.effect(
           requests_rejected: 1,
         });
       }).pipe(Effect.provide(Logger.layer([logger])));
+    }),
+);
+
+it.effect(
+  "only verified hosted traffic activates and automatic retries recover",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const secret = "synthetic-github-key";
+      yield* h.client.setSourceSecret({
+        source: "github",
+        secret: SigningSecret.make(secret),
+        keepPreviousSeconds: 0,
+        setBy: "anyone",
+      });
+      const route = (local: boolean) =>
+        routing({
+          sources: { github: { verify: "github" } },
+          destinations: {
+            app: local
+              ? { url: "http://localhost:3000", via: "listen" }
+              : { url: urlOf("app") },
+          },
+          connections: [{ source: "github", destination: "app" }],
+        });
+      const signed = {
+        body,
+        headers: {
+          "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+        },
+      };
+      yield* h.client.applyRouting(route(true));
+      yield* h.receive("/github", signed);
+      yield* h.client.applyRouting(route(false));
+      h.destinations.answer(urlOf("app"), flaky());
+      yield* h.receive("/github", { body });
+      const received = yield* h.receive("/github", signed);
+      yield* h.settled(received.deliveries[0]!);
+      expect((yield* hours(h))[0]?.meters).toMatchObject({
+        verified_receipts: 1,
+        verified_dispatches: 1,
+        verified_recoveries: 1,
+        requests_rejected: 1,
+      });
+      // A successful replay is another dispatch, never another receipt or
+      // an automatic recovery merely because a prior run had a retry.
+      yield* h.client.replayDelivery(received.deliveries[0]!, "anyone");
+      yield* h.settled(received.deliveries[0]!);
+      expect((yield* hours(h))[0]?.meters).toMatchObject({
+        verified_receipts: 1,
+        verified_dispatches: 2,
+        verified_recoveries: 1,
+      });
     }),
 );

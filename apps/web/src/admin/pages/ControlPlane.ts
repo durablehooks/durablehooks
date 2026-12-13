@@ -66,6 +66,7 @@ import { EnvironmentPage } from "./environments/EnvironmentPage.ts";
 import { FindPage } from "./find/FindPage.ts";
 import { LogPage } from "./log/LogPage.ts";
 import { OperatorsPage } from "./operators/OperatorsPage.ts";
+import { GrowthPage } from "./growth/GrowthPage.ts";
 import { OverviewPage } from "./overview/OverviewPage.ts";
 import { PeoplePage } from "./people/PeoplePage.ts";
 import { PersonPage } from "./people/PersonPage.ts";
@@ -121,7 +122,12 @@ export const sections: ReadonlyArray<{
   readonly heading?: string;
   readonly screens: ReadonlyArray<readonly [Screen, string]>;
 }> = [
-  { screens: [["Overview", "Overview"]] },
+  {
+    screens: [
+      ["Overview", "Overview"],
+      ["Growth", "Growth"],
+    ],
+  },
   {
     heading: "Directory",
     screens: [
@@ -144,6 +150,8 @@ export const sections: ReadonlyArray<{
 /** Each screen's icon in the sidebar. */
 const iconOf = <Msg>(h: Html.H<Msg>, screen: Screen) => {
   switch (screen) {
+    case "Growth":
+      return Icons.ChartGantt(h);
     case "Overview":
       return Icons.LayoutDashboard(h);
     case "Workspaces":
@@ -387,6 +395,8 @@ export const ControlPlaneNoDeps = Html.component({
       // fresh one and a new page of a list updates the one that is there.
       const key = AdminRoute.printPath(route);
       switch (route._tag) {
+        case "Growth":
+          return GrowthPage(h, { key, props: {} });
         case "Overview":
           return OverviewPage(h, { key, props: { route, now } });
         case "Workspaces":
