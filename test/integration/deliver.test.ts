@@ -183,6 +183,28 @@ const setUpWith = (definition: (base: string) => RoutingDefinition) =>
     return { api, environmentId, post, settled, arrived };
   });
 
+test(
+  "the API carries reviewed versions through to the routing owner, even with force",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const environmentId = yield* Stack.newEnvironment;
+    const api = yield* Stack.client(apiUrl);
+    yield* Test.getWhenReady(
+      `${apiUrl}/v1/environments/${environmentId}/routing`,
+    );
+    const params = { environmentId };
+    const payload = { definition: RoutingDefinition.empty, expectedVersion: 0 };
+    const first = yield* api.routing.apply({ params, query: {}, payload });
+    expect(first.version).toBe(1);
+    const stale = yield* Effect.flip(
+      api.routing.apply({ params, query: { force: "true" }, payload }),
+    );
+    expect(stale._tag).toBe("RoutingAhead");
+    expect((yield* api.routing.get({ params })).version).toBe(1);
+  }),
+  timeout,
+);
+
 /** The arrivals of one delivery, in order. */
 const arrivalsOf = (deliveryId: string) =>
   seen.filter(

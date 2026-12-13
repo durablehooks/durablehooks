@@ -61,10 +61,8 @@ import {
   DestinationName,
   SourceName,
 } from "@durablehooks/routing/domain/Names";
-import {
-  RoutingDefinition,
-  Subscription,
-} from "@durablehooks/routing/domain/RoutingDefinition";
+import { RoutingWrite } from "@durablehooks/routing/domain/RoutingWrite";
+import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
 import { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
 import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
@@ -922,7 +920,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
       // deployment does not send to as `InvalidDestination`, naming the
       // destination, not as an empty 400 (`SourcesVerify.ts`,
       // `DestinationAddress.ts`).
-      payload: RoutingDefinition,
+      payload: RoutingWrite,
       success: CheckedAppliedRouting,
       error: [
         InvalidVerify.pipe(HttpApiSchema.status(400)),

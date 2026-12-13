@@ -362,7 +362,7 @@ import {
   RequestWire,
   RevealedSecretWire,
   RollDestinationSecretWire,
-  RoutingDefinitionWire,
+  RoutingWriteWire,
   ConnectWire,
   SecretSummariesWire,
   ResealedWire,
@@ -426,7 +426,7 @@ const decodeBy = (input: unknown) =>
   Effect.map(decodeAsked(input), (by) => by ?? undefined);
 const decodeEnvironmentId = decode(EnvironmentId);
 const decodeAttempt = decode(RecordAttemptWire);
-const decodeDefinition = decode(RoutingDefinitionWire);
+const decodeWrite = decode(RoutingWriteWire);
 const decodeConnect = decode(ConnectWire);
 /** Absent from a caller from before it was passed: not forced. */
 const decodeForce = decode(Schema.UndefinedOr(Schema.Boolean));
@@ -2129,21 +2129,19 @@ export const make = (options: Options) =>
             ),
           ),
         ),
-      applyRouting: (
-        environmentId: unknown,
-        definition: unknown,
-        force: unknown,
-      ) =>
+      applyRouting: (environmentId: unknown, write: unknown, force: unknown) =>
         published(
           refuseIfPurged(
             Effect.all({
               environmentId: decodeEnvironmentId(environmentId),
-              definition: decodeDefinition(definition),
+              write: decodeWrite(write),
               force: decodeForce(force),
             }).pipe(
-              Effect.map(({ force: forced, ...input }) =>
-                forced === true ? { ...input, force: true } : input,
-              ),
+              Effect.map(({ environmentId, write, force }) => ({
+                environmentId,
+                ...("expectedVersion" in write ? write : { definition: write }),
+                ...(force === true ? { force: true } : {}),
+              })),
               // The last line: the API checks the same, and a caller
               // that skips it is refused here, before anything changes.
               Effect.tap((input) => checkSources(input.definition)),

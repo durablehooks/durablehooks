@@ -22,6 +22,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   kept, for at most an hour, with no delivery or replay.
   To keep a browser URL, `POST /inbox/claim` needs that same reader,
   the displayed digest, the matching web origin and a signed-in session.
+  A CLI claim without an Origin requires a bearer session and no cookies.
+  The CLI must also supply its reader for this API and name the environment.
   The API checks the reader against the address and requires
   `Access.toManageEnvironment` at `POST /v1/guest-inbox/claim`.
   The first claim before expiry binds the address permanently to one

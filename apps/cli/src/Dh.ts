@@ -158,11 +158,12 @@ export const tokenOf = (
   }
 };
 
+/** Keep the API and credential paired even if another command changes the selection. */
+export const clientAt = (where: Target.Target) =>
+  clientFor(where.api.url, tokenOf(where.credential));
+
 /** A client of the API this command goes to, sending its credential. */
-export const client = Effect.gen(function* () {
-  const { api, credential } = yield* target;
-  return yield* clientFor(api.url, tokenOf(credential));
-});
+export const client = Effect.flatMap(target, clientAt);
 
 /** The environment a target's choice comes to. */
 export const environmentOf = Effect.fnUntraced(function* (
@@ -176,7 +177,7 @@ export const environmentOf = Effect.fnUntraced(function* (
     case "Local":
       return localEnvironment;
     case "OfKey": {
-      const api = yield* clientFor(where.api.url, tokenOf(where.credential));
+      const api = yield* clientAt(where);
       const who = yield* api.session.whoami();
       return yield* Effect.fromResult(Target.keyEnvironment(where, who));
     }
@@ -191,8 +192,9 @@ export const environment = Effect.flatMap(target, environmentOf);
 /** An environment by name if the API will say it, else by identifier. */
 export const describe = Effect.fnUntraced(function* (
   environmentId: EnvironmentId,
+  selected?: ApiClient,
 ) {
-  const api = yield* client;
+  const api = selected ?? (yield* client);
   const found = yield* api.environments
     .get({ params: { environmentId } })
     .pipe(Effect.option);

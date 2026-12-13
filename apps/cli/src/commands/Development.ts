@@ -460,7 +460,13 @@ const capture = Command.make(
         verification: hint.verification,
         checkedAs: hint.checkedAs,
         placeholders: result.placeholders,
-        hints: hint.hints,
+        hints: [
+          ...hint.hints,
+          "After reviewing synthetic values: dh fixtures test " +
+            source +
+            " " +
+            name,
+        ],
       },
       (r) => [savedLine(r), ...r.hints].join("\n"),
     );
@@ -498,7 +504,24 @@ const save = Command.make(
     "Save a local JSON payload with values masked by default",
   ),
 );
+const regression = Command.make(
+  "test",
+  { source, name },
+  Effect.fn(function* ({ source, name }) {
+    const project = yield* Dev.required;
+    const active = yield* bind(project, source);
+    const data = yield* Project.regression(active, name);
+    yield* report(
+      yield* Dev.sendShowing({ source, data }, project, false),
+      active.session.to,
+    );
+  }),
+).pipe(
+  Command.withDescription(
+    "Run a reviewed JSON fixture against dh dev only. Fail unless the handler accepts it.",
+  ),
+);
 export const fixtures = Command.make("fixtures").pipe(
   Command.withDescription("Manage this project's test data"),
-  Command.withSubcommands([save, capture]),
+  Command.withSubcommands([save, capture, regression]),
 );

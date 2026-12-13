@@ -89,7 +89,21 @@ journey(
         connections: [{ source: "stripe", destination: "app" }],
       }),
     );
-    const first = yield* dh.json(Routing, "apply");
+    const preview = yield* dh.json(
+      Schema.Struct({
+        confirm: Schema.String,
+        changes: Schema.Array(Schema.String),
+      }),
+      "apply",
+      "--preview",
+    );
+    expect(preview.changes).toContain("+ connection stripe → app");
+    expect((yield* dh.json(Routing, "routing")).version).toBe(0);
+    expect((yield* dh.run("apply", "--confirm", "wrong")).code).toBe(1);
+    expect((yield* dh.run("apply", "--confirm", preview.confirm)).code).toBe(0);
+    expect((yield* dh.run("apply", "--confirm", preview.confirm)).code).toBe(1);
+    expect((yield* dh.run("doctor")).code).toBe(0);
+    const first = yield* dh.json(Routing, "routing");
     expect(first.version).toBe(1);
     const before = yield* send("stripe");
     expect(before.deliveries).toHaveLength(1);

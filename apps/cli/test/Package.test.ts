@@ -157,6 +157,8 @@ describe.skipIf(skipped)("the package npm would install", () => {
       "config.js",
       "dh.js",
       "package.json",
+      "sdk.d.ts",
+      "sdk.js",
       "skills",
     ]);
     expect(
@@ -185,7 +187,13 @@ describe.skipIf(skipped)("the package npm would install", () => {
       "effect",
     );
     // Names of its services may say `@durablehooks/`; an import may not.
-    for (const file of ["dh.js", "config.js", "config.d.ts"]) {
+    for (const file of [
+      "dh.js",
+      "config.js",
+      "config.d.ts",
+      "sdk.js",
+      "sdk.d.ts",
+    ]) {
       expect(await readFile(join(at, file), "utf8")).not.toMatch(
         /(?:from\s*|import\s*\(?\s*|require\s*\(\s*)["']@durablehooks\//,
       );
@@ -591,6 +599,24 @@ describe.skipIf(skipped)("the package npm would install", () => {
   connections: [{ source: "stripe", destination: "app" }],
 }`),
     );
+    await writeFile(
+      join(project, "sdk.config.ts"),
+      `
+      import {createClient} from "durablehooks/sdk";
+      const client=createClient<{"invoice.paid":{amount:number}}>(
+        {environmentId:"env_00000000000000000000000000",apiKey:"local"}
+      );
+      client.publish({recipient:"acme",type:"invoice.paid",id:"inv_1",data:{amount:2}});
+      // @ts-expect-error payload follows the selected event type
+      client.publish({recipient:"acme",type:"invoice.paid",id:"inv_1",data:{amount:"two"}});
+      // @ts-expect-error the subscriber accepts declared event types only
+      client.subscribe({recipient:"acme",url:"https://example.com",events:["typo"]});
+    `,
+    );
+    const sdk = Bun.spawnSync([process.execPath, "check", "sdk.config.ts"], {
+      cwd: project,
+    });
+    expect(sdk.exitCode, sdk.stdout.toString()).toBe(0);
     const good = Bun.spawnSync([process.execPath, "check", "good.config.ts"], {
       cwd: project,
     });

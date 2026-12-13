@@ -30,6 +30,8 @@ import { RoutingRepository } from "./RoutingRepository.ts";
 export const ApplyRoutingInput = Schema.Struct({
   environmentId: EnvironmentId,
   definition: RoutingDefinition,
+  /** A reviewed replacement also requires all verification secrets at commit. */
+  expectedVersion: Schema.optional(Schema.Int),
   /**
    * Apply it even if it leaves out what was added one at a time since a
    * definition was last applied whole, which it then removes.
@@ -172,6 +174,17 @@ export class Routing extends Context.Service<
           "Routing.apply",
           Effect.gen(function* () {
             const previous = yield* current;
+            // Recheck on every compare-and-swap retry, including forced writes.
+            if (
+              input.expectedVersion !== undefined &&
+              input.expectedVersion !== previous.version
+            )
+              return yield* new RoutingAhead({
+                version: previous.version,
+                destinations: [],
+                connections: [],
+                message: "Routing changed. Preview again.",
+              });
             if (input.force !== true) {
               const out = Added.leftOut(previous.added, input.definition);
               if (!Added.isNothing(out)) {
@@ -186,18 +199,32 @@ export class Routing extends Context.Service<
               definition: input.definition,
               added: Added.Added.none,
             });
-            const wrote = yield* repository.save(
-              next,
-              [
-                new RoutingApplied({
-                  environmentId: input.environmentId,
-                  version: next.version,
-                  occurredAt: appliedAt,
-                  definition: input.definition,
-                }),
-              ],
-              previous.version,
-            );
+            const events = [
+              new RoutingApplied({
+                environmentId: input.environmentId,
+                version: next.version,
+                occurredAt: appliedAt,
+                definition: input.definition,
+              }),
+            ];
+            const wrote = yield* input.expectedVersion === undefined
+              ? repository.save(next, events, previous.version)
+              : repository.saveReviewed(
+                  next,
+                  events,
+                  previous.version,
+                  input.definition.sourceNames.filter(
+                    (name) => input.definition.verifyOf(name) !== undefined,
+                  ),
+                );
+            if (wrote === "MissingSecret") {
+              return yield* new RoutingAhead({
+                version: previous.version,
+                destinations: [],
+                connections: [],
+                message: "A required source secret is missing. Preview again.",
+              });
+            }
             return wrote ? next : undefined;
           }),
         );

@@ -49,8 +49,14 @@ export const layer = (
           const request = yield* HttpServerRequest.HttpServerRequest;
           if (
             !principals.signIn ||
-            Option.isNone(web) ||
-            request.headers["origin"] !== web.value ||
+            // A CLI claim must be bearer-only. Browser cookie sessions
+            // still require the configured web origin, even on a mixed request.
+            !(
+              (Option.isSome(web) && request.headers["origin"] === web.value) ||
+              (request.headers["origin"] === undefined &&
+                request.headers["cookie"] === undefined &&
+                Option.isSome(bearerToken(request.headers["authorization"])))
+            ) ||
             request.headers["x-durablehooks-inbox"] !== "claim"
           )
             return empty(403);

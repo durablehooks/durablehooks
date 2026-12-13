@@ -120,7 +120,7 @@ export const init = Command.make(
       (result) =>
         "Created " +
         result.file +
-        ". Nothing has been sent.\nSign in and choose an empty environment before applying this file. dh apply replaces routing.\nhttps://durablehooks.com/docs/sending",
+        ". Nothing has been sent.\nSign in and choose an empty environment before applying this file. dh apply replaces routing. Review with dh apply --preview.\nhttps://durablehooks.com/docs/sending",
     );
   }),
 ).pipe(
