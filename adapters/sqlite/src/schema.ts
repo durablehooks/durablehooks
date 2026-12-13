@@ -216,6 +216,9 @@ export const deliveries = sqliteTable(
     source: text("source"),
     /** The destination's name: fixed, as the delivery is one per name. */
     destination: text("destination").notNull(),
+    /** Existing publication acknowledged by this route under another key.
+     * Retained with the incoming delivery, including across replay. */
+    publicationId: text("publication_id"),
     queuedVersion: integer("queued_version"),
     queuedSubscribers: text("queued_subscribers", { mode: "json" }).$type<
       ReadonlyArray<string>

@@ -640,24 +640,44 @@ export const layer = Layer.effect(
             .where(eq(requests.publishKey, prior.key))
             .limit(1)
         : [];
-      const [primary] =
-        prior && alternate?.headers["x-durablehooks-parent"] === prior.parent
-          ? [alternate]
-          : yield* tx
-              .select()
-              .from(requests)
-              .where(eq(requests.publishKey, publishKey))
-              .limit(1);
+      // A second input may have acknowledged the alternate without
+      // inserting another publication. Its delivery keeps that decision.
+      const acknowledged =
+        prior &&
+        alternate &&
+        (alternate.headers["x-durablehooks-parent"] === prior.parent ||
+          (yield* tx
+            .select({ id: deliveries.id })
+            .from(deliveries)
+            .where(
+              and(
+                eq(deliveries.requestId, prior.parent),
+                eq(deliveries.publicationId, alternate.id),
+              ),
+            )
+            .limit(1)).length > 0);
+      const [primary] = acknowledged
+        ? [alternate]
+        : yield* tx
+            .select()
+            .from(requests)
+            .where(eq(requests.publishKey, publishKey))
+            .limit(1);
       const existing = primary ?? alternate;
       if (existing) {
         const row = yield* decodeRequestRow(existing);
         const previous = yield* tx
-          .select({ id: deliveries.id })
+          .select({
+            id: deliveries.id,
+            destination: deliveries.destination,
+            generation: deliveries.endpointGeneration,
+          })
           .from(deliveries)
           .where(eq(deliveries.requestId, row.id))
           .orderBy(deliveries.id);
         return {
           sharedOnly: !primary,
+          covered: new Map(previous.map((d) => [d.destination, d.generation])),
           request: new ReceivedRequest({
             ...row,
             verification: yield* verificationOf(row),
@@ -699,12 +719,22 @@ export const layer = Layer.effect(
             publishKey === undefined
               ? undefined
               : yield* receipt(tx, publishKey, prior);
-          // A different parent under the other authority already covered
-          // the shared targets. Only newly authorized targets remain.
-          if (existing && (!existing.sharedOnly || !claim?.exclusive.length))
+          // Return mismatches to Requests for the normal conflict response
+          // before creating even a single additional delivery.
+          if (
+            existing &&
+            (!existing.sharedOnly ||
+              !claim ||
+              !existing.request.hasBody(request.body))
+          )
             return existing;
           const owed = existing
-            ? proposed.filter((d) => claim?.exclusive.includes(d.destination))
+            ? proposed.filter(
+                (d) =>
+                  claim?.exclusive.includes(d.destination) ||
+                  existing.covered.get(d.destination) !==
+                    (d.endpointGeneration ?? null),
+              )
             : proposed;
           const subjects = existing
             ? new Set<string>([request.id, ...owed.map((d) => d.id)])
@@ -727,6 +757,13 @@ export const layer = Layer.effect(
                 ),
               );
             if (!owner) return "lost" as const;
+            if (existing && !owed.length) {
+              yield* tx
+                .update(deliveries)
+                .set({ publicationId: existing.request.id })
+                .where(eq(deliveries.id, claim.deliveryId));
+              return existing;
+            }
           }
           yield* tx.insert(requests).values({
             publishKey: publishKey ?? null,
@@ -758,7 +795,7 @@ export const layer = Layer.effect(
               .onConflictDoUpdate(metered.onConflict);
           }
           // A request may be routed to more destinations than one
-          // statement can store: each delivery's row binds 19 values.
+          // statement can store. Size each batch from the current schema.
           yield* BoundParameters.insertAll(
             deliveries,
             owed.map(deliveryRow),

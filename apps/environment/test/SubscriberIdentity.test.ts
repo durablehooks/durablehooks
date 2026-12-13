@@ -348,15 +348,19 @@ it.effect(
       yield* h.client.applyRouting(subscribed);
       const origin = yield* claim(h);
       const original = yield* h.client.publish(notice, origin);
-      const dedicated = yield* h.client.publish(notice, {
-        ...(yield* claim(h)),
-        approval,
-      });
+      const approved = { ...(yield* claim(h)), approval };
+      const dedicated = yield* h.client.publish(notice, approved);
       expect(dedicated.request.id).toBe(original.request.id);
       const removed = yield* h.client.applyRouting(
         routing({ destinations: {}, connections: [] }),
         true,
       );
+      expect(
+        (yield* h.client.publish(notice, {
+          ...approved,
+          version: removed.version,
+        })).request.id,
+      ).toBe(original.request.id);
       const retry = yield* h.client.publish(notice, {
         ...origin,
         version: removed.version,
@@ -471,3 +475,64 @@ it.effect(
       ).toBe("EventConflict");
     }),
 );
+
+it.effect(
+  "different content cannot claim shared HTTP work while adding Slack",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(mixed);
+      yield* h.client.publish(notice, yield* claim(h));
+      const approved = { ...(yield* claim(h)), approval };
+      expect(
+        (yield* Effect.flip(
+          h.client.publish({ ...notice, data: { text: "changed" } }, approved),
+        ))._tag,
+      ).toBe("EventConflict");
+      const result = yield* h.client.publish(notice, approved);
+      expect(
+        (yield* h.client.requestDeliveries(result.request.id)).map(
+          (d) => d.delivery.destination,
+        ),
+      ).toEqual(["team.slack"]);
+    }),
+);
+
+for (const change of ["add", "replace"] as const) {
+  it.effect(
+    "a shared receipt covers only recorded endpoint generations on " + change,
+    () =>
+      Effect.gen(function* () {
+        const h = yield* ObjectHarness.make();
+        yield* h.client.applyRouting(mixed);
+        const first = yield* h.client.publish(notice, {
+          ...(yield* claim(h)),
+          approval,
+        });
+        expect(first.deliveries).toHaveLength(2);
+        if (change === "replace") {
+          yield* h.client.applyRouting(
+            routing({ destinations: {}, connections: [] }),
+            true,
+          );
+        }
+        const name = change === "add" ? "team.new" : "team.main";
+        yield* h.client.applyRouting(
+          routesFor({
+            [name]: { url: urlOf("new"), events: ["github.notice"] },
+          }),
+          true,
+        );
+        const next = yield* claim(h);
+        const result = yield* h.client.publish(notice, next);
+        expect(
+          (yield* h.client.requestDeliveries(result.request.id)).map(
+            (d) => d.delivery.destination,
+          ),
+        ).toEqual([name]);
+        expect((yield* h.client.publish(notice, next)).request.id).toBe(
+          result.request.id,
+        );
+      }),
+  );
+}

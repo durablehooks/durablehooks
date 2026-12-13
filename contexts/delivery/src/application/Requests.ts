@@ -137,9 +137,7 @@ const duplicate = (
   },
   input: Uint8Array,
 ) => {
-  const body = previous.request.body;
-  const same =
-    body.length === input.length && body.every((byte, i) => byte === input[i]);
+  const same = previous.request.hasBody(input);
   return new Received({
     request: previous.request.summary,
     deliveries: previous.deliveries,

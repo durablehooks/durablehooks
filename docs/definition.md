@@ -177,8 +177,10 @@ request replay selects current subscribers unless an attempt is in flight.
 A committed receipt survives routing changes. Bot-approved receipts have
 their own namespace. The same incoming request can recover its original
 receipt across a change of approval. A GitHub redelivery with different
-approval reuses existing HTTP work. If a new input qualifies for Slack
-after HTTP delivery was queued, only Slack gets a new delivery.
+approval must have the same encoded body. It reuses HTTP deliveries for
+the same destination and endpoint generation and queues only uncovered
+targets. When all targets are covered, the incoming delivery records the
+receipt it accepted so a retry can recover it after routing changes.
 The outgoing event records its first incoming request ID and any signed
 Slack approval. The incoming attempt stores the outgoing ID. Retry a failed Slack post on the outgoing
 delivery. Both directions use normal retention, metering and recovery.
