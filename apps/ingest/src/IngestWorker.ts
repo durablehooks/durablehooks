@@ -110,19 +110,28 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
           );
     };
 
-    const normal = IngestHandler.make({
+    const handlers = {
       environmentAt,
-      receive: (input) =>
+      receive: (input: Parameters<EnvironmentClient.Client["receive"]>[0]) =>
         EnvironmentClient.make(environments, input.environmentId).receive(
           input,
         ),
-    });
+    };
+    const normal = IngestHandler.make(handlers);
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const path = new URL(request.url, "http://ingest").pathname;
         if (!path.startsWith("/try/")) return yield* normal;
-        return yield* GuestCapture.capture(path.slice(5), guests).pipe(
+        return yield* GuestCapture.capture(
+          path.slice(5),
+          guests,
+          (environmentId, source) =>
+            IngestHandler.make({
+              ...handlers,
+              kept: { environmentId, source },
+            }),
+        ).pipe(
           Effect.catch(() =>
             Effect.succeed(HttpServerResponse.empty({ status: 503 })),
           ),

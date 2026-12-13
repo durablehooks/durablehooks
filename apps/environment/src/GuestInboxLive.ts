@@ -18,6 +18,7 @@ export default GuestInbox.make(
           getMany: (keys) => run(storage.get([...keys])),
           put: (key, value) => run(storage.put(key, value)),
           putAll: (entries) => run(storage.put({ ...entries })),
+          deleteMany: (keys) => Effect.asVoid(run(storage.delete([...keys]))),
           deleteAll: run(storage.deleteAll()),
         },
         { set: (at) => run(storage.setAlarm(at)) },

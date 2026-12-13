@@ -275,16 +275,12 @@ Search this reference by subsystem or error. Paths start at the repository root.
   that loads a script (session replay, surveys, its exception
   autocapture, remote configuration, feature flags), and never set an
   option that turns one on.
-- **What the dashboard may send to PostHog is decided in one place**
-  (`apps/web/src/app/domain/Analytics.ts`). It shows webhook bodies and
-  headers, destinations' addresses and newly issued keys, and none of that
-  may leave: so nothing a person typed or was shown is sent, only names
-  the code chose (a route, a Command, a message's tag), a user id, and an
-  error's type, scrubbed message and stack. Never pass a Model, props,
-  Command arguments, a message's fields or a query's result to analytics,
-  never `capture` from a screen with properties of its own, and never turn
-  on autocapture or session replay. A new kind of event goes through
-  `AnalyticsLog.ts` or `App.ts`, with a test of what it sends.
+- **Product analytics is opt-in.** Use fixed labels in `ProductEvents.ts`
+  and `siteAnalytics.ts`. Dashboard properties pass through the allowlist in
+  `apps/web/src/app/domain/Analytics.ts`. Never send a user ID, address,
+  raw error, Model, props, Command arguments, message fields or query
+  results. Keep autocapture and session recording off. Test the event
+  names, outcomes and exclusions for new events.
 - **The linter reads classes only inside `cn(...)`.** A class passed
   straight to `.class("...")`, or handed to a component as text
   (`Card(h, { class: "mt-2" })`), would escape the design rules, so both

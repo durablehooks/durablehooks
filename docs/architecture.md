@@ -796,26 +796,23 @@ with **Search older**, which goes on from `next`, in place of the pager's
 Older, and an empty one says "No match in the newest 2,000 requests". The
 panel's body does not highlight what a search matched.
 
-Product analytics and errors go to PostHog, from the dashboard only
-(never the site, the docs or the control plane). `App.ts` alone tells the
-`Analytics` service anything: each page shown (`RecordPage`, the route's
-name and pattern, never its search) and who is looking (`Identify`, the
-user id only; `Forget` on signing out; nothing with sign-in off). No
-page is told before who is looking is answered, since a browser keeps
-the last person identified: the first page goes with `Identify` or
-`Forget`, in the one Command, after it. Command
-runs and defects are not told by any screen: `PostHogLayer.ts` reads
-them from Effect UI's message log (`services/AnalyticsLog.ts`), beside
-the devtools, as a Command's name and the tag of the message it ended
-with, and a defect's type, scrubbed message and stack. What may be sent
-is in `domain/Analytics.ts`, and `sanitize` there is the SDK's
-`before_send`: no address keeps its query, an address of the
-dashboard's leaves as its route's pattern (`/app/env/:environmentId`),
-since a path holds identifiers and names a person chose (a source's, an
-invitation's), and the page's title, which the SDK adds and which may be
-either, is left out. `main.ts` loads `PostHogLayer.ts`, and with it
-`posthog-js/no-external`, only in a script built with a token; otherwise
-it provides `Analytics.none`, as the tests do.
+Optional product analytics use the web Worker's `/ember` proxy. Production
+maps the environment variable `DURABLEHOOKS_POSTHOG_CONSENT_KEY` to the
+build setting `DURABLEHOOKS_POSTHOG_KEY`. Without a token the site omits
+the tracking script and the dashboard omits the SDK. The control plane
+has neither. `AnalyticsChoice.ts` starts measurement after opt-in, storing
+a random browser ID or a refusal locally. Change it at
+`/privacy#analytics-choice`. No account is identified.
+
+`siteAnalytics.ts` reports fixed site categories and actions without an SDK.
+`PostHogLayer.ts` uses the memory-only SDK for dashboard route patterns,
+command outcomes and failure locations. `AnalyticsLog.ts` reads Effect UI
+log entries. `domain/Analytics.ts` filters outgoing properties. No titles,
+raw URLs, error text, form values or webhook data should reach PostHog.
+`ProductEvents.ts` names milestones by command and result. For example,
+follow `inbox requested`, `populated inbox viewed`, `inbox kept` and
+`destination connected` by browser. A checkout opening is only a redirect.
+Use Polar's records for completed purchases.
 
 Issues (`pages/issues/IssuesPage.ts`, `/env/:id/issues`): "Issues" in the
 sidebar after Deliveries, with how many are open or acknowledged now as a

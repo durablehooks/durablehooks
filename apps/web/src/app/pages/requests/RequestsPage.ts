@@ -99,6 +99,7 @@ import { TextLink } from "#ui/link";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
+import { KeepInbox } from "../../components/KeepInbox.ts";
 import { ActivitySwitch } from "../../components/ActivitySwitch.ts";
 import {
   CaptureAddress,
@@ -998,6 +999,11 @@ export const RequestsPageNoDeps = Html.component({
               .children("Set up forwarding"),
         ],
       }),
+      !local &&
+        KeepInbox(h, {
+          key: environmentId,
+          props: { environmentId, environment: h.props.environment },
+        }),
       !fresh &&
         FilterBar(h).children(
           FilterSearch(h, {

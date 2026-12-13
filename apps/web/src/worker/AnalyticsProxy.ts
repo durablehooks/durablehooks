@@ -1,5 +1,5 @@
 /**
- * The dashboard's product analytics, passed on to PostHog from this
+ * The site and dashboard's optional product analytics, passed on to PostHog from this
  * origin (`../Analytics.ts`).
  *
  * The dashboard's content security policy lets its script connect to its

@@ -1,6 +1,7 @@
 /** One fixed expiry, independent of activity. Serialise the quota check
  * through the write, and commit each capture and count in a single put.
  * Separate keys keep every value below the storage limit. */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { ObjectStorage } from "./ObjectStorage.ts";
 import {
   Capture,
@@ -15,7 +16,7 @@ const State = Schema.Struct({ expires: Schema.Number, count: Schema.Number });
 export const make = (
   storage: Pick<
     ObjectStorage["Service"],
-    "get" | "getMany" | "put" | "putAll" | "deleteAll"
+    "get" | "getMany" | "put" | "putAll" | "deleteAll" | "deleteMany"
   >,
   timer: Pick<AlarmStore["Service"], "set">,
 ) =>
@@ -23,6 +24,15 @@ export const make = (
     const alarm = Alarm.expiry(timer);
     const lock = yield* Semaphore.make(1);
     const serial = lock.withPermits(1);
+    // Only this immutable pointer survives the anonymous retention window.
+    const target = Effect.gen(function* () {
+      const raw = yield* storage.get("target");
+      return raw === undefined
+        ? null
+        : yield* Schema.decodeUnknownEffect(EnvironmentId)(raw).pipe(
+            Effect.orDie,
+          );
+    });
     const active = Effect.gen(function* () {
       const raw = yield* storage.get("inbox");
       if (raw === undefined) return null;
@@ -32,6 +42,17 @@ export const make = (
       return state.expires > (yield* Clock.currentTimeMillis) ? state : null;
     });
     return {
+      target: () => serial(target),
+      claim: (environmentId: EnvironmentId) =>
+        serial(
+          Effect.gen(function* () {
+            const existing = yield* target;
+            if (existing !== null) return existing === environmentId;
+            if (!(yield* active)) return false;
+            yield* storage.put("target", environmentId);
+            return true;
+          }),
+        ),
       create: () =>
         serial(
           Effect.gen(function* () {
@@ -46,7 +67,7 @@ export const make = (
         serial(
           Effect.gen(function* () {
             const state = yield* active;
-            if (!state) return null;
+            if (!state || (yield* target)) return null;
             const keys = Array.from({ length: state.count }, (_, i) =>
               String(state.count - i),
             );
@@ -65,6 +86,9 @@ export const make = (
         serial(
           Effect.gen(function* () {
             const state = yield* active;
+            // A claim can win while ingest is reading a temporary POST.
+            // Never acknowledge such a post into a now-inaccessible inbox.
+            if (yield* target) return 503;
             if (!state) return 404;
             if (state.count >= maxRequests) return 429;
             const count = state.count + 1;
@@ -80,7 +104,16 @@ export const make = (
         serial(
           alarm.fired(
             Effect.map(active, (state) => state?.expires ?? null),
-            storage.deleteAll,
+            Effect.flatMap(target, (kept) =>
+              kept === null
+                ? storage.deleteAll
+                : storage.deleteMany([
+                    "inbox",
+                    ...Array.from({ length: maxRequests }, (_, i) =>
+                      String(i + 1),
+                    ),
+                  ]),
+            ),
           ),
         ),
     };

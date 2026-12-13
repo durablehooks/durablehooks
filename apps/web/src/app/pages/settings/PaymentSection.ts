@@ -19,7 +19,10 @@ const Message = UiSchema.TaggedEnum({
   ClickedPlan: { choice: Choice },
   Cancelled: {},
   Confirmed: {},
-  Completed: { message: Schema.String },
+  PortalOpened: {},
+  CheckoutOpened: {},
+  ChangeRequested: {},
+  Failed: { message: Schema.String },
 });
 export class ManageBilling extends Command.Service<ManageBilling>()(
   "usage/ManageBilling",
@@ -41,9 +44,7 @@ export class ManageBilling extends Command.Service<ManageBilling>()(
           const params = { workspaceId };
           if (choice !== "portal" && changing) {
             yield* api.usage.change({ params, payload: { plan: choice } });
-            return Message.Completed({
-              message: "Plan change requested. Usage will refresh shortly.",
-            });
+            return Message.ChangeRequested();
           }
           const link =
             choice === "portal"
@@ -53,11 +54,13 @@ export class ManageBilling extends Command.Service<ManageBilling>()(
                   payload: { plan: choice },
                 });
           globalThis.location.assign(link.url);
-          return Message.Completed({ message: "Opening Polar…" });
+          return choice === "portal"
+            ? Message.PortalOpened()
+            : Message.CheckoutOpened();
         }).pipe(
           Effect.catch((error) =>
             Effect.succeed(
-              Message.Completed({ message: Failure.from(error).message }),
+              Message.Failed({ message: Failure.from(error).message }),
             ),
           ),
         );
@@ -96,7 +99,13 @@ export const PaymentSectionNoDeps = Html.component({
               changing: $.props.usage.plan.name !== "free",
             }),
           ),
-    Completed: ($, { message }) => $.evolve({ message }),
+    PortalOpened: ($) => $.evolve({ message: "Opening Polar…" }),
+    CheckoutOpened: ($) => $.evolve({ message: "Opening Polar…" }),
+    ChangeRequested: ($) =>
+      $.evolve({
+        message: "Plan change requested. Usage will refresh shortly.",
+      }),
+    Failed: ($, { message }) => $.evolve({ message }),
   },
   view: (h, model) => {
     const { plan, payment: p, period, used } = h.props.usage;
@@ -145,7 +154,7 @@ export const PaymentSectionNoDeps = Html.component({
               ((Math.max(used - plan.allowance, 0) * rate) / 10000000).toFixed(
                 2,
               ) +
-              " before tax.",
+              " before tax. Earlier overages can still apply after a plan change.",
           ),
         !p.manage &&
           h.p.children("The billing owner manages this subscription."),

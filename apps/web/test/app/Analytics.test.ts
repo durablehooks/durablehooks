@@ -4,6 +4,7 @@
  * reported, as what. None of it needs the SDK.
  */
 import { describe, expect, test } from "bun:test";
+import { outgoing } from "../../src/app/domain/Analytics.ts";
 import type { MessageLog } from "@effect/ui";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -486,4 +487,27 @@ describe("an address, where the router has set the routes' base", () => {
       AppRoute.setBase(before);
     }
   });
+});
+
+test("the SDK wire allowlist excludes arbitrary additions, URLs and nested data", () => {
+  const safe = outgoing({
+    uuid: "event-id",
+    extra: "private",
+    event: "command ran",
+    properties: {
+      command: "inbox/Claim",
+      result: "Kept",
+      $current_url: "https://example.com/app?token=private",
+      body: "private",
+      $exception_list: [{ value: "private" }],
+    },
+    $set: { email: "private" },
+    $set_once: { name: "private" },
+  });
+  expect(safe.properties).toMatchObject({
+    command: "inbox/Claim",
+    result: "Kept",
+    $process_person_profile: false,
+  });
+  expect(JSON.stringify(safe)).not.toContain("private");
 });

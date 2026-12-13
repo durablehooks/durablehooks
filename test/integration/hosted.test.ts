@@ -38,6 +38,7 @@ import { join } from "node:path";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { type Down, Outcome, Take, UpFrame } from "@durablehooks/api/Relay";
+import * as Guest from "@durablehooks/api/GuestInbox";
 import { principalHeader } from "@durablehooks/environment/PrincipalHeader";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -2117,6 +2118,82 @@ test(
       fetch(webUrl + "/v1/workspaces", { headers: { cookie } }),
     );
     expect(denied.status).toBe(401);
+  }),
+  timeout,
+);
+
+test(
+  "only the inbox creator with a session can keep the same URL for future managed traffic",
+  Effect.gen(function* () {
+    const { webUrl, apiUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Kept inbox" },
+    });
+    const { id: environmentId } = yield* owner.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "production" },
+    });
+    const signedIn = yield* auth(apiUrl, "/sign-in/email", {
+      email: "owner@example.com",
+      password,
+    });
+    const session = Cookies.toCookieHeader(signedIn.cookies);
+    const api = yield* HttpClient.HttpClient;
+    const created = yield* Effect.promise(() =>
+      fetch(webUrl + "/inbox", {
+        method: "POST",
+        headers: { origin: webUrl },
+        redirect: "manual",
+      }),
+    );
+    const reader = created.headers.get("set-cookie")?.split(";")[0] ?? "";
+    const endpoint = webUrl + Guest.offer;
+    const preview = yield* api.get(endpoint, { headers: { cookie: reader } });
+    const { url, address } = yield* Schema.decodeUnknownEffect(Guest.Offer)(
+      yield* preview.json,
+    );
+    const send = (body: string) =>
+      api.execute(
+        HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(body)),
+      );
+    expect((yield* send("private test")).status).toBe(200);
+    const claim = (
+      cookie: string,
+      origin = webUrl,
+      id: string = environmentId,
+      digest: string = address,
+    ) =>
+      api.post(endpoint, {
+        headers: {
+          cookie,
+          origin,
+          "x-inbox-address": digest,
+          "x-environment-id": id,
+        },
+      });
+    const both = session + "; " + reader;
+    expect((yield* claim(reader)).status).toBe(401);
+    expect((yield* claim(session)).status).toBe(404);
+    expect((yield* claim(both, "https://example.invalid")).status).toBe(403);
+    expect((yield* claim(both, webUrl, localEnvironment)).status).toBe(403);
+    expect(
+      (yield* claim(both, webUrl, environmentId, "a".repeat(43))).status,
+    ).toBe(409);
+    expect((yield* claim(both)).status).toBe(204);
+    // Retrying the same claim after a lost response is safe.
+    expect((yield* claim(both)).status).toBe(204);
+    expect(
+      (yield* api.get(endpoint, { headers: { cookie: reader } })).status,
+    ).toBe(404);
+    expect((yield* send("a".repeat(Guest.maxBytes + 1))).status).toBe(200);
+    const activity = yield* owner.requests.list({
+      params: { environmentId },
+      query: {},
+    });
+    expect(activity.items.map((i) => i.path)).toEqual([
+      "/" + Guest.sourceOf(address),
+    ]);
   }),
   timeout,
 );

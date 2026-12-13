@@ -34,7 +34,14 @@ import { HtmlServer } from "@effect/ui/html";
 import { Effect, Option } from "effect";
 import * as Head from "../Head.ts";
 import { ToolsPage } from "./pages/ToolsPage.ts";
-import { toolsHead, homeHead, pricingHead, startHead } from "./Content.ts";
+import { PolicyPage } from "./pages/PolicyPage.ts";
+import {
+  policies,
+  toolsHead,
+  homeHead,
+  pricingHead,
+  startHead,
+} from "./Content.ts";
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
@@ -51,6 +58,7 @@ import { StartPage } from "./pages/StartPage.ts";
  * each off with sign-in off.
  */
 export interface Settings {
+  readonly analytics?: boolean;
   readonly billing?: boolean;
   readonly signUpOpen?: boolean;
 }
@@ -290,6 +298,27 @@ export const render = (
         ),
       ),
     );
+    const policyPages = yield* Effect.forEach(
+      ["privacy", "terms"] as const,
+      (policy) => {
+        const { title, description } = policies[policy];
+        const path = links[policy];
+        return HtmlServer.renderToHtml(
+          PolicyPage,
+          { links, signUpOpen, policy },
+          options,
+        ).pipe(
+          Effect.flatMap(
+            finished(
+              policy,
+              "",
+              metaTags({ path, type: "website", title, description }, origin),
+            ),
+          ),
+          Effect.map((html) => [path, html] as const),
+        );
+      },
+    );
     const notFound = yield* HtmlServer.renderToHtml(
       NotFoundPage,
       { links, signUpOpen },
@@ -325,8 +354,18 @@ export const render = (
       ["/start", start],
       ["/pricing", pricing],
       ["/tools", tools],
+      ...policyPages,
       ...docsPages,
     ]);
+    const scripted = new Set(docsPages.map(([path]) => path));
+    if (settings.analytics) {
+      for (const [path, html] of pages) {
+        // The verifier accepts signing secrets. Keep its no-connect policy even with analytics enabled.
+        if (path === "/tools") continue;
+        pages.set(path, html.replace("</head>", Head.analyticsTag + "</head>"));
+        scripted.add(path);
+      }
+    }
     return {
       pages,
       texts: new Map([
@@ -357,7 +396,7 @@ export const render = (
         onSome: (site) =>
           new Map([[sitemapPath, sitemap(site, Array.from(pages.keys()))]]),
       }),
-      scripted: new Set(docsPages.map(([path]) => path)),
+      scripted,
       notFound,
     };
   });

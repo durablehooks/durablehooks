@@ -1,6 +1,14 @@
 /** The reader token never enters the directory or object. Its digest is the
  * write address. Knowing that address grants no read or renewal authority. */
-import { path, Reader, type Inbox } from "@durablehooks/api/GuestInbox";
+import { Access } from "@durablehooks/tenancy/application/Access";
+import * as Principals from "./Principals.ts";
+import {
+  path,
+  Reader,
+  type Inbox,
+  claimPath,
+  Claim,
+} from "@durablehooks/api/GuestInbox";
 import type { GuestRpc } from "@durablehooks/environment/GuestInbox";
 import { ClientLimits } from "@durablehooks/tenancy/application/ClientLimits";
 import { DateTime, Duration, Effect, Option, Schema } from "effect";
@@ -24,12 +32,45 @@ const empty = (status: number) => HttpServerResponse.empty({ status, headers });
 export const layer = (
   lookup: (address: string) => GuestRpc,
   origin: Option.Option<string>,
+  principals: Principals.Options,
+  web: Option.Option<string>,
 ) => {
   const urlOf = (address: string) =>
     Option.getOrElse(origin, () => "") + "/try/" + address;
   return HttpRouter.use((router) =>
     Effect.gen(function* () {
       const limits = yield* ClientLimits;
+      const principal = yield* Principals.make(principals);
+      const access = yield* Access;
+      yield* router.add(
+        "POST",
+        claimPath,
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (
+            !principals.signIn ||
+            Option.isNone(web) ||
+            request.headers["origin"] !== web.value ||
+            request.headers["x-durablehooks-inbox"] !== "claim"
+          )
+            return empty(403);
+          const who = yield* principal;
+          const input = yield* HttpServerRequest.schemaBodyJson(Claim).pipe(
+            Effect.option,
+          );
+          if (Option.isNone(input)) return empty(400);
+          const { environmentId, reader } = input.value;
+          yield* access.toManageEnvironment(who, environmentId);
+          const id = yield* addressOf(reader);
+          // Reject a stale tab if the cookie changed since the offer was drawn.
+          if (id !== input.value.address) return empty(409);
+          return empty((yield* lookup(id).claim(environmentId)) ? 204 : 404);
+        }).pipe(
+          Effect.catchTag("Unauthorized", () => Effect.succeed(empty(401))),
+          Effect.catchTag("Forbidden", () => Effect.succeed(empty(403))),
+          Effect.catch(() => Effect.succeed(empty(503))),
+        ),
+      );
       yield* router.add(
         "POST",
         path,

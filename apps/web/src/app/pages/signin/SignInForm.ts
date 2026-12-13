@@ -334,6 +334,30 @@ export const SignInFormNoDeps = Html.component({
                     SignInFormMessage.ClickedForgotPassword(),
                   ),
               ),
+          signingUp &&
+            h.p
+              .class(cn("text-xs leading-relaxed text-muted-foreground"))
+              .children(
+                "By creating an account you agree to the ",
+                h.a
+                  .attrs({
+                    href: "/terms",
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                  })
+                  .class(cn("underline"))
+                  .children("Terms of service"),
+                ". See our ",
+                h.a
+                  .attrs({
+                    href: "/privacy",
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                  })
+                  .class(cn("underline"))
+                  .children("Privacy notice"),
+                ".",
+              ),
           model.error !== null && Problem(h, model.error),
           Button(h, {
             size: "lg",

@@ -226,6 +226,8 @@ describe("every page", () => {
         const allowed =
           reference.startsWith("#") ||
           reference.startsWith("/") ||
+          ((path === "/terms" || path === "/privacy") &&
+            reference === "mailto:hello@durablehooks.com") ||
           reference.startsWith(Links.repository) ||
           (path === "/docs/guides/clerk" &&
             reference ===
@@ -866,4 +868,31 @@ describe("the links", () => {
     expect(fork.pricing).toBe("/plans");
     expect(fork.signUp).toBe("/app/sign-up");
   });
+});
+
+test("visitors can review the terms and privacy notice before signing up", () => {
+  for (const path of ["/privacy", "/terms"]) {
+    expect(home).toContain(`href="${path}"`);
+    expect(rendered.pages.get(path)).toContain("mailto:hello@durablehooks.com");
+  }
+  expect(rendered.pages.get("/privacy")).toContain("PostHog");
+  expect(rendered.pages.get("/terms")).toContain("cancellation");
+});
+
+test("only configured pages offer analytics and privacy always has the preference control", async () => {
+  const enabled = await Effect.runPromise(
+    Render.render(links, undefined, undefined, { analytics: true }),
+  );
+  for (const [path, html] of enabled.pages) {
+    if (path === "/tools") {
+      expect(html).not.toContain("siteAnalytics.js");
+      expect(enabled.scripted.has(path)).toBe(false);
+      continue;
+    }
+    expect(html.match(/src="\/assets\/siteAnalytics.js"/g)).toHaveLength(1);
+    expect(enabled.scripted.has(path)).toBe(true);
+    expect(rendered.pages.get(path)).not.toContain("siteAnalytics.js");
+  }
+  expect(enabled.pages.get("/privacy")).toContain('id="analytics-choice"');
+  expect(enabled.notFound).not.toContain("siteAnalytics.js");
 });

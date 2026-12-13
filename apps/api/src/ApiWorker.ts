@@ -1401,7 +1401,7 @@ export default ApiWorker.make(
     return {
       fetch: Layer.mergeAll(
         HttpApiBuilder.layer(Api),
-        GuestInboxes.layer(guests, ingest),
+        GuestInboxes.layer(guests, ingest, principals, web),
         signInRoutes,
         webhook,
         devicePage,

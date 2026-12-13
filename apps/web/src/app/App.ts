@@ -5,9 +5,8 @@
  * address names.
  *
  * It is also the one place the dashboard tells product analytics anything
- * (`services/Analytics.ts`): each page shown, by its route, and who is
- * looking, by their user id. No page is told before who is looking is
- * known. Errors and the other Commands are read from
+ * (`services/Analytics.ts`), only the route of the page shown.
+ * Errors and the other Commands are read from
  * the message log, not told (`services/AnalyticsLog.ts`).
  */
 import {
@@ -60,44 +59,6 @@ export class RecordPage extends Command.Service<RecordPage>()(
   );
 }
 
-/**
- * Tells analytics who is looking: a person's user id, and nothing else.
- * Then the page they are shown, when it has not been told yet: in one
- * Command, so the page is never recorded before the person is known.
- */
-export class Identify extends Command.Service<Identify>()(
-  "analytics/Identify",
-  { args: { personId: Schema.String, page: Schema.optional(Page) } },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const analytics = yield* Analytics;
-      return ({ personId, page }) =>
-        page === undefined
-          ? analytics.identify(personId)
-          : Effect.andThen(analytics.identify(personId), analytics.page(page));
-    }),
-  );
-}
-
-/**
- * Tells analytics nobody is signed in: whoever was is forgotten. Then the
- * page shown, when it has not been told yet, so it is nobody's.
- */
-export class Forget extends Command.Service<Forget>()("analytics/Forget", {
-  args: { page: Schema.optional(Page) },
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const analytics = yield* Analytics;
-      return ({ page }) =>
-        page === undefined
-          ? analytics.forget
-          : Effect.andThen(analytics.forget, analytics.page(page));
-    }),
-  );
-}
-
 /** How often the screens' "5s ago" are brought up to date. */
 const tick = "5 seconds";
 
@@ -111,11 +72,7 @@ export const AppNoDeps = Html.component({
   model: Schema.Struct({
     route: AppRoute,
     now: Schema.DateTimeUtc,
-    /**
-     * Whether analytics has been told the page shown. Not until who is
-     * looking is known: a browser keeps the last person identified, and a
-     * page told before the answer would be recorded as theirs.
-     */
+    /** Record the initial page once the viewer query settles. */
     told: Schema.Boolean,
   }),
   message: AppMessage,
@@ -147,22 +104,11 @@ export const AppNoDeps = Html.component({
       if (!AsyncResult.isSuccess(viewer)) {
         return $.model;
       }
-      // The page shown, the first time who is looking is answered.
-      const page = $.model.told ? {} : { page: pageOf($.model.route) };
-      const next = $.evolve({ told: true });
-      switch (viewer.value._tag) {
-        case "SignedIn":
-          return next.run(
-            Identify.make({ personId: viewer.value.person.id, ...page }),
+      return $.model.told
+        ? $.model
+        : $.evolve({ told: true }).run(
+            RecordPage.make({ page: pageOf($.model.route) }),
           );
-        case "SignedOut":
-          return next.run(Forget.make(page));
-        case "Local":
-          // Sign-in is off: there is nobody to know.
-          return page.page === undefined
-            ? $.model
-            : next.run(RecordPage.make({ page: page.page }));
-      }
     },
   },
   subscriptions: ({ model }) => [
@@ -276,10 +222,5 @@ export const AppNoDeps = Html.component({
 });
 
 export const App = AppNoDeps.pipe(
-  Component.provide([
-    GetViewer.layer,
-    RecordPage.layer,
-    Identify.layer,
-    Forget.layer,
-  ]),
+  Component.provide([GetViewer.layer, RecordPage.layer]),
 );

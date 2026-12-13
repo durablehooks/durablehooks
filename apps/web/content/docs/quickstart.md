@@ -3,13 +3,19 @@ title: Quickstart
 description: Connect a provider and confirm that a signed event reaches your app.
 ---
 
-Just exploring? [Get a test URL](/start) or [test a handler locally](/docs/local-development) without an account.
+Without an account, [get a test URL](/start), [test locally](/docs/local-development) or [use a coding agent](/docs/local-development#with-a-coding-agent).
 
 :::Steps
 
 ### Sign in
 
-Open the [dashboard](/app). For a new account, confirm the six-digit email code. During preview you may need an invitation.
+Open the [dashboard](/app). For a new account, confirm the six-digit email code.
+
+Already have a [test inbox](/start)? Sign in from the same browser before
+the hour ends. Open **Activity** in the environment you want and choose
+**Keep this URL**. Leave the URL in your provider's settings. New webhooks
+count toward usage and appear under the source shown after you confirm.
+Earlier test requests stay private and expire on schedule.
 
 ### Choose a sender
 
