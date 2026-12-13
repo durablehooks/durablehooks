@@ -669,11 +669,46 @@ and socket sends do not share a transaction. An operation that passes
 its final check before closure can finish afterwards. A lookup before
 the upload or before selecting a job is insufficient on its own.
 
+### Enabling hosted closure
+
+The stack deploys in one operation. Neither deployment nor migration
+approves closure. The Control database starts with an empty
+`closure_readiness` table. Leave it empty until an operator has verified
+all of the following in the target stage.
+
+- Check the active Worker versions and bindings. Ingest must consult the
+  directory. EnvironmentHost must reach the private Directory service
+  for claimed inboxes, watchers and listeners. Directory must read the
+  same Control database as the API and have no public route.
+- Check that Meter has the five-minute trigger, can read the purge queue
+  and can call the compatible EnvironmentHost. Verify a successful sweep.
+- Exercise revocation, final usage and purge with synthetic fixtures in an
+  isolated stage running the same versions. Never delete customer data as
+  a readiness test.
+
+Only after verification, record approval in that stage's Control database.
+
+```sql
+INSERT INTO closure_readiness (protocol, verified_at)
+VALUES ('closure-v1', CURRENT_TIMESTAMP) ON CONFLICT(protocol) DO NOTHING;
+```
+
+Reload Settings and check that `GET /v1/sign-in` reports `closure: true`.
+That flag only controls visibility. The API checks approval on submission
+and again in the revocation transaction. Use a new protocol identifier
+for incompatible changes so an earlier approval cannot carry over.
+
 ### Rolling back hosted closure
 
-Deploy the private Directory service, compatible Meter, EnvironmentHost and Ingest Workers before
-accepting closures. If rolling back, disable new closures by reverting
-the API first. Keep the directory checks and purge-capable Meter running.
+Before rolling back any of these Workers, pause new closures in Control.
+
+```sql
+DELETE FROM closure_readiness WHERE protocol = 'closure-v1';
+```
+
+Verify that `GET /v1/sign-in` omits `closure`. An already open Settings
+page cannot submit a new closure after approval is withdrawn.
+Keep the directory checks and purge-capable Meter running.
 The previous Meter does not consume `pending_purges`. If it was restored,
 restore the compatible consumer and checks immediately. Inspect the
 Control database with this read-only query after each five-minute sweep.

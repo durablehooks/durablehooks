@@ -186,7 +186,6 @@ test(
     expect({ ...methods }).toEqual({
       mail: false,
       passkeys: true,
-      closure: true,
     });
   }),
   timeout,
@@ -1124,10 +1123,27 @@ const browser = (apiUrl: string) => {
   };
 };
 
+// Only the isolated simulator database is changed. Each test restores the
+// unapproved installation even if an assertion fails.
+const approveClosure = Effect.acquireRelease(
+  Effect.sync(() =>
+    inControlDatabase(
+      "insert into closure_readiness(protocol,verified_at) values ('closure-v1',CURRENT_TIMESTAMP)",
+    ),
+  ),
+  () =>
+    Effect.sync(() =>
+      inControlDatabase(
+        "delete from closure_readiness where protocol='closure-v1'",
+      ),
+    ),
+);
+
 const closeAsOwner = Effect.fn("closeAsOwner")(function* (
   webUrl: string,
   id: string,
 ) {
+  yield* approveClosure;
   const page = browser(webUrl);
   expect(
     (yield* page.post("/api/auth/sign-in/email", {
@@ -1141,7 +1157,7 @@ const closeAsOwner = Effect.fn("closeAsOwner")(function* (
       confirmation: "DELETE WORKSPACE",
     })).status,
   ).toBe(200);
-});
+}, Effect.scoped);
 
 /** Signs the newcomer in, in a browser, creating the account the first time. */
 const newcomerBrowser = Effect.gen(function* () {
@@ -2289,6 +2305,17 @@ test(
       name: "production",
     });
     expect(env.status).toBe(200);
+    // A valid owner cannot act before operators verify the cleanup stack.
+    expect((yield* close(first, false)).status).toBe(403);
+    expect((yield* page.get(path + "/environments")).body).toEqual([env.body]);
+    const enabled = yield* approveClosure.pipe(
+      Effect.andThen(page.get("/v1/sign-in")),
+      Effect.scoped,
+    );
+    expect(enabled.body).toMatchObject({ closure: true });
+    expect((yield* page.get("/v1/sign-in")).body).not.toHaveProperty("closure");
+    expect((yield* close(first, false)).status).toBe(403);
+    yield* approveClosure;
     expect((yield* close(first, true)).status).toBe(409);
     expect((yield* close(first, false, "delete")).status).toBe(409);
     const other = browser(webUrl);
@@ -2332,7 +2359,7 @@ test(
     ).toBe(200);
     expect((yield* close(last, true)).status).toBe(200);
     expect((yield* page.get("/v1/workspaces")).status).toBe(401);
-  }),
+  }).pipe(Effect.scoped),
   timeout,
 );
 
@@ -2348,6 +2375,19 @@ test(
     expect(body).toContain("Sign-in options · Responding");
     expect(body).toContain("Ingest worker · Responding");
     expect(body).toContain("Unknown · These checks do not send webhooks");
+  }),
+  timeout,
+);
+
+test(
+  "terms explain how to request deletion when self-service is unavailable",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const response = yield* HttpClient.get(webUrl + "/terms");
+    expect(response.status).toBe(200);
+    expect(yield* response.text).toContain(
+      "Contact support to request account or workspace deletion.",
+    );
   }),
   timeout,
 );

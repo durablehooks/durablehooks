@@ -1,11 +1,31 @@
-/** A full batch of failing objects must not keep later closures from being purged. */
+/** Operator approval and purge progress are independent. */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { Effect } from "effect";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
 import * as Closure from "../src/Closure.ts";
-import { pendingPurges } from "../src/schema.ts";
+import { closureReadiness, pendingPurges } from "../src/schema.ts";
 import { TestDatabase } from "./support.ts";
+
+it.effect(
+  "only approval for the current closure protocol enables deletion",
+  () =>
+    Effect.gen(function* () {
+      const db = yield* ControlDatabase;
+      expect(yield* Closure.enabled(db)).toBe(false);
+      const verifiedAt = "2026-12-01 00:00:00";
+      yield* db
+        .insert(closureReadiness)
+        .values({ protocol: "closure-v0", verifiedAt });
+      expect(yield* Closure.enabled(db)).toBe(false);
+      yield* db
+        .insert(closureReadiness)
+        .values({ protocol: "closure-v1", verifiedAt });
+      expect(yield* Closure.enabled(db)).toBe(true);
+      yield* db.delete(closureReadiness);
+      expect(yield* Closure.enabled(db)).toBe(false);
+    }).pipe(Effect.provide(TestDatabase), Effect.orDie),
+);
 
 it.effect("a failed batch stays queued behind the next purge", () =>
   Effect.gen(function* () {

@@ -15,7 +15,8 @@ import { HttpApiBuilder } from "effect/http-api";
 import type { Checks } from "./Checks.ts";
 import { unavailable } from "./Unavailable.ts";
 
-export const closure = false;
+export const closure = (_db: ControlDatabase["Service"]) =>
+  Effect.succeed(false);
 export const disabledPaths = ["/organization/create", "/organization/update"];
 export const organizations = (_plugin: Organizations) => SingleWorkspace.bind;
 

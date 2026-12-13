@@ -10,7 +10,21 @@ import { eq, sql } from "drizzle-orm";
 import * as RetryingD1 from "./RetryingD1.ts";
 import { Control } from "./ControlDatabaseResource.ts";
 import type { ControlDatabase } from "./ControlDatabase.ts";
-import { pendingPurges } from "./schema.ts";
+import { closureReadiness, pendingPurges } from "./schema.ts";
+
+// Bump for any incompatible change to ingress, the directory, object or
+// purge consumer. Old approvals cannot enable a new protocol.
+const protocol = "closure-v1";
+export const enabled = Effect.fn("Closure.enabled")(function* (
+  db: ControlDatabase["Service"],
+) {
+  const rows = yield* db
+    .select({ protocol: closureReadiness.protocol })
+    .from(closureReadiness)
+    .where(eq(closureReadiness.protocol, protocol))
+    .limit(1);
+  return rows.length === 1;
+}, failAs("Closure.enabled"));
 
 export const bind = Effect.gen(function* () {
   const binding = yield* Cloudflare.D1.QueryDatabase(Control);
@@ -42,9 +56,18 @@ export const bind = Effect.gen(function* () {
      AND NOT EXISTS (SELECT 1 FROM invitation WHERE organizationId=o.id AND status='pending' AND expiresAt>?)
      AND (?=0 OR NOT EXISTS (SELECT 1 FROM member WHERE userId=m.userId AND organizationId<>o.id))
      AND coalesce(p.revision,-1)=? AND coalesce(p.plan,'free')='free'
+     AND EXISTS (SELECT 1 FROM closure_readiness WHERE protocol=?)
      ON CONFLICT DO NOTHING`,
             )
-            .bind(nonce, workspace, user, now, Number(account), revision),
+            .bind(
+              nonce,
+              workspace,
+              user,
+              now,
+              Number(account),
+              revision,
+              protocol,
+            ),
           gated(
             "INSERT INTO pending_purges SELECT id,workspace_id FROM environments WHERE workspace_id=?",
             workspace,

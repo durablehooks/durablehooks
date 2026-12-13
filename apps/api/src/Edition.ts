@@ -36,7 +36,7 @@ import { Clock } from "effect";
 import { HttpServerRequest } from "effect/http";
 import type { Auth } from "./Auth.ts";
 import { serviceUnavailable } from "./Unavailable.ts";
-export const closure = true;
+export const closure = Closure.enabled;
 export const disabledPaths: string[] = [];
 export const organizations = (plugin: Organizations) => Effect.succeed(plugin);
 
@@ -140,6 +140,15 @@ export const api = (
                   request.headers.origin !== web.value
                 )
                   return yield* denied;
+                if (
+                  !(yield* closure(db).pipe(
+                    Effect.mapError(() => serviceUnavailable()),
+                  ))
+                )
+                  return yield* new Forbidden({
+                    message:
+                      "Workspace deletion is unavailable. Contact support.",
+                  });
                 const session = yield* auth
                   .getSession()
                   .pipe(Effect.mapError(() => serviceUnavailable()));

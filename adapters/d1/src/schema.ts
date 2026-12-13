@@ -392,3 +392,10 @@ export const pendingPurges = sqliteTable("pending_purges", {
   environmentId: text("environment_id").primaryKey(),
   workspaceId: text("workspace_id").notNull(),
 });
+
+/** Operators approve a compatible closure protocol after verifying its Workers.
+ * A fresh installation has no approval. Deployment never inserts one. */
+export const closureReadiness = sqliteTable("closure_readiness", {
+  protocol: text("protocol").primaryKey(),
+  verifiedAt: text("verified_at").notNull(),
+});

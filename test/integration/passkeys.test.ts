@@ -143,7 +143,6 @@ test(
     expect(methods.body).toEqual({
       mail: false,
       passkeys: true,
-      closure: true,
     });
     expect(operators.status).toBe(200);
     expect(operators.body).toEqual({ passkeys: true });

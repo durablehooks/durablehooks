@@ -783,7 +783,9 @@ Each line binds whoever builds its part. A part that is built moves to
   signing in, nothing else: their environments keep receiving and
   delivering webhooks, and their API keys keep working until revoked one
   by one, unless an operator suspends each environment.
-- **Hosted closure is limited to a sole owner.** Settings → General can
+- **Hosted closure is limited to a sole owner.** After an operator
+  [verifies the cleanup services](authorization.md#enabling-hosted-closure)
+  and enables closure, Settings → General can
   close one free workspace, optionally deleting the signed-in account if
   it has no other memberships. Shared workspaces, outstanding invitations,
   grants, subscriptions and open checkout reservations block closure.

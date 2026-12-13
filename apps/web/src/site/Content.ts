@@ -808,7 +808,7 @@ export const policies = {
       ],
       [
         "Ending service and changes",
-        "In Settings, open General to delete your account and its last workspace. Contact us for help with shared workspaces. Cancel paid subscriptions separately and export anything you need before closure. Charges already incurred remain due. We will give reasonable notice of material changes to these terms or pricing where practicable. If you disagree you may stop using the service and cancel before the change takes effect.",
+        "Contact support to request account or workspace deletion. Where enabled, sole owners can also delete a workspace in Settings → General. You can delete your account at the same time if you have no other memberships. Cancel paid subscriptions separately and export anything you need before closure. Charges already incurred remain due. We will give reasonable notice of material changes to these terms or pricing where practicable. If you disagree you may stop using the service and cancel before the change takes effect.",
       ],
       [
         "Responsibility",

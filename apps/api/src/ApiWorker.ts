@@ -441,13 +441,24 @@ export default ApiWorker.make(
 
     // Read by the dashboard before anyone signs in, so it is outside
     // `Authentication`.
-    const signInMethods = new SignInMethods({
-      mail: auth.mail,
-      passkeys: auth.passkeys,
-      ...(Edition.closure ? { closure: true } : {}),
-    });
+    // Approval can be withdrawn without deploying. An unavailable gate
+    // hides deletion without preventing the dashboard from signing in.
+    const signInMethods = (
+      signIn ? Edition.closure(db) : Effect.succeed(false)
+    ).pipe(
+      Effect.timeout("1 second"),
+      Effect.orElseSucceed(() => false),
+      Effect.map(
+        (enabled) =>
+          new SignInMethods({
+            mail: auth.mail,
+            passkeys: auth.passkeys,
+            ...(enabled ? { closure: true } : {}),
+          }),
+      ),
+    );
     const signInGroup = HttpApiBuilder.group(Api, "signIn", (handlers) =>
-      handlers.handle("methods", () => Effect.succeed(signInMethods)),
+      handlers.handle("methods", () => signInMethods),
     );
 
     const workspaces = HttpApiBuilder.group(Api, "workspaces", (handlers) =>
