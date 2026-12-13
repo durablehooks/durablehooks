@@ -24,6 +24,13 @@ A held webhook is kept like any other: you can read it, see why it failed,
 and once its source's secret is right, [check it again](#checking-again)
 to deliver it.
 
+Your app may also check a signature on each delivery. For a verified
+Stripe webhook, Durablehooks makes `Stripe-Signature` fresh at each
+attempt, so the Stripe SDK's check passes with the Stripe endpoint's
+signing secret. Only the [Durablehooks signature](/docs/signed-deliveries),
+checked with the destination signing secret, shows that a delivery came
+from Durablehooks. Use either check, or both.
+
 ## Turning it on for a source
 
 When you connect a new source, pick the provider in **Get started** or
@@ -170,9 +177,11 @@ each step needs under it:
 Each step is marked done as the environment sees it happen, and once all
 three are, the steps go and the address sits under the source's name. A
 test event never marks a step done: Durablehooks signs it with the secret
-you set, so it passes whatever Stripe was given. **Last from Stripe**,
-beside the steps, is the newest webhook Stripe sent, with its verdict and
-where its deliveries stand; it opens that request's timeline.
+you set, so it passes whatever Stripe was given. **Last from Stripe**
+is the newest webhook Stripe sent, never a test event, with its verdict;
+it opens that request's timeline. Once it is verified, it also shows your
+app's response for each connected destination, and **Replay delivery**
+for one that failed.
 
 Once a secret is set, its card is beside the facts, to roll or remove.
 
@@ -376,12 +385,17 @@ dh trigger stripe payment_intent.succeeded
 dh trigger stripe invoice.paid --fault stale
 
 dh requests list --verification failed    # or verified, or none
+dh requests list --origin sender --verification verified   # from the sender, signature passed
 dh requests verify req_01...              # check one held webhook again
 dh requests verify --failed --source stripe
 
 dh verify --as stripe --secret-env STRIPE_WEBHOOK_SECRET \
   -H "stripe-signature: t=...,v1=..." -d @event.json --at 2026-12-01T12:00:00Z
 ```
+
+`--origin sender` leaves out test events but not failed signatures, so
+pair it with `--verification`. If `dh requests list --help` doesn't list
+`--origin`, upgrade the CLI.
 
 A secret is never given as an argument, so it never lands in your shell's
 history. `dh verify` needs no account: it runs the service's own check on

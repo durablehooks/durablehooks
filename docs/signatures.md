@@ -213,7 +213,8 @@ set one.
 The app's existing `stripe.webhooks.constructEvent` passes with the Stripe
 secret it already has, on the first attempt and on a replay next week. An
 app that would rather trust one secret for everything verifies ours with
-any Standard Webhooks library.
+any Standard Webhooks library. Only ours shows the delivery came through
+Durablehooks; a handler may check either or both.
 
 **Finding out why one failed.**
 
@@ -330,9 +331,12 @@ signatures until the old one ends.
 - **A source** (`/env/:id/sources/:source`, under the Connections tab):
   Connections and Overview show the policy (**Enforced** or **Report
   only**), never inferring a verified provider from test-inclusive counts.
-  The detail page checks the newest 25 requests for a verified non-test
-  event. A rejection before the current secret was configured can still be
-  held but does not establish that the current secret is failing. Each
+  The detail page reads the sender's newest request with `origin=sender`
+  (`queries/SourceEvents.ts`), filtered before pagination so test events
+  cannot push it out of view, and the newest verified one before it only
+  when that one failed. `origin` excludes generated tests; only
+  `verification` says a signature passed. A rejection before the current
+  secret was configured can still be held but does not establish that the current secret is failing. Each
   destination links to its signing secret. For a machine destination the
   CLI section includes the commands to load the key and start `dh listen`.
 
@@ -362,7 +366,12 @@ signatures until the old one ends.
   button's count, how it verifies its badges, and the facts beside the
   sections only the tolerance, where it sends, the day's count and
   **Last from <provider>**: the newest webhook from the sender, never a
-  test event, its verdict and deliveries, linking to its timeline. The
+  test event, its verdict and deliveries, linking to its timeline. Once
+  that webhook is verified (or the source has no check) and the source has
+  a destination, it is a card at the head of the main column instead
+  (`SourceDelivery.ts`): the verdict, then the app's response for each
+  destination still connected to the source, read from its timeline, with
+  a replay confirmed by delivery ID for a failed one. The
   `dh` commands for what its buttons do (check again, trigger once it can
   be signed, set or roll the secret) are in one folded `CLI` disclosure
   at the foot of the screen.
@@ -1071,8 +1080,9 @@ Two groups in `packages/api/src/Api.ts`, above
   (the request, when, the reason's tag, whether held) whenever it was. The
   object answers it in one call (`sources`), reading routing, the secrets
   and the counts at one moment; it decrypts nothing.
-- Requests are listed by `verification`, and a request's summary and
-  detail carry its verdict (`Verdicts.ts`, which types the check the
+- Requests are listed by `verification` and by `origin` (`sender`, or
+  `test` for a generated test event), each applied before pagination,
+  and a request's summary and detail carry its verdict (`Verdicts.ts`, which types the check the
   delivery context keeps as JSON).
 - `POST .../requests/:requestId/verify` answers `RequestCheck`
   (`CheckAgain.ts`): `requestId`, `source`, `outcome` (`verified`,

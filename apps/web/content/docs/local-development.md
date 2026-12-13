@@ -181,12 +181,14 @@ you added the destination.
 export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination analytics-app -e "$ENV_ID")"
 ```
 
-Keep keys out of logs and chat. If your handler checks `Stripe-Signature`
-directly, use the Stripe endpoint secret
-in `STRIPE_WEBHOOK_SECRET` instead.
+Keep keys out of logs and chat. This secret shows a delivery came from
+Durablehooks. A Stripe handler that uses the Stripe SDK checks
+`Stripe-Signature` with the Stripe endpoint's signing secret, for example
+in `STRIPE_WEBHOOK_SECRET`. Use either check, or both.
 
 Send a sandbox event from the provider. In **Requests**, look for
-**Verified** and open the timeline to check the response. To test a saved
+**Verified** and open the timeline to check the response. The source's
+page shows the same response under **Last from**. To test a saved
 fixture from a second terminal, use the same local environment.
 
 ```bash

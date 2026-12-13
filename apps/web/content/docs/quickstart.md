@@ -49,14 +49,18 @@ and shows how to run `dh listen`. Leave it running while testing.
 
 ### See it delivered
 
-If your app verifies the provider signature, configure the endpoint's
-signing secret in your app. To verify [Durablehooks signatures](/docs/signed-deliveries),
-follow **Signing secret** under **Sends to** on the source page and select
-**Reveal** beside your destination. Store this key privately in your app.
+Your app can check the provider's signature, the Durablehooks signature,
+or both. The Stripe SDK's check uses the Stripe endpoint's signing secret.
+To confirm a delivery came from Durablehooks, check its
+[Standard Webhooks signature](/docs/signed-deliveries) with the
+destination signing secret: follow **Signing secret** under **Sends to**
+on the source page and select **Reveal** beside your destination. Store
+each key privately in your app.
 
 Send a sandbox event from the provider. In **Requests**, open that event.
-**Verified** means the signature matched. Check the delivery for your
-app's HTTP response and confirm the intended change in your app.
+**Verified** means the signature matched. The source page then shows it
+in its **Last from** card, with your app's HTTP response for each
+destination. Confirm the intended change in your app.
 
 A **Test** badge means Durablehooks generated the event. Use it to test
 your handler. A provider event also tests registration and the real signing key.
@@ -125,3 +129,11 @@ handler checks `Stripe-Signature`, replace the development key with the
 Stripe endpoint's signing secret. If it checks [Durablehooks signatures](/docs/signed-deliveries),
 use the destination signing secret from `dh listen`. Restart the handler
 after changing its configuration, then send a Stripe sandbox event.
+
+```bash
+dh requests list --source stripe --origin sender --verification verified --limit 1 -e "$ENV_ID"
+```
+
+`--origin sender` leaves out test events. Only `--verification verified`
+means the signature passed. If `dh requests list --help` lacks `--origin`,
+check **Requests** in the dashboard instead.

@@ -35,13 +35,20 @@ Check `dh --help` and the project's existing handler and test conventions.
    as the connection. Check that invalid requests are held. Keep side effects off until both sender and
    destination authentication work. Hand browser
    approval to the user. Tests and replays may trigger real side effects.
-5. Before testing managed delivery, replace the local key with the destination
-   signing secret from `dh listen` for Standard Webhooks. For a verified Stripe
-   source, check `Stripe-Signature` with the provider endpoint secret. Restart
-   the handler after changing its secret configuration.
+5. Before testing managed delivery, swap the local key for the managed one
+   the handler's check needs. The destination signing secret from `dh listen`
+   verifies the Standard Webhooks signature and proves delivery from
+   Durablehooks. A Stripe SDK check uses the Stripe endpoint secret and does
+   not prove that. Keep the checks the handler has, reject any that fail,
+   and restart the handler after changing its secret configuration.
 6. With authorization, use `dh trigger <source> <event> --hosted -e <env> --wait --json`
    and `dh timeline <request> -e <env> --summary --json`. Check the effect in
-   the handler before claiming success. For managed attempt history, start
+   the handler before claiming success. Generated tests prove the handler,
+   not the provider setup. If `dh requests list --help` lists `--origin`,
+   find the sender's newest verified webhook with
+   `dh requests list --source <name> --origin sender --verification verified --limit 1 -e <env> --json`.
+   `--origin sender` alone excludes tests, not failed signatures. For
+   managed attempt history, start
    `dh mcp -e <env>` for the confirmed environment. Pass the
    `requestId` from `get_delivery` or `list_deliveries` to `get_timeline`. Report IDs,
    response codes and unresolved failures. Never paste payloads, URLs with
