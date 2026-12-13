@@ -12,7 +12,11 @@
  * and close as they do there, only while focus is in the list or the
  * panel (`keys`). A row is a delivery, so two rows may open
  * the same request; the row last moved to or opened (`cursor`, a
- * delivery) tells them apart, and the panel opens on that delivery.
+ * delivery and its request) tells them apart, and the panel opens on that
+ * delivery. The cursor names its request so the panel stays on it when
+ * the list is read again without its row: Replay delivery on a row of
+ * Failed takes the row out of the list, and the panel, with what it was
+ * doing and where focus was, must not be swapped for another.
  *
  * A row is how the delivery stands, where it went, which request it is,
  * what answered last and how many attempts it took; how long an attempt
@@ -148,6 +152,15 @@ type Listed = AsyncResult.AsyncResult<
   unknown
 >;
 
+/** The row last moved to or opened, and the request it opens. */
+const Cursor = Schema.Struct({ deliveryId: DeliveryId, requestId: RequestId });
+type Cursor = typeof Cursor.Type;
+
+const cursorAt = (row: {
+  readonly key: DeliveryId;
+  readonly opens: RequestId;
+}): Cursor => ({ deliveryId: row.key, requestId: row.opens });
+
 /** The rows of the page read, as `#lib/selection` moves through them. */
 const rowsOf = (page: Listed) =>
   AsyncResult.isSuccess(page)
@@ -156,6 +169,22 @@ const rowsOf = (page: Listed) =>
         opens: delivery.requestId,
       }))
     : [];
+
+/**
+ * The delivery the panel shows for `open`: the cursor's, while it is of
+ * that request, whether or not its row is still listed; else the first row
+ * of the request on the page.
+ */
+const shownOf = (
+  page: Listed,
+  open: RequestId | undefined,
+  cursor: Cursor | null,
+): DeliveryId | undefined =>
+  open === undefined
+    ? undefined
+    : cursor !== null && cursor.requestId === open
+      ? cursor.deliveryId
+      : Selection.selected(rowsOf(page), open, null)?.key;
 
 /**
  * Moving to a row: its link takes focus, which scrolls it into view and
@@ -266,8 +295,12 @@ export const DeliveriesPageNoDeps = Html.component({
     workspaceId: Schema.NullOr(WorkspaceId),
   }),
   model: Schema.Struct({
-    /** The row last moved to or opened, which J and K go on from. */
-    cursor: Schema.NullOr(DeliveryId),
+    /**
+     * The row last moved to or opened, which J and K go on from, and the
+     * request it opens, so the panel keeps its delivery when the row has
+     * left the list.
+     */
+    cursor: Schema.NullOr(Cursor),
     /** Whether focus is in the list or the panel, where J, K and Esc work. */
     keys: Schema.Boolean,
     /** The person has asked to replay the failed ones, and not yet answered. */
@@ -330,7 +363,7 @@ export const DeliveriesPageNoDeps = Html.component({
     // A click is in the list, though a browser may not focus a link it
     // clicks (Safari), so the keys work after it either way.
     ClickedRow: ($, { deliveryId, requestId }) =>
-      $.evolve({ cursor: deliveryId, keys: true }).run(
+      $.evolve({ cursor: { deliveryId, requestId }, keys: true }).run(
         Router.patchSearch(
           AppRoute,
           $.props.route,
@@ -341,7 +374,22 @@ export const DeliveriesPageNoDeps = Html.component({
           },
         ).pipe(Command.asNoop),
       ),
-    EnteredList: ($) => ($.model.keys ? $.model : $.evolve({ keys: true })),
+    // Focus coming in is also where a panel the address opened is first
+    // used: its delivery, so far the first row of its request, becomes the
+    // cursor's, so a re-read that drops the row leaves the panel on it.
+    EnteredList: ($) => {
+      const open = $.props.route.search.request;
+      const shown = shownOf($.queries.page, open, $.model.cursor);
+      const cursor =
+        open !== undefined &&
+        shown !== undefined &&
+        $.model.cursor?.requestId !== open
+          ? { deliveryId: shown, requestId: open }
+          : $.model.cursor;
+      return $.model.keys && cursor === $.model.cursor
+        ? $.model
+        : $.evolve({ keys: true, cursor });
+    },
     LeftList: ($) => ($.model.keys ? $.evolve({ keys: false }) : $.model),
     // A request the panel made (Edit and send) opens in its place, as a
     // step of history: Back returns to the one it was made from.
@@ -356,14 +404,14 @@ export const DeliveriesPageNoDeps = Html.component({
       ),
     ClosedRequest: ($) => {
       const open = $.props.route.search.request;
-      const row = Selection.selected(
-        rowsOf($.queries.page),
-        open,
-        $.model.cursor,
-      );
+      // The row of the delivery the panel showed, if it is still listed.
+      const shown = shownOf($.queries.page, open, $.model.cursor);
+      const row = rowsOf($.queries.page).find((each) => each.key === shown);
       return open === undefined
         ? $.model
-        : $.evolve({ cursor: row?.key ?? $.model.cursor }).run(
+        : $.evolve({
+            cursor: row === undefined ? $.model.cursor : cursorAt(row),
+          }).run(
             Router.patchSearch(
               AppRoute,
               $.props.route,
@@ -371,7 +419,8 @@ export const DeliveriesPageNoDeps = Html.component({
               { history: "push" },
             ).pipe(Command.asNoop),
             // Back on its row, so Enter opens it again; or, paged away
-            // from it, on the list, never on nothing.
+            // from it or replayed out of the list, on the list, never on
+            // nothing.
             HtmlCommand.Focus.make({
               ref: row === undefined ? ListRef : RowRef.at(row.key),
             }).pipe(Command.asNoop),
@@ -381,23 +430,27 @@ export const DeliveriesPageNoDeps = Html.component({
       const next = Selection.step(
         rowsOf($.queries.page),
         $.props.route.search.request,
-        $.model.cursor,
+        $.model.cursor?.deliveryId ?? null,
         1,
       );
       return next === undefined
         ? $.model
-        : $.evolve({ cursor: next.key }).run(...moveTo($.props.route, next));
+        : $.evolve({ cursor: cursorAt(next) }).run(
+            ...moveTo($.props.route, next),
+          );
     },
     PressedPrevious: ($) => {
       const next = Selection.step(
         rowsOf($.queries.page),
         $.props.route.search.request,
-        $.model.cursor,
+        $.model.cursor?.deliveryId ?? null,
         -1,
       );
       return next === undefined
         ? $.model
-        : $.evolve({ cursor: next.key }).run(...moveTo($.props.route, next));
+        : $.evolve({ cursor: cursorAt(next) }).run(
+            ...moveTo($.props.route, next),
+          );
     },
     ClickedReplayFailed: ($) => $.evolve({ confirming: true, outcome: null }),
     CancelledReplayFailed: ($) => $.evolve({ confirming: false }),
@@ -471,10 +524,8 @@ export const DeliveriesPageNoDeps = Html.component({
     const open = search.request;
     // With a request open beside it, the list has room for fewer columns.
     const wide = open === undefined;
-    const selected =
-      open === undefined
-        ? undefined
-        : Selection.selected(rowsOf(h.queries.page), open, model.cursor)?.key;
+    // The panel's delivery, and the row marked as it when it is listed.
+    const selected = shownOf(h.queries.page, open, model.cursor);
     const narrowed =
       search.status !== undefined ||
       search.destination !== undefined ||
@@ -823,6 +874,8 @@ export const DeliveriesPageNoDeps = Html.component({
           SplitPanel(h, { label: "The request" }).children(
             // Keyed by the row: another request, or another delivery of
             // this one, is a fresh panel, opened on that row's delivery.
+            // The same delivery read again without its row is not
+            // (`shownOf`).
             RequestPage(h, {
               key: `${open}:${selected ?? ""}`,
               props: {

@@ -311,14 +311,23 @@ alerts**, or **Alerts on** once someone is told. A source that verifies with
 no secret, or from which everything failed verification in the last day,
 has one too, which leads to its screen.
 
+A new environment, with no request, no source and no routing, shows
+**No webhooks yet** and **Get started** instead of the rest. Where
+requests are deleted after a retention period, routing, sources and the
+counts below are kept, so an environment that is set up keeps its window,
+figures and tables when none of its requests are left. While its window
+is empty too, **Send a webhook** opens Get started at that step.
+
 Then it counts what the environment received and delivered over the last
 hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 
 - **Requests received**, against the window before.
-- **Delivered**: the share delivered of the deliveries delivered in the
-  window, those failed now and those pending now, such as `18 of 30`, so
-  it never says everything was delivered while some wait. One that failed
-  and was replayed and delivered counts once, as delivered.
+- **Delivered**: how many sends succeeded in the window, of those and
+  the deliveries failed now and pending now, such as `18 of 30`, so it
+  never says everything was delivered while some wait. It counts sends,
+  not distinct deliveries: one that failed and was replayed and delivered
+  counts once, but one replayed after it was already delivered, by
+  **Replay delivery** or **Replay request**, counts each time it succeeds.
 - **Failed**: how many of the deliveries that failed in the window are
   failed now, and how many are retrying (`12 retrying`). Past 1,000 failed
   now it says **1,000+**; **Delivered** then gives the count delivered
@@ -338,7 +347,8 @@ ran out of retries in the window and are failed still), **Retrying** (deliveries
 answers again), **Unknown** (its last attempt failed, and too many
 deliveries are pending to tell whether its own are retrying),
 **Healthy**, or **No deliveries**; what it last answered
-and when it is next tried; and how many were delivered, such as `0 of 12`.
+and when it is next tried; and how many sends to it succeeded, counted
+as **Delivered** is, such as `0 of 12`.
 **Sources** shows incoming volume, the verification policy and delivery
 counts. **Enforced** and **Report only** describe how signatures are
 checked. Open an individual request for its verdict. **Held** counts

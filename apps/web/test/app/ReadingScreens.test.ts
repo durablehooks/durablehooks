@@ -5,11 +5,12 @@
  */
 import { describe, expect } from "bun:test";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
 import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator } from "@effect/ui/testing";
+import { Locator, Scene } from "@effect/ui/testing";
 import { Tabs, TabsEvents } from "@effect/ui-kit";
 import { DateTime, Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
@@ -17,7 +18,10 @@ import { responseText } from "../../src/app/components/Parts.ts";
 import { ConnectionsPageNoDeps } from "../../src/app/pages/connections/ConnectionsPage.ts";
 import { DeliveriesPageNoDeps } from "../../src/app/pages/deliveries/DeliveriesPage.ts";
 import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts";
-import { RequestPageNoDeps } from "../../src/app/pages/requests/RequestPage.ts";
+import {
+  RequestPage,
+  RequestPageNoDeps,
+} from "../../src/app/pages/requests/RequestPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
   alertsView,
@@ -60,6 +64,7 @@ describe("OverviewPage", () => {
           s
             .loaded("sources", sources())
             .loaded("issues", noIssues)
+            .loaded("routing", AppliedRouting.none)
             .loaded("newest", receivedBefore)
             .loaded("alerts", noAlerts),
         ),
@@ -104,14 +109,16 @@ describe("OverviewPage", () => {
     ],
   });
 
-  it.effect("reads routing only on the person's own local environment", () =>
-    Effect.gen(function* () {
-      const s = yield* open();
-      expect(
-        s.current.queryInfo().find((query) => query.name === "routing")?.args,
-      ).toBeUndefined();
-      s.keepPending("activity");
-    }),
+  it.effect(
+    "reads routing on every environment, to tell a new one from one whose requests have gone",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        expect(
+          s.current.queryInfo().find((query) => query.name === "routing")?.args,
+        ).toEqual({ environmentId });
+        s.keepPending("activity");
+      }),
   );
 
   it.effect("sums up the window: received, delivered, failed, response", () =>
@@ -530,6 +537,7 @@ describe("OverviewPage", () => {
           workspaceId: null,
         });
         s.loaded("issues", noIssues)
+          .loaded("routing", AppliedRouting.none)
           .loaded("newest", receivedBefore)
           .loaded("alerts", noAlerts);
         s.loaded(
@@ -686,6 +694,7 @@ describe("OverviewPage", () => {
           workspaceId: null,
         });
         s.loaded("issues", noIssues)
+          .loaded("routing", AppliedRouting.none)
           .loaded("newest", receivedBefore)
           .loaded("alerts", noAlerts);
         const quiet = activity({
@@ -726,6 +735,10 @@ describe("OverviewPage", () => {
     destinations: [],
   });
   const getStarted = Locator.attr("data-slot", "get-started");
+  const sendWebhook = HtmlLocator.role("link", { name: "Send a webhook" });
+  const windowLink = (label: string) =>
+    HtmlLocator.role("link", { name: label });
+  const unrouted = AppliedRouting.none;
 
   it.effect(
     "sends an environment that never received a webhook to Get started, with no figures that could only say zero",
@@ -755,7 +768,7 @@ describe("OverviewPage", () => {
   );
 
   it.effect(
-    "before the first webhook, still says how each source routing names verifies, and what needs a person",
+    "with a source set up and no request kept, is the ordinary screen, with the way to send a webhook",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
@@ -766,18 +779,93 @@ describe("OverviewPage", () => {
           .loaded("newest", neverReceived)
           .loaded("activity", nothingInWindow);
 
-        s.expect(getStarted).toExist();
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("No webhooks yet")).toBeAbsent();
         s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
           /stripe has no secret/,
         );
         s.expect(Locator.attr("data-source", "stripe")).toHaveText(/No secret/);
-        // What each received and delivered could only be nothing.
-        s.expect(
-          HtmlLocator.role("columnheader", { name: "Received" }),
-        ).toBeAbsent();
-        s.expect(
-          HtmlLocator.role("columnheader", { name: "Delivered" }),
-        ).toBeAbsent();
+        s.expect(Locator.text("Requests received")).toExist();
+        s.expect(windowLink("7d")).toExist();
+        s.expect(sendWebhook).toHaveAttribute(
+          "href",
+          `/env/${params.environmentId}/setup`,
+        );
+      }),
+  );
+
+  it.effect(
+    "with routing and no request kept, is the ordinary screen: retention deletes requests, not routing",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("newest", neverReceived)
+          .loaded("routing", routing())
+          .loaded("activity", nothingInWindow);
+
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("Requests received")).toExist();
+        s.expect(windowLink("1h")).toExist();
+        s.expect(windowLink("7d")).toExist();
+        s.expect(Locator.text("No deliveries in the last day")).toExist();
+        // Nothing says when the last one came: none is kept to say it.
+        s.expect(Locator.text("Last received")).toBeAbsent();
+        s.expect(sendWebhook).toExist();
+      }),
+  );
+
+  it.effect(
+    "a week that counted webhooks whose requests are gone keeps its window, figures and tables",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(OverviewPageNoDeps, {
+          route: AppRoute.Overview({ params, search: { window: "7d" } }),
+          now,
+          ingest,
+          freshness: "live",
+          local: null,
+          workspaceId: null,
+        });
+        s.loaded("sources", sources())
+          .loaded("issues", noIssues)
+          .loaded("alerts", noAlerts)
+          .loaded("newest", neverReceived)
+          .loaded("routing", unrouted)
+          .loaded("activity", billingDown);
+
+        s.expect(getStarted).toBeAbsent();
+        s.expect(Locator.text("No webhooks yet")).toBeAbsent();
+        s.expect(windowLink("7d")).toHaveAttribute("aria-current", "true");
+        s.expect(windowLink("24h")).toExist();
+        s.expect(Locator.text("Requests received")).toExist();
+        s.expect(Locator.attr("data-slot", "destination-alert")).toExist();
+        s.expect(Locator.attr("data-destination", "billing")).toExist();
+        // The window has webhooks in it: nothing to send to fill it.
+        s.expect(sendWebhook).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "with no request kept and nothing in the window, waits for routing before it calls the environment new",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(OverviewPageNoDeps, {
+          route: AppRoute.Overview({ params }),
+          now,
+          ingest,
+          freshness: "live",
+          local: null,
+          workspaceId: null,
+        });
+        s.loaded("sources", sources())
+          .loaded("issues", noIssues)
+          .loaded("alerts", noAlerts)
+          .loaded("newest", neverReceived)
+          .loaded("activity", nothingInWindow)
+          .keepPending("routing");
+
+        s.expect(Locator.attr("data-slot", "loading")).toExist();
+        s.expect(getStarted).toBeAbsent();
         s.expect(Locator.text("Requests received")).toBeAbsent();
       }),
   );
@@ -797,6 +885,8 @@ describe("OverviewPage", () => {
         s.expect(Locator.text("No deliveries in the last day")).toExist();
         s.expect(Locator.text("No requests in the last day")).toExist();
         s.expect(Locator.text("No deliveries yet")).toBeAbsent();
+        // It has received: the window's emptiness is said by its tables.
+        s.expect(sendWebhook).toBeAbsent();
       }),
   );
 
@@ -814,6 +904,7 @@ describe("OverviewPage", () => {
         });
         s.loaded("sources", sources())
           .loaded("issues", noIssues)
+          .loaded("routing", AppliedRouting.none)
           .loaded("alerts", noAlerts)
           .loaded("activity", nothingInWindow)
           .keepPending("newest");
@@ -838,6 +929,7 @@ describe("OverviewPage", () => {
         });
         s.loaded("sources", sources())
           .loaded("issues", noIssues)
+          .loaded("routing", AppliedRouting.none)
           .loaded("alerts", noAlerts)
           .loaded("activity", activity())
           .keepPending("newest");
@@ -992,7 +1084,12 @@ describe("DeliveriesPage", () => {
       ],
       next: null,
     };
-    const open = (search: { request?: ReturnType<typeof requestId> } = {}) =>
+    const open = (
+      search: {
+        readonly status?: "failed";
+        readonly request?: ReturnType<typeof requestId>;
+      } = {},
+    ) =>
       HtmlScene.make(DeliveriesPageNoDeps, {
         route: AppRoute.Deliveries({ params, search }),
         now,
@@ -1088,6 +1185,128 @@ describe("DeliveriesPage", () => {
           opened.resolve(Router.PatchSearch, "navigated");
         }),
     );
+
+    describe("a replay that takes the open row out of Failed", () => {
+      const failedOnly = (search: {
+        readonly request?: ReturnType<typeof requestId>;
+      }) =>
+        open({ status: "failed", ...search }).pipe(
+          Effect.tap((s) =>
+            Effect.sync(() =>
+              s
+                .loaded("routing", routing())
+                .loaded("failed", { count: 3, more: false })
+                .loaded("pending", { count: 0, more: false })
+                .loaded("page", rows),
+            ),
+          ),
+        );
+      /** The list read again once billing's delivery was replayed. */
+      const replayed = {
+        items: [delivery(1), delivery(3, { destination: "audit" })],
+        next: null,
+      };
+      const panel = (s: { readonly view: unknown }) => {
+        const [child] = Scene.children(s.view as never, RequestPage);
+        return {
+          key: child?.key,
+          delivery: (child?.props as { delivery?: string } | undefined)
+            ?.delivery,
+        };
+      };
+      const atRequest = (request: ReturnType<typeof requestId>) =>
+        AppRoute.Deliveries({
+          params,
+          search: { status: "failed", request },
+        });
+
+      it.effect(
+        "keeps the panel on the row's delivery, and Esc and J still work",
+        () =>
+          Effect.gen(function* () {
+            const s = yield* failedOnly({});
+            s.click(link("billing")).expectExact(Router.PatchSearch);
+            s.resolve(Router.PatchSearch, "navigated");
+            s.props((props) => ({ ...props, route: atRequest(requestId(1)) }));
+            const before = panel(s);
+            expect(before.delivery).toBe(deliveryId(2));
+
+            // Replay delivery, in the panel: the list read again has no
+            // row of it, and the panel is the same one, on the same
+            // delivery, not user-sync's beside it.
+            s.loaded("page", replayed);
+            expect(panel(s)).toEqual(before);
+            s.expect(Locator.attr("aria-current", "true")).toBeAbsent();
+
+            // Esc closes it, focus going to the list, as no row is left.
+            s.fireDocument("keydown", { key: "Escape" });
+            expect(s.pending.map((each) => each.command.name)).toEqual([
+              "@effect/ui/Router/PatchSearch",
+              HtmlCommand.Focus.name,
+            ]);
+            expect(s.pending[1]?.command.args).toMatchObject({
+              ref: { key: "DeliveriesList" },
+            });
+            s.resolve(Router.PatchSearch, "navigated");
+            s.resolve(HtmlCommand.Focus, { found: true });
+          }),
+      );
+
+      it.effect("J from it moves to a row still listed", () =>
+        Effect.gen(function* () {
+          const s = yield* failedOnly({});
+          s.click(link("billing")).expectExact(Router.PatchSearch);
+          s.resolve(Router.PatchSearch, "navigated");
+          s.props((props) => ({ ...props, route: atRequest(requestId(1)) }));
+          s.loaded("page", replayed);
+          s.fireDocument("keydown", { key: "j" });
+          expect(s.pending[0]?.command.args).toMatchObject({
+            ref: { key: `DeliveryRow[${deliveryId(3)}]` },
+          });
+          expect(s.pending[1]?.command.args).toMatchObject({
+            patch: { request: requestId(3) },
+          });
+          s.resolve(HtmlCommand.Focus, { found: true });
+          s.resolve(Router.PatchSearch, "navigated");
+        }),
+      );
+
+      it.effect(
+        "an address opened on the request keeps its delivery once the panel is used",
+        () =>
+          Effect.gen(function* () {
+            const s = yield* failedOnly({ request: requestId(1) });
+            const before = panel(s);
+            expect(before.delivery).toBe(deliveryId(1));
+            // Focus came into the panel, to press Replay delivery.
+            s.fire(Locator.tag("table"), "focusin", { within: false });
+            s.loaded("page", {
+              items: [
+                delivery(2, {
+                  requestId: requestId(1),
+                  destination: "billing",
+                }),
+                delivery(3, { destination: "audit" }),
+              ],
+              next: null,
+            });
+            expect(panel(s)).toEqual(before);
+          }),
+      );
+
+      it.effect(
+        "another request opened in its place opens on that request's own row",
+        () =>
+          Effect.gen(function* () {
+            const s = yield* failedOnly({});
+            s.click(link("billing")).expectExact(Router.PatchSearch);
+            s.resolve(Router.PatchSearch, "navigated");
+            // Back, or Edit and send, opened request 3 instead.
+            s.props((props) => ({ ...props, route: atRequest(requestId(3)) }));
+            expect(panel(s).delivery).toBe(deliveryId(3));
+          }),
+      );
+    });
   });
 });
 

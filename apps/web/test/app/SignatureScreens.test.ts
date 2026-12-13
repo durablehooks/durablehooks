@@ -8,6 +8,7 @@
  */
 import { SourceDelivery } from "../../src/app/pages/sources/SourceDelivery.ts";
 import { SourcesOverview } from "@durablehooks/api/Sources";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { describe, expect, test } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
@@ -2580,6 +2581,7 @@ describe("the Overview, where sources verify", () => {
         Effect.sync(() =>
           s
             .loaded("issues", noIssues)
+            .loaded("routing", AppliedRouting.none)
             .loaded("newest", receivedBefore)
             .loaded("alerts", noAlerts),
         ),

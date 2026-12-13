@@ -5,6 +5,7 @@
  * ones in bulk from the Deliveries screen, and the destinations that are
  * failing on the overview.
  */
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { describe, expect } from "bun:test";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
@@ -804,6 +805,7 @@ describe("OverviewPage", () => {
           s
             .loaded("sources", sources())
             .loaded("issues", noIssues)
+            .loaded("routing", AppliedRouting.none)
             .loaded("newest", receivedBefore)
             .loaded("alerts", noAlerts),
         ),

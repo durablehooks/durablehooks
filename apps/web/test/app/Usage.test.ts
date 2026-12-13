@@ -4,6 +4,7 @@
  * Overview's banner from `near` on. Each scene is given the usage answer
  * the API would have, and read for what a person sees.
  */
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { describe, expect, test } from "bun:test";
 import { SignInMethods } from "@durablehooks/api/Api";
 import { it } from "@durablehooks/testing/it";
@@ -287,6 +288,7 @@ describe("the Overview's usage banner", () => {
           s
             .loaded("sources", sources())
             .loaded("issues", noIssues)
+            .loaded("routing", AppliedRouting.none)
             .loaded("newest", receivedBefore)
             .loaded("alerts", noAlerts),
         ),

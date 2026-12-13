@@ -19,9 +19,10 @@
  * (stored, failed verification, given no delivery), with how many are
  * held now.
  *
- * Delivered is a share of every delivery the window delivered, every one
- * failed now and every one pending now, so a destination that is down
- * never reads as 100%. Failed is what is failed now, of what the window
+ * Delivered is the sends the window counted as delivered, of those, every
+ * delivery failed now and every one pending now, so a destination that is
+ * down never reads as 100%. The counts are of sends, not of distinct
+ * deliveries: one replayed after it was delivered counts again. Failed is what is failed now, of what the window
  * saw fail: one replayed and delivered needs nobody, so it is no banner,
  * no Failed and no less Delivered, and Failed says what is retrying
  * beside it. It never says how many were replayed: the window's failures
@@ -49,13 +50,17 @@
  * watcher says the listener changed, so the panel gives way as soon as a
  * machine connects. Routing it reads for that too. A machine never
  * connected is Get started's (`pages/setup/`), as is a new environment's
- * first webhook. An environment that has never received a webhook (its
- * newest request, read as Get started reads it, is none) shows no figures,
- * chart or destinations, which could only say zero: one panel that links
- * to Get started, and under it the sources routing names, if any, with how
- * each verifies. Whether it ever received is read apart from the window,
- * so an environment that is only quiet this hour keeps its figures, and
- * says under the title when it last received one.
+ * first webhook. A new environment (no request kept, no routing, no source
+ * and nothing in the window) shows no figures, chart, tables or window,
+ * which could only say zero: one panel that links to Get started. Only
+ * that: requests are deleted after the plan's retention, which deletes
+ * neither routing, sources nor the counts the figures read, so an
+ * environment with any of them, and no request kept, is not new. It keeps
+ * its window, figures, banners and tables, and while the window is empty
+ * offers "Send a webhook" (Get started's step of that name, open again
+ * while no request is kept). Whether a request is kept is read apart from
+ * the window, so an environment that is only quiet this hour keeps its
+ * figures, and says under the title when it last received one.
  *
  * Where billing is on, the workspace's usage has a banner too, from
  * `near` its plan's allowance on (`domain/Usage.ts`): billable deliveries
@@ -79,6 +84,7 @@ import {
   type SourceActivity,
 } from "@durablehooks/delivery/application/Activity";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
+import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { DateTime, Schema } from "effect";
@@ -183,6 +189,18 @@ const newestArgs = (environmentId: EnvironmentId) => ({
   limit: 1,
 });
 
+/** Whether routing names anything: a destination, a connection or a source. */
+const routes = (routing: AppliedRouting): boolean =>
+  Object.keys(routing.definition.destinations).length > 0 ||
+  routing.definition.connections.length > 0 ||
+  Object.keys(routing.definition.sources ?? {}).length > 0;
+
+/** A window in which nothing came, went or waits. */
+const emptyWindow = (activity: Activity): boolean =>
+  activity.received === 0 &&
+  activity.receivedBefore === 0 &&
+  activity.delivered + activity.failed + activity.pending === 0;
+
 /** When a bar starts, as the axis and a bar's label say it. */
 const stepLabel = (window: Window, step: ActivityStep): string =>
   window === "7d"
@@ -243,14 +261,14 @@ export const OverviewPageNoDeps = Html.component({
           ? undefined
           : { environmentId: props.route.params.environmentId },
     },
-    // Only for the person's own local environment: whether routing sends
-    // anything through a machine.
+    // Whether the environment is set up at all, apart from what it
+    // received; and on the person's own local environment, whether routing
+    // sends anything through a machine.
     routing: {
       query: GetRouting,
-      args: ({ props }) =>
-        props.local === null
-          ? undefined
-          : { environmentId: props.route.params.environmentId },
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
     },
     // The live issues, so a failing destination's banner can open its own:
     // the entry the sidebar's count reads.
@@ -767,11 +785,9 @@ export const OverviewPageNoDeps = Html.component({
      * Each source: what it sent in the window, how it stands with
      * verification, and how much of it was delivered. Every source the
      * window counted, the busiest first, then any other routing names or
-     * the sources' overview lists, by name. Before the first webhook,
-     * with no `counts`: what each received and delivered could only be
-     * nothing, so only how each verifies is said.
+     * the sources' overview lists, by name.
      */
-    const sources = (activity: Activity, counts = true) => {
+    const sources = (activity: Activity) => {
       const counted = new Set(activity.sources.map((each) => each.source));
       const rows: ReadonlyArray<SourceActivity> = [
         ...activity.sources,
@@ -811,12 +827,10 @@ export const OverviewPageNoDeps = Html.component({
                   h.tr.children(
                     TableHead(h).children("Source"),
                     TableHead(h).children("Verification"),
-                    counts && [
-                      TableHead(h, { align: "end", hideBelow: "sm" }).children(
-                        "Received",
-                      ),
-                      TableHead(h, { align: "end" }).children("Delivered"),
-                    ],
+                    TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                      "Received",
+                    ),
+                    TableHead(h, { align: "end" }).children("Delivered"),
                   ),
                 ),
                 TableBody(h).children(
@@ -858,7 +872,7 @@ export const OverviewPageNoDeps = Html.component({
                               }).children(source.source),
                         ),
                         TableCell(h).children(verification(source.source)),
-                        counts && [
+                        [
                           TableCell(h, {
                             align: "end",
                             hideBelow: "sm",
@@ -1036,7 +1050,7 @@ export const OverviewPageNoDeps = Html.component({
           }),
         );
 
-    /** The screen of an environment that has received webhooks. */
+    /** The screen of an environment that is set up or has received. */
     const ordinary = (activity: Activity) => [
       ...banners(activity),
       tiles(activity),
@@ -1047,37 +1061,66 @@ export const OverviewPageNoDeps = Html.component({
     ];
 
     /**
-     * The screen of one that never has: what needs a person still comes
-     * first (a source with no secret, usage refused), then the way to the
-     * first webhook, and the sources routing names already, if any.
+     * The screen of a new one: what needs a person still comes first
+     * (usage refused), then the way to the first webhook.
      */
     const first = (activity: Activity) => [
       ...banners(activity),
       firstWebhook(),
-      sourcesNow.length > 0 && sources(activity, false),
     ];
 
     /**
-     * Which of them: the window holding anything settles it; otherwise it
-     * waits for the newest request, and a read of it that failed shows the
-     * ordinary screen, which says no more than the window does.
+     * Whether the environment is new (`true`), or not (`false`), or not
+     * known yet (`undefined`). Anything in the window, a request kept, a
+     * source or routing settles it as not new, whichever answers first;
+     * new needs all of them answered, empty. A read that failed counts as
+     * not new: the ordinary screen says no more than the window does.
      */
-    const body = (activity: Activity) => {
-      const nothingInWindow =
-        activity.received === 0 &&
-        activity.receivedBefore === 0 &&
-        activity.delivered + activity.failed + activity.pending === 0;
-      if (!nothingInWindow || AsyncResult.isFailure(h.queries.newest)) {
-        return ordinary(activity);
+    const isNew = (activity: Activity): boolean | undefined => {
+      const { newest: newestRead, sources: sourcesRead, routing } = h.queries;
+      const reads = [
+        newestRead as AsyncResult.AsyncResult<unknown, unknown>,
+        sourcesRead,
+        routing,
+      ];
+      if (
+        !emptyWindow(activity) ||
+        reads.some(AsyncResult.isFailure) ||
+        (newest !== undefined && newest !== null) ||
+        sourcesNow.length > 0 ||
+        (AsyncResult.isSuccess(routing) && routes(routing.value))
+      ) {
+        return false;
       }
-      if (newest === undefined) {
-        return [Loading(h, { shape: "overview" })];
-      }
-      return newest === null ? first(activity) : ordinary(activity);
+      return reads.every(AsyncResult.isSuccess) ? true : undefined;
     };
 
-    // Nothing ever received: a window to choose would change nothing.
-    const neverReceived = newest === null;
+    const body = (activity: Activity) => {
+      const fresh = isNew(activity);
+      return fresh === undefined
+        ? [Loading(h, { shape: "overview" })]
+        : fresh
+          ? first(activity)
+          : ordinary(activity);
+    };
+
+    // A new environment: a window to choose would change nothing.
+    const activityNow = AsyncResult.isSuccess(h.queries.activity)
+      ? h.queries.activity.value
+      : undefined;
+    const fresh = activityNow === undefined ? undefined : isNew(activityNow);
+    // Set up, with no request kept and nothing in the window: the way to
+    // send one, which Get started's step of that name has.
+    const sendOne =
+      fresh === false &&
+      newest === null &&
+      activityNow !== undefined &&
+      emptyWindow(activityNow) &&
+      h.a
+        .key("send")
+        .class(buttonVariants({ variant: "outline", size: "sm" }))
+        .attr("href", href(AppRoute.Setup({ params: { environmentId } })))
+        .children("Send a webhook");
 
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
@@ -1089,7 +1132,8 @@ export const OverviewPageNoDeps = Html.component({
             ? undefined
             : `Last received ${Format.ago(now, newest.receivedAt)}`,
         actions: [
-          !neverReceived &&
+          sendOne,
+          fresh !== true &&
             Segmented(h, { label: "Window" }).children(
               windows.map((each) =>
                 SegmentedLink(h, {
