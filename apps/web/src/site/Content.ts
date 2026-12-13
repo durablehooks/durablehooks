@@ -85,7 +85,7 @@ export interface NavItem {
 }
 
 export const nav: ReadonlyArray<NavItem> = [
-  { label: "Product", link: "receive" },
+  { label: "Product", link: "product" },
   { label: "CLI", link: "cli" },
   { label: "Pricing", link: "pricing" },
   { label: "Docs", link: "docs", optional: true },
@@ -101,12 +101,12 @@ export interface Action {
 /**
  * The header's two ways in, after its links: Sign in, and a button. On a
  * deployment whose sign-up is open to anyone, the button makes an account
- * (`signUp`). Closed, most visitors could not make one, so it starts
- * locally (`start`), and no page of the site claims sign-up is open.
+ * (`signUp`). Closed, most visitors could not make one, so it offers
+ * both integration paths (`start`), and no page of the site claims sign-up is open.
  */
 export const headerActions = {
   signIn: { label: "Sign in", link: "signIn" },
-  start: { label: "Get started", link: "localDocs" },
+  start: { label: "Get started", link: "start" },
   signUp: { label: "Sign up", link: "signUp" },
 } as const satisfies Record<string, Action>;
 
@@ -138,15 +138,59 @@ export const hero = {
   lede: "Receive webhooks from any provider and send signed events to your customers. Track every attempt and replay failed deliveries.",
   illustration:
     "Webhook traffic flows from multiple senders through Durablehooks to different destinations.",
-  start: { label: "Start receiving", link: "quickstart" },
-  setup: { label: "Try the CLI", link: "local" },
-  shortcuts: [
-    { icon: "ArrowDownLeft", label: "Receive webhooks", link: "receive" },
-    { icon: "ArrowUpRight", label: "Send webhooks", link: "sending" },
-    { icon: "Split", label: "Forward", link: "forward" },
-    { icon: "ChartGantt", label: "Monitor", link: "monitor" },
-    { icon: "Replay", label: "Replay", link: "deliver" },
-    { icon: "Terminal", label: "Develop locally", link: "local" },
+  start: headerActions.start,
+  docs: { label: "Read the docs", link: "docs" },
+  local: {
+    label: "Test your app without an account",
+    link: "localHandler",
+  },
+} as const;
+
+export const startHead = {
+  title: "Get started · Durablehooks",
+  description:
+    "Connect a webhook provider or publish signed events from your app. Start locally or use the managed service.",
+} as const;
+
+export const testUrlLabel = "Get a test URL";
+
+export const gettingStarted = {
+  title: "What do you want to do?",
+  description:
+    "Start with a test webhook or set up your app with a coding agent.",
+  prompt: "Copy prompt for agent",
+  fallback: "View prompt for agent",
+  paths: [
+    {
+      icon: "ArrowDownLeft",
+      title: "Receive webhooks",
+      body: "See what Stripe, GitHub or another service sends you. Try it for an hour without an account.",
+      primary: { label: testUrlLabel, link: "inbox" },
+      agent: "agent",
+      links: [
+        { icon: "Globe", label: "Connect a service", link: "quickstart" },
+        {
+          icon: "Terminal",
+          label: "Test your app locally",
+          link: "localHandler",
+        },
+      ],
+    },
+    {
+      icon: "ArrowUpRight",
+      title: "Send webhooks",
+      body: "Let customers know when an order ships or an invoice is paid in your app.",
+      primary: { label: "See how to send", link: "subscriber" },
+      agent: "sendAgent",
+      links: [
+        { icon: "FileCode", label: "Send from your app", link: "publishApi" },
+        {
+          icon: "Terminal",
+          label: "Send from the terminal",
+          link: "publishCli",
+        },
+      ],
+    },
   ],
 } as const;
 
@@ -156,8 +200,14 @@ export const providersNote =
 
 /** An abbreviated transcript of two attempts at the same local delivery. */
 export const tools = {
+  choice: {
+    icon: "Terminal",
+    label: "Develop locally",
+    short: "Local",
+    benefit: "Test webhooks on your machine.",
+  },
   heading: "Bring real traffic to localhost.",
-  lede: "Point your provider at a hosted URL. Run dh listen to forward events to localhost. Inspect requests in the same dashboard you use in production.",
+  lede: "Try signed webhooks in your local app. Use dh listen when you’re ready to receive events from a real service.",
   tunnel: "Connect localhost",
   example: "Local simulation · open-source CLI",
   demo: "npx durablehooks@latest demo",
@@ -216,7 +266,7 @@ export const production = {
 export const closing = {
   heading: "Connect your first webhook",
   note: "The free plan includes 10,000 deliveries per month.",
-  start: { label: "Connect your app", link: "quickstart" } satisfies Action,
+  start: "Connect your app",
   pricing: { label: "View pricing", link: "pricing" } satisfies Action,
 } as const;
 
@@ -295,8 +345,16 @@ export interface Tile {
   readonly preview: Preview;
 }
 
+export interface WorkflowChoice {
+  readonly icon: IconName;
+  readonly label: string;
+  readonly short: string;
+  readonly benefit: string;
+}
+
 export interface FeatureBand {
-  readonly id: "receive" | "forward" | "monitor" | "deliver";
+  readonly choice: WorkflowChoice;
+  readonly id: "receive" | "send" | "forward" | "monitor" | "deliver";
   readonly heading: string;
   readonly lede: string;
   readonly action: Action;
@@ -327,14 +385,39 @@ const lines = (...all: ReadonlyArray<Line>): Preview => ({
 export const workflows: ReadonlyArray<FeatureBand> = [
   {
     id: "receive",
+    choice: {
+      icon: "ArrowDownLeft",
+      label: "Receive webhooks",
+      short: "Receive",
+      benefit: "Inspect requests and verify signatures.",
+    },
     heading: "One URL for any sender.",
-    lede: "Inspect the first request before you write a handler. Turn on signature verification to block forged requests.",
+    lede: "See what a service sends before you write any code. Check signatures to block forged requests.",
     action: { label: "Explore signature checks", link: "verification" },
     tiles: [],
   },
   {
+    id: "send",
+    choice: {
+      icon: "ArrowUpRight",
+      label: "Send webhooks",
+      short: "Send",
+      benefit: "Deliver signed events to customers.",
+    },
+    heading: "Send webhooks to customers.",
+    lede: "Publish an event once. Each matching endpoint gets a signed request, automatic retries and its own delivery history.",
+    action: { label: "Set up publishing", link: "sending" },
+    tiles: [],
+  },
+  {
     id: "forward",
-    heading: "One webhook, multiple destinations.",
+    choice: {
+      icon: "Split",
+      label: "Forward",
+      short: "Forward",
+      benefit: "Route one event to multiple services.",
+    },
+    heading: "One event, many destinations.",
     lede: "Forward the same event to billing and analytics. Each destination gets its own signing secret. Cloud destinations retry automatically by default.",
     action: { label: "Set up forwarding", link: "quickstart" },
     tiles: [
@@ -395,6 +478,12 @@ export const workflows: ReadonlyArray<FeatureBand> = [
   },
   {
     id: "monitor",
+    choice: {
+      icon: "ChartGantt",
+      label: "Monitor",
+      short: "Monitor",
+      benefit: "Trace requests and spot failures.",
+    },
     heading: "Follow every attempt.",
     lede: "Find a webhook by order ID, inspect the payload and see how each destination responded.",
     action: { label: "Explore activity", link: "inspect" },
@@ -447,6 +536,12 @@ export const workflows: ReadonlyArray<FeatureBand> = [
   },
   {
     id: "deliver",
+    choice: {
+      icon: "Replay",
+      label: "Replay",
+      short: "Replay",
+      benefit: "Retry only the endpoint that failed.",
+    },
     heading: "Replay a failed delivery",
     lede: "Retry one endpoint without resending to the others.",
     action: { label: "Learn about replay", link: "replay" },

@@ -42,16 +42,30 @@ const read = (directory: string, name: string) =>
   readFileSync(join(directory, name), "utf8");
 
 describe("the build", () => {
+  test("quickstart includes both guides’ prompts without a network request or analytics", () => {
+    const script = read(
+      join(withAnalytics, Build.webDirectory, "assets"),
+      "quickstart.js",
+    );
+    expect(script).toContain("Help me receive webhooks");
+    expect(script).toContain("Help me publish webhooks");
+    expect(script).not.toContain("fetch(");
+    expect(script).not.toContain(token);
+  });
   test("writes the site's and the dashboard's files for the web Worker", () => {
     expect(readdirSync(web).sort()).toEqual([
       "apple-touch-icon.png",
       "docs-search.json",
       "docs.js",
       "docs.js.map",
+      "inbox.js",
+      "inbox.js.map",
       "main.css",
       "main.js",
       "main.js.map",
       "orbit.svg",
+      "quickstart.js",
+      "quickstart.js.map",
       "social.png",
       "webhook-flow.svg",
     ]);

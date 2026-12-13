@@ -3,14 +3,31 @@ title: Send webhooks
 description: Publish a signed event to a customer's endpoints, confirm delivery and retry a failure.
 ---
 
-When an invoice is paid, give your customer a signed event. Each subscribed
-endpoint gets its own delivery, signing secret and attempt history.
+Tell Durablehooks when an invoice is paid. It signs the webhook, sends it
+to your customer’s URL and retries if their app is down.
 
 ## Add a subscriber
 
-Add one endpoint without replacing any existing routes. Replace the example
-URL with your own receiver. For the local stack, pass `--local` on **every**
-command and use its local HTTP receiver URL.
+Choose who should receive the webhook, where to send it and which event
+they want. You can set this up in your project without an account.
+
+```bash
+npx durablehooks init send
+```
+
+Enter a customer ID, an HTTPS URL you control for testing and an event
+like `invoice.paid`. This creates `durablehooks.config.ts` in your project.
+It won’t overwrite an existing file or send anything.
+
+### Connect your customer’s URL
+
+When you’re ready to deliver, [install the CLI](/docs/cli#install-the-cli),
+[sign in](/docs/cli#signing-in) and [choose your environment](/docs/cli#choosing-where-commands-go).
+In an empty environment you can [apply your config](#use-a-config-file).
+
+For an existing environment, use `dh subscribe` to add a URL without changing
+other routes. Replace the example customer ID, URL and events with yours.
+For a local stack, pass `--local` on every command and use its local HTTP URL.
 
 ```bash
 dh subscribe acme https://customer.example.com/events --name billing --event invoice.paid --event invoice.refunded
@@ -22,7 +39,10 @@ URL or event list under that name is refused. From your app, POST
 to `/v1/environments/:environmentId/subscriptions` with the same authorization
 as publishing. Check the result with `dh routing --json`.
 
-To manage the subscription in version control, add it to your config. The name before the dot is your
+### Use a config file
+
+If you used `init send`, open the file it created. Otherwise you can add a
+subscription to your existing config. The name before the dot is your
 customer ID. The name after it distinguishes their endpoints. Each part
 takes up to 63 lowercase letters, digits, hyphens or underscores and starts
 with a letter or digit. Choose stable IDs. Never reuse one for a new customer.
@@ -47,8 +67,11 @@ For a local stack running with `bun run dev`, use a localhost URL and pass
 `--local` to every command. Publishing requires the API. The standalone
 `dh dev` simulator only handles test traffic.
 
+### Share the signing secret
+
 Share the key from **Endpoints** through a secure channel. For your own
-receiver, load it directly into its environment.
+receiver, load it directly into its environment. Use the destination name
+from your config, such as `acme.main` for a customer created with `init send`.
 
 ```bash
 export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination acme.billing)"
@@ -98,7 +121,7 @@ returns HTTP 409. Once the event expires its ID can be accepted again.
 
 ## Confirm and recover
 
-Open **Activity**, choose **Outgoing** under **Origin** and select the
+Open [**Activity**](/app), choose **Outgoing** under **Origin** and select the
 event to inspect each endpoint's response and next retry. Or run
 
 ```bash
@@ -111,3 +134,29 @@ Replay just the failed delivery after fixing the receiver. Every attempt
 uses the current URL for that destination, or its last known URL if removed.
 Unsubscribing stops new events. Cancel pending deliveries separately
 before retiring a URL. Each new delivery counts towards usage.
+
+## With a coding agent
+
+Copy this prompt into an agent working in your project. You can build and
+test the publisher locally without signing in.
+
+```text [Agent prompt]
+Help me publish webhooks from this app using Durablehooks. Find the code
+that records a customer-facing event. Ask which event to use if unclear.
+Follow the project's conventions and add a server-side publisher for
+POST /v1/environments/{environmentId}/events with bearer authentication.
+Keep the API key in server configuration. Never log or commit it.
+
+Use the stable customer ID as recipient, a stable event ID as id, the
+event name as type and only customer-visible fields as data. Retry an
+uncertain response with the same ID and identical body. Report an empty
+deliveries list separately from an accepted delivery.
+
+Use a local stub and synthetic data. Test a successful publish, a lost
+response followed by a duplicate receipt and no matching subscribers.
+Show me the tests and the subscription my customer would need. Do not
+create subscriptions, use real credentials or contact external services.
+```
+
+When you're ready for a real delivery, [add a subscriber](#add-a-subscriber)
+and [check the result in Activity](#confirm-and-recover).

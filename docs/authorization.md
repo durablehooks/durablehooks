@@ -10,7 +10,17 @@ access follow the same rules as the hosted build.
 Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
 tests set. The API, ingest and admin Workers all read that switch.
 
-- **The API.** Every endpoint but one is behind the `Authentication`
+- **Temporary inboxes.** Outside the tenant API, `POST /v1/guest-inbox`
+  requires an explicit creation header and allows ten creations per client
+  address per hour. It returns a random 256-bit reader once. Only its SHA-256
+  digest names the object and appears in the write-only `POST /try/:digest`
+  address on ingest. `GET /v1/guest-inbox` requires the reader as a bearer
+  credential even with sign-in off. The private web page at `/inbox` uses an
+  HttpOnly cookie scoped to that path, checks the origin on POST and never
+  caches or instruments captures. CLI readers are stored per API. Neither
+  grants tenant access. Only UTF-8 test bodies, content type and time are
+  kept, for at most an hour, with no delivery or replay.
+- **The API.** Every endpoint in the tenant contract but one is behind the `Authentication`
   middleware in `packages/api`, which gives the handler a `Principal`:
   `Anyone` (sign-in
   off), `SignedInUser` (a Better Auth session, as a cookie or a bearer

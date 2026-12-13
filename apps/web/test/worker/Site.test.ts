@@ -24,7 +24,14 @@ const bodyOf = (reply: Site.Reply): string => {
   return reply.body ?? "";
 };
 
-const pages = ["/", "/pricing", "/docs", "/docs/routing", "/docs/cli"] as const;
+const pages = [
+  "/",
+  "/start",
+  "/pricing",
+  "/docs",
+  "/docs/routing",
+  "/docs/cli",
+] as const;
 
 describe("pages", () => {
   for (const path of pages) {
@@ -40,7 +47,9 @@ describe("pages", () => {
       expect(reply.headers["content-security-policy"]).toBe(
         path.startsWith("/docs")
           ? Site.docsContentSecurityPolicy
-          : Site.contentSecurityPolicy,
+          : path === "/" || path === "/start"
+            ? Site.quickstartContentSecurityPolicy
+            : Site.contentSecurityPolicy,
       );
       expect(reply.headers["x-frame-options"]).toBe("DENY");
       expect(reply.headers["x-content-type-options"]).toBe("nosniff");
@@ -178,7 +187,9 @@ describe("for crawlers", () => {
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     );
     expect(listed.sort()).toEqual(
-      ["/", "/pricing", ...docs].map((path) => `${origin}${path}`).sort(),
+      ["/", "/start", "/pricing", ...docs]
+        .map((path) => `${origin}${path}`)
+        .sort(),
     );
     // A page's Markdown is an alternate of it: the HTML is what is indexed.
     expect(listed.filter((address) => address?.endsWith(".md"))).toEqual([]);
@@ -376,7 +387,7 @@ describe("the policy the docs are sent with", () => {
   });
 
   it("is sent with the docs pages only", () => {
-    for (const path of ["/", "/pricing", "/nope", "/docs/nope"]) {
+    for (const path of ["/pricing", "/nope", "/docs/nope"]) {
       expect(get(path).headers["content-security-policy"]).toBe(
         Site.contentSecurityPolicy,
       );
@@ -391,6 +402,20 @@ describe("the policy the docs are sent with", () => {
       Site.contentSecurityPolicy,
     );
   });
+});
+
+it("allows the quickstart script without network access on both entry points", () => {
+  const policy = Site.contentSecurityPolicy.replace(
+    "script-src 'none'",
+    "script-src 'self'",
+  );
+  for (const path of ["/", "/start"]) {
+    const reply = get(path);
+    expect(reply.headers["content-security-policy"]).toBe(policy);
+    expect(
+      get(path, reply.headers.etag).headers["content-security-policy"],
+    ).toBe(policy);
+  }
 });
 
 describe("the policy the pages are sent with", () => {

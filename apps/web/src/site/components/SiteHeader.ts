@@ -12,6 +12,7 @@ import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import * as Icons from "#ui/icons";
 import { Orbit } from "#ui/logo";
+import { quickstartTrigger } from "./Quickstart.ts";
 import { headerActions, nav } from "../Content.ts";
 import type { LinkName, Links } from "../Links.ts";
 
@@ -34,6 +35,7 @@ export const SiteHeader = <M>(
   const { links, current } = options;
   const button =
     options.signUpOpen === true ? headerActions.signUp : headerActions.start;
+  const onStart = current === "start" && button === headerActions.start;
   return h.header
     .class(
       cn(
@@ -73,12 +75,18 @@ export const SiteHeader = <M>(
       h.span.class(cn("flex-1")),
       h.a
         .attr("href", links[headerActions.signIn.link])
-        .class(cn(link, "whitespace-nowrap max-md:hidden"))
+        .class(cn(link, "whitespace-nowrap", !onStart && "max-md:hidden"))
         .children(headerActions.signIn.label),
-      h.a
-        .attr("href", links[button.link])
-        .class(buttonVariants({ class: cn("h-7.5 px-3") }))
-        .children(button.label),
+      current === "home" && button === headerActions.start
+        ? h.button
+            .attrs(quickstartTrigger)
+            .class(buttonVariants({ class: cn("h-7.5 px-3") }))
+            .children(button.label)
+        : !onStart &&
+            h.a
+              .attr("href", links[button.link])
+              .class(buttonVariants({ class: cn("h-7.5 px-3") }))
+              .children(button.label),
       h.details.class(cn("group md:hidden")).children(
         h.summary
           .class(

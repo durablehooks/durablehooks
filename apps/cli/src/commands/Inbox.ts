@@ -26,7 +26,8 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import * as CaptureSource from "@durablehooks/routing/domain/CaptureSource";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { Console, Effect, Schema } from "effect";
-import { Command } from "effect/cli";
+import { inspect } from "../GuestInbox.ts";
+import { Command, Flag } from "effect/cli";
 import {
   client,
   dh,
@@ -55,8 +56,16 @@ export const note =
 
 export const inbox = Command.make(
   "inbox",
-  {},
-  Effect.fn(function* () {
+  {
+    guest: Flag.Boolean("guest").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Inspect the temporary inbox created by dh init receive",
+      ),
+    ),
+  },
+  Effect.fn(function* ({ guest }) {
+    if (guest) return yield* inspect;
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
     const api = yield* client;

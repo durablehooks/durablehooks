@@ -92,6 +92,8 @@ import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
 import { Environment } from "@durablehooks/environment/Environment";
 import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
+import * as GuestInboxes from "./GuestInboxes.ts";
+import * as Guest from "@durablehooks/environment/GuestInbox";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
@@ -224,6 +226,7 @@ export default ApiWorker.make(
     compatibility: { flags: ["nodejs_compat"] },
   })),
   Effect.gen(function* () {
+    const guests = Guest.client(yield* Guest.GuestInbox.from(EnvironmentHost));
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
     // Which destination URLs routing may name: public addresses only,
@@ -1398,6 +1401,7 @@ export default ApiWorker.make(
     return {
       fetch: Layer.mergeAll(
         HttpApiBuilder.layer(Api),
+        GuestInboxes.layer(guests, ingest),
         signInRoutes,
         webhook,
         devicePage,

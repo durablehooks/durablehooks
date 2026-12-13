@@ -192,6 +192,40 @@ describe.skipIf(skipped)("the package npm would install", () => {
     }
   });
 
+  test("durablehooks init send writes one subscription and preserves an existing config", async () => {
+    const cwd = join(project, "new-app");
+    await mkdir(cwd);
+    const command = [
+      join(project, "node_modules", ".bin", "durablehooks"),
+      "init",
+      "send",
+      "--recipient",
+      "acme",
+      "--event",
+      "invoice.paid",
+      "--url",
+      "https://example.com/hooks",
+    ];
+    const options = {
+      cwd,
+      env: {
+        DURABLEHOOKS_HOSTED_API_URL: nowhere,
+        DURABLEHOOKS_NO_UPDATE_CHECK: "1",
+      },
+    };
+    const first = await run(command, options);
+    expect(first.code, first.stderr).toBe(0);
+    const file = join(cwd, "durablehooks.config.ts");
+    const written = await readFile(file, "utf8");
+    expect(written).toContain('"acme.main"');
+    expect(written).toContain('"invoice.paid"');
+    expect(written).toContain('"https://example.com/hooks"');
+    await writeFile(file, "// keep me");
+    const repeated = await run(command, options);
+    expect(repeated.code).toBe(1);
+    expect(await readFile(file, "utf8")).toBe("// keep me");
+  });
+
   test("the local MCP server delivers a signed Stripe invoice and returns only the result", async () => {
     const env = {
       DURABLEHOOKS_HOSTED_API_URL: nowhere,

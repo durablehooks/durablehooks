@@ -222,3 +222,14 @@ export const make = (
 
 /** The alarm, as `make` gives it. */
 export type Alarm = ReturnType<typeof make>;
+
+/** A guest inbox owns a separate object with just one deadline. If a
+ * duplicate or early wake arrives, keep the original expiry in force. */
+export const expiry = (store: Pick<AlarmStore["Service"], "set">) => ({
+  schedule: store.set,
+  fired: (
+    activeUntil: Effect.Effect<number | null>,
+    purge: Effect.Effect<void>,
+  ) =>
+    Effect.flatMap(activeUntil, (at) => (at === null ? purge : store.set(at))),
+});

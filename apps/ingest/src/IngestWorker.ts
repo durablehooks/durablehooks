@@ -19,6 +19,7 @@ import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResour
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import { Environment } from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
+import * as Guest from "@durablehooks/environment/GuestInbox";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -26,6 +27,8 @@ import { EnvironmentRepository } from "@durablehooks/tenancy/application/Environ
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as Alchemy from "alchemy";
 import { Config, Effect, Layer, Option } from "effect";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as GuestCapture from "./GuestCapture.ts";
 import * as IngestAddress from "./IngestAddress.ts";
 import * as IngestHandler from "./IngestHandler.ts";
 
@@ -77,6 +80,7 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
     domain,
   })),
   Effect.gen(function* () {
+    const guests = Guest.client(yield* Guest.GuestInbox.from(EnvironmentHost));
     const environments = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
     const db = yield* ControlDatabaseResource.bind;
@@ -106,13 +110,23 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
           );
     };
 
+    const normal = IngestHandler.make({
+      environmentAt,
+      receive: (input) =>
+        EnvironmentClient.make(environments, input.environmentId).receive(
+          input,
+        ),
+    });
     return {
-      fetch: IngestHandler.make({
-        environmentAt,
-        receive: (input) =>
-          EnvironmentClient.make(environments, input.environmentId).receive(
-            input,
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const path = new URL(request.url, "http://ingest").pathname;
+        if (!path.startsWith("/try/")) return yield* normal;
+        return yield* GuestCapture.capture(path.slice(5), guests).pipe(
+          Effect.catch(() =>
+            Effect.succeed(HttpServerResponse.empty({ status: 503 })),
           ),
+        );
       }),
     };
   }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),

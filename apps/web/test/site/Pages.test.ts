@@ -37,6 +37,7 @@ const pages = [
 
 const rendered = await Effect.runPromise(Render.render(links));
 const home = rendered.pages.get("/") ?? "";
+const start = rendered.pages.get("/start") ?? "";
 const pricing = rendered.pages.get("/pricing") ?? "";
 const docsDocuments = Array.from(rendered.pages).filter(([path]) =>
   path.startsWith("/docs"),
@@ -46,6 +47,7 @@ const docsDocuments = Array.from(rendered.pages).filter(([path]) =>
 const documents: ReadonlyArray<readonly [string, string]> = [
   ["/", home],
   ["/pricing", pricing],
+  ["/start", start],
   ["an unknown address", rendered.notFound],
   ...docsDocuments,
 ];
@@ -95,17 +97,26 @@ describe("every page", () => {
               HtmlLocator.role("link", { name: "Sign in" }),
             ),
           ).toHaveAttribute("href", "/app/sign-in");
-          s.expect(
-            Locator.inside(
-              header,
-              HtmlLocator.role("link", { name: "Get started" }),
-            ),
-          ).toHaveAttribute("href", links.localDocs);
+          if (page === HomePage) {
+            s.expect(
+              Locator.inside(
+                header,
+                HtmlLocator.role("button", { name: "Get started" }),
+              ),
+            ).toHaveAttribute("popovertarget", "quickstart");
+          } else {
+            s.expect(
+              Locator.inside(
+                header,
+                HtmlLocator.role("link", { name: "Get started" }),
+              ),
+            ).toHaveAttribute("href", "/start");
+          }
 
           const site = HtmlLocator.role("navigation", { name: "Site" });
           const inSite = (label: string) =>
             Locator.inside(site, HtmlLocator.role("link", { name: label }));
-          s.expect(inSite("Product")).toHaveAttribute("href", "/#receive");
+          s.expect(inSite("Product")).toHaveAttribute("href", "/#product");
           s.expect(inSite("CLI")).toHaveAttribute("href", "/docs/cli");
           s.expect(inSite("Pricing")).toHaveAttribute("href", "/pricing");
           s.expect(inSite("GitHub")).toHaveAttribute("href", Links.repository);
@@ -175,14 +186,14 @@ describe("every page", () => {
       expect(body.match(/<h1[ >]/g)).toHaveLength(1);
     });
 
-    test(`${path} runs nothing of its own: no inline script or style, no handler`, () => {
+    test(`${path} has no inline script, style or handler`, () => {
       const scripts = body.match(/<script[^>]*>[^<]*<\/script>/g) ?? [];
-      // A docs page loads the docs' script, from this origin; no other
-      // page loads any.
       expect(scripts).toEqual(
         path.startsWith("/docs")
           ? ['<script defer src="/assets/docs.js"></script>']
-          : [],
+          : path === "/" || path === "/start"
+            ? ['<script defer src="/assets/quickstart.js"></script>']
+            : [],
       );
       expect(body.match(/<script/g) ?? []).toHaveLength(scripts.length);
       expect(body).not.toContain("<style");
@@ -246,11 +257,18 @@ describe("every page", () => {
     });
 
     test(`${path} only exposes controls that work without scripts`, () => {
-      expect(body).not.toContain("<form");
+      if (path === "/start" || path === "/")
+        expect(body).toMatch(/<form[^>]*action="\/inbox"[^>]*method="post"/);
+      else expect(body).not.toContain("<form");
       expect(body).not.toContain("<select");
       // The docs' controls are hidden until their script shows them, and
       // the search field is in a dialog that is closed.
       for (const button of body.match(/<button[^>]*>/g) ?? []) {
+        if (
+          (path === "/start" || path === "/") &&
+          button.includes('type="submit"')
+        )
+          continue;
         if (path === "/" && button.includes("popovertarget=")) {
           const target = /popovertarget="([^"]+)"/.exec(button)?.[1];
           expect(body).toContain(`id="${target}" popover="auto"`);
@@ -262,7 +280,7 @@ describe("every page", () => {
       for (const input of outsideDialogs.match(/<input[^>]*>/g) ?? []) {
         expect(path).toBe("/");
         expect(input).toContain('type="radio"');
-        expect(input).toMatch(/name="(forward|monitor)"/);
+        expect(input).toMatch(/name="(forward|monitor|workflow)"/);
       }
       expect(body.match(/<dialog[^>]*\sopen/g) ?? []).toHaveLength(0);
     });
@@ -344,7 +362,9 @@ describe("sign-up", () => {
         path,
         signUp: false,
       });
-      expect(header).toContain(`href="${links.localDocs}"`);
+      expect(header.includes('href="/start"')).toBe(
+        path !== "/start" && path !== "/",
+      );
     }
   });
 
@@ -383,13 +403,55 @@ describe("sign-up", () => {
   });
 });
 
+describe("getting started", () => {
+  test("both signup modes offer the same setup paths before authentication", () => {
+    for (const pages of [rendered.pages, open.pages]) {
+      const landing = pages.get("/")?.split("<main")[1] ?? "";
+      expect(landing).toContain('href="/start"');
+      expect(landing).toContain('popovertarget="quickstart"');
+      expect(landing).toContain('id="quickstart" popover="auto"');
+      expect(landing).toContain('action="/inbox"');
+      expect(landing).toContain(
+        'href="/docs/local-development#test-a-handler-without-an-account"',
+      );
+      const setup = pages.get("/start")?.split("<main")[1] ?? "";
+      for (const page of [landing, setup]) {
+        expect(page).toContain("Get a test URL");
+        expect(page).toContain("See how to send");
+        expect(page.match(/Copy prompt for agent/g)).toHaveLength(2);
+        expect(page.match(/View prompt for agent/g)).toHaveLength(2);
+        for (const direction of ["receive", "send"]) {
+          expect(page).toContain('data-prompt="' + direction + '"');
+        }
+      }
+      expect(setup).toContain("Receive webhooks");
+      expect(setup).toContain('action="/inbox"');
+      expect(setup).toContain("npx durablehooks init");
+      expect(setup).toContain("Send webhooks");
+      for (const href of [
+        "/docs/local-development#test-a-handler-without-an-account",
+        "/docs/local-development#with-a-coding-agent",
+        "/docs/sending#add-a-subscriber",
+        "/docs/sending#with-a-coding-agent",
+        "/docs/cli#publish-a-customer-event",
+        "/docs/sending#publish",
+      ]) {
+        expect(setup).toContain(`href="${href}"`);
+        const [path, fragment] = href.split("#");
+        if (path && fragment)
+          expect(pages.get(path)).toContain(`id="${fragment}"`);
+      }
+    }
+  });
+});
+
 describe("the home page", () => {
   test("leads with infrastructure and lets visitors choose a workflow", () => {
     const text = home.replace(/<[^>]+>/g, "");
     const headings = [
       "Webhook infrastructure you can count on.",
       "One URL for any sender.",
-      "One webhook, multiple destinations.",
+      "One event, many destinations.",
       "Follow every attempt.",
       "Replay a failed delivery",
       "Bring real traffic to localhost.",
@@ -435,8 +497,8 @@ describe("the home page", () => {
       const s = yield* HtmlScene.make(HomePage, { links });
 
       s.expect(
-        HtmlLocator.role("link", { name: "Connect your app" }),
-      ).toHaveAttribute("href", links.quickstart);
+        HtmlLocator.role("button", { name: "Connect your app" }),
+      ).toHaveAttribute("popovertarget", "quickstart");
       s.expect(
         HtmlLocator.role("link", { name: "Try it locally" }),
       ).toHaveAttribute("href", links.localDocs);
@@ -524,20 +586,29 @@ describe("the home page", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(HomePage, { links });
         s.expect(
-          HtmlLocator.role("link", { name: "Receive webhooks" }),
-        ).toHaveAttribute("href", links.receive);
-        s.expect(HtmlLocator.role("link", { name: "Replay" })).toHaveAttribute(
-          "href",
-          links.deliver,
+          HtmlLocator.role("radio", { name: "Receive webhooks" }),
+        ).toHaveAttribute("aria-controls", "receive");
+        s.expect(HtmlLocator.role("radio", { name: "Replay" })).toHaveAttribute(
+          "aria-controls",
+          "deliver",
         );
         s.expect(Locator.attr("data-slot", "example-request")).toHaveCount(1);
         s.expect(Locator.attr("data-slot", "example-delivery")).toHaveCount(1);
       }),
   );
 
-  test("links directly to every workflow and serves the illustration locally", () => {
-    for (const key of ["receive", "forward", "monitor", "deliver", "local"]) {
-      expect(home).toContain(`href="/#${key}"`);
+  test("switches workflows locally and keeps each direct target", () => {
+    for (const key of [
+      "receive",
+      "send",
+      "forward",
+      "monitor",
+      "deliver",
+      "local",
+    ]) {
+      expect(home).not.toContain(`href="/#${key}"`);
+      expect(home).toContain(`aria-controls="${key}"`);
+      expect(home).toContain(`id="${key}"`);
     }
     expect(home).toContain("Webhook traffic flows from multiple senders");
     expect(home).toContain("dh listen");
@@ -606,20 +677,19 @@ describe("the home page", () => {
 
   // The owner's rule: the site claims only what the product does today,
   // since search engines and answer engines repeat a page as fact. These
-  // were on the page once, and none of them is built: no sending to a
-  // product's customers, no portal for them, no filters, no rate limits,
+  // were on the page once: no customer portal, no filters, no rate limits,
   // no destination but an HTTP(S) address or a machine running
   // `dh listen`, and no alert but by mail and to a Slack webhook.
   test("claims nothing the product does not do", () => {
     const text = home.replace(/<[^>]+>/g, " ").toLowerCase();
     expect(text).toContain("send webhooks");
     expect(home).toContain('href="/docs/sending"');
+    expect(home).toContain('href="/docs/sending#add-a-subscriber"');
     for (const claim of [
       "every customer",
       "customers add",
-
+      "customers subscribe",
       "portal",
-      "subscribe",
       "endpoints",
       "filter",
       "throttle",
@@ -655,7 +725,8 @@ describe("the home page", () => {
         said: false,
       });
     }
-    expect(home).not.toContain('id="send"');
+    expect(home).toContain('id="send"');
+    expect(text).toContain("order.shipped");
     expect(homeHead.title.toLowerCase()).not.toContain("send");
     expect(homeHead.description.toLowerCase()).toContain("send signed events");
   });

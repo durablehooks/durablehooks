@@ -11,7 +11,7 @@
  *   dashboard's script; the docs' script (`docs.js`, the kit's browser
  *   entry: search, copying code, the outline); and the docs' search index
  *   (`docs-search.json`), which that script fetches when search is first
- *   opened. The rest of the site has no script. The dashboard's script
+ *   opened. Quickstart copies the docs’ agent prompts and the inbox copies its URL. The dashboard's script
  *   carries the PostHog SDK only when built with a project's token
  *   (`Analytics.ts`); without one it carries nothing of PostHog.
  * - `dist-admin/`, for the admin Worker: the control plane's script and the
@@ -104,7 +104,7 @@ const webAssets = (into: string) => `${into}/${webDirectory}/assets`;
  * among the web Worker's assets under `into` (this package unless given).
  * Rejects with the kit's `CompileError` when a page does not compile.
  */
-export const buildDocs = (into: string = root): Promise<number> =>
+export const buildDocs = (into: string = root) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const manifest = yield* compileDirectory(site, docsContent);
@@ -115,7 +115,7 @@ export const buildDocs = (into: string = root): Promise<number> =>
           new TextEncoder().encode(JSON.stringify(buildIndex(manifest))),
         ),
       );
-      return manifest.pages.length;
+      return manifest;
     }),
   );
 
@@ -170,6 +170,7 @@ const bundle = async (options: {
   readonly naming: string;
   readonly devtools: boolean;
   readonly analytics: string;
+  readonly prompts?: { readonly receive: string; readonly send: string };
 }) => {
   const scratch = `${dirname(options.out)}.building`;
   await mkdir(scratch, { recursive: true });
@@ -202,6 +203,9 @@ const bundleInto = async (
     // Effect UI's builds without its development checks and hot reload.
     conditions: ["production"],
     define: {
+      ...(options.prompts
+        ? { DURABLEHOOKS_AGENT_PROMPTS: JSON.stringify(options.prompts) }
+        : {}),
       "process.env.NODE_ENV": '"production"',
       // A constant, so the branch of `app/main.ts` it rules out is dropped.
       "process.env.DURABLEHOOKS_DEVTOOLS": JSON.stringify(
@@ -242,7 +246,21 @@ const bundleInto = async (
  */
 export const build = async (options: Options = {}): Promise<Built> => {
   const into = (options.into ?? root).replace(/\/+$/, "");
-  const docs = await buildDocs(into);
+  const manifest = await buildDocs(into);
+  // Embed only the two public prompts. Copying never fetches a document
+  // or depends on the network during the browser’s clipboard gesture.
+  const prompt = (path: string) => {
+    const blocks = manifest.pages
+      .find((page) => page.path === path)
+      ?.code.filter((block) => block.title === "Agent prompt");
+    const content = blocks?.[0]?.tokens
+      .map((token) => token.text)
+      .join("")
+      .trim();
+    if (blocks?.length !== 1 || !content)
+      throw new Error("Expected one agent prompt in " + path);
+    return content;
+  };
   // Only the public site advertises a social card. Both origins use the same icons.
   const asset = async (name: string) => Bun.file(join(brand, name)).bytes();
   await writeChanged(
@@ -267,7 +285,16 @@ export const build = async (options: Options = {}): Promise<Built> => {
   }
   const [web, admin] = await Promise.all([
     bundle({
-      scripts: [`${source}/app/main.ts`, docsScript],
+      scripts: [
+        `${source}/app/main.ts`,
+        `${source}/inbox.ts`,
+        `${source}/quickstart.ts`,
+        docsScript,
+      ],
+      prompts: {
+        receive: prompt("/docs/local-development"),
+        send: prompt("/docs/sending"),
+      },
       out: webAssets(into),
       naming: "[name].[ext]",
       devtools: options.devtools === true,
@@ -294,7 +321,7 @@ export const build = async (options: Options = {}): Promise<Built> => {
     searchIndex: Bun.gzipSync(
       await Bun.file(`${webAssets(into)}/${searchIndexName}`).bytes(),
     ).byteLength,
-    docs,
+    docs: manifest.pages.length,
     admin: admin ? await admin("admin.js") : 0,
   };
 };
