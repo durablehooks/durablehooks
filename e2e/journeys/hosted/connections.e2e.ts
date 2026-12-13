@@ -114,10 +114,14 @@ browserJourney(
         "[data-slot=connect-dialog] input[name=url]",
         acme.hook(worker),
       );
-      yield* page.select(
-        "[data-slot=connect-dialog] select[name=verify]",
-        "unsigned",
+      yield* page.click(
+        "[data-slot=connect-dialog] [role=combobox][aria-required=true]",
       );
+      yield* page.shows("[role=option]");
+      yield* page.activate("option", "Add no check");
+      expect(
+        yield* page.inputValue("[data-slot=connect-dialog] input[name=verify]"),
+      ).toBe("unsigned");
       yield* page.click("[data-slot=connect-dialog] button[type=submit]");
 
       // It is named for them, and marked as not yet in the file.

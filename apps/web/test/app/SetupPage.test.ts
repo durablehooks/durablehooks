@@ -16,6 +16,7 @@ import { it } from "@durablehooks/testing/it";
 import { Component } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Scene, Story } from "@effect/ui/testing";
+import { Select, SelectEvents } from "@effect/ui-kit";
 import { DateTime, Effect } from "effect";
 import {
   ConnectDestination,
@@ -42,6 +43,7 @@ import {
 } from "../../src/app/pages/setup/SetupReplay.ts";
 import { catalogue } from "@durablehooks/api/Providers";
 import { ProviderForm } from "../../src/app/pages/connections/ProviderForm.ts";
+import * as Setup from "../../src/app/domain/Setup.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
   delivery,
@@ -1098,6 +1100,7 @@ describe("the form that connects", () => {
     pushed: true,
   } as const;
   const submit = { source: "", url: " https://example.com/webhooks " };
+  const verifyWith = HtmlLocator.role("combobox", { name: "Verify with" });
 
   it.effect(
     "a new source with a check is created, and says webhooks are held until its secret is set",
@@ -1178,7 +1181,8 @@ describe("the form that connects", () => {
         verify: "choose",
       });
       s.expect(Locator.attr("name", "verify")).toHaveAttribute("required", "");
-      s.expect(Locator.attr("value", "unsigned")).toHaveText("Add no check");
+      s.expect(Locator.attr("name", "verify")).toHaveAttribute("value", "");
+      s.expect(verifyWith).toHaveText("Choose…");
       s.expect(Locator.text("Existing checks stay in place")).toExist();
       for (const option of ["", "typo", "standard-webhooks"]) {
         s.fire(Locator.attr("data-slot", "connect-form"), "submit", {
@@ -1203,6 +1207,65 @@ describe("the form that connects", () => {
         }
       }
     }),
+  );
+
+  it.effect(
+    "the check is picked from a list of every preset and no check, and can be changed",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ConnectFormNoDeps, {
+          ...formProps,
+          source: null,
+          verify: "choose",
+        });
+        s.expect(verifyWith).toHaveAttribute("aria-required", "true");
+        // A press opens the list and never sends the form.
+        s.expect(verifyWith).toHaveAttribute("type", "button");
+        s.expect(HtmlLocator.role("option")).toBeAbsent();
+
+        s.childEmit(Select, SelectEvents.RequestedOpen({ reason: "none" }));
+        s.expect(verifyWith).toHaveAttribute("aria-expanded", "true");
+        s.expect(HtmlLocator.role("option")).toHaveCount(
+          Setup.providers.length + 1,
+        );
+        for (const preset of Setup.providers) {
+          s.expect(
+            HtmlLocator.role("option", { name: preset.title }),
+          ).toExist();
+        }
+        s.expect(
+          HtmlLocator.role("option", { name: "Add no check" }),
+        ).toExist();
+
+        // Escape closes the list and keeps what was there.
+        s.childEmit(
+          Select,
+          SelectEvents.RequestedClose({ reason: "escape-key" }),
+        );
+        s.expect(verifyWith).toHaveAttribute("aria-expanded", "false");
+        s.expect(verifyWith).toHaveText("Choose…");
+
+        s.childEmit(
+          Select,
+          SelectEvents.Picked({ value: "unsigned", reason: "item-press" }),
+        );
+        s.expect(verifyWith).toHaveText("Add no check");
+        s.expect(Locator.attr("name", "verify")).toHaveAttribute(
+          "value",
+          "unsigned",
+        );
+
+        // A second pick replaces the first.
+        s.childEmit(
+          Select,
+          SelectEvents.Picked({ value: "github", reason: "item-press" }),
+        );
+        s.expect(verifyWith).toHaveText("GitHub");
+        s.expect(Locator.attr("name", "verify")).toHaveAttribute(
+          "value",
+          "github",
+        );
+      }),
   );
 
   it.effect(
