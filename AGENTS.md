@@ -10,9 +10,9 @@ Paths and commands in this guide start at the repository root.
 
 - Reviews and exploration are read-only. Report findings with evidence.
   For implementation, edit and verify the requested change. When asked to
-  ship or work on a PR, follow [ship](.claude/skills/ship/SKILL.md) through
-  CI and CodeRabbit review. Opening a PR does not authorize merging,
-  deploying or publishing.
+  ship or work on a PR, follow [ship](.claude/skills/ship/SKILL.md) for
+  independent review before push and CI follow-up. Opening a PR does
+  not authorize merging, deploying or publishing.
 - In a fresh worktree, use the Bun build pinned in `package.json`
   (`packageManager`). Run `bun install --frozen-lockfile`. See
   [setup](CONTRIBUTING.md) for installation and local services.
@@ -128,8 +128,8 @@ bun run test:e2e e2e/journeys/local/receive.test.ts
 Run the full `bun run verify` locally only when asked or when there is
 no PR to push to. CI runs the whole suite on each PR push.
 
-**When you brief a subagent,** name the files its slice should be checked
-with, tell it to run `bun run verify:fast` and those files and not
-`verify`, and ask it to report which it ran. The session that pushes reads
+**When you brief an implementation subagent,** name the files that cover
+its slice. Tell it to run `bun run verify:fast` and those files, skip
+`verify` and report which checks it ran. The session that pushes reads
 CI. On dashboard work, start the devtools server before the subagent, so
 its MCP client finds it, and tell it to check its screens with them.
