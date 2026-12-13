@@ -159,3 +159,36 @@ test("a connection error or a fault is not explained twice", () => {
   expect(found.hint).toBeUndefined();
   expect(found.next).toBe("dh replay " + id);
 });
+
+test("a pass with placeholders only shows receipt and offers no next test until the body is restored", () => {
+  const found = LocalDiagnosis.diagnose(
+    facts({
+      ok: true,
+      placeholders: true,
+      attempts: [{ status: 200, error: null }],
+    }),
+  );
+  expect(found.warning).toContain('"[redacted]" placeholders');
+  expect(found.warning).toContain("only that the handler received it");
+  expect(found.next).toBeUndefined();
+});
+
+test("a failure with placeholders keeps its hint and replay, and says they may be the cause", () => {
+  const found = LocalDiagnosis.diagnose(facts({ placeholders: true }));
+  expect(found.hint).toContain("not ready");
+  expect(found.warning).toContain("may come from them");
+  expect(found.next).toBe("dh replay " + id);
+});
+
+test("a fault is not warned about placeholders, which leave the signature check unchanged", () => {
+  const found = LocalDiagnosis.diagnose(
+    facts({
+      ok: true,
+      fault: "tampered",
+      placeholders: true,
+      attempts: [{ status: 401, error: null }],
+    }),
+  );
+  expect(found.warning).toBeUndefined();
+  expect(found.next).toBe("dh trigger stripe invoice.paid --dev");
+});

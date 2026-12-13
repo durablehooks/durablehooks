@@ -14,7 +14,13 @@
  * acted. So a replay is offered only for a failure, as the retry a provider
  * would make, never for a pass and never as the way to read why it failed:
  * a replay's answer is its own, and the handler's logs already say why the
- * first send failed. */
+ * first send failed.
+ *
+ * A body that still has a masked fixture's placeholders proves less: a 2xx
+ * shows only that the handler received it, and a failure may come from the
+ * placeholders. Its `warning` says so, and a pass then offers no next test,
+ * since the body has to be restored first. A faulted result tests the
+ * signature, which placeholders do not change, so it is not warned. */
 import type { Fault } from "@durablehooks/signatures/domain/Fault";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { address } from "./DevelopmentProject.ts";
@@ -27,6 +33,8 @@ export interface Facts {
   readonly preset: Presets.PresetName | null;
   readonly fault: Fault | null;
   readonly ok: boolean;
+  /** The body still has `ProjectFixtures.placeholder` values. */
+  readonly placeholders?: boolean;
   readonly attempts: ReadonlyArray<{
     readonly status: number | null;
     readonly error: string | null;
@@ -35,8 +43,12 @@ export interface Facts {
 
 export interface Diagnosis {
   readonly hint?: string;
+  readonly warning?: string;
   readonly next?: string;
 }
+
+const restore =
+  'The body still has "[redacted]" placeholders from a masked fixture.';
 
 const isRedirect = (status: number) => status >= 300 && status < 400;
 
@@ -159,13 +171,11 @@ const afterPass = (facts: Facts): string | undefined => {
   return named ? trigger + " --repeat 2" : undefined;
 };
 
-export const diagnose = (facts: Facts): Diagnosis => {
-  const last = facts.attempts.at(-1);
-  if (last === undefined) return {};
-  if (facts.ok) {
-    const next = afterPass(facts);
-    return next === undefined ? {} : { next };
-  }
+/** The hint and next command after a failure. */
+const afterFailure = (
+  facts: Facts,
+  last: Facts["attempts"][number],
+): Diagnosis => {
   const replay = "dh replay " + facts.id;
   // The connection error already says what went wrong.
   if (last.status === null)
@@ -182,4 +192,28 @@ export const diagnose = (facts: Facts): Diagnosis => {
     hint: found.hint,
     next: found.next === "select" ? "dh dev" : replay,
   };
+};
+
+export const diagnose = (facts: Facts): Diagnosis => {
+  const last = facts.attempts.at(-1);
+  if (last === undefined) return {};
+  const masked = facts.placeholders === true && facts.fault === null;
+  if (facts.ok) {
+    if (masked)
+      return {
+        warning:
+          restore +
+          " A 2xx shows only that the handler received it, not that it reproduces the original. Replace them with synthetic values, including the event type.",
+      };
+    const next = afterPass(facts);
+    return next === undefined ? {} : { next };
+  }
+  if (masked)
+    return {
+      ...afterFailure(facts, last),
+      warning:
+        restore +
+        " The failure may come from them rather than from the original request.",
+    };
+  return afterFailure(facts, last);
 };

@@ -68,13 +68,15 @@ const Stored = {
 /** A result as commands and tools show it. `ok` means every attempt in the
  * run got what the test asked for: a 2xx, or with `fault` a rejection
  * (`FaultOutcome.ts`). `note` says what a faulted result proves, `hint`
- * what an unfaulted status most likely means and `next` the one command to
- * run next (`LocalDiagnosis.ts`). None of them reads the handler's answer. */
+ * what an unfaulted status most likely means, `warning` that the body still
+ * has a masked fixture's placeholders and `next` the one command to run
+ * next (`LocalDiagnosis.ts`). None of them reads the handler's answer. */
 export const Summary = Schema.Struct({
   ...Stored,
   fault: Schema.optionalKey(Fault),
   note: Schema.optionalKey(Schema.String),
   hint: Schema.optionalKey(Schema.String),
+  warning: Schema.optionalKey(Schema.String),
   next: Schema.optionalKey(Schema.String),
 });
 export type Summary = typeof Summary.Type;
@@ -389,6 +391,7 @@ export const summary = ({
   ok,
   fault,
   target,
+  body,
 }: Entry): Summary => {
   const note = FaultOutcome.note({
     fault,
@@ -396,7 +399,7 @@ export const summary = ({
     attempts,
     ok,
   });
-  const { hint, next } = LocalDiagnosis.diagnose({
+  const { hint, warning, next } = LocalDiagnosis.diagnose({
     id,
     source,
     event,
@@ -404,6 +407,7 @@ export const summary = ({
     preset: target.preset,
     fault,
     ok,
+    placeholders: Fixtures.hasPlaceholders(body),
     attempts,
   });
   return {
@@ -416,6 +420,7 @@ export const summary = ({
     ...(fault === null ? {} : { fault }),
     ...(note === undefined ? {} : { note }),
     ...(hint === undefined ? {} : { hint }),
+    ...(warning === undefined ? {} : { warning }),
     ...(next === undefined ? {} : { next }),
   };
 };

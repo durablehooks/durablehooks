@@ -11,6 +11,9 @@
  * - `--json` prints the API's own encoding (CONTRIBUTING.md), and a command
  *   that changes something says where on stderr, so stdout stays exactly
  *   the result (docs/definition.md, "CLI target"; AGENTS.md).
+ * - `dh fixtures capture` masks the body and says how the stored verdict
+ *   was checked, so local sends can be signed the same way
+ *   (apps/web/content/docs/local-development.md).
  *
  * Proven a layer down, against `dh` as a process and a stand-in API
  * (`apps/cli/test/Program.test.ts`): an identifier that names nothing, or
@@ -234,7 +237,26 @@ journey(
       "--json",
     );
     expect(captured.code, captured.stderr).toBe(0);
-    expect(captured.stdout).not.toContain("custom.test");
+    expect(captured.stdout + captured.stderr).not.toContain("custom.test");
+    // The verdict the API stored says how to sign local sends, never the
+    // sender's values (apps/cli/test/MaskedFixture.test.ts).
+    const told = JSON.parse(captured.stdout) as {
+      verification: string | null;
+      checkedAs: string | null;
+      placeholders: boolean;
+      hints: ReadonlyArray<string>;
+    };
+    expect(told).toMatchObject({
+      verification: "verified",
+      checkedAs: "standard-webhooks",
+      placeholders: true,
+    });
+    expect(told.hints.join("\n")).toContain(
+      "dh dev analytics --as standard-webhooks --to <address>",
+    );
+    expect(told.hints.join("\n")).toContain(
+      "dh timeline " + requestId + " --summary -e " + environment,
+    );
     const fixture = readFileSync(
       join(dh.workDir, ".durablehooks/fixtures/analytics/regression.json"),
       "utf8",

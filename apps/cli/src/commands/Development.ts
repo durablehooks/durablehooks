@@ -5,7 +5,13 @@ import { SourceName } from "@durablehooks/routing/domain/Names";
 import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import { Console, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { bind, nearest, selectCommand } from "../DevelopmentProject.ts";
+import * as CaptureHint from "../CaptureHint.ts";
+import {
+  bind,
+  current,
+  nearest,
+  selectCommand,
+} from "../DevelopmentProject.ts";
 import * as Dev from "../Development.ts";
 import { problem } from "../CommandResult.ts";
 import * as LocalAnswer from "../LocalAnswer.ts";
@@ -52,6 +58,7 @@ const describe = (r: Dev.Summary) => {
     ),
     ...(r.note === undefined ? [] : [r.note]),
     ...(r.hint === undefined ? [] : [r.hint]),
+    ...(r.warning === undefined ? [] : [r.warning]),
     ...(!r.ok && last?.sentHeaders !== undefined
       ? ["Sent headers: " + last.sentHeaders.join(", ")]
       : []),
@@ -388,17 +395,29 @@ export const scenario = Command.make(
   ),
 );
 const fixtureName = Flag.String("name").pipe(Flag.withSchema(Project.Name));
+const savedLine = (r: { file: string; masked: boolean }) =>
+  "Saved " +
+  r.file +
+  (r.masked
+    ? " (values masked, review keys and replace placeholders before use)"
+    : "");
 const saved = (result: { file: string; masked: boolean }) =>
   show(
     Schema.Struct({ file: Schema.String, masked: Schema.Boolean }),
-    result,
-    (r) =>
-      "Saved " +
-      r.file +
-      (r.masked
-        ? " (values masked, review keys and replace placeholders before use)"
-        : ""),
+    { file: result.file, masked: result.masked },
+    savedLine,
   );
+// What a capture says beside the file: how the original was checked and
+// what to restore before a local 2xx means anything (`CaptureHint.ts`).
+const Captured = Schema.Struct({
+  file: Schema.String,
+  masked: Schema.Boolean,
+  source: Schema.String,
+  verification: Schema.NullOr(CaptureHint.Status),
+  checkedAs: Schema.NullOr(CaptureHint.Known),
+  placeholders: Schema.Boolean,
+  hints: Schema.Array(Schema.String),
+});
 const capture = Command.make(
   "capture",
   {
@@ -418,11 +437,36 @@ const capture = Command.make(
     });
     const result = yield* Project.save(request.source, name, body, false);
     yield* actedOnEnvironment(environmentId);
-    yield* saved(result);
+    // The local target only sharpens the hint: a damaged session never
+    // stops a capture that is already saved.
+    const project = yield* current.pipe(Effect.orElseSucceed(() => undefined));
+    const source = request.source;
+    const hint = CaptureHint.make({
+      source,
+      name,
+      requestId,
+      environmentId,
+      verification: request.verification,
+      local: project?.targets.find((t) => t.source === source),
+      placeholders: result.placeholders,
+    });
+    yield* show(
+      Captured,
+      {
+        file: result.file,
+        masked: result.masked,
+        source,
+        verification: hint.verification,
+        checkedAs: hint.checkedAs,
+        placeholders: result.placeholders,
+        hints: hint.hints,
+      },
+      (r) => [savedLine(r), ...r.hints].join("\n"),
+    );
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Save a masked JSON fixture from a managed request. Never includes headers.",
+    "Save a masked JSON fixture from a managed request and say how to reproduce it locally. Never includes headers.",
   ),
 );
 const save = Command.make(

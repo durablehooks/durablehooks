@@ -25,7 +25,11 @@ Check `dh --help` and the project's existing handler and test conventions.
    `next` command, and each attempt lists `sentHeaders` by name. Fix the
    handler and replay a local ID with `dh replay <dev_id> --json`. The
    handler's own answer is not available to you; read its logs or ask the
-   developer to check it with `--response` in their own terminal.
+   developer to check it with `--response` in their own terminal. A result
+   with a `warning` sent a masked fixture's `"[redacted]"` placeholders: a
+   2xx proves only receipt. Restore synthetic values, including the event
+   type, before reporting a fix. After `dh fixtures capture`, follow its
+   `hints` to select the same signing with `dh dev <source> --as`.
 4. For managed work, confirm the environment and destinations using
    `dh routing -e <env> --json`. Use `dh providers` for automated setup
    or `dh connect stripe --url <url> -e <env>` to register Stripe by hand.

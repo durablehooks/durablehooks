@@ -161,6 +161,22 @@ export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
     ),
   );
 });
+/** What a masked string reads as. A body that still has one was never
+ * restored, so a handler's 2xx to it shows only that it was received. */
+export const placeholder = "[redacted]";
+const holds = (value: unknown): boolean =>
+  value === placeholder ||
+  (typeof value === "object" &&
+    value !== null &&
+    Object.values(value).some(holds));
+/** Whether a JSON body still has a masked string value. Masked numbers read
+ * 0, which a real body can too, so only strings are told apart. */
+export const hasPlaceholders = (body: string): boolean =>
+  body.includes(placeholder) &&
+  Option.match(Schema.decodeUnknownOption(json)(body), {
+    onNone: () => false,
+    onSome: holds,
+  });
 /** Export is explicit. Never export headers or credentials. Mask all string and
  * numeric values by default because even unremarkable keys can carry PII. */
 export const save = Effect.fn("ProjectFixtures.save")(function* (
@@ -188,7 +204,7 @@ export const save = Effect.fn("ProjectFixtures.save")(function* (
       ? undefined
       : (_key: string, value: unknown) =>
           typeof value === "string"
-            ? "[redacted]"
+            ? placeholder
             : typeof value === "number"
               ? 0
               : value,
@@ -209,5 +225,5 @@ export const save = Effect.fn("ProjectFixtures.save")(function* (
         "Cannot save fixture. Choose an unused name in a writable project directory.",
       ),
   });
-  return { file, masked: !reviewed };
+  return { file, masked: !reviewed, placeholders: hasPlaceholders(content) };
 });
