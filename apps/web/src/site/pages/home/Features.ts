@@ -17,6 +17,7 @@ import { DeliveryDemo } from "./DeliveryDemo.ts";
 import { LiveFeed } from "./LiveFeed.ts";
 import { Providers } from "./Providers.ts";
 import { Publishing } from "./Publishing.ts";
+import { SignatureExample } from "./SignatureExample.ts";
 import { Tools } from "./Tools.ts";
 
 const Examples = <M>(h: Html.H<M>, band: FeatureBand) =>
@@ -170,4 +171,26 @@ export const Features = <M>(
         }),
         Workflow(h, "local", tools.choice, Tools(h, { links })),
       ),
+    Band(h, {
+      heading: "signature-heading",
+      class: cn("grid items-center gap-8 md:grid-cols-2 md:gap-14"),
+    }).children(
+      h.div.children(
+        BandHeading(h, { id: "signature-heading" }).children(
+          "Verify Stripe webhooks.",
+        ),
+        Lede(h).children(
+          "Try an invalid signature to see what happens when the request body changes after Stripe signs it.",
+        ),
+        h.a
+          .attr("href", links.verification)
+          .class(
+            cn(
+              "mt-4 inline-block text-sm font-medium text-link hover:underline",
+            ),
+          )
+          .children("Read the verification guide →"),
+      ),
+      SignatureExample(h),
+    ),
   );

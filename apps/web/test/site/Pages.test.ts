@@ -467,17 +467,24 @@ describe("getting started", () => {
 describe("the home page", () => {
   test("leads with infrastructure and lets visitors choose a workflow", () => {
     const text = home.replace(/<[^>]+>/g, "");
-    const headings = [
-      "Webhooks you can replay.",
+    const landmarks = [
+      "The reliable webhook platform for developers.",
+      "Example dashboard",
       "One URL for any sender.",
       "One event, many destinations.",
       "Follow every attempt.",
       "Replay a failed delivery",
       "Bring real traffic to localhost.",
+      "stripe.webhooks.constructEvent",
       "Managed or self-hosted",
       "Connect your first webhook",
     ];
-    const positions = headings.map((heading) => text.indexOf(heading));
+    const diagram = home.indexOf(
+      'aria-label="Webhook traffic flows from multiple senders through Durablehooks to different destinations."',
+    );
+    expect(diagram).toBeGreaterThan(home.indexOf("</h1>"));
+    expect(diagram).toBeLessThan(home.indexOf("Example dashboard"));
+    const positions = landmarks.map((label) => text.indexOf(label));
 
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
