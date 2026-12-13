@@ -225,6 +225,11 @@ jobs:
           # the notifier, which posts with it, and the admin Worker, which
           # lists the channels operators choose from; unset (empty) is no
           # Slack. Given to this step alone: no other step needs it.
+          # Tenant action. Never fall back to the operator app.
+          DH_ACTION_ENVIRONMENT: ${{ vars.DH_ACTION_ENVIRONMENT }}
+          DH_ACTION_REPOSITORY: ${{ vars.DH_ACTION_REPOSITORY }}
+          DH_ACTION_CHANNEL: ${{ vars.DH_ACTION_CHANNEL }}
+          DH_ACTION_BOT_TOKEN: ${{ secrets.DH_ACTION_BOT_TOKEN }}
           DURABLEHOOKS_SLACK_BOT_TOKEN: ${{ secrets.DURABLEHOOKS_SLACK_BOT_TOKEN }}
           # Whether anyone may make an account, or only an operator and the
           # addresses operators let in or members invite (docs/definition.md,

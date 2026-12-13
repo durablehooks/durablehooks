@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@durablehooks/notices": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
+    "drizzle-orm": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {

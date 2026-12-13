@@ -81,6 +81,7 @@ export const make = <E, R, ES, RS, EA = E>(options: {
   /** Sends a job, and says what came of it. */
   readonly send: (
     job: DispatchJob,
+    environmentId: EnvironmentId,
   ) => Effect.Effect<
     Omit<RecordAttemptInput, "deliveryId" | "claimId">,
     ES,
@@ -126,7 +127,7 @@ export const make = <E, R, ES, RS, EA = E>(options: {
     }
     const sent = yield* Option.match(options.refuse(job.value.url), {
       onSome: refused,
-      onNone: () => options.send(job.value),
+      onNone: () => options.send(job.value, message.environmentId),
     });
     yield* environment
       .recordAttempt({

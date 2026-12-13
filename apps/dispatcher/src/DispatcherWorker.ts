@@ -24,6 +24,13 @@
  * on `localhost`. The sender itself (`adapters/http`, which `dh listen`
  * shares) knows nothing of it.
  */
+import { RemovalPolicy } from "alchemy";
+import * as Drizzle from "@alchemy.run/drizzle";
+import * as Actions from "@durablehooks/routing/domain/Actions";
+import * as SlackSettings from "@durablehooks/slack/SlackSettings";
+import * as SlackApi from "@durablehooks/slack/SlackApi";
+import * as LedgerD1 from "@durablehooks/slack/LedgerD1";
+import * as Native from "./Actions.ts";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { DeliveryDispatch } from "@durablehooks/environment/DispatchQueueResource";
 import { Environment } from "@durablehooks/environment/Environment";
@@ -33,7 +40,16 @@ import * as HttpSender from "@durablehooks/http/HttpSender";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
-import { Duration, Effect, Option, Stream } from "effect";
+import {
+  Config,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Result,
+  Stream,
+} from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Dispatch from "./Dispatch.ts";
 
@@ -58,17 +74,57 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
     const reach = yield* DestinationAddress.reach;
     const maxWaitTime = yield* QueueBatchWait.batchWait(Duration.seconds(1));
 
+    const config = yield* Actions.configured;
+    const actionLayer = yield* Effect.gen(function* () {
+      if (!config) return undefined;
+      const fixture =
+        reach === "any"
+          ? yield* Config.option(Config.String("DH_ACTION_SLACK_FIXTURE"))
+          : Option.none<string>();
+      const settings = SlackSettings.settingsOf({
+        token: Option.some(
+          Option.isSome(fixture)
+            ? Redacted.make("xoxb-local")
+            : yield* Config.Redacted("DH_ACTION_BOT_TOKEN"),
+        ),
+        apiUrl: fixture,
+      });
+      if (Result.isFailure(settings) || Option.isNone(settings.success))
+        return yield* Effect.die("Configure a dedicated DH_ACTION_BOT_TOKEN");
+      const d1 = yield* Cloudflare.D1.QueryDatabase(
+        Cloudflare.D1.Database("ActionLedger", {
+          migrations: "adapters/slack/migrations",
+        }).pipe(RemovalPolicy.retain()),
+      );
+      const db = yield* Drizzle.D1(d1);
+      return Layer.mergeAll(
+        LedgerD1.layer(db),
+        SlackApi.layer(settings.success).pipe(
+          Layer.provide(FetchHttpClient.layer),
+        ),
+        Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      );
+    });
     const handle = Dispatch.make({
       environment: (id) => EnvironmentClient.make(environments, id),
-      send: (job) =>
-        HttpSender.send(job).pipe(Effect.provide(FetchHttpClient.layer)),
+      send: (job, id) =>
+        Actions.internal(job.url)
+          ? Native.send(
+              job,
+              id,
+              EnvironmentClient.make(environments, id),
+              config,
+            ).pipe(Effect.provide(actionLayer ?? Layer.empty))
+          : HttpSender.send(job).pipe(Effect.provide(FetchHttpClient.layer)),
       refuse:
         reach === "public"
           ? (url) =>
-              Option.map(
-                DestinationAddress.refusal(url),
-                (found) => found.message,
-              )
+              Actions.internal(url)
+                ? Option.none()
+                : Option.map(
+                    DestinationAddress.refusal(url),
+                    (found) => found.message,
+                  )
           : () => Option.none(),
     });
 
@@ -83,5 +139,8 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
     );
 
     return {};
-  }).pipe(Effect.provide(Cloudflare.Queues.EventSourceLive)),
+  }).pipe(
+    Effect.provide(Cloudflare.Queues.EventSourceLive),
+    Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
+  ),
 ) {}

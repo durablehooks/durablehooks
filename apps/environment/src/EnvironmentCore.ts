@@ -1815,7 +1815,7 @@ export const make = (options: Options) =>
             Effect.flatMap(encodeMeterHours),
           ),
         ),
-      publish: (environmentId: unknown, input: unknown) =>
+      publish: (environmentId: unknown, input: unknown, parent?: unknown) =>
         published(
           refuseIfPurged(
             Effect.gen(function* () {
@@ -1832,7 +1832,14 @@ export const make = (options: Options) =>
                 query: "",
                 source: "@" + event.recipient,
                 publishKey: JSON.stringify([event.recipient, event.id]),
-                headers: { "content-type": "application/json" },
+                headers: {
+                  "content-type": "application/json",
+                  ...(parent === undefined
+                    ? {}
+                    : {
+                        "x-durablehooks-parent": yield* decodeRequestId(parent),
+                      }),
+                },
                 body: new TextEncoder().encode(
                   JSON.stringify({
                     id: event.id,

@@ -5,6 +5,7 @@
  * dashboard show, so it is a value of the domain, not of the use case that
  * applies it.
  */
+import { Action } from "./Actions.ts";
 import { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import { Schema } from "effect";
 import { Added, AddedField } from "./Added.ts";
@@ -19,6 +20,8 @@ export class AppliedRouting extends Schema.Class<AppliedRouting>(
    * version.
    */
   version: Schema.Int,
+  /** Disclosed only by the authorized API read, never persisted. */
+  slackAction: Schema.optionalKey(Action),
   /** When this version came into force; `null` before the first. */
   appliedAt: Schema.NullOr(Schema.DateTimeUtc),
   definition: RoutingDefinition,

@@ -130,8 +130,10 @@ Elastic License 2.0. [Licensing](../LICENSING.md) defines the boundary.
 
 An authenticated publisher posts JSON to `/v1/environments/:environmentId/events`
 or uses `dh publish` or `durablehooks/sdk`. The dashboard groups **Subscribers**
-and **Outgoing events** under **Send**. Set up subscribers on the first page
-and publish on the second. Confirm each outgoing replay, even after a failure,
+and **Outgoing events** under **Send**. Either page can add subscribers. Outgoing events
+offers an agent brief, inline setup, the matching endpoints and a generated
+event ID for manual sends. Advanced fields accept an explicit recipient,
+endpoint name and event ID. Confirm each outgoing replay, even after a failure,
 because the customer may already have acted on the event. Managed MCP
 subscription, publication and replay each require a separate opt-in flag and
 explicit confirmation. One environment object owns both directions so acceptance,
@@ -154,6 +156,24 @@ does not receive earlier events. Recover one delivery by its ID. The outgoing
 source marker `@recipient` is outside the public source grammar. Published
 events count towards intake and normal delivery usage. The initial version
 shares environment retention and supports HTTP subscriptions with loose types.
+
+### Routes
+
+Automate → Routes adds a verified GitHub source to a publication target
+and, for a configured Slack action, adds its subscriber in one reviewed
+routing change. The version and verification secrets are checked at commit.
+Dashboard additions remain protected against stale config files. A preview
+runs the same filter and message formatter on synthetic data.
+
+The dispatcher interprets reserved `https://actions.invalid/` addresses
+locally. The incoming delivery publishes a minimal `github.notice` in the
+same environment, using a stable ID derived from repository and notice.
+The outgoing event records its first incoming request ID. The incoming
+attempt stores the outgoing ID. Retry a failed Slack post on the outgoing
+delivery. Both directions use normal retention, metering and recovery.
+Unsupported events and generated tests do not publish. Slack is opt-in for
+one environment, repository and channel per deployment. See
+[the migration procedure](../dogfood/sending.md).
 
 ## Architecture
 

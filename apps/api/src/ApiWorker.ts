@@ -45,6 +45,8 @@
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
  */
+import * as Actions from "@durablehooks/routing/domain/Actions";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   Addresses,
@@ -922,6 +924,7 @@ export default ApiWorker.make(
       }),
     );
 
+    const actionConfig = yield* Actions.configured;
     const routing = HttpApiBuilder.group(Api, "routing", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
@@ -1043,7 +1046,18 @@ export default ApiWorker.make(
         return (
           handlers
             .handle("get", ({ params }) =>
-              onEnvironment(params, (object) => object.getRouting()),
+              onEnvironment(params, (object) =>
+                object.getRouting().pipe(
+                  Effect.map((current) =>
+                    actionConfig?.environment === params.environmentId
+                      ? new AppliedRouting({
+                          ...current,
+                          slackAction: actionConfig.action,
+                        })
+                      : current,
+                  ),
+                ),
+              ),
             )
             // Routing is plan-blind: a destination given more retries than
             // the workspace's plan allows is refused here, after access, as

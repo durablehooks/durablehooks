@@ -222,8 +222,8 @@ export const make = <Stub extends EnvironmentStub>(
     );
 
   return {
-    publish: (input: Publication) =>
-      reachable(stub.publish(environmentId, input)).pipe(
+    publish: (input: Publication, parent?: RequestId) =>
+      reachable(stub.publish(environmentId, input, parent)).pipe(
         Effect.flatMap(decodeReceived),
       ),
     receive: (input: IncomingRequest) =>

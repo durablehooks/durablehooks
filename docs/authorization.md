@@ -47,6 +47,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   subscriptions and idempotency within that environment. Only a destination
   signing secret is shared with its receiver. Public ingest cannot name the
   reserved outgoing origin or attach to a recipient endpoint.
+- **GitHub routes.** Routing reads and writes require the same environment
+  access as other destinations. The API returns the configured repository
+  and channel only to that environment. The dispatcher reads the stored
+  GitHub verdict, requires successful enforced verification and excludes
+  generated tests. It publishes only in the queue message’s own environment.
+  Only the internal RPC can attach the parent ID to an outgoing event.
+  A customer publish cannot supply this provenance. The Slack action checks
+  the environment, configured channel and repository, recipient, event type
+  and derived event ID. Its dedicated bot token stays in the dispatcher.
+  Operator notice credentials and settings are separate.
 - **Provider connections.** The dashboard, CLI and MCP can request a
   ten-minute approval link for an accessible environment. A session link
   belongs to its user. A key holder can propose a connection but cannot

@@ -8,7 +8,7 @@ import { SqliteClient } from "@effect/sql-sqlite-bun";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
 import { Effect, Layer } from "effect";
-import * as LedgerD1 from "../src/adapters/LedgerD1.ts";
+import * as LedgerD1 from "@durablehooks/slack/LedgerD1";
 
 const migrationsFolder = fileURLToPath(
   new URL("../migrations", import.meta.url),

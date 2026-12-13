@@ -29,7 +29,7 @@ import {
   lease,
   type Posted,
   Thread,
-} from "../Ledger.ts";
+} from "./Ledger.ts";
 
 /** How a query's Effect is typed, on every Effect SQLite driver of Drizzle. */
 interface QueryEffect extends QueryEffectHKTBase {

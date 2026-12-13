@@ -6,7 +6,7 @@ import type { Key } from "@durablehooks/signatures/domain/Key";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import * as SlackSettings from "@durablehooks/slack/SlackSettings";
 import { Config, Context, Effect, Option, Redacted, Result } from "effect";
-import { Repository } from "./GitHub.ts";
+import { Repository } from "@durablehooks/routing/domain/GitHub";
 
 export const standard = Presets.resolve("standard-webhooks");
 

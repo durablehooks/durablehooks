@@ -42,6 +42,7 @@
  * screen holds nothing of its own, and its sections what a person did in
  * each.
  */
+import * as AgentPrompt from "../../domain/AgentPrompt.ts";
 import type { SourceOverview } from "@durablehooks/api/Sources";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { Component, Head } from "@effect/ui";
@@ -734,6 +735,18 @@ export const SourcePageNoDeps = Html.component({
         // say it, and the address under them is the one fact more.
         PageHeader(h, {
           title: name,
+          actions: CopyButton(h, {
+            key: "source-setup",
+            props: {
+              label: "Copy setup for agent",
+              caption: "Copy setup for agent",
+              text: AgentPrompt.setup(
+                environmentId,
+                "receive",
+                verify?.preset?.name,
+              ),
+            },
+          }),
           beside: [
             // The provider it verifies as, by its mark: a Stripe source
             // reads as one at a glance. One written out as a pattern is

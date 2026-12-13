@@ -3,6 +3,7 @@
  * workspace are a known provider and, for a personal relay, its ID.
  * Never interpolate sender-controlled text, request data or ingest URLs.
  */
+import { DestinationName } from "@durablehooks/routing/domain/Names";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PresetName, presetOf } from "@durablehooks/signatures/domain/Presets";
 import { Schema } from "effect";
@@ -62,4 +63,49 @@ export const build = (input: Input): string => {
     "",
     ...Object.values(docs).map((path) => input.origin + path),
   ].join("\n");
+};
+
+/** Only trusted identifiers and fixed instructions cross the clipboard boundary. */
+export const setup = (
+  environment: EnvironmentId,
+  task: "receive" | "send" | "subscriber" | "destination" | "route",
+  provider?: string,
+) => {
+  const purpose = {
+    receive: "Receive webhooks in this app.",
+    send: "Add outbound webhooks to this app using durablehooks/sdk. Identify the business event and publish only customer-visible fields after it commits. If the SDK is unavailable, POST JSON {recipient, id, type, data} to /v1/environments/{environmentId}/events with a server-side bearer token. Handle zero deliveries explicitly. Use the existing customer ID as recipient and a stable business event ID. Retry uncertain results with identical data and ID.",
+    subscriber:
+      "Set up a customer endpoint with dh subscribe. Reuse the app’s stable customer ID, ask which events it needs and verify delivery with a local receiver.",
+    destination:
+      "Implement a webhook destination in this app. Verify the Standard Webhooks signature over the raw body before processing, reject invalid signatures and deduplicate by webhook-id.",
+    route:
+      "Route verified GitHub activity to a github.notice subscriber. If Slack is configured, preview the repository and channel, check for an existing sender and plan a cutover without duplicate posts.",
+  };
+  const local =
+    task === "receive" || task === "destination"
+      ? build({ origin: "https://durablehooks.com", source: provider })
+      : task === "route"
+        ? "Test with a signed fixture locally. Verify that duplicates create one outgoing event and an invalid signature produces none."
+        : "Follow the project's conventions. Use dh init send --help and a disposable local environment with synthetic data. Prove signed delivery, duplicate handling and recovery after a failed attempt. Report the changes and evidence.";
+  return [
+    purpose[task],
+    local,
+    "Target environment: " +
+      environment +
+      ". Use dh login for hosted access. Ask before connecting, changing routing, publishing, replaying or deploying. Never print, paste or commit credentials.",
+  ].join("\n\n");
+};
+
+/** The destination name is validated routing data. Do not include its URL. */
+export const endpoint = (environment: EnvironmentId, name: string) => {
+  const task = name.includes(".") ? "subscriber" : "destination";
+  return (
+    setup(environment, task) +
+    "\n\n" +
+    (Schema.is(DestinationName)(name)
+      ? "Use the existing endpoint named " +
+        name +
+        ". Do not replace it or change its subscriptions."
+      : "Ask which endpoint to use.")
+  );
 };

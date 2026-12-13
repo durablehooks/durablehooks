@@ -1,6 +1,55 @@
 # GitHub and Polar Sandbox to Slack
 
-Run the entire flow locally from the repository root.
+## Native GitHub route
+
+The production migration target runs in the platform dispatcher. No extra
+receiver, public relay, destination signing secret or publishing API key
+is required. Run `bun run test:e2e e2e/journeys/local/sending.e2e.ts` for a
+disposable local stage with a loopback Slack fixture.
+
+### Cutover after approval
+
+1. Check the existing GitHub source enforces verification. Save its current
+   routing privately for rollback. Identify every old GitHub → Slack
+   connection and any existing `team` subscriber matching `github.notice`.
+   Avoid overlapping senders. Rehearse in isolation first.
+2. Configure the production deployment variables `DH_ACTION_ENVIRONMENT`,
+   `DH_ACTION_REPOSITORY` (owner/repo), `DH_ACTION_CHANNEL` (Slack ID)
+   and secret `DH_ACTION_BOT_TOKEN` for a dedicated bot in the target
+   channel. Keep the operator bot separate. Leaving the environment unset
+   disables native Slack. Deploying the settings enables the choice on
+   Routes without changing any tenant routing.
+3. Drain old sends. For an existing sender, switch in one reviewed routing
+   change. Preserve unrelated entries, remove only the old connection,
+   keep its destination for rollback, add the two destinations below and
+   connect the existing verified source to `github-notice`. Substitute
+   the configured channel and repository. Use `dh apply --preview` on the
+   intended environment, inspect the diff and apply that exact plan with
+   `--confirm`. If an old addition is protected, reconcile it with the
+   checked-in config before switching. The dashboard's **Create route**
+   is additive and is suitable when no other sender is active.
+
+   ```ts
+   "github-notice": { url: "https://actions.invalid/github/team/all" },
+   "team.slack": {
+     url: "https://actions.invalid/slack/C0123456789/acme/widgets",
+     events: ["github.notice"],
+   },
+   ```
+
+4. Choose a clean boundary for the new ledger. Keep the original Worker
+   and D1 database available through rollback. Old threads do not transfer
+   automatically. Avoid replays across that boundary. A crash after Slack
+   accepts a message but before the sent mark commits can duplicate it.
+5. Verify one real GitHub event, its linked outgoing delivery and one Slack
+   post. For rollback, stop new routes, drain or cancel pending Slack sends
+   and restore the saved routing with another reviewed apply. Retire the
+   old Worker only after verification and separate approval. Retain its D1
+   history. The manual Dogfood workflow is independent of platform deploys.
+
+## Standalone GitHub and Polar example
+
+Run the standalone example locally from the repository root.
 
 ```bash
 bun run test:e2e e2e/journeys/local/notification-relay.test.ts
@@ -16,7 +65,7 @@ The existing GitHub Worker and standalone Polar example are independent.
 
 1. Verified GitHub requests go to `/github`. The app checks its destination
    signature and the verification result, ignores generated tests, and
-   uses [the existing mapping](src/GitHub.ts). Repository and numeric IDs
+   uses [the existing mapping](../contexts/routing/src/domain/GitHub.ts). Repository and numeric IDs
    determine the links. PR titles and other user text stay out of Slack.
 2. A separate verified Polar Sandbox source goes to `/polar`. It uses the
    subscription messages from the [Polar example](../examples/polar-slack/handler.js)

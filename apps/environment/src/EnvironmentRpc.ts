@@ -283,6 +283,7 @@ export interface EnvironmentRpc {
   readonly publish: (
     environmentId: EnvironmentId,
     input: Publication,
+    parent?: RequestId,
   ) => Call<
     typeof ReceivedWire,
     | EventConflict

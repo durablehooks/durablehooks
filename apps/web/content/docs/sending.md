@@ -7,19 +7,40 @@ Send a signed event to a customer’s URL. [Use a coding agent](#with-a-coding-a
 
 ## From the dashboard
 
-Open [the dashboard](/app), check the workspace and environment, then
-open **Send → Subscribers**.
+Open **Send → Outgoing events** in [the dashboard](/app). Choose
+**Copy setup for agent** to take a local-first brief to your coding agent.
+The brief includes your environment ID. It leaves out secrets, endpoint
+URLs and event data.
 
-1. Choose **Add subscriber**. Enter a stable customer ID such as `acme`,
-   an endpoint name like `billing`, the exact event types separated by
-   commas, and your customer's HTTPS URL. Keep secrets out of URLs.
-   Confirm the destination. Only future matching events go there.
-2. Open **Outgoing events** and choose **Publish event**. Enter the same recipient ID, a stable event ID,
-   an event type and customer-visible JSON. Confirm before publishing.
-   This sends real data to every matching endpoint for that customer.
-3. Choose **View event** to see each attempt. If there are no subscribers,
-   fix the subscription and publish with a new ID. If the result is
-   uncertain, retry with the same ID and identical data.
+1. Choose **Set up manually**. Enter a customer name, HTTPS endpoint and
+   event types separated by commas. **Advanced** lets you use your app’s
+   customer ID and name additional endpoints. Otherwise, Acme Ltd becomes
+   `acme-ltd.main`. Confirm **Add subscriber**.
+2. Choose **Send event**, select a customer and event, and edit the sample
+   JSON. Check the list of matching endpoints before confirming. This is
+   a real delivery. Use **To → Add subscriber** for another customer.
+3. Choose **View event** to inspect delivery attempts. A new send gets a
+   new ID. After an uncertain result retry in the same form with unchanged
+   data. For your application, always reuse the original business event ID.
+
+Manage endpoints and their signing keys in **Send → Subscribers**.
+
+## Route GitHub events
+
+Choose **Create route** on an incoming GitHub event or open **Automate → Routes**.
+Select a GitHub source with enforced verification, the activity you care about
+and a customer subscribed to `github.notice`. Where a dedicated Slack action
+is configured, you can select its channel instead. **Preview route** shows
+a sample message without contacting subscribers. **Create route** adds to
+existing routing. Check for another sender first.
+
+The route publishes short messages about pull requests, reviews, issues,
+releases, stars and forks. Workflow notifications cover `ci.yml` and
+`deploy.yml` under `.github/workflows`. Messages use fixed wording and links
+built from repository and object identifiers. Test events and unsupported
+activity do not publish. A matching request and its outgoing event each
+count towards usage. Follow **View outgoing event** from the route attempt.
+If a subscriber fails, replay that outgoing delivery.
 
 ## Add a subscriber
 
