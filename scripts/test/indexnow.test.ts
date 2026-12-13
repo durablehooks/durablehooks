@@ -77,6 +77,7 @@ test("the production sitemap and ownership file work together without submitting
     expect(new URL(url).origin).toBe(origin);
     const page = site.respond({
       method: init?.method ?? "GET",
+      origin: new URL(url).origin,
       path: new URL(url).pathname,
     });
     const { status, headers, body } =

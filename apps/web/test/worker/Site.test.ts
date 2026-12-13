@@ -591,10 +591,21 @@ it("serves the IndexNow ownership text only at the production origin", async () 
   const production = await Effect.runPromise(
     Site.render(Links.defaults, Option.some(origin)),
   );
-  const reply = production.respond({ method: "GET", path });
+  const reply = production.respond({ method: "GET", path, origin });
+  for (const method of ["GET", "HEAD"]) {
+    const alternate = production.respond({
+      method,
+      path,
+      origin: "https://alternate.example",
+      ifNoneMatch: method === "HEAD" ? reply.headers.etag : undefined,
+    });
+    expect(alternate.status).toBe(404);
+    expect(alternate.body).not.toBe(key);
+  }
+  expect(production.respond({ method: "GET", path }).status).toBe(404);
   expect(reply.status).toBe(200);
   expect(reply.body).toBe(key);
   expect(reply.headers["content-type"]).toStartWith("text/plain");
   expect(get(path).status).toBe(404);
-  expect(hosted.respond({ method: "GET", path }).status).toBe(404);
+  expect(hosted.respond({ method: "GET", path, origin }).status).toBe(404);
 });

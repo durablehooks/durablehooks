@@ -98,6 +98,8 @@ export const offerAnalytics = (start: (id: string) => void) => {
   link.className = cn("underline");
   link.textContent = "Privacy notice";
   text.append(link);
+  const error = document.createElement("p");
+  error.setAttribute("role", "alert");
   const actions = document.createElement("div");
   actions.className = cn("flex gap-2");
   for (const enabled of [false, true]) {
@@ -123,8 +125,9 @@ export const offerAnalytics = (start: (id: string) => void) => {
               : "Analytics off.";
         else box.remove();
       } catch {
-        box.textContent =
+        error.textContent =
           "Couldn’t save your analytics choice. Check your browser settings and try again.";
+        box.append(error);
       }
     };
     button.onclick = () => {
