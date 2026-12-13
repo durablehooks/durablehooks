@@ -568,6 +568,27 @@ export class OperatorDeadLetters extends Schema.Class<OperatorDeadLetters>(
   recent: Schema.Array(OperatorDeadLetter),
 }) {}
 
+/** Aggregate only. Even a cohort of one carries no tenant identifier. */
+const ReturnDay = Schema.Struct({ mature: Schema.Int, returned: Schema.Int });
+export class OperatorGrowth extends Schema.Class<OperatorGrowth>(
+  "@durablehooks/api/OperatorGrowth",
+)({
+  from: Schema.DateTimeUtc,
+  asOf: Schema.DateTimeUtc,
+  newWorkspaces: Schema.Int,
+  received: Schema.Int,
+  activated: Schema.Int,
+  medianHours: Schema.NullOr(Schema.Number),
+  recovered: Schema.Int,
+  day7: ReturnDay,
+  day30: ReturnDay,
+  converted: Schema.Int,
+  activePaid: Schema.Int,
+  mrrCents: Schema.Int,
+  exclusionsConfigured: Schema.Boolean,
+  platformBillable: Schema.NullOr(Schema.Int),
+}) {}
+
 /**
  * Every tenant at once, over a window: the control plane's home. The
  * usage is the ledger's, minutes behind; the directory's sizes are the
@@ -1248,6 +1269,10 @@ export class UsageGroup extends HttpApiGroup.make("usage")
         summary: "Grant a temporary plan or revoke a grant, with a reason",
       }),
     ),
+    HttpApiEndpoint.get("growth", "/directory/usage/growth", {
+      success: OperatorGrowth,
+      error: [...unavailable, CanaryUnreadable],
+    }),
     HttpApiEndpoint.get("overview", "/directory/usage/overview", {
       query: { window: Schema.optional(UsageWindow) },
       success: OperatorUsageOverview,

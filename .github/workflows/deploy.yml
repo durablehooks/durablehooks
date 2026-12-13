@@ -141,6 +141,8 @@ jobs:
       # step's log, which is public, and its `workers.dev` subdomain is a
       # person's handle (bootstrap/acme.run.ts sets both).
       DURABLEHOOKS_CANARY_URL: ${{ secrets.DURABLEHOOKS_CANARY_URL }}
+      # Exclude the dogfood workspace plus any other internal IDs.
+      DURABLEHOOKS_GROWTH_EXCLUDE: ${{ secrets.DOGFOOD_ENVIRONMENT_ID }},${{ secrets.DURABLEHOOKS_GROWTH_EXCLUDE }}
       DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
       # Only consent-aware builds read this public project token, including
       # during a rollback. Leaving it unset omits both analytics scripts.

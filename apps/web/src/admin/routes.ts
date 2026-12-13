@@ -96,6 +96,7 @@ export const AdminRoute = Route.union({
     params: { userId: UserId },
   }),
   SignUp: Route.make("/sign-up"),
+  Growth: Route.make("/growth"),
   Operators: Route.make("/operators"),
   /** The secrets key's versions, and re-encrypting every environment. */
   SecretsKey: Route.make("/secrets-key"),
@@ -141,6 +142,7 @@ export type AdminRoute = typeof AdminRoute.Type;
 /** The routes drawn inside the layout: every screen but the way in. */
 export const ScreenRoute = AdminRoute.subset([
   "Overview",
+  "Growth",
   "Workspaces",
   "Workspace",
   "Environment",
@@ -171,6 +173,7 @@ export const sidebarItemOf = (
   route: ScreenRoute,
 ):
   | "Overview"
+  | "Growth"
   | "Workspaces"
   | "People"
   | "SignUp"
@@ -191,6 +194,7 @@ export const sidebarItemOf = (
     case "Person":
       return "People";
     case "SignUp":
+    case "Growth":
     case "Operators":
     case "SecretsKey":
     case "Log":

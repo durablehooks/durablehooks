@@ -380,6 +380,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   (`TenantDirectory.lookUp`), `null` where it no longer has them; of a
   report that could not be recorded, when, which environment and why,
   never the message it carried.
+  [Growth](growth/README.md) at `/v1/directory/usage/growth` uses the same
+  operator middleware. Membership and plan checks stay in the control
+  database. Only aggregate counts, times, estimated revenue and an exclusion
+  flag reach the browser. No workspace or environment ID is returned.
   An operator suspends, resumes and deletes an environment through
   `TenantDirectory`, which reaches the object through the
   `EnvironmentStore` port (the admin Worker implements it on

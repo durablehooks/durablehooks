@@ -848,6 +848,7 @@ test(
 
 /** One endpoint of each of this slice's groups. */
 const oneOfEach = [
+  "/v1/directory/usage/growth",
   "/v1/sign-up/addresses",
   "/v1/people",
   "/v1/directory/workspaces",
@@ -897,6 +898,39 @@ test(
         expect(sent.text).toBe(unknown.text);
       }
     }
+  }),
+  Stack.timeout,
+);
+
+test(
+  "Growth gives operators only aggregate counts and window metadata",
+  Effect.gen(function* () {
+    const read = yield* admin(
+      yield* operatorCookie,
+      "/v1/directory/usage/growth",
+    );
+    expect(read.status).toBe(200);
+    expect(Object.keys(json(read) as object).sort()).toEqual([
+      "activated",
+      "activePaid",
+      "asOf",
+      "converted",
+      "day30",
+      "day7",
+      "exclusionsConfigured",
+      "from",
+      "medianHours",
+      "mrrCents",
+      "newWorkspaces",
+      "platformBillable",
+      "received",
+      "recovered",
+    ]);
+    expect(json(read)).toMatchObject({
+      day7: { mature: 0, returned: 0 },
+      day30: { mature: 0, returned: 0 },
+      medianHours: null,
+    });
   }),
   Stack.timeout,
 );

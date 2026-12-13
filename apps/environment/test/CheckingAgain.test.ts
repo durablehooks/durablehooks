@@ -161,6 +161,11 @@ it.effect(
       const again = yield* verify(requestId);
       expect(again.outcome).toBe("notHeld");
       expect(again.deliveries).toEqual([]);
+      expect((yield* h.client.usageHours(1))[0]?.meters).toMatchObject({
+        verified_receipts: 1,
+        verified_dispatches: 1,
+        requests_rejected: 1,
+      });
       expect(yield* h.client.requestDeliveries(requestId)).toHaveLength(1);
     }),
 );

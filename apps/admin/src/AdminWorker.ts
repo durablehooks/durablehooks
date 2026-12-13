@@ -257,6 +257,7 @@ import * as SameOrigin from "./SameOrigin.ts";
 import * as SecretsKeyView from "./SecretsKeyView.ts";
 import * as SlackSettingsView from "./SlackSettingsView.ts";
 import * as SignIn from "./SignIn.ts";
+import * as Growth from "./Growth.ts";
 import * as UsageView from "./UsageView.ts";
 
 /**
@@ -446,6 +447,12 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
+    const excluded = (yield* Config.String("DURABLEHOOKS_GROWTH_EXCLUDE").pipe(
+      Config.withDefault(""),
+    ))
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean);
     // Built here, once per isolate, so the list read from the secret is
     // kept between requests.
     const operators = yield* Effect.gen(function* () {
@@ -1394,6 +1401,23 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                 Effect.catch(() => Effect.logError("Billing wake-up failed")),
               );
               return { updated: true };
+            }),
+          ),
+        )
+        .handle("growth", () =>
+          asOperator(() =>
+            Effect.gen(function* () {
+              // The canary runs in a different account. Its report names
+              // the target, so a rename cannot turn Acme into a customer.
+              const { report } = yield* canary.report;
+              return yield* Growth.read(
+                db,
+                usage,
+                yield* operators.addresses,
+                report === null
+                  ? excluded
+                  : [...excluded, report.target.environmentId],
+              );
             }),
           ),
         )

@@ -81,6 +81,9 @@ describe("UsageReport", () => {
       "delivered",
       "failed",
       "requests_rejected",
+      "verified_receipts",
+      "verified_dispatches",
+      "verified_recoveries",
     ]);
     expect(Schema.is(Meter)("requests")).toBe(true);
     expect(Schema.is(Meter)("outbound_messages")).toBe(false);

@@ -85,17 +85,25 @@ marks:
 
 One row per hour in each object, a column per meter:
 
-| Meter               | Counts                                                   | Billable?          |
-| ------------------- | -------------------------------------------------------- | ------------------ |
-| `requests`          | Webhooks accepted and stored, or released.               | Recorded.          |
-| `request_bytes`     | The bodies of those, in bytes.                           | Recorded.          |
-| `deliveries`        | Deliveries created for those, not retries.               | Recorded.          |
-| `billable`          | Billable deliveries: deliveries (at least one) × chunks. | The unit.          |
-| `attempts`          | Attempts the dispatcher made, a retry included.          | Recorded.          |
-| `relay_attempts`    | Attempts a machine running `dh listen` made.             | Recorded.          |
-| `delivered`         | Deliveries settled as delivered.                         | No: for health.    |
-| `failed`            | Deliveries settled as failed.                            | No: for health.    |
-| `requests_rejected` | Webhooks stored and held by verification.                | For a limit alone. |
+| Meter                 | Counts                                                   | Billable?          |
+| --------------------- | -------------------------------------------------------- | ------------------ |
+| `requests`            | Webhooks accepted and stored, or released.               | Recorded.          |
+| `request_bytes`       | The bodies of those, in bytes.                           | Recorded.          |
+| `deliveries`          | Deliveries created for those, not retries.               | Recorded.          |
+| `billable`            | Billable deliveries: deliveries (at least one) × chunks. | The unit.          |
+| `attempts`            | Attempts the dispatcher made, a retry included.          | Recorded.          |
+| `relay_attempts`      | Attempts a machine running `dh listen` made.             | Recorded.          |
+| `delivered`           | Deliveries settled as delivered.                         | No: for health.    |
+| `failed`              | Deliveries settled as failed.                            | No: for health.    |
+| `requests_rejected`   | Webhooks stored and held by verification.                | For a limit alone. |
+| `verified_receipts`   | Verified non-test receipts excluding relay-only routes.  | No.                |
+| `verified_dispatches` | Hosted 2xx deliveries for verified non-test requests.    | No.                |
+| `verified_recoveries` | Those successes with automatic retries in this run.      | No.                |
+
+The [Growth report](growth/README.md) uses the last three meters. They
+travel only when positive and have no backfill. A successful hosted
+delivery reads its request's test flag and verdict by primary key in
+the transaction that records the attempt.
 
 A webhook refused (paused, unknown address, too large) is never stored, so
 it is not counted. A delivery the sweep fails as `Unreachable` counts as

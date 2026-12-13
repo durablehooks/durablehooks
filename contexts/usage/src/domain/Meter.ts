@@ -45,6 +45,9 @@ export const meters = [
    * out.
    */
   "requests_rejected",
+  "verified_receipts",
+  "verified_dispatches",
+  "verified_recoveries",
 ] as const;
 
 export const Meter = Schema.Literals(meters);
