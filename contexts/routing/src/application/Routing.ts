@@ -13,10 +13,16 @@ import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as Added from "../domain/Added.ts";
 import { AppliedRouting } from "../domain/AppliedRouting.ts";
 import { connect as connectTo, ConnectRequest } from "../domain/Connect.ts";
-import { Connection, RoutingDefinition } from "../domain/RoutingDefinition.ts";
+import {
+  Connection,
+  RoutingDefinition,
+  Destination,
+  type Subscription,
+  subscriptionName,
+} from "../domain/RoutingDefinition.ts";
 import { RoutingApplied } from "../domain/RoutingEvent.ts";
 import type { SourceExists } from "./SourceExists.ts";
-import type { DestinationExists } from "./DestinationExists.ts";
+import { DestinationExists } from "./DestinationExists.ts";
 import type { DestinationNotFound } from "./DestinationNotFound.ts";
 import { RoutingAhead } from "./RoutingAhead.ts";
 import { RoutingRepository } from "./RoutingRepository.ts";
@@ -76,6 +82,12 @@ export class Routing extends Context.Service<
       DestinationNotFound | DestinationExists | SourceExists | PersistenceError
     >;
 
+    readonly subscribe: (
+      environmentId: EnvironmentId,
+      subscription: Subscription,
+      by: string,
+    ) => Effect.Effect<AppliedRouting, DestinationExists | PersistenceError>;
+
     /** The routing in force. */
     readonly current: Effect.Effect<AppliedRouting, PersistenceError>;
   }
@@ -122,7 +134,19 @@ export class Routing extends Context.Service<
             const target = previous.definition.target(name);
             return target === undefined
               ? []
-              : [{ name, url: target.url, via: target.via }];
+              : [
+                  {
+                    name,
+                    url: target.url,
+                    via: target.via,
+                    ...(previous.definition.destinations[name]?.events
+                      ? {
+                          events:
+                            previous.definition.destinations[name]?.events,
+                        }
+                      : {}),
+                  },
+                ];
           }),
           connections: out.connections.map((connection) => ({
             source: connection.source,
@@ -242,7 +266,67 @@ export class Routing extends Context.Service<
         return connected;
       });
 
-      return Routing.of({ apply, connect, current });
+      const subscribe = Effect.fn("Routing.subscribe")(function* (
+        environmentId: EnvironmentId,
+        input: Subscription,
+        by: string,
+      ) {
+        const name = subscriptionName(input);
+        return yield* untilWritten(
+          "Routing.subscribe",
+          Effect.gen(function* () {
+            const previous = yield* current;
+            const existing = previous.definition.destinations[name];
+            if (existing) {
+              if (
+                existing.url === input.url &&
+                existing.events?.length === input.events.length &&
+                existing.events.every(
+                  (event, index) => event === input.events[index],
+                )
+              )
+                return previous;
+              return yield* new DestinationExists({
+                name,
+                message:
+                  "This endpoint already exists. Choose another name or update it in your config.",
+              });
+            }
+            const definition = new RoutingDefinition({
+              ...previous.definition,
+              destinations: {
+                ...previous.definition.destinations,
+                [name]: new Destination({
+                  url: input.url,
+                  events: input.events,
+                }),
+              },
+            });
+            const appliedAt = yield* DateTime.now;
+            const next = new AppliedRouting({
+              definition,
+              appliedAt,
+              version: previous.version + 1,
+              added: Added.including(previous.added, { destination: name }),
+            });
+            const saved = yield* repository.save(
+              next,
+              [
+                new RoutingApplied({
+                  environmentId,
+                  definition,
+                  occurredAt: appliedAt,
+                  version: next.version,
+                  by,
+                }),
+              ],
+              previous.version,
+            );
+            return saved ? next : undefined;
+          }),
+        );
+      });
+      return Routing.of({ apply, connect, subscribe, current });
     }),
   );
 }

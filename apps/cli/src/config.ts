@@ -67,6 +67,8 @@ export interface SourceConfig {
 }
 
 export interface DestinationConfig {
+  /** Subscribe recipient.endpoint to these exact event types. */
+  readonly events?: readonly [string, ...string[]];
   /**
    * The http or https URL webhooks are sent to. A delivery that fails is
    * retried for about a day (see `retries`), and each attempt goes to the

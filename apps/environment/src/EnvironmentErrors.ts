@@ -8,6 +8,7 @@
  * test can carry a failure across as the runtime does with nothing of
  * Cloudflare loaded.
  */
+import { EventConflict } from "@durablehooks/routing/domain/Publication";
 import {
   AlertsKeyUnavailable,
   WebhookUnreadable,
@@ -43,6 +44,7 @@ import { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
 import { EnvironmentGone } from "./EnvironmentRpc.ts";
 
 export const environmentErrors = [
+  EventConflict,
   PayloadTooLarge,
   EnvironmentPaused,
   AllowanceReached,

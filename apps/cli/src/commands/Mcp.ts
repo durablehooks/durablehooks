@@ -13,6 +13,7 @@ import * as TimelineSummary from "../TimelineSummary.ts";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
+import { Publication } from "@durablehooks/routing/domain/Publication";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import {
   Console,
@@ -47,6 +48,35 @@ import {
 } from "./Connections.ts";
 
 const tools = Toolkit.make(
+  Tool.make("list_subscriptions", {
+    parameters: Tool.EmptyParams,
+    success: Schema.Struct({
+      environmentId: EnvironmentId,
+      subscriptions: Schema.Array(
+        Schema.Struct({
+          destination: Schema.String,
+          events: Schema.Array(Schema.String),
+        }),
+      ),
+    }),
+    failure: Schema.String,
+    description:
+      "List outgoing recipient.endpoint names and subscribed event types without URLs or keys.",
+  }).annotate(Tool.Readonly, true),
+  Tool.make("publish_event", {
+    description:
+      "Publish real JSON data to a recipient. Confirm recipient, event and data first. Retry with the same id and data.",
+    parameters: Schema.Struct({
+      ...Publication.fields,
+      confirmed: Schema.Literal(true),
+    }),
+    success: Schema.Struct({
+      id: RequestId,
+      duplicate: Schema.Boolean,
+      deliveries: Schema.Array(DeliveryId),
+    }),
+    failure: Schema.String,
+  }),
   Tool.make("list_deliveries", {
     description:
       "List recent delivery outcomes and their request IDs for get_timeline. No URLs, headers or payloads.",
@@ -214,6 +244,12 @@ export const mcp = Command.make(
         "Allow custom test bodies to reach managed destinations with real side effects.",
       ),
     ),
+    allowPublish: Flag.Boolean("allow-publish").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Allow real events to reach subscribed destinations.",
+      ),
+    ),
     allowReplay: Flag.Boolean("allow-replay").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
@@ -227,7 +263,7 @@ export const mcp = Command.make(
       Flag.withDefault(false),
     ),
   },
-  Effect.fn(function* ({ dev, allowReplay, allowCustomTest }) {
+  Effect.fn(function* ({ dev, allowReplay, allowCustomTest, allowPublish }) {
     if (dev)
       return yield* Layer.launch(
         McpServer.layerStdio({
@@ -263,6 +299,28 @@ export const mcp = Command.make(
     const params = { environmentId };
     const sources = api.sources.list({ params });
     const handlers = tools.toLayer({
+      list_subscriptions: () =>
+        api.routing.get({ params }).pipe(
+          Effect.map(({ definition }) => ({
+            environmentId,
+            subscriptions: Object.entries(definition.destinations).flatMap(
+              ([destination, d]) =>
+                d.events ? [{ destination, events: d.events }] : [],
+            ),
+          })),
+          Effect.mapError(safeError),
+        ),
+      publish_event: ({ id, type, recipient, data }) =>
+        !allowPublish
+          ? Effect.fail(
+              "Publishing disabled. Start dh mcp with --allow-publish to opt in.",
+            )
+          : api.requests
+              .publish({ params, payload: { id, type, recipient, data } })
+              .pipe(
+                Effect.tap(() => changed),
+                Effect.mapError(safeError),
+              ),
       get_timeline: ({ requestId }) =>
         api.timeline
           .request({ params: { environmentId, requestId } })

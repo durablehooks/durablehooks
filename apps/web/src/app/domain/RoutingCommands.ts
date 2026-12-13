@@ -26,12 +26,13 @@ export const destinationLine = (
   name: string,
   destination: {
     readonly url: string;
+    readonly events?: readonly string[] | undefined;
     readonly timeoutSeconds?: number | undefined;
     readonly retries?: number | undefined;
     readonly via?: "listen" | undefined;
   },
 ): string =>
-  `    ${key(name)}: { url: ${JSON.stringify(destination.url)}${
+  `    ${key(name)}: { url: ${JSON.stringify(destination.url)}${destination.events ? ", events: " + JSON.stringify(destination.events) : ""}${
     destination.timeoutSeconds === undefined
       ? ""
       : `, timeoutSeconds: ${destination.timeoutSeconds}`

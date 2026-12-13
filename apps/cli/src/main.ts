@@ -78,6 +78,8 @@ import { apply, routing } from "./commands/Routing.ts";
 import { secrets } from "./commands/Secrets.ts";
 import { send } from "./commands/Send.ts";
 import { tail } from "./commands/Tail.ts";
+import { subscribe } from "./commands/Subscribe.ts";
+import { publish } from "./commands/Publish.ts";
 import { trigger } from "./commands/Trigger.ts";
 import { use } from "./commands/Use.ts";
 import { verify } from "./commands/Verify.ts";
@@ -120,6 +122,8 @@ dh.pipe(
     demo,
     send,
     trigger,
+    subscribe,
+    publish,
     dev,
     events,
     example,

@@ -96,6 +96,7 @@ import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
+import { subscriptionName } from "@durablehooks/routing/domain/RoutingDefinition";
 import type { DestinationName } from "@durablehooks/routing/domain/Names";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
@@ -714,6 +715,17 @@ export default ApiWorker.make(
         // types the check (`Verdicts.ts`).
         return (
           handlers
+            .handle("publish", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                object.publish(payload).pipe(
+                  Effect.map((received) => ({
+                    id: received.request.id,
+                    duplicate: received.duplicate === "same",
+                    deliveries: received.deliveries,
+                  })),
+                ),
+              ),
+            )
             // The paths to read and the search are checked after access,
             // so a stranger learns nothing, and with a message: a Schema's
             // refusal of the query would be an empty 400
@@ -1144,6 +1156,19 @@ export default ApiWorker.make(
             // Whoever may apply routing may connect, an API key included.
             // Who asked is kept on the change, labelled as a secret's setter
             // is.
+            .handle("subscribe", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                Effect.gen(function* () {
+                  const destination = subscriptionName(payload);
+                  yield* addressed({ destination, url: payload.url });
+                  const result = yield* object.subscribe(
+                    payload,
+                    setBy(yield* caller),
+                  );
+                  return { destination, version: result.version };
+                }),
+              ),
+            )
             .handle("connect", ({ params, payload }) =>
               Effect.flatMap(caller, (who) =>
                 onEnvironment(params, (object) =>

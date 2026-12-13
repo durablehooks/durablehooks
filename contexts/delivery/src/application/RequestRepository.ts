@@ -6,6 +6,7 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { RequestOrigin } from "../domain/RequestOrigin.ts";
 import type { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
+import type { DeliveryId } from "../domain/DeliveryId.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
 import type { FieldPath, FieldValues } from "../domain/FieldPath.ts";
@@ -34,7 +35,15 @@ export class RequestRepository extends Context.Service<
       request: ReceivedRequest,
       deliveries: ReadonlyArray<Delivery>,
       events: ReadonlyArray<DeliveryEvent>,
-    ) => Effect.Effect<void, PersistenceError>;
+      publishKey?: string,
+    ) => Effect.Effect<
+      | {
+          readonly request: ReceivedRequest;
+          readonly deliveries: ReadonlyArray<DeliveryId>;
+        }
+      | undefined,
+      PersistenceError
+    >;
 
     /**
      * The newest requests first. With `before`, only requests older than that

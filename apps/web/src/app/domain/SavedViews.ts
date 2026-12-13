@@ -10,6 +10,7 @@
  * are the same list. A value a view keeps that the routes no longer read
  * is left out when it is opened, as an old link's would be.
  */
+import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
@@ -68,6 +69,7 @@ export const searchOf = (route: EnvironmentRoute): Record<string, string> => {
       return kept([
         ["source", search.source],
         ["deliveries", search.deliveries],
+        ["origin", search.origin],
         ["verification", search.verification],
         ["since", search.since === "all" ? undefined : search.since],
         ["columns", Columns.inAddress(Columns.chosen(search.columns))],
@@ -106,10 +108,12 @@ export const routeOf = (
     case "requests": {
       const deliveries = text("deliveries");
       const verification = text("verification");
+      const origin = text("origin");
       return AppRoute.Requests({
         params: { environmentId },
         search: {
           source: text("source"),
+          origin: Schema.is(RequestOrigin)(origin) ? origin : undefined,
           deliveries: isDeliveriesFilter(deliveries) ? deliveries : undefined,
           verification: isVerificationFilter(verification)
             ? verification

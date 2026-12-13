@@ -32,6 +32,19 @@ handler code and a simulated Slack outage you can reproduce locally.
 [Our GitHub to Slack integration](dogfood/README.md) runs a signed event
 through `dh listen`, then exercises automatic retries over HTTP.
 
+## Send customer webhooks
+
+Use the CLI and API from this checkout with the local stack. Replace the
+URL with your receiver and load its signing key privately.
+
+```bash
+dh subscribe acme http://localhost:3000/events --event invoice.paid --local
+dh publish invoice.paid --to acme --id inv_42 -d '{"amount":4200}' --local --json
+```
+
+[Verify and recover deliveries](apps/web/content/docs/sending.md) or
+[exercise GitHub and Polar Sandbox to Slack offline](dogfood/sending.md).
+
 ## Try the CLI
 
 Install `dh` to use it in your own project.

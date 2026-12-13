@@ -15,7 +15,7 @@
  * is kept").
  */
 import { Schema } from "effect";
-import { DestinationName, SourceName } from "./Names.ts";
+import { DestinationName, SourceName, Topic, Recipient } from "./Names.ts";
 
 /** An http or https URL a webhook can be sent to. */
 export const DestinationUrl = Schema.String.check(
@@ -31,6 +31,39 @@ export const DestinationUrl = Schema.String.check(
   ),
 ).pipe(Schema.brand("DestinationUrl"));
 export type DestinationUrl = typeof DestinationUrl.Type;
+
+/** A subscription address appears in routing and history. Never accept
+ * embedded credentials or a Slack incoming webhook as an endpoint. */
+export const SubscriberUrl = DestinationUrl.check(
+  Schema.makeFilter(
+    (text) => {
+      const url = new URL(text);
+      return (
+        (url.protocol === "https:" ||
+          ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        !/(^|\.)hooks\.slack(?:-gov)?\.com\.?$/i.test(url.hostname)
+      );
+    },
+    {
+      expected:
+        "HTTPS or a loopback endpoint without credentials, query or fragment",
+    },
+  ),
+);
+
+export const Subscription = Schema.Struct({
+  recipient: Recipient,
+  endpoint: Recipient,
+  url: SubscriberUrl,
+  events: Schema.NonEmptyArray(Topic),
+});
+export type Subscription = typeof Subscription.Type;
+export const subscriptionName = (input: Subscription) =>
+  DestinationName.make(input.recipient + "." + input.endpoint);
 
 /** The longest a destination may be given to answer, in seconds. */
 export const maxTimeoutSeconds = 30;
@@ -89,6 +122,7 @@ export class Destination extends Schema.Class<Destination>(
   "@durablehooks/routing/Destination",
 )({
   url: DestinationUrl,
+  events: Schema.optionalKey(Schema.NonEmptyArray(Topic)),
   /** Absent: `defaultTimeoutSeconds`. */
   timeoutSeconds: Schema.optionalKey(TimeoutSeconds),
   /**
@@ -243,6 +277,16 @@ const isSourceName = Schema.is(SourceName);
  */
 const consistent = Schema.makeFilter((routing: typeof RoutingFields.Type) => {
   for (const name of Object.keys(routing.destinations)) {
+    const subscription = routing.destinations[name]?.events;
+    if (name.includes(".") !== (subscription !== undefined))
+      return "Outgoing destinations use recipient.endpoint and require events";
+    if (subscription !== undefined) {
+      const destination = routing.destinations[name];
+      if (!destination || destination.via)
+        return "Outgoing destinations use HTTP dispatch";
+      if (!Schema.is(SubscriberUrl)(destination.url))
+        return "Use HTTPS or loopback without credentials, query or fragment";
+    }
     if (!isDestinationName(name)) {
       return `destination "${name}": a name is lower-case letters, digits, - or _, at most 63 characters`;
     }
@@ -254,6 +298,8 @@ const consistent = Schema.makeFilter((routing: typeof RoutingFields.Type) => {
   }
   const seen = new Set<string>();
   for (const connection of routing.connections) {
+    if (connection.destination.includes("."))
+      return "Incoming sources cannot connect to outgoing destinations";
     if (!Object.hasOwn(routing.destinations, connection.destination)) {
       return `connection ${connection.source} -> ${connection.destination}: there is no destination "${connection.destination}"`;
     }
@@ -316,6 +362,19 @@ export class RoutingDefinition extends Schema.Class<RoutingDefinition>(
   /** The names `sources` says something of. */
   get sourceNames(): ReadonlyArray<SourceName> {
     return Object.keys(this.sources ?? {}).filter(isSourceName);
+  }
+
+  subscribers(recipient: Recipient, type: string): ReadonlyArray<Target> {
+    return Object.entries(this.destinations).flatMap(([name, destination]) => {
+      if (
+        !isDestinationName(name) ||
+        !name.startsWith(recipient + ".") ||
+        !destination.events?.includes(type)
+      )
+        return [];
+      const target = this.target(name);
+      return target ? [target] : [];
+    });
   }
 
   /** Where a webhook from this source is to be sent. Empty when nowhere. */

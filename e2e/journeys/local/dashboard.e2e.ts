@@ -204,6 +204,44 @@ browserJourney(
       yield* page.navigate(`${dashboard}/connections`);
       yield* page.says("Version 1");
 
+      // One history, with public arrivals kept out of the outgoing view.
+      const api = open.apiUrl + "/v1/environments/" + environment;
+      expect(
+        (yield* Http.send("POST", api + "/subscriptions", {
+          json: {
+            recipient: "acme",
+            endpoint: "orders",
+            url: acme.hook(receiver),
+            events: ["order.ready"],
+          },
+        })).status,
+      ).toBe(200);
+      expect(
+        (yield* Http.send("POST", api + "/events", {
+          json: {
+            recipient: "acme",
+            type: "order.ready",
+            id: "order_31",
+            data: { order: 31 },
+          },
+        })).status,
+      ).toBe(200);
+      yield* page.navigate(dashboard + "/requests?origin=outgoing");
+      yield* page.says("Outgoing to acme");
+      expect(yield* page.shows("[data-slot=event-type]")).toBe("order.ready");
+      expect(
+        yield* page.evaluate(
+          'document.querySelectorAll("[data-request]").length',
+        ),
+      ).toBe(1);
+      yield* page.click("[data-slot=row-link]");
+      yield* page.says("Outgoing event");
+      yield* page.says("acme.orders");
+      yield* page.says("Published");
+      yield* page.says("Delivered");
+      yield* page.navigate(dashboard + "/connections");
+      yield* page.says("Outgoing · order.ready");
+
       // The dashboard asked nobody but its own origin for anything, apart
       // from the font its policy allows.
       const allowed = new Set([new URL(open.webUrl).origin, ...fontOrigins]);

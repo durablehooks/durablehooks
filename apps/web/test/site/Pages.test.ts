@@ -612,13 +612,12 @@ describe("the home page", () => {
   // `dh listen`, and no alert but by mail and to a Slack webhook.
   test("claims nothing the product does not do", () => {
     const text = home.replace(/<[^>]+>/g, " ").toLowerCase();
-    // Stripe's event names (`customer.updated`) are a webhook's own words,
-    // so it is a product's customers that are looked for.
+    expect(text).toContain("send webhooks");
+    expect(home).toContain('href="/docs/sending"');
     for (const claim of [
-      "your customers",
       "every customer",
       "customers add",
-      "send webhooks",
+
       "portal",
       "subscribe",
       "endpoints",
@@ -658,7 +657,7 @@ describe("the home page", () => {
     }
     expect(home).not.toContain('id="send"');
     expect(homeHead.title.toLowerCase()).not.toContain("send");
-    expect(homeHead.description.toLowerCase()).not.toContain("send");
+    expect(homeHead.description.toLowerCase()).toContain("send signed events");
   });
 
   test("has a symbol for every brand it could show", () => {

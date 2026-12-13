@@ -45,8 +45,12 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import {
   DestinationName,
   SourceName,
+  Recipient,
 } from "@durablehooks/routing/domain/Names";
-import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import {
+  RoutingDefinition,
+  Subscription,
+} from "@durablehooks/routing/domain/RoutingDefinition";
 import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Effect, Redacted, Schema } from "effect";
@@ -402,6 +406,36 @@ test(
       params: { environmentId: mine.id },
       query: {},
     });
+    const event = {
+      recipient: Recipient.make("acme"),
+      id: "inv_42",
+      type: "invoice.paid",
+      data: {},
+    };
+    const publish = (environmentId: typeof mine.id) =>
+      program.requests.publish({ params: { environmentId }, payload: event });
+    expect((yield* publish(other.id).pipe(Effect.flip))._tag).toBe("Forbidden");
+    const subscribe = (environmentId: typeof mine.id, url: string) =>
+      program.routing.subscribe({
+        params: { environmentId },
+        payload: Schema.decodeUnknownSync(Subscription)({
+          recipient: "acme",
+          endpoint: "main",
+          url,
+          events: ["invoice.refunded"],
+        }),
+      });
+    expect(
+      (yield* subscribe(other.id, "https://example.com/events").pipe(
+        Effect.flip,
+      ))._tag,
+    ).toBe("Forbidden");
+    expect(
+      (yield* subscribe(mine.id, "https://example.com/events")).destination,
+    ).toBe(DestinationName.make("acme.main"));
+    const published = yield* publish(mine.id);
+    expect(published.deliveries).toEqual([]);
+    expect((yield* publish(mine.id)).duplicate).toBe(true);
     const record = yield* program.environments.get({
       params: { environmentId: mine.id },
     });
@@ -415,6 +449,9 @@ test(
     yield* owner.keys.revoke({
       params: { environmentId: mine.id, keyId: issued.key.id },
     });
+    expect((yield* publish(mine.id).pipe(Effect.flip))._tag).toBe(
+      "Unauthorized",
+    );
     const afterRevoke = yield* program.session.whoami().pipe(Effect.flip);
 
     expect(who).toMatchObject({ _tag: "KeyHolder", environmentId: mine.id });

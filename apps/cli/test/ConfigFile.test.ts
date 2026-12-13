@@ -76,7 +76,7 @@ describe("ConfigFile", () => {
         ).pipe(Effect.flip);
 
         expect(error.message).toContain(
-          'destinations.app: "retrys" is not a key a destination takes. It takes url, timeoutSeconds, retries, via.',
+          'destinations.app: "retrys" is not a key a destination takes. It takes url, events, timeoutSeconds, retries, via.',
         );
       }),
   );
@@ -175,7 +175,7 @@ describe("ConfigFile", () => {
           [
             "It sets keys routing does not take:",
             '  "source" is not a key routing takes. It takes destinations, connections, sources.',
-            '  destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, timeoutSeconds, retries, via.',
+            '  destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, events, timeoutSeconds, retries, via.',
             '  connections[0]: "destinaton" is not a key a connection takes. It takes source, destination.',
             '  sources.github: "verfiy" is not a key a source takes. It takes verify.',
           ].join("\n"),

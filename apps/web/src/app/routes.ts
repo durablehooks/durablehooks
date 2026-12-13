@@ -9,6 +9,7 @@
  * open in its panel (`request`): a link opens the list and the panel
  * together, Back closes it, and paging and filters keep it.
  */
+import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
@@ -124,6 +125,7 @@ export const AppRoute = Route.union({
     params: environment,
     search: {
       source: Schema.optional(Schema.String),
+      origin: Schema.optional(RequestOrigin),
       deliveries: Schema.optional(DeliveriesFilter),
       /** By verdict: verified, failed (held or delivered anyway), not checked. */
       verification: Schema.optional(VerificationFilter),

@@ -14,6 +14,7 @@ import {
   index,
   integer,
   primaryKey,
+  uniqueIndex,
   sqliteTable,
   text,
 } from "drizzle-orm/sqlite-core";
@@ -89,8 +90,12 @@ export const requests = sqliteTable(
      * nothing said, and on requests stored before it was read.
      */
     eventType: text("event_type"),
+    publishKey: text("publish_key"),
   },
   (table) => [
+    uniqueIndex("requests_publish_key")
+      .on(table.publishKey)
+      .where(sql`publish_key IS NOT NULL`),
     // A list narrowed to one source, newest first.
     index("requests_source_id").on(table.source, table.id),
     // Only requests that have no delivery are in it, so listing them stays

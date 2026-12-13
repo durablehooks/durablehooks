@@ -35,7 +35,7 @@ const parse = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const accepted = Response.empty({ status: 204 });
 const retry = Response.text("Try again", { status: 503 });
 
-const announce = Effect.fn("Dogfood.announce")(function* (
+export const announce = Effect.fn("Dogfood.announce")(function* (
   notice: Notification,
   request: Option.Option<string>,
 ) {
@@ -63,7 +63,9 @@ const announce = Effect.fn("Dogfood.announce")(function* (
     return accepted;
   }
 
-  const links = [`<${notice.url}|Open on GitHub>`];
+  const links = notice.key.startsWith("polar:")
+    ? []
+    : [`<${notice.url}|Open on GitHub>`];
   if (Option.isSome(request))
     links.push(
       `<https://durablehooks.com/app/env/${environment}/requests/${request.value}|Inspect webhook>`,
@@ -72,7 +74,7 @@ const announce = Effect.fn("Dogfood.announce")(function* (
     text: notice.text,
     blocks: [
       new Section({ text: notice.text }),
-      new Context({ elements: links }),
+      ...(links.length ? [new Context({ elements: links })] : []),
     ],
   });
   // The parent read may have stalled. Only start a post if the lease

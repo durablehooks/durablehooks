@@ -3,7 +3,7 @@
 **Webhook infrastructure you can count on.**
 
 Durablehooks gives developers an open-source CLI to build and test a
-webhook handler and a managed service to receive, verify and deliver real
+webhook handler and a managed service to receive, verify, publish and deliver real
 events. A developer can do the work in the dashboard or terminal, or give
 it to a coding agent. Their application stays an ordinary HTTP endpoint.
 
@@ -72,7 +72,7 @@ into a production send.
 
 ## Scope
 
-Receive webhooks first. Build around verification, delivery, inspection
+Receive webhooks and publish signed events to customers. Build around verification, delivery, inspection
 and recovery. Provider integrations should remove setup work. A long
 catalogue of integrations is unnecessary for a developer whose provider
 can already send HTTP.
@@ -83,9 +83,10 @@ matter, deduplicates repeated deliveries and formats the Slack message.
 Keep that business logic in the app. A handler should be able to use its
 provider's SDK and existing HTTP framework.
 
-Sending webhooks to customers is a natural follow-on. Keep the same
-experience for testing signatures, seeing attempts and recovering
-failures. Describe outbound publishing as available only when it ships.
+Publish with the customer ID, event type, stable event ID and data. Let
+the app decide what happened. Durablehooks selects the subscriptions,
+signs each delivery and records its attempts alongside incoming webhooks
+in Activity. A publisher can safely repeat a call after a lost response.
 
 ## Show the product
 

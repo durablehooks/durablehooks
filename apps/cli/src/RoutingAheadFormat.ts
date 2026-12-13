@@ -19,7 +19,7 @@ const key = (name: string) =>
 export const destinationLine = (
   destination: RoutingAhead["destinations"][number],
 ): string =>
-  `    ${key(destination.name)}: { url: ${JSON.stringify(destination.url)}${
+  `    ${key(destination.name)}: { url: ${JSON.stringify(destination.url)}${destination.events ? ", events: " + JSON.stringify(destination.events) : ""}${
     destination.via === "listen" ? `, via: "listen"` : ""
   } },`;
 

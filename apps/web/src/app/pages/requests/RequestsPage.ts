@@ -56,6 +56,7 @@
  * view", last in the bar, keeps the list as it is narrowed as one of the
  * person's saved views (`components/SaveView.ts`).
  */
+import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import * as CaptureSource from "@durablehooks/routing/domain/CaptureSource";
@@ -141,6 +142,7 @@ export const RequestsPageMessage = UiSchema.TaggedEnum({
   /** J and K. */
   PressedNext: {},
   PressedPrevious: {},
+  SelectedOrigin: { origin: Schema.String },
   SelectedSource: { source: Schema.String },
   SelectedDeliveries: { deliveries: Schema.String },
   SelectedVerification: { verification: Schema.String },
@@ -267,6 +269,11 @@ export const sourceChoices = (input: {
 }): ReadonlyArray<string> => {
   const names = new Set<string>(input.seen);
   if (input.routing !== undefined) {
+    for (const [name, destination] of Object.entries(
+      input.routing.definition.destinations,
+    )) {
+      if (destination.events) names.add("@" + name.split(".")[0]);
+    }
     for (const name of CaptureSource.takenIn(input.routing.definition)) {
       names.add(name);
     }
@@ -487,6 +494,19 @@ export const RequestsPageNoDeps = Html.component({
         ? $.model
         : $.evolve({ cursor: next }).run(...moveTo($.props.route, next));
     },
+    SelectedOrigin: ($, { origin }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          {
+            origin: Schema.is(RequestOrigin)(origin) ? origin : undefined,
+            before: undefined,
+            source: undefined,
+          },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
     SelectedSource: ($, { source }) =>
       $.run(
         Router.patchSearch(
@@ -627,6 +647,7 @@ export const RequestsPageNoDeps = Html.component({
     const q = search.q?.trim() === "" ? undefined : search.q;
     const narrowed =
       q !== undefined ||
+      search.origin !== undefined ||
       search.source !== undefined ||
       search.deliveries !== undefined ||
       search.verification !== undefined ||
@@ -670,16 +691,23 @@ export const RequestsPageNoDeps = Html.component({
           );
 
     const status = (item: RequestListEntry) =>
-      item.held
-        ? Status(h)
-            .attr("data-slot", "held")
-            .attr("title", "Failed verification: not delivered")
-            .children(Dot(h, { tone: "destructive" }), "Held")
-        : DeliverySummary(h, item.deliveries, { brief: true });
+      item.source?.startsWith("@") &&
+      Object.values(item.deliveries).every((count) => count === 0)
+        ? Status(h).children("No subscribers")
+        : item.held
+          ? Status(h)
+              .attr("data-slot", "held")
+              .attr("title", "Failed verification: not delivered")
+              .children(Dot(h, { tone: "destructive" }), "Held")
+          : DeliverySummary(h, item.deliveries, { brief: true });
     const received = (item: RequestListEntry) =>
       h.span
         .attr("title", Format.moment(item.receivedAt))
         .children(Format.ago(now, item.receivedAt));
+    const description = (item: RequestListEntry, path: string) =>
+      item.source?.startsWith("@")
+        ? "Outgoing to " + item.source.slice(1)
+        : item.method + " " + path;
     const where = (item: RequestListEntry) =>
       item.query === "" ? item.path : `${item.path}?${item.query}`;
 
@@ -753,7 +781,7 @@ export const RequestsPageNoDeps = Html.component({
                                 "ml-1 font-mono text-xs text-muted-foreground",
                               ),
                             )
-                            .children(`${item.method} ${item.path}`),
+                            .children(description(item, item.path)),
                         ),
                       ],
                 ),
@@ -790,7 +818,7 @@ export const RequestsPageNoDeps = Html.component({
                   .children(
                     item.eventType === null
                       ? null
-                      : `${item.method} ${where(item)}`,
+                      : description(item, where(item)),
                   ),
                 h.span.class(cn("shrink-0")).children(status(item)),
               ),
@@ -991,16 +1019,41 @@ export const RequestsPageNoDeps = Html.component({
               RequestsPageMessage.SubmittedSearch({ q: text }),
           }),
           Filter(h, {
+            key: "origin",
+            props: {
+              label: "Origin",
+              value: search.origin ?? "",
+              choices: [
+                { value: "", label: "All" },
+                { value: "sender", label: "Incoming" },
+                { value: "outgoing", label: "Outgoing" },
+                { value: "test", label: "Test" },
+              ],
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                RequestsPageMessage.SelectedOrigin({ origin: value }),
+            },
+          }),
+          Filter(h, {
             key: "source",
             props: {
-              label: "Source",
+              label: search.origin === "outgoing" ? "Recipient" : "Source",
               value: search.source ?? "",
               choices: [
                 { value: "", label: "All" },
-                ...sources.map((source) => ({
-                  value: source,
-                  label: source,
-                })),
+                ...sources
+                  .filter(
+                    (source) =>
+                      !search.origin ||
+                      source.startsWith("@") === (search.origin === "outgoing"),
+                  )
+                  .map((source) => ({
+                    value: source,
+                    label: source.startsWith("@")
+                      ? "To " + source.slice(1)
+                      : source,
+                  })),
               ],
             },
             onEmit: {
@@ -1152,7 +1205,7 @@ export const RequestsPageNoDeps = Html.component({
                           TableHead(h, {
                             align: "end",
                             class: cn("@max-2xl:hidden"),
-                          }).children("Received"),
+                          }).children("Time"),
                         ),
                       ),
                       TableBody(h).children(page.items.map(row)),

@@ -930,6 +930,8 @@ describe("dh --help", () => {
       "demo",
       "send",
       "trigger",
+      "subscribe",
+      "publish",
       "dev",
       "events",
       "example",
@@ -1011,6 +1013,20 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
       },
       { method: "notifications/initialized" },
       { id: 2, method: "tools/list", params: {} },
+      {
+        id: 99,
+        method: "tools/call",
+        params: {
+          name: "publish_event",
+          arguments: {
+            id: "inv_42",
+            type: "invoice.paid",
+            recipient: "acme",
+            data: {},
+            confirmed: true,
+          },
+        },
+      },
       {
         id: 14,
         method: "tools/call",
@@ -1169,6 +1185,8 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
     "list_connections",
     "list_deliveries",
     "list_providers",
+    "list_subscriptions",
+    "publish_event",
     "replay_delivery",
     "test_connection",
     "test_custom",
@@ -1181,6 +1199,9 @@ test("dh mcp speaks JSON-RPC on stdout, discovers both providers and never offer
   );
   expect(JSON.stringify(messages.find((m) => m.id === 8)?.result)).toContain(
     "--allow-custom-test",
+  );
+  expect(JSON.stringify(messages.find((m) => m.id === 99)?.result)).toContain(
+    "--allow-publish",
   );
   const providers = JSON.stringify(messages.find((m) => m.id === 3)?.result);
   expect(providers).toContain("structuredContent");

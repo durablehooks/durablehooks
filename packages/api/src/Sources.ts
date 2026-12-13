@@ -245,7 +245,12 @@ export const overviewOf = (input: {
   const counted = new Map(
     input.verdicts.sources.map((entry) => [entry.source, entry]),
   );
-  const names = [...new Set([...named, ...counted.keys()])].sort();
+  const names = [
+    ...new Set([
+      ...named,
+      ...[...counted.keys()].filter((name) => !name.startsWith("@")),
+    ]),
+  ].sort();
   return new SourcesOverview({
     from: input.verdicts.from,
     until: input.verdicts.until,

@@ -29,7 +29,7 @@ export const ActivitySwitch = <M>(h: Html.H<M>, route: ActivityRoute) => {
       .attr("aria-current", route._tag === tag ? "page" : undefined)
       .children(text);
   return Segmented(h, { label: "Group activity by" }).children(
-    link("Requests", "Received"),
+    link("Requests", "Events"),
     link("Deliveries", "Deliveries"),
   );
 };

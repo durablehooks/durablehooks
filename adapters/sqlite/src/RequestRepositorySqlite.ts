@@ -20,6 +20,7 @@
  */
 import type { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import {
   DeliveryEvent,
@@ -225,7 +226,12 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
   const origin =
     query.origin === undefined
       ? undefined
-      : eq(requests.test, query.origin === "test");
+      : query.origin === "outgoing"
+        ? sql`${requests.publishKey} IS NOT NULL`
+        : and(
+            sql`${requests.publishKey} IS NULL`,
+            eq(requests.test, query.origin === "test"),
+          );
   const ofItsRequest = and(verdict, received, origin);
   // A request with a delivery in one state is found from the
   // deliveries, off the partial index of that state, named with `INDEXED
@@ -610,15 +616,43 @@ export const layer = Layer.effect(
       request: ReceivedRequest,
       owed: ReadonlyArray<Delivery>,
       events: ReadonlyArray<DeliveryEvent>,
+      publishKey?: string,
     ) {
       const logRows = yield* ChangeLog.rows(events, {
         encode: encodeEvent,
         subjectId,
       });
 
-      yield* db.transaction((tx) =>
+      return yield* db.transaction((tx) =>
         Effect.gen(function* () {
+          // Serialized with the insert. A concurrent retry must neither enqueue
+          // nor meter again, even if subscriptions changed in the meantime.
+          if (publishKey !== undefined) {
+            const [existing] = yield* tx
+              .select()
+              .from(requests)
+              .where(eq(requests.publishKey, publishKey))
+              .limit(1);
+            if (existing) {
+              const row = yield* decodeRequestRow(existing);
+              const previous = yield* tx
+                .select({ id: deliveries.id })
+                .from(deliveries)
+                .where(eq(deliveries.requestId, row.id))
+                .orderBy(deliveries.id);
+              return {
+                request: new ReceivedRequest({
+                  ...row,
+                  verification: yield* verificationOf(row),
+                }),
+                deliveries: yield* Schema.decodeUnknownEffect(
+                  Schema.Array(DeliveryId),
+                )(previous.map((item) => item.id)),
+              };
+            }
+          }
           yield* tx.insert(requests).values({
+            publishKey: publishKey ?? null,
             id: request.id,
             environmentId: request.environmentId,
             receivedAt: DateTime.toEpochMillis(request.receivedAt),

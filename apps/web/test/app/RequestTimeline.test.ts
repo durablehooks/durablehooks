@@ -158,6 +158,33 @@ const open = (
 
 describe("the timeline's states", () => {
   it.effect(
+    "published events recover by delivery without offering inbound test or replay controls",
+    () =>
+      Effect.gen(function* () {
+        const base = failedToBilling();
+        const fields = {
+          source: "@acme",
+          path: "/@acme",
+          eventType: "invoice.paid",
+          verification: null,
+        };
+        const s = yield* open(
+          new Timeline({
+            ...base,
+            request: new TimelineRequest({ ...base.request, ...fields }),
+          }),
+          { request: new RequestDetail({ ...shopifyRequest(), ...fields }) },
+        );
+        s.loaded("attempt", billingAnswered());
+        s.expect(Locator.text("Outgoing event")).toExist();
+        s.expect(onAxis(Locator.text("Published"))).toExist();
+        s.expect(stageWord("verify")).toBeAbsent();
+        s.expect(Locator.text("Replay request")).toBeAbsent();
+        s.expect(Locator.text("Copy as cURL")).toBeAbsent();
+        s.expect(Locator.text("Replay delivery")).toExist();
+      }),
+  );
+  it.effect(
     "retrying: a row per stage with its word, a lane per delivery, and a countdown to the next attempt",
     () =>
       Effect.gen(function* () {

@@ -34,6 +34,7 @@ export const site = {
       title: "Using Durablehooks",
       pages: [
         "receiving",
+        "sending",
         "routing",
         "verifying-signatures",
         "deliveries",

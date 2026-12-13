@@ -34,7 +34,9 @@ export const summaryLine = (summary: ReceivedRequestSummary): string =>
   [
     summary.id,
     DateTime.formatIso(summary.receivedAt),
-    summary.method.padEnd(7),
+    summary.source?.startsWith("@")
+      ? "Outgoing to " + summary.source.slice(1)
+      : summary.method.padEnd(7),
     summary.query === "" ? summary.path : `${summary.path}?${summary.query}`,
     `${summary.bodySize}B`,
     summary.contentType ?? "-",

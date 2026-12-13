@@ -604,7 +604,12 @@ export const DeliveriesPageNoDeps = Html.component({
             hideBelow: "sm",
             class: cn(!wide && "hidden"),
           }).children(
-            delivery.source !== null && Badge(h).children(delivery.source),
+            delivery.source !== null &&
+              Badge(h).children(
+                delivery.source.startsWith("@")
+                  ? "Outgoing to " + delivery.source.slice(1)
+                  : delivery.source,
+              ),
             " ",
             Code(h, { class: cn("text-muted-foreground") }).children(
               Format.shortId(delivery.requestId),
