@@ -19,9 +19,8 @@
  *   failure a screen expects (a 401, a refusal) is a message or a query's
  *   `Failure` and is never one: a Command maps it to a message, and a
  *   query's result is only reported when its Cause holds a defect. Of a
- *   defect, its type, its message and its stack are sent (`errorOf`),
- *   with the component and the step it failed in, and the path without
- *   its keys. Never the Model, props, arguments or a query's result.
+ *   defect, only the component and step reach the wire. The local report
+ *   also scrubs the error and removes path keys. Never the Model, props, arguments or a query's result.
  */
 import type { MessageLog } from "@effect/ui";
 import { Cause } from "effect";

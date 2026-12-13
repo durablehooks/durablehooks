@@ -234,7 +234,8 @@ describe("every page", () => {
         const allowed =
           reference.startsWith("#") ||
           reference.startsWith("/") ||
-          ((path === "/terms" || path === "/privacy") && reference === "mailto:hello@durablehooks.com") ||
+          ((path === "/terms" || path === "/privacy") &&
+            reference === "mailto:hello@durablehooks.com") ||
           reference.startsWith(Links.repository);
         expect({ reference, allowed }).toEqual({ reference, allowed: true });
       }

@@ -81,6 +81,11 @@ const refuse = (
 ) => HttpServerResponse.json({ error }, { status, headers });
 
 export const make = <R>(options: {
+  /** A kept URL is permanently bound by environment ID, never by a reusable slug. */
+  readonly kept?: {
+    readonly environmentId: EnvironmentId;
+    readonly source: string;
+  };
   /** The environment an address names, if it names one. */
   readonly environmentAt: (
     address: string,
@@ -94,7 +99,9 @@ export const make = <R>(options: {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = new URL(request.url, "http://ingest");
 
-    const route = IngestRoute.parse(url.pathname);
+    const route = options.kept
+      ? Option.some({ address: "", path: "/" + options.kept.source })
+      : IngestRoute.parse(url.pathname);
     if (Option.isNone(route)) {
       return yield* refuse(404, "Not an ingest URL");
     }
@@ -109,7 +116,9 @@ export const make = <R>(options: {
       return yield* refuse(413, `Body exceeds ${maxBodyBytes} bytes`);
     }
 
-    const environmentId = yield* options.environmentAt(route.value.address);
+    const environmentId = options.kept
+      ? Option.some(options.kept.environmentId)
+      : yield* options.environmentAt(route.value.address);
     if (Option.isNone(environmentId)) {
       return yield* refuse(404, noEnvironment);
     }

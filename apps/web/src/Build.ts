@@ -287,6 +287,7 @@ export const build = async (options: Options = {}): Promise<Built> => {
     bundle({
       scripts: [
         `${source}/app/main.ts`,
+        ...(options.analytics?.trim() ? [`${source}/siteAnalytics.ts`] : []),
         `${source}/inbox.ts`,
         `${source}/quickstart.ts`,
         docsScript,

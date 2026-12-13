@@ -10,16 +10,12 @@
  *   never its search, its title, or the path itself. The `/device` screen's
  *   search holds a code, an invitation's path its identifier, and a
  *   source's path the name a person gave it.
- * - A person: their user id, never their address or name.
+ * - A random browser identifier after opt-in, independent of accounts.
  * - A Command run: its name and the tag of the message it ended with,
  *   never its arguments or the message's fields.
- * - An error: its type, its message and its stack, scrubbed of addresses'
- *   queries and of anything shaped like a key, and never a Model, props,
- *   arguments or a query's result.
+ * - A defect: the component and step only.
  *
- * And `sanitize` is what every event goes through last, whatever PostHog
- * added on its own: no address in it keeps a query or a fragment, and an
- * address of the dashboard's is its route's pattern.
+ * `outgoing` applies the wire allowlist after sanitizing SDK additions.
  */
 import { Option, Schema } from "effect";
 import { AppRoute, base } from "../routes.ts";
@@ -212,5 +208,46 @@ export const sanitize = <E extends Event>(event: E): E => {
     ...(event.$set_once === undefined
       ? {}
       : { $set_once: scrubValues(event.$set_once) }),
+  };
+};
+
+/** The SDK can add new properties between releases. Limit the actual wire
+ * payload to the event vocabulary and the fields needed by ingestion. */
+const allowed = new Set([
+  "token",
+  "distinct_id",
+  "$lib",
+  "$lib_version",
+  "$process_person_profile",
+  "command",
+  "result",
+  "outcome",
+  "route",
+  "route_pattern",
+  "ui_component",
+  "ui_failed_in",
+]);
+export const outgoing = <E extends Event & { uuid: string; timestamp?: Date }>(
+  input: E,
+) => {
+  const event = sanitize(input);
+  const properties = Object.fromEntries(
+    Object.entries(event.properties ?? {}).filter(
+      ([key, value]) =>
+        allowed.has(key) &&
+        (typeof value === "string" || typeof value === "boolean"),
+    ),
+  );
+  return {
+    uuid: event.uuid,
+    event: event.event,
+    ...(event.timestamp ? { timestamp: event.timestamp } : {}),
+    properties: {
+      ...properties,
+      $geoip_disable: true,
+      $process_person_profile: false,
+    },
+    $set: {},
+    $set_once: {},
   };
 };

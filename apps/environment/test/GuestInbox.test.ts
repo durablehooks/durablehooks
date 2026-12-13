@@ -1,4 +1,5 @@
 /** Expiry is an access boundary even if the object sleeps through its deadline. */
+import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { Clock, Context, Effect } from "effect";
@@ -37,5 +38,42 @@ it.effect(
       yield* resumed.alarm();
       expect((yield* storage.getMany(["inbox", "1"])).size).toBe(0);
       expect(ports.alarm()).toBeNull();
+    }),
+);
+
+it.effect(
+  "an inbox can be kept in exactly one environment, including after expiry and eviction",
+  () =>
+    Effect.gen(function* () {
+      const ports = ObjectPorts.make();
+      const storage = Context.get(ports.context, ObjectStorage);
+      const wake = GuestInboxCore.make(
+        storage,
+        Context.get(ports.context, AlarmStore),
+      );
+      const guest = yield* wake;
+      const first = EnvironmentId.local;
+      const second = EnvironmentId.EnvironmentId.make(
+        "env_00000000000000000000000001",
+      );
+      expect(yield* guest.claim(first)).toBe(false);
+      yield* guest.create();
+      yield* guest.capture("text/plain", "private");
+      const winners = yield* Effect.all(
+        [guest.claim(first), guest.claim(second)],
+        { concurrency: 2 },
+      );
+      expect(winners.filter(Boolean)).toHaveLength(1);
+      const winner = winners[0] ? first : second;
+      expect(yield* guest.claim(winner)).toBe(true);
+      expect(yield* guest.inspect()).toBeNull();
+      expect(yield* guest.capture("text/plain", "racing")).toBe(503);
+      yield* TestClock.adjust("1 hour");
+      ports.spendAlarm();
+      yield* (yield* wake).alarm();
+      expect((yield* storage.getMany(["inbox", "1"])).size).toBe(0);
+      const restored = yield* wake;
+      expect(yield* restored.target()).toBe(winner);
+      expect(yield* restored.claim(winners[0] ? second : first)).toBe(false);
     }),
 );

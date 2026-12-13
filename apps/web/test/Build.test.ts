@@ -170,7 +170,7 @@ describe("the build", () => {
     }
   });
 
-  test("with a token, puts PostHog in the dashboard's script alone", () => {
+  test("with a token, only the dashboard uses the SDK and the site offers consent", () => {
     const script = read(
       join(withAnalytics, Build.webDirectory, "assets"),
       "main.js",
@@ -178,6 +178,14 @@ describe("the build", () => {
     expect(script).toContain(token);
     expect(script).toContain("posthog");
 
+    const site = read(
+      join(withAnalytics, Build.webDirectory, "assets"),
+      "siteAnalytics.js",
+    );
+    expect(site).toContain(token);
+    expect(site).toContain("Allow analytics");
+    expect(site).toContain("site page viewed");
+    expect(site).not.toContain("posthog-js");
     const control = join(withAnalytics, Build.adminDirectory, "assets");
     for (const name of readdirSync(control)) {
       const file = read(control, name);

@@ -20,6 +20,15 @@ tests set. The API, ingest and admin Workers all read that switch.
   caches or instruments captures. CLI readers are stored per API. Neither
   grants tenant access. Only UTF-8 test bodies, content type and time are
   kept, for at most an hour, with no delivery or replay.
+  To keep a browser URL, `POST /inbox/claim` needs that same reader,
+  the displayed digest, the matching web origin and a signed-in session.
+  The API checks the reader against the address and requires
+  `Access.toManageEnvironment` at `POST /v1/guest-inbox/claim`.
+  The first claim before expiry binds the address permanently to one
+  environment ID. Retrying cannot change it. Reading stops immediately,
+  the expiry alarm removes the original test data and future POSTs use
+  normal ingest under a distinct source. Deleting the environment leaves
+  the address unusable, even if its slug is reused.
 - **The API.** Every endpoint in the tenant contract but one is behind the `Authentication`
   middleware in `packages/api`, which gives the handler a `Principal`:
   `Anyone` (sign-in

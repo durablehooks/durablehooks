@@ -3,7 +3,6 @@ title: Quickstart
 description: Connect a provider, verify its first webhook and see how your app responded.
 ---
 
-The hosted service is in preview, and signing up may require an invitation.
 [Sign in or create an account](/app/sign-up). To test a handler without an
 account, [start on localhost](/docs/local-development) or
 [use a coding agent](/docs/local-development#with-a-coding-agent).
@@ -16,6 +15,12 @@ Open the [dashboard](/app). If this is your first time, create an account
 and confirm your address with the six-digit code in your email. Your
 `Personal` workspace opens on **Activity**, with a **Capture URL** to
 copy: send it anything to see what arrives, before setting up a sender.
+
+Already have a [test inbox](/start)? Sign in from the same browser before
+the hour ends. Open **Activity** in the environment you want and choose
+**Keep this URL**. Leave the URL in your provider's settings. New webhooks
+count toward usage and appear under the source shown after you confirm.
+Earlier test requests stay private and expire on schedule.
 
 ### Choose a sender
 

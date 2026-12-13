@@ -38,6 +38,6 @@ it.effect("the owner reviews the rate before leaving for checkout", () =>
     s.expect(button("Continue to Polar")).toBeAbsent();
     s.click(button("Pro · $29/month")).expectNone();
     s.click(button("Continue to Polar")).expectExact(ManageBilling);
-    s.resolve(ManageBilling, { _tag: "Completed", message: "Opening Polar…" });
+    s.resolve(ManageBilling, { _tag: "CheckoutOpened" });
   }),
 );
