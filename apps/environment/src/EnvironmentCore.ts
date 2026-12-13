@@ -193,8 +193,10 @@
 import type { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
+import * as Actions from "@durablehooks/routing/domain/Actions";
 import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
+  bodyOf,
   EventConflict,
   Publication,
 } from "@durablehooks/routing/domain/Publication";
@@ -346,6 +348,7 @@ import {
   DispatchJobWire,
   EnvironmentGone,
   type EnvironmentRpc,
+  RouteOrigin,
   IssuePageWire,
   IssuesQueryWire,
   IssueWire,
@@ -653,15 +656,34 @@ const WebCrypto: Layer.Layer<
 ).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 
 /** Where a webhook from the source a path names goes, in this routing. */
-const targetsOf = (definition: RoutingDefinition, source: string | null) =>
+const targetsOf = (
+  definition: RoutingDefinition,
+  version: number,
+  source: string | null,
+) =>
   source !== null && isSourceName(source)
-    ? definition.targetsFor(source).map(deliveryTarget)
+    ? definition.targetsFor(source).map((t) => {
+        const route = Actions.publication(t.url);
+        if (!route) return deliveryTarget(t);
+        return {
+          ...deliveryTarget(t),
+          queuedVersion: version,
+          queuedSubscribers: definition
+            .subscribers(route.recipient, "github.notice")
+            .map((s) => s.destination),
+        };
+      })
     : [];
 
 /** What the object is given beside its ports, by the Cloudflare side. */
 export interface Options {
   /** The runtime's identifier of this object, said when it starts. */
   readonly objectId: string;
+  /** A bot-trusted source key may verify input but never sign deliveries. */
+  readonly botSource?: {
+    readonly environment: EnvironmentId;
+    readonly source: SourceName;
+  };
   /** Directory check for webhook admission and relay access. Open stacks have no directory. */
   readonly directoryAccess:
     | ((id: EnvironmentId) => Effect.Effect<boolean, PersistenceError>)
@@ -1019,12 +1041,20 @@ export const make = (options: Options) =>
       Destinations,
       Effect.map(Effect.service(Routing), (routing) =>
         Destinations.of({
-          find: (name) =>
+          find: (name, queuedUrl) =>
             routing.current.pipe(
               Effect.map(({ definition, endpointGenerations }) =>
                 Option.fromNullishOr(
                   isDestinationName(name) ? definition.target(name) : undefined,
                 ).pipe(
+                  // Follow ordinary URL corrections, but never turn a queued
+                  // HTTP send into a transformation or change its action.
+                  Option.filter(
+                    (target) =>
+                      target.url === queuedUrl ||
+                      (!Actions.internal(queuedUrl) &&
+                        !Actions.internal(target.url)),
+                  ),
                   Option.map((target) => ({
                     ...deliveryTarget(target),
                     endpointGeneration: name.includes(".")
@@ -1107,8 +1137,13 @@ export const make = (options: Options) =>
               }
               const { definition } = yield* routing.current;
               const source = request.source;
+              // Never turn a historical verdict into a fresh signature under
+              // the bot's current key, even if routing switches schemes.
+              const pinned =
+                options.botSource?.environment === id.value &&
+                options.botSource.source === source;
               const scheme =
-                source !== null && isSourceName(source)
+                !pinned && source !== null && isSourceName(source)
                   ? yield* schemeInForce(definition, source)
                   : undefined;
               const made = yield* signing.headers({
@@ -1587,7 +1622,7 @@ export const make = (options: Options) =>
         // Where this webhook goes, and who sends it there, is routing's
         // answer, taken as it stands now. Who sends each delivery is
         // fixed with it; where it goes is read again when it is sent.
-        const { definition } = yield* routing.current;
+        const { definition, version } = yield* routing.current;
         const named = sourceOf(incoming.path);
         const source = Option.getOrNull(named);
         // How routing says the source is verified, if it does.
@@ -1620,7 +1655,7 @@ export const make = (options: Options) =>
           source,
           // Held: sent nowhere. `Requests.receive` holds the line too,
           // whatever it is given.
-          targets: verdict?.held ? [] : targetsOf(definition, source),
+          targets: verdict?.held ? [] : targetsOf(definition, version, source),
           verification: verdict,
           test: options.test,
           receivedAt: options.receivedAt,
@@ -1644,7 +1679,7 @@ export const make = (options: Options) =>
     const judge =
       (environmentId: EnvironmentId) => (request: ReceivedRequest) =>
         Effect.gen(function* () {
-          const { definition } = yield* routing.current;
+          const { definition, version } = yield* routing.current;
           const source =
             request.source !== null && isSourceName(request.source)
               ? request.source
@@ -1672,7 +1707,7 @@ export const make = (options: Options) =>
                 );
           return {
             verification: verdict,
-            targets: targetsOf(definition, request.source),
+            targets: targetsOf(definition, version, request.source),
           };
         });
 
@@ -1815,7 +1850,7 @@ export const make = (options: Options) =>
             Effect.flatMap(encodeMeterHours),
           ),
         ),
-      publish: (environmentId: unknown, input: unknown) =>
+      publish: (environmentId: unknown, input: unknown, route?: unknown) =>
         published(
           refuseIfPurged(
             Effect.gen(function* () {
@@ -1823,33 +1858,91 @@ export const make = (options: Options) =>
                 yield* decodeEnvironmentId(environmentId),
               );
               const event = yield* decode(Publication)(input);
-              const { definition, endpointGenerations } =
+              const origin =
+                route === undefined
+                  ? undefined
+                  : yield* decode(RouteOrigin)(route);
+              const { definition, endpointGenerations, version } =
                 yield* routing.current;
-              const received = yield* requests.receive({
+              // New subscribers never inherit a transformation that was
+              // already queued when they joined, including reused names.
+              const matching = definition
+                .subscribers(event.recipient, event.type)
+                .filter(
+                  (target) =>
+                    !origin ||
+                    (origin.queuedSubscribers.includes(target.destination) &&
+                      (endpointGenerations?.[target.destination] ?? 0) <=
+                        origin.queuedVersion),
+                );
+              const routeKey = (approved: boolean) =>
+                JSON.stringify([
+                  approved ? "github-bot" : "github",
+                  event.recipient,
+                  event.id,
+                ]);
+              const publishKey = origin
+                ? routeKey(!!origin.approval)
+                : JSON.stringify([event.recipient, event.id]);
+              const prior =
+                origin && event.recipient === "team"
+                  ? { key: routeKey(!origin.approval), parent: origin.parent }
+                  : undefined;
+              const body = new TextEncoder().encode(bodyOf(event));
+              // Slack approval belongs to that subscriber alone. A bot
+              // refusal cannot prevent an independent HTTP delivery.
+              const subscribers =
+                origin && !origin.approval
+                  ? matching.filter((t) => !Actions.internal(t.url))
+                  : matching;
+              // A stale attempt may recover a committed receipt, never insert.
+              // The ordinary insert checks for duplicates in its transaction.
+              const publication = {
                 environmentId: id,
-                method: "POST",
+                method: "POST" as const,
                 path: "/@" + event.recipient,
                 query: "",
                 source: "@" + event.recipient,
-                publishKey: JSON.stringify([event.recipient, event.id]),
-                headers: { "content-type": "application/json" },
-                body: new TextEncoder().encode(
-                  JSON.stringify({
-                    id: event.id,
-                    type: event.type,
-                    data: event.data,
-                  }),
-                ),
-                targets: definition
-                  .subscribers(event.recipient, event.type)
-                  .map((target) => ({
-                    ...deliveryTarget(target),
-                    endpointGeneration:
-                      endpointGenerations?.[target.destination],
-                  })),
+                publishKey,
+                ...(prior ? { prior } : {}),
+                headers: {
+                  "content-type": "application/json",
+                  ...(origin === undefined
+                    ? {}
+                    : {
+                        "x-durablehooks-parent": origin.parent,
+                        ...(origin.approval
+                          ? { "x-durablehooks-approval": origin.approval }
+                          : {}),
+                      }),
+                },
+                body,
+                targets: subscribers.map((target) => ({
+                  ...deliveryTarget(target),
+                  endpointGeneration: endpointGenerations?.[target.destination],
+                })),
                 verification: null,
                 test: false,
-              });
+              };
+              const received = !origin
+                ? yield* requests.receive(publication)
+                : version !== origin.version || !subscribers.length
+                  ? yield* requests.publication(publishKey, body, prior)
+                  : yield* requests.receiveClaimed(publication, {
+                      parent: origin.parent,
+                      claimId: origin.claimId,
+                      deliveryId: origin.deliveryId,
+                      exclusive: subscribers
+                        .filter((t) => Actions.internal(t.url))
+                        .map((t) => t.destination),
+                    });
+              if (!received)
+                return yield* new EventConflict({
+                  message:
+                    matching.length && !subscribers.length
+                      ? "This webhook is not approved for Slack."
+                      : "Routing changed or no original subscriber matches.",
+                });
               if (received.duplicate === "conflict")
                 return yield* new EventConflict({
                   message:
@@ -1859,6 +1952,10 @@ export const make = (options: Options) =>
                 yield* counted;
                 yield* pruning.checkSize;
               }
+              if (received.sharedConflict)
+                return yield* new EventConflict({
+                  message: `HTTP content conflicts with an earlier event. Slack delivery recorded on ${received.request.id}.`,
+                });
               return yield* encodeReceived(received);
             }),
           ),
@@ -2172,8 +2269,12 @@ export const make = (options: Options) =>
               // Where the request goes now is routing's answer for the source
               // it came from, as for a webhook received now.
               const request = yield* requests.get(requestId);
-              const { definition } = yield* routing.current;
-              const targets = targetsOf(definition, request.source).filter(
+              const { definition, version } = yield* routing.current;
+              const targets = targetsOf(
+                definition,
+                version,
+                request.source,
+              ).filter(
                 (target) => only === null || target.destination === only,
               );
               const replayed = yield* replays.replayRequest(

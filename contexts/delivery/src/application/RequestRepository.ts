@@ -6,6 +6,7 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { RequestOrigin } from "../domain/RequestOrigin.ts";
 import type { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
+import type { ClaimId } from "../domain/ClaimId.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
@@ -23,9 +24,36 @@ import type {
 } from "../domain/Verification.ts";
 import type { LastFailure } from "./SourceVerdicts.ts";
 
+/** A route may publish only while it owns the incoming delivery. */
+export interface PublicationClaim {
+  readonly parent: RequestId;
+  readonly deliveryId: DeliveryId;
+  readonly claimId: ClaimId;
+  /** Targets covered only by this authority, never by the alternate key. */
+  readonly exclusive: readonly string[];
+}
+
+/** Two authorities may share subscribers for one logical event. */
+export interface PriorPublication {
+  readonly key: string;
+  readonly parent: RequestId;
+}
+
 export class RequestRepository extends Context.Service<
   RequestRepository,
   {
+    /** Read an already committed publication without admitting a new one. */
+    readonly publication: (
+      key: string,
+      prior?: PriorPublication,
+    ) => Effect.Effect<
+      | {
+          readonly request: ReceivedRequest;
+          readonly deliveries: ReadonlyArray<DeliveryId>;
+        }
+      | undefined,
+      PersistenceError
+    >;
     /**
      * Stores a new request, the deliveries it is owed, and the events that
      * record them. Either all of it is stored or none of it is: a request is
@@ -36,12 +64,18 @@ export class RequestRepository extends Context.Service<
       deliveries: ReadonlyArray<Delivery>,
       events: ReadonlyArray<DeliveryEvent>,
       publishKey?: string,
+      prior?: PriorPublication,
+      claim?: PublicationClaim,
     ) => Effect.Effect<
+      | "lost"
+      | {
+          readonly inserted: ReadonlyArray<Delivery>;
+          readonly sharedConflict: boolean;
+        }
       | {
           readonly request: ReceivedRequest;
           readonly deliveries: ReadonlyArray<DeliveryId>;
-        }
-      | undefined,
+        },
       PersistenceError
     >;
 

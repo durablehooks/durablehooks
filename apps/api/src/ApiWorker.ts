@@ -45,6 +45,8 @@
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
  */
+import * as Actions from "@durablehooks/routing/domain/Actions";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   Addresses,
@@ -77,6 +79,7 @@ import type { ConnectBody, ConnectTarget } from "@durablehooks/api/Connections";
 import * as RequestFields from "@durablehooks/api/RequestFields";
 import * as RequestSearch from "@durablehooks/api/RequestSearch";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
+import { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
 import { receivedOf } from "@durablehooks/api/TestEvents";
 import { timelineOf } from "@durablehooks/api/Timeline";
 import { detailOf, pageOf } from "@durablehooks/api/Verdicts";
@@ -922,6 +925,7 @@ export default ApiWorker.make(
       }),
     );
 
+    const actionConfig = yield* Actions.configured;
     const routing = HttpApiBuilder.group(Api, "routing", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
@@ -1043,7 +1047,18 @@ export default ApiWorker.make(
         return (
           handlers
             .handle("get", ({ params }) =>
-              onEnvironment(params, (object) => object.getRouting()),
+              onEnvironment(params, (object) =>
+                object.getRouting().pipe(
+                  Effect.map((current) =>
+                    actionConfig?.environment === params.environmentId
+                      ? new AppliedRouting({
+                          ...current,
+                          slackAction: actionConfig.action,
+                        })
+                      : current,
+                  ),
+                ),
+              ),
             )
             // Routing is plan-blind: a destination given more retries than
             // the workspace's plan allows is refused here, after access, as
@@ -1366,20 +1381,31 @@ export default ApiWorker.make(
           )
           .handle("test", ({ params, payload }) =>
             onEnvironment(params, (object) =>
-              object
-                .testEvent({
-                  source: params.source,
-                  headers: payload.headers ?? {
-                    "content-type": "application/json",
-                  },
-                  body: new TextEncoder().encode(payload.body),
-                  fault: payload.fault ?? null,
-                })
-                .pipe(
-                  Effect.flatMap((received) =>
-                    receivedOf(received, payload.fault ?? null),
-                  ),
-                ),
+              // Stored test headers would let a workspace reader reuse a
+              // bot-trusted signature over a body of their own choosing.
+              actionConfig?.environment === params.environmentId &&
+              actionConfig.action.source === params.source
+                ? Effect.fail(
+                    new TestEventRefused({
+                      source: params.source,
+                      message:
+                        "Use the sample preview in Routes. This source signs real GitHub notices only.",
+                    }),
+                  )
+                : object
+                    .testEvent({
+                      source: params.source,
+                      headers: payload.headers ?? {
+                        "content-type": "application/json",
+                      },
+                      body: new TextEncoder().encode(payload.body),
+                      fault: payload.fault ?? null,
+                    })
+                    .pipe(
+                      Effect.flatMap((received) =>
+                        receivedOf(received, payload.fault ?? null),
+                      ),
+                    ),
             ),
           );
       }),

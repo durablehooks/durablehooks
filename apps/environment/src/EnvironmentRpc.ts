@@ -92,14 +92,15 @@ import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFo
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
-import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Issue } from "@durablehooks/delivery/domain/Issue";
 import type { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import {
   Headers,
   ReceivedRequest,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
-import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { RequestTimeline } from "@durablehooks/delivery/domain/RequestTimeline";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -133,6 +134,18 @@ import type { RuntimeContext } from "alchemy";
 import type { TermsWire } from "./Terms.ts";
 import { type Effect, Schema } from "effect";
 
+/** Trusted dispatcher metadata, separate from the public event payload. */
+export const RouteOrigin = Schema.Struct({
+  parent: RequestId,
+  deliveryId: DeliveryId,
+  claimId: ClaimId,
+  queuedVersion: Schema.Int,
+  queuedSubscribers: Schema.Array(Schema.String),
+  approval: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  ),
+  version: Schema.Int,
+});
 export const ReceivedWire = Schema.toCodecJson(Received);
 export const RequestWire = Schema.toCodecJson(ReceivedRequest);
 export const RequestPageWire = Schema.toCodecJson(RequestPage);
@@ -283,6 +296,7 @@ export interface EnvironmentRpc {
   readonly publish: (
     environmentId: EnvironmentId,
     input: Publication,
+    origin?: typeof RouteOrigin.Type,
   ) => Call<
     typeof ReceivedWire,
     | EventConflict

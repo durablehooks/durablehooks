@@ -1,0 +1,1 @@
+ALTER TABLE `deliveries` ADD `publication_id` text;

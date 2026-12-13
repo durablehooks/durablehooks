@@ -44,7 +44,10 @@ import {
   RequestListItem,
   type RequestPage,
 } from "./RequestPage.ts";
-import { RequestRepository } from "./RequestRepository.ts";
+import {
+  RequestRepository,
+  type PublicationClaim,
+} from "./RequestRepository.ts";
 import { RetentionPolicy } from "./RetentionPolicy.ts";
 import { RetentionWakeup } from "./RetentionWakeup.ts";
 
@@ -64,6 +67,9 @@ export type IncomingRequest = typeof IncomingRequest.Type;
 export const ReceiveRequestInput = Schema.Struct({
   ...IncomingRequest.fields,
   publishKey: Schema.optionalKey(Schema.String),
+  prior: Schema.optionalKey(
+    Schema.Struct({ key: Schema.String, parent: RequestId.RequestId }),
+  ),
   /**
    * The source the path names, or `null` when it names none. Like the
    * targets, it is the caller's reading of the request: this context keeps
@@ -102,6 +108,7 @@ export class Received extends Schema.Class<Received>(
   "@durablehooks/delivery/Received",
 )({
   request: ReceivedRequestSummary,
+  sharedConflict: Schema.optionalKey(Schema.Boolean),
   duplicate: Schema.optionalKey(Schema.Literals(["same", "conflict"])),
   /**
    * The deliveries created for it, one per target, in the targets' order.
@@ -124,9 +131,39 @@ export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
   },
 ) {}
 
+const duplicate = (
+  previous: {
+    readonly request: ReceivedRequest;
+    readonly deliveries: ReadonlyArray<DeliveryId.DeliveryId>;
+  },
+  input: Uint8Array,
+) => {
+  const same = previous.request.hasBody(input);
+  return new Received({
+    request: previous.request.summary,
+    deliveries: previous.deliveries,
+    ...(previous.request.headers["x-durablehooks-shared-conflict"] === "1"
+      ? { sharedConflict: true }
+      : {}),
+    duplicate: same ? "same" : "conflict",
+  });
+};
+
+type IntakeError =
+  | PayloadTooLarge
+  | EnvironmentPaused
+  | AllowanceReached
+  | HeldNotKept
+  | PersistenceError;
+
 export class Requests extends Context.Service<
   Requests,
   {
+    readonly publication: (
+      key: string,
+      body: Uint8Array,
+      prior?: ReceiveRequestInput["prior"],
+    ) => Effect.Effect<Received | undefined, PersistenceError>;
     /**
      * Stores an incoming webhook with a delivery for each of its targets,
      * then hands the dispatcher's deliveries to the dispatch queue, and
@@ -151,14 +188,12 @@ export class Requests extends Context.Service<
      */
     readonly receive: (
       input: ReceiveRequestInput,
-    ) => Effect.Effect<
-      Received,
-      | PayloadTooLarge
-      | EnvironmentPaused
-      | AllowanceReached
-      | HeldNotKept
-      | PersistenceError
-    >;
+    ) => Effect.Effect<Received, IntakeError>;
+    /** A lost claim may read a receipt but cannot create one. */
+    readonly receiveClaimed: (
+      input: ReceiveRequestInput,
+      claim: PublicationClaim,
+    ) => Effect.Effect<Received | undefined, IntakeError>;
 
     /**
      * Whether a webhook would be taken now: `EnvironmentPaused` while the
@@ -229,6 +264,7 @@ export class Requests extends Context.Service<
 
       const receive = Effect.fn("Requests.receive")(function* (
         input: ReceiveRequestInput,
+        claim?: PublicationClaim,
       ) {
         yield* accepting({ test: input.test });
         const size = input.body.byteLength;
@@ -236,7 +272,13 @@ export class Requests extends Context.Service<
           return yield* new PayloadTooLarge({ size, limit: maxBodyBytes });
         }
 
-        const { targets, publishKey, receivedAt: given, ...received } = input;
+        const {
+          targets,
+          publishKey,
+          prior,
+          receivedAt: given,
+          ...received
+        } = input;
         const receivedAt = given ?? (yield* DateTime.now);
         const request = new ReceivedRequest({
           ...received,
@@ -274,7 +316,6 @@ export class Requests extends Context.Service<
           "durablehooks.environment.id": request.environmentId,
           "durablehooks.request.id": request.id,
           "durablehooks.request.body_size": size,
-          "durablehooks.request.deliveries": deliveries.length,
           "durablehooks.request.verification":
             request.verification?.status ?? "none",
           "durablehooks.request.held": request.held,
@@ -284,27 +325,27 @@ export class Requests extends Context.Service<
           RequestReceived.of(request),
           ...deliveries.map((delivery) => DeliveryCreated.of(delivery)),
         ];
-        const previous = yield* repository.add(
+        const stored = yield* repository.add(
           request,
           deliveries,
           events,
           publishKey,
+          prior,
+          claim,
         );
-        if (previous) {
-          const body = previous.request.body;
-          const same =
-            body.length === request.body.length &&
-            body.every((byte, i) => byte === request.body[i]);
-          return new Received({
-            request: previous.request.summary,
-            deliveries: previous.deliveries,
-            duplicate: same ? "same" : "conflict",
-          });
+        if (stored === "lost") return undefined;
+        if ("request" in stored) {
+          return duplicate(stored, request.body);
         }
+        const { inserted } = stored;
+        yield* Effect.annotateCurrentSpan(
+          "durablehooks.request.deliveries",
+          inserted.length,
+        );
 
         // The webhook is stored: from here on the sender must get a
         // success, so nothing that tells the senders may fail it.
-        yield* announce(deliveries);
+        yield* announce(inserted);
         // It ages out one day, and pruning is to be woken then. Nearly
         // always it already is, for an older request, and this touches
         // nothing. A wake-up that could not be asked for fails nothing:
@@ -317,7 +358,8 @@ export class Requests extends Context.Service<
 
         return new Received({
           request: request.summary,
-          deliveries: deliveries.map((delivery) => delivery.id),
+          ...(stored.sharedConflict ? { sharedConflict: true } : {}),
+          deliveries: inserted.map((delivery) => delivery.id),
         });
       });
 
@@ -479,7 +521,16 @@ export class Requests extends Context.Service<
       });
 
       return Requests.of({
-        receive,
+        publication: (key, body, prior) =>
+          repository
+            .publication(key, prior)
+            .pipe(Effect.map((prior) => prior && duplicate(prior, body))),
+        receiveClaimed: receive,
+        receive: (input) =>
+          receive(input).pipe(
+            Effect.map(Option.fromNullishOr),
+            Effect.map(Option.getOrThrow),
+          ),
         accepting,
         list,
         get,

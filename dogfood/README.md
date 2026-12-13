@@ -66,7 +66,7 @@ with 204. A test event checks connectivity without posting.
 | Optional `pull_request_review`               | Approvals and requests for changes from people, threaded by PR.                                                                                                                                       |
 | Optional `release`, `issues`, `star`, `fork` | Published releases, issues opened by people, new star totals and forks. Returning to a previous star total is silent.                                                                                 |
 
-[GitHub.ts](src/GitHub.ts) matches this repository's `ci.yml`, `deploy.yml`
+[GitHub.ts](../contexts/routing/src/domain/GitHub.ts) matches this repository's `ci.yml`, `deploy.yml`
 and `main`. Adjust these for another repository. Run duration includes
 workflow checks. A failed workflow may never have started the deployment.
 A green run on a new commit has a different run ID and does not close an

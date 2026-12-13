@@ -16,7 +16,7 @@ import {
 } from "effect";
 import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
-import { Ledger, lease } from "../src/Ledger.ts";
+import { Ledger, lease } from "@durablehooks/slack/Ledger";
 import * as Receiver from "../src/Receiver.ts";
 import { read } from "../src/Settings.ts";
 import * as Memory from "./Memory.ts";

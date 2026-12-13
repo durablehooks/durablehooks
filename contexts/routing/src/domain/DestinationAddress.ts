@@ -24,6 +24,7 @@
  * where it sends (apps/cli/src/SendTo.ts). Each refusal of an address that
  * could be the person's own says how to reach it that way.
  */
+import { internal } from "./Actions.ts";
 import { Config, Option, Schema } from "effect";
 import { RefusalKind } from "./RefusalKind.ts";
 import { InvalidDestination } from "../application/InvalidDestination.ts";
@@ -455,7 +456,7 @@ export const refusedDestination = (
   definition: RoutingDefinition,
 ): Option.Option<InvalidDestination> => {
   for (const [name, destination] of Object.entries(definition.destinations)) {
-    if (destination.via === "listen") {
+    if (destination.via === "listen" || internal(destination.url)) {
       continue;
     }
     const found = refusal(destination.url);

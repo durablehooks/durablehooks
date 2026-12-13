@@ -626,7 +626,7 @@ export const EnvironmentPageNoDeps = Html.component({
       item(screens.issues),
     );
     const directory = (
-      section: "sources" | "destinations" | "subscribers",
+      section: "sources" | "destinations" | "subscribers" | "routes",
       label: string,
       icon: typeof Icons.Route,
     ) =>
@@ -870,7 +870,15 @@ export const EnvironmentPageNoDeps = Html.component({
         requests: route._tag === "Requests" ? route : undefined,
       },
       slots: {
-        nav: [nav, receive, send, views],
+        nav: [
+          nav,
+          receive,
+          send,
+          SidebarSection(h, { heading: "Automate" }).children(
+            directory("routes", "Routes", Icons.Route),
+          ),
+          views,
+        ],
         settings,
         status: saysFreshness(route) && Freshness(h, freshness),
         // Every screen shows an address to post to: it waits for the API

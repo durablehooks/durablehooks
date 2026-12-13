@@ -47,6 +47,29 @@ tests set. The API, ingest and admin Workers all read that switch.
   subscriptions and idempotency within that environment. Only a destination
   signing secret is shared with its receiver. Public ingest cannot name the
   reserved outgoing origin or attach to a recipient endpoint.
+- **GitHub routes.** Routing reads and writes require the same environment
+  access as other destinations. The API returns the configured repository
+  and channel only to that environment. The dispatcher reads the stored
+  GitHub verdict, requires successful enforced verification and excludes
+  generated tests. It publishes only in the queue message’s own environment.
+  Only the internal RPC can attach the parent ID to an outgoing event.
+  A customer publish cannot supply this provenance. The dispatcher
+  independently verifies the raw GitHub body with the deployment's unique
+  webhook secret before reserving a bot receipt. It signs a separate
+  approval covering the environment, source, Slack target, parent ID and
+  outgoing body. Every post verifies that approval with the current secret,
+  even after the incoming request expires.
+  Changing a source secret cannot enroll a replacement. Bot receipts are
+  isolated from other transformations and application publications.
+  Generated test events on the designated source are refused because
+  readers can see their signatures. Forwarding preserves original provider
+  headers on that source even if routing changes the scheme. The source key
+  never signs historical deliveries. Destination signing is unchanged.
+  The local sample preview still works.
+  The Slack action checks
+  the environment, configured channel and repository, recipient, event type
+  and derived event ID. Its dedicated bot token stays in the dispatcher.
+  Operator notice credentials and settings are separate.
 - **Provider connections.** The dashboard, CLI and MCP can request a
   ten-minute approval link for an accessible environment. A session link
   belongs to its user. A key holder can propose a connection but cannot

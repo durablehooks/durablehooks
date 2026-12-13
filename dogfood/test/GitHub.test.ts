@@ -2,7 +2,7 @@
  * and that nothing a contributor writes reaches the message. */
 import { describe, expect, test } from "bun:test";
 import { Exit, Option, Schema } from "effect";
-import { notification, Repository } from "../src/GitHub.ts";
+import { notification, Repository } from "@durablehooks/routing/domain/GitHub";
 
 const REPO = Schema.decodeUnknownSync(Repository)("acme/widgets");
 const repository = { id: 77, full_name: "Acme/Widgets", stargazers_count: 41 };

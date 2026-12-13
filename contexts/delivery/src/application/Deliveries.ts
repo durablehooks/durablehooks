@@ -174,7 +174,7 @@ export class Deliveries extends Context.Service<
       /** How many retries routing gives a destination now, if it says. */
       const retriesOf = (delivery: Delivery) =>
         destinations
-          .find(delivery.destination)
+          .find(delivery.destination, delivery.url)
           .pipe(
             Effect.map((found) =>
               Option.isSome(found) &&
@@ -195,7 +195,10 @@ export class Deliveries extends Context.Service<
         delivery: Delivery,
         now: DateTime.Utc,
       ) {
-        const current = yield* destinations.find(delivery.destination);
+        const current = yield* destinations.find(
+          delivery.destination,
+          delivery.url,
+        );
         if (
           Option.isNone(current) ||
           current.value.endpointGeneration !== delivery.endpointGeneration ||
@@ -304,6 +307,8 @@ export class Deliveries extends Context.Service<
           new DispatchJob({
             ...(claimId === null ? {} : { claimId }),
             deliveryId: delivery.id,
+            queuedVersion: delivery.queuedVersion,
+            queuedSubscribers: delivery.queuedSubscribers,
             requestId: request.value.id,
             url: delivery.url,
             timeoutSeconds: delivery.timeoutSeconds,

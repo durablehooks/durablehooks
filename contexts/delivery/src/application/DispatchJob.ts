@@ -17,6 +17,8 @@ export class DispatchJob extends Schema.Class<DispatchJob>(
   "@durablehooks/delivery/DispatchJob",
 )({
   deliveryId: DeliveryId,
+  queuedVersion: Schema.optional(Schema.Int),
+  queuedSubscribers: Schema.optional(Schema.Array(Schema.String)),
   /** Absent only for senders or environments predating claim tracking. */
   claimId: Schema.optional(ClaimId),
   requestId: RequestId,

@@ -32,6 +32,7 @@ export const ApplyRoutingInput = Schema.Struct({
   definition: RoutingDefinition,
   /** A reviewed replacement also requires all verification secrets at commit. */
   expectedVersion: Schema.optional(Schema.Int),
+  protectAdditions: Schema.optionalKey(Schema.Boolean),
   /**
    * Apply it even if it leaves out what was added one at a time since a
    * definition was last applied whole, which it then removes.
@@ -197,7 +198,16 @@ export class Routing extends Context.Service<
               version: previous.version + 1,
               appliedAt,
               definition: input.definition,
-              added: Added.Added.none,
+              added:
+                input.protectAdditions &&
+                input.expectedVersion !== undefined &&
+                !input.force
+                  ? Added.protect(
+                      previous.added,
+                      previous.definition,
+                      input.definition,
+                    )
+                  : Added.Added.none,
             });
             const events = [
               new RoutingApplied({

@@ -9,7 +9,7 @@ import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { Context, Duration, Effect, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
-import { type Claim, Ledger, lease, Thread } from "../src/Ledger.ts";
+import { type Claim, Ledger, lease, Thread } from "@durablehooks/slack/Ledger";
 import * as Memory from "./Memory.ts";
 
 const key = JSON.stringify(["acme/widgets", "push:abc"]);

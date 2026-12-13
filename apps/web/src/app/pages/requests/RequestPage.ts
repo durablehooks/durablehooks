@@ -73,6 +73,7 @@
  * even when another delivery's failure would now be the first thing
  * wrong, until something else is chosen.
  */
+import * as Actions from "@durablehooks/routing/domain/Actions";
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import type { Timeline as TimelineData } from "@durablehooks/api/Timeline";
 import type { Lane } from "@durablehooks/delivery/domain/RequestTimeline";
@@ -1594,7 +1595,7 @@ export const RequestPageNoDeps = Html.component({
             .children("now sent to"),
         Code(h, { class: cn("truncate text-muted-foreground") })
           .attr("title", address.url)
-          .children(address.url),
+          .children(Actions.describe(address.url)),
       );
 
     /** The Route stage's detail: where routing sent it, or why nowhere. */
@@ -1729,6 +1730,14 @@ export const RequestPageNoDeps = Html.component({
                   (one) => one.attemptId === attempt.attemptId,
                 ),
             );
+      const outcome = AsyncResult.isSuccess(h.queries.attempt)
+        ? h.queries.attempt.value.attempt.outcome
+        : undefined;
+      const child =
+        outcome?._tag === "Responded" &&
+        Actions.publication(Words.sentTo(lane, found.attempt) ?? "")
+          ? Json.text(outcome.bodyExcerpt)
+          : null;
       return [
         // Keyed by its delivery, not the attempt: a replay's new attempt
         // becomes the one chosen, and a card drawn anew would take the
@@ -1739,6 +1748,19 @@ export const RequestPageNoDeps = Html.component({
           detail: h.queries.attempt,
           showHeaders: RequestPageMessage.ClickedPane({ pane: "headers" }),
           actions: [
+            Schema.is(RequestId)(child) &&
+              h.a
+                .class(buttonVariants({ variant: "outline", size: "sm" }))
+                .attr(
+                  "href",
+                  href(
+                    AppRoute.Requests({
+                      params: { environmentId },
+                      search: { origin: "outgoing", request: child },
+                    }),
+                  ),
+                )
+                .children("View outgoing event"),
             cancelButton(lane),
             Button(h, {
               // A failed delivery's replay is what to do here, so it is the
@@ -1942,6 +1964,40 @@ export const RequestPageNoDeps = Html.component({
 
       return [
         ...head,
+        !outgoing &&
+          request.verification?.scheme === "github" &&
+          request.source &&
+          h.a
+            .key("route-link")
+            .class(buttonVariants({ variant: "outline", size: "sm" }))
+            .attr(
+              "href",
+              href(
+                AppRoute.Connections({
+                  params: { environmentId },
+                  search: { section: "routes", q: request.source },
+                }),
+              ),
+            )
+            .children("Create route"),
+        outgoing &&
+          Schema.is(RequestId)(request.headers["x-durablehooks-parent"]) &&
+          h.a
+            .key("parent-link")
+            .class(buttonVariants({ variant: "outline", size: "sm" }))
+            .attr(
+              "href",
+              href(
+                AppRoute.Requests({
+                  params: { environmentId },
+                  search: {
+                    origin: "incoming",
+                    request: request.headers["x-durablehooks-parent"],
+                  },
+                }),
+              ),
+            )
+            .children("View incoming event"),
         // Keyed, as they come and go: what follows them is then never drawn
         // anew.
         model.replayError !== null &&

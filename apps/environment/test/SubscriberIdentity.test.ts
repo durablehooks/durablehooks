@@ -1,8 +1,10 @@
 /** Hold an attempt across a routing change to exercise retry and replay identity. */
 import { standardVerifies } from "./support/Signatures.ts";
+import { TestClock } from "effect/testing";
+import { claimLease } from "@durablehooks/delivery/domain/Delivery";
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Latch, Redacted, Schema } from "effect";
+import { Effect, Latch, Option, Redacted, Schema } from "effect";
 import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Publication } from "@durablehooks/routing/domain/Publication";
 import * as Destinations from "./support/Destinations.ts";
@@ -225,3 +227,411 @@ for (const check of ["retries", "issues"] as const) {
     }),
   );
 }
+
+const notice = Schema.decodeUnknownSync(Publication)({
+  recipient: "team",
+  id: "github:123",
+  type: "github.notice",
+  data: {},
+});
+const routesFor = (extra: Record<string, unknown> = {}) =>
+  routing({
+    destinations: {
+      app: { url: "https://actions.invalid/github/team/all" },
+      "team.main": { url: urlOf("main"), events: ["github.notice"] },
+      ...extra,
+    },
+    connections: [{ source: "github", destination: "app" }],
+  });
+const subscribed = routesFor();
+const mixed = routesFor({
+  "team.slack": {
+    url: "https://actions.invalid/slack/C0123456789/acme/widgets",
+    events: ["github.notice"],
+  },
+});
+const approval = "a".repeat(64);
+const claim = Effect.fnUntraced(function* (h: ObjectHarness.ObjectHarness) {
+  const [id] = (yield* h.receive("/github")).deliveries;
+  if (!id) throw new Error("expected transformation");
+  const job = Option.getOrThrow(yield* h.client.claimDelivery(id));
+  if (!job.claimId || job.queuedVersion === undefined || !job.queuedSubscribers)
+    throw new Error("missing claimed route");
+  return {
+    deliveryId: job.deliveryId,
+    claimId: job.claimId,
+    parent: job.requestId,
+    version: job.queuedVersion,
+    queuedVersion: job.queuedVersion,
+    queuedSubscribers: job.queuedSubscribers,
+  };
+});
+
+it.effect(
+  "a native route cannot reserve an ID without a subscriber or on stale routing",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(subscribed);
+      const origin = yield* claim(h);
+      for (const invalid of [
+        { ...origin, queuedSubscribers: [] },
+        { ...origin, version: 0 },
+      ]) {
+        expect(
+          (yield* Effect.flip(h.client.publish(notice, invalid)))._tag,
+        ).toBe("EventConflict");
+      }
+      expect((yield* h.client.publish(notice, origin)).deliveries).toHaveLength(
+        1,
+      );
+    }),
+);
+
+it.effect("an expired transformation cannot decide the replay's fan-out", () =>
+  Effect.gen(function* () {
+    const h = yield* ObjectHarness.make();
+    yield* h.client.applyRouting(subscribed);
+    const old = yield* claim(h);
+    yield* TestClock.adjust(claimLease);
+    expect((yield* Effect.flip(h.client.publish(notice, old)))._tag).toBe(
+      "EventConflict",
+    );
+    const { version } = yield* h.client.applyRouting(
+      routesFor({
+        "team.new": { url: urlOf("new"), events: ["github.notice"] },
+      }),
+    );
+    yield* h.client.replayRequest(old.parent, null, "anyone");
+    const next = Option.getOrThrow(
+      yield* h.client.claimDelivery(old.deliveryId),
+    );
+    if (!next.claimId || !next.queuedSubscribers)
+      throw new Error("missing replay claim");
+    expect(
+      (yield* Effect.flip(h.client.publish(notice, { ...old, version })))._tag,
+    ).toBe("EventConflict");
+    const fresh = yield* h.client.publish(notice, {
+      ...old,
+      version,
+      queuedVersion: version,
+      claimId: next.claimId,
+      queuedSubscribers: next.queuedSubscribers,
+    });
+    expect(fresh.deliveries).toHaveLength(2);
+    expect((yield* h.client.publish(notice, old)).request.id).toBe(
+      fresh.request.id,
+    );
+  }),
+);
+
+it.effect("an application cannot claim a verified publication's receipt", () =>
+  Effect.gen(function* () {
+    const h = yield* ObjectHarness.make();
+    const app = yield* h.client.publish(notice);
+    expect(app.deliveries).toHaveLength(0);
+    yield* h.client.applyRouting(subscribed);
+    const send = h.client.publish(notice, yield* claim(h));
+    const native = yield* send;
+    expect(native.request.id).not.toBe(app.request.id);
+    expect(native.deliveries).toHaveLength(1);
+    expect((yield* send).request.id).toBe(native.request.id);
+    expect((yield* h.client.publish(notice)).request.id).toBe(app.request.id);
+  }),
+);
+
+it.effect(
+  "a committed route returns its receipt after removal but queued work cannot reach a replacement",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(subscribed);
+      const origin = yield* claim(h);
+      const original = yield* h.client.publish(notice, origin);
+      const approved = { ...(yield* claim(h)), approval };
+      const dedicated = yield* h.client.publish(notice, approved);
+      expect(dedicated.request.id).toBe(original.request.id);
+      const removed = yield* h.client.applyRouting(
+        routing({ destinations: {}, connections: [] }),
+        true,
+      );
+      expect(
+        (yield* h.client.publish(notice, {
+          ...approved,
+          version: removed.version,
+        })).request.id,
+      ).toBe(original.request.id);
+      const retry = yield* h.client.publish(notice, {
+        ...origin,
+        version: removed.version,
+      });
+      expect(retry.request.id).toBe(original.request.id);
+      expect(retry.deliveries).toEqual(original.deliveries);
+      const next = yield* h.client.applyRouting(subscribed);
+      const later = { ...notice, id: "github:456" };
+      expect(
+        (yield* Effect.flip(
+          h.client.publish(later, { ...origin, version: next.version }),
+        ))._tag,
+      ).toBe("EventConflict");
+      expect(
+        (yield* h.client.publish(later, yield* claim(h))).deliveries,
+      ).toHaveLength(1);
+    }),
+);
+
+it.effect("broadening a subscriber filter does not admit a queued notice", () =>
+  Effect.gen(function* () {
+    const h = yield* ObjectHarness.make();
+    const routes = (topic: string) =>
+      routing({
+        destinations: {
+          app: { url: "https://actions.invalid/github/team/all" },
+          "team.main": { url: urlOf("main"), events: [topic] },
+        },
+        connections: [{ source: "github", destination: "app" }],
+      });
+    const first = yield* h.client.applyRouting(routes("invoice.paid"));
+    const received = yield* h.receive("/github");
+    const [id] = received.deliveries;
+    if (!id) throw new Error("expected transformation");
+    const next = yield* h.client.applyRouting(routes("github.notice"));
+    const job = Option.getOrThrow(yield* h.client.claimDelivery(id));
+    expect(job.queuedVersion).toBe(first.version);
+    expect(job.queuedSubscribers).toEqual([]);
+    if (
+      !job.claimId ||
+      job.queuedVersion === undefined ||
+      !job.queuedSubscribers
+    )
+      throw new Error("missing subscriber snapshot");
+    const result = yield* Effect.result(
+      h.client.publish(notice, {
+        parent: job.requestId,
+        claimId: job.claimId,
+        deliveryId: job.deliveryId,
+        version: next.version,
+        queuedVersion: job.queuedVersion,
+        queuedSubscribers: job.queuedSubscribers,
+      }),
+    );
+    expect(result._tag).toBe("Failure");
+  }),
+);
+
+it.effect(
+  "a replay after bot key rotation recovers the same parent's receipt",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(mixed);
+      const origin = yield* claim(h);
+      const first = yield* h.client.publish(notice, { ...origin, approval });
+      expect(first.deliveries).toHaveLength(2);
+      for (const retry of [origin, yield* claim(h)]) {
+        expect((yield* h.client.publish(notice, retry)).request.id).toBe(
+          first.request.id,
+        );
+      }
+    }),
+);
+
+it.effect(
+  "later Slack approval adds only Slack and keeps the HTTP receipt",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(mixed);
+      const origin = yield* claim(h);
+      const result = yield* h.client.publish(notice, origin);
+      const targets = (id: typeof result.request.id) =>
+        h.client
+          .requestDeliveries(id)
+          .pipe(Effect.map((rows) => rows.map((d) => d.delivery.destination)));
+      expect(yield* targets(result.request.id)).toEqual(["team.main"]);
+      const approved = { ...(yield* claim(h)), approval };
+      // An earlier HTTP-only receipt cannot acknowledge new Slack work.
+      expect(
+        (yield* Effect.flip(
+          h.client.publish(notice, { ...approved, version: 0 }),
+        ))._tag,
+      ).toBe("EventConflict");
+      const second = yield* h.client.publish(notice, approved);
+      expect(second.deliveries).toHaveLength(1);
+      expect(yield* targets(second.request.id)).toEqual(["team.slack"]);
+      expect(
+        (yield* h.client.publish(notice, { ...origin, approval })).request.id,
+      ).toBe(result.request.id);
+      expect((yield* h.client.publish(notice, approved)).request.id).toBe(
+        second.request.id,
+      );
+      expect(
+        (yield* Effect.flip(
+          h.client.publish(
+            { ...notice, id: "github:refused" },
+            { ...origin, queuedSubscribers: ["team.slack"] },
+          ),
+        ))._tag,
+      ).toBe("EventConflict");
+    }),
+);
+
+it.effect(
+  "different content cannot claim shared HTTP work while adding Slack",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(mixed);
+      const earlier = yield* h.client.publish(notice, yield* claim(h));
+      const approved = { ...(yield* claim(h)), approval };
+      const other = { ...notice, data: { text: "changed" } };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(
+          (yield* Effect.flip(h.client.publish(other, approved)))._tag,
+        ).toBe("EventConflict");
+      }
+      const events = (yield* h.client.listRequests({ limit: 50 })).items.filter(
+        (r) => r.source === "@team",
+      );
+      expect(events).toHaveLength(2);
+      const child = events.find((r) => r.id !== earlier.request.id);
+      if (!child) throw new Error("missing approved event");
+      expect(
+        (yield* h.client.requestDeliveries(child.id)).map(
+          (d) => d.delivery.destination,
+        ),
+      ).toEqual(["team.slack"]);
+      expect(
+        (yield* h.client.getRequest(child.id)).headers[
+          "x-durablehooks-approval"
+        ],
+      ).toBe(approval);
+    }),
+);
+
+for (const change of ["add", "replace"] as const) {
+  it.effect(
+    "a shared receipt covers only recorded endpoint generations on " + change,
+    () =>
+      Effect.gen(function* () {
+        const h = yield* ObjectHarness.make();
+        yield* h.client.applyRouting(mixed);
+        const first = yield* h.client.publish(notice, {
+          ...(yield* claim(h)),
+          approval,
+        });
+        expect(first.deliveries).toHaveLength(2);
+        if (change === "replace") {
+          yield* h.client.applyRouting(
+            routing({ destinations: {}, connections: [] }),
+            true,
+          );
+        }
+        const name = change === "add" ? "team.new" : "team.main";
+        yield* h.client.applyRouting(
+          routesFor({
+            [name]: { url: urlOf("new"), events: ["github.notice"] },
+          }),
+          true,
+        );
+        const next = yield* claim(h);
+        const result = yield* h.client.publish(notice, next);
+        expect(
+          (yield* h.client.requestDeliveries(result.request.id)).map(
+            (d) => d.delivery.destination,
+          ),
+        ).toEqual([name]);
+        expect((yield* h.client.publish(notice, next)).request.id).toBe(
+          result.request.id,
+        );
+      }),
+  );
+}
+
+it.effect(
+  "a queued HTTP delivery cannot become a Slack post on a URL edit",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(subscribed);
+      const approved = { ...(yield* claim(h)), approval };
+      const [id] = (yield* h.client.publish(notice, approved)).deliveries;
+      if (!id) throw new Error("missing HTTP delivery");
+      const slack = "https://actions.invalid/slack/C0123456789/acme/widgets";
+      const { version } = yield* h.client.applyRouting(
+        routesFor({ "team.main": { url: slack, events: ["github.notice"] } }),
+        true,
+      );
+      expect(Option.getOrThrow(yield* h.client.claimDelivery(id)).url).toBe(
+        urlOf("main"),
+      );
+      expect(
+        (yield* Effect.flip(
+          h.client.publish(
+            { ...notice, id: "github:old" },
+            { ...approved, version },
+          ),
+        ))._tag,
+      ).toBe("EventConflict");
+      const [next] = (yield* h.client.publish(
+        { ...notice, id: "github:new" },
+        { ...(yield* claim(h)), approval },
+      )).deliveries;
+      if (!next) throw new Error("missing Slack delivery");
+      expect(Option.getOrThrow(yield* h.client.claimDelivery(next)).url).toBe(
+        slack,
+      );
+    }),
+);
+
+it.effect(
+  "an unrelated HTTP receipt cannot block a Slack-only publication",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(subscribed);
+      yield* h.client.publish(notice, yield* claim(h));
+      yield* h.client.applyRouting(
+        routesFor({
+          "team.main": { url: urlOf("main"), events: ["invoice.paid"] },
+          "team.slack": mixed.destinations["team.slack"],
+        }),
+      );
+      const approved = { ...(yield* claim(h)), approval };
+      const other = { ...notice, data: { text: "enrolled" } };
+      const result = yield* h.client.publish(other, approved);
+      expect(
+        (yield* h.client.requestDeliveries(result.request.id)).map(
+          (d) => d.delivery.destination,
+        ),
+      ).toEqual(["team.slack"]);
+      expect((yield* h.client.publish(other, approved)).request.id).toBe(
+        result.request.id,
+      );
+    }),
+);
+
+it.effect(
+  "a second approved input retains its own receipt after approval is removed",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(
+        routesFor({
+          "team.main": { url: urlOf("main"), events: ["invoice.paid"] },
+          "team.slack": mixed.destinations["team.slack"],
+        }),
+      );
+      const first = yield* h.client.publish(notice, {
+        ...(yield* claim(h)),
+        approval,
+      });
+      const second = yield* claim(h);
+      expect(
+        (yield* h.client.publish(notice, { ...second, approval })).request.id,
+      ).toBe(first.request.id);
+      expect((yield* h.client.publish(notice, second)).request.id).toBe(
+        first.request.id,
+      );
+    }),
+);

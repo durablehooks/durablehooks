@@ -10,7 +10,7 @@
 import { expect } from "bun:test";
 import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { it } from "@durablehooks/testing/it";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import * as Destinations from "./support/Destinations.ts";
 import * as ObjectHarness from "./support/ObjectHarness.ts";
 import { routing, routingTo, urlOf } from "./support/Routes.ts";
@@ -178,3 +178,71 @@ it.effect(
       expect(batch.next).toBeNull();
     }),
 );
+
+it.effect(
+  "request replay replaces a former HTTP target's missing subscriber snapshot",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(routingTo({ app: urlOf("app") }, "github"));
+      h.destinations.answer(urlOf("app"), Destinations.ok);
+      const received = yield* h.receive("/github");
+      const [id] = received.deliveries;
+      if (!id) throw new Error("no delivery");
+      yield* h.settled(id);
+      const current = yield* h.client.applyRouting(
+        routing({
+          destinations: {
+            app: { url: "https://actions.invalid/github/team/all" },
+            "team.main": { url: urlOf("main"), events: ["github.notice"] },
+          },
+          connections: [{ source: "github", destination: "app" }],
+        }),
+      );
+      yield* h.client.replayRequest(received.request.id, null, "anyone");
+      const { delivery } = yield* h.client.getDelivery(id);
+      expect(delivery.queuedVersion).toBe(current.version);
+      expect(delivery.queuedSubscribers).toEqual(["team.main"]);
+    }),
+);
+
+const native = "https://actions.invalid/github/team/all";
+for (const [from, to] of [
+  [native, urlOf("replacement")],
+  [urlOf("original"), native],
+  [native, "https://actions.invalid/github/team/issues"],
+] as const) {
+  it.effect(
+    "queued incoming work keeps its action across an edit from " +
+      from +
+      " to " +
+      to,
+    () =>
+      Effect.gen(function* () {
+        const h = yield* ObjectHarness.make();
+        const routes = (url: string) => routingTo({ app: url }, "github");
+        yield* h.client.applyRouting(routes(from));
+        const [id] = (yield* h.receive("/github")).deliveries;
+        if (!id) throw new Error("missing delivery");
+        const replayed = yield* h.receive("/github");
+        yield* h.client.applyRouting(routes(to));
+        yield* h.client.replayRequest(replayed.request.id, null, "anyone");
+        const [replayId] = replayed.deliveries;
+        if (!replayId) throw new Error("missing replay");
+        const job = Option.getOrThrow(yield* h.client.claimDelivery(replayId));
+        expect(job.url).toBe(to);
+        expect(job.queuedVersion !== undefined).toBe(
+          to.startsWith("https://actions.invalid/"),
+        );
+        expect(Option.getOrThrow(yield* h.client.claimDelivery(id)).url).toBe(
+          from,
+        );
+        const fresh = yield* h.receive("/github");
+        const [next] = fresh.deliveries;
+        if (!next) throw new Error("missing new delivery");
+        expect(Option.getOrThrow(yield* h.client.claimDelivery(next)).url).toBe(
+          to,
+        );
+      }),
+  );
+}

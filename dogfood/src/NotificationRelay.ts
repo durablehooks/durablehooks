@@ -3,7 +3,10 @@
 import { createHash } from "node:crypto";
 import type { Key } from "@durablehooks/signatures/domain/Key";
 import { DateTime, Effect, Option, Redacted, Schema } from "effect";
-import { notification, Notification } from "./GitHub.ts";
+import {
+  notification,
+  Notification,
+} from "@durablehooks/routing/domain/GitHub";
 import { announce } from "./Receiver.ts";
 import { Settings, standard } from "./Settings.ts";
 

@@ -5,7 +5,11 @@ import { Schema } from "effect";
 import { RoutingDefinition } from "./RoutingDefinition.ts";
 
 export const RoutingWrite = Schema.Union([
-  Schema.Struct({ expectedVersion: Schema.Int, definition: RoutingDefinition }),
+  Schema.Struct({
+    expectedVersion: Schema.Int,
+    protectAdditions: Schema.optionalKey(Schema.Boolean),
+    definition: RoutingDefinition,
+  }),
   RoutingDefinition,
 ]);
 export type RoutingWrite = typeof RoutingWrite.Type;

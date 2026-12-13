@@ -19,7 +19,11 @@
  * stored body and headers, for a bounded handful of rows at a time.
  */
 import type { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
-import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
+import {
+  RequestRepository,
+  type PriorPublication,
+  type PublicationClaim,
+} from "@durablehooks/delivery/application/RequestRepository";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import {
@@ -58,8 +62,16 @@ import {
   VerificationStatus,
 } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
-import { DateTime, Duration, Effect, Layer, Option, Schema } from "effect";
+import { and, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
+import {
+  Clock,
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
@@ -614,13 +626,85 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* Database;
 
+    const receipt = Effect.fnUntraced(function* (
+      tx: Pick<Database["Service"], "select">,
+      publishKey: string,
+      prior?: PriorPublication,
+    ) {
+      // Check the same input first, even if another input already owns
+      // the current namespace. Both lookups use the unique key index.
+      const [alternate] = prior
+        ? yield* tx
+            .select()
+            .from(requests)
+            .where(eq(requests.publishKey, prior.key))
+            .limit(1)
+        : [];
+      const [primary] = yield* tx
+        .select()
+        .from(requests)
+        .where(eq(requests.publishKey, publishKey))
+        .limit(1);
+      // A redelivery can have accepted either receipt before its approval
+      // changed. Recover that decision even if both keys now exist.
+      const links =
+        prior && (alternate || primary)
+          ? yield* tx
+              .select({ id: deliveries.publicationId })
+              .from(deliveries)
+              .where(eq(deliveries.requestId, prior.parent))
+          : [];
+      const belongs = (row: typeof primary) =>
+        !!row &&
+        !!prior &&
+        (row.headers["x-durablehooks-parent"] === prior.parent ||
+          links.some((link) => link.id === row.id));
+      const existing = belongs(alternate) ? alternate : (primary ?? alternate);
+      if (existing) {
+        const bound = belongs(existing);
+        const row = yield* decodeRequestRow(existing);
+        const previous = yield* tx
+          .select({
+            id: deliveries.id,
+            destination: deliveries.destination,
+            generation: deliveries.endpointGeneration,
+          })
+          .from(deliveries)
+          .where(eq(deliveries.requestId, row.id))
+          .orderBy(deliveries.id);
+        return {
+          bound,
+          sharedOnly: !primary && !bound,
+          covered: new Map(previous.map((d) => [d.destination, d.generation])),
+          request: new ReceivedRequest({
+            ...row,
+            verification: yield* verificationOf(row),
+          }),
+          deliveries: yield* Schema.decodeUnknownEffect(
+            Schema.Array(DeliveryId),
+          )(previous.map((item) => item.id)),
+        };
+      }
+    });
+    const publication = Effect.fn("RequestRepository.publication")(function* (
+      key: string,
+      prior?: PriorPublication,
+    ) {
+      const found = yield* db.transaction((tx) => receipt(tx, key, prior));
+      // Only a fresh routing decision can say whether a different
+      // parent's shared receipt covers all currently authorized targets.
+      return prior && !found?.bound ? undefined : found;
+    }, failAs("RequestRepository.publication"));
+
     const add = Effect.fn("RequestRepository.add")(function* (
       request: ReceivedRequest,
-      owed: ReadonlyArray<Delivery>,
+      proposed: ReadonlyArray<Delivery>,
       events: ReadonlyArray<DeliveryEvent>,
       publishKey?: string,
+      prior?: PriorPublication,
+      claim?: PublicationClaim,
     ) {
-      const logRows = yield* ChangeLog.rows(events, {
+      const proposedRows = yield* ChangeLog.rows(events, {
         encode: encodeEvent,
         subjectId,
       });
@@ -629,28 +713,55 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           // Serialized with the insert. A concurrent retry must neither enqueue
           // nor meter again, even if subscriptions changed in the meantime.
-          if (publishKey !== undefined) {
-            const [existing] = yield* tx
-              .select()
-              .from(requests)
-              .where(eq(requests.publishKey, publishKey))
-              .limit(1);
-            if (existing) {
-              const row = yield* decodeRequestRow(existing);
-              const previous = yield* tx
-                .select({ id: deliveries.id })
-                .from(deliveries)
-                .where(eq(deliveries.requestId, row.id))
-                .orderBy(deliveries.id);
-              return {
-                request: new ReceivedRequest({
-                  ...row,
-                  verification: yield* verificationOf(row),
-                }),
-                deliveries: yield* Schema.decodeUnknownEffect(
-                  Schema.Array(DeliveryId),
-                )(previous.map((item) => item.id)),
-              };
+          const existing =
+            publishKey === undefined
+              ? undefined
+              : yield* receipt(tx, publishKey, prior);
+          if (existing && (!prior || !claim || existing.bound)) return existing;
+          // A same-key duplicate still needs a durable link for this
+          // input. A different authority can conflict on shared HTTP work
+          // but cannot reserve the exclusive action's ID.
+          const mismatch = existing && !existing.request.hasBody(request.body);
+          if (mismatch && (!existing.sharedOnly || !claim?.exclusive.length))
+            return existing;
+          const owed = existing
+            ? proposed.filter(
+                (d) =>
+                  existing.sharedOnly &&
+                  (claim?.exclusive.includes(d.destination) ||
+                    (!mismatch &&
+                      existing.covered.get(d.destination) !==
+                        (d.endpointGeneration ?? null))),
+              )
+            : proposed;
+          const sharedConflict = !!mismatch && owed.length < proposed.length;
+          const subjects = existing
+            ? new Set<string>([request.id, ...owed.map((d) => d.id)])
+            : undefined;
+          const logRows = subjects
+            ? proposedRows.filter((row) => subjects.has(row.subjectId))
+            : proposedRows;
+          if (claim) {
+            const now = yield* Clock.currentTimeMillis;
+            const [owner] = yield* tx
+              .select({ id: deliveries.id })
+              .from(deliveries)
+              .where(
+                and(
+                  eq(deliveries.id, claim.deliveryId),
+                  eq(deliveries.requestId, claim.parent),
+                  eq(deliveries.status, "pending"),
+                  eq(deliveries.lastClaim, claim.claimId),
+                  gt(deliveries.claimedUntil, now),
+                ),
+              );
+            if (!owner) return "lost" as const;
+            if (existing && !owed.length) {
+              yield* tx
+                .update(deliveries)
+                .set({ publicationId: existing.request.id })
+                .where(eq(deliveries.id, claim.deliveryId));
+              return existing;
             }
           }
           yield* tx.insert(requests).values({
@@ -662,7 +773,9 @@ export const layer = Layer.effect(
             path: request.path,
             query: request.query,
             source: request.source,
-            headers: request.headers,
+            headers: sharedConflict
+              ? { ...request.headers, "x-durablehooks-shared-conflict": "1" }
+              : request.headers,
             contentType: request.headers["content-type"] ?? null,
             bodySize: request.body.byteLength,
             deliveryCount: owed.length,
@@ -683,7 +796,7 @@ export const layer = Layer.effect(
               .onConflictDoUpdate(metered.onConflict);
           }
           // A request may be routed to more destinations than one
-          // statement can store: each delivery's row binds 19 values.
+          // statement can store. Size each batch from the current schema.
           yield* BoundParameters.insertAll(
             deliveries,
             owed.map(deliveryRow),
@@ -692,6 +805,7 @@ export const layer = Layer.effect(
           yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
             tx.insert(changeLog).values(run),
           );
+          return { inserted: owed, sharedConflict };
         }),
       );
     }, failAs("RequestRepository.add"));
@@ -970,6 +1084,7 @@ export const layer = Layer.effect(
     }, failAs("RequestRepository.remaining"));
 
     return RequestRepository.of({
+      publication,
       add,
       list,
       fields,

@@ -11,6 +11,7 @@
     "@alchemy.run/drizzle": "catalog:",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/notices": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
     "@durablehooks/signatures": "workspace:*",
     "@durablehooks/slack": "workspace:*",
     "@effect/sql-d1": "catalog:",

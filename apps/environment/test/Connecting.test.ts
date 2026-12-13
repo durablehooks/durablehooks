@@ -154,3 +154,23 @@ it.effect(
       ).toBeUndefined();
     }),
 );
+
+it.effect(
+  "a reviewed dashboard apply protects additions against an older file",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const old = routingTo({ app: urlOf("app") });
+      const previous = yield* h.client.applyRouting(old);
+      yield* h.client.applyRouting({
+        expectedVersion: previous.version,
+        protectAdditions: true,
+        definition: routingTo({ app: urlOf("app"), hooks: urlOf("hooks") }),
+      });
+      expect(yield* Effect.flip(h.client.applyRouting(old))).toMatchObject({
+        _tag: "RoutingAhead",
+        destinations: [{ name: "hooks" }],
+        connections: [{ source: "stripe", destination: "hooks" }],
+      });
+    }),
+);

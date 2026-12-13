@@ -65,6 +65,8 @@ const DeliveryRow = Schema.Struct({
   requestId: RequestId,
   source: Schema.NullOr(Schema.String),
   destination: Schema.NonEmptyString,
+  queuedSubscribers: Schema.NullOr(Schema.Array(Schema.String)),
+  queuedVersion: Schema.NullOr(Schema.Int),
   endpointGeneration: Schema.NullOr(EndpointGeneration),
   endpointRetryLimit: Schema.NullOr(Schema.Int),
   url: Schema.NonEmptyString,
@@ -189,12 +191,16 @@ const millisOrNull = (time: DateTime.Utc | null): number | null =>
  * `ready_at`: it was ready when it was created.
  */
 const toDelivery = ({
+  queuedSubscribers,
+  queuedVersion,
   endpointGeneration,
   endpointRetryLimit,
   ...row
 }: typeof DeliveryRow.Type): Delivery =>
   new Delivery({
     ...row,
+    ...(queuedSubscribers === null ? {} : { queuedSubscribers }),
+    ...(queuedVersion === null ? {} : { queuedVersion }),
     ...(endpointRetryLimit === null ? {} : { endpointRetryLimit }),
     ...(endpointGeneration === null ? {} : { endpointGeneration }),
     readyAt: row.readyAt ?? row.createdAt,
@@ -209,6 +215,8 @@ export const deliveryRow = (
   requestId: delivery.requestId,
   source: delivery.source,
   destination: delivery.destination,
+  queuedSubscribers: delivery.queuedSubscribers ?? null,
+  queuedVersion: delivery.queuedVersion ?? null,
   endpointGeneration: delivery.endpointGeneration ?? null,
   endpointRetryLimit: delivery.endpointRetryLimit ?? null,
   url: delivery.url,
@@ -237,6 +245,8 @@ export const deliveryRow = (
 const changes = (delivery: Delivery) => {
   const row = deliveryRow(delivery);
   return {
+    queuedSubscribers: row.queuedSubscribers,
+    queuedVersion: row.queuedVersion,
     url: row.url,
     timeoutSeconds: row.timeoutSeconds,
     endpointRetryLimit: row.endpointRetryLimit,
@@ -977,6 +987,10 @@ export const layer = Layer.effect(
                     eq(deliveries.status, read.status),
                     eq(deliveries.attemptCount, read.attemptCount),
                     eq(deliveries.retries, read.retries),
+                    // A request replay can refresh only the subscriber
+                    // snapshot while the claim is waiting for signing.
+                    sql`${deliveries.queuedVersion} IS ${read.queuedVersion ?? null}`,
+                    sql`${deliveries.queuedSubscribers} IS ${read.queuedSubscribers === undefined ? null : JSON.stringify(read.queuedSubscribers)}`,
                     // Stored as `NULL` on deliveries from before retries,
                     // which read as their `created_at`.
                     sql`coalesce(${deliveries.readyAt}, ${deliveries.createdAt}) = ${DateTime.toEpochMillis(read.readyAt)}`,

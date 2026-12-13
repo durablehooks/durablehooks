@@ -474,6 +474,16 @@ describe("RequestsPage", () => {
           .toBeAbsent();
         fresh.expect(HtmlLocator.role("searchbox")).toBeAbsent();
 
+        for (const origin of ["sender", "test"] as const) {
+          const filtered = yield* open({ origin });
+          filtered
+            .loaded("routing", routing)
+            .loaded("page", { items: [], next: null });
+          filtered.expect(Locator.text("No webhooks match")).toExist();
+          filtered
+            .expect(HtmlLocator.role("group", { name: "Filters" }))
+            .toExist();
+        }
         const narrowed = yield* open({ deliveries: "failed" });
         narrowed
           .loaded("routing", routing)

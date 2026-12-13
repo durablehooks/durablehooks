@@ -331,3 +331,32 @@ it.effect(
       expect(arrived.headers["webhook-timestamp"]).toBeUndefined();
     }),
 );
+
+it.effect(
+  "a bot source never re-signs historical input with the newly installed source secret",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make({ botSource: "stripe" });
+      yield* h.client.applyRouting(verifying);
+      h.destinations.answer(urlOf("app"), Destinations.ok);
+      yield* setSecret(h, "stripe", stripeSecret);
+      const body = '{"id":"evt_before_enrollment"}';
+      const sent = stripeSignature(
+        stripeSecret,
+        (yield* unixSeconds) - 120,
+        body,
+      );
+      const received = yield* h.receive("/stripe", {
+        body,
+        headers: { "stripe-signature": sent },
+      });
+      const [id] = received.deliveries;
+      if (!id) throw new Error("no delivery");
+      yield* setSecret(h, "stripe", "whsec_replacement_after_enrollment");
+      yield* h.settled(id);
+      const [arrival] = h.destinations.arrivalsOf(id);
+      if (!arrival) throw new Error("no arrival");
+      expect(arrival.headers["stripe-signature"] === sent).toBe(true);
+      expect(standardVerifies(arrival, yield* revealed(h))).toBe(true);
+    }),
+);

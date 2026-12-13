@@ -56,6 +56,8 @@
  * view", last in the bar, keeps the list as it is narrowed as one of the
  * person's saved views (`components/SaveView.ts`).
  */
+import * as AgentPrompt from "../../domain/AgentPrompt.ts";
+import { CopyButton } from "../../components/CopyButton.ts";
 import { EventVolume } from "./EventVolume.ts";
 import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
@@ -138,7 +140,7 @@ import { AppRoute, href, sendingHref } from "../../routes.ts";
 import { cn } from "#lib/cn";
 import { SetupTarget } from "../setup/SetupTarget.ts";
 import { setupLink } from "../setup/ProviderPicker.ts";
-import { Sending } from "./Sending.ts";
+import { Sending, subscribersOf } from "./Sending.ts";
 import { RequestPage } from "./RequestPage.ts";
 
 const RequestsRoute = AppRoute.subset(["Requests"]);
@@ -670,8 +672,9 @@ export const RequestsPageNoDeps = Html.component({
     )?.key;
     const q = search.q?.trim() === "" ? undefined : search.q;
     const narrowed =
+      search.origin === "sender" ||
+      search.origin === "test" ||
       q !== undefined ||
-      (search.origin !== undefined && search.origin !== "incoming") ||
       search.source !== undefined ||
       search.deliveries !== undefined ||
       search.verification !== undefined ||
@@ -1074,6 +1077,16 @@ export const RequestsPageNoDeps = Html.component({
         beside: ActivitySwitch(h, route),
         class: cn("max-md:gap-y-2"),
         actions: [
+          !sending &&
+            open === undefined &&
+            CopyButton(h, {
+              key: "receive-setup",
+              props: {
+                label: "Copy setup for agent",
+                caption: "Copy setup for agent",
+                text: AgentPrompt.setup(environmentId, "receive"),
+              },
+            }),
           showActions &&
             CaptureAddress(h, capture, {
               class: cn(
@@ -1101,9 +1114,7 @@ export const RequestsPageNoDeps = Html.component({
                 environment: h.props.environment,
                 pushed: WatchRules.pushes(freshness),
                 manage: false,
-                subscriberCount: Object.values(
-                  value.definition.destinations,
-                ).filter((d) => d.events).length,
+                subscribers: subscribersOf(value.definition.destinations),
               },
             }),
         }),
@@ -1296,16 +1307,10 @@ export const RequestsPageNoDeps = Html.component({
                       .attr("data-slot", "search-older")
                       .children("Search older"),
                   })
-                : sending &&
-                    q === undefined &&
-                    search.before === undefined &&
-                    search.source === undefined &&
-                    search.since === "all" &&
-                    search.deliveries === undefined &&
-                    search.verification === undefined
+                : sending && fresh
                   ? State(h, {
                       title: "No outgoing events yet",
-                      text: "Published events appear here, including events with no matching subscribers.",
+                      text: "Your first event will appear here.",
                     })
                   : narrowed || search.before !== undefined
                     ? State(h, {

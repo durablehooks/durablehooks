@@ -134,6 +134,14 @@ export class ReceivedRequest extends Schema.Class<ReceivedRequest>(
     return isHeld(this.verification);
   }
 
+  /** Publication IDs are reusable only for the identical encoded event. */
+  hasBody(input: Uint8Array): boolean {
+    return (
+      this.body.length === input.length &&
+      this.body.every((byte, i) => byte === input[i])
+    );
+  }
+
   get summary(): ReceivedRequestSummary {
     return new ReceivedRequestSummary({
       id: this.id,

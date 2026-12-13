@@ -194,7 +194,7 @@ export const AppRoute = Route.union({
     params: environment,
     search: {
       section: Schema.optional(
-        Schema.Literals(["sources", "destinations", "subscribers"]),
+        Schema.Literals(["sources", "destinations", "subscribers", "routes"]),
       ),
       approval: Schema.optional(Schema.Literal("cancelled")),
       q: Schema.optional(Schema.String),
@@ -247,7 +247,7 @@ export const sendingHref = (environmentId: EnvironmentId) =>
 
 export const directoryHref = (
   environmentId: EnvironmentId,
-  section: "sources" | "destinations" | "subscribers",
+  section: "sources" | "destinations" | "subscribers" | "routes",
 ) =>
   href(
     AppRoute.Connections({ params: { environmentId }, search: { section } }),

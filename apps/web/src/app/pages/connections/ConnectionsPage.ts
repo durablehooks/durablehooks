@@ -50,6 +50,9 @@
  * its form when it is sent). The routing a connect changed is pushed while
  * the page is Live, or read again by what the form's Command invalidates.
  */
+import * as Actions from "@durablehooks/routing/domain/Actions";
+import { Routes, summary } from "./Routes.ts";
+import * as AgentPrompt from "../../domain/AgentPrompt.ts";
 import type { DestinationActivity } from "@durablehooks/delivery/application/Activity";
 import { SourceOverview, SourcesOverview } from "@durablehooks/api/Sources";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
@@ -118,20 +121,22 @@ import { GetActivity } from "../../queries/GetActivity.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import { ListSecrets } from "../../queries/ListSecrets.ts";
-import { Sending } from "../requests/Sending.ts";
+import { Sending, subscribersOf } from "../requests/Sending.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { AddToConfig } from "./AddToConfig.ts";
 import { DestinationSecret } from "./DestinationSecret.ts";
 import { VerifyInCode } from "./VerifyInCode.ts";
 
 const directoryTitle = (section?: string) =>
-  section === "sources"
-    ? "Sources"
-    : section === "destinations"
-      ? "Destinations"
-      : section === "subscribers"
-        ? "Subscribers"
-        : "Endpoints";
+  section === "routes"
+    ? "Routes"
+    : section === "sources"
+      ? "Sources"
+      : section === "destinations"
+        ? "Destinations"
+        : section === "subscribers"
+          ? "Subscribers"
+          : "Endpoints";
 const ConnectionsRoute = AppRoute.subset(["Connections"]);
 
 /** A provider that can be set up at the provider (`ProviderForm`). */
@@ -442,15 +447,30 @@ export const ConnectionsPageNoDeps = Html.component({
       PageHeader(h, {
         title,
         actions: h.div.class(cn("flex flex-wrap items-center gap-2")).children(
-          applied !== undefined && versionBadge(applied),
-          CopyButton(h, {
-            key: "apply",
-            props: {
-              text: RoutingCommands.apply(target),
-              label: "Copy the command that applies the config file",
-              caption: "dh apply",
-            },
-          }),
+          section !== "subscribers" &&
+            applied !== undefined &&
+            versionBadge(applied),
+          section !== "subscribers" &&
+            CopyButton(h, {
+              key: "setup",
+              props: {
+                label: "Copy setup for agent",
+                caption: "Copy setup for agent",
+                text: AgentPrompt.setup(
+                  environmentId,
+                  section === "destinations" ? "destination" : "receive",
+                ),
+              },
+            }),
+          section !== "subscribers" &&
+            CopyButton(h, {
+              key: "apply",
+              props: {
+                text: RoutingCommands.apply(target),
+                label: "Copy the command that applies the config file",
+                caption: "dh apply",
+              },
+            }),
           section !== "subscribers" &&
             applied !== undefined &&
             !empty &&
@@ -898,7 +918,7 @@ export const ConnectionsPageNoDeps = Html.component({
       const state = stateOf(health);
       const totals =
         health && !retryingMore ? DestinationHealth.deliveredOf(health) : null;
-      const url = destination?.url ?? "";
+      const url = Actions.describe(destination?.url ?? "");
       // Where it is, and how it is reached where that is not as usual:
       // which sources go there is the map's lines, and its health the
       // map's badge.
@@ -997,24 +1017,42 @@ export const ConnectionsPageNoDeps = Html.component({
           TableCell(h, {
             class: cn("w-0 max-w-none py-2 whitespace-normal"),
           }).children(
-            h.details.class(cn("min-w-20 open:min-w-60")).children(
-              h.summary
-                .class(cn("cursor-pointer text-sm font-medium"))
-                .children("Manage"),
-              DestinationSecret(h, {
-                key: name,
-                props: {
-                  environmentId,
-                  destination: name,
-                  summary,
-                  now,
-                  lookup,
-                  pushed,
-                },
-              }),
-            ),
+            destination && Actions.internal(destination.url)
+              ? TextLink(h, {
+                  href: href(
+                    AppRoute.Connections({
+                      params: { environmentId },
+                      search: { section: "routes" },
+                    }),
+                  ),
+                }).children("View route")
+              : h.details.class(cn("min-w-20 open:min-w-60")).children(
+                  h.summary
+                    .class(cn("cursor-pointer text-sm font-medium"))
+                    .children("Manage"),
+                  DestinationSecret(h, {
+                    key: name,
+                    props: {
+                      environmentId,
+                      destination: name,
+                      summary,
+                      now,
+                      lookup,
+                      pushed,
+                    },
+                  }),
+                ),
           ),
           TableCell(h, { align: "end", class: cn("py-2") }).children(
+            destination &&
+              !Actions.internal(destination.url) &&
+              CopyButton(h, {
+                key: "agent:" + name,
+                props: {
+                  text: AgentPrompt.endpoint(environmentId, name),
+                  label: "Copy setup for agent for " + name,
+                },
+              }),
             notInConfig !== null &&
               destination !== undefined &&
               AddToConfig(h, {
@@ -1301,6 +1339,18 @@ export const ConnectionsPageNoDeps = Html.component({
               .attr("role", "status")
               .class(cn("text-sm text-muted-foreground"))
               .children("Authorization cancelled. No connection was created.");
+          if (section === "routes")
+            return [
+              PageHeader(h, { title }),
+              Routes(h, {
+                key: environmentId + ":" + applied.version,
+                props: {
+                  ...summary(applied),
+                  environmentId,
+                  initial: route.search.q ?? "",
+                },
+              }),
+            ];
           if (section === "subscribers")
             return [
               head(applied),
@@ -1311,9 +1361,7 @@ export const ConnectionsPageNoDeps = Html.component({
                   environmentId,
                   environment: h.props.environment ?? environmentId,
                   pushed,
-                  subscriberCount: Object.values(
-                    applied.definition.destinations,
-                  ).filter((d) => d.events).length,
+                  subscribers: subscribersOf(applied.definition.destinations),
                 },
               }),
               directorySearch(),

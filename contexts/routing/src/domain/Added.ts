@@ -133,3 +133,22 @@ export const isNothing = (out: LeftOut): boolean =>
   out.sources.length === 0 &&
   out.destinations.length === 0 &&
   out.connections.length === 0;
+
+/** A dashboard route adds multiple targets atomically. Keep the guard
+ * against an older config dropping those or earlier dashboard changes. */
+export const protect = (
+  added: Added,
+  before: RoutingDefinition,
+  after: RoutingDefinition,
+) => {
+  let result = added;
+  for (const name of Object.keys(after.destinations)) {
+    if (!Object.hasOwn(before.destinations, name))
+      result = including(result, { destination: DestinationName.make(name) });
+  }
+  for (const connection of after.connections) {
+    if (!before.connections.some((c) => sameConnection(c, connection)))
+      result = including(result, { connection });
+  }
+  return result;
+};

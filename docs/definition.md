@@ -130,14 +130,16 @@ Elastic License 2.0. [Licensing](../LICENSING.md) defines the boundary.
 
 An authenticated publisher posts JSON to `/v1/environments/:environmentId/events`
 or uses `dh publish` or `durablehooks/sdk`. The dashboard groups **Subscribers**
-and **Outgoing events** under **Send**. Set up subscribers on the first page
-and publish on the second. Confirm each outgoing replay, even after a failure,
+and **Outgoing events** under **Send**. Either page can add subscribers. Outgoing events
+offers an agent brief, inline setup, the matching endpoints and a generated
+event ID for manual sends. Advanced fields accept an explicit recipient,
+endpoint name and event ID. Confirm each outgoing replay, even after a failure,
 because the customer may already have acted on the event. Managed MCP
 subscription, publication and replay each require a separate opt-in flag and
 explicit confirmation. One environment object owns both directions so acceptance,
 fan-out, metering and deduplication commit together. Each customer is a recipient
 named in configuration or by `dh subscribe`. The subscription API adds one destination with a conditional routing write and refuses to replace an existing one. An exact event subscription on `recipient.endpoint`
-cannot connect to an ingest source. A delivery keeps its subscriber identity through retry and replay. A continuous subscription follows URL corrections and retains its signing key. After removal, reusing the name through either config or subscribe creates a new identity and key. Historical work keeps its last recorded URL and original signing identity. The first routing version of a continuous subscription identifies it. Existing rows without that version share the pre-migration identity until removal. Cancel pending work before retiring an endpoint.
+cannot connect to an ingest source. A delivery keeps its subscriber identity through retry and replay. A continuous HTTP subscription follows URL corrections and retains its signing key. Switching between HTTP and Slack or changing Slack actions starts a new subscription. After removal, reusing the name through either config or subscribe creates a new identity and key. Historical work keeps its last recorded URL and original signing identity. The first routing version of a continuous subscription identifies it. Existing rows without that version share the pre-migration identity until removal. Cancel pending work before retiring an endpoint.
 
 A subscriber delivery records its explicit retry limit at creation and
 each hand-out. Active routing governs retries while the same subscription
@@ -147,13 +149,51 @@ affect only issues from that subscription’s lifetime. Older workers cannot
 read generation-aware routing. Keep the compatible Environment worker
 during [recovery](pitfalls.md#workers-and-storage).
 
-The event ID is unique per recipient during environment retention. Repeating the
+An application event ID is unique per recipient during environment retention. Repeating the
 same encoded event returns the existing receipt, different content conflicts.
 An event without matches is stored with zero deliveries. A later subscription
 does not receive earlier events. Recover one delivery by its ID. The outgoing
 source marker `@recipient` is outside the public source grammar. Published
 events count towards intake and normal delivery usage. The initial version
 shares environment retention and supports HTTP subscriptions with loose types.
+
+### Routes
+
+Automate → Routes adds a verified GitHub source to a publication target
+and, for a configured Slack action, adds its subscriber in one reviewed
+routing change. The version and verification secrets are checked at commit.
+Dashboard additions remain protected against stale config files. A preview
+runs the same filter and message formatter on synthetic data.
+
+The dispatcher interprets reserved `https://actions.invalid/` addresses
+locally. The incoming delivery publishes a minimal `github.notice` in the
+same environment, using a stable ID derived from repository and notice.
+Verified publications have a separate ID namespace from application events.
+The insert checks that the incoming delivery still belongs to the unexpired
+claim. The reviewed routing version must still match, and at least one
+current subscriber must have matched the event when queued and
+remained installed. Queued deliveries keep the action and subscriber
+snapshot through automatic retries. HTTP address corrections remain live.
+Only explicit request replay can switch between HTTP and a transformation
+or change its filter, unless an attempt is in flight.
+A committed receipt survives routing changes. Bot-approved receipts have
+their own namespace. The same incoming request can recover its original
+receipt across a change of approval. A GitHub redelivery with different
+approval reuses HTTP deliveries only for the same encoded body,
+destination and endpoint generation. A different body conflicts for HTTP.
+The enrolled source still queues its own Slack delivery, and retries
+report the HTTP conflict without duplicating the Slack post. When all targets are covered, the incoming delivery records the
+receipt it accepted so a retry can recover it after routing changes.
+The outgoing event records its first incoming request ID and any signed
+Slack approval. The incoming attempt stores the outgoing ID. Retry a failed Slack post on the outgoing
+delivery. Both directions use normal retention, metering and recovery.
+A refused Slack action leaves eligible HTTP deliveries intact. When no
+eligible subscriber remains, the route fails without reserving an ID.
+Unsupported events and generated tests do not publish. Slack is opt-in for
+one environment, source, repository and channel per deployment. The bot
+requires an independently pinned webhook secret. Only the local preview
+is available for testing that source. See
+[the migration procedure](../dogfood/sending.md).
 
 ## Architecture
 

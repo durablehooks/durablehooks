@@ -6,7 +6,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
 import { Effect } from "effect";
-import * as LedgerD1 from "./adapters/LedgerD1.ts";
+import * as LedgerD1 from "@durablehooks/slack/LedgerD1";
 
 /**
  * The path of the migrations from the workspace root, where `alchemy`

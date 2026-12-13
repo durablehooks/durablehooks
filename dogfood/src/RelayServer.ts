@@ -16,7 +16,7 @@ import {
 } from "effect";
 import { Mac, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
-import * as LedgerD1 from "./adapters/LedgerD1.ts";
+import * as LedgerD1 from "@durablehooks/slack/LedgerD1";
 import { handle } from "./NotificationRelay.ts";
 import { read, Settings, standard } from "./Settings.ts";
 

@@ -502,3 +502,35 @@ describe("A hand-out while signing is waited on, on SQLite", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 });
+
+for (const refreshed of [
+  { queuedVersion: 2, queuedSubscribers: ["team.main"] },
+  { queuedVersion: 1, queuedSubscribers: ["team.main", "team.other"] },
+]) {
+  it.effect(
+    "request replay during signing supersedes a claim with stale routing " +
+      JSON.stringify(refreshed),
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const signing = yield* TestSigning;
+        const reads = yield* DeliveryReads;
+        const replays = yield* Replays;
+        const id = yield* receive([
+          { ...billing, queuedVersion: 1, queuedSubscribers: ["team.main"] },
+        ]);
+        const { delivery } = yield* reads.get(id);
+        yield* Ref.set(
+          signing.meanwhile,
+          replays
+            .replayRequest({
+              id: delivery.requestId,
+              targets: [{ ...billing, ...refreshed }],
+            })
+            .pipe(Effect.orDie, Effect.asVoid),
+        );
+        expect(Option.isNone(yield* claimed(id))).toBe(true);
+        expect(jobOf(yield* claimed(id))).toMatchObject(refreshed);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+}

@@ -30,6 +30,7 @@ import {
 import { DirectoryWorker } from "./DirectoryWorker.ts";
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 
+import * as Actions from "@durablehooks/routing/domain/Actions";
 import * as Retention from "@durablehooks/delivery/domain/Retention";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
@@ -99,6 +100,7 @@ export default Environment.make(
     const migrations = yield* Cloudflare.SqlMigrations(
       migrationsFromWorkspaceRoot,
     );
+    const bot = yield* Actions.configured.pipe(Effect.orDie);
     const signIn = yield* Config.Boolean("DURABLEHOOKS_AUTH").pipe(
       Config.withDefault(true),
       Effect.orDie,
@@ -242,6 +244,14 @@ export default Environment.make(
 
       const core = yield* EnvironmentCore.make({
         objectId: state.id.toString(),
+        ...(bot
+          ? {
+              botSource: {
+                environment: bot.environment,
+                source: bot.action.source,
+              },
+            }
+          : {}),
         directoryAccess: signIn
           ? (id) =>
               Effect.tryPromise({

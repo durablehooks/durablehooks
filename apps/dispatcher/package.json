@@ -12,12 +12,18 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/drizzle": "catalog:",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/environment": "workspace:*",
     "@durablehooks/http": "workspace:*",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/notices": "workspace:*",
     "@durablehooks/notices-queue": "workspace:*",
     "@durablehooks/routing": "workspace:*",
+    "@durablehooks/slack": "workspace:*",
+    "@effect/sql-d1": "catalog:",
     "alchemy": "catalog:",
+    "drizzle-orm": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {

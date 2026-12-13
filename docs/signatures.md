@@ -799,6 +799,12 @@ verifies, under the scheme it was verified as (by name: a source whose
 scheme goes stale and can sign; and the source has a secret in force now
 that the scheme can use. It is made with every one of them.
 
+The source enrolled for the native Slack action always forwards the
+original provider signature. This holds even if its verification scheme
+changes. Refreshing a historical signature with the bot's current source
+secret would give old data new authority. The destination still receives
+its normal Durablehooks signature.
+
 **We never replace or remove a header the sender sent, except to make
 fresh a signature we verified.** A request carrying only some of
 `webhook-id`, `webhook-timestamp` and `webhook-signature`, or any of them

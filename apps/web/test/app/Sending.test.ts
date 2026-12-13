@@ -16,11 +16,11 @@ const props = {
   environmentId,
   environment: "production",
   pushed: false,
-  subscriberCount: 1,
+  subscribers: [{ name: "acme.billing", events: ["invoice.paid"] }],
 };
 const form = Locator.attr("data-slot", "sending-form");
 for (const publish of [false, true]) {
-  const action = publish ? "Publish event" : "Add subscriber";
+  const action = publish ? "Send event" : "Add subscriber";
   it.effect(action + " requires confirmation and keeps contents private", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(SendingNoDeps, {
@@ -88,5 +88,31 @@ it.effect(
         mode: "publish",
         error: "Retry with the same ID.",
       });
+    }),
+);
+
+it.effect(
+  "an ambiguous send retains the generated key when the same form is retried",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SendingNoDeps, props);
+      s.click(HtmlLocator.role("button", { name: "Send event" }));
+      const entries = [
+        ["data", "{}"],
+        ["confirmed", "yes"],
+      ] as const;
+      s.fire(form, "submit", { entries }).expectExact(SubmitSending);
+      s.resolve(
+        SubmitSending,
+        SendingMessage.Failed({ message: "Uncertain", generated: "evt-42" }),
+      );
+      s.fire(form, "submit", { entries }).expectExact(SubmitSending);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        draft: { name: "evt-42", type: "invoice.paid", recipient: "acme" },
+      });
+      s.resolve(
+        SubmitSending,
+        SendingMessage.Saved({ message: "Accepted", request: requestId(4) }),
+      );
     }),
 );

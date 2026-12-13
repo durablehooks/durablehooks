@@ -387,3 +387,25 @@ describe("Added", () => {
     ).toEqual(["billing"]);
   });
 });
+
+test("protected applies retain earlier additions and record each new target and connection once", () => {
+  const extend = (before: RoutingDefinition, name: string) =>
+    decode({
+      ...plain(before),
+      destinations: {
+        ...plain(before).destinations,
+        [name]: { url: "https://example.com/" + name },
+      },
+      connections: [
+        ...before.connections,
+        { source: "stripe", destination: name },
+      ],
+    });
+  const first = extend(definition, "one");
+  const second = extend(first, "two");
+  const earlier = Added.protect(Added.Added.none, definition, first);
+  const both = Added.protect(earlier, first, second);
+  expect(both.destinations.map(String)).toEqual(["one", "two"]);
+  expect(both.connections).toEqual(second.connections.slice(1));
+  expect(Added.protect(both, first, second)).toEqual(both);
+});
