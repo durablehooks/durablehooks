@@ -98,6 +98,7 @@ describe("SettingsPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open("general");
+        s.loaded("members", []);
         s.loaded(
           "methods",
           new SignInMethods({ mail: false, passkeys: false }),

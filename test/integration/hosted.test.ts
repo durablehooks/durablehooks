@@ -2272,8 +2272,32 @@ test(
     expect((yield* close(first, false)).status).toBe(200);
     expect((yield* page.get(path + "/environments")).status).toBe(403);
     expect((yield* page.get("/v1/workspaces")).status).toBe(200);
+    inControlDatabase(
+      "update session set createdAt='2020-01-01T00:00:00.000Z' where userId in (select id from user where email=?)",
+      email,
+    );
+    expect((yield* close(last, true)).status).toBe(403);
+    expect(
+      (yield* page.post("/api/auth/sign-in/email", { email, password })).status,
+    ).toBe(200);
     expect((yield* close(last, true)).status).toBe(200);
     expect((yield* page.get("/v1/workspaces")).status).toBe(401);
+  }),
+  timeout,
+);
+
+test(
+  "status checks the deployed API and ingress independently and never caches a verdict",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const response = yield* HttpClient.get(webUrl + "/status");
+    expect(response.status).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers.etag).toBeUndefined();
+    const body = yield* response.text;
+    expect(body).toContain("Sign-in options · Responding");
+    expect(body).toContain("Ingest worker · Responding");
+    expect(body).toContain("Unknown · These checks do not send webhooks");
   }),
   timeout,
 );

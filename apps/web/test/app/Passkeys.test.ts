@@ -480,6 +480,7 @@ describe("SettingsPage, with passkeys", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open("general");
+        s.loaded("members", []);
         s.loaded("methods", offered);
         s.expect(Locator.text("Your account")).toExist();
         s.expect(

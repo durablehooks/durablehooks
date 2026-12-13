@@ -194,7 +194,20 @@ describe("for crawlers", () => {
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     );
     expect(listed.sort()).toEqual(
-      ["/", "/start", "/pricing", "/tools", "/privacy", "/terms", ...docs]
+      [
+        "/",
+        "/start",
+        "/pricing",
+        "/tools",
+        "/privacy",
+        "/terms",
+        "/status",
+        "/security",
+        "/reliability",
+        "/support",
+        "/changelog",
+        ...docs,
+      ]
         .map((path) => `${origin}${path}`)
         .sort(),
     );

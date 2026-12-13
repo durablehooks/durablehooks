@@ -1,0 +1,37 @@
+# Independent public-origin checks. No customer data, credentials or writes.
+name: Public availability
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [web, api, ingress]
+    steps:
+      - name: Check public response
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -euo pipefail
+          probe() {
+            curl --silent --show-error --fail --max-time 10 --proto '=https' "$@"
+          }
+          case "$COMPONENT" in
+            web)
+              probe https://durablehooks.com/status | grep -F 'Service status' >/dev/null
+              ;;
+            api)
+              probe https://api.durablehooks.com/v1/sign-in | jq -e '(.mail | type) == "boolean" and (.passkeys | type) == "boolean"' >/dev/null
+              ;;
+            ingress)
+              test "$(probe -o /dev/null -w '%{http_code}:%header{x-durablehooks-ingest}' https://in.durablehooks.com/.well-known/durablehooks-health)" = "204:ready"
+              ;;
+          esac

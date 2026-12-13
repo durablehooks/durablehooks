@@ -81,7 +81,7 @@ export const ClosureSection = Html.component({
           h.p.children(
             "Deleting ",
             h.strong.children(h.props.workspace.name),
-            " revokes access and queues all environments, webhook history and secrets for permanent deletion. Export anything you need first. Usage, billing and audit records may remain.",
+            " revokes access and queues all environments, webhook history and secrets for permanent deletion. Scheduled deliveries may still run until cleanup. Export anything you need first. Usage, billing and audit records may remain.",
           ),
           h.p
             .class(cn("text-muted-foreground"))

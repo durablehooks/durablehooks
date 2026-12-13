@@ -72,6 +72,7 @@ describe("Settings' Usage", () => {
   it.effect("reads the workspace's usage, and never with sign-in off", () =>
     Effect.gen(function* () {
       const s = yield* open("general");
+      s.loaded("members", []);
       expect(
         s.current.queryInfo().find((query) => query.name === "usage")?.args,
       ).toEqual({ workspaceId: workspace().id });
@@ -242,6 +243,7 @@ describe("Settings' Usage", () => {
         SettingsPageNoDeps,
         settingsProps("general"),
       );
+      s.loaded("members", []);
       s.loadFailed("methods", unreachable).loadFailed("usage", unreachable);
 
       s.expect(HtmlLocator.role("alert")).toHaveCount(1);
