@@ -23,9 +23,10 @@ haven't written a handler yet, **Copy agent prompt** gives your coding agent
 a local test for your choice. It leaves out your webhook URL and secrets.
 
 To try delivery without a provider, choose **Test event** or **curl** instead.
-Send the sample, enter the URL of a test handler and choose **Connect**.
-Durablehooks forwards the sample to that handler. Use a separate source for
-your provider so you can verify its signatures.
+Send the sample, enter the URL of a test handler and choose **Connect**
+once Get started has checked the sample. Durablehooks forwards the sample
+to that handler once. Use a separate source for your provider so you can
+verify its signatures.
 
 ### Connect your app
 

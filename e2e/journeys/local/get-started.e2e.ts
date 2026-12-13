@@ -96,6 +96,12 @@ browserJourney(
         expect(
           yield* page.shows("[data-step=connect] [data-slot=connect-source]"),
         ).toBe("hello");
+        // The form opens once the sample's own deliveries are read: they
+        // decide that connecting sends it on, and a connection made before
+        // would leave it waiting (`SetupPage.test.ts` proves each state).
+        yield* page.shows(
+          "[data-step=connect] [data-slot=connect-guard]:not([disabled])",
+        );
         yield* submit(
           page,
           { url: acme.hook(receiver) },
