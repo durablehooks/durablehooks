@@ -18,6 +18,7 @@ import * as Verdict from "../../src/app/domain/Verdict.ts";
 import * as VerifySnippets from "../../src/app/domain/VerifySnippets.ts";
 import * as Failure from "../../src/app/services/Failure.ts";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
+import { KeyLabel } from "@durablehooks/signatures/domain/KeyLabel";
 import { now, request, requestId, source, sourceSecret } from "./fixtures.ts";
 import {
   checkedAgain,
@@ -502,50 +503,130 @@ describe("a source", () => {
     expect(SourceSetup.fromSender([test])).toBeUndefined();
   });
 
-  test("its own screen says Verified only once a webhook from its sender has", () => {
+  describe("its standing on its own screen", () => {
     const set = source("stripe", { verify: "stripe", secret: sourceSecret() });
-    const configured = SourceSetup.standing(set);
-    expect(configured.label).toBe("Enforced");
-    expect(
-      SourceSetup.standingWhileSetUp(configured, SourceSetup.progress(set, [])),
-    ).toEqual({ tone: "warning", label: "Awaiting verification", fix: null });
-    // An unresolved request query cannot prove verification.
-    expect(SourceSetup.standingWhileSetUp(configured, undefined)).toBe(
-      configured,
-    );
-    const proof = SourceSetup.progress(set, [
-      request(1, { verification: verdict(passed()) }),
-    ]);
-    expect(SourceSetup.standingWhileSetUp(configured, proof).label).toBe(
-      "Verified",
-    );
-    // The sender failing with the secret in force is failing, though the
-    // day's counts (a test event verified) leave the policy unalarmed.
-    const failing = SourceSetup.progress(set, [
-      request(3, { verification: verdict(passed()), test: true }),
-      request(2, { verification: verdict(failures.NoMatch) }),
-    ]);
-    expect(SourceSetup.standingWhileSetUp(configured, failing)).toEqual({
-      tone: "destructive",
-      label: "Failing",
-      fix: "open",
+    const on = (
+      overview: ReturnType<typeof source>,
+      recent: ReadonlyArray<RequestListEntry>,
+      heldTests = false,
+    ) =>
+      SourceSetup.standingOnScreen(
+        overview,
+        SourceSetup.progress(overview, recent),
+        heldTests,
+      );
+
+    test("says Verified only once a webhook from its sender has", () => {
+      expect(SourceSetup.standing(set).label).toBe("Enforced");
+      expect(on(set, [])).toEqual({
+        tone: "warning",
+        label: "Awaiting verification",
+        fix: null,
+      });
+      // An unresolved request query cannot prove verification.
+      expect(SourceSetup.standingOnScreen(set, undefined, false)).toEqual(
+        SourceSetup.standing(set),
+      );
+      expect(
+        on(set, [request(1, { verification: verdict(passed()) })]).label,
+      ).toBe("Verified");
+      // The sender failing with the secret in force is failing, though the
+      // day's counts (a test event verified) leave the policy unalarmed.
+      expect(
+        on(set, [
+          request(3, { verification: verdict(passed()), test: true }),
+          request(2, { verification: verdict(failures.NoMatch) }),
+        ]),
+      ).toEqual({ tone: "destructive", label: "Failing", fix: "open" });
+      // Something to put right is said as it is.
+      const unsecured = source("stripe", { verify: "stripe" });
+      expect(on(unsecured, [])).toEqual(SourceSetup.standing(unsecured));
     });
-    // Something to put right is said as it is.
-    const unsecured = SourceSetup.standing(
-      source("stripe", { verify: "stripe" }),
-    );
-    expect(
-      SourceSetup.standingWhileSetUp(
-        unsecured,
-        SourceSetup.progress(source("stripe", { verify: "stripe" }), []),
-      ),
-    ).toBe(unsecured);
+
+    test("faults sent on purpose never make it Failing or Held: it is still waiting", () => {
+      // The day's counts include test events: four sent with a fault.
+      const faulted = source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        counts: { received: 4, failed: 4, held: 4 },
+        heldNow: { count: 4, more: false },
+      });
+      expect(SourceSetup.standing(faulted).label).toBe("Failing");
+      const heldTests = Array.from({ length: 4 }, (_, index) =>
+        request(index + 1, {
+          verification: verdict(failures.NoMatch),
+          test: true,
+        }),
+      );
+      expect(SourceSetup.heldOnlyTests(faulted, heldTests)).toBe(true);
+      expect(on(faulted, [], true)).toEqual({
+        tone: "warning",
+        label: "Awaiting verification",
+        fix: null,
+      });
+      // Held from the sender is said as held, test events beside it or not.
+      const fromSender = request(9, {
+        verification: verdict(failures.NoMatch),
+      });
+      expect(
+        SourceSetup.heldOnlyTests(faulted, [fromSender, ...heldTests]),
+      ).toBe(false);
+      expect(on(faulted, [], false).label).toBe("Held 4");
+      // Held ones not all seen are taken as real.
+      expect(
+        SourceSetup.heldOnlyTests(
+          source("stripe", {
+            verify: "stripe",
+            secret: sourceSecret(),
+            heldNow: { count: 9, more: false },
+          }),
+          heldTests,
+        ),
+      ).toBe(false);
+      expect(SourceSetup.heldOnlyTests(faulted, undefined)).toBe(false);
+    });
+
+    test("a sender still on the previous secret after a roll is said apart", () => {
+      const rolled = source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret("9f2c", [
+          {
+            lastFour: "1a2b",
+            setAt: DateTime.makeUnsafe("2026-11-20T11:00:00Z"),
+            setBy: "anyone",
+            acceptedUntil: DateTime.makeUnsafe("2026-11-28T11:00:00Z"),
+          },
+        ]),
+      });
+      expect(
+        on(rolled, [request(1, { verification: verdict(passed(previous)) })]),
+      ).toEqual({ tone: "warning", label: "Previous secret", fix: null });
+    });
   });
 
   describe("where its setup stands, from the sender's newest", () => {
     const stripe = source("stripe", { verify: "stripe" });
     // Set at 11:00; the fixtures' requests arrive at 11:59.
     const set = source("stripe", { verify: "stripe", secret: sourceSecret() });
+    // Rolled at 11:00 to the secret ending b7e1, the one ending 9f2c (which
+    // the fixtures' checks matched) kept for a day, or not at all.
+    const rolledFrom = new KeyLabel({ lastFour: "9f2c", standing: "previous" });
+    const overlap = [
+      {
+        lastFour: "9f2c",
+        setAt: DateTime.makeUnsafe("2026-11-20T11:00:00Z"),
+        setBy: "anyone",
+        acceptedUntil: DateTime.makeUnsafe("2026-11-28T11:00:00Z"),
+      },
+    ];
+    const rolled = source("stripe", {
+      verify: "stripe",
+      secret: sourceSecret("b7e1"),
+    });
+    const rolledKeeping = source("stripe", {
+      verify: "stripe",
+      secret: sourceSecret("b7e1", overlap),
+    });
     const before = (overrides: Partial<RequestListEntry>) =>
       request(9, {
         receivedAt: DateTime.makeUnsafe("2026-11-27T10:30:00Z"),
@@ -555,9 +636,19 @@ describe("a source", () => {
       verification: verdict(passed()),
       test: true,
     });
+    const generatedFault = request(5, {
+      verification: verdict(failures.NoMatch),
+      test: true,
+    });
     const verified = request(2, { verification: verdict(passed()) });
     const failed = request(1, { verification: verdict(failures.NoMatch) });
     const unchecked = request(4, { verification: null });
+    // Before the roll: one verified with the old secret, then one failed.
+    const oldGood = request(8, {
+      receivedAt: DateTime.makeUnsafe("2026-11-27T10:00:00Z"),
+      verification: verdict(passed()),
+    });
+    const oldBad = before({ verification: verdict(failures.NoMatch) });
     const tagOf = (
       overview: ReturnType<typeof source>,
       recent: ReadonlyArray<RequestListEntry>,
@@ -568,6 +659,8 @@ describe("a source", () => {
           return [progress._tag, progress.arrived];
         case "Waiting":
           return [progress._tag, progress.earlier?.id ?? null, progress.tests];
+        case "Previous":
+          return [progress._tag, progress.newest.id, progress.lastFour];
         case "Rejected":
           return [progress._tag, progress.newest.id, progress.verifiedBefore];
         case "Verified":
@@ -593,6 +686,12 @@ describe("a source", () => {
       // The journey reported: connected by sign-in, nothing from it yet.
       ["a secret, nothing yet", set, [], ["Waiting", null, false]],
       ["a secret, only test events", set, [generated], ["Waiting", null, true]],
+      [
+        "a secret, only faults sent on purpose",
+        set,
+        [generatedFault, generated],
+        ["Waiting", null, true],
+      ],
       // As the sender's read gives it: test events left out, and only the
       // day's count says one came.
       [
@@ -618,12 +717,18 @@ describe("a source", () => {
         ["Rejected", requestId(1), false],
       ],
       [
-        "failing after one verified",
+        "verified, then a newer one with a wrong signature",
         set,
         [failed, verified],
         ["Rejected", requestId(1), true],
       ],
       ["verified", set, [verified], ["Verified", requestId(2), true]],
+      [
+        "verified, then faults sent on purpose",
+        set,
+        [generatedFault, verified],
+        ["Verified", requestId(2), true],
+      ],
       [
         "not checked since one verified",
         set,
@@ -635,6 +740,51 @@ describe("a source", () => {
         set,
         [unchecked],
         ["Waiting", requestId(4), false],
+      ],
+      // Rolled with no overlap: what verified before proves nothing of the
+      // new secret, and stays as history.
+      [
+        "verified before a roll, then rolled",
+        rolled,
+        [oldGood],
+        ["Waiting", requestId(8), false],
+      ],
+      [
+        "verified, then failed, before a roll, then rolled",
+        rolled,
+        [oldBad, oldGood],
+        ["Waiting", requestId(9), false],
+      ],
+      [
+        "rolled, then the sender still signing with the old secret",
+        rolled,
+        [failed, oldGood],
+        ["Rejected", requestId(1), false],
+      ],
+      [
+        "rolled keeping the old one, and the sender still on it",
+        rolledKeeping,
+        [request(1, { verification: verdict(passed(rolledFrom)) })],
+        ["Previous", requestId(1), "9f2c"],
+      ],
+      [
+        "rolled keeping the old one, and the sender on the new one",
+        rolledKeeping,
+        [
+          request(1, {
+            verification: verdict(
+              passed(new KeyLabel({ lastFour: "b7e1", standing: "current" })),
+            ),
+          }),
+          oldGood,
+        ],
+        ["Verified", requestId(1), true],
+      ],
+      [
+        "verified before a roll keeping the old one, nothing since",
+        rolledKeeping,
+        [oldGood],
+        ["Waiting", requestId(8), false],
       ],
     ])("%s", (_, overview, recent, expected) => {
       expect(tagOf(overview, recent)).toEqual(expected);

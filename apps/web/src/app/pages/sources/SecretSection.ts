@@ -19,10 +19,15 @@
  * its own, the step's title for its heading, and where the provider shows
  * the secret said under it, since a person needs it to act.
  *
- * Once one is set, the form folds away behind **Roll secret**, beside its
- * state, so the screen of a source that works is not led by a form that
- * replaces its secret, and **Remove** is only inside it. A link to
- * `#secret` (Connections' **Set secret**, a request's) opens it
+ * Once one is set, the form folds away behind **Manage secret**, beside
+ * its state, so the screen of a source that works is not led by a form
+ * that replaces its secret; **Roll secret** and **Remove** are inside it.
+ * The toggle stays where it is, open or not, and says which
+ * (`aria-expanded`); opening it puts focus in the new secret's field,
+ * which is empty, and closing it, by **Cancel** or a secret set, puts
+ * focus back on the toggle, so a keyboard is never left on nothing. A
+ * link to `#secret` (Connections' **Set secret**, a request's, the
+ * screen's **Roll secret** when a secret could fix a failure) opens it
  * (`Linked.ts`); opening it shows no secret and changes none.
  *
  * The API's refusals are said plainly: a secret the source's scheme cannot
@@ -34,7 +39,7 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Html, HtmlCommand } from "@effect/ui/html";
 import { AlertDialog } from "@effect/ui-kit";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import { cn } from "#lib/cn";
@@ -84,10 +89,22 @@ export const SecretSectionMessage = UiSchema.TaggedEnum({
   CompletedRemoveSecret: { message: Schema.NullOr(Schema.String) },
   ClickedDismissSet: {},
   ClickedRefreshVerification: {},
-  ClickedRollSecret: {},
+  ClickedManageSecret: {},
   ClickedCancelRoll: {},
   LinkedSecret: {},
 });
+
+/** The new secret's field, which opening the form focuses. */
+const SecretInputRef = Html.ref("SourceSecretInput", "input");
+
+/** The toggle of a set secret's form, which closing it focuses again. */
+const ManageRef = Html.ref("ManageSourceSecret", "button");
+
+/** The id of the form the toggle opens, for `aria-controls`. */
+const formId = "source-secret-form";
+
+const focus = (ref: typeof SecretInputRef | typeof ManageRef) =>
+  HtmlCommand.Focus.make({ ref }).pipe(Command.asNoop);
 
 /** Retry just the read if the live update after setup is delayed. */
 export class RefreshVerification extends Command.Service<RefreshVerification>()(
@@ -274,9 +291,18 @@ export const SecretSectionNoDeps = Html.component({
   }),
   subscriptions: () => [linked("secret", SecretSectionMessage.LinkedSecret())],
   update: {
-    ClickedRollSecret: ($) => $.evolve({ open: true, done: null }),
-    // A remove under way finishes, and says so, folded or not.
-    ClickedCancelRoll: ($) => $.evolve({ open: false, error: null }),
+    // Open, focus goes to the new secret's field; closed, it stays on
+    // the toggle, which is still there.
+    ClickedManageSecret: ($) =>
+      $.model.open
+        ? $.model.busy !== null
+          ? $.evolve({})
+          : $.evolve({ open: false, error: null })
+        : $.evolve({ open: true, done: null }).run(focus(SecretInputRef)),
+    // A remove under way finishes, and says so, folded or not. The
+    // button pressed goes with the form: focus goes back to the toggle.
+    ClickedCancelRoll: ($) =>
+      $.evolve({ open: false, error: null }).run(focus(ManageRef)),
     LinkedSecret: ($) => $.evolve({ open: true }),
     ClickedRefreshVerification: ($) => $.run(RefreshVerification.make()),
     SubmittedSecretForm: ($, { secret, keepSeconds }) => {
@@ -299,14 +325,19 @@ export const SecretSectionNoDeps = Html.component({
             }),
           );
     },
-    SucceededSetSecret: ($, { summary }) =>
-      $.evolve({
+    SucceededSetSecret: ($, { summary }) => {
+      const next = $.evolve({
         secretsSet: $.model.secretsSet + 1,
         done: setOf(summary, $.props.verify !== null),
         error: null,
         busy: null,
         open: false,
-      }),
+      });
+      // Rolled from the folded form: the button pressed is gone with it.
+      return $.props.secret !== null && $.props.embedded !== true
+        ? next.run(focus(ManageRef))
+        : next;
+    },
     FailedSetSecret: ($, { message }) =>
       $.evolve({ error: message, busy: null }),
     ClickedRemoveSecret: ($) =>
@@ -381,7 +412,7 @@ export const SecretSectionNoDeps = Html.component({
       // instance's path, which the devtools show.
       .key(`secret-form:${model.secretsSet}`)
       .attrs({
-        id: "source-secret-form",
+        id: formId,
         "data-slot": "secret-form",
         autocomplete: "off",
       })
@@ -419,21 +450,24 @@ export const SecretSectionNoDeps = Html.component({
                 },
               }),
           ),
-          h.input.class(inputVariants({ class: cn("font-mono") })).attrs({
-            id: "source-secret",
-            name: "secret",
-            type: "password",
-            // Only what reads as the start of one ("whsec_…"), never a
-            // description of it.
-            placeholder:
-              preset?.secret.looksLike.endsWith("...") === true
-                ? preset.secret.looksLike.replace(/\.\.\.$/, "…")
-                : "",
-            autocomplete: "off",
-            spellcheck: "false",
-            "data-1p-ignore": "",
-            required: "",
-          }),
+          h.input
+            .ref(SecretInputRef)
+            .class(inputVariants({ class: cn("font-mono") }))
+            .attrs({
+              id: "source-secret",
+              name: "secret",
+              type: "password",
+              // Only what reads as the start of one ("whsec_…"), never a
+              // description of it.
+              placeholder:
+                preset?.secret.looksLike.endsWith("...") === true
+                  ? preset.secret.looksLike.replace(/\.\.\.$/, "…")
+                  : "",
+              autocomplete: "off",
+              spellcheck: "false",
+              "data-1p-ignore": "",
+              required: "",
+            }),
         ),
         rolling &&
           h.div.class(cn("flex max-w-80 flex-col gap-1.5")).children(
@@ -486,21 +520,30 @@ export const SecretSectionNoDeps = Html.component({
         ),
       );
 
-    // Folded: the way to the form, beside the state it would change.
-    const roll = Button(h, {
-      variant: "outline",
-      size: "sm",
-      onPress: SecretSectionMessage.ClickedRollSecret(),
-    })
-      .attrs({ "data-slot": "roll-secret", "aria-expanded": "false" })
-      .children("Roll secret");
+    // The way to the form, beside the state it would change: there
+    // whether the form is open or not, so focus has somewhere to stay.
+    const manage =
+      rolling &&
+      !embedded &&
+      Button(h, {
+        variant: "outline",
+        size: "sm",
+        element: h.button.ref(ManageRef),
+        onPress: SecretSectionMessage.ClickedManageSecret(),
+      })
+        .attrs({
+          "data-slot": "manage-secret",
+          "aria-expanded": folded ? "false" : "true",
+          "aria-controls": folded ? undefined : formId,
+        })
+        .children("Manage secret");
 
     const content = [
-      folded
-        ? h.div
+      manage === false
+        ? state
+        : h.div
             .class(cn("flex flex-wrap items-center justify-between gap-2"))
-            .children(state, roll)
-        : state,
+            .children(state, manage),
       model.done !== null &&
         Banner(h, {
           variant: "success",

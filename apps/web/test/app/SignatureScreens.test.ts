@@ -17,9 +17,12 @@ import {
   SecretSummary,
 } from "@durablehooks/signatures/domain/SecretSummary";
 import { Component, Query, Router } from "@effect/ui";
+import { KeyLabel } from "@durablehooks/signatures/domain/KeyLabel";
+import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Scene, Story, TestHost } from "@effect/ui/testing";
 import { DateTime, Effect, Redacted } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient } from "effect/http";
 import * as Format from "#lib/format";
@@ -72,6 +75,7 @@ import {
   SourcePageNoDeps,
 } from "../../src/app/pages/sources/SourcePage.ts";
 import {
+  buildPayload,
   SendTestEvent,
   TestEventSection,
   TestEventSectionMessage,
@@ -1185,7 +1189,7 @@ describe("a source's screen", () => {
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "source-waiting"),
-            Locator.text("Arrived before this secret was set"),
+            Locator.text("Failed before this secret was set"),
           ),
         ).toExist();
         // What it holds comes straight after, with the way to release it.
@@ -1456,6 +1460,255 @@ describe("a source's screen", () => {
       }),
   );
 
+  it.effect(
+    "only faults sent on purpose: waiting, never Failing or Held, and the test failures kept as history at the foot",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("polar");
+        const faulted = (index: number) =>
+          new RequestListEntry({
+            ...request(index, {
+              test: true,
+              deliveries: { pending: 0, delivered: 0, failed: 0 },
+            }),
+            verification: verdict(failures.NoMatch, "enforce", "polar"),
+          });
+        s.loaded(
+          "sources",
+          sources(
+            source("polar", {
+              verify: "polar",
+              secret: sourceSecret("k7q2"),
+              // The day's counts include them: everything failed.
+              counts: { received: 2, failed: 2, held: 2 },
+              heldNow: { count: 2, more: false },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [faulted(2), faulted(1)], next: null })
+          // `origin=sender`: nothing from Polar.
+          .loaded("recent", { items: [], next: null });
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Awaiting verification",
+        );
+        s.expect(Locator.attr("data-slot", "source-rejected")).toBeAbsent();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-waiting"),
+            HtmlLocator.role("heading", { name: "Waiting for Polar" }),
+          ),
+        ).toExist();
+        // Still there, each marked a test, after what setup needs, not
+        // leading it as the work.
+        const order = Locator.all(
+          s.root,
+          Locator.attr(
+            "data-slot",
+            /^(source-waiting|send-test-event|source-failures)$/,
+          ),
+        ).map(Locator.textOf);
+        // The test event's section, a child, is drawn between them.
+        expect(order).toHaveLength(2);
+        expect(order[0]).toMatch(/^Waiting for Polar/);
+        expect(order[1]).toMatch(/^Failed verification/);
+        expect(Scene.children(s.view, TestEventSection)).toHaveLength(1);
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-failures"),
+            Locator.attr("data-slot", "test-event"),
+          ),
+        ).toHaveCount(2);
+      }),
+  );
+
+  it.effect(
+    "verified, then the secret rolled with no overlap: waiting again, with the old success kept as history",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("renewals");
+        const old = new RequestListEntry({
+          ...request(2, {
+            source: "renewals",
+            receivedAt: DateTime.makeUnsafe("2026-11-27T10:00:00Z"),
+          }),
+          verification: verdict(passed()),
+        });
+        s.loaded(
+          "sources",
+          sources(
+            source("renewals", {
+              verify: "stripe",
+              // Rolled at 11:00 to the one ending b7e1, keeping none.
+              secret: sourceSecret("b7e1"),
+              counts: { received: 1, verified: 1 },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", { items: [old], next: null });
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Awaiting verification",
+        );
+        const waiting = Locator.attr("data-slot", "source-waiting");
+        s.expect(
+          Locator.inside(
+            waiting,
+            Locator.text(
+              "Verified with ending 9f2c, before this secret was set",
+            ),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(
+            waiting,
+            Locator.attr("data-slot", "newest-from-sender"),
+          ),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(2)}`,
+        );
+        // Its deliveries are not offered as proof of the new secret.
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-check", "secret"),
+            Locator.text("Its signing secret ends b7e1"),
+          ),
+        ).toExist();
+      }),
+  );
+
+  it.effect(
+    "rolled keeping the old one, and Stripe still signing with it: said apart, with until when",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        const until = DateTime.makeUnsafe("2026-11-28T11:00:00Z");
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret("b7e1", [
+                {
+                  lastFour: "9f2c",
+                  setAt: DateTime.makeUnsafe("2026-11-20T11:00:00Z"),
+                  setBy: "anyone",
+                  acceptedUntil: until,
+                },
+              ]),
+              counts: { received: 1, verified: 1 },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", {
+            items: [
+              new RequestListEntry({
+                ...request(1),
+                verification: verdict(
+                  passed(
+                    new KeyLabel({ lastFour: "9f2c", standing: "previous" }),
+                  ),
+                ),
+              }),
+            ],
+            next: null,
+          });
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Previous secret",
+        );
+        const card = Locator.attr("data-slot", "source-previous");
+        s.expect(
+          Locator.inside(
+            card,
+            HtmlLocator.role("heading", {
+              name: "Signed with the previous secret",
+            }),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(
+            card,
+            Locator.text("Verified with previous ending 9f2c"),
+          ),
+        ).toExist();
+        s.expect(Locator.attr("data-slot", "previous-until")).toHaveText(
+          `Accepted until ${Format.moment(until)}. Give Stripe the secret ending b7e1 before then.`,
+        );
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "verified, then a newer one with a wrong signature: stopped verifying, said once, and the older failures listed below",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        const wrong = new RequestListEntry({
+          ...request(3, {
+            deliveries: { pending: 0, delivered: 0, failed: 0 },
+          }),
+          verification: verdict(failures.NoMatch),
+        });
+        const older = new RequestListEntry({
+          ...request(1, {
+            deliveries: { pending: 0, delivered: 0, failed: 0 },
+          }),
+          verification: verdict(failures.MissingHeader),
+        });
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 3, verified: 1, failed: 2, held: 2 },
+              heldNow: { count: 2, more: false },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [wrong, older], next: null })
+          .loaded("recent", {
+            items: [
+              wrong,
+              new RequestListEntry({
+                ...request(2),
+                verification: verdict(passed()),
+              }),
+            ],
+            next: null,
+          });
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-rejected"),
+            HtmlLocator.role("heading", { name: "Stopped verifying" }),
+          ),
+        ).toExist();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Failing",
+        );
+        // The reason the lead gives is not a row again below it.
+        const reason =
+          "No signature matched the secret ending 9f2c, nor the previous one ending 1a2b.";
+        s.expect(Locator.text(reason)).toHaveCount(1);
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-failures"),
+            HtmlLocator.role("row"),
+          ),
+        ).toHaveCount(1);
+        // One way to the secret's form in the lead; the card's toggle is
+        // named for managing it.
+        s.expect(HtmlLocator.role("link", { name: "Roll secret" })).toHaveCount(
+          1,
+        );
+        s.expect(
+          HtmlLocator.role("button", { name: "Roll secret" }),
+        ).toBeAbsent();
+      }),
+  );
+
   test("offers a test event only once it can be signed", () => {
     expect(signable(source("stripe"))).toBe(true);
     expect(signable(source("stripe", { verify: "stripe" }))).toBe(false);
@@ -1681,10 +1934,13 @@ describe("a source's secret", () => {
           }),
         ],
       });
-      story.resolve(
-        SetSourceSecret,
-        SecretSectionMessage.SucceededSetSecret({ summary: rolled }),
-      );
+      story
+        .resolve(
+          SetSourceSecret,
+          SecretSectionMessage.SucceededSetSecret({ summary: rolled }),
+        )
+        .expectExact(HtmlCommand.Focus);
+      story.resolve(HtmlCommand.Focus, { found: true });
       expect(story.model.secretsSet).toBe(1);
       // The Model keeps what the answer said, and the view words it.
       expect(story.model.done).toEqual({
@@ -1737,27 +1993,50 @@ describe("a source's secret", () => {
   );
 
   it.effect(
-    "once set, its form is folded behind Roll secret, and a link to #secret opens it",
+    "once set, its form is folded behind Manage secret, which keeps focus, and a link to #secret opens it",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(SecretSectionNoDeps, {
           ...props,
           secret: sourceSecret(),
         });
+        const manage = HtmlLocator.role("button", { name: "Manage secret" });
         // The state is what shows: which, and when.
         s.expect(Locator.text("9f2c")).toExist();
         s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
         s.expect(HtmlLocator.role("button", { name: "Remove" })).toBeAbsent();
         s.expect(HtmlLocator.label("New signing secret")).toBeAbsent();
-        s.click(
-          HtmlLocator.role("button", { name: "Roll secret" }),
-        ).expectNone();
+        s.expect(manage).toHaveAttribute("aria-expanded", "false");
+        // Opened, focus goes to the new secret's field, which is empty:
+        // nothing is shown, and the toggle stays and says it is open.
+        s.click(manage).expectExact(HtmlCommand.Focus);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          ref: { name: "SourceSecretInput" },
+        });
+        s.resolve(HtmlCommand.Focus, { found: true });
         s.expect(Locator.attr("data-slot", "secret-form")).toExist();
         s.expect(HtmlLocator.label("New signing secret")).toHaveAttribute(
           "type",
           "password",
         );
-        s.click(HtmlLocator.role("button", { name: "Cancel" })).expectNone();
+        s.expect(manage).toHaveAttribute("aria-expanded", "true");
+        s.expect(manage).toHaveAttribute("aria-controls", "source-secret-form");
+        s.expect(Locator.attr("id", "source-secret-form")).toExist();
+        s.expect(HtmlLocator.role("button", { name: "Remove" })).toExist();
+        // Cancel goes with the form: focus goes back to the toggle.
+        s.click(HtmlLocator.role("button", { name: "Cancel" })).expectExact(
+          HtmlCommand.Focus,
+        );
+        expect(s.pending[0]?.command.args).toMatchObject({
+          ref: { name: "ManageSourceSecret" },
+        });
+        s.resolve(HtmlCommand.Focus, { found: true });
+        s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
+        s.expect(manage).toHaveAttribute("aria-expanded", "false");
+        // The toggle closes it too, and focus is already on it.
+        s.click(manage).expectExact(HtmlCommand.Focus);
+        s.resolve(HtmlCommand.Focus, { found: true });
+        s.click(manage).expectNone();
         s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
         // Followed from Connections' Set secret: open, and nothing set.
         s.subscription(
@@ -1777,7 +2056,10 @@ describe("a source's secret", () => {
         pushed: false,
       });
       s.expect(Locator.text("Remove stripe's secret?")).toBeAbsent();
-      s.click(HtmlLocator.role("button", { name: "Roll secret" })).expectNone();
+      s.click(
+        HtmlLocator.role("button", { name: "Manage secret" }),
+      ).expectExact(HtmlCommand.Focus);
+      s.resolve(HtmlCommand.Focus, { found: true });
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
       s.expect(Locator.text("Remove stripe's secret?")).toExist();
       s.click(
@@ -1799,7 +2081,10 @@ describe("a source's secret", () => {
         pushed: false,
       });
       // A remove asked before the set began is not run while it runs.
-      s.click(HtmlLocator.role("button", { name: "Roll secret" })).expectNone();
+      s.click(
+        HtmlLocator.role("button", { name: "Manage secret" }),
+      ).expectExact(HtmlCommand.Focus);
+      s.resolve(HtmlCommand.Focus, { found: true });
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
       s.fire(Locator.attr("data-slot", "secret-form"), "submit", {
         entries: [["secret", "whsec_new"]],
@@ -1813,10 +2098,18 @@ describe("a source's secret", () => {
       s.resolve(
         SetSourceSecret,
         SecretSectionMessage.SucceededSetSecret({ summary }),
-      );
-      // Set, the form folds again, and Remove with it.
+      ).expectExact(HtmlCommand.Focus);
+      // Set, the form folds again, and Remove with it; focus goes back to
+      // the toggle, as the button pressed went with the form.
+      expect(s.pending[0]?.command.args).toMatchObject({
+        ref: { name: "ManageSourceSecret" },
+      });
+      s.resolve(HtmlCommand.Focus, { found: true });
       s.expect(HtmlLocator.role("button", { name: "Remove" })).toBeAbsent();
-      s.click(HtmlLocator.role("button", { name: "Roll secret" })).expectNone();
+      s.click(
+        HtmlLocator.role("button", { name: "Manage secret" }),
+      ).expectExact(HtmlCommand.Focus);
+      s.resolve(HtmlCommand.Focus, { found: true });
       s.expect(HtmlLocator.role("button", { name: "Remove" })).toExist();
       // And a set is not run while a remove runs.
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
@@ -1840,8 +2133,16 @@ describe("sending a test event", () => {
     environmentId,
     source: "stripe",
     verify: source("stripe", { verify: "stripe" }).verify,
+    recipients: [{ name: "billing", listen: false }],
     pushed: false,
   };
+  const form = Locator.attr("data-slot", "test-event-form");
+  const payload = (name: string) =>
+    Locator.inside(
+      Locator.attr("data-slot", "test-payload"),
+      HtmlLocator.role("radio", { name }),
+    );
+  const consequence = Locator.attr("data-slot", "test-consequence");
 
   it.effect(
     "folded until asked: its head or a link to #test-event opens it, and opening sends nothing",
@@ -1854,13 +2155,6 @@ describe("sending a test event", () => {
           Locator.inside(
             Locator.attr("data-slot", "test-event-toggle"),
             HtmlLocator.role("heading", { name: "Send test event" }),
-          ),
-        ).toExist();
-        // A custom body is folded again inside it.
-        s.expect(
-          Locator.inside(
-            Locator.attr("data-slot", "custom-body"),
-            Locator.attr("name", "body"),
           ),
         ).toExist();
         const story = yield* Story.make(TestEventSectionNoDeps, props);
@@ -1888,24 +2182,247 @@ describe("sending a test event", () => {
         s.expect(
           HtmlLocator.role("option", { name: /^payment_intent\.succeeded/ }),
         ).toExist();
-        s.expect(HtmlLocator.role("radio")).toHaveCount(5);
+        s.expect(
+          Locator.inside(
+            Locator.attr("name", "fault"),
+            HtmlLocator.role("radio"),
+          ),
+        ).toBeAbsent();
+        s.expect(Locator.attr("name", "fault")).toHaveCount(5);
         s.expect(Locator.attr("data-slot", "command")).toBeAbsent();
 
         const github = yield* HtmlScene.make(TestEventSectionNoDeps, {
           ...props,
           verify: source("github", { verify: "github" }).verify,
-          pushed: false,
         });
         // GitHub signs no time: nothing to make stale.
-        github.expect(HtmlLocator.role("radio")).toHaveCount(4);
+        github.expect(Locator.attr("name", "fault")).toHaveCount(4);
 
         const plain = yield* HtmlScene.make(TestEventSectionNoDeps, {
           ...props,
           verify: null,
-          pushed: false,
         });
-        plain.expect(HtmlLocator.role("radio")).toBeAbsent();
+        plain.expect(Locator.attr("name", "fault")).toBeAbsent();
         plain.expect(HtmlLocator.role("combobox")).toBeAbsent();
+        // With no events of its own, the built-in choice is the sample.
+        plain.expect(payload("Sample")).toExist();
+        plain.expect(payload("Custom body")).toExist();
+      }),
+  );
+
+  it.effect(
+    "what is sent is one explicit choice: a built-in event by default, the body field hidden and disabled",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
+        s.expect(payload("Built-in event")).toBeChecked();
+        s.expect(payload("Custom body")).toBeChecked(false);
+        s.expect(Locator.attr("data-slot", "custom-body")).toHaveAttribute(
+          "hidden",
+          "",
+        );
+        s.expect(Locator.attr("name", "body")).toBeDisabled();
+        s.click(payload("Custom body")).expectNone();
+        s.expect(
+          Locator.and(
+            Locator.attr("data-slot", "custom-body"),
+            Locator.not(Locator.attr("hidden")),
+          ),
+        ).toExist();
+        s.expect(Locator.attr("name", "body")).toHaveAttribute("required", "");
+        s.expect(HtmlLocator.label("Body")).toExist();
+        // The event is not offered beside a custom body: one choice is sent.
+        s.expect(HtmlLocator.role("combobox")).toBeAbsent();
+      }),
+  );
+
+  // The journey reported on #132: a custom body sent, the custom body
+  // folded, another event chosen, and the old body sent again.
+  it.effect(
+    "switching between a custom body and an event sends only what is chosen, before and after the first send",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TestEventSectionNoDeps, {
+          ...props,
+          source: "polar",
+          verify: source("polar", { verify: "polar" }).verify,
+        });
+        const old = '{"type":"subscription.active","distinct_id":"ui_1"}';
+        const sentPayload = () =>
+          (s.pending[0]?.command.args as { readonly payload: unknown }).payload;
+        // Chosen before anything is sent: an event, though a body is
+        // still in its hidden field, is the event alone.
+        s.click(payload("Custom body")).expectNone();
+        s.click(payload("Built-in event")).expectNone();
+        s.fire(form, "submit", {
+          entries: [
+            ["event", "subscription.canceled"],
+            ["body", old],
+          ],
+        }).expectExact(SendTestEvent);
+        expect(sentPayload()).toEqual({
+          _tag: "Event",
+          event: "subscription.canceled",
+        });
+        s.resolve(
+          SendTestEvent,
+          TestEventSectionMessage.SucceededSendTestEvent({
+            event: "subscription.canceled",
+            received: testEvent(verdict(passed(), "enforce", "polar")),
+          }),
+        );
+        // A custom body, sent as typed and redacted.
+        s.click(payload("Custom body")).expectNone();
+        s.fire(form, "submit", {
+          entries: [
+            ["event", "subscription.canceled"],
+            ["body", old],
+          ],
+        }).expectExact(SendTestEvent);
+        const custom = sentPayload() as {
+          readonly _tag: string;
+          readonly body: Redacted.Redacted<string>;
+        };
+        expect(custom._tag).toBe("Custom");
+        expect(Redacted.value(custom.body)).toBe(old);
+        expect(JSON.stringify(s.pending[0]?.command.args)).not.toContain(
+          "ui_1",
+        );
+        s.resolve(
+          SendTestEvent,
+          TestEventSectionMessage.SucceededSendTestEvent({
+            event: "custom",
+            received: testEvent(verdict(passed(), "enforce", "polar")),
+          }),
+        );
+        s.expect(Locator.attr("data-slot", "test-sent-as")).toHaveText(
+          `Custom body as ${requestId(7)}`,
+        );
+        // Then back to an event, after the first custom send: the old body
+        // is never sent with it.
+        s.click(payload("Built-in event")).expectNone();
+        s.expect(Locator.attr("name", "body")).toBeDisabled();
+        s.fire(form, "submit", {
+          entries: [
+            ["event", "subscription.canceled"],
+            ["body", old],
+          ],
+        }).expectExact(SendTestEvent);
+        expect(sentPayload()).toEqual({
+          _tag: "Event",
+          event: "subscription.canceled",
+        });
+        s.resolve(
+          SendTestEvent,
+          TestEventSectionMessage.SucceededSendTestEvent({
+            event: "subscription.canceled",
+            received: testEvent(verdict(passed(), "enforce", "polar")),
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "a custom body left empty is refused, never replaced by a sample",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(TestEventSectionNoDeps, props);
+        story
+          .send(TestEventSectionMessage.ChosePayload({ kind: "custom" }))
+          .expectNone();
+        story
+          .send(
+            TestEventSectionMessage.SubmittedTestEvent({
+              payload: { _tag: "Custom", body: Redacted.make("  ") },
+              fault: "",
+            }),
+          )
+          .expectNone();
+        expect(story.model.error).toBe(
+          "Enter a body, or choose a built-in event.",
+        );
+        // A message drawn for the other choice, or another fault, is not
+        // what the person sees now: nothing is sent.
+        story
+          .send(
+            TestEventSectionMessage.SubmittedTestEvent({
+              payload: { _tag: "Event", event: "invoice.paid" },
+              fault: "",
+            }),
+          )
+          .expectNone();
+        story
+          .send(
+            TestEventSectionMessage.SubmittedTestEvent({
+              payload: { _tag: "Custom", body: Redacted.make("{}") },
+              fault: "stale",
+            }),
+          )
+          .expectNone();
+        // Its Model never holds what was typed: only which was chosen.
+        expect(JSON.stringify(story.model)).not.toContain("{}");
+        expect(story.model.payload).toBe("custom");
+      }),
+  );
+
+  it.effect(
+    "says before it is sent where it goes, by name, or that it goes nowhere or is held",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TestEventSectionNoDeps, {
+          ...props,
+          recipients: [
+            { name: "billing", listen: false },
+            { name: "app", listen: true },
+          ],
+        });
+        s.expect(consequence).toHaveText(
+          /^Delivers to billing, app via dh listen/,
+        );
+        s.expect(consequence).toHaveText(/x-durablehooks-test: true/);
+        s.expect(
+          Locator.text("Delivered to connected destinations"),
+        ).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("button", { name: "Send test event" }),
+        ).toHaveAttribute("aria-describedby", "test-consequence");
+        // A fault under enforce is held: delivered nowhere.
+        s.click(
+          HtmlLocator.role("radio", { name: "Wrong secret" }),
+        ).expectNone();
+        s.expect(consequence).toHaveText(
+          "Held · fails verification, delivered nowhere",
+        );
+        // The fault chosen is the one sent.
+        s.fire(form, "submit", {
+          entries: [["event", "invoice.paid"]],
+        }).expectExact(SendTestEvent);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          fault: "wrong-secret",
+        });
+        s.resolve(
+          SendTestEvent,
+          TestEventSectionMessage.FailedSendTestEvent({ message: "offline" }),
+        );
+
+        const report = yield* HtmlScene.make(TestEventSectionNoDeps, {
+          ...props,
+          verify: source("stripe", { verify: "stripe", mode: "report" }).verify,
+        });
+        report
+          .click(HtmlLocator.role("radio", { name: "Tampered" }))
+          .expectNone();
+        report
+          .expect(consequence)
+          .toHaveText(/^Fails verification, delivered anyway to billing/);
+
+        const nowhere = yield* HtmlScene.make(TestEventSectionNoDeps, {
+          ...props,
+          recipients: [],
+        });
+        nowhere
+          .expect(consequence)
+          .toHaveText("Not routed · stored, delivered nowhere");
       }),
   );
 
@@ -1914,17 +2431,14 @@ describe("sending a test event", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
-        s.fire(Locator.attr("data-slot", "test-event-form"), "submit", {
-          entries: [
-            ["event", "invoice.paid"],
-            ["fault", ""],
-          ],
+        s.fire(form, "submit", {
+          entries: [["event", "invoice.paid"]],
         }).expectExact(SendTestEvent);
         expect(s.pending[0]?.command.args).toEqual({
           environmentId,
           source: "stripe",
           provider: "stripe",
-          event: "invoice.paid",
+          payload: { _tag: "Event", event: "invoice.paid" },
           fault: null,
           pushed: false,
         });
@@ -1951,13 +2465,15 @@ describe("sending a test event", () => {
   it.effect("a custom test body stays private in command diagnostics", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
-      s.expect(Locator.attr("name", "body")).toExist();
-      s.fire(Locator.attr("data-slot", "test-event-form"), "submit", {
+      s.click(payload("Custom body")).expectNone();
+      s.fire(form, "submit", {
         entries: [["body", "sensitive-payload"]],
       }).expectExact(SendTestEvent);
       const args = s.pending[0]?.command.args;
       expect(JSON.stringify(args)).not.toContain("sensitive-payload");
-      expect(args).toMatchObject({ body: Redacted.make("sensitive-payload") });
+      expect(args).toMatchObject({
+        payload: { _tag: "Custom", body: Redacted.make("sensitive-payload") },
+      });
       s.resolve(
         SendTestEvent,
         TestEventSectionMessage.SucceededSendTestEvent({
@@ -1969,15 +2485,49 @@ describe("sending a test event", () => {
   );
 
   it.effect(
+    "builds what reaches the API from the choice alone: the fixture for an event, the body as typed with JSON's header for a custom one",
+    () =>
+      Effect.gen(function* () {
+        const event = yield* buildPayload({
+          source: "polar",
+          provider: "polar",
+          payload: { _tag: "Event", event: "subscription.canceled" },
+        });
+        expect(JSON.parse(event.body)).toMatchObject({
+          type: "subscription.canceled",
+        });
+        expect(event.body).not.toContain("ui_1");
+        const custom = yield* buildPayload({
+          source: "polar",
+          provider: "polar",
+          payload: {
+            _tag: "Custom",
+            body: Redacted.make('{"type":"subscription.active","id":"ui_1"}'),
+          },
+        });
+        expect(custom).toEqual({
+          headers: { "content-type": "application/json" },
+          body: '{"type":"subscription.active","id":"ui_1"}',
+        });
+        const sample = yield* buildPayload({
+          source: "linear",
+          provider: null,
+          payload: { _tag: "Event", event: "sample" },
+        });
+        expect(JSON.parse(sample.body)).toMatchObject({
+          type: "durablehooks.test",
+          source: "linear",
+        });
+      }).pipe(Effect.provide(SecureRandom.layerWebCrypto)),
+  );
+
+  it.effect(
     "one that failed in report mode, and was delivered, is never to be checked again",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
-        s.fire(Locator.attr("data-slot", "test-event-form"), "submit", {
-          entries: [
-            ["event", "invoice.paid"],
-            ["fault", ""],
-          ],
+        s.fire(form, "submit", {
+          entries: [["event", "invoice.paid"]],
         }).expectExact(SendTestEvent);
         s.resolve(
           SendTestEvent,
@@ -1999,9 +2549,12 @@ describe("sending a test event", () => {
     Effect.gen(function* () {
       const story = yield* Story.make(TestEventSectionNoDeps, props);
       story
+        .send(TestEventSectionMessage.ChoseFault({ fault: "stale" }))
+        .expectNone();
+      story
         .send(
           TestEventSectionMessage.SubmittedTestEvent({
-            event: "invoice.paid",
+            payload: { _tag: "Event", event: "invoice.paid" },
             fault: "stale",
           }),
         )
@@ -2017,11 +2570,9 @@ describe("sending a test event", () => {
       expect(story.model.sent?.received.held).toBe(true);
 
       const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
-      s.fire(Locator.attr("data-slot", "test-event-form"), "submit", {
-        entries: [
-          ["event", "invoice.paid"],
-          ["fault", "stale"],
-        ],
+      s.click(HtmlLocator.role("radio", { name: "Stale" })).expectNone();
+      s.fire(form, "submit", {
+        entries: [["event", "invoice.paid"]],
       }).expectExact(SendTestEvent);
       s.resolve(
         SendTestEvent,

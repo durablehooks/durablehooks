@@ -351,21 +351,36 @@ signatures until the old one ends.
   provider (the address and the preset's `addressAt`, under the name once
   the sender has reached it), and the secret set (the secret's form
   itself, with the preset's `foundAt`, and what becomes of every webhook
-  until then), the last step reached once there is a secret. With a
-  secret and nothing from the sender verified, **Waiting for <provider>**,
-  live, with the sender's newest linked when it came before the current
-  secret was set (a rejection then says nothing of this one), and folded
-  under it **Check the endpoint at <provider>**: checks true whether it
+  until then), the last step reached once there is a secret. Only a
+  webhook whose check matched the secret in force (by its last four, as
+  a check names a key: `SourceSetup.proofOf`) certifies it; one that
+  verified before a roll is history, since the provider may never have
+  been given the new secret. With a secret and nothing from the sender
+  verified with it, **Waiting for <provider>**, live, with the sender's
+  newest linked when it came before the current secret was set (a
+  rejection then says nothing of this one; a success with a secret since
+  replaced is **Verified with ending ..., before this secret was set**),
+  and folded under it **Check the endpoint at <provider>**: checks true whether it
   was connected by sign-in or by hand (one endpoint there sends to this
   address, where the provider lists its endpoints, its secret's last four,
   an event sent since), never a step to add one, which would register a
   second endpoint. The sender's newest failing with the secret in force
-  is **Failing verification** (**Stopped verifying** after one passed),
-  with why, the preset's hint, and **Roll secret** where a secret could
-  put it right; the head says **Failing** though the day's counts, which
-  include test events, would not. A test event never counts: it is
-  signed with the very secret it is checked with, and test events are
-  said apart while waiting. What it holds comes straight after the lead,
+  is **Failing verification** (**Stopped verifying** after one passed
+  with that secret), with why, the preset's hint, and **Roll secret**
+  where a secret could put it right; the failures below never repeat the
+  request it names, and the head says **Failing** though the day's
+  counts, which include test events, would not. The sender's newest
+  verified with a previous secret still accepted after a roll is
+  **Signed with the previous secret**, with until when, head **Previous
+  secret**. A test event never counts: it is signed with the very secret
+  it is checked with, and test events are said apart while waiting. The
+  head is read from the same evidence (`SourceSetup.standingOnScreen`),
+  never from the day's counts: faults sent on purpose never make it
+  **Failing**, and requests held now that are all test events (every one
+  among the newest failures read, `SourceSetup.heldOnlyTests`; any not
+  seen is taken as real) never make it **Held** or lead the screen, but
+  stay at the foot marked **Test**. What the sender's webhooks hold comes
+  straight after the lead,
   and ahead of a verified newest, since releasing it is the work: its last
   failures, the five newest, with **See all** to the Requests list
   narrowed to the source and `verification=failed`, and **Check N
@@ -373,13 +388,28 @@ signatures until the old one ends.
   endpoint a batch at a time and says the batches' sum in one line, as
   `dh requests verify --failed` does. Failures that hold nothing are
   history at the foot, and none is no card. What only setup needs folds
-  away with a control that stays: **Send test event**, with the fixtures,
-  a fault and a folded custom body, only once it can be signed (a
-  verifying source with no secret would send it unsigned, to fail), its
-  result marked **Test** and its mark in the folded head; and once set,
-  the secret's card beside the facts shows which secret and when, with
-  **Roll secret** opening the form that rolls it (how long the old one
-  stays accepted: none, an hour, a day, seven days) and **Remove**. A
+  away with a control that stays: **Send test event**, only once it can
+  be signed (a verifying source with no secret would send it unsigned,
+  to fail), its result marked **Test** and its mark in the folded head.
+  What it sends is one explicit choice, **Payload**: **Built-in event**
+  (a fixture, or **Sample** with none) or **Custom body**, sent as typed
+  with `content-type: application/json` and no provider headers. Only
+  the chosen one is read on submit: a body left while an event is
+  chosen stays in its field, hidden and disabled, never sent, an empty
+  custom body is refused rather than replaced by a sample, and a submit
+  drawn for another choice or fault is ignored. What is typed stays in
+  the field, never in the Model or a message as plain text. Beside the
+  button, before sending, what it does: **Delivers to** the source's
+  destinations by name (`via dh listen` for a machine), **Not routed**,
+  **Held** for a fault under `enforce`, or delivered anyway for one under
+  `report`, and that the app receives it as a real webhook with
+  `x-durablehooks-test: true`. Once set, the secret's card beside the
+  facts shows which secret and when, with **Manage secret**, a toggle
+  that stays put and says whether it is open (`aria-expanded`), opening
+  the form that rolls it (how long the old one stays accepted: none, an
+  hour, a day, seven days) and **Remove**; opening puts focus in the
+  empty new secret's field, and **Cancel** or a roll puts it back on the
+  toggle. A
   link to `#test-event` or `#secret` opens its section and does nothing
   more (`pages/sources/Linked.ts`). Report mode is a banner with the line
   that enforces. A source that does not verify is told what to add to
