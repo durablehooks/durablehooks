@@ -110,6 +110,8 @@ const upgrades: Array<string> = [];
 const connected: Array<unknown> = [];
 /** Where the stand-in says ingest is served; nowhere unless a test sets it. */
 let ingest: string | undefined;
+/** The routing the stand-in serves; none unless a test sets it. */
+let routingNow: unknown;
 
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "dh-program-"));
@@ -162,6 +164,23 @@ beforeAll(async () => {
       }
       if (path === "/v1/addresses" && ingest !== undefined)
         return Response.json({ ingest });
+      if (
+        path === `/v1/environments/${environment}/routing` &&
+        request.method === "GET" &&
+        routingNow !== undefined
+      )
+        return Response.json(routingNow);
+      if (
+        path === `/v1/environments/${environment}` &&
+        routingNow !== undefined
+      )
+        return Response.json({
+          id: environment,
+          workspaceId: "ws_01M8F9MCJBW473FFFN7ETJA5S0",
+          slug: "q7k2m9x4p1c8",
+          name: "production",
+          createdAt: "2026-12-01T00:00:00Z",
+        });
       if (
         path === `/v1/environments/${environment}/routing/connections` &&
         request.method === "POST"
@@ -743,6 +762,53 @@ describe("dh, run as a person runs it", () => {
     expect(upgrades).toEqual([]);
   });
 
+  test("dh inbox prints a capture URL routing gives no handler or check, and changes nothing", async () => {
+    const before = changes.length;
+    ingest = "https://in.example.test";
+    routingNow = {
+      version: 3,
+      appliedAt: "2026-12-01T00:00:00Z",
+      definition: {
+        destinations: { app: { url: "https://app.example.test/hooks" } },
+        connections: [{ source: "inbox", destination: "app" }],
+        sources: { "inbox-2": { verify: "stripe" } },
+      },
+    };
+    try {
+      const plain = await run(["--local", "inbox"]);
+      expect(plain.code, plain.stderr).toBe(0);
+      expect(plain.stdout).toBe(
+        "https://in.example.test/in/q7k2m9x4p1c8/inbox-3\n",
+      );
+      expect(plain.stderr).toContain(
+        "Capture only: not forwarded or verified.",
+      );
+      expect(plain.stderr).toContain("dh connect custom --source inbox-3");
+
+      const json = await run(["--local", "inbox", "--json"]);
+      expect(json.code, json.stderr).toBe(0);
+      expect(json.stderr).toBe("");
+      expect(JSON.parse(json.stdout)).toEqual({
+        url: "https://in.example.test/in/q7k2m9x4p1c8/inbox-3",
+        source: "inbox-3",
+        environmentId: environment,
+        routingVersion: 3,
+        mode: "capture",
+      });
+
+      // Without the ingest origin there is no URL to give, not half of one.
+      ingest = undefined;
+      const unknown = await run(["--local", "inbox"]);
+      expect(unknown.code).toBe(1);
+      expect(unknown.stdout).toBe("");
+      expect(unknown.stderr).not.toMatch(stackFrame);
+    } finally {
+      ingest = undefined;
+      routingNow = undefined;
+    }
+    expect(changes.length).toBe(before);
+  });
+
   test("with no stack running, dh says nothing answered and how to start one", async () => {
     const result = await run(["--local", "requests", "list"], nowhere);
 
@@ -879,6 +945,7 @@ describe("dh --help", () => {
       "activity",
       "apply",
       "routing",
+      "inbox",
       "login",
       "use",
       "logout",

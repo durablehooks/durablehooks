@@ -202,9 +202,11 @@ describe("EnvironmentPage", () => {
           .loaded("issues", noIssues)
           .loaded("delivered", setUp);
 
+        // Webhooks first, where an environment opens, at the address
+        // every link to the list already made keeps.
         for (const [name, path] of [
+          ["Webhooks", "/requests"],
           ["Overview", ""],
-          ["Requests", "/requests"],
           ["Deliveries", "/deliveries"],
           ["Connections", "/connections"],
         ] as const) {
@@ -710,6 +712,24 @@ describe("EnvironmentShell", () => {
   );
 
   it.effect(
+    "over Webhooks the bar has no search and leaves ⌘K to the list's own",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
+          ...props,
+          requests: AppRoute.Requests({ params: { environmentId } }),
+        });
+        s.keepPending("presence");
+        s.expect(HtmlLocator.role("searchbox")).toBeAbsent();
+        s.fireDocument("keydown", { key: "k", meta: true }).expectIgnored();
+        // The mark opens the environment's webhooks, as the dashboard does.
+        s.expect(
+          HtmlLocator.role("link", { name: "Webhooks" }),
+        ).toHaveAttribute("href", `/env/${environmentId}/requests`);
+      }),
+  );
+
+  it.effect(
     "a keyboard's first stop skips to the screen, past the bar and the sidebar",
     () =>
       Effect.gen(function* () {
@@ -920,7 +940,7 @@ describe("EnvironmentPage, watching the environment", () => {
       });
       s.loaded("addresses", addresses);
       s.expect(Locator.text("Loading…")).toExist();
-      s.expect(HtmlLocator.role("link", { name: "Requests" })).toExist();
+      s.expect(HtmlLocator.role("link", { name: "Webhooks" })).toExist();
     }),
   );
 

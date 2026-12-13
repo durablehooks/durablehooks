@@ -218,7 +218,7 @@ export const InvitationPageNoDeps = Html.component({
           AppRoute,
           environmentId === null
             ? AppRoute.Home()
-            : AppRoute.Overview({ params: { environmentId } }),
+            : AppRoute.Requests({ params: { environmentId } }),
         ).pipe(Command.asNoop),
       ),
     FailedAcceptInvitation: ($, { message }) => $.evolve({ error: message }),

@@ -356,32 +356,34 @@ describe("EnvironmentsSection", () => {
       s.expect(Locator.text("This one")).toHaveCount(1);
       s.expect(HtmlLocator.role("link", { name: "staging" })).toHaveAttribute(
         "href",
-        `/env/${staging.id}`,
+        `/env/${staging.id}/requests`,
       );
     }),
   );
 
-  it.effect("makes an environment from the name submitted, and opens it", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentsSectionNoDeps, props);
-      s.fire(Locator.attr("data-slot", "new-environment-form"), "submit", {
-        entries: [["name", " preview "]],
-      }).expectExact(CreateEnvironment);
-      expect(s.pending[0]?.command.args).toEqual({
-        workspaceId: props.workspace.id,
-        name: "preview",
-      });
-      s.resolve(
-        CreateEnvironment,
-        EnvironmentsSectionMessage.SucceededCreateEnvironment({
-          environmentId: staging.id,
-        }),
-      ).expectExact(Router.Push);
-      expect(s.pending[0]?.command.args).toMatchObject({
-        route: AppRoute.Overview({ params: { environmentId: staging.id } }),
-      });
-      s.resolve(Router.Push, "navigated");
-    }),
+  it.effect(
+    "makes an environment from the name submitted, and opens its webhooks",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentsSectionNoDeps, props);
+        s.fire(Locator.attr("data-slot", "new-environment-form"), "submit", {
+          entries: [["name", " preview "]],
+        }).expectExact(CreateEnvironment);
+        expect(s.pending[0]?.command.args).toEqual({
+          workspaceId: props.workspace.id,
+          name: "preview",
+        });
+        s.resolve(
+          CreateEnvironment,
+          EnvironmentsSectionMessage.SucceededCreateEnvironment({
+            environmentId: staging.id,
+          }),
+        ).expectExact(Router.Push);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          route: AppRoute.Requests({ params: { environmentId: staging.id } }),
+        });
+        s.resolve(Router.Push, "navigated");
+      }),
   );
 
   it.effect("says why an environment was not made", () =>

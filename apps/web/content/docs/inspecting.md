@@ -1,15 +1,39 @@
 ---
 title: Inspecting requests
-description: Find a webhook you received: filter and search the Requests list, read a request's timeline and attempts, and see what the Overview says needs you.
+description: Find a webhook you received: filter and search the Webhooks list, read a request's timeline and attempts, and see what the Overview says needs you.
 ---
 
 Every webhook an environment receives is kept as a request, exactly as it
 arrived.
 
-## The Requests list
+## The Webhooks list
 
-**Requests** lists every webhook the environment received, newest first,
-with what it is about, how its deliveries went, and when it arrived. It stays up to date while it is open: **Live** means a new webhook
+**Webhooks**, where an environment opens, lists every webhook it received,
+newest first: what it is about (its event type, or its method and path),
+its status, and when it arrived. Its status is one of:
+
+| Status                   | Meaning                                                                   |
+| ------------------------ | ------------------------------------------------------------------------- |
+| **Captured**             | Kept here, sent nowhere: routing has no destination for its source.       |
+| **Held**                 | It failed its source's signature check, so it was kept and not delivered. |
+| **_n_ of _m_ failed**    | A delivery ran out of retries.                                            |
+| **_n_ of _m_ pending**   | A delivery is still being sent or retried.                                |
+| **_n_ of _m_ delivered** | Every delivery succeeded.                                                 |
+
+On a narrow screen the event, its status and its time stay in view, and
+the optional columns move under the event.
+
+### The capture URL
+
+Beside the title is a **Capture URL** to copy: your environment's
+[ingest address](/docs/receiving#your-ingest-address) with a source
+routing does not use yet, `inbox` (or `inbox-2`, and so on, when routing
+already names it). Send anything to it, JSON or plain text, and it is
+listed here as **Captured**. It is for looking at what a sender sends:
+nothing is forwarded or verified until you connect it to a destination,
+from **Connect a provider** or **Connections**. Before your first
+webhook, the list shows a `curl` command for it. `dh inbox` prints the same
+URL: see [the CLI](/docs/cli#capturing-webhooks). It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep
 its connection to the environment, it says **Refreshing every 5s** instead,
 and reads the list again every five seconds until it can. Narrow it with
@@ -22,7 +46,7 @@ sets it back to its default: **All** for **Source**, **Any** for
 | ---------------- | ---------------------------------------------------------------- |
 | **Source**       | **All**, or one source.                                          |
 | **Verification** | **Any**, **Verified**, **Failed**, or **Not checked**.           |
-| **Deliveries**   | **Any**, **Failed**, **Pending**, or **Not routed** (none made). |
+| **Deliveries**   | **Any**, **Failed**, **Pending**, or **Captured** (none made).   |
 | **Received**     | **Last hour**, **Last 24 hours**, **Last 7 days**, **Any time**. |
 
 The filters are part of the page's address, so a link to it shows the same
@@ -99,13 +123,13 @@ and **Search older** goes on from where it stopped. A search with no match
 in those says **No match in the newest 2,000 requests**, with **Search
 older**.
 
-The field across the top of every screen searches too: see
+The same field takes a request's or a delivery's id: see
 [Finding a request](#finding-a-request).
 
 ### Verification
 
 A webhook whose source [verifies](/docs/verifying-signatures) and that
-failed its check says **Held** in its Deliveries column (it was not
+failed its check says **Held** in its Status column (it was not
 delivered), or is marked **Failed, delivered** (it failed under report
 mode). One that passed is not marked: **Verification** narrows the list to
 **Verified**. A test event sent from Durablehooks is marked **Test**.
@@ -113,7 +137,7 @@ mode). One that passed is not marked: **Verification** narrows the list to
 ### Saved views
 
 Narrowed a list the way you look at it often? **Save view**, at the end
-of the filter bar on **Requests** and **Deliveries**, keeps it under a
+of the filter bar on **Webhooks** and **Deliveries**, keeps it under a
 name: its filters, its search and its columns, not the page you were on.
 It is listed under **Saved views** in the sidebar, and opens the list
 narrowed that way again, marked while it is the list shown.
@@ -284,17 +308,17 @@ webhook routed nowhere says why, with **See connections**.
 
 ## Finding a request
 
-The field across the top of every screen, **Search requests, bodies and
-headers**, is the quickest way to a webhook. Press **⌘K** (on Windows and
-Linux, **Ctrl+K**) from anywhere to go to it.
+On **Webhooks**, its search field, **Search webhooks, bodies and
+headers**, is the quickest way to a webhook: press **⌘K** (on Windows and
+Linux, **Ctrl+K**) to go to it. On every other screen the same field is
+across the top.
 
 - A request's id (`req_…`), or one of its deliveries' ids (`dlv_…`), such
   as one your app logged from `x-durablehooks-delivery-id`, opens that
-  request beside the Requests list.
-- Anything else opens **Requests** searching for it, as the list's own
-  search field does: see
-  [Searching bodies and headers](#searching-bodies-and-headers). On
-  Requests, the list's other filters stay as they are.
+  request beside the Webhooks list.
+- Anything else searches **Webhooks** for it: see
+  [Searching bodies and headers](#searching-bodies-and-headers). The
+  list's other filters stay as they are.
 
 ## The Overview
 

@@ -336,6 +336,21 @@ approve each action separately should leave these flags off, check the
 current routing and run individual commands in their terminal. Routes can
 change between review and dispatch.
 
+## Capturing webhooks
+
+```bash
+dh inbox          # a URL to send webhooks to, before anything is set up
+dh inbox --json   # { url, source, environmentId, routingVersion, mode: "capture" }
+```
+
+`dh inbox` prints the environment's capture URL, the same one
+**Webhooks** shows: the ingest address with a source routing does not use
+yet (`inbox`, else `inbox-2`, and so on). It only reads; it changes
+nothing. What is sent there is kept and listed, not forwarded or verified,
+until you connect the source, as standard error says with the command
+that does. If `dh --help` does not list `inbox`, copy the URL from the
+dashboard instead.
+
 ## Sending a test webhook
 
 :::CodeGroup

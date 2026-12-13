@@ -1,0 +1,82 @@
+/**
+ * `dh inbox`: the URL to capture webhooks with in the environment, as the
+ * dashboard's Webhooks screen offers it. It reads and writes nothing else:
+ * the source is chosen from routing (`CaptureSource.suggest` in the routing
+ * context, which the dashboard uses too), so the two always agree, and a
+ * webhook sent there is stored and shown, never forwarded or verified,
+ * until someone connects the source.
+ *
+ * Stdout is the URL alone, so `curl "$(dh inbox)"` works; a line on stderr
+ * says it captures only and how to forward it. With `--json`, the URL, the
+ * source, the environment and the routing version it was chosen from.
+ *
+ * Nothing is printed when the API cannot say where ingest is served, or
+ * the environment's address or routing cannot be read: a URL missing its
+ * host, or naming a source routing has since given a handler, would be
+ * worse than the error.
+ */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as CaptureSource from "@durablehooks/routing/domain/CaptureSource";
+import { SourceName } from "@durablehooks/routing/domain/Names";
+import { Console, Effect, Schema } from "effect";
+import { Command } from "effect/cli";
+import {
+  client,
+  dh,
+  environmentOf,
+  sessionEnded,
+  show,
+  target,
+} from "../Dh.ts";
+import * as Ingest from "../Ingest.ts";
+
+/** What `--json` prints. */
+export const Inbox = Schema.Struct({
+  url: Schema.String,
+  source: SourceName,
+  environmentId: EnvironmentId,
+  /** The routing version the source was chosen from. */
+  routingVersion: Schema.Int,
+  /** Always `"capture"`: stored and shown, not forwarded or verified. */
+  mode: Schema.Literal("capture"),
+});
+export type Inbox = typeof Inbox.Type;
+
+/** The line on stderr beside the URL. */
+export const note = (source: SourceName): string =>
+  `Capture only: not forwarded or verified. To forward it: dh connect custom --source ${source} --url <handler> --verify <preset|none>`;
+
+export const inbox = Command.make(
+  "inbox",
+  {},
+  Effect.fn(function* () {
+    const where = yield* target;
+    const environmentId = yield* environmentOf(where);
+    const api = yield* client;
+    const [origin, address, applied] = yield* Effect.all(
+      [
+        Ingest.originOf(api),
+        Ingest.addressOf(api, environmentId, where.api.local),
+        api.routing.get({ params: { environmentId } }),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const source = CaptureSource.suggest(applied.definition);
+    const result: Inbox = {
+      url: CaptureSource.urlOf(`${origin}/in/${address}`, source),
+      source,
+      environmentId,
+      routingVersion: applied.version,
+      mode: "capture",
+    };
+    yield* show(Inbox, result, ({ url }) => url);
+    if (!(yield* dh).json) {
+      yield* Console.error(note(source));
+    }
+  }, sessionEnded),
+).pipe(
+  Command.withShortDescription("Show the capture URL"),
+  Command.withDescription(
+    "Show a URL that captures webhooks without forwarding or verifying them",
+  ),
+);

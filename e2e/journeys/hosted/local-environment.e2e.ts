@@ -107,7 +107,7 @@ browserJourney(
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
         yield* confirmOnPage(page, email);
-        yield* page.says("Connect your first webhook", "30 seconds");
+        yield* page.says("No webhooks yet", "30 seconds");
         const production = yield* page.address;
         const trigger = 'button[aria-label^="Environment:"]';
 
@@ -119,21 +119,23 @@ browserJourney(
         );
         yield* page.click("[data-slot=new-local]");
 
-        // Picking it makes it and opens it, on Get started.
+        // Picking it makes it and opens it, on Webhooks, which leads to
+        // Get started.
         const address = yield* eventually(
           Effect.flatMap(page.address, (at) =>
             holds(
-              "the new environment's Get started",
+              "the new environment's Webhooks",
               at,
-              (here) => here !== production && here.endsWith("/setup"),
+              (here) => here !== production && here.endsWith("/requests"),
             ),
           ),
           { what: "the local environment to open", within: "30 seconds" },
         );
-        const environment = /^\/app\/env\/(env_[0-9A-Z]{26})\/setup/.exec(
+        const environment = /^\/app\/env\/(env_[0-9A-Z]{26})\/requests/.exec(
           address,
         )?.[1];
         expect(environment).toBeDefined();
+        yield* page.click("[data-slot=connect-provider]");
         yield* page.says("Connect your first webhook", "30 seconds");
         // The live region starts empty. Presence can answer after the
         // setup page is already waiting for a webhook.
@@ -233,7 +235,7 @@ browserJourney(
             yield* page.says("Linked from a machine");
             yield* page.says("online");
             const linked = yield* page.shows(
-              `[data-menu=environments] a[href$="/env/${environment}"]`,
+              `[data-menu=environments] a[href$="/env/${environment}/requests"]`,
             );
             expect(linked).toContain(machine);
             expect(linked).toContain("online");
@@ -323,8 +325,8 @@ browserJourney(
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
         yield* confirmOnPage(page, email);
-        yield* page.says("Connect your first webhook", "30 seconds");
-        const production = /^\/app\/env\/(env_[0-9A-Z]{26})\/setup/.exec(
+        yield* page.says("No webhooks yet", "30 seconds");
+        const production = /^\/app\/env\/(env_[0-9A-Z]{26})\/requests/.exec(
           yield* page.address,
         )?.[1];
         expect(production).toBeDefined();
@@ -379,11 +381,11 @@ browserJourney(
         expect(first).toBeDefined();
         expect(first).not.toBe(production);
 
-        // The menu leads back to the hosted environment.
+        // The menu leads back to the hosted environment, on its Webhooks.
         yield* page.click('button[aria-label^="Environment:"]');
         yield* page.says("Hosted");
         yield* page.click(
-          `[data-menu=environments] a[href$="/env/${production}"]`,
+          `[data-menu=environments] a[href$="/env/${production}/requests"]`,
         );
         yield* eventually(
           Effect.flatMap(page.address, (at) =>
