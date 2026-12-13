@@ -20,8 +20,12 @@ its status, and when it arrived. Its status is one of:
 | **_n_ of _m_ pending**   | A delivery is still being sent or retried.                                |
 | **_n_ of _m_ delivered** | Every delivery succeeded.                                                 |
 
-On a narrow screen the event, its status and its time stay in view, and
-the optional columns move under the event.
+A webhook with one delivery says its state alone: **Delivered**,
+**Failed**, **Pending** or **Cancelled**.
+
+On a phone, or with a request open beside the list, each row is stacked:
+the event and its **Test** mark with the time, then its method, path and
+status, then each column you chose, so none is cut off.
 
 ### The capture URL
 
@@ -31,8 +35,9 @@ routing does not use yet, `inbox` (or `inbox-2`, and so on, when routing
 already names it). Send anything to it, JSON or plain text, and it is
 listed here as **Captured**. It is for looking at what a sender sends:
 nothing is forwarded or verified until you connect it to a destination,
-from **Connect a provider** or **Connections**. Before your first
-webhook, the list shows a `curl` command for it. `dh inbox` prints the same
+from **Connect provider** (which opens the provider picker) or
+**Connections**. Before your first webhook, the list shows the URL under
+**Send a webhook to this URL**, with a `curl` command for it. `dh inbox` prints the same
 URL: see [the CLI](/docs/cli#capturing-webhooks). It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep
 its connection to the environment, it says **Refreshing every 5s** instead,
@@ -42,12 +47,12 @@ choices. A chip that narrows the list is filled in and has a **×**, which
 sets it back to its default: **All** for **Source**, **Any** for
 **Verification** and **Deliveries**, and **Any time** for **Received**.
 
-| Filter           | Choices                                                          |
-| ---------------- | ---------------------------------------------------------------- |
-| **Source**       | **All**, or one source.                                          |
-| **Verification** | **Any**, **Verified**, **Failed**, or **Not checked**.           |
-| **Deliveries**   | **Any**, **Failed**, **Pending**, or **Captured** (none made).   |
-| **Received**     | **Last hour**, **Last 24 hours**, **Last 7 days**, **Any time**. |
+| Filter           | Choices                                                                    |
+| ---------------- | -------------------------------------------------------------------------- |
+| **Source**       | **All**, or one source: the first segment of a path, routed or captured.   |
+| **Verification** | **Any**, **Verified**, **Failed**, or **Not checked**.                     |
+| **Deliveries**   | **Any**, **Failed**, **Pending**, or **No deliveries** (captured or held). |
+| **Received**     | **Last hour**, **Last 24 hours**, **Last 7 days**, **Any time**.           |
 
 The filters are part of the page's address, so a link to it shows the same
 list.

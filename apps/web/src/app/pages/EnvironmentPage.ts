@@ -101,6 +101,7 @@ import { IssuesPage } from "./issues/IssuesPage.ts";
 import { OverviewPage } from "./overview/OverviewPage.ts";
 import { RequestPage } from "./requests/RequestPage.ts";
 import { RequestsPage } from "./requests/RequestsPage.ts";
+import { GetSources } from "../queries/GetSources.ts";
 import { SettingsPage } from "./settings/SettingsPage.ts";
 import { deliveredArgs, SetupPage } from "./setup/SetupPage.ts";
 import { SourcePage } from "./sources/SourcePage.ts";
@@ -882,6 +883,8 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
     ListPlaces.layer,
     ListRequests.layer,
     GetRouting.layer,
+    // Webhooks' Source filter, read as its list is prefetched.
+    GetSources.layer,
     CountDeliveries.layer,
     ListIssues.layer,
     ListDeliveries.layer,

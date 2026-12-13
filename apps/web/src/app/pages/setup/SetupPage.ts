@@ -7,6 +7,11 @@
  * A selected provider stays selected as unrelated requests arrive. Only
  * the sample path ever dispatches the first event after connecting.
  *
+ * The address may ask for the provider picker itself (`way=provider`), as
+ * Webhooks' Connect provider does: then it opens on the picker however far
+ * the environment has come, instead of the steps of its first webhook.
+ * Without a `way` it goes on from where the environment is.
+ *
  * Whether connecting replays an example rests on its own deliveries, so
  * its form cannot be sent until they are read: a connection made first
  * would add the destination after the example arrived, and nothing would
@@ -553,7 +558,9 @@ export const SetupPageNoDeps = Html.component({
       const { route, local } = $.props;
       const verified = valueOf($.queries.newest)?.items[0]?.verification;
       const selected =
-        route.search.way === "provider" ? route.search.provider : undefined;
+        (route.search.way ?? "provider") === "provider"
+          ? route.search.provider
+          : undefined;
       const source = Setup.providerOf(
         selected ??
           (verified?.status === "verified" ? verified.scheme : undefined),
@@ -579,6 +586,9 @@ export const SetupPageNoDeps = Html.component({
     const chosen =
       way === "provider" ? Setup.providerOf(route.search.provider) : undefined;
     const other = way === "provider" && route.search.provider === "other";
+    // Asked for by the address, not reached by default: the picker opens
+    // even once the environment has its steps.
+    const picking = route.search.way === "provider";
     const pushed = WatchRules.pushes(freshness);
 
     const newest = valueOf(h.queries.newest)?.items[0];
@@ -1040,12 +1050,13 @@ export const SetupPageNoDeps = Html.component({
         connected === undefined ||
         chosen !== undefined ||
         other ||
+        picking ||
         model.reopened === "connect") &&
       h.props.localWorkspace !== undefined &&
       SetupTarget(h, {
         props: {
           workspaceId: h.props.localWorkspace,
-          way,
+          way: route.search.way,
           provider: route.search.provider,
         },
       });
@@ -1071,7 +1082,10 @@ export const SetupPageNoDeps = Html.component({
           !loaded
             ? Loading(h, { shape: "detail" })
             : way === "provider" &&
-                (newest === undefined || chosen !== undefined || other)
+                (newest === undefined ||
+                  chosen !== undefined ||
+                  other ||
+                  picking)
               ? providerControl()
               : Steps(h, { label: "Get started" }).children(
                   all.map((step, index) => {

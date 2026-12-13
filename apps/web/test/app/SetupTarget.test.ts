@@ -50,14 +50,18 @@ const onMyMachine = HtmlLocator.role("button", { name: "On my machine" });
 
 describe("the search it keeps", () => {
   test.each([
-    ["provider", "polar", { way: "provider", provider: "polar" }],
-    ["provider", "other", { way: "provider", provider: "other" }],
-    ["provider", "stripe", { way: "provider", provider: "stripe" }],
+    ["provider", "polar", { provider: "polar" }],
+    ["provider", "other", { provider: "other" }],
+    ["provider", "stripe", { provider: "stripe" }],
     ["test", "stripe", { way: "test", provider: "stripe" }],
     ["provider", undefined, { way: "provider" }],
     ["provider", "acme-internal", { way: "provider" }],
     ["provider", "https://in.acme.test/in/k3v8q2x9", { way: "provider" }],
     ["curl", "whsec_c2VjcmV0", { way: "curl" }],
+    // No way in the address: none carried, so the local one goes on from
+    // where it is, as this one would.
+    [undefined, undefined, {}],
+    [undefined, "polar", { provider: "polar" }],
   ] as const)("%s and %p keep %p", (way, provider, expected) => {
     expect(searchOf(way, provider)).toEqual(expected);
   });
@@ -109,7 +113,7 @@ describe("On my machine", () => {
           expect(story.pending[0]?.command.args).toMatchObject({
             route: AppRoute.Setup({
               params: { environmentId: localId },
-              search: { way: "provider", provider },
+              search: { provider },
             }),
           });
           story.resolve(Router.Push, "navigated");

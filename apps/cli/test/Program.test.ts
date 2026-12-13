@@ -780,10 +780,13 @@ describe("dh, run as a person runs it", () => {
       expect(plain.stdout).toBe(
         "https://in.example.test/in/q7k2m9x4p1c8/inbox-3\n",
       );
-      expect(plain.stderr).toContain(
-        "Capture only: not forwarded or verified.",
+      // A hint, not a command: a pasted `dh connect` would carry none of
+      // the target given here (`--local`), and could route another
+      // environment; nor a placeholder for a handler or a secret.
+      expect(plain.stderr.trim()).toBe(
+        "Capture only: not forwarded or verified. To forward it, see dh connect --help",
       );
-      expect(plain.stderr).toContain("dh connect custom --source inbox-3");
+      expect(plain.stderr).not.toMatch(/dh connect custom|<|whsec_/);
 
       const json = await run(["--local", "inbox", "--json"]);
       expect(json.code, json.stderr).toBe(0);

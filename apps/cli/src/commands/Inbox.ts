@@ -7,8 +7,15 @@
  * until someone connects the source.
  *
  * Stdout is the URL alone, so `curl "$(dh inbox)"` works; a line on stderr
- * says it captures only and how to forward it. With `--json`, the URL, the
- * source, the environment and the routing version it was chosen from.
+ * says it captures only and where forwarding is explained. With `--json`,
+ * the URL, the source, the environment and the routing version it was
+ * chosen from.
+ *
+ * The hint names no command to run. A ready `dh connect` line would carry
+ * none of the target this one was given (`--local`, `-e`, an API from the
+ * environment), so pasted as it is it could change another environment's
+ * routing; it would also need a handler and a check only the person knows.
+ * `dh connect --help` asks for nothing and changes nothing.
  *
  * Nothing is printed when the API cannot say where ingest is served, or
  * the environment's address or routing cannot be read: a URL missing its
@@ -43,8 +50,8 @@ export const Inbox = Schema.Struct({
 export type Inbox = typeof Inbox.Type;
 
 /** The line on stderr beside the URL. */
-export const note = (source: SourceName): string =>
-  `Capture only: not forwarded or verified. To forward it: dh connect custom --source ${source} --url <handler> --verify <preset|none>`;
+export const note =
+  "Capture only: not forwarded or verified. To forward it, see dh connect --help";
 
 export const inbox = Command.make(
   "inbox",
@@ -71,7 +78,7 @@ export const inbox = Command.make(
     };
     yield* show(Inbox, result, ({ url }) => url);
     if (!(yield* dh).json) {
-      yield* Console.error(note(source));
+      yield* Console.error(note);
     }
   }, sessionEnded),
 ).pipe(

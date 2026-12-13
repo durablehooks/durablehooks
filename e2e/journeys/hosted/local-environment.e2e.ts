@@ -107,7 +107,7 @@ browserJourney(
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
         yield* confirmOnPage(page, email);
-        yield* page.says("No webhooks yet", "30 seconds");
+        yield* page.says("Send a webhook to this URL", "30 seconds");
         const production = yield* page.address;
         const trigger = 'button[aria-label^="Environment:"]';
 
@@ -325,7 +325,7 @@ browserJourney(
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
         yield* confirmOnPage(page, email);
-        yield* page.says("No webhooks yet", "30 seconds");
+        yield* page.says("Send a webhook to this URL", "30 seconds");
         const production = /^\/app\/env\/(env_[0-9A-Z]{26})\/requests/.exec(
           yield* page.address,
         )?.[1];

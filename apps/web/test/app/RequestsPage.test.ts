@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
 import { HtmlCommand } from "@effect/ui/html";
@@ -7,6 +7,7 @@ import { Locator, Scene } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
 import { BadgeTip } from "#ui/tooltip";
+import { partsOf } from "../../src/app/components/CaptureAddress.ts";
 import { CopyButton } from "../../src/app/components/CopyButton.ts";
 import {
   ColumnsControl,
@@ -32,6 +33,8 @@ import {
   request,
   requestId,
   routing as makeRouting,
+  source,
+  sources,
 } from "./fixtures.ts";
 import { chip, chipLabels } from "../ui/chips.ts";
 
@@ -54,7 +57,14 @@ const open = (
     local: false,
     freshness,
     workspaceId: null,
-  });
+  }).pipe(
+    // What the Source filter offers beyond routing: none, unless a test
+    // says otherwise by loading its own.
+    Effect.map((s) => {
+      s.loaded("seen", sources());
+      return s;
+    }),
+  );
 
 describe("RequestsPage", () => {
   it.effect(
@@ -78,6 +88,50 @@ describe("RequestsPage", () => {
           value: "24h",
           defaultValue: "all",
         });
+      }),
+  );
+
+  it.effect(
+    "offers each source seen, captured ones too, as Source's choices, and says No deliveries for none",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({ source: "old-hook" });
+        s.loaded(
+          "routing",
+          makeRouting({
+            destinations: { app: { url: "https://app.acme.test/hooks" } },
+            connections: [{ source: "github", destination: "app" }],
+            sources: { stripe: { verify: "stripe" } },
+          }),
+        )
+          // Seen in the last day, routed nowhere.
+          .loaded("seen", sources(source("inbox")))
+          .loaded("page", {
+            items: [
+              // A capture on screen under a path routing never named.
+              request(1, { path: "/inbox-2/receipts", source: "inbox-2" }),
+              request(2, { path: "/", source: null }),
+            ],
+            next: null,
+          });
+        expect(chip(s, "source")?.choices.map((each) => each.value)).toEqual([
+          "",
+          "github",
+          "inbox",
+          "inbox-2",
+          // The address's, kept so the chip can say it and clear it.
+          "old-hook",
+          "stripe",
+        ]);
+        // `none` holds held requests as well as captured ones: it says
+        // what it asks, not "Captured".
+        expect(chip(s, "deliveries")?.choices).toContainEqual({
+          value: "none",
+          label: "No deliveries",
+        });
+        expect(
+          chip(s, "deliveries")?.choices.map((each) => each.label),
+        ).not.toContain("Captured");
       }),
   );
 
@@ -131,17 +185,35 @@ describe("RequestsPage", () => {
 
       s.expect(Locator.attr("data-slot", "skeleton-row")).toBeAbsent();
       s.expect(HtmlLocator.role("row")).toHaveCount(5);
-      s.expect(Locator.text("2 of 2 delivered")).toExist();
-      s.expect(Locator.text("1 of 1 failed")).toExist();
-      s.expect(Locator.text("1 of 1 cancelled")).toExist();
+      // A row's status and time are drawn twice, once for each layout
+      // (stacked under its name when the list is narrow, in columns when
+      // wide), and CSS shows one: each is read here in the narrow one.
+      const meta = (text: string) =>
+        Locator.inside(
+          Locator.attr("data-slot", "row-meta"),
+          Locator.text(text),
+        );
+      s.expect(meta("2 of 2 delivered")).toExist();
+      // One delivery is its state alone: "1 of 1" says nothing more.
+      s.expect(meta("Failed")).toExist();
+      s.expect(meta("Cancelled")).toExist();
+      s.expect(Locator.text("1 of 1 failed")).toBeAbsent();
       // Sent nowhere: captured, and why behind it.
-      s.expect(Locator.text("Captured")).toHaveCount(1);
-      s.expect(Locator.attr("data-slot", "captured")).toHaveAttribute(
-        "title",
-        "No handler: kept here, sent nowhere",
-      );
+      s.expect(meta("Captured")).toHaveCount(1);
+      s.expect(Locator.text("Captured")).toHaveCount(2);
+      s.expect(
+        Locator.inside(
+          Locator.attr("data-slot", "row-meta"),
+          Locator.attr("data-slot", "captured"),
+        ),
+      ).toHaveAttribute("title", "No handler: kept here, sent nowhere");
       s.expect(HtmlLocator.role("columnheader", { name: "Status" })).toExist();
-      s.expect(Locator.text("41s ago")).toHaveCount(4);
+      s.expect(
+        Locator.inside(
+          Locator.attr("data-slot", "row-received"),
+          Locator.text("41s ago"),
+        ),
+      ).toHaveCount(4);
       // Its size and identifier are its own page's, not a column's.
       s.expect(Locator.text("1.2 KB")).toBeAbsent();
       s.expect(
@@ -214,7 +286,26 @@ describe("RequestsPage", () => {
         fresh
           .loaded("routing", makeRouting({ destinations: {}, connections: [] }))
           .loaded("page", { items: [], next: null });
-        fresh.expect(Locator.text("No webhooks yet")).toExist();
+        // An invitation to send, and what becomes of what is sent, said
+        // on the screen, not behind a tooltip.
+        fresh.expect(Locator.text("Send a webhook to this URL")).toExist();
+        fresh
+          .expect(
+            Locator.text(
+              "Requests appear here. Nothing is forwarded until you choose a handler.",
+            ),
+          )
+          .toExist();
+        // The URL is said once: in the list's place, not in the head too.
+        fresh.expect(Locator.attr("data-slot", "capture-url")).toHaveCount(1);
+        fresh
+          .expect(
+            Locator.inside(
+              Locator.attr("data-slot", "first-webhook"),
+              Locator.attr("data-slot", "capture-url"),
+            ),
+          )
+          .toHaveText("https://in.acme.test/in/k3v8q2x9/inbox");
         fresh
           .expect(Locator.attr("data-slot", "first-webhook"))
           .toHaveText(
@@ -222,7 +313,7 @@ describe("RequestsPage", () => {
           );
         fresh
           .expect(HtmlLocator.role("link", { name: "Connect a provider" }))
-          .toHaveAttribute("href", `/env/${environmentId}/setup`);
+          .toHaveAttribute("href", `/env/${environmentId}/setup?way=provider`);
         fresh
           .expect(Locator.attr("data-slot", "cli"))
           .toHaveText(/dh inbox -e /);
@@ -237,7 +328,9 @@ describe("RequestsPage", () => {
           .loaded("routing", routing)
           .loaded("page", { items: [], next: null });
         narrowed.expect(Locator.text("No webhooks match")).toExist();
-        narrowed.expect(Locator.text("No webhooks yet")).toBeAbsent();
+        narrowed
+          .expect(Locator.text("Send a webhook to this URL"))
+          .toBeAbsent();
         narrowed
           .expect(HtmlLocator.role("group", { name: "Filters" }))
           .toExist();
@@ -301,6 +394,7 @@ describe("RequestsPage", () => {
           workspaceId: null,
         });
         unknown
+          .loaded("seen", sources())
           .loaded("routing", routing)
           .loaded("page", { items: [], next: null });
         unknown.expect(Locator.attr("data-slot", "capture-url")).toBeAbsent();
@@ -312,34 +406,72 @@ describe("RequestsPage", () => {
     "keeps a row's name, marks, status and time whole in a narrow list, with its columns under its name",
     () =>
       Effect.gen(function* () {
-        const s = yield* open({ columns: "type,amount,currency" });
+        const s = yield* open({ columns: "type,action,pull_request.number" });
         s.loaded("routing", routing).loaded("page", {
           items: [
             request(1, {
-              path: "/inbox/orders/very/long/path/that/goes/on/and/on",
-              eventType: null,
+              path: "/hooks",
+              eventType: "pull_request",
               test: true,
-              fields: { type: '"order.created"', amount: "4900" },
+              deliveries: { pending: 0, delivered: 1, failed: 0 },
+              fields: {
+                type: null,
+                action: '"opened"',
+                "pull_request.number": "135",
+              },
             }),
           ],
           next: null,
         });
-        // The optional columns go when the list is narrow (a phone, or a
-        // request open beside it); the rest stays.
+        // Narrow (a phone, or a request open beside the list), the first
+        // cell holds the row: the other cells and their heads are hidden,
+        // and the stacked copy shows instead, so a reader meets each once.
+        for (const name of ["action", "Status", "Received"]) {
+          s.expect(HtmlLocator.role("columnheader", { name })).toHaveAttribute(
+            "class",
+            /@max-2xl:hidden/,
+          );
+        }
+        for (const slot of ["row-meta", "row-received", "row-columns"]) {
+          s.expect(Locator.attr("data-slot", slot)).toHaveAttribute(
+            "class",
+            /@2xl:hidden/,
+          );
+        }
+        // Its name and Test mark on the first line, with the time; its
+        // method and path, and its status, on the next.
+        s.expect(HtmlLocator.role("link", { name: /^pull_request/ })).toExist();
+        s.expect(Locator.attr("data-slot", "test-event")).toExist();
+        s.expect(Locator.attr("data-slot", "row-received")).toHaveText(
+          "41s ago",
+        );
+        s.expect(Locator.attr("data-slot", "row-meta")).toHaveText(
+          /^POST \/hooks.*Delivered$/,
+        );
+        // Every chosen field, a term and its value, none cut away for
+        // another: they wrap.
+        const fields = (role: "term" | "definition") =>
+          Locator.inside(
+            Locator.attr("data-slot", "row-columns"),
+            HtmlLocator.role(role),
+          );
+        s.expect(fields("term")).toHaveCount(3);
         s.expect(
-          HtmlLocator.role("columnheader", { name: "amount" }),
-        ).toHaveAttribute("class", /@max-2xl:hidden/);
+          Locator.inside(
+            Locator.attr("data-slot", "row-columns"),
+            Locator.text("135"),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "row-columns"),
+            Locator.text("opened"),
+          ),
+        ).toExist();
         s.expect(Locator.attr("data-slot", "row-columns")).toHaveAttribute(
           "class",
-          /@2xl:hidden/,
+          /flex-wrap/,
         );
-        s.expect(
-          HtmlLocator.role("columnheader", { name: "Status" }),
-        ).toExist();
-        s.expect(Locator.attr("data-slot", "row-columns")).toHaveText(
-          "type order.created · amount 4900 · currency —",
-        );
-        s.expect(Locator.attr("data-slot", "test-event")).toExist();
       }),
   );
 
@@ -426,10 +558,10 @@ describe("RequestsPage", () => {
         // An object is its JSON.
         s.expect(Locator.text('{"id":"in_1"}')).toExist();
         // JSON's null is said, apart from the dash of nothing at a path.
-        // Once in its column, and once in the line under the name that a
-        // narrow window shows in the columns' place.
+        // Once in its column, and once in the fields under the name that a
+        // narrow list shows in the columns' place.
         s.expect(Locator.text("null")).toHaveCount(2);
-        s.expect(Locator.text("—")).toHaveCount(3);
+        s.expect(Locator.text("—")).toHaveCount(4);
         s.expect(Locator.attr("title", "Nothing at data.object")).toExist();
         // The list reads them, as the address names them once read.
         expect(listArgs(route(search)).columns).toBe(
@@ -551,12 +683,36 @@ describe("RequestsPage", () => {
           s.resolve(
             FindRequest,
             RequestsPageMessage.SucceededFind({ requestId: requestId(3) }),
-          ).expectExact(Router.PatchSearch);
+          );
+          // And focus leaves the field, so Esc closes it again: for the
+          // list, as its row is on another page.
+          expect(s.pending.map((each) => each.command.name)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
           expect(s.pending[0]?.command.args).toMatchObject({
             patch: { request: requestId(3) },
             history: "push",
           });
+          expect(s.pending[1]?.command.args).toMatchObject({
+            ref: { key: "RequestsList" },
+          });
           s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
+
+          // One on the page: for its row, where J and K go on from.
+          s.fire(Locator.attr("data-slot", "search-form"), "submit", {
+            entries: [["q", requestId(1)]],
+          }).expectExact(FindRequest);
+          s.resolve(
+            FindRequest,
+            RequestsPageMessage.SucceededFind({ requestId: requestId(1) }),
+          );
+          expect(s.pending[1]?.command.args).toMatchObject({
+            ref: { key: `RequestRow[${requestId(1)}]` },
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
 
           // One that names nothing says so, under the bar.
           s.fire(Locator.attr("data-slot", "search-form"), "submit", {
@@ -845,6 +1001,33 @@ describe("RequestsPage", () => {
     );
 
     it.effect(
+      "Esc closes it with focus on nothing, as on a phone whose list is hidden under it, and is a field's own in a field",
+      () =>
+        Effect.gen(function* () {
+          // No focus came into the list: the row clicked was hidden by the
+          // request it opened, and focus fell to the page.
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.fireDocument("keydown", { key: "Escape" });
+          expect(asked(s)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
+
+          // In a field, Esc is the field's (a search field clears), and
+          // J and K are typing.
+          const typing = yield* open({ request: requestId(2) });
+          typing.loaded("routing", routing).loaded("page", rows);
+          typing
+            .fireDocument("keydown", { key: "Escape", editable: true })
+            .expectIgnored();
+          typing.fireDocument("keydown", { key: "j" }).expectIgnored();
+        }),
+    );
+
+    it.effect(
       "closed on a page its row is not on, focus goes back to the list, never to nothing",
       () =>
         Effect.gen(function* () {
@@ -884,4 +1067,25 @@ describe("RequestsPage", () => {
         }),
     );
   });
+});
+
+describe("the capture URL, too long for its frame", () => {
+  test.each([
+    [
+      "https://in.durablehooks.com/in/k3v8q2x9/inbox-2",
+      ["https://in.durablehooks.com/in/", "k3v8q2x9/inbox-2"],
+    ],
+    [
+      "http://localhost:4730/in/local/inbox",
+      ["http://localhost:4730/in/", "local/inbox"],
+    ],
+    // Not in the usual shape: its last segment is kept.
+    ["https://hooks.acme.test/inbox", ["https://hooks.acme.test/", "inbox"]],
+  ] as const)(
+    "%s cuts its origin and keeps the address and source",
+    (url, parts) => {
+      expect(partsOf(url)).toEqual(parts);
+      expect(partsOf(url).join("")).toBe(url);
+    },
+  );
 });

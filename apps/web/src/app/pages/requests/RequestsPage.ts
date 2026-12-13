@@ -57,6 +57,8 @@
  * person's saved views (`components/SaveView.ts`).
  */
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
+import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
+import * as CaptureSource from "@durablehooks/routing/domain/CaptureSource";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -117,10 +119,12 @@ import * as SavedViews from "../../domain/SavedViews.ts";
 import * as Since from "../../domain/Since.ts";
 import * as Verdict from "../../domain/Verdict.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
+import { GetSources } from "../../queries/GetSources.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { cn } from "#lib/cn";
+import { setupLink } from "../setup/ProviderPicker.ts";
 import { RequestPage } from "./RequestPage.ts";
 
 const RequestsRoute = AppRoute.subset(["Requests"]);
@@ -237,12 +241,40 @@ const flagged = (verification: RequestListEntry["verification"]): boolean =>
 const marked = (item: RequestListEntry): boolean =>
   flagged(item.verification) && !item.held;
 
+// `none` is every request given no delivery: a held one as well as a
+// captured one, so it is said as what it asks, not as **Captured**.
 const deliveriesChoices = [
   { value: "", label: "Any" },
   { value: "failed", label: "Failed" },
   { value: "pending", label: "Pending" },
-  { value: "none", label: "Captured" },
+  { value: "none", label: "No deliveries" },
 ];
+
+/**
+ * The sources the Source filter offers: each name routing gives a meaning
+ * to, each a webhook came from in the last day (`sources`, which counts
+ * captured ones too), each a row on the page names, and the one the
+ * address names. Only names, as ingest read them off the first segment of
+ * a path: never a body, a header or what was typed.
+ */
+export const sourceChoices = (input: {
+  readonly routing: AppliedRouting | undefined;
+  readonly seen: ReadonlyArray<string>;
+  readonly rows: ReadonlyArray<{ readonly source: string | null }>;
+  readonly chosen: string | undefined;
+}): ReadonlyArray<string> => {
+  const names = new Set<string>(input.seen);
+  if (input.routing !== undefined) {
+    for (const name of CaptureSource.takenIn(input.routing.definition)) {
+      names.add(name);
+    }
+  }
+  for (const row of input.rows) {
+    if (row.source !== null) names.add(row.source);
+  }
+  if (input.chosen !== undefined) names.add(input.chosen);
+  return [...names].sort();
+};
 
 /** The rows of the page read, as `#lib/selection` moves through them. */
 const rowsOf = (
@@ -374,6 +406,14 @@ export const RequestsPageNoDeps = Html.component({
     routing: {
       query: GetRouting,
       dropPrevious: true,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
+    },
+    // The sources webhooks came from lately, for the Source filter: a
+    // captured one is named nowhere in routing.
+    seen: {
+      query: GetSources,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
       }),
@@ -511,16 +551,25 @@ export const RequestsPageNoDeps = Html.component({
     },
     PressedSearch: ($) =>
       $.run(HtmlCommand.Focus.make({ ref: SearchRef }).pipe(Command.asNoop)),
-    // Beside the list, as a row of it opens, so J and K go on from it.
-    SucceededFind: ($, { requestId }) =>
-      $.evolve({ cursor: requestId, findError: null }).run(
+    // Beside the list, as a row of it opens, so J and K go on from it;
+    // and focus leaves the field for its row (or the list, when it is on
+    // another page), so Esc closes it and J and K move on from it.
+    SucceededFind: ($, { requestId }) => {
+      const shown = AsyncResult.isSuccess($.queries.page)
+        ? $.queries.page.value.items.some((item) => item.id === requestId)
+        : false;
+      return $.evolve({ cursor: requestId, findError: null }).run(
         Router.patchSearch(
           AppRoute,
           $.props.route,
           { request: requestId },
           { history: "push" },
         ).pipe(Command.asNoop),
-      ),
+        HtmlCommand.Focus.make({
+          ref: shown ? RowRef.at(requestId) : ListRef,
+        }).pipe(Command.asNoop),
+      );
+    },
     FailedFind: ($, { message }) => $.evolve({ findError: message }),
     EnteredList: ($) => ($.model.keys ? $.model : $.evolve({ keys: true })),
     LeftList: ($) => ($.model.keys ? $.evolve({ keys: false }) : $.model),
@@ -537,7 +586,11 @@ export const RequestsPageNoDeps = Html.component({
   head: () => [Head.title("Webhooks")],
   // ⌘K or Ctrl+K wherever focus is, a field included: it types nothing.
   // The letters only while focus is in the list or the panel: a letter is
-  // typing, or another screen's, anywhere else.
+  // typing, or another screen's, anywhere else. Esc closes an open request
+  // wherever focus is but in a field, where it is the field's own (a search
+  // field clears), or a dialog, which takes it first: it types nothing, and
+  // focus may be on nothing at all, as when a phone's list is hidden under
+  // the request its row opened.
   subscriptions: ({ props, model }) => [
     HtmlSubscription.shortcuts([
       {
@@ -550,16 +603,11 @@ export const RequestsPageNoDeps = Html.component({
         ? [
             { key: "j", message: RequestsPageMessage.PressedNext() },
             { key: "k", message: RequestsPageMessage.PressedPrevious() },
-            ...(props.route.search.request === undefined
-              ? []
-              : [
-                  {
-                    key: "Escape",
-                    message: RequestsPageMessage.ClosedRequest(),
-                  },
-                ]),
           ]
         : []),
+      ...(props.route.search.request === undefined
+        ? []
+        : [{ key: "Escape", message: RequestsPageMessage.ClosedRequest() }]),
     ]),
   ],
   view: (h, model) => {
@@ -581,16 +629,18 @@ export const RequestsPageNoDeps = Html.component({
       search.verification !== undefined ||
       search.since !== "all";
 
-    // The sources routing names, and the one the address names, which may
-    // no longer be routed anywhere.
-    const sources = new Set<string>(
-      AsyncResult.isSuccess(h.queries.routing)
-        ? h.queries.routing.value.definition.connections.map(
-            (connection) => connection.source,
-          )
+    const sources = sourceChoices({
+      routing: AsyncResult.isSuccess(h.queries.routing)
+        ? h.queries.routing.value
+        : undefined,
+      seen: AsyncResult.isSuccess(h.queries.seen)
+        ? h.queries.seen.value.sources.map((source) => source.name)
         : [],
-    );
-    if (search.source !== undefined) sources.add(search.source);
+      rows: AsyncResult.isSuccess(h.queries.page)
+        ? h.queries.page.value.items
+        : [],
+      chosen: search.source,
+    });
     const columns = Columns.chosen(search.columns);
     // The search as the API will read it, said back under the bar; and,
     // once the API has refused it, why.
@@ -616,6 +666,28 @@ export const RequestsPageNoDeps = Html.component({
             }),
           );
 
+    const status = (item: RequestListEntry) =>
+      item.held
+        ? Status(h)
+            .attr("data-slot", "held")
+            .attr("title", "Failed verification: not delivered")
+            .children(Dot(h, { tone: "destructive" }), "Held")
+        : DeliverySummary(h, item.deliveries, { brief: true });
+    const received = (item: RequestListEntry) =>
+      h.span
+        .attr("title", Format.moment(item.receivedAt))
+        .children(Format.ago(now, item.receivedAt));
+    const where = (item: RequestListEntry) =>
+      item.query === "" ? item.path : `${item.path}?${item.query}`;
+
+    // Two layouts of one row, chosen by the list's own width (`@2xl`), not
+    // the window's: a request open beside it narrows it as a phone does.
+    // Wide, a dense table: the name with its path faint beside it, a cell
+    // per chosen field, the status and the time. Narrow, the first cell
+    // holds it all, stacked: the name, its marks and the time; the method
+    // and path, and the status; then each chosen field, wrapping, so none
+    // is cut away. The other cells are hidden then (and the copies here
+    // when wide), so a reader meets each once.
     const row = (item: RequestListEntry) =>
       TableRow(h, {
         link: true,
@@ -623,11 +695,14 @@ export const RequestsPageNoDeps = Html.component({
       })
         .key(item.id)
         .children(
-          // It takes the room the others leave, and cuts its path short
-          // before a mark, a status or a time is pushed out of sight. The
-          // cell's own narrow cap (`max-md:max-w-48`) would hold it wider
-          // than a phone leaves, so it is lifted below `md` too.
-          TableCell(h, { class: cn("w-full max-w-0 max-md:max-w-0") }).children(
+          // It takes the room the others leave, and cuts its name short
+          // before a mark is pushed out of sight. The cell's own narrow cap
+          // (`max-md:max-w-48`) would hold it wider than a phone leaves.
+          TableCell(h, {
+            class: cn(
+              "w-full max-w-0 max-md:max-w-0 @max-2xl:h-auto @max-2xl:py-2 @max-2xl:pr-4",
+            ),
+          }).children(
             h.div.class(cn("flex min-w-0 items-center gap-2")).children(
               // Its address opens the list with the request beside it, in a
               // tab of its own too; a plain click opens it here, quietly.
@@ -657,22 +732,26 @@ export const RequestsPageNoDeps = Html.component({
                         Method(h, { class: cn("mr-1") }).children(item.method),
                         // A space of its own, so it is read apart.
                         " ",
-                        item.query === ""
-                          ? item.path
-                          : `${item.path}?${item.query}`,
+                        where(item),
                       ]
                     : [
                         h.span
                           .attr("data-slot", "event-type")
                           .class(cn("font-medium"))
                           .children(item.eventType),
-                        // A space of its own, so it is read apart.
-                        " ",
-                        h.span
-                          .class(
-                            cn("ml-1 font-mono text-xs text-muted-foreground"),
-                          )
-                          .children(`${item.method} ${item.path}`),
+                        // Beside the name when wide; on a line of its own
+                        // under it when narrow, below.
+                        h.span.class(cn("@max-2xl:hidden")).children(
+                          // A space of its own, so it is read apart.
+                          " ",
+                          h.span
+                            .class(
+                              cn(
+                                "ml-1 font-mono text-xs text-muted-foreground",
+                              ),
+                            )
+                            .children(`${item.method} ${item.path}`),
+                        ),
                       ],
                 ),
               (marked(item) || item.test) &&
@@ -682,23 +761,67 @@ export const RequestsPageNoDeps = Html.component({
                     marked(item) && VerdictMark(h, item.verification),
                     item.test && TestMark(h),
                   ),
+              h.span
+                .attr("data-slot", "row-received")
+                .class(
+                  cn(
+                    "ml-auto shrink-0 pl-1 text-xs text-muted-foreground @2xl:hidden",
+                  ),
+                )
+                .children(received(item)),
             ),
-            // The columns, under the name where there is no room for them.
+            h.div
+              .attr("data-slot", "row-meta")
+              .class(
+                cn(
+                  "mt-0.5 flex min-w-0 items-center gap-3 text-xs @2xl:hidden",
+                ),
+              )
+              .children(
+                h.span
+                  .class(
+                    cn(
+                      "min-w-0 flex-1 truncate font-mono text-muted-foreground",
+                    ),
+                  )
+                  .children(
+                    item.eventType === null
+                      ? null
+                      : `${item.method} ${where(item)}`,
+                  ),
+                h.span.class(cn("shrink-0")).children(status(item)),
+              ),
             columns.length > 0 &&
-              h.div
+              h.dl
                 .attr("data-slot", "row-columns")
                 .class(
                   cn(
-                    "mt-0.5 truncate font-mono text-2xs text-muted-foreground @2xl:hidden",
+                    "mt-0.5 flex min-w-0 flex-wrap gap-x-3 font-mono text-2xs @2xl:hidden",
                   ),
                 )
                 .children(
-                  columns
-                    .map(
-                      (path) =>
-                        `${path} ${Columns.cell(path, item.fields[path] ?? null).text}`,
-                    )
-                    .join(" · "),
+                  columns.map((path) => {
+                    const value = Columns.cell(path, item.fields[path] ?? null);
+                    return h.div
+                      .key(`field:${path}`)
+                      .class(cn("flex max-w-full min-w-0 gap-1"))
+                      .attr("title", value.title)
+                      .children(
+                        h.dt
+                          .class(cn("shrink-0 text-muted-foreground"))
+                          .children(path),
+                        h.dd
+                          .class(
+                            cn(
+                              "min-w-0 truncate",
+                              (value.empty || value.faint) &&
+                                "text-faint-foreground",
+                            ),
+                          )
+                          .attr("aria-label", value.empty ? "None" : undefined)
+                          .children(value.text),
+                      );
+                  }),
                 ),
           ),
           columns.map((path) => {
@@ -724,25 +847,20 @@ export const RequestsPageNoDeps = Html.component({
                     : value.text,
               );
           }),
-          TableCell(h, { class: cn("max-w-none") }).children(
-            item.held
-              ? Status(h)
-                  .attr("data-slot", "held")
-                  .attr("title", "Failed verification: not delivered")
-                  .children(Dot(h, { tone: "destructive" }), "Held")
-              : DeliverySummary(h, item.deliveries),
+          TableCell(h, { class: cn("max-w-none @max-2xl:hidden") }).children(
+            status(item),
           ),
           TableCell(h, {
             align: "end",
-            class: cn("max-w-none text-muted-foreground"),
-          })
-            .attr("title", Format.moment(item.receivedAt))
-            .children(Format.ago(now, item.receivedAt)),
+            class: cn("max-w-none text-muted-foreground @max-2xl:hidden"),
+          }).children(received(item)),
         );
 
     const capture = captureOf(h.props.capture, h.queries.routing);
     const target = { signIn: !local, environmentId };
-    const setup = href(AppRoute.Setup({ params: { environmentId } }));
+    // The picker itself, however far the environment has come: Get started
+    // with no `way` would show the steps of its first webhook instead.
+    const setup = setupLink(environmentId, "provider");
     // Nothing received, and nothing narrowed: no list to narrow either.
     const fresh =
       AsyncResult.isSuccess(h.queries.page) &&
@@ -751,39 +869,49 @@ export const RequestsPageNoDeps = Html.component({
       search.before === undefined;
 
     /**
-     * The empty list: what to send, to the capture URL, the way to connect
-     * a provider instead, and the same URL from the terminal.
+     * The empty list: an invitation to send to the capture URL, said once
+     * (the head leaves it out), what becomes of what is sent, a `curl` to
+     * send one, the way to connect a provider instead, and the same URL
+     * from the terminal.
      */
     const firstWebhook = () =>
       h.div
         .attr("data-slot", "first-webhook")
-        .class(cn("px-6 py-9 max-md:px-4"))
+        .class(cn("px-6 py-9 max-md:px-4 max-md:py-6"))
         .children(
-          h.div.class(cn("mx-auto max-w-2xl")).children(
-            h.div
-              .class(cn("flex items-center gap-2 font-medium"))
-              .children(
-                h.span
-                  .class(cn("text-muted-foreground"))
-                  .attr("aria-hidden", "true")
-                  .children(Icons.Inbox(h)),
-                "No webhooks yet",
-              ),
+          h.div.class(cn("mx-auto grid max-w-2xl gap-3")).children(
+            h.div.children(
+              h.h2
+                .class(cn("flex items-center gap-2 font-medium"))
+                .children(
+                  h.span
+                    .class(cn("text-muted-foreground"))
+                    .attr("aria-hidden", "true")
+                    .children(Icons.Inbox(h)),
+                  "Send a webhook to this URL",
+                ),
+              h.p
+                .class(cn("mt-1 text-muted-foreground"))
+                .children(
+                  "Requests appear here. Nothing is forwarded until you choose a handler.",
+                ),
+            ),
+            CaptureAddress(h, capture, { class: cn("md:max-w-none") }),
             capture._tag === "Ready" &&
               Copyable(h, {
                 key: "first-curl",
                 text: captureCommands(capture.url).json,
                 label: "Copy the command that sends a webhook",
-                class: cn("mt-3"),
+                class: cn("mt-0"),
               }),
-            h.div.class(cn("mt-3 flex flex-wrap items-center gap-2")).children(
+            h.div.class(cn("flex flex-wrap items-center gap-2")).children(
               h.a
                 .class(buttonVariants({ variant: "outline", size: "sm" }))
                 .attrs({ href: setup, "data-slot": "connect-provider" })
                 .children("Connect a provider"),
             ),
             CliCommands(h, {
-              class: cn("mt-4"),
+              class: cn("mt-1"),
               commands: [
                 {
                   key: "inbox",
@@ -796,10 +924,20 @@ export const RequestsPageNoDeps = Html.component({
         );
 
     const list = Page(h, { width: "full" }).children(
+      // One row on a phone, or beside an open request, for the title and
+      // Connect provider, and the capture URL under them; one row when
+      // wide. With nothing received, the URL is the list's, not said twice.
       PageHeader(h, {
         title: "Webhooks",
+        class: cn("max-md:gap-y-2"),
         actions: [
-          CaptureAddress(h, capture),
+          !fresh &&
+            CaptureAddress(h, capture, {
+              class: cn(
+                "max-md:order-last",
+                open !== undefined && "order-last",
+              ),
+            }),
           !fresh &&
             h.a
               .class(buttonVariants({ variant: "ghost", size: "sm" }))
@@ -811,8 +949,7 @@ export const RequestsPageNoDeps = Html.component({
         FilterBar(h).children(
           FilterSearch(h, {
             label: "Search webhooks, bodies and headers",
-            placeholder:
-              "Search: type:invoice.paid, text, or a req_ or dlv_ ID",
+            placeholder: "Search, or paste a req_ or dlv_ ID",
             ref: SearchRef,
             keyshortcuts: "Meta+K Control+K",
             value: q,
@@ -835,7 +972,7 @@ export const RequestsPageNoDeps = Html.component({
               value: search.source ?? "",
               choices: [
                 { value: "", label: "All" },
-                ...[...sources].sort().map((source) => ({
+                ...sources.map((source) => ({
                   value: source,
                   label: source,
                 })),
@@ -984,8 +1121,13 @@ export const RequestsPageNoDeps = Html.component({
                                   .children(path),
                               ),
                           ),
-                          TableHead(h).children("Status"),
-                          TableHead(h, { align: "end" }).children("Received"),
+                          TableHead(h, {
+                            class: cn("@max-2xl:hidden"),
+                          }).children("Status"),
+                          TableHead(h, {
+                            align: "end",
+                            class: cn("@max-2xl:hidden"),
+                          }).children("Received"),
                         ),
                       ),
                       TableBody(h).children(page.items.map(row)),
@@ -1056,5 +1198,10 @@ export const RequestsPageNoDeps = Html.component({
 });
 
 export const RequestsPage = RequestsPageNoDeps.pipe(
-  Component.provide([ListRequests.layer, GetRouting.layer, FindRequest.layer]),
+  Component.provide([
+    ListRequests.layer,
+    GetRouting.layer,
+    GetSources.layer,
+    FindRequest.layer,
+  ]),
 );

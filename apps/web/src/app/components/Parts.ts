@@ -70,8 +70,16 @@ export const DeliveryStatus = <M>(
  * then what was cancelled). With none, **Captured**: kept and shown, and
  * sent nowhere, since routing gave its source no handler. (A held request
  * has none either; its screens say **Held** in this one's place.)
+ *
+ * With `brief`, as a list says it, one delivery is its state alone
+ * (**Delivered**, **Failed**): "1 of 1" says nothing more, and a narrow
+ * row has no room for it. Several keep their count.
  */
-export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
+export const DeliverySummary = <M>(
+  h: Html.H<M>,
+  counts: DeliveryCounts,
+  options: { readonly brief?: boolean | undefined } = {},
+) => {
   const cancelled = counts.cancelled ?? 0;
   const total = counts.pending + counts.delivered + counts.failed + cancelled;
   if (total === 0) {
@@ -87,6 +95,12 @@ export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
         : counts.delivered > 0
           ? ["delivered", counts.delivered]
           : ["cancelled", cancelled];
+  if (options.brief === true && total === 1) {
+    return Status(h).children(
+      Dot(h, { tone: statusTones[status] }),
+      status.charAt(0).toUpperCase() + status.slice(1),
+    );
+  }
   const dots: Array<Delivery["status"]> = [
     ...Array.from({ length: counts.delivered }, () => "delivered" as const),
     ...Array.from({ length: counts.pending }, () => "pending" as const),

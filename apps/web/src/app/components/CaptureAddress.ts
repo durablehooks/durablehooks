@@ -11,6 +11,11 @@
  * the same size; when either failed, a word saying so, and never a URL
  * missing its host or chosen from routing that could not be read.
  *
+ * Where it is too long for its frame (a phone, the head beside other
+ * actions), the origin is cut, never its end: the environment's address
+ * and the source tell one capture URL from another, so they stay in view.
+ * The whole URL is the element's text, its tooltip and what is copied.
+ *
  * Its badge says what it is not: **Capture only**, with why behind it.
  * `captureCommands` gives the `curl` that sends it a JSON body and one
  * that sends text, for the empty list, and `dh inbox`.
@@ -44,6 +49,17 @@ export const captureOf = (
   if (!AsyncResult.isSuccess(routing)) return { _tag: "Loading" };
   const source = CaptureSource.suggest(routing.value.definition);
   return { _tag: "Ready", url: CaptureSource.urlOf(base, source), source };
+};
+
+/**
+ * The URL in two: what may be cut (the origin and `/in/`), and what must
+ * stay in view (the address and the source, or the last segment of a URL
+ * not in that shape).
+ */
+export const partsOf = (url: string): readonly [string, string] => {
+  const at = url.lastIndexOf("/in/");
+  const cut = at === -1 ? url.lastIndexOf("/") + 1 : at + "/in/".length;
+  return [url.slice(0, cut), url.slice(cut)];
 };
 
 /** The tooltip of **Capture only**. */
@@ -86,15 +102,25 @@ export const CaptureAddress = <M>(
           ),
         )
         .children(
+          // On a phone the badge says what it is, and the URL needs the room.
           h.span
-            .class(cn("shrink-0 text-muted-foreground"))
+            .class(cn("shrink-0 text-muted-foreground max-sm:sr-only"))
             .children("Capture URL"),
           capture._tag === "Ready"
             ? [
                 h.code
                   .attrs({ "data-slot": "capture-url", title: capture.url })
-                  .class(cn("min-w-0 truncate font-mono max-md:flex-1"))
-                  .children(capture.url),
+                  .class(
+                    cn("flex min-w-0 overflow-hidden font-mono max-md:flex-1"),
+                  )
+                  .children(
+                    h.span
+                      .class(cn("min-w-0 truncate"))
+                      .children(partsOf(capture.url)[0]),
+                    h.span
+                      .class(cn("shrink-0 whitespace-nowrap text-foreground"))
+                      .children(partsOf(capture.url)[1]),
+                  ),
                 CopyButton(h, {
                   key: "capture-copy",
                   props: { text: capture.url, label: "Copy the capture URL" },

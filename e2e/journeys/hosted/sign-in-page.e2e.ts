@@ -272,6 +272,6 @@ browserJourney(
         (yield* browser.signIn({ email, password: Owner.password })).status,
       ).toBe(401);
       yield* submit(page, { email, password: "a new password, quite long" });
-      yield* page.says("No webhooks yet", "30 seconds");
+      yield* page.says("Send a webhook to this URL", "30 seconds");
     }),
 );

@@ -71,7 +71,7 @@ browserJourney(
       // They land in an environment made for them, on Webhooks, with a
       // capture URL to send a webhook to before anything is set up
       // (docs/definition.md, "Capture address").
-      yield* page.says("No webhooks yet", "30 seconds");
+      yield* page.says("Send a webhook to this URL", "30 seconds");
       yield* page.says("Personal");
       yield* page.says("production");
       const address = yield* page.address;

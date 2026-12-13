@@ -126,7 +126,12 @@ describe("the Requests list", () => {
       local: false,
       freshness: "live",
       workspaceId: null,
-    });
+    }).pipe(
+      Effect.map((s) => {
+        s.loaded("seen", sources());
+        return s;
+      }),
+    );
   const entry = (
     index: number,
     verification: RequestListEntry["verification"],
@@ -161,10 +166,15 @@ describe("the Requests list", () => {
         // Verified is the usual, and goes unmarked: only a failure is.
         s.expect(Locator.attr("data-verdict", "verified")).toBeAbsent();
         // Held is said once, where its deliveries would be, not beside its
-        // name too.
+        // name too: once in each of the row's two layouts (stacked when
+        // the list is narrow, in columns when wide), of which CSS shows one.
         s.expect(Locator.attr("data-verdict", "held")).toBeAbsent();
-        s.expect(Locator.attr("data-slot", "held")).toHaveText(/Held/);
-        s.expect(Locator.text("Held")).toHaveCount(1);
+        const meta = Locator.attr("data-slot", "row-meta");
+        s.expect(
+          Locator.inside(meta, Locator.attr("data-slot", "held")),
+        ).toHaveText(/Held/);
+        s.expect(Locator.inside(meta, Locator.text("Held"))).toHaveCount(1);
+        s.expect(Locator.text("Held")).toHaveCount(2);
         s.expect(Locator.attr("data-verdict", "delivered")).toHaveText(
           /Failed, delivered/,
         );
@@ -203,6 +213,7 @@ describe("the Requests list", () => {
         workspaceId: null,
       });
       story
+        .loaded("seen", sources())
         .loaded("routing", routing())
         .loaded("page", { items: [], next: null });
       story
