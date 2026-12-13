@@ -7,6 +7,7 @@ import { LogoSprite } from "../components/Logo.ts";
 import { QuickstartPopover } from "../components/Quickstart.ts";
 import { SiteFrame } from "../components/SiteFrame.ts";
 import { Links } from "../Links.ts";
+import { ProductPreview } from "./home/ProductPreview.ts";
 import { Closing } from "./home/Closing.ts";
 import { Features } from "./home/Features.ts";
 import { Hero } from "./home/Hero.ts";
@@ -37,6 +38,7 @@ export const HomePage = Html.component({
       children: [
         LogoSprite(h),
         Hero(h, { links }),
+        ProductPreview(h, links),
         Features(h, { links }),
         Production(h),
         Closing(h, { links }),

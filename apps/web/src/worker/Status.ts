@@ -49,13 +49,23 @@ export const check = Effect.fn("Status.check")(function* (
     ],
     { concurrency: "unbounded" },
   );
-  const time = DateTime.formatIso(yield* DateTime.now);
+  const time =
+    DateTime.formatIso(yield* DateTime.now)
+      .slice(0, 16)
+      .replace("T", " ") + " UTC";
+  const headline =
+    management === "Responding" && receiver === "Responding"
+      ? "All monitored services responding"
+      : management === "Check failed" || receiver === "Check failed"
+        ? "A service check failed"
+        : "Some checks are unavailable";
   return {
     ...page,
     headers: { ...headers, "cache-control": "no-store" },
     body:
       page.body
-        ?.replace("Live checks · Unknown", "Checked " + time)
+        ?.replace("Awaiting service checks", headline)
+        .replace("Live checks · Unknown", "Checked " + time)
         .replace("Sign-in options · Unknown", "Sign-in options · " + management)
         .replace("Ingest worker · Unknown", "Ingest worker · " + receiver) ??
       null,

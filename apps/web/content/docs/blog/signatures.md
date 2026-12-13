@@ -17,7 +17,7 @@ Both tell the app that an invoice was paid. The second has an extra space after 
 
 ## Try it in the browser
 
-1. Open the [webhook signature verifier](/tools#signature-verifier) and select GitHub.
+1. Open the [webhook signature verifier](/tools/signature-verifier) and select GitHub.
 2. Enter the first body and a made-up test secret. Generate the signature and check it.
 3. Insert the space without generating another signature. Check again.
 4. Remove the space. The original signature works again.

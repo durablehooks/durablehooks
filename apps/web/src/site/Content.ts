@@ -144,11 +144,9 @@ export const homeHead = {
 } as const;
 
 export const hero = {
-  headline: "Webhook infrastructure ",
-  accent: "you can count on.",
+  headline: "Webhooks you ",
+  accent: "can replay.",
   lede: "Receive webhooks from any provider and send signed events to your customers. Track every attempt and replay failed deliveries.",
-  illustration:
-    "Webhook traffic flows from multiple senders through Durablehooks to different destinations.",
   start: headerActions.start,
   docs: { label: "Read the docs", link: "docs" },
   local: {
@@ -162,6 +160,34 @@ export const toolsHead = {
     "Webhook tester, payload generator and signature verifier · Durablehooks",
   description:
     "Create a test URL, generate sample webhook payloads and check GitHub or Shopify signatures in your browser.",
+} as const;
+
+export const toolPages = {
+  tester: {
+    ...toolsHead,
+    path: "/tools",
+    label: "Tester",
+    heading: "Webhook tester",
+    lede: "Send a test event to a temporary URL and inspect the request. Anyone with the URL can post. Use sample data only.",
+  },
+  generator: {
+    path: "/tools/payload-generator",
+    label: "Payload generator",
+    heading: "Webhook payload generator",
+    title: "Webhook payload generator · Durablehooks",
+    description:
+      "Generate example GitHub and Shopify requests with matching test signatures.",
+    lede: "Start with a signed example. Choose a provider and generate a new body to try another event.",
+  },
+  verifier: {
+    path: "/tools/signature-verifier",
+    label: "Signature verifier",
+    heading: "Webhook signature verifier",
+    title: "Webhook signature verifier · Durablehooks",
+    description:
+      "Check a GitHub or Shopify signature against the exact request body in your browser.",
+    lede: "Paste a test body, secret and signature. Check the original request, then change one byte and try again.",
+  },
 } as const;
 
 export const startHead = {

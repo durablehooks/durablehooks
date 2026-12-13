@@ -237,6 +237,7 @@ browserJourney(
 
       // A destination's signing secret, revealed: the one dh prints.
       yield* page.navigate(`${dashboard}/connections`);
+      yield* page.click('[data-destination="app"] summary');
       yield* page.shows(
         `button[aria-label="Reveal app's signing secret"]`,
         "20 seconds",

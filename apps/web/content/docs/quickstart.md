@@ -3,7 +3,19 @@ title: Quickstart
 description: Connect a provider and confirm that a signed event reaches your app.
 ---
 
-Without an account, [get a test URL](/start), [test locally](/docs/local-development) or [use a coding agent](/docs/local-development#with-a-coding-agent).
+## Try a signed event locally
+
+With Node.js 22.18 or later, run this without an account or a server.
+
+```bash
+npx durablehooks@latest demo
+```
+
+The demo starts a temporary handler. Look for a failed delivery followed by a successful replay, then checks for duplicate and tampered requests. The demo removes its history when it finishes.
+
+## Connect your app
+
+For a real request without an account, [get a test URL](/start), [test locally](/docs/local-development) or [use a coding agent](/docs/local-development#with-a-coding-agent).
 
 :::Steps
 
@@ -52,8 +64,7 @@ To add a passkey, open **Settings** → **Your account** → **Passkeys** within
 ## From the terminal
 
 With [dh installed](/docs/cli#install-the-cli), connect Stripe to your
-local handler. If `dh connect --help` doesn't list Stripe, use **Get started**
-in the dashboard.
+local handler.
 
 ```bash
 dh login
@@ -80,5 +91,4 @@ dh requests list --source stripe --origin sender --verification verified --limit
 ```
 
 `--origin sender` leaves out test events. Only `--verification verified`
-means the signature passed. If `dh requests list --help` lacks `--origin`,
-check **Receive → Incoming events** in the dashboard instead.
+means the signature passed. You can also check **Receive → Incoming events** instead.

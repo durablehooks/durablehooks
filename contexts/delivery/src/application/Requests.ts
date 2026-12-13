@@ -347,18 +347,21 @@ export class Requests extends Context.Service<
           paths.length === 0 || ids.length === 0
             ? new Map<RequestId.RequestId, FieldValues>()
             : yield* repository.fields(ids, paths);
-        return page.map(
-          (request) =>
-            new RequestListItem({
-              ...request,
-              deliveries: counts.get(request.id) ?? noDeliveries,
-              fields:
-                paths.length === 0
-                  ? {}
-                  : (values.get(request.id) ??
-                    Object.fromEntries(paths.map((path) => [path, null]))),
+        return page.map((request) => {
+          const summary = counts.get(request.id);
+          return new RequestListItem({
+            ...request,
+            deliveries: summary?.counts ?? noDeliveries,
+            ...(summary?.singleDelivery && {
+              singleDelivery: summary.singleDelivery,
             }),
-        );
+            fields:
+              paths.length === 0
+                ? {}
+                : (values.get(request.id) ??
+                  Object.fromEntries(paths.map((path) => [path, null]))),
+          });
+        });
       });
 
       /**

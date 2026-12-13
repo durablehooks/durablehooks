@@ -140,7 +140,10 @@ export const make = (rendered: Render.Rendered): Site => {
             html,
             rendered.scripted.has(path)
               ? docsSecurity
-              : path === "/" || path === "/start" || path === "/tools"
+              : path === "/" ||
+                  path === "/start" ||
+                  path === "/tools" ||
+                  path.startsWith("/tools/")
                 ? quickstartSecurity
                 : pageSecurity,
           ),

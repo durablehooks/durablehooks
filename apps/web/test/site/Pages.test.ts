@@ -183,7 +183,7 @@ describe("every page", () => {
       expect(scripts).toEqual(
         /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? ['<script defer src="/assets/docs.js"></script>']
-          : path === "/tools"
+          : path.startsWith("/tools")
             ? ['<script defer src="/assets/tools.js"></script>']
             : path === "/" || path === "/start"
               ? ['<script defer src="/assets/quickstart.js"></script>']
@@ -278,10 +278,9 @@ describe("every page", () => {
       if (inboxForm)
         expect(body).toMatch(/<form[^>]*action="\/inbox"[^>]*method="post"/);
       else expect(body).not.toContain("<form");
-      const visible =
-        path === "/tools"
-          ? body.replace(/<section[^>]*\shidden[^>]*>[\s\S]*?<\/section>/g, "")
-          : body;
+      const visible = path.startsWith("/tools")
+        ? body.replace(/<section[^>]*\shidden[^>]*>[\s\S]*?<\/section>/g, "")
+        : body;
       expect(visible).not.toContain("<select");
       // The docs' controls are hidden until their script shows them, and
       // the search field is in a dialog that is closed.
@@ -298,7 +297,9 @@ describe("every page", () => {
       for (const input of outsideDialogs.match(/<input[^>]*>/g) ?? []) {
         expect(path).toBe("/");
         expect(input).toContain('type="radio"');
-        expect(input).toMatch(/name="(forward|monitor|workflow)"/);
+        expect(input).toMatch(
+          /name="(forward|monitor|workflow|signature-language)"/,
+        );
       }
       expect(body.match(/<dialog[^>]*\sopen/g) ?? []).toHaveLength(0);
     });
@@ -467,7 +468,7 @@ describe("the home page", () => {
   test("leads with infrastructure and lets visitors choose a workflow", () => {
     const text = home.replace(/<[^>]+>/g, "");
     const headings = [
-      "Webhook infrastructure you can count on.",
+      "Webhooks you can replay.",
       "One URL for any sender.",
       "One event, many destinations.",
       "Follow every attempt.",
@@ -628,7 +629,9 @@ describe("the home page", () => {
       expect(home).toContain(`aria-controls="${key}"`);
       expect(home).toContain(`id="${key}"`);
     }
-    expect(home).toContain("Webhook traffic flows from multiple senders");
+    expect(home).toContain("stripe.webhooks.constructEvent");
+    expect(home).toContain("stripe.Webhook.construct_event");
+    expect(home).toContain("Example dashboard");
     expect(home).toContain("dh listen");
   });
 
@@ -895,7 +898,7 @@ test("only configured pages offer analytics and privacy always has the preferenc
     Render.render(links, undefined, undefined, { analytics: true }),
   );
   for (const [path, html] of enabled.pages) {
-    if (path === "/tools") {
+    if (path.startsWith("/tools")) {
       expect(html).not.toContain("siteAnalytics.js");
       expect(enabled.scripted.has(path)).toBe(false);
       continue;

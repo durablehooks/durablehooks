@@ -17,6 +17,7 @@ import { CopyButton } from "@durablehooks/docs-kit/views/CopyButton";
 import type { DocsViews } from "@durablehooks/docs-kit/views/DocsLayout";
 import { Sidebar } from "@durablehooks/docs-kit/views/Sidebar";
 import { searchOpenAttributes } from "@durablehooks/docs-kit/views/Search";
+import { BrandMark } from "#ui/brand";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import { Code, CodeBlock, Kbd } from "#ui/code";
@@ -51,6 +52,31 @@ export const site = {
       ],
     },
     { title: "Reference", pages: ["cli", "config-file"] },
+    {
+      title: "CLI commands",
+      pages: [
+        "cli/init",
+        "cli/login",
+        "cli/dev",
+        "cli/connect",
+        "cli/views",
+        "cli/targets",
+        "cli/apply",
+        "cli/providers",
+        "cli/inbox",
+        "cli/publish",
+        "cli/send",
+        "cli/requests",
+        "cli/issues",
+        "cli/alerts",
+        "cli/listen",
+        "cli/replay",
+        "cli/trigger",
+        "cli/secrets",
+        "cli/workspaces",
+        "cli/update",
+      ],
+    },
     // Last: a guide is for someone who does not use Durablehooks yet, and
     // is reached from a search, not read in order, so the path from the
     // Quickstart into the rest of the docs is not broken by one.
@@ -107,23 +133,27 @@ const alignments = {
  * which is drawn from the same tokens.
  */
 export const views: Partial<DocsViews<never>> = {
-  // Keep the other collections one click away without listing every article.
   Sidebar: (h, { manifest, current }) =>
     Sidebar(h, {
       current,
       manifest: {
         ...manifest,
-        navigation: manifest.navigation.map((group) => {
-          const first = group.pages[0];
-          if (
-            !first ||
-            !["/docs/guides", "/compare", "/blog"].includes(first.path) ||
-            group.pages.some((page) => page.path === current)
-          )
-            return group;
-          return { ...group, pages: [first] };
-        }),
+        navigation: manifest.navigation.filter(
+          (group) =>
+            group.pages[0]?.path.startsWith("/docs") &&
+            (group.title !== "CLI commands" || current.startsWith("/docs/cli")),
+        ),
       },
+      icon: (path) =>
+        path.startsWith("/docs/guides/")
+          ? BrandMark(h, {
+              name: path.slice("/docs/guides/".length),
+              title: path.slice("/docs/guides/".length),
+              size: "sm",
+            })
+          : path.startsWith("/docs/cli")
+            ? Icons.Terminal(h, 14)
+            : Icons.BookOpen(h, 14),
     }),
   prose: {
     InlineCode: (h, { value }) =>
@@ -198,7 +228,12 @@ export const views: Partial<DocsViews<never>> = {
             ),
           )
           .children(
-            code.title !== null && CodeTitle(h).children(code.title),
+            CodeTitle(h, { class: cn("pr-20") }).children(
+              code.title ??
+                (code.language === "bash"
+                  ? "Terminal"
+                  : (code.language ?? "Example")),
+            ),
             CopyButton(h),
             CodeBlock(h, { class: cn("max-h-none text-foreground") })
               .attr("tabindex", "0")
