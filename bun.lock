@@ -594,6 +594,29 @@
         "@types/bun": "catalog:",
       },
     },
+    "dogfood": {
+      "name": "@durablehooks/dogfood",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@alchemy.run/drizzle": "catalog:",
+        "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
+        "@durablehooks/signatures": "workspace:*",
+        "@durablehooks/slack": "workspace:*",
+        "@effect/sql-d1": "catalog:",
+        "alchemy": "catalog:",
+        "drizzle-orm": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "catalog:",
+        "@durablehooks/testing": "workspace:*",
+        "@effect/sql-sqlite-bun": "catalog:",
+        "@types/bun": "catalog:",
+        "drizzle-kit": "catalog:",
+      },
+    },
     "e2e": {
       "name": "@durablehooks/e2e",
       "version": "0.0.0",
@@ -847,6 +870,8 @@
     "@durablehooks/dispatcher": ["@durablehooks/dispatcher@workspace:apps/dispatcher"],
 
     "@durablehooks/docs-kit": ["@durablehooks/docs-kit@workspace:packages/docs-kit"],
+
+    "@durablehooks/dogfood": ["@durablehooks/dogfood@workspace:dogfood"],
 
     "@durablehooks/e2e": ["@durablehooks/e2e@workspace:e2e"],
 

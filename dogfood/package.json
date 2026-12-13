@@ -1,0 +1,28 @@
+{
+  "name": "@durablehooks/dogfood",
+  "version": "0.0.0",
+  "private": true,
+  "description": "GitHub notifications through hosted Durablehooks to Slack, deployed independently of the product.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/drizzle": "catalog:",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/notices": "workspace:*",
+    "@durablehooks/signatures": "workspace:*",
+    "@durablehooks/slack": "workspace:*",
+    "@effect/sql-d1": "catalog:",
+    "alchemy": "catalog:",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/testing": "workspace:*",
+    "@effect/sql-sqlite-bun": "catalog:",
+    "@types/bun": "catalog:",
+    "drizzle-kit": "catalog:"
+  }
+}
