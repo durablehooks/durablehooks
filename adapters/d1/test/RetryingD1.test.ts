@@ -173,6 +173,28 @@ describe("RetryingD1.wrap", () => {
       }),
   );
 
+  it.live(
+    "a refused write batch retries, but an ambiguous batch remains unavailable",
+    () =>
+      Effect.gen(function* () {
+        for (const [failure, attempts] of [
+          [overloaded(), 2],
+          [connectionLost(), 1],
+        ] as const) {
+          const { ran, database } = binding([failure]);
+          const db = RetryingD1.wrap(database);
+          const batch = tryPromise(() =>
+            db.batch([
+              db.prepare("DELETE FROM organization WHERE id=?").bind("ws"),
+            ]),
+          ).pipe(failAs("Closure.commit"));
+          if (attempts === 1)
+            expect(isUnavailable(yield* Effect.flip(batch))).toBe(true);
+          else yield* batch;
+          expect(ran).toHaveLength(attempts);
+        }
+      }),
+  );
   it.live("sends a script again only after it was refused", () =>
     Effect.gen(function* () {
       const refused = binding([overloaded()]);

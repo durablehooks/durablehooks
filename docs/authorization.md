@@ -632,7 +632,8 @@ and plan inserts, queues the environment IDs and revokes directory access,
 API keys and saved views. Account deletion also removes device codes and
 uses the auth database's cascades for sessions, credentials and passkeys.
 
-Meter scans up to 25 pending objects every five minutes. It attributes
+Meter moves up to 25 oldest jobs to the back of the queue every five
+minutes before attempting them, so failures cannot block later jobs. It attributes
 usage, purges each object and records its final reports before removing
 the job. A failed step leaves the job for another sweep. Until purge,
 previously scheduled deliveries can still run. Billing, usage, audit and

@@ -110,16 +110,24 @@ export const make = (
           return yield* conflict("Billing changed. Refresh Usage.");
         const session = yield* polar.checkout(customer, plan, web);
         // Only attach the opaque ID to our reservation. A webhook may have won the race.
-        const reserved = yield* repo.read(id);
-        if (
-          reserved.revision === claimed.revision + 1 &&
-          reserved.details.checkoutUntil === now + 86460000
-        )
-          yield* repo.save(
-            reserved,
-            { ...reserved.details, checkout: { id: session.id, plan } },
-            now,
-          );
+        // The checkout already exists. Losing the optional resume ID must
+        // neither hide its URL nor release the duplicate-checkout lock.
+        yield* Effect.gen(function* () {
+          const reserved = yield* repo.read(id);
+          if (
+            reserved.revision === claimed.revision + 1 &&
+            reserved.details.checkoutUntil === now + 86460000
+          )
+            yield* repo.save(
+              reserved,
+              { ...reserved.details, checkout: { id: session.id, plan } },
+              now,
+            );
+        }).pipe(
+          Effect.catchTag("PersistenceError", () =>
+            Effect.logWarning("Could not store Polar checkout for resume"),
+          ),
+        );
         return { url: session.url };
       },
       Effect.catchTag("PaymentFailure", (e) =>
