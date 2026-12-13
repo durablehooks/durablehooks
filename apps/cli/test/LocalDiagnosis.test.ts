@@ -209,7 +209,96 @@ test("a failed repeat is explained by the copy that failed, not a later copy tha
     }),
   );
   expect(found.hint).toContain("not be ready");
-  expect(found.next).toBe("dh replay " + id);
+  // The copy that got 204 may already have acted, so a replay is not offered.
+  expect(found.hint).toContain("Attempt 2 was accepted with 204");
+  expect(found.hint).toContain("may already have acted");
+  expect(found.next).toBeUndefined();
+});
+
+test("a failure is never followed by a replay once any attempt on it got a 2xx", () => {
+  const failed = (over: Partial<LocalDiagnosis.Facts>) =>
+    LocalDiagnosis.diagnose(facts({ ok: false, ...over }));
+  const cases: ReadonlyArray<Partial<LocalDiagnosis.Facts>> = [
+    // A handler that does not verify accepted a wrong secret.
+    { fault: "wrong-secret", attempts: [{ status: 204, error: null }] },
+    // The same, read back from history or an agent.
+    {
+      fault: "wrong-secret",
+      plain: false,
+      attempts: [{ status: 204, error: null }],
+    },
+    // A rejection, then a replay the handler accepted.
+    {
+      fault: "tampered",
+      attempts: [
+        { status: 401, error: null },
+        { status: 200, error: null },
+      ],
+    },
+    // A pass in old history, then a replay that failed.
+    {
+      attempts: [
+        { status: 204, error: null },
+        { status: 503, error: null },
+      ],
+    },
+    {
+      attempts: [
+        { status: 204, error: null },
+        { status: null, error: "Timed out after 10s." },
+      ],
+    },
+    {
+      placeholders: true,
+      attempts: [
+        { status: 202, error: null },
+        { status: 500, error: null },
+      ],
+    },
+  ];
+  for (const over of cases) {
+    const found = failed(over);
+    expect(found.next ?? "", JSON.stringify(over)).not.toContain("dh replay");
+    expect(JSON.stringify(found), JSON.stringify(over)).not.toContain(
+      "dh replay",
+    );
+    expect(found.hint, JSON.stringify(over)).toContain(
+      "may already have acted",
+    );
+  }
+  // The fault's note already says it was accepted, so the hint does not
+  // repeat the status, and the fix stays in the note.
+  const accepted = failed(cases[0] ?? {});
+  expect(accepted.hint).not.toContain("204");
+  // The failing attempt keeps its diagnosis.
+  expect(failed(cases[3] ?? {}).hint).toContain("not be ready");
+  expect(failed(cases[3] ?? {}).hint).toContain(
+    "Attempt 1 was accepted with 204",
+  );
+  // A command that does not send keeps its place.
+  const moved = failed({
+    attempts: [
+      { status: 204, error: null },
+      { status: 404, error: null },
+    ],
+  });
+  expect(moved.next).toBe("dh dev");
+  expect(moved.hint).toContain("localhost:3000/billing");
+  expect(moved.hint).toContain("may already have acted");
+  const refused = failed({
+    attempts: [
+      { status: 204, error: null },
+      { status: null, error: "Connection failed: refused." },
+    ],
+  });
+  expect(refused.next).toBe("dh dev");
+  // Without a 2xx, a failure still offers the retry a provider would make.
+  expect(failed({}).next).toBe("dh replay " + id);
+  expect(failed({}).hint ?? "").not.toContain("may already have acted");
+  expect(
+    failed({ fault: "wrong-secret", attempts: [{ status: 500, error: null }] })
+      .next,
+  ).toBe("dh replay " + id);
 });
 
 test("a connection error or a fault is not explained twice", () => {

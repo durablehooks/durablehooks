@@ -22,7 +22,10 @@
  * acted. So a replay is offered only for a failure, as the retry a provider
  * would make, never for a pass and never as the way to read why it failed:
  * a replay's answer is its own, and the handler's logs already say why the
- * first send failed.
+ * first send failed. Nor is it offered once any attempt kept on the ID got
+ * a 2xx, as a wrongly accepted fault or a failed repeat's later copy does:
+ * the handler took that request, so the hint says it may already have
+ * acted. `dh replay` still sends it when asked.
  *
  * A body that still has a masked fixture's placeholders proves less: a 2xx
  * shows only that the handler received it, and a failure may come from the
@@ -207,26 +210,58 @@ const afterPass = (facts: Facts): Diagnosis => {
       };
 };
 
+/** Why a failure is not replayed when an attempt on it got a 2xx, or
+ * nothing. The attempt is named unless it is the one already explained. */
+const acted = (
+  facts: Facts,
+  failing: Facts["attempts"][number],
+): string | undefined =>
+  Arr.findLastIndex(facts.attempts, (a) => passed(null, a.status)).pipe(
+    Option.map((index) => {
+      const attempt = facts.attempts[index];
+      return (
+        (attempt === failing
+          ? "The handler"
+          : "Attempt " +
+            (index + 1) +
+            " was accepted with " +
+            attempt?.status +
+            ", so the handler") +
+        " may already have acted, and a replay would run it again. Once it is fixed, run the same trigger again."
+      );
+    }),
+    Option.getOrUndefined,
+  );
+
 /** The hint and next command after a failure. */
 const afterFailure = (
   facts: Facts,
-  last: Facts["attempts"][number],
+  failing: Facts["attempts"][number],
 ): Diagnosis => {
-  const replay = "dh replay " + facts.id;
+  const accepted = acted(facts, failing);
+  const replay = accepted === undefined ? "dh replay " + facts.id : undefined;
+  const join = (...hints: ReadonlyArray<string | undefined>) => {
+    const hint = hints.filter((h) => h !== undefined).join(" ");
+    return hint === "" ? {} : { hint };
+  };
+  const command = (next: string | undefined) =>
+    next === undefined ? {} : { next };
   // The connection error already says what went wrong.
-  if (last.status === null)
+  if (failing.status === null)
     return {
-      next:
-        last.error !== null && last.error.startsWith("Connection failed")
+      ...join(accepted),
+      ...command(
+        failing.error !== null && failing.error.startsWith("Connection failed")
           ? "dh dev"
           : replay,
+      ),
     };
   // FaultOutcome's note explains a faulted result.
-  if (facts.fault !== null) return { next: replay };
-  const found = hintFor(last.status, facts);
+  if (facts.fault !== null) return { ...join(accepted), ...command(replay) };
+  const found = hintFor(failing.status, facts);
   return {
-    hint: found.hint,
-    next: found.next === "select" ? "dh dev" : replay,
+    ...join(found.hint, accepted),
+    ...command(found.next === "select" ? "dh dev" : replay),
   };
 };
 

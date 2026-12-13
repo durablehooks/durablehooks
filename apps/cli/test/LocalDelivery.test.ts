@@ -34,7 +34,7 @@ const fixture = async (
     },
   });
   const to = listener.url.origin + "/handler";
-  const spawn = (args: ReadonlyArray<string>, json: boolean) =>
+  const spawn = (args: ReadonlyArray<string>, json: boolean, input?: string) =>
     Bun.spawn(
       [
         process.execPath,
@@ -53,6 +53,7 @@ const fixture = async (
           DURABLEHOOKS_HOSTED_API_URL: "http://127.0.0.1:1",
           DURABLEHOOKS_NO_UPDATE_CHECK: "1",
         },
+        stdin: input === undefined ? "ignore" : Buffer.from(input),
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -69,6 +70,36 @@ const fixture = async (
   const run = (...args: string[]) => outcome(start(...args));
   /** As a person reads it, without --json. */
   const human = (...args: string[]) => outcome(spawn(args, false));
+  /** As an agent reads it, from the `dh mcp --dev` tool `get_delivery`. */
+  const tool = async (id: string) => {
+    const input = [
+      {
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1" },
+        },
+      },
+      { method: "notifications/initialized" },
+      {
+        id: 2,
+        method: "tools/call",
+        params: { name: "get_delivery", arguments: { id } },
+      },
+    ]
+      .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
+      .join("\n");
+    const result = await outcome(spawn(["mcp", "--dev"], false, input + "\n"));
+    expect(result.code, result.err).toBe(0);
+    const reply = result.out
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { id: number; result: unknown })
+      .find((line) => line.id === 2);
+    return JSON.stringify(reply?.result ?? null);
+  };
   const setup = async (source: string) => {
     const result = await run("dev", source, "--to", to);
     expect(result.code, result.err).toBe(0);
@@ -83,6 +114,7 @@ const fixture = async (
     start,
     run,
     human,
+    tool,
     setup,
     to,
     seen,
@@ -332,9 +364,13 @@ test("a tampered request that dh 0.0.3 saved as a pass because it got a 204 read
   const legacy = summary(read.out);
   expect(legacy.ok).toBe(false);
   expect(legacy.note).toContain("Accepted (204)");
-  expect(legacy.next).toBe("dh replay " + sent.id);
+  // The handler accepted it, so it may already have acted: a replay is
+  // not offered, though it can still be run.
+  expect(legacy.next).toBeUndefined();
+  expect(legacy.hint).toContain("may already have acted");
   expect(heard.out).toContain("Accepted (204)");
   expect(heard.out).not.toContain("as expected");
+  expect(heard.out).not.toContain("dh replay");
   // A replay the handler now rejects is the current result.
   const replayed = await app.run("replay", sent.id);
   expect(replayed.code, replayed.err).toBe(0);
@@ -343,6 +379,72 @@ test("a tampered request that dh 0.0.3 saved as a pass because it got a 204 read
   expect(now.attempts.map((a) => a.status)).toEqual([204, 401]);
   expect(now.note).toContain("Rejected (401)");
 });
+test("a failed test is never followed by a replay once the handler accepted any attempt on it", async () => {
+  // A handler that never verifies, answering the next status it is given.
+  const statuses: number[] = [];
+  await using app = await fixture(
+    () => new Response("private response", { status: statuses.shift() ?? 204 }),
+  );
+  await app.setup("stripe");
+  const reads = async (id: string) => {
+    const [read, heard, agent] = await Promise.all([
+      app.run("inspect", id),
+      app.human("inspect", id),
+      app.tool(id),
+    ]);
+    expect(read.code, read.err).toBe(0);
+    expect(heard.code, heard.err).toBe(0);
+    for (const output of [read.out, heard.out, agent]) {
+      expect(output).not.toContain("dh replay");
+      expect(output).toContain("may already have acted");
+      expect(output).not.toContain("private response");
+    }
+    return summary(read.out);
+  };
+
+  // A wrong secret accepted with 204 fails, and says to fix verification.
+  const accepted = await app.human(
+    "trigger",
+    "stripe",
+    "invoice.paid",
+    "--dev",
+    "--fault",
+    "wrong-secret",
+  );
+  expect(accepted.code).toBe(1);
+  expect(accepted.out).toContain("Accepted (204)");
+  expect(accepted.out).toContain("Verify the signature");
+  expect(accepted.out).not.toContain("dh replay");
+  const id = /dev_[0-9a-f-]{36}/.exec(accepted.out)?.[0] ?? "";
+  expect((await reads(id)).ok).toBe(false);
+
+  // A repeat whose first copy failed and second was accepted.
+  statuses.push(503, 204);
+  const repeated = await app.run(
+    "trigger",
+    "stripe",
+    "invoice.paid",
+    "--dev",
+    "--repeat",
+    "2",
+  );
+  expect(repeated.code).toBe(1);
+  expect(summary(repeated.out).next).toBeUndefined();
+  const failed = await reads(summary(repeated.out).id);
+  expect(failed.attempts.map((a) => a.status)).toEqual([503, 204]);
+  expect(failed.hint).toContain("not be ready");
+
+  // A pass in old history, then an explicit replay that failed.
+  const passed = summary(
+    (await app.run("trigger", "stripe", "invoice.paid", "--dev")).out,
+  );
+  statuses.push(500);
+  const replayed = await app.run("replay", passed.id);
+  expect(replayed.code).toBe(1);
+  expect(summary(replayed.out).next).toBeUndefined();
+  expect((await reads(passed.id)).hint).toContain("logs");
+  expect(app.seen).toHaveLength(5);
+}, 30000);
 const unavailable = () =>
   fixture(
     () =>
@@ -443,9 +545,11 @@ test("a failed copy fails the batch, and replay starts a new result", async () =
   expect(sent.code).toBe(1);
   const failed = summary(sent.out);
   expect(failed.ok).toBe(false);
-  // The copy that failed explains the batch, not the 204 after it.
+  // The copy that failed explains the batch, not the 204 after it. That
+  // 204 may already have acted, so a replay is not offered.
   expect(failed.hint).toContain("not be ready");
-  expect(failed.next).toBe("dh replay " + failed.id);
+  expect(failed.hint).toContain("Attempt 2 was accepted with 204");
+  expect(failed.next).toBeUndefined();
   expect(app.seen[0]?.get("webhook-id")).toBeTruthy();
   expect(app.seen[0]?.get("webhook-id")).toBe(app.seen[1]?.get("webhook-id"));
   expect(sent.err).toContain(app.to);
