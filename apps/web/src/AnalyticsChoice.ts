@@ -12,7 +12,9 @@ export const analyticsChoice = (read: (name: string) => string | null) => {
     const grant = read(key);
     const legacy = read(legacyKey);
     if (legacy !== null) return legacy === "off" ? "off" : null;
-    return grant;
+    // A reader can straddle a re-approval. Never pair the previous
+    // identity with a newly cleared refusal.
+    return grant === read(key) ? grant : null;
   } catch {
     return "off";
   }
@@ -22,14 +24,14 @@ export const saveAnalyticsChoice = (
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
   enabled: boolean,
 ) => {
+  // Retire the previous identity before changing the shared preference.
+  // The write to legacyKey orders choices across releases. Nothing after
+  // that write may erase a later refusal or clean up a successor's ID.
+  storage.removeItem(key);
   if (!enabled) {
     storage.setItem(legacyKey, "off");
-    storage.removeItem(key);
     return "off";
   }
-  // Clear the old choice as the first storage operation. Never delete a
-  // refusal written during or after the grant. An explicit Allow starts
-  // a fresh identity because the old one may have been revoked in a rollback.
   const next = crypto.randomUUID();
   storage.removeItem(legacyKey);
   storage.setItem(key, next);
@@ -73,9 +75,14 @@ export const offerAnalytics = (start: (id: string) => void) => {
       "cursor-pointer rounded-md border px-3 py-1.5 font-medium hover:bg-muted",
     );
     button.textContent = enabled ? "Allow analytics" : "Decline";
-    button.onclick = () => {
+    const choose = async () => {
       try {
-        const next = saveAnalyticsChoice(localStorage, enabled);
+        // Serialize current writers so a second tab cannot publish a new
+        // ID between retiring the old ID and recording this decision.
+        const save = () => saveAnalyticsChoice(localStorage, enabled);
+        const next = navigator.locks
+          ? await navigator.locks.request(key, save)
+          : save();
         if (next !== "off" && !id) start(next);
         if (controls)
           box.textContent =
@@ -87,6 +94,9 @@ export const offerAnalytics = (start: (id: string) => void) => {
         box.textContent =
           "Analytics are off because this browser blocks storage.";
       }
+    };
+    button.onclick = () => {
+      void choose();
     };
     actions.append(button);
   }

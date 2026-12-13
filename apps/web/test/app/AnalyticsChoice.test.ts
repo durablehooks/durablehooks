@@ -92,7 +92,7 @@ for (const phase of ["read", "grant", "clear"]) {
       },
       removeItem(name: string) {
         stored.delete(name);
-        interrupt("clear");
+        if (name === "durablehooks.analytics.v1") interrupt("clear");
       },
     };
     const result = saveAnalyticsChoice(storage, true);
@@ -101,3 +101,62 @@ for (const phase of ["read", "grant", "clear"]) {
     expect(result).toBe("off");
   });
 }
+
+test("re-approval never exposes the identity blocked by a rollback refusal", () => {
+  const stored = new Map<string, string>();
+  const read = (name: string) => stored.get(name) ?? null;
+  const old = "revoked";
+  stored.set("durablehooks.analytics.v2", old);
+  stored.set("durablehooks.analytics.v1", "off");
+  const observed: Array<string | null> = [];
+  const storage = {
+    getItem: read,
+    removeItem(name: string) {
+      stored.delete(name);
+      observed.push(analyticsChoice(read));
+    },
+    setItem() {
+      throw new Error("interrupted");
+    },
+  };
+  expect(() => saveAnalyticsChoice(storage, true)).toThrow("interrupted");
+  expect(observed).not.toContain(old);
+  expect(analyticsChoice(read)).not.toBe(old);
+});
+
+test("a completed successor Allow survives the end of a concurrent Decline", () => {
+  const stored = new Map<string, string>();
+  let successor = "";
+  const storage = {
+    getItem: (name: string) => stored.get(name) ?? null,
+    removeItem(name: string) {
+      stored.delete(name);
+    },
+    setItem(name: string, value: string) {
+      stored.set(name, value);
+      if (value === "off") successor = saveAnalyticsChoice(storage, true);
+    },
+  };
+  saveAnalyticsChoice(storage, false);
+  expect(successor).not.toBe("off");
+  expect(analyticsChoice(storage.getItem)).toBe(successor);
+});
+
+test("a reader straddling re-approval cannot send with a revoked ID", () => {
+  const stored = new Map<string, string>([
+    ["durablehooks.analytics.v1", "off"],
+    ["durablehooks.analytics.v2", "revoked"],
+  ]);
+  let changed = false;
+  const read = (name: string) => {
+    const value = stored.get(name) ?? null;
+    if (!changed) {
+      changed = true;
+      stored.delete("durablehooks.analytics.v1");
+      stored.set("durablehooks.analytics.v2", "fresh");
+    }
+    return value;
+  };
+  expect(analyticsChoice(read)).not.toBe("revoked");
+  expect(analyticsChoice(read)).toBe("fresh");
+});
