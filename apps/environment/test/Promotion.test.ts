@@ -1,4 +1,6 @@
 /** A stale consent cannot replace a subsequent routing version, even with force. */
+import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
+import { routing, urlOf } from "./support/Routes.ts";
 import { expect } from "bun:test";
 import {
   RoutingDefinitionWire,
@@ -23,4 +25,37 @@ it.effect("confirmed routing is conditional on the reviewed version", () =>
     expect(stale._tag).toBe("RoutingAhead");
     expect((yield* h.client.getRouting()).version).toBe(1);
   }),
+);
+
+it.effect(
+  "reviewed apply requires current source secrets even with force",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const definition = routing({
+        sources: { stripe: { verify: "stripe" } },
+        destinations: { app: { url: urlOf("app") } },
+        connections: [{ source: "stripe", destination: "app" }],
+      });
+      const set = h.client.setSourceSecret({
+        source: "stripe",
+        secret: SigningSecret.make("whsec_synthetic_test_1234"),
+        keepPreviousSeconds: 0,
+        setBy: "anyone",
+      });
+      yield* set;
+      const expectedVersion = (yield* h.client.getRouting()).version;
+      const write = { definition, expectedVersion };
+      yield* h.client.removeSourceSecret("stripe");
+      const refused = yield* Effect.flip(h.client.applyRouting(write, true));
+      expect(refused).toMatchObject({
+        _tag: "RoutingAhead",
+        version: expectedVersion,
+      });
+      expect((yield* h.client.getRouting()).version).toBe(expectedVersion);
+      yield* set;
+      expect((yield* h.client.applyRouting(write)).version).toBe(
+        expectedVersion + 1,
+      );
+    }),
 );

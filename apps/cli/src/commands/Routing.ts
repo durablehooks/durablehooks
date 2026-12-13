@@ -150,7 +150,7 @@ export const apply = Command.make(
           Effect.as(
             exitWith(
               reviewing
-                ? "Routing changed or protected additions would be removed. Preview again."
+                ? "Routing changed, a source secret is missing, or protected additions would be removed. Preview again."
                 : RoutingAheadFormat.said(refused, config),
             ),
             Option.none(),

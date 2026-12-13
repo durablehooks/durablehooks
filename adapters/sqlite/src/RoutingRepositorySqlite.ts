@@ -8,13 +8,13 @@ import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingRepository } from "@durablehooks/routing/application/RoutingRepository";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { RoutingEvent } from "@durablehooks/routing/domain/RoutingEvent";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
-import { changeLog, routing } from "./schema.ts";
+import { changeLog, routing, secrets } from "./schema.ts";
 
 /** The one row of `routing`. */
 const rowId = 1;
@@ -60,10 +60,11 @@ export const layer = Layer.effect(
       Effect.withSpan("RoutingRepository.load"),
     );
 
-    const save = Effect.fn("RoutingRepository.save")(function* (
+    const saveReviewed = Effect.fn("RoutingRepository.save")(function* (
       applied: AppliedRouting,
       events: ReadonlyArray<RoutingEvent>,
       over: number,
+      requiredSources: ReadonlyArray<string>,
     ) {
       if (applied.appliedAt === null) {
         // Only `AppliedRouting.none` has no time, and it is never saved.
@@ -93,6 +94,19 @@ export const layer = Layer.effect(
           if ((stored[0]?.version ?? 0) !== over) {
             return false;
           }
+          if (requiredSources.length > 0) {
+            // Removal does not advance the routing version. Read only names,
+            // excluding destination keys and secrets in their overlap period.
+            const current = yield* tx
+              .select({ name: secrets.name })
+              .from(secrets)
+              .where(
+                and(eq(secrets.kind, "source"), isNull(secrets.acceptedUntil)),
+              );
+            const names = new Set(current.map((row) => row.name));
+            if (requiredSources.some((name) => !names.has(name)))
+              return "MissingSecret" as const;
+          }
           yield* tx
             .insert(routing)
             .values({ id: rowId, ...values })
@@ -105,6 +119,13 @@ export const layer = Layer.effect(
       );
     }, failAs("RoutingRepository.save"));
 
-    return RoutingRepository.of({ load, save });
+    return RoutingRepository.of({
+      load,
+      saveReviewed,
+      save: (next, events, over) =>
+        saveReviewed(next, events, over, []).pipe(
+          Effect.map((result) => result === true),
+        ),
+    });
   }),
 );

@@ -432,6 +432,7 @@ const Racing = Layer.effect(
     const meanwhile = yield* Meanwhile;
     return RoutingRepository.of({
       load: real.load,
+      saveReviewed: real.saveReviewed,
       save: (routing, events, over) =>
         Effect.gen(function* () {
           const other = yield* Ref.getAndSet(meanwhile, Option.none());
