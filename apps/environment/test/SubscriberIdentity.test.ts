@@ -246,7 +246,7 @@ it.effect(
       const parent = (yield* h.receive("/github")).request.id;
       const before = yield* h.client.getRouting();
       const send = (version: number) =>
-        h.client.publish(notice, { parent, version });
+        h.client.publish(notice, { parent, version, queuedVersion: version });
       expect((yield* Effect.flip(send(before.version)))._tag).toBe(
         "EventConflict",
       );
@@ -264,11 +264,60 @@ it.effect("an application cannot claim a verified publication's receipt", () =>
     const app = yield* h.client.publish(notice);
     expect(app.deliveries).toHaveLength(0);
     const current = yield* h.client.applyRouting(subscribed);
-    const send = h.client.publish(notice, { parent, version: current.version });
+    const send = h.client.publish(notice, {
+      parent,
+      version: current.version,
+      queuedVersion: current.version,
+    });
     const native = yield* send;
     expect(native.request.id).not.toBe(app.request.id);
     expect(native.deliveries).toHaveLength(1);
     expect((yield* send).request.id).toBe(native.request.id);
     expect((yield* h.client.publish(notice)).request.id).toBe(app.request.id);
   }),
+);
+
+it.effect(
+  "a committed route returns its receipt after removal but queued work cannot reach a replacement",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const first = yield* h.client.applyRouting(subscribed);
+      const parent = (yield* h.receive("/github")).request.id;
+      const origin = {
+        parent,
+        queuedVersion: first.version,
+        version: first.version,
+      };
+      const original = yield* h.client.publish(notice, origin);
+      const dedicated = yield* h.client.publish(notice, {
+        ...origin,
+        botApproved: true,
+      });
+      expect(dedicated.request.id).not.toBe(original.request.id);
+      const removed = yield* h.client.applyRouting(
+        routing({ destinations: {}, connections: [] }),
+        true,
+      );
+      const retry = yield* h.client.publish(notice, {
+        ...origin,
+        version: removed.version,
+      });
+      expect(retry.request.id).toBe(original.request.id);
+      expect(retry.deliveries).toEqual(original.deliveries);
+      const next = yield* h.client.applyRouting(subscribed);
+      const later = { ...notice, id: "github:456" };
+      expect(
+        (yield* Effect.flip(
+          h.client.publish(later, { ...origin, version: next.version }),
+        ))._tag,
+      ).toBe("EventConflict");
+      expect(
+        (yield* h.client.publish(later, {
+          ...origin,
+          version: next.version,
+          queuedVersion: next.version,
+        })).deliveries,
+      ).toHaveLength(1);
+    }),
 );

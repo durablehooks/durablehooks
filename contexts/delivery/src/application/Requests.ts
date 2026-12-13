@@ -124,9 +124,30 @@ export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
   },
 ) {}
 
+const duplicate = (
+  previous: {
+    readonly request: ReceivedRequest;
+    readonly deliveries: ReadonlyArray<DeliveryId.DeliveryId>;
+  },
+  input: Uint8Array,
+) => {
+  const body = previous.request.body;
+  const same =
+    body.length === input.length && body.every((byte, i) => byte === input[i]);
+  return new Received({
+    request: previous.request.summary,
+    deliveries: previous.deliveries,
+    duplicate: same ? "same" : "conflict",
+  });
+};
+
 export class Requests extends Context.Service<
   Requests,
   {
+    readonly publication: (
+      key: string,
+      body: Uint8Array,
+    ) => Effect.Effect<Received | undefined, PersistenceError>;
     /**
      * Stores an incoming webhook with a delivery for each of its targets,
      * then hands the dispatcher's deliveries to the dispatch queue, and
@@ -291,15 +312,7 @@ export class Requests extends Context.Service<
           publishKey,
         );
         if (previous) {
-          const body = previous.request.body;
-          const same =
-            body.length === request.body.length &&
-            body.every((byte, i) => byte === request.body[i]);
-          return new Received({
-            request: previous.request.summary,
-            deliveries: previous.deliveries,
-            duplicate: same ? "same" : "conflict",
-          });
+          return duplicate(previous, request.body);
         }
 
         // The webhook is stored: from here on the sender must get a
@@ -476,6 +489,10 @@ export class Requests extends Context.Service<
       });
 
       return Requests.of({
+        publication: (key, body) =>
+          repository
+            .publication(key)
+            .pipe(Effect.map((prior) => prior && duplicate(prior, body))),
         receive,
         accepting,
         list,

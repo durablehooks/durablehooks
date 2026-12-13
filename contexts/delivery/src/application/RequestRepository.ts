@@ -26,6 +26,15 @@ import type { LastFailure } from "./SourceVerdicts.ts";
 export class RequestRepository extends Context.Service<
   RequestRepository,
   {
+    /** Read an already committed publication without admitting a new one. */
+    readonly publication: (key: string) => Effect.Effect<
+      | {
+          readonly request: ReceivedRequest;
+          readonly deliveries: ReadonlyArray<DeliveryId>;
+        }
+      | undefined,
+      PersistenceError
+    >;
     /**
      * Stores a new request, the deliveries it is owed, and the events that
      * record them. Either all of it is stored or none of it is: a request is

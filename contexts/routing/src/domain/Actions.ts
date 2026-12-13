@@ -3,9 +3,10 @@
 import { Repository, notification } from "./GitHub.ts";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Config, Effect, Option, Schema } from "effect";
-import { Recipient } from "./Names.ts";
+import { Recipient, SourceName } from "./Names.ts";
 
 export const Action = Schema.Struct({
+  source: SourceName,
   repository: Repository,
   channel: Schema.String.check(Schema.isPattern(/^[CG][A-Z0-9]{8,}$/)),
 });
@@ -20,6 +21,7 @@ export const configured = Effect.gen(function* () {
       environment,
     ).pipe(Effect.orDie),
     action: yield* Schema.decodeUnknownEffect(Action)({
+      source: yield* Config.String("DH_ACTION_SOURCE"),
       repository: yield* Config.String("DH_ACTION_REPOSITORY"),
       channel: yield* Config.String("DH_ACTION_CHANNEL"),
     }).pipe(Effect.orDie),

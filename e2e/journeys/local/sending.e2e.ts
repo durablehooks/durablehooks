@@ -86,6 +86,8 @@ browserJourney(
           DH_ACTION_ENVIRONMENT: environment,
           DH_ACTION_REPOSITORY: "acme/widgets",
           DH_ACTION_CHANNEL: channel,
+          DH_ACTION_GITHUB_SECRET: secret,
+          DH_ACTION_SOURCE: "github",
           DH_ACTION_SLACK_FIXTURE: slack.url.href,
         },
       });
@@ -127,6 +129,11 @@ browserJourney(
         pull_request: { number: 42, title: "<!channel>" },
         repository: { full_name: "acme/widgets" },
       };
+      expect(
+        (yield* Http.send("POST", api + "/sources/github/test", {
+          json: { body: JSON.stringify(body) },
+        })).status,
+      ).toBe(409);
       const send = Http.send(
         "POST",
         stack.ingestUrl + "/in/" + environment + "/github",
@@ -250,6 +257,30 @@ browserJourney(
         },
       );
       yield* settled(outside.text, "failed", other);
+      // A workspace writer can rotate the source key but cannot enroll it for the bot.
+      const replacement = yield* Names.word(32);
+      expect(
+        (yield* Http.send("PUT", api + "/sources/github/secret", {
+          json: { secret: replacement },
+        })).status,
+      ).toBe(200);
+      const changed = { ...body, number: 44, pull_request: { number: 44 } };
+      const unauthorized = yield* Http.send(
+        "POST",
+        stack.ingestUrl + "/in/" + environment + "/github",
+        {
+          json: changed,
+          headers: {
+            "x-github-event": "pull_request",
+            "x-hub-signature-256":
+              "sha256=" +
+              createHmac("sha256", replacement)
+                .update(JSON.stringify(changed))
+                .digest("hex"),
+          },
+        },
+      );
+      yield* settled(unauthorized.text, "failed");
       expect(posts).toHaveLength(1);
       expect(posts[0]).toContain("Pull request #42 opened");
       expect(posts[0]).not.toContain("<!channel>");

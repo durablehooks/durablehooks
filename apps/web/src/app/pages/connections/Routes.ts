@@ -105,6 +105,7 @@ export const plan = (current: AppliedRouting, draft: typeof options.Type) => {
   if (slack) {
     if (
       !slackAction ||
+      source !== slackAction.source ||
       recipient !== "team" ||
       targets.length ||
       Object.hasOwn(definition.destinations, "team.slack")
@@ -198,7 +199,16 @@ export const RoutesNoDeps = Html.component({
 }).make({
   init: () => ({ draft: null, notice: "" }),
   update: {
-    Preview: ($, { draft }) => $.evolve({ draft, notice: "" }),
+    Preview: ($, { draft }) =>
+      draft.slack &&
+      $.props.slackAction &&
+      draft.source !== $.props.slackAction.source
+        ? $.evolve({
+            draft: null,
+            notice:
+              "Select " + $.props.slackAction.source + " to send to Slack.",
+          })
+        : $.evolve({ draft, notice: "" }),
     Edit: ($) => $.evolve({ draft: null, notice: "" }),
     Save: ($) =>
       $.model.draft
@@ -224,6 +234,7 @@ export const RoutesNoDeps = Html.component({
       h.props;
     const slack =
       slackAction &&
+      sources.includes(slackAction.source) &&
       !routes.some((r) => r.recipient === "team") &&
       !recipients.includes("team")
         ? slackAction
@@ -329,7 +340,8 @@ export const RoutesNoDeps = Html.component({
                           [...sources]
                             .sort(
                               (a, b) =>
-                                Number(b === initial) - Number(a === initial),
+                                Number(b === (slack?.source ?? initial)) -
+                                Number(a === (slack?.source ?? initial)),
                             )
                             .map((s) =>
                               h.option.key(s).attr("value", s).children(s),

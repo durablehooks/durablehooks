@@ -193,6 +193,7 @@
 import type { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
+import * as Actions from "@durablehooks/routing/domain/Actions";
 import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
   EventConflict,
@@ -654,9 +655,16 @@ const WebCrypto: Layer.Layer<
 ).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 
 /** Where a webhook from the source a path names goes, in this routing. */
-const targetsOf = (definition: RoutingDefinition, source: string | null) =>
+const targetsOf = (
+  definition: RoutingDefinition,
+  version: number,
+  source: string | null,
+) =>
   source !== null && isSourceName(source)
-    ? definition.targetsFor(source).map(deliveryTarget)
+    ? definition.targetsFor(source).map((t) => ({
+        ...deliveryTarget(t),
+        ...(Actions.publication(t.url) ? { queuedVersion: version } : {}),
+      }))
     : [];
 
 /** What the object is given beside its ports, by the Cloudflare side. */
@@ -1588,7 +1596,7 @@ export const make = (options: Options) =>
         // Where this webhook goes, and who sends it there, is routing's
         // answer, taken as it stands now. Who sends each delivery is
         // fixed with it; where it goes is read again when it is sent.
-        const { definition } = yield* routing.current;
+        const { definition, version } = yield* routing.current;
         const named = sourceOf(incoming.path);
         const source = Option.getOrNull(named);
         // How routing says the source is verified, if it does.
@@ -1621,7 +1629,7 @@ export const make = (options: Options) =>
           source,
           // Held: sent nowhere. `Requests.receive` holds the line too,
           // whatever it is given.
-          targets: verdict?.held ? [] : targetsOf(definition, source),
+          targets: verdict?.held ? [] : targetsOf(definition, version, source),
           verification: verdict,
           test: options.test,
           receivedAt: options.receivedAt,
@@ -1645,7 +1653,7 @@ export const make = (options: Options) =>
     const judge =
       (environmentId: EnvironmentId) => (request: ReceivedRequest) =>
         Effect.gen(function* () {
-          const { definition } = yield* routing.current;
+          const { definition, version } = yield* routing.current;
           const source =
             request.source !== null && isSourceName(request.source)
               ? request.source
@@ -1673,7 +1681,7 @@ export const make = (options: Options) =>
                 );
           return {
             verification: verdict,
-            targets: targetsOf(definition, request.source),
+            targets: targetsOf(definition, version, request.source),
           };
         });
 
@@ -1830,52 +1838,65 @@ export const make = (options: Options) =>
                   : yield* decode(RouteOrigin)(route);
               const { definition, endpointGenerations, version } =
                 yield* routing.current;
-              const subscribers = definition.subscribers(
-                event.recipient,
-                event.type,
+              // New subscribers never inherit a transformation that was
+              // already queued when they joined, including reused names.
+              const subscribers = definition
+                .subscribers(event.recipient, event.type)
+                .filter(
+                  (target) =>
+                    !origin ||
+                    (endpointGenerations?.[target.destination] ?? 0) <=
+                      origin.queuedVersion,
+                );
+              const publishKey = JSON.stringify(
+                origin
+                  ? [
+                      origin.botApproved ? "github-bot" : "github",
+                      event.recipient,
+                      event.id,
+                    ]
+                  : [event.recipient, event.id],
               );
-              // The dispatcher authorized the action against this version. Never
-              // claim a route ID on a different snapshot or without deliveries.
-              if (origin && (version !== origin.version || !subscribers.length))
+              const body = new TextEncoder().encode(
+                JSON.stringify({
+                  id: event.id,
+                  type: event.type,
+                  data: event.data,
+                }),
+              );
+              // A stale attempt may recover a committed receipt, never insert.
+              // The ordinary insert checks for duplicates in its transaction.
+              const received =
+                origin && (version !== origin.version || !subscribers.length)
+                  ? yield* requests.publication(publishKey, body)
+                  : yield* requests.receive({
+                      environmentId: id,
+                      method: "POST",
+                      path: "/@" + event.recipient,
+                      query: "",
+                      source: "@" + event.recipient,
+                      publishKey,
+                      headers: {
+                        "content-type": "application/json",
+                        ...(origin === undefined
+                          ? {}
+                          : {
+                              "x-durablehooks-parent": origin.parent,
+                            }),
+                      },
+                      body,
+                      targets: subscribers.map((target) => ({
+                        ...deliveryTarget(target),
+                        endpointGeneration:
+                          endpointGenerations?.[target.destination],
+                      })),
+                      verification: null,
+                      test: false,
+                    });
+              if (!received)
                 return yield* new EventConflict({
-                  message:
-                    "Routing changed or no subscriber matches. Retry the route.",
+                  message: "Routing changed or no original subscriber matches.",
                 });
-              const received = yield* requests.receive({
-                environmentId: id,
-                method: "POST",
-                path: "/@" + event.recipient,
-                query: "",
-                source: "@" + event.recipient,
-                // Preserve existing application keys. A public publisher must
-                // never supply a receipt for a verified transformation.
-                publishKey: JSON.stringify(
-                  origin
-                    ? ["github", event.recipient, event.id]
-                    : [event.recipient, event.id],
-                ),
-                headers: {
-                  "content-type": "application/json",
-                  ...(origin === undefined
-                    ? {}
-                    : {
-                        "x-durablehooks-parent": origin.parent,
-                      }),
-                },
-                body: new TextEncoder().encode(
-                  JSON.stringify({
-                    id: event.id,
-                    type: event.type,
-                    data: event.data,
-                  }),
-                ),
-                targets: subscribers.map((target) => ({
-                  ...deliveryTarget(target),
-                  endpointGeneration: endpointGenerations?.[target.destination],
-                })),
-                verification: null,
-                test: false,
-              });
               if (received.duplicate === "conflict")
                 return yield* new EventConflict({
                   message:
@@ -2198,8 +2219,12 @@ export const make = (options: Options) =>
               // Where the request goes now is routing's answer for the source
               // it came from, as for a webhook received now.
               const request = yield* requests.get(requestId);
-              const { definition } = yield* routing.current;
-              const targets = targetsOf(definition, request.source).filter(
+              const { definition, version } = yield* routing.current;
+              const targets = targetsOf(
+                definition,
+                version,
+                request.source,
+              ).filter(
                 (target) => only === null || target.destination === only,
               );
               const replayed = yield* replays.replayRequest(

@@ -82,6 +82,8 @@ export type DeliveryVia = typeof DeliveryVia.Type;
 export const DeliveryTarget = Schema.Struct({
   /** The destination's name, for people. */
   destination: Schema.NonEmptyString,
+  /** Routing snapshot that first authorized a queued transformation. */
+  queuedVersion: Schema.optional(Schema.Int),
   endpointGeneration: Schema.optional(EndpointGeneration),
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
@@ -309,6 +311,7 @@ export class Delivery extends Schema.Class<Delivery>(
      */
     source: Schema.NullOr(Schema.String),
     destination: Schema.NonEmptyString,
+    queuedVersion: Schema.optionalKey(Schema.Int),
     endpointGeneration: Schema.optionalKey(EndpointGeneration),
     /** The subscriber's last explicit limit if its routing has since gone. */
     endpointRetryLimit: DeliveryTarget.fields.retries,
@@ -382,6 +385,9 @@ export class Delivery extends Schema.Class<Delivery>(
       requestId: input.requestId,
       source: input.source,
       destination: input.target.destination,
+      ...(input.target.queuedVersion === undefined
+        ? {}
+        : { queuedVersion: input.target.queuedVersion }),
       ...(input.target.endpointGeneration === undefined
         ? {}
         : { endpointGeneration: input.target.endpointGeneration }),

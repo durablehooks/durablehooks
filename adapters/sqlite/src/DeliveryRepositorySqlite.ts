@@ -65,6 +65,7 @@ const DeliveryRow = Schema.Struct({
   requestId: RequestId,
   source: Schema.NullOr(Schema.String),
   destination: Schema.NonEmptyString,
+  queuedVersion: Schema.NullOr(Schema.Int),
   endpointGeneration: Schema.NullOr(EndpointGeneration),
   endpointRetryLimit: Schema.NullOr(Schema.Int),
   url: Schema.NonEmptyString,
@@ -182,12 +183,14 @@ const millisOrNull = (time: DateTime.Utc | null): number | null =>
  * `ready_at`: it was ready when it was created.
  */
 const toDelivery = ({
+  queuedVersion,
   endpointGeneration,
   endpointRetryLimit,
   ...row
 }: typeof DeliveryRow.Type): Delivery =>
   new Delivery({
     ...row,
+    ...(queuedVersion === null ? {} : { queuedVersion }),
     ...(endpointRetryLimit === null ? {} : { endpointRetryLimit }),
     ...(endpointGeneration === null ? {} : { endpointGeneration }),
     readyAt: row.readyAt ?? row.createdAt,
@@ -202,6 +205,7 @@ export const deliveryRow = (
   requestId: delivery.requestId,
   source: delivery.source,
   destination: delivery.destination,
+  queuedVersion: delivery.queuedVersion ?? null,
   endpointGeneration: delivery.endpointGeneration ?? null,
   endpointRetryLimit: delivery.endpointRetryLimit ?? null,
   url: delivery.url,

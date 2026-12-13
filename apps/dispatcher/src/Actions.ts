@@ -3,6 +3,7 @@
  * publication with internal provenance may reach the dedicated bot. */
 import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded, keptHeaders } from "@durablehooks/delivery/domain/Attempt";
+import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Client } from "@durablehooks/environment/EnvironmentClient";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -10,7 +11,7 @@ import * as Actions from "@durablehooks/routing/domain/Actions";
 import { EventKey } from "@durablehooks/routing/domain/Publication";
 import { Repository, Notification } from "@durablehooks/routing/domain/GitHub";
 import { announce } from "@durablehooks/slack/Announce";
-import { Clock, DateTime, Effect, Option, Schema } from "effect";
+import { Clock, DateTime, Effect, Option, Redacted, Schema } from "effect";
 import { Hex } from "effect/encoding";
 
 const read = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -41,11 +42,42 @@ const keyOf = Effect.fn("Actions.keyOf")(function* (
   );
   return EventKey.make("github:" + Hex.encode(new Uint8Array(digest)));
 });
+type Bot = NonNullable<Effect.Success<typeof Actions.configured>> & {
+  readonly githubSecret: Redacted.Redacted<string>;
+};
+// Environment writers can replace any source secret. Only the deployment
+// can enroll a GitHub webhook for this bot. Verify the original bytes.
+const signature = Schema.decodeUnknownOption(Schema.Uint8ArrayFromHex);
+const approved = Effect.fn("Actions.approved")(function* (
+  request: ReceivedRequest,
+  bot: Bot,
+) {
+  if (request.source !== bot.action.source || request.test) return false;
+  const header = request.headers["x-hub-signature-256"];
+  if (!header?.startsWith("sha256=") || header.length !== 71) return false;
+  const bytes = signature(header.slice(7));
+  if (Option.isNone(bytes)) return false;
+  return yield* Effect.promise(async () => {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(Redacted.value(bot.githubSecret)),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    return crypto.subtle.verify(
+      "HMAC",
+      key,
+      new Uint8Array(bytes.value),
+      new Uint8Array(request.body),
+    );
+  });
+});
 const handle = Effect.fn("Actions.handle")(function* (
   job: DispatchJob,
   environment: EnvironmentId,
   client: Pick<Client, "getRequest" | "publish" | "getRouting">,
-  config: Effect.Success<typeof Actions.configured>,
+  config: Bot | undefined,
 ) {
   const request = yield* client.getRequest(job.requestId);
   if (request.test) return respond(204);
@@ -53,6 +85,8 @@ const handle = Effect.fn("Actions.handle")(function* (
   if (Option.isNone(body)) return respond(400);
   const target = Actions.publication(job.url);
   if (target) {
+    if (job.queuedVersion === undefined)
+      return respond(409, "Replay the request to select subscribers");
     const verdict = request.verification;
     if (
       verdict?.status !== "verified" ||
@@ -69,12 +103,14 @@ const handle = Effect.fn("Actions.handle")(function* (
     if (Option.isNone(notice)) return respond(204);
     const { definition, version } = yield* client.getRouting();
     const subscribers = definition.subscribers(recipient, "github.notice");
-    if (
-      subscribers.some((d) => d.url.startsWith(Actions.root)) &&
-      (!config ||
-        config.environment !== environment ||
-        config.action.repository.toLowerCase() !== repository.toLowerCase())
-    )
+    // Keep the bot's receipt namespace independent even while its
+    // subscription is absent or temporarily replaced by an HTTP endpoint.
+    const botApproved =
+      recipient === "team" &&
+      config?.environment === environment &&
+      config.action.repository.toLowerCase() === repository.toLowerCase() &&
+      (yield* approved(request, config));
+    if (!botApproved && subscribers.some((d) => d.url.startsWith(Actions.root)))
       return respond(403);
     const data = yield* Schema.encodeEffect(Notification)(notice.value);
     const result = yield* client.publish(
@@ -84,7 +120,12 @@ const handle = Effect.fn("Actions.handle")(function* (
         type: "github.notice",
         data,
       },
-      { parent: request.id, version },
+      {
+        parent: request.id,
+        version,
+        botApproved,
+        queuedVersion: job.queuedVersion,
+      },
     );
     return respond(result.deliveries.length ? 200 : 409, result.request.id);
   }
@@ -100,6 +141,10 @@ const handle = Effect.fn("Actions.handle")(function* (
   );
   const parsed = event(body.value);
   if (Option.isNone(parent) || Option.isNone(parsed)) return respond(403);
+  // Recheck on hand-out too: an HTTP subscriber can be retargeted
+  // to the bot after publication, or the deployment credential rotated.
+  if (!(yield* approved(yield* client.getRequest(parent.value), config)))
+    return respond(403);
   const { id, data } = parsed.value;
   const repository = config.action.repository;
   if (

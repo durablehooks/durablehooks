@@ -614,6 +614,39 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* Database;
 
+    const receipt = Effect.fnUntraced(function* (
+      tx: Pick<Database["Service"], "select">,
+      publishKey: string,
+    ) {
+      const [existing] = yield* tx
+        .select()
+        .from(requests)
+        .where(eq(requests.publishKey, publishKey))
+        .limit(1);
+      if (existing) {
+        const row = yield* decodeRequestRow(existing);
+        const previous = yield* tx
+          .select({ id: deliveries.id })
+          .from(deliveries)
+          .where(eq(deliveries.requestId, row.id))
+          .orderBy(deliveries.id);
+        return {
+          request: new ReceivedRequest({
+            ...row,
+            verification: yield* verificationOf(row),
+          }),
+          deliveries: yield* Schema.decodeUnknownEffect(
+            Schema.Array(DeliveryId),
+          )(previous.map((item) => item.id)),
+        };
+      }
+    });
+    const publication = Effect.fn("RequestRepository.publication")(function* (
+      key: string,
+    ) {
+      return yield* db.transaction((tx) => receipt(tx, key));
+    }, failAs("RequestRepository.publication"));
+
     const add = Effect.fn("RequestRepository.add")(function* (
       request: ReceivedRequest,
       owed: ReadonlyArray<Delivery>,
@@ -630,28 +663,8 @@ export const layer = Layer.effect(
           // Serialized with the insert. A concurrent retry must neither enqueue
           // nor meter again, even if subscriptions changed in the meantime.
           if (publishKey !== undefined) {
-            const [existing] = yield* tx
-              .select()
-              .from(requests)
-              .where(eq(requests.publishKey, publishKey))
-              .limit(1);
-            if (existing) {
-              const row = yield* decodeRequestRow(existing);
-              const previous = yield* tx
-                .select({ id: deliveries.id })
-                .from(deliveries)
-                .where(eq(deliveries.requestId, row.id))
-                .orderBy(deliveries.id);
-              return {
-                request: new ReceivedRequest({
-                  ...row,
-                  verification: yield* verificationOf(row),
-                }),
-                deliveries: yield* Schema.decodeUnknownEffect(
-                  Schema.Array(DeliveryId),
-                )(previous.map((item) => item.id)),
-              };
-            }
+            const existing = yield* receipt(tx, publishKey);
+            if (existing) return existing;
           }
           yield* tx.insert(requests).values({
             publishKey: publishKey ?? null,
@@ -970,6 +983,7 @@ export const layer = Layer.effect(
     }, failAs("RequestRepository.remaining"));
 
     return RequestRepository.of({
+      publication,
       add,
       list,
       fields,

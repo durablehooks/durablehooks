@@ -136,6 +136,8 @@ import { type Effect, Schema } from "effect";
 /** Trusted dispatcher metadata, separate from the public event payload. */
 export const RouteOrigin = Schema.Struct({
   parent: RequestId,
+  queuedVersion: Schema.Int,
+  botApproved: Schema.optionalKey(Schema.Boolean),
   version: Schema.Int,
 });
 export const ReceivedWire = Schema.toCodecJson(Received);

@@ -14,20 +14,34 @@ disposable local stage with a loopback Slack fixture.
    connection and any existing `team` subscriber matching `github.notice`.
    Avoid overlapping senders. Rehearse in isolation first.
 2. Configure the production deployment variables `DH_ACTION_ENVIRONMENT`,
+   `DH_ACTION_SOURCE` (the exact GitHub source name),
    `DH_ACTION_REPOSITORY` (owner/repo), `DH_ACTION_CHANNEL` (Slack ID)
    and secret `DH_ACTION_BOT_TOKEN` for a dedicated bot in the target
-   channel. Keep the operator bot separate. Leaving the environment unset
-   disables native Slack. Deploying the settings enables the choice on
-   Routes without changing any tenant routing.
-3. Drain old sends. For an existing sender, switch in one reviewed routing
-   change. Preserve unrelated entries, remove only the old connection,
-   keep its destination for rollback, add the two destinations below and
-   connect the existing verified source to `github-notice`. Substitute
-   the configured channel and repository. Use `dh apply --preview` on the
-   intended environment, inspect the diff and apply that exact plan with
-   `--confirm`. If an old addition is protected, reconcile it with the
-   checked-in config before switching. The dashboard's **Create route**
-   is additive and is suitable when no other sender is active.
+   channel. Use a fresh, unique webhook secret for `DH_ACTION_GITHUB_SECRET`.
+   Deploy these settings before installing that secret on the source and
+   GitHub. Confirm generated tests on this source are refused (409) first.
+   This prevents a workspace reader from reusing a generated signature.
+   Rotate the source and GitHub together in a maintenance window. Never
+   reuse this secret on another source. Drain pending transformations and
+   posts before future rotations. The bot rechecks the original signature
+   on every attempt. Keep the operator bot separate. Leaving the environment
+   unset disables native Slack. Deploying enables the choice on Routes
+   without changing tenant routing.
+3. Suspend manual replays. In a first reviewed apply remove only the old
+   GitHub → Slack connections, retaining their destinations for rollback.
+   Reconcile protected additions with the checked-in config first. Use
+   `dh apply --preview` and apply the exact reviewed plan with `--confirm`.
+   Confirm the connections are gone, allow in-flight intake to finish,
+   then drain the old deliveries, scheduled retries and any work inside
+   the old Worker. Verify no live claims or unfinished posts remain.
+   Record the boundary in incoming history. Webhooks received during this
+   gap are captured but do not automatically generate notices.
+4. Only after that check, use a second preview and confirmed apply to add
+   the destinations below and connect the verified source to `github-notice`.
+   Substitute the configured repository and channel. The dashboard's
+   **Create route** also works once the previous sender is disconnected.
+   Reconcile gap requests against both histories. Replay only confirmed
+   missing notices to the new destination, never every delivery.
 
    ```ts
    "github-notice": { url: "https://actions.invalid/github/team/all" },
@@ -37,11 +51,11 @@ disposable local stage with a loopback Slack fixture.
    },
    ```
 
-4. Choose a clean boundary for the new ledger. Keep the original Worker
+5. Choose a clean boundary for the new ledger. Keep the original Worker
    and D1 database available through rollback. Old threads do not transfer
    automatically. Avoid replays across that boundary. A crash after Slack
    accepts a message but before the sent mark commits can duplicate it.
-5. Verify one real GitHub event, its linked outgoing delivery and one Slack
+6. Verify one real GitHub event, its linked outgoing delivery and one Slack
    post. For rollback, remove the incoming publication connection first.
    Keep the Slack subscriber installed and suspend manual replays. Drain or
    cancel all pending incoming transformations, including scheduled retries.

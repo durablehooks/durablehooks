@@ -53,7 +53,14 @@ tests set. The API, ingest and admin Workers all read that switch.
   GitHub verdict, requires successful enforced verification and excludes
   generated tests. It publishes only in the queue message’s own environment.
   Only the internal RPC can attach the parent ID to an outgoing event.
-  A customer publish cannot supply this provenance. The Slack action checks
+  A customer publish cannot supply this provenance. The dispatcher
+  independently verifies the raw GitHub body with the deployment's unique
+  webhook secret before reserving a bot receipt and again before posting.
+  Changing a source secret cannot enroll a replacement. Bot receipts are
+  isolated from other transformations and application publications.
+  Generated test events on the designated source are refused because
+  readers can see their signatures. The local sample preview still works.
+  The Slack action checks
   the environment, configured channel and repository, recipient, event type
   and derived event ID. Its dedicated bot token stays in the dispatcher.
   Operator notice credentials and settings are separate.

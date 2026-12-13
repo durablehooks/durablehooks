@@ -304,6 +304,7 @@ export class Deliveries extends Context.Service<
           new DispatchJob({
             ...(claimId === null ? {} : { claimId }),
             deliveryId: delivery.id,
+            queuedVersion: delivery.queuedVersion,
             requestId: request.value.id,
             url: delivery.url,
             timeoutSeconds: delivery.timeoutSeconds,

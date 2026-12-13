@@ -74,7 +74,17 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
     const reach = yield* DestinationAddress.reach;
     const maxWaitTime = yield* QueueBatchWait.batchWait(Duration.seconds(1));
 
-    const config = yield* Actions.configured;
+    const configured = yield* Actions.configured;
+    const config = configured
+      ? {
+          ...configured,
+          githubSecret: yield* Config.Redacted("DH_ACTION_GITHUB_SECRET"),
+        }
+      : undefined;
+    if (config && !Redacted.value(config.githubSecret).length)
+      return yield* Effect.die(
+        "Configure DH_ACTION_GITHUB_SECRET for the dedicated GitHub webhook",
+      );
     const actionLayer = yield* Effect.gen(function* () {
       if (!config) return undefined;
       const fixture =

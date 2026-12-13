@@ -31,7 +31,7 @@ const routing = (verify: Schema.Json = "github") =>
   new AppliedRouting({
     version: 7,
     appliedAt: null,
-    slackAction: { repository, channel: "C0123456789" },
+    slackAction: { source: draft.source, repository, channel: "C0123456789" },
     definition: Schema.decodeUnknownSync(RoutingDefinition)({
       sources: { github: { verify } },
       destinations: { other: { url: "https://example.com/other" } },
@@ -120,6 +120,13 @@ it.effect(
 it.effect("failed installation clears the preview before another save", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(RoutesNoDeps, props);
+    s.send(
+      RouteMessage.Preview({
+        draft: { ...draft, source: SourceName.make("other") },
+      }),
+    );
+    expect(s.model.notice).toContain("Select github");
+    expect(s.model.draft).toBeNull();
     s.send(RouteMessage.Preview({ draft }));
     s.send(RouteMessage.Save()).expectExact(Install);
     s.resolve(Install, RouteMessage.Failed());
