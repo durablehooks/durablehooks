@@ -740,21 +740,31 @@ export const cancelled = (): Timeline => {
  * A machine's delivery nobody took, cancelled after three minutes: never
  * attempted, so its lane offers its own Replay.
  */
-export const machineCancelled = (): Timeline => {
+export const machineCancelled = (): Timeline => cancelledBeforeAttempt(false);
+export const subscriberCancelled = (): Timeline => cancelledBeforeAttempt(true);
+
+const cancelledBeforeAttempt = (outgoing: boolean): Timeline => {
   const lanes = [
     lane(
       6,
-      "kai-desktop",
+      outgoing ? "acme.billing" : "kai-desktop",
       "cancelled",
-      [
-        { _tag: "Waited", reason: "machine", from: T0, to: at(3 * M) },
-        { _tag: "Cancelled", at: at(3 * M), by: null },
-      ],
-      { via: "listen" },
+      outgoing
+        ? [{ _tag: "Cancelled", at: at(3 * M), by: null }]
+        : [
+            { _tag: "Waited", reason: "machine", from: T0, to: at(3 * M) },
+            { _tag: "Cancelled", at: at(3 * M), by: null },
+          ],
+      { via: outgoing ? "dispatch" : "listen" },
     ),
   ];
   return new Timeline({
-    request: request({ verification: null }),
+    request: request({
+      verification: null,
+      ...(outgoing
+        ? { source: "@acme", path: "/@acme", eventType: "invoice.paid" }
+        : {}),
+    }),
     stages: [
       { _tag: "Received", state: "done", at: T0 },
       { _tag: "Verify", state: "idle", checks: [], why: "notVerified" },

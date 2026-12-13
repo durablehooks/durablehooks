@@ -47,6 +47,7 @@ import {
   heldThenReleased,
   machine,
   machineCancelled,
+  subscriberCancelled,
   members,
   retryDue,
   retrying,
@@ -1699,6 +1700,39 @@ describe("the Verify stage's detail", () => {
 });
 
 describe("a delivery that ended with no attempt", () => {
+  it.effect(
+    "confirming an outgoing replay with no attempt moves focus to the detail",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(subscriberCancelled(), {
+          request: new RequestDetail({
+            ...shopifyRequest(),
+            source: "@acme",
+            path: "/@acme",
+            eventType: "invoice.paid",
+            verification: null,
+          }),
+          search: { step: "route" },
+        });
+        s.click(
+          onAxis(
+            HtmlLocator.role("button", {
+              name: "Replay delivery to acme.billing",
+            }),
+          ),
+        ).expectNone();
+        s.click(
+          Locator.inside(
+            HtmlLocator.role("alertdialog"),
+            HtmlLocator.role("button", { name: "Replay delivery" }),
+          ),
+        ).expectExact(ReplayDelivery, Router.PatchSearch, HtmlCommand.Focus);
+        s.resolve(Router.PatchSearch, "navigated");
+        s.resolve(HtmlCommand.Focus, { found: true });
+        s.resolve(ReplayDelivery, Component.noop);
+      }),
+  );
+
   /** A machine's delivery no machine took: no attempt to choose. */
   const nobodyTookIt = () =>
     withBilling(machine(), (lane) => ({

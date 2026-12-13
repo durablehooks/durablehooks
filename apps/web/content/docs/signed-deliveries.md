@@ -148,8 +148,14 @@ Open **Receive → Destinations** or **Send → Subscribers**. Each endpoint has
 **Signing secret**, by its last four characters: ours, not a
 provider's. **Reveal** shows it, with a button to copy it, until
 you choose **Done**. It is made the first time it is needed, and it can
-always be read again. It belongs to the destination's name, so a
-destination taken out of routing and put back keeps it.
+be revealed again while the endpoint is configured.
+
+A receiving destination keeps its secret if you remove it and add it back
+under the same name. A subscriber keeps its secret when you edit its URL.
+Removing and re-adding a subscriber creates a new key, even with the same
+name. Give the new key to the receiver before publishing again. Retries and
+replays of earlier deliveries still use the original key and the delivery’s
+last recorded URL.
 
 `dh listen` prints the signing secret of each destination it sends to
 when it starts, and `dh secrets reveal --destination app` prints it alone,

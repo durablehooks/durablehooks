@@ -647,6 +647,33 @@ const replayDelivery = (
     Command.afterRefetch(WatchRules.readWithin),
   );
 
+/** Both replay paths follow the same delivery and move focus off a
+ * disappearing lane button, whether confirmation was needed or not. */
+const replayCommands = (
+  props: {
+    readonly route: typeof RequestRoute.Type;
+    readonly freshness: WatchRules.Freshness;
+  },
+  lane: Lane,
+  sent: ReturnType<typeof replaySent>,
+) =>
+  [
+    replayDelivery(onThis(props), lane.deliveryId),
+    ...(sent.clearAddress
+      ? [
+          Router.patchSearch(
+            AppRoute,
+            props.route,
+            { step: undefined, attempt: undefined },
+            { history: "replace" },
+          ).pipe(Command.asNoop),
+        ]
+      : []),
+    ...(sent.focusDetail
+      ? [HtmlCommand.Focus.make({ ref: DetailRef }).pipe(Command.asNoop)]
+      : []),
+  ] as const;
+
 /** The timeline, once it has been read. */
 const timelineOf = (
   result: AsyncResult.AsyncResult<TimelineData, Failure.Failure>,
@@ -874,25 +901,7 @@ export const RequestPageNoDeps = Html.component({
         });
       }
       const sent = replaySent($.props, $.model, lane, nowOf($.props, $.model));
-      const step = $.evolve(sent.fields).run(
-        replayDelivery(onThis($.props), deliveryId),
-      );
-      const focus = HtmlCommand.Focus.make({ ref: DetailRef }).pipe(
-        Command.asNoop,
-      );
-      const unchoose = Router.patchSearch(
-        AppRoute,
-        $.props.route,
-        { step: undefined, attempt: undefined },
-        { history: "replace" },
-      ).pipe(Command.asNoop);
-      return sent.clearAddress
-        ? sent.focusDetail
-          ? step.run(unchoose, focus)
-          : step.run(unchoose)
-        : sent.focusDetail
-          ? step.run(focus)
-          : step;
+      return $.evolve(sent.fields).run(...replayCommands($.props, lane, sent));
     },
     DismissedReplayDelivery: ($) => $.evolve({ replayDeliveryAsked: null }),
     ConfirmedReplayDelivery: ($) => {
@@ -905,19 +914,9 @@ export const RequestPageNoDeps = Html.component({
         return $.evolve({ replayDeliveryAsked: null });
       }
       const sent = replaySent($.props, $.model, lane, nowOf($.props, $.model));
-      const step = $.evolve({ ...sent.fields, replayDeliveryAsked: null }).run(
-        replayDelivery(onThis($.props), lane.deliveryId),
+      return $.evolve({ ...sent.fields, replayDeliveryAsked: null }).run(
+        ...replayCommands($.props, lane, sent),
       );
-      return sent.clearAddress
-        ? step.run(
-            Router.patchSearch(
-              AppRoute,
-              $.props.route,
-              { step: undefined, attempt: undefined },
-              { history: "replace" },
-            ).pipe(Command.asNoop),
-          )
-        : step;
     },
     // Answered, it is held still until the timeline shows it: the read
     // that does may land before the answer, as it was waited for or

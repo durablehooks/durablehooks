@@ -12,14 +12,14 @@ Without an account, [get a test URL](/start), [test locally](/docs/local-develop
 Open the [dashboard](/app). For a new account, confirm the six-digit email code.
 
 Already have a [test inbox](/start)? Sign in from the same browser before
-the hour ends. Open **Activity** in the environment you want and choose
+the hour ends. Open **Receive → Incoming events** in the environment you want and choose
 **Keep this URL**. Leave the URL in your provider's settings. New webhooks
 count toward usage and appear under the source shown after you confirm.
 Earlier test requests stay private and expire on schedule.
 
 ### Choose a sender
 
-In **Activity**, choose **Set up forwarding** → **Change provider**. For your first webhook, **Guided setup** also opens the provider list.
+In **Receive → Incoming events**, choose **Set up forwarding** → **Change provider**. For your first webhook, **Guided setup** also opens the provider list.
 
 No handler yet? Choose **Copy agent prompt** for a local test without sharing your webhook URL or secrets.
 
@@ -33,7 +33,7 @@ Enter your app’s HTTPS URL. For localhost, choose **On my machine** and leave 
 
 ### See it delivered
 
-Send a sandbox event from your provider. In **Activity**, open it and check **Verified**, your app’s response and the change in your app. A **Test** event alone can’t confirm provider registration.
+Send a sandbox event from your provider. In **Receive → Incoming events**, open it and check **Verified**, your app’s response and the change in your app. A **Test** event alone can’t confirm provider registration.
 
 :::
 
@@ -81,4 +81,4 @@ dh requests list --source stripe --origin sender --verification verified --limit
 
 `--origin sender` leaves out test events. Only `--verification verified`
 means the signature passed. If `dh requests list --help` lacks `--origin`,
-check **Activity** in the dashboard instead.
+check **Receive → Incoming events** in the dashboard instead.

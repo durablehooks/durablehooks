@@ -1099,6 +1099,9 @@ describe("EnvironmentPage, watching the environment", () => {
       expect(
         Query.invalidatesEntry(routing, GetRouting, { environmentId }),
       ).toBe(true);
+      expect(
+        Query.invalidatesEntry(routing, ListSecrets, { environmentId }),
+      ).toBe(true);
       expect(Query.invalidatesEntry(routing, ListRequests, list)).toBe(false);
       story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
     }),
