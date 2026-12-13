@@ -1,16 +1,28 @@
 /**
- * The Requests screen: every webhook the environment received, newest
- * first, narrowed by source, by its verdict, by what became of its
- * deliveries, and by time.
+ * The Webhooks screen (the Requests route, `/env/:id/requests`, whose
+ * address is kept for every link and saved view already made): every
+ * webhook the environment received, newest first, narrowed by source, by
+ * its verdict, by what became of its deliveries, and by time. It is where
+ * the dashboard opens an environment (`HomePage`, the switchers).
  *
- * A row is what it is, how its deliveries stand, and when it arrived.
- * It is marked when its verdict failed and it was delivered anyway
- * (report mode; nothing when it was verified, which is the usual, or not
- * checked) and as a test event when it is one. A held request has no
- * deliveries, and says it is held once, where they would be (`Held`),
- * never "Not routed", and is not marked beside its name. Its identifier and size are the request's own page's, one
- * click away. With none yet, it links to Get started, which connects a
- * source and verifies its first webhook, and says no sentence about it.
+ * Its head offers the environment's capture URL
+ * (`components/CaptureAddress.ts`): a source routing gives no handler or
+ * check, chosen as `dh inbox` chooses it, to post to before anything is
+ * set up. It is marked **Capture only**, since what is sent there is kept
+ * and shown and goes nowhere. With nothing received yet, the list is
+ * that URL's `curl`, for JSON and for text, and the way to connect a
+ * provider, and no filters: there is nothing to narrow.
+ *
+ * A row is what it is, its marks, its status and when it arrived. It is
+ * marked when its verdict failed and it was delivered anyway (report
+ * mode; nothing when it was verified, which is the usual, or not checked)
+ * and as a test event when it is one, the marks kept whole however long
+ * its path. Its status is one of four: **Captured** (kept, no handler:
+ * routing sent it nowhere), **Held** (failed its check, sent nowhere,
+ * and not marked beside its name), or how its deliveries stand, failed,
+ * pending or delivered. Its identifier and size are the request's own
+ * page's, one click away. Below `md` a row keeps its name, marks, status
+ * and time, and the payload columns move under its name.
  *
  * A row opens its request in a panel beside the list (`#ui/split`), drawn
  * by the request's own page in its panel layout (`RequestPage`), so the
@@ -23,9 +35,13 @@
  * in the list or the panel and not in a field (`keys`): a key that types
  * a letter is no shortcut anywhere else on the page (WCAG 2.1.4).
  *
- * The search field at the head of the filter bar is the address's `q`, a
- * search of bodies and headers (`SearchQuery.ts` in the delivery context),
- * which the bar's search opens too. The terms it reads as are said back
+ * The search field at the head of the filter bar is the screen's one
+ * search: the bar over the screens has none here, and ⌘K or Ctrl+K puts
+ * focus in this one instead. A request's or a delivery's identifier
+ * opens its request beside the list (`FindRequest`, as the bar does);
+ * anything else is the address's `q`, a search of bodies and headers
+ * (`SearchQuery.ts` in the delivery context), which the bar's search on
+ * other screens opens too. The terms it reads as are said back
  * under the bar, and a search the API cannot read says why there. A
  * search reads only so many of the newest requests a call, so a page may
  * be short, or empty, with more to search: it says how many it searched
@@ -41,13 +57,16 @@
  * person's saved views (`components/SaveView.ts`).
  */
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
+import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
+import * as CaptureSource from "@durablehooks/routing/domain/CaptureSource";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
-import { Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import * as SearchQuery from "@durablehooks/delivery/domain/SearchQuery";
 import { Result } from "effect";
@@ -69,25 +88,43 @@ import {
   TableRow,
 } from "#ui/table";
 import { Filter } from "#ui/filter";
-import { FilterActions, FilterBar, FilterSearch } from "#ui/filter-bar";
+import {
+  FilterActions,
+  FilterBar,
+  FilterSearch,
+  filterSearchRef,
+} from "#ui/filter-bar";
 import { TextLink } from "#ui/link";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
+import {
+  CaptureAddress,
+  captureCommands,
+  captureOf,
+} from "../../components/CaptureAddress.ts";
+import { CliCommands } from "../../components/CliCommands.ts";
 import { ColumnsControl } from "../../components/Columns.ts";
+import { Copyable } from "../../components/Copyable.ts";
+import { requestOf } from "../../components/EnvironmentShell.ts";
 import { SaveViewControl } from "../../components/SaveView.ts";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import * as Columns from "../../domain/Columns.ts";
+import * as Identifier from "../../domain/Identifier.ts";
+import * as RoutingCommands from "../../domain/RoutingCommands.ts";
 import * as SavedViews from "../../domain/SavedViews.ts";
 import * as Since from "../../domain/Since.ts";
 import * as Verdict from "../../domain/Verdict.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
+import { GetSources } from "../../queries/GetSources.ts";
+import { DashboardApi } from "../../services/DashboardApi.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { cn } from "#lib/cn";
+import { setupLink } from "../setup/ProviderPicker.ts";
 import { RequestPage } from "./RequestPage.ts";
 
 const RequestsRoute = AppRoute.subset(["Requests"]);
@@ -110,6 +147,11 @@ export const RequestsPageMessage = UiSchema.TaggedEnum({
   ChoseColumns: { columns: Schema.Array(Schema.String) },
   /** The search field was sent. */
   SubmittedSearch: { q: Schema.String },
+  /** ⌘K or Ctrl+K, from anywhere on the screen. */
+  PressedSearch: {},
+  /** An identifier sent to the search led to this request. */
+  SucceededFind: { requestId: RequestId },
+  FailedFind: { message: Schema.String },
   /** Focus came into the list or the panel, from elsewhere. */
   EnteredList: {},
   /** Focus left the list and the panel. */
@@ -133,6 +175,39 @@ export const listArgs = (route: typeof RequestsRoute.Type) => {
 
 /** Each row's link, by its request, for J and K to move focus to. */
 const RowRef = Html.ref("RequestRow", "a");
+
+/**
+ * Opens the request an identifier sent to the search leads to, as the
+ * bar's search does on the other screens (`requestOf`).
+ */
+export class FindRequest extends Command.Service<FindRequest>()(
+  "requests/FindFromList",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      id: Identifier.Identifier,
+    },
+    success: RequestsPageMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* DashboardApi;
+      return ({ environmentId, id }) =>
+        requestOf(api, environmentId, id).pipe(
+          Effect.match({
+            onSuccess: (requestId) =>
+              RequestsPageMessage.SucceededFind({ requestId }),
+            onFailure: (message) => RequestsPageMessage.FailedFind({ message }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(DashboardApi.layer));
+}
+
+/** The search field, which ⌘K focuses. */
+const SearchRef = filterSearchRef("RequestsSearch");
 
 /**
  * The list itself, where focus goes back to when the panel closes and the
@@ -166,12 +241,40 @@ const flagged = (verification: RequestListEntry["verification"]): boolean =>
 const marked = (item: RequestListEntry): boolean =>
   flagged(item.verification) && !item.held;
 
+// `none` is every request given no delivery: a held one as well as a
+// captured one, so it is said as what it asks, not as **Captured**.
 const deliveriesChoices = [
   { value: "", label: "Any" },
   { value: "failed", label: "Failed" },
   { value: "pending", label: "Pending" },
-  { value: "none", label: "Not routed" },
+  { value: "none", label: "No deliveries" },
 ];
+
+/**
+ * The sources the Source filter offers: each name routing gives a meaning
+ * to, each a webhook came from in the last day (`sources`, which counts
+ * captured ones too), each a row on the page names, and the one the
+ * address names. Only names, as ingest read them off the first segment of
+ * a path: never a body, a header or what was typed.
+ */
+export const sourceChoices = (input: {
+  readonly routing: AppliedRouting | undefined;
+  readonly seen: ReadonlyArray<string>;
+  readonly rows: ReadonlyArray<{ readonly source: string | null }>;
+  readonly chosen: string | undefined;
+}): ReadonlyArray<string> => {
+  const names = new Set<string>(input.seen);
+  if (input.routing !== undefined) {
+    for (const name of CaptureSource.takenIn(input.routing.definition)) {
+      names.add(name);
+    }
+  }
+  for (const row of input.rows) {
+    if (row.source !== null) names.add(row.source);
+  }
+  if (input.chosen !== undefined) names.add(input.chosen);
+  return [...names].sort();
+};
 
 /** The rows of the page read, as `#lib/selection` moves through them. */
 const rowsOf = (
@@ -267,6 +370,12 @@ export const RequestsPageNoDeps = Html.component({
     now: Schema.DateTimeUtc,
     /** Where this environment's webhooks are sent, for the panel's cURL. */
     ingest: Schema.String,
+    /**
+     * The same, only once the API has said where ingest is and the
+     * environment is found: the capture URL is built on it, and is not
+     * shown without it.
+     */
+    capture: Schema.NullOr(Schema.String),
     /** The environment's name, which the panel's Replay request names. */
     environment: Schema.String,
     /** Whether the stack runs with sign-in off, for the panel's commands. */
@@ -283,6 +392,8 @@ export const RequestsPageNoDeps = Html.component({
   model: Schema.Struct({
     cursor: Schema.NullOr(RequestId),
     keys: Schema.Boolean,
+    /** What the search said of the identifier it was last sent. */
+    findError: Schema.NullOr(Schema.String),
   }),
   message: RequestsPageMessage,
   queries: {
@@ -290,15 +401,26 @@ export const RequestsPageNoDeps = Html.component({
       query: ListRequests,
       args: ({ props }) => listArgs(props.route),
     },
+    // The capture URL is chosen from it: never from another
+    // environment's routing kept while this one's is read.
     routing: {
       query: GetRouting,
+      dropPrevious: true,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
+    },
+    // The sources webhooks came from lately, for the Source filter: a
+    // captured one is named nowhere in routing.
+    seen: {
+      query: GetSources,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
       }),
     },
   },
 }).make({
-  init: () => ({ cursor: null, keys: false }),
+  init: () => ({ cursor: null, keys: false, findError: null }),
   // A new choice starts the list from its newest page, and is worth a step
   // of history: Back undoes it. So is opening a request, and closing it;
   // moving the panel to another row is not, by a key or a click, so Back
@@ -407,16 +529,48 @@ export const RequestsPageNoDeps = Html.component({
           { history: "push" },
         ).pipe(Command.asNoop),
       ),
-    // Another search is another list, from its newest page.
-    SubmittedSearch: ($, { q }) =>
-      $.run(
+    // An identifier finds its request; anything else is another search,
+    // another list, from its newest page.
+    SubmittedSearch: ($, { q }) => {
+      const id = Identifier.read(q);
+      return id !== undefined
+        ? $.evolve({ findError: null }).run(
+            FindRequest.make({
+              environmentId: $.props.route.params.environmentId,
+              id,
+            }),
+          )
+        : $.evolve({ findError: null }).run(
+            Router.patchSearch(
+              AppRoute,
+              $.props.route,
+              { q: q.trim() === "" ? undefined : q.trim(), before: undefined },
+              { history: "push" },
+            ).pipe(Command.asNoop),
+          );
+    },
+    PressedSearch: ($) =>
+      $.run(HtmlCommand.Focus.make({ ref: SearchRef }).pipe(Command.asNoop)),
+    // Beside the list, as a row of it opens, so J and K go on from it;
+    // and focus leaves the field for its row (or the list, when it is on
+    // another page), so Esc closes it and J and K move on from it.
+    SucceededFind: ($, { requestId }) => {
+      const shown = AsyncResult.isSuccess($.queries.page)
+        ? $.queries.page.value.items.some((item) => item.id === requestId)
+        : false;
+      return $.evolve({ cursor: requestId, findError: null }).run(
         Router.patchSearch(
           AppRoute,
           $.props.route,
-          { q: q.trim() === "" ? undefined : q.trim(), before: undefined },
+          { request: requestId },
           { history: "push" },
         ).pipe(Command.asNoop),
-      ),
+        HtmlCommand.Focus.make({
+          ref: shown ? RowRef.at(requestId) : ListRef,
+        }).pipe(Command.asNoop),
+      );
+    },
+    FailedFind: ($, { message }) => $.evolve({ findError: message }),
     EnteredList: ($) => ($.model.keys ? $.model : $.evolve({ keys: true })),
     LeftList: ($) => ($.model.keys ? $.evolve({ keys: false }) : $.model),
     SelectedSince: ($, { since }) =>
@@ -429,18 +583,32 @@ export const RequestsPageNoDeps = Html.component({
         ).pipe(Command.asNoop),
       ),
   },
-  head: () => [Head.title("Requests")],
-  // Only while focus is in the list or the panel: a letter is typing, or
-  // another screen's, anywhere else.
+  head: () => [Head.title("Webhooks")],
+  // ⌘K or Ctrl+K wherever focus is, a field included: it types nothing.
+  // The letters only while focus is in the list or the panel: a letter is
+  // typing, or another screen's, anywhere else. Esc closes an open request
+  // wherever focus is but in a field, where it is the field's own (a search
+  // field clears), or a dialog, which takes it first: it types nothing, and
+  // focus may be on nothing at all, as when a phone's list is hidden under
+  // the request its row opened.
   subscriptions: ({ props, model }) => [
-    model.keys &&
-      HtmlSubscription.shortcuts([
-        { key: "j", message: RequestsPageMessage.PressedNext() },
-        { key: "k", message: RequestsPageMessage.PressedPrevious() },
-        ...(props.route.search.request === undefined
-          ? []
-          : [{ key: "Escape", message: RequestsPageMessage.ClosedRequest() }]),
-      ]),
+    HtmlSubscription.shortcuts([
+      {
+        key: "k",
+        mod: true,
+        whileTyping: true,
+        message: RequestsPageMessage.PressedSearch(),
+      },
+      ...(model.keys
+        ? [
+            { key: "j", message: RequestsPageMessage.PressedNext() },
+            { key: "k", message: RequestsPageMessage.PressedPrevious() },
+          ]
+        : []),
+      ...(props.route.search.request === undefined
+        ? []
+        : [{ key: "Escape", message: RequestsPageMessage.ClosedRequest() }]),
+    ]),
   ],
   view: (h, model) => {
     const { route, now, ingest, local, freshness } = h.props;
@@ -461,16 +629,18 @@ export const RequestsPageNoDeps = Html.component({
       search.verification !== undefined ||
       search.since !== "all";
 
-    // The sources routing names, and the one the address names, which may
-    // no longer be routed anywhere.
-    const sources = new Set<string>(
-      AsyncResult.isSuccess(h.queries.routing)
-        ? h.queries.routing.value.definition.connections.map(
-            (connection) => connection.source,
-          )
+    const sources = sourceChoices({
+      routing: AsyncResult.isSuccess(h.queries.routing)
+        ? h.queries.routing.value
+        : undefined,
+      seen: AsyncResult.isSuccess(h.queries.seen)
+        ? h.queries.seen.value.sources.map((source) => source.name)
         : [],
-    );
-    if (search.source !== undefined) sources.add(search.source);
+      rows: AsyncResult.isSuccess(h.queries.page)
+        ? h.queries.page.value.items
+        : [],
+      chosen: search.source,
+    });
     const columns = Columns.chosen(search.columns);
     // The search as the API will read it, said back under the bar; and,
     // once the API has refused it, why.
@@ -496,6 +666,28 @@ export const RequestsPageNoDeps = Html.component({
             }),
           );
 
+    const status = (item: RequestListEntry) =>
+      item.held
+        ? Status(h)
+            .attr("data-slot", "held")
+            .attr("title", "Failed verification: not delivered")
+            .children(Dot(h, { tone: "destructive" }), "Held")
+        : DeliverySummary(h, item.deliveries, { brief: true });
+    const received = (item: RequestListEntry) =>
+      h.span
+        .attr("title", Format.moment(item.receivedAt))
+        .children(Format.ago(now, item.receivedAt));
+    const where = (item: RequestListEntry) =>
+      item.query === "" ? item.path : `${item.path}?${item.query}`;
+
+    // Two layouts of one row, chosen by the list's own width (`@2xl`), not
+    // the window's: a request open beside it narrows it as a phone does.
+    // Wide, a dense table: the name with its path faint beside it, a cell
+    // per chosen field, the status and the time. Narrow, the first cell
+    // holds it all, stacked: the name, its marks and the time; the method
+    // and path, and the status; then each chosen field, wrapping, so none
+    // is cut away. The other cells are hidden then (and the copies here
+    // when wide), so a reader meets each once.
     const row = (item: RequestListEntry) =>
       TableRow(h, {
         link: true,
@@ -503,62 +695,142 @@ export const RequestsPageNoDeps = Html.component({
       })
         .key(item.id)
         .children(
-          TableCell(h).children(
-            // Its address opens the list with the request beside it, in a
-            // tab of its own too; a plain click opens it here, quietly.
-            RowLink(h, {
-              href: href(
-                AppRoute.Requests({
-                  params: route.params,
-                  search: { ...search, request: item.id },
-                }),
-              ),
-              current: item.id === open,
-            })
-              .ref(RowRef.at(item.id))
-              .attr("data-request", item.id)
-              .on(
-                "click",
-                (click) =>
-                  opensHere(click)
-                    ? RequestsPageMessage.ClickedRow({ requestId: item.id })
-                    : undefined,
-                { preventDefault: true },
+          // It takes the room the others leave, and cuts its name short
+          // before a mark is pushed out of sight. The cell's own narrow cap
+          // (`max-md:max-w-48`) would hold it wider than a phone leaves.
+          TableCell(h, {
+            class: cn(
+              "w-full max-w-0 max-md:max-w-0 @max-2xl:h-auto @max-2xl:py-2 @max-2xl:pr-4",
+            ),
+          }).children(
+            h.div.class(cn("flex min-w-0 items-center gap-2")).children(
+              // Its address opens the list with the request beside it, in a
+              // tab of its own too; a plain click opens it here, quietly.
+              RowLink(h, {
+                href: href(
+                  AppRoute.Requests({
+                    params: route.params,
+                    search: { ...search, request: item.id },
+                  }),
+                ),
+                current: item.id === open,
+                class: cn("min-w-0 truncate"),
+              })
+                .ref(RowRef.at(item.id))
+                .attr("data-request", item.id)
+                .on(
+                  "click",
+                  (click) =>
+                    opensHere(click)
+                      ? RequestsPageMessage.ClickedRow({ requestId: item.id })
+                      : undefined,
+                  { preventDefault: true },
+                )
+                .children(
+                  item.eventType === null
+                    ? [
+                        Method(h, { class: cn("mr-1") }).children(item.method),
+                        // A space of its own, so it is read apart.
+                        " ",
+                        where(item),
+                      ]
+                    : [
+                        h.span
+                          .attr("data-slot", "event-type")
+                          .class(cn("font-medium"))
+                          .children(item.eventType),
+                        // Beside the name when wide; on a line of its own
+                        // under it when narrow, below.
+                        h.span.class(cn("@max-2xl:hidden")).children(
+                          // A space of its own, so it is read apart.
+                          " ",
+                          h.span
+                            .class(
+                              cn(
+                                "ml-1 font-mono text-xs text-muted-foreground",
+                              ),
+                            )
+                            .children(`${item.method} ${item.path}`),
+                        ),
+                      ],
+                ),
+              (marked(item) || item.test) &&
+                h.span
+                  .class(cn("inline-flex shrink-0 gap-1"))
+                  .children(
+                    marked(item) && VerdictMark(h, item.verification),
+                    item.test && TestMark(h),
+                  ),
+              h.span
+                .attr("data-slot", "row-received")
+                .class(
+                  cn(
+                    "ml-auto shrink-0 pl-1 text-xs text-muted-foreground @2xl:hidden",
+                  ),
+                )
+                .children(received(item)),
+            ),
+            h.div
+              .attr("data-slot", "row-meta")
+              .class(
+                cn(
+                  "mt-0.5 flex min-w-0 items-center gap-3 text-xs @2xl:hidden",
+                ),
               )
               .children(
-                item.eventType === null
-                  ? [
-                      Method(h).children(item.method),
-                      item.query === ""
-                        ? item.path
-                        : `${item.path}?${item.query}`,
-                    ]
-                  : [
-                      h.span
-                        .attr("data-slot", "event-type")
-                        .class(cn("font-medium"))
-                        .children(item.eventType),
-                      // A space of its own, so it is read apart.
-                      " ",
-                      h.span
-                        .class(
-                          cn("ml-1 font-mono text-xs text-muted-foreground"),
-                        )
-                        .children(`${item.method} ${item.path}`),
-                    ],
+                h.span
+                  .class(
+                    cn(
+                      "min-w-0 flex-1 truncate font-mono text-muted-foreground",
+                    ),
+                  )
+                  .children(
+                    item.eventType === null
+                      ? null
+                      : `${item.method} ${where(item)}`,
+                  ),
+                h.span.class(cn("shrink-0")).children(status(item)),
               ),
-            (marked(item) || item.test) &&
-              h.span
-                .class(cn("ml-2 inline-flex gap-1 align-middle"))
+            columns.length > 0 &&
+              h.dl
+                .attr("data-slot", "row-columns")
+                .class(
+                  cn(
+                    "mt-0.5 flex min-w-0 flex-wrap gap-x-3 font-mono text-2xs @2xl:hidden",
+                  ),
+                )
                 .children(
-                  marked(item) && VerdictMark(h, item.verification),
-                  item.test && TestMark(h),
+                  columns.map((path) => {
+                    const value = Columns.cell(path, item.fields[path] ?? null);
+                    return h.div
+                      .key(`field:${path}`)
+                      .class(cn("flex max-w-full min-w-0 gap-1"))
+                      .attr("title", value.title)
+                      .children(
+                        h.dt
+                          .class(cn("shrink-0 text-muted-foreground"))
+                          .children(path),
+                        h.dd
+                          .class(
+                            cn(
+                              "min-w-0 truncate",
+                              (value.empty || value.faint) &&
+                                "text-faint-foreground",
+                            ),
+                          )
+                          .attr("aria-label", value.empty ? "None" : undefined)
+                          .children(value.text),
+                      );
+                  }),
                 ),
           ),
           columns.map((path) => {
             const value = Columns.cell(path, item.fields[path] ?? null);
             return TableCell(h, {
-              class: cn("max-w-48", value.json && "font-mono text-xs"),
+              class: cn(
+                "max-w-40 @max-2xl:hidden",
+                value.json && "font-mono text-xs",
+              ),
             })
               .key(`column:${path}`)
               .attr("title", value.title)
@@ -575,124 +847,217 @@ export const RequestsPageNoDeps = Html.component({
                     : value.text,
               );
           }),
-          TableCell(h).children(
-            item.held
-              ? Status(h)
-                  .attr("data-slot", "held")
-                  .attr("title", "Failed verification: not delivered")
-                  .children(Dot(h, { tone: "destructive" }), "Held")
-              : DeliverySummary(h, item.deliveries),
+          TableCell(h, { class: cn("max-w-none @max-2xl:hidden") }).children(
+            status(item),
           ),
-          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
-            .attr("title", Format.moment(item.receivedAt))
-            .children(Format.ago(now, item.receivedAt)),
+          TableCell(h, {
+            align: "end",
+            class: cn("max-w-none text-muted-foreground @max-2xl:hidden"),
+          }).children(received(item)),
+        );
+
+    const capture = captureOf(h.props.capture, h.queries.routing);
+    const target = { signIn: !local, environmentId };
+    // The picker itself, however far the environment has come: Get started
+    // with no `way` would show the steps of its first webhook instead.
+    const setup = setupLink(environmentId, "provider");
+    // Nothing received, and nothing narrowed: no list to narrow either.
+    const fresh =
+      AsyncResult.isSuccess(h.queries.page) &&
+      h.queries.page.value.items.length === 0 &&
+      !narrowed &&
+      search.before === undefined;
+
+    /**
+     * The empty list: an invitation to send to the capture URL, said once
+     * (the head leaves it out), what becomes of what is sent, a `curl` to
+     * send one, the way to connect a provider instead, and the same URL
+     * from the terminal.
+     */
+    const firstWebhook = () =>
+      h.div
+        .attr("data-slot", "first-webhook")
+        .class(cn("px-6 py-9 max-md:px-4 max-md:py-6"))
+        .children(
+          h.div.class(cn("mx-auto grid max-w-2xl gap-3")).children(
+            h.div.children(
+              h.h2
+                .class(cn("flex items-center gap-2 font-medium"))
+                .children(
+                  h.span
+                    .class(cn("text-muted-foreground"))
+                    .attr("aria-hidden", "true")
+                    .children(Icons.Inbox(h)),
+                  "Send a webhook to this URL",
+                ),
+              h.p
+                .class(cn("mt-1 text-muted-foreground"))
+                .children(
+                  "Requests appear here. Nothing is forwarded until you choose a handler.",
+                ),
+            ),
+            CaptureAddress(h, capture, { class: cn("md:max-w-none") }),
+            capture._tag === "Ready" &&
+              Copyable(h, {
+                key: "first-curl",
+                text: captureCommands(capture.url).json,
+                label: "Copy the command that sends a webhook",
+                class: cn("mt-0"),
+              }),
+            h.div.class(cn("flex flex-wrap items-center gap-2")).children(
+              h.a
+                .class(buttonVariants({ variant: "outline", size: "sm" }))
+                .attrs({ href: setup, "data-slot": "connect-provider" })
+                .children("Connect a provider"),
+            ),
+            CliCommands(h, {
+              class: cn("mt-1"),
+              commands: [
+                {
+                  key: "inbox",
+                  text: RoutingCommands.inbox(target),
+                  label: "Copy the command that prints the capture URL",
+                },
+              ],
+            }),
+          ),
         );
 
     const list = Page(h, { width: "full" }).children(
+      // One row on a phone, or beside an open request, for the title and
+      // Connect provider, and the capture URL under them; one row when
+      // wide. With nothing received, the URL is the list's, not said twice.
       PageHeader(h, {
-        title: "Requests",
+        title: "Webhooks",
+        class: cn("max-md:gap-y-2"),
+        actions: [
+          !fresh &&
+            CaptureAddress(h, capture, {
+              class: cn(
+                "max-md:order-last",
+                open !== undefined && "order-last",
+              ),
+            }),
+          !fresh &&
+            h.a
+              .class(buttonVariants({ variant: "ghost", size: "sm" }))
+              .attrs({ href: setup, "data-slot": "connect-provider" })
+              .children("Connect provider"),
+        ],
       }),
-      FilterBar(h).children(
-        FilterSearch(h, {
-          label: "Search requests, bodies and headers",
-          placeholder: "Search bodies and headers: type:invoice.paid, or text",
-          value: q,
-          clear:
-            q === undefined
-              ? null
-              : href(
-                  AppRoute.Requests({
-                    params: route.params,
-                    search: { ...search, q: undefined, before: undefined },
-                  }),
-                ),
-          onSubmit: (text) => RequestsPageMessage.SubmittedSearch({ q: text }),
-        }),
-        Filter(h, {
-          key: "source",
-          props: {
-            label: "Source",
-            value: search.source ?? "",
-            choices: [
-              { value: "", label: "All" },
-              ...[...sources].sort().map((source) => ({
-                value: source,
-                label: source,
-              })),
-            ],
-          },
-          onEmit: {
-            Picked: ({ value }) =>
-              RequestsPageMessage.SelectedSource({ source: value }),
-          },
-        }),
-        Filter(h, {
-          key: "verification",
-          props: {
-            label: "Verification",
-            value: search.verification ?? "",
-            choices: verificationChoices,
-          },
-          onEmit: {
-            Picked: ({ value }) =>
-              RequestsPageMessage.SelectedVerification({ verification: value }),
-          },
-        }),
-        Filter(h, {
-          key: "deliveries",
-          props: {
-            label: "Deliveries",
-            value: search.deliveries ?? "",
-            choices: deliveriesChoices,
-          },
-          onEmit: {
-            Picked: ({ value }) =>
-              RequestsPageMessage.SelectedDeliveries({ deliveries: value }),
-          },
-        }),
-        Filter(h, {
-          key: "since",
-          props: {
-            label: "Received",
-            value: search.since,
-            defaultValue: "all",
-            choices: Since.Since.literals.map((since) => ({
-              value: since,
-              label: Since.labels[since],
-            })),
-          },
-          onEmit: {
-            Picked: ({ value }) =>
-              RequestsPageMessage.SelectedSince({ since: value }),
-          },
-        }),
-        FilterActions(h).children(
-          SplitKeys(h, { key: "keys" }),
-          ColumnsControl(h, {
-            key: "columns",
-            props: { chosen: columns },
-            onEmit: {
-              Chose: ({ columns: chosen }) =>
-                RequestsPageMessage.ChoseColumns({ columns: chosen }),
-            },
+      !fresh &&
+        FilterBar(h).children(
+          FilterSearch(h, {
+            label: "Search webhooks, bodies and headers",
+            placeholder: "Search, or paste a req_ or dlv_ ID",
+            ref: SearchRef,
+            keyshortcuts: "Meta+K Control+K",
+            value: q,
+            clear:
+              q === undefined
+                ? null
+                : href(
+                    AppRoute.Requests({
+                      params: route.params,
+                      search: { ...search, q: undefined, before: undefined },
+                    }),
+                  ),
+            onSubmit: (text) =>
+              RequestsPageMessage.SubmittedSearch({ q: text }),
           }),
-          SaveViewControl(h, {
-            key: "save-view",
+          Filter(h, {
+            key: "source",
             props: {
-              environmentId,
-              screen: "requests",
-              search: SavedViews.searchOf(route),
+              label: "Source",
+              value: search.source ?? "",
+              choices: [
+                { value: "", label: "All" },
+                ...sources.map((source) => ({
+                  value: source,
+                  label: source,
+                })),
+              ],
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                RequestsPageMessage.SelectedSource({ source: value }),
             },
           }),
+          Filter(h, {
+            key: "verification",
+            props: {
+              label: "Verification",
+              value: search.verification ?? "",
+              choices: verificationChoices,
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                RequestsPageMessage.SelectedVerification({
+                  verification: value,
+                }),
+            },
+          }),
+          Filter(h, {
+            key: "deliveries",
+            props: {
+              label: "Deliveries",
+              value: search.deliveries ?? "",
+              choices: deliveriesChoices,
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                RequestsPageMessage.SelectedDeliveries({ deliveries: value }),
+            },
+          }),
+          Filter(h, {
+            key: "since",
+            props: {
+              label: "Received",
+              value: search.since,
+              defaultValue: "all",
+              choices: Since.Since.literals.map((since) => ({
+                value: since,
+                label: Since.labels[since],
+              })),
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                RequestsPageMessage.SelectedSince({ since: value }),
+            },
+          }),
+          FilterActions(h).children(
+            SplitKeys(h, { key: "keys" }),
+            ColumnsControl(h, {
+              key: "columns",
+              props: { chosen: columns },
+              onEmit: {
+                Chose: ({ columns: chosen }) =>
+                  RequestsPageMessage.ChoseColumns({ columns: chosen }),
+              },
+            }),
+            SaveViewControl(h, {
+              key: "save-view",
+              props: {
+                environmentId,
+                screen: "requests",
+                search: SavedViews.searchOf(route),
+              },
+            }),
+          ),
         ),
-      ),
-      // What the search reads as, or why the API could not read it.
-      refused !== undefined
+      // Why an identifier found nothing; what the search reads as, or why
+      // the API could not read it.
+      model.findError !== null
         ? h.p
             .attrs({ role: "alert", "data-slot": "search-error" })
             .class(cn("-mt-1 mb-3 text-xs text-destructive"))
-            .children(refused)
-        : terms !== undefined &&
+            .children(model.findError)
+        : refused !== undefined
+          ? h.p
+              .attrs({ role: "alert", "data-slot": "search-error" })
+              .class(cn("-mt-1 mb-3 text-xs text-destructive"))
+              .children(refused)
+          : terms !== undefined &&
             h.p
               .attr("data-slot", "search-terms")
               .class(
@@ -709,7 +1074,12 @@ export const RequestsPageNoDeps = Html.component({
                     .children(termWords(term)),
                 ),
               ),
-      TableFrame(h, { busy: h.queries.page.waiting }).children(
+      // The list's own width, not the window's, decides whether the
+      // columns fit: a request open beside it narrows it as a phone does.
+      TableFrame(h, {
+        busy: h.queries.page.waiting,
+        class: cn("@container"),
+      }).children(
         AsyncResult.match(h.queries.page, {
           onInitial: () => Loading(h, { shape: "table" }),
           onFailure: (failed) =>
@@ -730,27 +1100,10 @@ export const RequestsPageNoDeps = Html.component({
                   })
                 : narrowed || search.before !== undefined
                   ? State(h, {
-                      title: "No requests match",
+                      title: "No webhooks match",
                       text: "Try a wider choice above.",
                     })
-                  : // What is missing, then the way to the first one:
-                    // Get started, which connects a source and verifies
-                    // what it sends.
-                    State(h, {
-                      icon: Icons.Inbox(h),
-                      title: "No requests yet",
-                      action: h.a
-                        .class(buttonVariants({ size: "sm" }))
-                        .attr(
-                          "href",
-                          href(
-                            AppRoute.Setup({
-                              params: { environmentId },
-                            }),
-                          ),
-                        )
-                        .children("Get started"),
-                    })
+                  : firstWebhook()
               : [
                   Table(h)
                     .ref(ListRef)
@@ -758,9 +1111,9 @@ export const RequestsPageNoDeps = Html.component({
                     .children(
                       TableHeader(h).children(
                         h.tr.children(
-                          TableHead(h).children("Request"),
+                          TableHead(h).children("Webhook"),
                           columns.map((path) =>
-                            TableHead(h)
+                            TableHead(h, { class: cn("@max-2xl:hidden") })
                               .key(`column:${path}`)
                               .children(
                                 h.code
@@ -768,8 +1121,13 @@ export const RequestsPageNoDeps = Html.component({
                                   .children(path),
                               ),
                           ),
-                          TableHead(h).children("Deliveries"),
-                          TableHead(h, { align: "end" }).children("Received"),
+                          TableHead(h, {
+                            class: cn("@max-2xl:hidden"),
+                          }).children("Status"),
+                          TableHead(h, {
+                            align: "end",
+                            class: cn("@max-2xl:hidden"),
+                          }).children("Received"),
                         ),
                       ),
                       TableBody(h).children(page.items.map(row)),
@@ -840,5 +1198,10 @@ export const RequestsPageNoDeps = Html.component({
 });
 
 export const RequestsPage = RequestsPageNoDeps.pipe(
-  Component.provide([ListRequests.layer, GetRouting.layer]),
+  Component.provide([
+    ListRequests.layer,
+    GetRouting.layer,
+    GetSources.layer,
+    FindRequest.layer,
+  ]),
 );

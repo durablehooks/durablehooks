@@ -682,7 +682,7 @@ describe("OverviewPage", () => {
   );
 
   it.effect(
-    "says a source is not routed only once the sources' overview says so",
+    "says a source's webhooks are captured, sent nowhere, only once the sources' overview says so",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(OverviewPageNoDeps, {
@@ -710,15 +710,13 @@ describe("OverviewPage", () => {
         });
         s.loaded("activity", quiet);
         const stripe = Locator.attr("data-source", "stripe");
-        s.expect(
-          Locator.inside(stripe, Locator.text("Not routed")),
-        ).toBeAbsent();
+        s.expect(Locator.inside(stripe, Locator.text("Captured"))).toBeAbsent();
         s.expect(stripe).toHaveText(/—/);
         s.loaded(
           "sources",
           sources(source("stripe", { inRouting: false, destinations: [] })),
         );
-        s.expect(stripe).toHaveText(/Not routed/);
+        s.expect(stripe).toHaveText(/Captured/);
       }),
   );
 

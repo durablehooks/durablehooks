@@ -45,3 +45,7 @@ export const connectionLine = (connection: {
   readonly destination: string;
 }): string =>
   `    { source: ${JSON.stringify(connection.source)}, destination: ${JSON.stringify(connection.destination)} },`;
+
+/** The capture URL of the environment shown, as the Webhooks screen offers it. */
+export const inbox = (target: Target): string =>
+  `dh inbox${targetFlags(target)}`;

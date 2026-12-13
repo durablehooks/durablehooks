@@ -56,8 +56,13 @@ browserJourney(
       // 1. Nothing has arrived: the list says so, and that it is live,
       // once the socket is up: from then on nothing is polled.
       yield* page.navigate(`${dashboard}/requests`);
-      yield* page.says("No requests yet");
+      yield* page.says("Send a webhook to this URL");
       yield* page.says("Live");
+      // A capture URL to send anything to: routing names `stripe`, not
+      // `inbox` (docs/definition.md, "Capture address").
+      const capture = yield* page.shows("[data-slot=capture-url]");
+      expect(capture.startsWith(`${open.ingestUrl}/in/`)).toBe(true);
+      expect(capture.endsWith("/inbox")).toBe(true);
       expect(yield* page.shows("[data-live]")).toBe("Live");
       // With sign-in off there is no account, and the bar names the
       // stack's environment instead, sign-in off on hover.
@@ -80,7 +85,15 @@ browserJourney(
       expect(sent.status).toBe(200);
       yield* page.says("/stripe/invoices", "10 seconds");
       expect(yield* page.shows("[data-live]")).toBe("Live");
-      yield* page.says("1 of 1 delivered", "40 seconds");
+      // One delivery is named by its state alone.
+      yield* eventually(
+        Effect.flatMap(page.text("[data-slot=row-meta]"), (meta) =>
+          holds("the row delivered", meta, (text) =>
+            text.endsWith("Delivered"),
+          ),
+        ),
+        { what: "the delivery to settle", within: "40 seconds" },
+      );
       // Its row is named by the type its body says (docs/inspecting).
       expect(yield* page.shows("[data-slot=event-type]")).toBe("invoice.paid");
 
@@ -151,9 +164,9 @@ browserJourney(
         yield* page.shows("[data-slot=saved-views] a[aria-current=page]"),
       ).toContain("Invoice amounts");
 
-      // 6. The strip's search, from anywhere with Ctrl+K, opens Requests
-      // searching bodies and headers: a field of the body finds the row,
-      // and the list says the term back (docs/inspecting, "Searching").
+      // 6. The list's search, with Ctrl+K, searches bodies and headers:
+      // a field of the body finds the row, and the list says the term back
+      // (docs/inspecting, "Searching").
       yield* page.press("Control+k");
       yield* page.type("amount:4900");
       yield* page.press("Enter");
@@ -163,7 +176,7 @@ browserJourney(
             decodeURIComponent(at).includes("q=amount:4900"),
           ),
         ),
-        { what: "the strip's search to open Requests", within: "5 seconds" },
+        { what: "the list's search to search", within: "5 seconds" },
       );
       expect(yield* page.shows("[data-slot=search-terms]")).toContain(
         "amount is 4900",
@@ -177,6 +190,18 @@ browserJourney(
       yield* page.navigate(`${dashboard}/connections`);
       // Each destination is named by its address, in its row.
       yield* page.says(acme.hook(receiver));
+      yield* page.says("Version 1");
+
+      // 8. Plain text sent to the capture URL is kept and listed as
+      // Captured: no handler, so no delivery, and routing is unchanged.
+      const captured = yield* Http.send("POST", capture, {
+        text: "hello from curl",
+      });
+      expect(captured.status).toBe(200);
+      yield* page.navigate(`${dashboard}/requests`);
+      expect(yield* page.shows("[data-slot=captured]")).toBe("Captured");
+      expect(yield* page.shows("[data-slot=row-link]")).toContain("/inbox");
+      yield* page.navigate(`${dashboard}/connections`);
       yield* page.says("Version 1");
 
       // The dashboard asked nobody but its own origin for anything, apart

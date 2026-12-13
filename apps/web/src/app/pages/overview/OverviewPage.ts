@@ -129,7 +129,7 @@ import {
 } from "#ui/table";
 import { ReconnectPanel } from "../../components/ConnectMachine.ts";
 import { HealthStatus, LastAnswer } from "../../components/Health.ts";
-import { failureOf, Problem } from "../../components/Parts.ts";
+import { capturedTitle, failureOf, Problem } from "../../components/Parts.ts";
 import * as DestinationHealth from "../../domain/DestinationHealth.ts";
 import * as Local from "../../domain/Local.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
@@ -925,11 +925,13 @@ export const OverviewPageNoDeps = Html.component({
                                           .children("—")
                                       : routed === 0
                                         ? Status(h, {
-                                            class: cn("text-faint-foreground"),
-                                          }).children(
-                                            Dot(h, { tone: "none" }),
-                                            "Not routed",
-                                          )
+                                            class: cn("text-muted-foreground"),
+                                          })
+                                            .attr("title", capturedTitle)
+                                            .children(
+                                              Dot(h, { tone: "none" }),
+                                              "Captured",
+                                            )
                                         : Status(h).children(
                                             Dot(h, { tone: "warning" }),
                                             "Pending",

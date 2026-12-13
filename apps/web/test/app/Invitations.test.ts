@@ -617,7 +617,7 @@ describe("InvitationPage", () => {
           }),
         ).expectExact(Router.Replace);
         expect(s.pending[0]?.command.args).toEqual({
-          route: AppRoute.Overview({ params: { environmentId } }),
+          route: AppRoute.Requests({ params: { environmentId } }),
         });
         s.resolve(Router.Replace, "navigated");
         s.expect(Locator.text("You have joined Acme")).toExist();

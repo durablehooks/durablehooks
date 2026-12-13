@@ -45,17 +45,20 @@ import * as Failure from "../../services/Failure.ts";
 export const docsPage = "/docs/local-development";
 
 /**
- * The search the local environment's Get started opens with: the way, and
- * the provider only when it names a preset, so nothing typed into the
- * address is carried over.
+ * The search the local environment's Get started opens with: the way, if
+ * the address named one, and the provider only when it names a preset, so
+ * nothing typed into the address is carried over. A kept provider implies
+ * the provider way, so that way is left out, as `setupLink` does.
  */
 export const searchOf = (
-  way: Setup.Way,
+  way: Setup.Way | undefined,
   provider: string | undefined,
-): { readonly way: Setup.Way; readonly provider?: string } => {
-  if (provider === "other") return { way, provider };
-  const known = Setup.providerOf(provider);
-  return known === undefined ? { way } : { way, provider: known.name };
+): { readonly way?: Setup.Way; readonly provider?: string } => {
+  const how = way === undefined ? {} : { way };
+  const kept =
+    provider === "other" ? provider : Setup.providerOf(provider)?.name;
+  if (kept === undefined) return how;
+  return way === "provider" ? { provider: kept } : { ...how, provider: kept };
 };
 
 export const SetupTargetMessage = UiSchema.TaggedEnum({
@@ -102,8 +105,8 @@ export const SetupTargetNoDeps = Html.component({
   props: Schema.Struct({
     /** The workspace of the environment shown, where theirs is opened. */
     workspaceId: WorkspaceId,
-    /** How the first webhook is sent, from the address. */
-    way: Setup.Way,
+    /** How the first webhook is sent, from the address, if it says. */
+    way: Schema.optional(Setup.Way),
     /** The provider the address names, if any: kept only when known. */
     provider: Schema.optional(Schema.String),
   }),

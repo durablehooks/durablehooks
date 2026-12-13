@@ -1,8 +1,8 @@
 /**
  * Where the dashboard opens: it goes to the first environment there is,
- * and gives a person with nowhere to work somewhere, once. An environment
- * that has received nothing opens on Get started, one that has on the
- * Overview, and one whose requests could not be read on the Overview too.
+ * and gives a person with nowhere to work somewhere, once. Every
+ * environment opens on its webhooks, received or not: there is nothing to
+ * read before it opens.
  */
 import { describe, expect } from "bun:test";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
@@ -18,14 +18,7 @@ import {
   SetUpFirstEnvironment,
 } from "../../src/app/pages/home/HomePage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
-import { Failure } from "../../src/app/services/Failure.ts";
-import {
-  environment,
-  environmentId,
-  request,
-  signedIn,
-  workspace,
-} from "./fixtures.ts";
+import { environment, environmentId, signedIn, workspace } from "./fixtures.ts";
 
 /** The next thing the page does is to open `route`. */
 const opens = (
@@ -33,77 +26,45 @@ const opens = (
   route: AppRoute,
 ) => expect(story.pending[0]).toMatchObject({ command: { args: { route } } });
 
-const overview = (id: EnvironmentId.EnvironmentId) =>
-  AppRoute.Overview({ params: { environmentId: id } });
-const setup = (id: EnvironmentId.EnvironmentId) =>
-  AppRoute.Setup({ params: { environmentId: id } });
-
-const nothing = { items: [], next: null };
-const received = { items: [request(1)], next: null };
+const webhooks = (id: EnvironmentId.EnvironmentId) =>
+  AppRoute.Requests({ params: { environmentId: id } });
 
 describe("HomePage", () => {
   it.effect(
-    "opens the local environment when sign-in is off: Get started while it has received nothing",
+    "opens the local environment's webhooks at once when sign-in is off, reading nothing first",
     () =>
       Effect.gen(function* () {
         const story = yield* Story.make(HomePageNoDeps, {
           viewer: Viewer.Local(),
         });
         expect(
-          story.queryInfo.find(({ name }) => name === "first")?.args,
-        ).toEqual({
-          environmentId: EnvironmentId.local,
-          since: "all",
-          limit: 1,
-        });
-        story.loaded("first", nothing).expectExact(Router.Replace);
-        opens(story, setup(EnvironmentId.local));
+          story.queryInfo.filter(({ args }) => args !== undefined),
+        ).toEqual([]);
+        story.expectExact(Router.Replace);
+        opens(story, webhooks(EnvironmentId.local));
         story.resolve(Router.Replace, "navigated");
       }),
   );
 
   it.effect(
-    "opens the Overview of an environment that has received a webhook",
+    "opens the webhooks of the first environment of the first place that has one",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(HomePageNoDeps, {
-          viewer: Viewer.Local(),
-        });
-        story.loaded("first", received).expectExact(Router.Replace);
-        opens(story, overview(EnvironmentId.local));
+        const story = yield* Story.make(HomePageNoDeps, { viewer: signedIn });
+        story
+          .loaded("places", [
+            { workspace: workspace("ws_0", "Empty"), environments: [] },
+            { workspace: workspace(), environments: [environment()] },
+          ])
+          .expectExact(Router.Replace);
+        opens(story, webhooks(environmentId));
         story.resolve(Router.Replace, "navigated");
-      }),
-  );
-
-  it.effect("opens the Overview when its requests could not be read", () =>
-    Effect.gen(function* () {
-      const story = yield* Story.make(HomePageNoDeps, {
-        viewer: Viewer.Local(),
-      });
-      story
-        .loadFailed(
-          "first",
-          new Failure({ reason: "unreachable", message: "Nothing answered." }),
-        )
-        .expectExact(Router.Replace);
-      opens(story, overview(EnvironmentId.local));
-      story.resolve(Router.Replace, "navigated");
-    }),
-  );
-
-  it.effect("opens the first environment of the first place that has one", () =>
-    Effect.gen(function* () {
-      const story = yield* Story.make(HomePageNoDeps, { viewer: signedIn });
-      story
-        .loaded("places", [
-          { workspace: workspace("ws_0", "Empty"), environments: [] },
+        // The places read again (another tab) open nothing a second time.
+        story.loaded("places", [
           { workspace: workspace(), environments: [environment()] },
-        ])
-        .loaded("first", received)
-        .expectExact(Router.Replace);
-      opens(story, overview(environmentId));
-      story.resolve(Router.Replace, "navigated");
-    }),
+        ]);
+        expect(story.pending).toHaveLength(0);
+      }),
   );
 
   it.effect(
@@ -129,10 +90,10 @@ describe("HomePage", () => {
             SetUpFirstEnvironment,
             HomePageMessage.SucceededSetUp({ environmentId }),
           )
-          .loaded("first", nothing)
           .expectExact(Router.Replace);
-        // A new environment has received nothing: it opens on Get started.
-        opens(story, setup(environmentId));
+        // A new environment opens on its webhooks too, with the URL to
+        // capture its first one.
+        opens(story, webhooks(environmentId));
         story.resolve(Router.Replace, "navigated");
       }),
   );

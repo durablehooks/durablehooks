@@ -19,7 +19,7 @@ and its **×** sets it back to all. It stays up to date while it is open
 (**Live**).
 
 Click a delivery to open its request beside the list, on that delivery's
-own latest attempt, as on [Requests](/docs/inspecting#a-request) (**J**,
+own latest attempt, as on [Webhooks](/docs/inspecting#a-request) (**J**,
 **K**, **Enter** and **Esc** work the same). A request draws its deliveries on its timeline, a lane
 each, with every attempt: the status your app answered with, or that it
 could not be reached, or that it did not answer in time, and how long it

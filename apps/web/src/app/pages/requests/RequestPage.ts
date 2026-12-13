@@ -2514,7 +2514,7 @@ export const RequestPageNoDeps = Html.component({
 
     return Page(h, { width: "full" }).children(
       Breadcrumb(h).children(
-        BreadcrumbLink(h, { href: requests }).children("Requests"),
+        BreadcrumbLink(h, { href: requests }).children("Webhooks"),
         BreadcrumbSeparator(h),
         BreadcrumbCurrent(h).children(Code(h).children(requestId)),
         CopyButton(h, {

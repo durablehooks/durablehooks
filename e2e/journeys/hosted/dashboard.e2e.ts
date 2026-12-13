@@ -22,6 +22,7 @@
  */
 import { expect } from "e2e";
 import { Effect, Schema } from "effect";
+import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
 import {
   confirmOnPage,
@@ -67,38 +68,41 @@ browserJourney(
       // The code mailed to the address confirms it and signs them in.
       yield* confirmOnPage(page, email);
 
-      // They land in an environment made for them, on Get started, and are
-      // shown where to send a webhook.
-      yield* page.says("Connect your first webhook", "30 seconds");
+      // They land in an environment made for them, on Webhooks, with a
+      // capture URL to send a webhook to before anything is set up
+      // (docs/definition.md, "Capture address").
+      yield* page.says("Send a webhook to this URL", "30 seconds");
       yield* page.says("Personal");
       yield* page.says("production");
       const address = yield* page.address;
-      const environment = /\/app\/env\/(env_[0-9A-Z]{26})\/setup/.exec(
+      const environment = /\/app\/env\/(env_[0-9A-Z]{26})\/requests/.exec(
         address,
       )?.[1];
       expect(environment).toBeDefined();
-      yield* page.click('a[href*="way=curl"]');
-      yield* page.says("Waiting for a webhook…");
-      const command = yield* page.shows(
-        "[data-step=send] [data-slot=command] pre",
-      );
-      const ingest = /curl -X POST '(\S+)\/hello'/.exec(command)?.[1] ?? "";
-      expect(ingest.startsWith(`${hosted.ingestUrl}/in/`)).toBe(true);
+      const capture = yield* page.shows("[data-slot=capture-url]");
+      expect(capture.startsWith(`${hosted.ingestUrl}/in/`)).toBe(true);
+      expect(capture.endsWith("/inbox")).toBe(true);
 
       // The page holds the environment's socket, opened with the session
       // cookie from the dashboard's own origin: it says "Live", and from
-      // then on is not polled. A webhook sent there is shown, with no
+      // then on is not polled. Plain text sent there is shown, with no
       // reload, well inside the minute a screen waits before reading again
-      // on its own: it was pushed.
+      // on its own: it was pushed. Nothing routes it, so it is Captured.
       yield* page.says("Live");
-      const sent = yield* Http.send("POST", `${ingest}/hello`, {
-        json: { hello: "world" },
+      const sent = yield* Http.send("POST", capture, {
+        text: "hello from curl",
       });
       expect(sent.status).toBe(200);
-      yield* page.shows("[data-step=send][data-done=true]", "10 seconds");
-      expect(
-        yield* page.shows("[data-step=send] [data-slot=newest-request]"),
-      ).toContain("POST /hello");
+      yield* page.shows("[data-slot=captured]", "10 seconds");
+      expect(yield* page.shows("[data-slot=row-link]")).toContain("/inbox");
+      // Get started stays a click away, to connect a provider.
+      yield* page.click("[data-slot=connect-provider]");
+      yield* eventually(
+        Effect.flatMap(page.address, (at) =>
+          holds("Get started", at, (where) => where.includes("/setup")),
+        ),
+        { what: "Connect provider to open Get started", within: "5 seconds" },
+      );
       // The Overview counts it.
       yield* page.navigate(`${hosted.webUrl}/app/env/${environment}`);
       yield* page.says("Requests received", "30 seconds");
@@ -109,21 +113,21 @@ browserJourney(
       // (docs/inspecting, "Saved views").
       yield* page.resize(1280, 900);
       yield* page.navigate(
-        `${hosted.webUrl}/app/env/${environment}/requests?source=hello`,
+        `${hosted.webUrl}/app/env/${environment}/requests?source=inbox`,
       );
-      yield* page.says("/hello");
+      yield* page.shows("[data-slot=captured]");
       yield* page.click("[data-slot=save-view] button");
-      yield* page.fill("input[name=name]", "Hellos");
+      yield* page.fill("input[name=name]", "Captures");
       yield* page.press("Enter");
       expect(
         yield* page.shows("[data-slot=saved-views] a[aria-current=page]"),
-      ).toContain("Hellos");
+      ).toContain("Captures");
       yield* page.navigate(`${hosted.webUrl}/app/env/${environment}`);
-      yield* page.says("Hellos");
+      yield* page.says("Captures");
       yield* page.click("[data-slot=saved-views] a");
-      yield* page.says("/hello");
+      yield* page.shows("[data-slot=captured]");
       expect(yield* page.address).toBe(
-        `/app/env/${environment}/requests?source=hello`,
+        `/app/env/${environment}/requests?source=inbox`,
       );
 
       // They make a key for the environment. Its secret is shown, and it

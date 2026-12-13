@@ -366,7 +366,7 @@ describe("the environment menu", () => {
       );
       s.expect(HtmlLocator.role("menuitem", { name: /local/ })).toHaveAttribute(
         "href",
-        `/env/${mineId}`,
+        `/env/${mineId}/requests`,
       );
       s.expect(group("Hosted")).toHaveText(/^Hostedproduction/);
     }),
@@ -507,7 +507,7 @@ describe("the bar's status", () => {
 });
 
 describe("picking it before it exists", () => {
-  it.effect("makes it, for this workspace, and opens it on Get started", () =>
+  it.effect("makes it, for this workspace, and opens it on its webhooks", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(EnvironmentShellNoDeps, {
         environmentId,
@@ -534,7 +534,7 @@ describe("picking it before it exists", () => {
         )
         .expectExact(Router.Push);
       expect(story.pending[0]?.command.args).toMatchObject({
-        route: AppRoute.Setup({
+        route: AppRoute.Requests({
           params: { environmentId: EnvironmentId.EnvironmentId.make(mineId) },
         }),
       });
