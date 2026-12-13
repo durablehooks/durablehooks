@@ -39,17 +39,9 @@ const rendered = await Effect.runPromise(Render.render(links));
 const home = rendered.pages.get("/") ?? "";
 const start = rendered.pages.get("/start") ?? "";
 const pricing = rendered.pages.get("/pricing") ?? "";
-const docsDocuments = Array.from(rendered.pages).filter(([path]) =>
-  path.startsWith("/docs"),
-);
-// Every document a browser is sent: the site's pages, the docs' and the
-// 404 page are held to the same rules.
 const documents: ReadonlyArray<readonly [string, string]> = [
-  ["/", home],
-  ["/pricing", pricing],
-  ["/start", start],
+  ...rendered.pages,
   ["an unknown address", rendered.notFound],
-  ...docsDocuments,
 ];
 
 // The same site on a deployment whose sign-up is open to anyone.
@@ -189,11 +181,13 @@ describe("every page", () => {
     test(`${path} has no inline script, style or handler`, () => {
       const scripts = body.match(/<script[^>]*>[^<]*<\/script>/g) ?? [];
       expect(scripts).toEqual(
-        path.startsWith("/docs")
+        /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? ['<script defer src="/assets/docs.js"></script>']
-          : path === "/" || path === "/start"
-            ? ['<script defer src="/assets/quickstart.js"></script>']
-            : [],
+          : path === "/tools"
+            ? ['<script defer src="/assets/tools.js"></script>']
+            : path === "/" || path === "/start"
+              ? ['<script defer src="/assets/quickstart.js"></script>']
+              : [],
       );
       expect(body.match(/<script/g) ?? []).toHaveLength(scripts.length);
       expect(body).not.toContain("<style");
@@ -220,7 +214,7 @@ describe("every page", () => {
       expect(body).not.toMatch(/<(?:img|iframe|object|embed|video|audio)[ >]/);
     });
 
-    test(`${path} links only to this site, the dashboard and the repository`, () => {
+    test(`${path} links only to known destinations`, () => {
       const main = body.slice(body.indexOf("<body"));
       const references = Array.from(
         main.matchAll(/href="([^"]*)"/g),
@@ -232,7 +226,17 @@ describe("every page", () => {
         const allowed =
           reference.startsWith("#") ||
           reference.startsWith("/") ||
-          reference.startsWith(Links.repository);
+          reference.startsWith(Links.repository) ||
+          (path === "/docs/guides/clerk" &&
+            reference ===
+              "https://clerk.com/docs/reference/backend/verify-webhook") ||
+          (path === "/docs/guides/resend" &&
+            reference ===
+              "https://resend.com/changelog/managing-webhooks-via-api") ||
+          (path.startsWith("/compare/") &&
+            /^https:\/\/(hookdeck\.com|(?:www|docs)\.svix\.com|ngrok\.com|docs\.webhook\.site|smee\.io|docs\.stripe\.com|www\.getconvoy\.io)\//.test(
+              reference,
+            ));
         expect({ reference, allowed }).toEqual({ reference, allowed: true });
       }
       expect(references).not.toContain("#");
@@ -257,18 +261,19 @@ describe("every page", () => {
     });
 
     test(`${path} only exposes controls that work without scripts`, () => {
-      if (path === "/start" || path === "/")
+      const inboxForm = path === "/start" || path === "/" || path === "/tools";
+      if (inboxForm)
         expect(body).toMatch(/<form[^>]*action="\/inbox"[^>]*method="post"/);
       else expect(body).not.toContain("<form");
-      expect(body).not.toContain("<select");
+      const visible =
+        path === "/tools"
+          ? body.replace(/<section[^>]*\shidden[^>]*>[\s\S]*?<\/section>/g, "")
+          : body;
+      expect(visible).not.toContain("<select");
       // The docs' controls are hidden until their script shows them, and
       // the search field is in a dialog that is closed.
-      for (const button of body.match(/<button[^>]*>/g) ?? []) {
-        if (
-          (path === "/start" || path === "/") &&
-          button.includes('type="submit"')
-        )
-          continue;
+      for (const button of visible.match(/<button[^>]*>/g) ?? []) {
+        if (inboxForm && button.includes('type="submit"')) continue;
         if (path === "/" && button.includes("popovertarget=")) {
           const target = /popovertarget="([^"]+)"/.exec(button)?.[1];
           expect(body).toContain(`id="${target}" popover="auto"`);
@@ -276,7 +281,7 @@ describe("every page", () => {
         }
         expect(button).toMatch(/\shidden[\s=>]/);
       }
-      const outsideDialogs = body.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
+      const outsideDialogs = visible.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
       for (const input of outsideDialogs.match(/<input[^>]*>/g) ?? []) {
         expect(path).toBe("/");
         expect(input).toContain('type="radio"');

@@ -1,12 +1,13 @@
 ---
 title: Config file
-description: durablehooks.config.ts, the file dh apply makes an environment's routing, and how it is checked.
+description: Define sources, destinations and connections in durablehooks.config.ts.
 ---
 
-The config file states an environment's [routing](/docs/routing): its
-destinations, its connections, and how its sources are verified. `dh apply`
-reads it, checks it, and makes it the routing of the environment `dh` acts
-on.
+`dh apply` replaces routing in the selected environment. Include every route you want to keep. Check the target and review changes before applying.
+
+```text [Agent prompt]
+Review durablehooks.config.ts against the routes in this project. List sources, verification methods, destinations and any unintended fan-out. Flag missing checks and credentials in URLs without showing values. Suggest a minimal diff. Stay local and do not run dh apply.
+```
 
 ```ts [durablehooks.config.ts]
 import { defineConfig } from "durablehooks/config";

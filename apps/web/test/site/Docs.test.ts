@@ -271,3 +271,18 @@ describe("the search index", () => {
     }
   });
 });
+
+test("a reader can discover the tutorials, buying guides, articles and tools from home", () => {
+  for (const [hub, destination] of [
+    ["/docs/guides", "/docs/guides/github"],
+    ["/compare", "/compare/hookdeck"],
+    ["/blog", "/blog/replay"],
+    ["/tools", "/inbox"],
+  ] as const) {
+    expect(rendered.pages.get("/")).toContain(`href="${hub}"`);
+    expect(rendered.pages.get(hub)).toContain(
+      `${hub === "/tools" ? "action" : "href"}="${destination}"`,
+    );
+    expect(rendered.pages.has(hub)).toBe(true);
+  }
+});

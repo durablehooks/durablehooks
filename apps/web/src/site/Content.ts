@@ -118,6 +118,10 @@ export const footerLinks: ReadonlyArray<NavItem> = [
   { label: "Pricing", link: "pricing" },
   { label: "Docs", link: "docs" },
   { label: "GitHub", link: "github" },
+  { label: "Guides", link: "guides" },
+  { label: "Compare", link: "compare" },
+  { label: "Blog", link: "blog" },
+  { label: "Tools", link: "tools" },
   { label: "Licences", link: "licence" },
 ];
 
@@ -144,6 +148,13 @@ export const hero = {
     label: "Test your app without an account",
     link: "localHandler",
   },
+} as const;
+
+export const toolsHead = {
+  title:
+    "Webhook tester, payload generator and signature verifier · Durablehooks",
+  description:
+    "Create a test URL, generate sample webhook payloads and check GitHub or Shopify signatures in your browser.",
 } as const;
 
 export const startHead = {

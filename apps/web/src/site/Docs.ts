@@ -15,8 +15,10 @@ import type { SiteDefinition } from "@durablehooks/docs-kit/Site";
 import { CodeTitle, Tokens } from "@durablehooks/docs-kit/views/Code";
 import { CopyButton } from "@durablehooks/docs-kit/views/CopyButton";
 import type { DocsViews } from "@durablehooks/docs-kit/views/DocsLayout";
+import { Sidebar } from "@durablehooks/docs-kit/views/Sidebar";
 import { searchOpenAttributes } from "@durablehooks/docs-kit/views/Search";
 import { cn } from "#lib/cn";
+import { buttonVariants } from "#ui/button";
 import { Code, CodeBlock, Kbd } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { InputIcon } from "#ui/input";
@@ -28,6 +30,7 @@ export const site = {
   description:
     "Durablehooks receives webhooks from the services you use, stores each one, and delivers it to your apps.",
   basePath: "/docs",
+  rootSections: ["blog", "compare"],
   navigation: [
     { title: "Get started", pages: ["index", "quickstart"] },
     {
@@ -51,7 +54,39 @@ export const site = {
     // Last: a guide is for someone who does not use Durablehooks yet, and
     // is reached from a search, not read in order, so the path from the
     // Quickstart into the rest of the docs is not broken by one.
-    { title: "Guides", pages: ["guides/stripe"] },
+    {
+      title: "Guides",
+      pages: [
+        "guides/index",
+        "guides/stripe",
+        "guides/github",
+        "guides/shopify",
+        "guides/polar",
+        "guides/clerk",
+        "guides/resend",
+        "guides/standard-webhooks",
+        "guides/gitlab",
+        "guides/localhost",
+        "guides/duplicates",
+        "guides/ci",
+        "guides/fan-out",
+        "guides/agents",
+      ],
+    },
+    {
+      title: "Compare",
+      pages: [
+        "compare/index",
+        "compare/hookdeck",
+        "compare/svix",
+        "compare/ngrok",
+        "compare/stripe-cli",
+        "compare/smee",
+        "compare/webhook-site",
+        "compare/convoy",
+      ],
+    },
+    { title: "Blog", pages: ["blog/index", "blog/replay", "blog/signatures"] },
   ],
 } as const satisfies typeof SiteDefinition.Encoded;
 
@@ -72,6 +107,24 @@ const alignments = {
  * which is drawn from the same tokens.
  */
 export const views: Partial<DocsViews<never>> = {
+  // Keep the other collections one click away without listing every article.
+  Sidebar: (h, { manifest, current }) =>
+    Sidebar(h, {
+      current,
+      manifest: {
+        ...manifest,
+        navigation: manifest.navigation.map((group) => {
+          const first = group.pages[0];
+          if (
+            !first ||
+            !["/docs/guides", "/compare", "/blog"].includes(first.path) ||
+            group.pages.some((page) => page.path === current)
+          )
+            return group;
+          return { ...group, pages: [first] };
+        }),
+      },
+    }),
   prose: {
     InlineCode: (h, { value }) =>
       // Kept whole: a name like `x-durablehooks-delivery-id` broken at a
@@ -107,20 +160,50 @@ export const views: Partial<DocsViews<never>> = {
             .children(content),
   },
   Code: (h, { code }) =>
-    h.div
-      .attrs({ "data-language": code.language ?? "text", "data-docs-code": "" })
-      .class(
-        cn(
-          "relative mt-5 overflow-hidden rounded-lg border bg-muted first:mt-0",
-        ),
-      )
-      .children(
-        code.title !== null && CodeTitle(h).children(code.title),
-        CopyButton(h),
-        CodeBlock(h, { class: cn("max-h-none text-foreground") })
-          .attr("tabindex", "0")
-          .children(h.code.children(Tokens(h, code.tokens))),
-      ),
+    code.title === "Agent prompt"
+      ? h.div
+          .attr("data-docs-code", "")
+          .class(cn("mt-4 rounded-lg border p-4"))
+          .children(
+            h.button
+              .attrs({
+                "data-docs-copy": "",
+                "data-agent-prompt": "",
+                type: "button",
+                hidden: "",
+              })
+              .class(buttonVariants({ size: "sm" }))
+              .children("Copy prompt for agent"),
+            h.details.class(cn("mt-2 first:mt-0")).children(
+              h.summary
+                .class(cn("cursor-pointer text-sm font-medium"))
+                .children("Read the prompt"),
+              CodeBlock(h, {
+                class: cn(
+                  "mt-3 max-h-none whitespace-pre-wrap text-foreground",
+                ),
+              })
+                .attr("tabindex", "0")
+                .children(h.code.children(Tokens(h, code.tokens))),
+            ),
+          )
+      : h.div
+          .attrs({
+            "data-language": code.language ?? "text",
+            "data-docs-code": "",
+          })
+          .class(
+            cn(
+              "relative mt-5 overflow-hidden rounded-lg border bg-muted first:mt-0",
+            ),
+          )
+          .children(
+            code.title !== null && CodeTitle(h).children(code.title),
+            CopyButton(h),
+            CodeBlock(h, { class: cn("max-h-none text-foreground") })
+              .attr("tabindex", "0")
+              .children(h.code.children(Tokens(h, code.tokens))),
+          ),
   // Drawn as the dashboard's search field (`InputGroup`), as a button
   // that opens the search: no ring, a darker border under the pointer.
   SearchButton: (h, { class: className }) =>

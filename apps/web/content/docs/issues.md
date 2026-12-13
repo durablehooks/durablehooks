@@ -1,16 +1,13 @@
 ---
 title: Issues
-description: How Durablehooks groups a destination's failed attempts into issues, how an issue is acknowledged and resolved, and who is alerted when one opens.
+description: Find failing destinations, acknowledge an incident and set up alerts.
 ---
 
-When attempts to one of your destinations fail, Durablehooks groups them
-into an issue, so a destination that answers every attempt with a `503`
-is one thing to look at, not a thousand failed attempts.
+Open **Issues** to see which destinations need attention. A thousand 503 responses from the same destination appear together.
 
 ## What an issue is
 
-An issue is a destination's failures of one kind, for as long as they
-last. Its kind is how the attempts failed:
+Failures are grouped by destination and kind.
 
 | Kind                                  | Meaning                                                                                                                                               |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -18,23 +15,9 @@ last. Its kind is how the attempts failed:
 | **Timed out**                         | Your app did not answer within the destination's time.                                                                                                |
 | **Could not connect**                 | No answer could be had: the connection failed, the address is one Durablehooks does not send to, or nothing took a delivery sent through `dh listen`. |
 
-A destination has at most one issue of each kind that is not resolved
-(open or acknowledged). The first failed attempt opens it, and each failed attempt of its kind after that counts
-in it: how many attempts failed, and how many deliveries they were of
-(each delivery once, however often it is retried).
+The first failure opens an issue. Further failures of that kind add to the attempt count. Each affected delivery counts once.
 
-An issue is:
-
-- **Open** from its first failed attempt.
-- **Acknowledged** once someone says they have seen it. It still counts
-  the failures, and still resolves on its own.
-- **Resolved** when an attempt to its destination succeeds (every open
-  and acknowledged issue of that destination resolves at once), or when
-  someone resolves it by hand.
-
-A resolved issue is never opened again: the next failure of its kind
-opens a new issue. While an environment is suspended nothing is sent, and
-no issue is opened.
+Acknowledging an issue keeps it open. One successful attempt resolves all active issues for that destination. You can also resolve one manually. The next failure opens a new issue. Suspended environments send nothing and open no issues.
 
 ## Where to see them
 

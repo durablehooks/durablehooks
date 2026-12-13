@@ -288,6 +288,7 @@ export const build = async (options: Options = {}): Promise<Built> => {
       scripts: [
         `${source}/app/main.ts`,
         `${source}/inbox.ts`,
+        `${source}/tools.ts`,
         `${source}/quickstart.ts`,
         docsScript,
       ],

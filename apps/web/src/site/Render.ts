@@ -33,7 +33,8 @@ import {
 import { HtmlServer } from "@effect/ui/html";
 import { Effect, Option } from "effect";
 import * as Head from "../Head.ts";
-import { homeHead, pricingHead, startHead } from "./Content.ts";
+import { ToolsPage } from "./pages/ToolsPage.ts";
+import { toolsHead, homeHead, pricingHead, startHead } from "./Content.ts";
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
@@ -260,6 +261,19 @@ export const render = (
         ),
       ),
     );
+    const tools = yield* HtmlServer.renderToHtml(
+      ToolsPage,
+      { links, signUpOpen },
+      options,
+    ).pipe(
+      Effect.flatMap(
+        finished(
+          "tools",
+          '<script defer src="/assets/tools.js"></script>',
+          metaTags({ path: "/tools", type: "website", ...toolsHead }, origin),
+        ),
+      ),
+    );
     const pricing = yield* HtmlServer.renderToHtml(
       PricingPage,
       { links, billing: settings.billing === true, signUpOpen },
@@ -310,6 +324,7 @@ export const render = (
       ["/", home],
       ["/start", start],
       ["/pricing", pricing],
+      ["/tools", tools],
       ...docsPages,
     ]);
     return {

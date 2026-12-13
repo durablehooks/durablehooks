@@ -3,6 +3,8 @@ title: Developing on your machine
 description: Simulate webhooks offline, then deliver real events to your app through dh listen.
 ---
 
+[Try your handler](#test-a-handler-without-an-account) · [Use an agent](#with-a-coding-agent) · [Forward real events](#receive-real-webhooks)
+
 ## Try a failed delivery
 
 With Node.js 22.18 or later and npm, run
@@ -130,23 +132,11 @@ address or `--as` replaces only that source's target. Its earlier
 deliveries do not replay to the new target. Select the original again to
 replay them. `dh dev analytics --stop` deselects one source.
 
-Each local trigger sends a POST directly to the handler. Without `--fault`,
-a non-2xx response or a connection failure exits 1. The JSON result includes a `dev_` ID and
-attempts, with no payload, header values or response body. Each attempt
-lists in `sentHeaders` the names of the headers the CLI set for it. In the
-terminal, a failure's `Sent headers` line names them for the last attempt
-only. Neither proves they reached the handler. A failure can
-include a `hint` for its status. When available, `next` suggests a command.
-For a failed delivery, that can be a replay or `dh dev` to check your setup.
-It is never a replay once any attempt on that ID got a 2xx, such as a fault
-the handler accepted or a repeat whose later copy passed. The handler may
-already have acted, and the `hint` says so. `dh replay` still sends it if
-you run it.
-For a successful one, it can be a new test with a bad signature or a duplicate.
-A body that still has a masked fixture's `"[redacted]"` values adds a
-`warning` ([Reproduce a managed request locally](#reproduce-a-managed-request-locally)).
-CLI 0.0.3 returns the attempts without `sentHeaders`, `hint`, `next` or
-`warning`.
+### Read the result
+
+A local trigger sends a POST to your handler. A connection failure or non-2xx normally exits 1. Use `--json` for the delivery ID and attempts without bodies or header values.
+
+Newer than 0.0.3, `sentHeaders` lists the names the CLI sent. Check the handler to confirm receipt. A failure may include a `hint` and a suggested `next` command. If any attempt succeeded, check for side effects before replaying. A `warning` can flag masked fixture values.
 
 To read your handler's answer, add `--response` to `dh trigger --dev` or
 `dh replay` in your own terminal. It comes with a new send, so your handler
@@ -398,22 +388,9 @@ ready. See [Deliveries](/docs/deliveries#replay).
 
 ## Seeing whether it is connected
 
-On every screen of an environment a machine listens to, the bar across the
-top says how the machine stands, after the environment's name: its name and **online**,
-**last connected** with when, or **not connected** for one that never has.
-It changes as `dh listen` starts and stops.
+Check the environment bar for **online**, **last connected** or **not connected**. After a network loss it may take just over a minute to update. The timestamp shows when the machine connected.
 
-A computer that sleeps or loses its network without closing the connection
-is shown as online for up to a little over a minute after it went, and
-**last connected** says when it connected, not when it left.
-
-When the machine that was connected is not, and routing still sends a
-destination through it, the Overview says **Your machine is not
-connected**, when it last was, and the one command that brings it back: `dh listen` with this environment named (`-e`), so it
-listens to this one whichever environment `dh` was last pointed at.
-
-One machine listens to an environment at a time. Starting `dh listen`
-elsewhere takes over, and the first stops.
+To reconnect, run the `dh listen -e` command in **Overview**. Only one machine listens per environment. Starting another listener disconnects the first.
 
 ## From the terminal
 

@@ -114,6 +114,36 @@ const trailing = (headers: Headers): Headers | undefined => {
 
 const guides: ReadonlyArray<Guide> = [
   {
+    page: "guides/github",
+    preset: "github",
+    says: ["X-Hub-Signature-256", "timingSafeEqual"],
+    env: {},
+    wiring: {},
+    run: {
+      "verify-github.js": (module, { headers, body, secret }) =>
+        exported(module, "verify")(
+          Buffer.from(body),
+          headers["x-hub-signature-256"],
+          secret,
+        ),
+    },
+  },
+  {
+    page: "guides/shopify",
+    preset: "shopify",
+    says: ["X-Shopify-Hmac-Sha256", "timingSafeEqual"],
+    env: {},
+    wiring: {},
+    run: {
+      "verify-shopify.js": (module, { headers, body, secret }) =>
+        exported(module, "verify")(
+          Buffer.from(body),
+          headers["x-shopify-hmac-sha256"],
+          secret,
+        ),
+    },
+  },
+  {
     page: "guides/stripe",
     preset: "stripe",
     says: [

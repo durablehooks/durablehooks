@@ -13,6 +13,10 @@ import { Schema } from "effect";
 export const repository = "https://github.com/durablehooks/durablehooks";
 
 export const Links = Schema.Struct({
+  guides: Schema.String,
+  compare: Schema.String,
+  blog: Schema.String,
+  tools: Schema.String,
   home: Schema.String,
   product: Schema.String,
   start: Schema.String,
@@ -54,6 +58,10 @@ export const make = (
   repo: string = repository,
   overrides: Partial<Links> = {},
 ): Links => ({
+  guides: "/docs/guides",
+  compare: "/compare",
+  blog: "/blog",
+  tools: "/tools",
   home: "/",
   product: "/#product",
   start: "/start",

@@ -1,10 +1,9 @@
 ---
 title: API keys
-description: Credentials for programs, such as a CI job that applies your routing. A key works in one environment.
+description: Create an environment key for a service or CI job.
 ---
 
-People sign in. A program, such as a CI job, uses an **API key** instead. A
-key works in the environment it was made in, and no other.
+Use a separate key for each environment. For interactive work, [sign in](/docs/cli#signing-in) instead.
 
 ## Making a key
 
