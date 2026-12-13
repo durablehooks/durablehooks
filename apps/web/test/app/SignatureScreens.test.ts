@@ -54,6 +54,7 @@ import {
 } from "../../src/app/pages/requests/RequestsPage.ts";
 import {
   CheckHeldBatch,
+  CheckHeldSection,
   CheckHeldSectionMessage,
   CheckHeldSectionNoDeps,
 } from "../../src/app/pages/sources/CheckHeldSection.ts";
@@ -72,6 +73,7 @@ import {
 } from "../../src/app/pages/sources/SourcePage.ts";
 import {
   SendTestEvent,
+  TestEventSection,
   TestEventSectionMessage,
   TestEventSectionNoDeps,
 } from "../../src/app/pages/sources/TestEventSection.ts";
@@ -871,15 +873,19 @@ describe("a source's screen", () => {
         )
           .loaded("failures", failedPage)
           .loaded("recent", failedPage);
-        s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
-          "Every webhook is held Set secret",
-        );
+        // What becomes of its webhooks is said once, in the step that
+        // puts it right: no banner repeats the step below it.
+        s.expect(Locator.attr("data-slot", "source-alert")).toHaveCount(1);
         s.expect(
           Locator.inside(
+            Locator.attr("data-step", "secret"),
             Locator.attr("data-slot", "source-alert"),
-            HtmlLocator.role("link", { name: "Set secret" }),
           ),
-        ).toHaveAttribute("href", "#secret");
+        ).toHaveText("Every webhook is held");
+        s.expect(HtmlLocator.role("link", { name: "Set secret" })).toBeAbsent();
+        // With no secret to check them with, checking again would fail
+        // every one: the button waits for the secret.
+        expect(Scene.children(s.view, CheckHeldSection)).toHaveLength(0);
         s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
           "No secret",
         );
@@ -980,9 +986,12 @@ describe("a source's screen", () => {
         // The last waits for a secret to check with.
         s.expect(step("verified")).toHaveAttribute("data-upcoming", "true");
         s.expect(Locator.text("Waiting for Stripe…")).toBeAbsent();
-        // The facts say nothing has come from Stripe.
-        s.expect(Locator.text("Last from Stripe")).toExist();
+        // Nothing has come from Stripe: the steps say what to do, and the
+        // facts have no empty row for it.
+        s.expect(Locator.text("Last from Stripe")).toBeAbsent();
         s.expect(Locator.attr("data-slot", "last-from-sender")).toBeAbsent();
+        // No test event before it can be signed.
+        expect(Scene.children(s.view, TestEventSection)).toHaveLength(0);
       }),
   );
 
@@ -1011,25 +1020,16 @@ describe("a source's screen", () => {
             ],
             next: null,
           });
-        s.expect(Locator.attr("data-step", "address")).toHaveAttribute(
-          "data-done",
-          "false",
-        );
-        s.expect(Locator.attr("data-step", "secret")).toHaveAttribute(
-          "data-done",
-          "true",
-        );
-        s.expect(Locator.attr("data-step", "verified")).toHaveAttribute(
-          "data-done",
-          "false",
-        );
+        // Waiting for the sender leads; the steps are done with.
+        s.expect(Locator.attr("data-slot", "connect-source")).toBeAbsent();
         s.expect(
           Locator.inside(
-            Locator.attr("data-step", "verified"),
-            Locator.text("Waiting for Stripe…"),
+            Locator.attr("data-slot", "source-waiting"),
+            HtmlLocator.role("heading", { name: "Waiting for Stripe" }),
           ),
         ).toExist();
         expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
+        // The test event verified, and is said apart: it never counts.
         s.expect(Locator.attr("data-slot", "test-explanation")).toHaveText(
           /Send a webhook from Stripe/,
         );
@@ -1038,12 +1038,163 @@ describe("a source's screen", () => {
           "Awaiting verification",
         );
         s.expect(Locator.attr("data-slot", "last-from-sender")).toBeAbsent();
+        expect(Scene.children(s.view, TestEventSection)).toHaveLength(1);
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "cli"),
             Locator.text("dh trigger stripe payment_intent.succeeded --local"),
           ),
         ).toExist();
+      }),
+  );
+
+  it.effect(
+    "with a secret and a test event the sender's read leaves out: still waiting, and the test said apart",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 1, verified: 1 },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          // `origin=sender`: the test event is not in it.
+          .loaded("recent", { items: [], next: null });
+        s.expect(Locator.attr("data-slot", "source-waiting")).toExist();
+        s.expect(Locator.attr("data-slot", "test-explanation")).toHaveText(
+          "Test events check your handler. Send a webhook from Stripe to finish setup.",
+        );
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Awaiting verification",
+        );
+      }),
+  );
+
+  // The journey reported: a provider connected by sign-in lands on
+  // `#test-event` with its endpoint registered and its secret set, and
+  // nothing from it yet. Nothing on the screen may tell the person to add
+  // the address at the provider, which would register a second endpoint.
+  it.effect(
+    "connected by sign-in, nothing from Polar yet: waiting leads, and nothing says to add a second endpoint",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("polar");
+        s.loaded(
+          "sources",
+          sources(
+            source("polar", {
+              verify: "polar",
+              secret: { ...sourceSecret("k7q2"), setBy: "durablehooks" },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          .loaded("recent", { items: [], next: null });
+        const waiting = Locator.attr("data-slot", "source-waiting");
+        s.expect(
+          Locator.inside(
+            waiting,
+            HtmlLocator.role("heading", { name: "Waiting for Polar" }),
+          ),
+        ).toExist();
+        s.expect(Locator.inside(waiting, HtmlLocator.role("status"))).toExist();
+        // Not the steps that connect a provider by hand.
+        s.expect(Locator.text("Connect Polar")).toBeAbsent();
+        s.expect(Locator.text("Add this address")).toBeAbsent();
+        s.expect(Locator.text("Add endpoint")).toBeAbsent();
+        s.expect(Locator.attr("data-step")).toBeAbsent();
+        // The address is said once, under the name.
+        s.expect(
+          Locator.text("https://in.acme.test/in/k3x9/polar"),
+        ).toHaveCount(1);
+        // What to check at Polar, folded, true whether it was connected by
+        // sign-in or by hand: where its endpoints are listed, never the
+        // control that adds one.
+        const checks = Locator.attr("data-slot", "sender-checks");
+        s.expect(
+          Locator.inside(checks, Locator.text("Check the endpoint at Polar")),
+        ).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-check", "endpoint"),
+            Locator.text("One endpoint at Polar sends to this address"),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-check", "endpoint"),
+            Locator.text("In Polar: Settings, Webhooks"),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-check", "secret"),
+            Locator.text("Its signing secret ends k7q2"),
+          ),
+        ).toExist();
+        // Nothing is waiting on a test event, which never counts.
+        s.expect(Locator.attr("data-slot", "test-explanation")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Awaiting verification",
+        );
+        // The test event is there, for the link to open.
+        expect(Scene.children(s.view, TestEventSection)).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "a webhook from before the secret was set is held: waiting, and checking it again leads",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        const before = new RequestListEntry({
+          ...request(1, {
+            receivedAt: DateTime.makeUnsafe("2026-11-27T10:30:00Z"),
+            held: true,
+            deliveries: { pending: 0, delivered: 0, failed: 0 },
+          }),
+          verification: verdict(failures.NoSecret),
+        });
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 1, failed: 1, held: 1 },
+              heldNow: { count: 1, more: false },
+              lastFailure: {
+                requestId: requestId(1),
+                at: DateTime.makeUnsafe("2026-11-27T10:30:00Z"),
+                reason: "NoSecret",
+                held: true,
+              },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [before], next: null })
+          .loaded("recent", { items: [before], next: null });
+        // Not failing: the secret came after it. Waiting, with it linked.
+        s.expect(Locator.attr("data-slot", "source-rejected")).toBeAbsent();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-waiting"),
+            Locator.text("Arrived before this secret was set"),
+          ),
+        ).toExist();
+        // What it holds comes straight after, with the way to release it.
+        const check = Scene.children(s.view, CheckHeldSection);
+        expect(check).toHaveLength(1);
+        expect(check[0]?.props).toMatchObject({ held: "1" });
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Held 1",
+        );
       }),
   );
 
@@ -1081,6 +1232,81 @@ describe("a source's screen", () => {
         s.expect(
           Locator.inside(newest, Locator.attr("data-verdict", "held")),
         ).toExist();
+        // Failing now, though the day's counts (a test event verified)
+        // would not say so: the sender's newest decides.
+        const rejected = Locator.attr("data-slot", "source-rejected");
+        s.expect(
+          Locator.inside(
+            rejected,
+            HtmlLocator.role("heading", { name: "Failing verification" }),
+          ),
+        ).toExist();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Failing",
+        );
+        s.expect(Locator.attr("data-slot", "source-waiting")).toBeAbsent();
+        // A secret could put it right: the way to the form, which opens.
+        s.expect(
+          Locator.inside(
+            rejected,
+            HtmlLocator.role("link", { name: "Roll secret" }),
+          ),
+        ).toHaveAttribute("href", "#secret");
+        // Its failures come straight after, with the way to release them.
+        s.expect(Locator.attr("data-slot", "source-failures")).toExist();
+      }),
+  );
+
+  it.effect(
+    "verified, with some held from before: releasing them leads, and the forms only setup needs are folded",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 3, verified: 1, failed: 2, held: 2 },
+              heldNow: { count: 2, more: false },
+            }),
+          ),
+        )
+          .loaded("failures", failedPage)
+          .loaded("recent", {
+            items: [
+              new RequestListEntry({
+                ...request(2),
+                verification: verdict(passed()),
+              }),
+            ],
+            next: null,
+          });
+        s.expect(Locator.attr("data-slot", "source-rejected")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-waiting")).toBeAbsent();
+        // Held first, then the verified newest and where it went.
+        const failuresCard = Locator.attr("data-slot", "source-failures");
+        const deliveryCard = Locator.attr("data-slot", "source-delivery");
+        s.expect(failuresCard).toExist();
+        s.expect(deliveryCard).toExist();
+        const [first, second] = Locator.all(
+          s.root,
+          Locator.attr("data-slot", /^source-(failures|delivery)$/),
+        ).map(Locator.textOf);
+        expect(first).toMatch(/^Failed verification/);
+        expect(second).toMatch(/^Last from Stripe/);
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Held 2",
+        );
+        const check = Scene.children(s.view, CheckHeldSection);
+        expect(check).toHaveLength(1);
+        expect(check[0]?.props).toMatchObject({ held: "2" });
+        // Nothing of setting it up leads a source that works: the forms
+        // fold away in their sections, and there is nothing to check.
+        expect(Scene.children(s.view, SecretSection)).toHaveLength(1);
+        expect(Scene.children(s.view, TestEventSection)).toHaveLength(1);
+        s.expect(Locator.attr("data-slot", "sender-checks")).toBeAbsent();
       }),
   );
 
@@ -1510,6 +1736,39 @@ describe("a source's secret", () => {
       }),
   );
 
+  it.effect(
+    "once set, its form is folded behind Roll secret, and a link to #secret opens it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SecretSectionNoDeps, {
+          ...props,
+          secret: sourceSecret(),
+        });
+        // The state is what shows: which, and when.
+        s.expect(Locator.text("9f2c")).toExist();
+        s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
+        s.expect(HtmlLocator.role("button", { name: "Remove" })).toBeAbsent();
+        s.expect(HtmlLocator.label("New signing secret")).toBeAbsent();
+        s.click(
+          HtmlLocator.role("button", { name: "Roll secret" }),
+        ).expectNone();
+        s.expect(Locator.attr("data-slot", "secret-form")).toExist();
+        s.expect(HtmlLocator.label("New signing secret")).toHaveAttribute(
+          "type",
+          "password",
+        );
+        s.click(HtmlLocator.role("button", { name: "Cancel" })).expectNone();
+        s.expect(Locator.attr("data-slot", "secret-form")).toBeAbsent();
+        // Followed from Connections' Set secret: open, and nothing set.
+        s.subscription(
+          'linked:"secret"',
+          SecretSectionMessage.LinkedSecret(),
+        ).expectNone();
+        s.expect(Locator.attr("data-slot", "secret-form")).toExist();
+        s.expect(Locator.attr("id", "secret")).toExist();
+      }),
+  );
+
   it.effect("removes it only once asked, and confirmed", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(SecretSectionNoDeps, {
@@ -1518,6 +1777,7 @@ describe("a source's secret", () => {
         pushed: false,
       });
       s.expect(Locator.text("Remove stripe's secret?")).toBeAbsent();
+      s.click(HtmlLocator.role("button", { name: "Roll secret" })).expectNone();
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
       s.expect(Locator.text("Remove stripe's secret?")).toExist();
       s.click(
@@ -1539,6 +1799,7 @@ describe("a source's secret", () => {
         pushed: false,
       });
       // A remove asked before the set began is not run while it runs.
+      s.click(HtmlLocator.role("button", { name: "Roll secret" })).expectNone();
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
       s.fire(Locator.attr("data-slot", "secret-form"), "submit", {
         entries: [["secret", "whsec_new"]],
@@ -1553,6 +1814,9 @@ describe("a source's secret", () => {
         SetSourceSecret,
         SecretSectionMessage.SucceededSetSecret({ summary }),
       );
+      // Set, the form folds again, and Remove with it.
+      s.expect(HtmlLocator.role("button", { name: "Remove" })).toBeAbsent();
+      s.click(HtmlLocator.role("button", { name: "Roll secret" })).expectNone();
       s.expect(HtmlLocator.role("button", { name: "Remove" })).toExist();
       // And a set is not run while a remove runs.
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
@@ -1578,6 +1842,43 @@ describe("sending a test event", () => {
     verify: source("stripe", { verify: "stripe" }).verify,
     pushed: false,
   };
+
+  it.effect(
+    "folded until asked: its head or a link to #test-event opens it, and opening sends nothing",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
+        const section = Locator.attr("data-slot", "send-test-event");
+        s.expect(section).toHaveAttribute("id", "test-event");
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "test-event-toggle"),
+            HtmlLocator.role("heading", { name: "Send test event" }),
+          ),
+        ).toExist();
+        // A custom body is folded again inside it.
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "custom-body"),
+            Locator.attr("name", "body"),
+          ),
+        ).toExist();
+        const story = yield* Story.make(TestEventSectionNoDeps, props);
+        expect(story.model.open).toBe(false);
+        // Where a provider's sign-in lands.
+        story
+          .subscription(
+            'linked:"test-event"',
+            TestEventSectionMessage.LinkedTestEvent(),
+          )
+          .expectNone();
+        expect(story.model.open).toBe(true);
+        story
+          .send(TestEventSectionMessage.ToggledTestEvent({ open: false }))
+          .expectNone();
+        expect(story.model.open).toBe(false);
+      }),
+  );
 
   it.effect(
     "offers the provider's events and the faults its scheme can fail",

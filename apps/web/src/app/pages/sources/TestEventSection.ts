@@ -23,6 +23,13 @@
  * trigger` sends. A source that does not verify takes no fault (there is
  * no check to fail), and `stale` only a scheme that signs a time.
  *
+ * It is folded until it is asked for: its head, **Send test event**,
+ * opens it, as does a link to `#test-event` (`Linked.ts`), where a
+ * provider's sign-in lands. Whether it is open is the Model's, so a link
+ * can open it; folded, it keeps what came back, and nothing is sent
+ * until its button is pressed. A custom body is folded inside it again,
+ * as few need one.
+ *
  * The form is read when it is sent, as every form here is; what came back
  * is kept until another is sent, and is not worth restoring with the page.
  */
@@ -38,8 +45,8 @@ import { DateTime, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { cn } from "#lib/cn";
 import { Button, buttonVariants } from "#ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
 import { Code } from "#ui/code";
+import { Disclosure, DisclosureSummary } from "#ui/disclosure";
 import { inputVariants } from "#ui/input";
 import { Hint, Label } from "#ui/label";
 import { InfoTip } from "#ui/tooltip";
@@ -60,6 +67,7 @@ import {
 import { AppRoute, href } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
+import { linked } from "./Linked.ts";
 
 /** What the event choice is when the provider has no fixtures. */
 export const sampleEvent = "sample";
@@ -155,6 +163,8 @@ export const TestEventSectionMessage = UiSchema.TaggedEnum({
     received: TestEventReceived,
   },
   FailedSendTestEvent: { message: Schema.String },
+  ToggledTestEvent: { open: Schema.Boolean },
+  LinkedTestEvent: {},
 });
 
 const decodeSource = Schema.decodeUnknownEffect(SourceName);
@@ -272,6 +282,8 @@ export const TestEventSectionNoDeps = Html.component({
     pushed: Schema.Boolean,
   }),
   model: Schema.Struct({
+    /** Unfolded: by its head, or by a link to `#test-event`. */
+    open: Schema.Boolean,
     /** The last event sent and what became of it, until another is sent. */
     sent: Schema.NullOr(
       Schema.Struct({ event: Schema.String, received: TestEventReceived }),
@@ -281,8 +293,13 @@ export const TestEventSectionNoDeps = Html.component({
   message: TestEventSectionMessage,
   restore: false,
 }).make({
-  init: () => ({ sent: null, error: null }),
+  init: () => ({ open: false, sent: null, error: null }),
+  subscriptions: () => [
+    linked("test-event", TestEventSectionMessage.LinkedTestEvent()),
+  ],
   update: {
+    ToggledTestEvent: ($, { open }) => $.evolve({ open }),
+    LinkedTestEvent: ($) => $.evolve({ open: true }),
     SubmittedTestEvent: ($, { event, fault, body }) =>
       $.evolve({ error: null }).run(
         SendTestEvent.make({
@@ -367,24 +384,30 @@ export const TestEventSectionNoDeps = Html.component({
         );
     };
 
-    return Card(h)
+    // Its head is the line that opens it; what came back is said in the
+    // head too, so a folded section still shows the last result.
+    return Disclosure(h, { variant: "card" })
       .attrs({ id: "test-event", "data-slot": "send-test-event" })
+      .open(model.open)
+      .on("toggle", ({ open }) =>
+        TestEventSectionMessage.ToggledTestEvent({ open }),
+      )
       .children(
-        CardHeader(h).children(
-          CardTitle(h).children("Send test event"),
-          // How it is sent, said only on asking: the form is the point.
-          InfoTip(h, {
-            key: "how",
-            props: {
-              text:
-                verify === null
-                  ? "Sent unsigned; its deliveries carry x-durablehooks-test: true"
-                  : "Signed with this source's secret; its deliveries carry x-durablehooks-test: true",
-              label: "How a test event is sent",
-            },
-          }),
-        ),
-        CardContent(h).children(
+        DisclosureSummary(h, { variant: "card" })
+          .attr("data-slot", "test-event-toggle")
+          .children(
+            h.h2.class(cn("text-sm font-semibold")).children("Send test event"),
+            h.span.class(cn("flex-1")),
+            model.sent !== null &&
+              !model.open &&
+              h.span
+                .class(cn("inline-flex items-center gap-1.5 text-xs"))
+                .children(
+                  VerdictMark(h, model.sent.received.verification),
+                  TestMark(h),
+                ),
+          ),
+        h.div.class(cn("p-4")).children(
           h.form
             .attr("data-slot", "test-event-form")
             .class(cn("flex flex-col gap-4"))
@@ -413,27 +436,31 @@ export const TestEventSectionNoDeps = Html.component({
                       ),
                     ),
                 ),
-              Label(h).children(
-                "Custom body (optional)",
-                h.textarea
-                  .class(
-                    inputVariants({
-                      class: cn("h-auto min-h-18 py-2 font-mono text-xs"),
-                    }),
-                  )
-                  .attrs({
-                    name: "body",
-                    rows: "3",
-                    spellcheck: "false",
-                    autocomplete: "off",
-                    placeholder: fixtures.length
-                      ? "Leave blank to use the selected event"
-                      : "Leave blank to send a sample",
-                  }),
-                Hint(h).children(
-                  "Replaces the body. Test events go to connected destinations and can cause real changes.",
+              // Few need their own body: folded, and read only when it is
+              // filled in. The browser keeps whether it is open.
+              Disclosure(h)
+                .attr("data-slot", "custom-body")
+                .children(
+                  DisclosureSummary(h).children("Custom body"),
+                  Label(h, { class: cn("mt-2") }).children(
+                    h.span.class(cn("sr-only")).children("Custom body"),
+                    h.textarea
+                      .class(
+                        inputVariants({
+                          class: cn("h-auto min-h-18 py-2 font-mono text-xs"),
+                        }),
+                      )
+                      .attrs({
+                        name: "body",
+                        rows: "3",
+                        spellcheck: "false",
+                        autocomplete: "off",
+                        placeholder: fixtures.length
+                          ? "Leave blank to use the selected event"
+                          : "Leave blank to send a sample",
+                      }),
+                  ),
                 ),
-              ),
               // The faults as one segmented row of radios, each a name; what
               // it does is its tooltip.
               faults.length > 0 &&
@@ -472,12 +499,29 @@ export const TestEventSectionNoDeps = Html.component({
                       ),
                     ),
                 ),
-              h.div.children(
-                Button(h, {
-                  loading: sending,
-                  props: { type: "submit" },
-                }).children(sending ? "Sending…" : "Send test event"),
-              ),
+              h.div
+                .class(cn("flex flex-wrap items-center gap-x-3 gap-y-1"))
+                .children(
+                  Button(h, {
+                    loading: sending,
+                    props: { type: "submit" },
+                  }).children(sending ? "Sending…" : "Send test event"),
+                  // Its deliveries are real: said where it is sent.
+                  Hint(h, { class: cn("mt-0") }).children(
+                    "Delivered to connected destinations",
+                  ),
+                  // How it is sent, said only on asking.
+                  InfoTip(h, {
+                    key: "how",
+                    props: {
+                      text:
+                        verify === null
+                          ? "Sent unsigned; its deliveries carry x-durablehooks-test: true and can cause real changes"
+                          : "Signed with this source's secret, so it checks your handler, not the provider's setup; its deliveries carry x-durablehooks-test: true and can cause real changes",
+                      label: "How a test event is sent",
+                    },
+                  }),
+                ),
             ),
           model.error !== null &&
             Hint(h, { tone: "destructive", class: cn("mt-2") })

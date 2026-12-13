@@ -110,9 +110,11 @@ browserJourney(
       );
       expect(replayOffered).toBe(false);
 
-      // Set secret leads to the source's screen.
+      // Set secret leads to the source's screen, which leads with the
+      // failure and the way to put it right, not with setup steps.
       yield* page.click('[data-slot=verification] a[href$="/sources/stripe"]');
-      yield* page.says("Connect Stripe", "20 seconds");
+      yield* page.says("Failing verification", "20 seconds");
+      yield* page.shows('[data-slot=source-rejected] a[href="#secret"]');
 
       // Back on the request, secrets are tested in the page: the wrong one
       // fails, and nothing is offered to set.
@@ -154,8 +156,11 @@ browserJourney(
       expect(delivered.count).toBe(1);
 
       // A test event, from the source's screen: verified, and delivered.
+      // Set up, the section is folded; its head opens it.
       yield* page.navigate(`${dashboard}/sources/stripe`);
-      yield* page.shows("[data-slot=test-event-form]", "20 seconds");
+      yield* page.shows("[data-slot=test-event-toggle]", "20 seconds");
+      expect(yield* page.visible("[data-slot=test-event-form]")).toBe(false);
+      yield* page.click("[data-slot=test-event-toggle]");
       yield* page.click("[data-slot=test-event-form] button[type=submit]");
       yield* page.says("Test event sent · 1 delivery", "20 seconds");
       const both = yield* acme.received(receiver, {
@@ -217,9 +222,11 @@ browserJourney(
       ).toBe(v1);
 
       // Override a built-in event with a custom body. The served bytes are signed and marked as a test.
+      // A link to #test-event opens the section, and sends nothing.
       const custom = '{"type":"custom.event","example":true}';
-      yield* page.navigate(`${dashboard}/sources/stripe`);
+      yield* page.navigate(`${dashboard}/sources/stripe#test-event`);
       yield* page.shows("[data-slot=test-event-form]", "20 seconds");
+      yield* page.click("[data-slot=custom-body] summary");
       yield* page.fill(
         "[data-slot=test-event-form] textarea[name=body]",
         custom,

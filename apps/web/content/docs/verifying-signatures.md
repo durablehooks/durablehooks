@@ -160,33 +160,44 @@ with the rest.
 ## Setting the secret
 
 Open **Connections**, then the source under **Sources**, to reach its
-screen. Until it is connected, **Connect Stripe** comes first, with what
+screen. What comes first depends on where setup stands.
+
+Until the source has a secret, **Connect Stripe** comes first, with what
 each step needs under it:
 
 1. **Add this address at Stripe**: the address, with a button to copy
    it, and where it goes at the provider (for Stripe, **In Stripe:
-   Developers, Webhooks, Add destination**).
+   Developers, Webhooks, Add destination**). Done once a webhook from
+   Stripe has reached it.
 2. **Set the signing secret**: paste the secret, named as the provider
    names it, under where the provider shows it, and choose **Set
    secret**. It is checked first: a secret the provider's scheme cannot
    use is refused, such as a Standard Webhooks secret that is not base64
    after `whsec_`.
-3. **Receive a verified webhook from Stripe**: the step waits for one,
-   or shows why the newest one from Stripe failed. Once one has
-   verified, the step stays done when a later one fails or arrives
-   while the check is off.
 
-Each step is marked done as the environment sees it happen, and once all
-three are, the steps go and the address sits under the source's name. A
-test event never marks a step done: Durablehooks signs it with the secret
-you set, so it passes whatever Stripe was given. **Last from Stripe**
-is the newest webhook Stripe sent, never a test event, with its verdict;
-it opens that request's timeline. Once it is verified, it also shows your
+Once it has a secret, and until a webhook from Stripe verifies with it,
+**Waiting for Stripe** comes first. A provider you connected with **Sign
+in with Polar** lands here, with its endpoint already registered. If
+nothing arrives, open **Check the endpoint at Stripe**: one endpoint
+there sends to the source's address, its signing secret ends with the
+last four shown, and Stripe has sent an event since. If an earlier
+webhook arrived before the secret was set, it is linked here, and any it
+held are listed under it with **Check N again**.
+
+If the newest webhook from Stripe fails with the secret you set,
+**Failing verification** comes first instead, with why, and **Roll
+secret** when a different secret would fix it.
+
+A test event never counts: Durablehooks signs it with the secret you
+set, so it passes whatever Stripe was given. **Last from Stripe** is the
+newest webhook Stripe sent, never a test event, with its verdict; it
+opens that request's timeline. Once it is verified, it also shows your
 app's response for each connected destination, and **Replay delivery**
 for one that failed. A response sent before you changed a destination's
 URL says **sent to a previous URL**.
 
-Once a secret is set, its card is beside the facts, to roll or remove.
+Once a secret is set, its card is beside the facts: which secret and
+when, with **Roll secret** to change or remove it.
 
 A provider's secret is never shown again, here or anywhere: the screen
 shows only its last four characters and when it was set (**Ending 9f2c ·
@@ -309,8 +320,8 @@ by the provider's own event id, such as Stripe's `evt_...`.
 
 When a provider gives you a new secret but goes on signing with the old
 one for a while, set the new one and keep accepting the old. Once a
-source has a secret, its card offers **New signing secret** and **Keep
-old secret**: **Don't keep**, **1 hour**, **1 day**, or **7 days**, the
+source has a secret, **Roll secret** on its card offers **New signing
+secret** and **Keep old secret**: **Don't keep**, **1 hour**, **1 day**, or **7 days**, the
 most. Choose **Roll secret**. Meanwhile a webhook signed with either
 passes, and the card says until when the old one is accepted.
 
@@ -340,11 +351,13 @@ your own sets it in `timestamp`.
 
 ## Sending a test event
 
-**Send test event** on a source's screen sends a webhook that Durablehooks
-signs with the source's own secret, as its provider would, so you can see
-the whole path work with nothing set up at the provider. It is offered once
-the source has a secret to sign with, and it is marked **Test** wherever
-it is shown. For Stripe,
+**Send test event** on a source's screen opens a form that sends a
+webhook Durablehooks signs with the source's own secret, as its provider
+would, so you can see the whole path work with nothing set up at the
+provider. It is offered once the source has a secret to sign with, and it
+is marked **Test** wherever it is shown. Its deliveries are real: your
+connected destinations receive it. **Custom body** replaces the event's
+body with your own. For Stripe,
 GitHub, Polar and Shopify choose one of their events under **Event**: each is
 built with fresh identifiers, as that provider shapes it. Any other
 source is sent a small sample.

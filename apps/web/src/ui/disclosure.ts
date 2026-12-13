@@ -50,12 +50,14 @@ export const DisclosureSummary = <Msg>(
       ),
     )
     .children(
-      // Last in the row whatever the caller adds after it.
+      // Last in the row whatever the caller adds after it. It turns with
+      // its own `details` alone: `group-open` would turn one folded inside
+      // another that is open.
       h.span
         .attr("aria-hidden", "true")
         .class(
           cn(
-            "order-last shrink-0 text-muted-foreground transition-transform group-open:rotate-180",
+            "order-last shrink-0 text-muted-foreground transition-transform [[open]>summary>&]:rotate-180",
           ),
         )
         .children(Icons.Down(h)),

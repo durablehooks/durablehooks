@@ -507,18 +507,29 @@ describe("a source", () => {
     const configured = SourceSetup.standing(set);
     expect(configured.label).toBe("Enforced");
     expect(
-      SourceSetup.standingWhileSetUp(configured, SourceSetup.steps(set, [])),
-    ).toEqual({ tone: "none", label: "Awaiting verification", fix: null });
+      SourceSetup.standingWhileSetUp(configured, SourceSetup.progress(set, [])),
+    ).toEqual({ tone: "warning", label: "Awaiting verification", fix: null });
     // An unresolved request query cannot prove verification.
     expect(SourceSetup.standingWhileSetUp(configured, undefined)).toBe(
       configured,
     );
-    const proof = SourceSetup.steps(set, [
+    const proof = SourceSetup.progress(set, [
       request(1, { verification: verdict(passed()) }),
     ]);
     expect(SourceSetup.standingWhileSetUp(configured, proof).label).toBe(
       "Verified",
     );
+    // The sender failing with the secret in force is failing, though the
+    // day's counts (a test event verified) leave the policy unalarmed.
+    const failing = SourceSetup.progress(set, [
+      request(3, { verification: verdict(passed()), test: true }),
+      request(2, { verification: verdict(failures.NoMatch) }),
+    ]);
+    expect(SourceSetup.standingWhileSetUp(configured, failing)).toEqual({
+      tone: "destructive",
+      label: "Failing",
+      fix: "open",
+    });
     // Something to put right is said as it is.
     const unsecured = SourceSetup.standing(
       source("stripe", { verify: "stripe" }),
@@ -526,9 +537,166 @@ describe("a source", () => {
     expect(
       SourceSetup.standingWhileSetUp(
         unsecured,
-        SourceSetup.steps(source("stripe", { verify: "stripe" }), []),
+        SourceSetup.progress(source("stripe", { verify: "stripe" }), []),
       ),
     ).toBe(unsecured);
+  });
+
+  describe("where its setup stands, from the sender's newest", () => {
+    const stripe = source("stripe", { verify: "stripe" });
+    // Set at 11:00; the fixtures' requests arrive at 11:59.
+    const set = source("stripe", { verify: "stripe", secret: sourceSecret() });
+    const before = (overrides: Partial<RequestListEntry>) =>
+      request(9, {
+        receivedAt: DateTime.makeUnsafe("2026-11-27T10:30:00Z"),
+        ...overrides,
+      });
+    const generated = request(3, {
+      verification: verdict(passed()),
+      test: true,
+    });
+    const verified = request(2, { verification: verdict(passed()) });
+    const failed = request(1, { verification: verdict(failures.NoMatch) });
+    const unchecked = request(4, { verification: null });
+    const tagOf = (
+      overview: ReturnType<typeof source>,
+      recent: ReadonlyArray<RequestListEntry>,
+    ): ReadonlyArray<unknown> => {
+      const progress = SourceSetup.progress(overview, recent);
+      switch (progress._tag) {
+        case "NeedsSecret":
+          return [progress._tag, progress.arrived];
+        case "Waiting":
+          return [progress._tag, progress.earlier?.id ?? null, progress.tests];
+        case "Rejected":
+          return [progress._tag, progress.newest.id, progress.verifiedBefore];
+        case "Verified":
+          return [progress._tag, progress.newest.id, progress.proven];
+      }
+    };
+
+    test.each<
+      [
+        string,
+        ReturnType<typeof source>,
+        ReadonlyArray<RequestListEntry>,
+        ReadonlyArray<unknown>,
+      ]
+    >([
+      ["no secret, nothing yet", stripe, [], ["NeedsSecret", false]],
+      [
+        "no secret, the sender arrived",
+        stripe,
+        [failed],
+        ["NeedsSecret", true],
+      ],
+      // The journey reported: connected by sign-in, nothing from it yet.
+      ["a secret, nothing yet", set, [], ["Waiting", null, false]],
+      ["a secret, only test events", set, [generated], ["Waiting", null, true]],
+      // As the sender's read gives it: test events left out, and only the
+      // day's count says one came.
+      [
+        "a secret, a test event counted but not read",
+        source("stripe", {
+          verify: "stripe",
+          secret: sourceSecret(),
+          counts: { received: 1, verified: 1 },
+        }),
+        [],
+        ["Waiting", null, true],
+      ],
+      [
+        "a secret set after the newest failed",
+        set,
+        [before({ verification: verdict(failures.NoSecret) })],
+        ["Waiting", requestId(9), false],
+      ],
+      [
+        "failing with the secret in force",
+        set,
+        [generated, failed],
+        ["Rejected", requestId(1), false],
+      ],
+      [
+        "failing after one verified",
+        set,
+        [failed, verified],
+        ["Rejected", requestId(1), true],
+      ],
+      ["verified", set, [verified], ["Verified", requestId(2), true]],
+      [
+        "not checked since one verified",
+        set,
+        [unchecked, verified],
+        ["Verified", requestId(4), false],
+      ],
+      [
+        "only one not checked",
+        set,
+        [unchecked],
+        ["Waiting", requestId(4), false],
+      ],
+    ])("%s", (_, overview, recent, expected) => {
+      expect(tagOf(overview, recent)).toEqual(expected);
+      expect(SourceSetup.setUp(SourceSetup.progress(overview, recent))).toBe(
+        expected[0] === "Verified",
+      );
+    });
+
+    test("is never read from how a person arrived: a secret set by Durablehooks waits like any other", () => {
+      const connected = source("polar", {
+        verify: "polar",
+        secret: { ...sourceSecret(), setBy: "durablehooks" },
+      });
+      expect(SourceSetup.progress(connected, [])._tag).toBe("Waiting");
+    });
+  });
+
+  test("the checks at the provider never tell a person to add an endpoint", () => {
+    const polar = source("polar", {
+      verify: "polar",
+      secret: sourceSecret("k7q2"),
+    });
+    const checks = SourceSetup.senderChecks(polar.verify, sourceSecret("k7q2"));
+    expect(checks).toEqual([
+      {
+        id: "endpoint",
+        title: "One endpoint at Polar sends to this address",
+        detail: "In Polar: Settings, Webhooks",
+      },
+      {
+        id: "secret",
+        title: "Its signing secret ends k7q2",
+        detail:
+          "In Polar: Settings, Webhooks, select your endpoint, Copy Secret",
+      },
+      {
+        id: "event",
+        title: "Polar has sent an event to it",
+        detail: undefined,
+      },
+    ]);
+    for (const check of checks) {
+      expect(`${check.title} ${check.detail ?? ""}`).not.toMatch(
+        /\b(Add|Create)\b/,
+      );
+    }
+  });
+
+  test.each([
+    ["stripe", "In Stripe: Developers, Webhooks"],
+    ["polar", "In Polar: Settings, Webhooks"],
+    ["shopify", "In Shopify: Settings, Notifications, Webhooks"],
+    [
+      "github",
+      "In GitHub: the repository's or organization's Settings, Webhooks",
+    ],
+    ["gitlab", "In GitLab: the project's or group's Settings, Webhooks"],
+    ["svix", "In Svix: the sender's webhooks portal"],
+  ])("where %s lists its endpoints", (name, where) => {
+    expect(
+      SourceSetup.endpointsWhere(source(name, { verify: name }).verify),
+    ).toBe(where);
   });
 
   test.each([

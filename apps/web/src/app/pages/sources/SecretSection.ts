@@ -19,6 +19,12 @@
  * its own, the step's title for its heading, and where the provider shows
  * the secret said under it, since a person needs it to act.
  *
+ * Once one is set, the form folds away behind **Roll secret**, beside its
+ * state, so the screen of a source that works is not led by a form that
+ * replaces its secret, and **Remove** is only inside it. A link to
+ * `#secret` (Connections' **Set secret**, a request's) opens it
+ * (`Linked.ts`); opening it shows no secret and changes none.
+ *
  * The API's refusals are said plainly: a secret the source's scheme cannot
  * use (`InvalidSecret`), or one secret too many accepted at once
  * (`TooManySecrets`), with what to do instead (`services/Failure.ts`).
@@ -63,6 +69,7 @@ import { typedProblem } from "../../domain/TrySecret.ts";
 import { unlessPushed, VerificationTag } from "../../queries/tags.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
+import { linked } from "./Linked.ts";
 
 /** The secret as typed: redacted wherever it travels. */
 const TypedSecret = Schema.Redacted(Schema.String);
@@ -77,6 +84,9 @@ export const SecretSectionMessage = UiSchema.TaggedEnum({
   CompletedRemoveSecret: { message: Schema.NullOr(Schema.String) },
   ClickedDismissSet: {},
   ClickedRefreshVerification: {},
+  ClickedRollSecret: {},
+  ClickedCancelRoll: {},
+  LinkedSecret: {},
 });
 
 /** Retry just the read if the live update after setup is delayed. */
@@ -240,6 +250,8 @@ export const SecretSectionNoDeps = Html.component({
     /** What the last set or remove came to, until it is dismissed. */
     done: Schema.NullOr(Done),
     error: Schema.NullOr(Schema.String),
+    /** The form that rolls a set secret is unfolded. */
+    open: Schema.Boolean,
     /** The question before a remove is open. */
     removing: Schema.Boolean,
     /**
@@ -257,9 +269,15 @@ export const SecretSectionNoDeps = Html.component({
     done: null,
     error: null,
     removing: false,
+    open: false,
     busy: null,
   }),
+  subscriptions: () => [linked("secret", SecretSectionMessage.LinkedSecret())],
   update: {
+    ClickedRollSecret: ($) => $.evolve({ open: true, done: null }),
+    // A remove under way finishes, and says so, folded or not.
+    ClickedCancelRoll: ($) => $.evolve({ open: false, error: null }),
+    LinkedSecret: ($) => $.evolve({ open: true }),
     ClickedRefreshVerification: ($) => $.run(RefreshVerification.make()),
     SubmittedSecretForm: ($, { secret, keepSeconds }) => {
       if (
@@ -287,6 +305,7 @@ export const SecretSectionNoDeps = Html.component({
         done: setOf(summary, $.props.verify !== null),
         error: null,
         busy: null,
+        open: false,
       }),
     FailedSetSecret: ($, { message }) =>
       $.evolve({ error: message, busy: null }),
@@ -311,6 +330,7 @@ export const SecretSectionNoDeps = Html.component({
         error: message,
         done: message === null ? { _tag: "Removed" as const } : null,
         busy: null,
+        open: message === null ? false : $.model.open,
       }),
     ClickedDismissSet: ($) => $.evolve({ done: null }),
   },
@@ -323,6 +343,9 @@ export const SecretSectionNoDeps = Html.component({
     const removingNow = model.busy === "removing";
     const rolling = secret !== null;
     const embedded = h.props.embedded === true;
+    // A set secret's form is folded until asked for; a set or remove
+    // under way keeps it open, so its progress shows.
+    const folded = rolling && !embedded && !model.open && model.busy === null;
 
     // Which secret, by its last four, and when it was set; who set it is
     // said on hover, beside the moment. With none, the form is the whole
@@ -357,7 +380,11 @@ export const SecretSectionNoDeps = Html.component({
       // Keyed by a count, never by the secret: a key is part of the
       // instance's path, which the devtools show.
       .key(`secret-form:${model.secretsSet}`)
-      .attrs({ "data-slot": "secret-form", autocomplete: "off" })
+      .attrs({
+        id: "source-secret-form",
+        "data-slot": "secret-form",
+        autocomplete: "off",
+      })
       .class(cn("flex flex-col gap-3"))
       .on("submit", ({ entries }) =>
         SecretSectionMessage.SubmittedSecretForm({
@@ -443,6 +470,13 @@ export const SecretSectionNoDeps = Html.component({
             setting ? "Saving…" : rolling ? "Roll secret" : "Set secret",
           ),
           rolling &&
+            model.busy === null &&
+            Button(h, {
+              variant: "ghost",
+              onPress: SecretSectionMessage.ClickedCancelRoll(),
+            }).children("Cancel"),
+          h.span.class(cn("flex-1")),
+          rolling &&
             model.busy !== "setting" &&
             Button(h, {
               variant: "destructive-outline",
@@ -452,8 +486,21 @@ export const SecretSectionNoDeps = Html.component({
         ),
       );
 
+    // Folded: the way to the form, beside the state it would change.
+    const roll = Button(h, {
+      variant: "outline",
+      size: "sm",
+      onPress: SecretSectionMessage.ClickedRollSecret(),
+    })
+      .attrs({ "data-slot": "roll-secret", "aria-expanded": "false" })
+      .children("Roll secret");
+
     const content = [
-      state,
+      folded
+        ? h.div
+            .class(cn("flex flex-wrap items-center justify-between gap-2"))
+            .children(state, roll)
+        : state,
       model.done !== null &&
         Banner(h, {
           variant: "success",
@@ -469,7 +516,7 @@ export const SecretSectionNoDeps = Html.component({
               onPress: SecretSectionMessage.ClickedDismissSet(),
             }).children("Done"),
           ),
-      form,
+      !folded && form,
       model.error !== null &&
         Hint(h, { tone: "destructive" })
           .attr("role", "alert")
