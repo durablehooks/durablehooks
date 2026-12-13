@@ -528,6 +528,95 @@ export const billingReplayDue = (): Timeline => {
   });
 };
 
+/** When billing's retry was replayed or attempted in the cases below: `now`. */
+export const retryReplayedAt = 6 * M;
+
+/**
+ * `retrying` with billing's third attempt answered `answer` at
+ * `retryReplayedAt`, after `before`: delivered on a 2xx, else pending again
+ * with its next retry a minute later. Without an answer, its attempt is
+ * still due then.
+ */
+const billingRetried = (
+  before: ReadonlyArray<Step>,
+  answer: number | undefined,
+): Timeline => {
+  const timeline = retrying();
+  const start = retryReplayedAt + 20;
+  const end = start + 85;
+  const delivered = answer !== undefined && answer >= 200 && answer < 300;
+  return new Timeline({
+    request: timeline.request,
+    stages: timeline.stages.map((stage) =>
+      stage._tag === "Deliver" && delivered
+        ? { ...stage, state: "done" as const, delivered: 3, pending: 0 }
+        : stage,
+    ),
+    lanes: timeline.lanes.map((each) =>
+      each.destination === "billing"
+        ? {
+            ...each,
+            status: delivered ? ("delivered" as const) : ("pending" as const),
+            attempts: answer === undefined ? 2 : 3,
+            steps: [
+              ...each.steps.slice(0, 3),
+              ...before,
+              ...(answer === undefined
+                ? [{ _tag: "Next" as const, at: at(retryReplayedAt) }]
+                : [
+                    attempt(2, 3, start, 85, answer),
+                    ...(delivered
+                      ? []
+                      : [
+                          retry(end, end + M),
+                          { _tag: "Next" as const, at: at(end + M) },
+                        ]),
+                  ]),
+            ],
+          }
+        : each,
+    ),
+  });
+};
+
+/**
+ * `retrying` once Sam replayed billing's retry before it was due:
+ * reopened, so the lane has the replay, then its attempt still due, or,
+ * with `answer`, that attempt as it answered.
+ */
+export const retryingReplayed = (answer?: number): Timeline =>
+  billingRetried(
+    [
+      retry(30_996, retryReplayedAt),
+      { _tag: "Replayed", at: at(retryReplayedAt), by: sam },
+    ],
+    answer,
+  );
+
+/**
+ * `retrying` with billing's retry due a minute before `now` and not yet
+ * made: a replay finds it owed, and stores nothing. With `answer`, the
+ * attempt then made, with no replay on the lane.
+ */
+export const retryDue = (answer?: number): Timeline =>
+  answer === undefined
+    ? new Timeline({
+        ...retrying(),
+        lanes: retrying().lanes.map((each) =>
+          each.destination === "billing"
+            ? {
+                ...each,
+                steps: [
+                  ...each.steps.slice(0, 3),
+                  retry(30_996, 5 * M),
+                  { _tag: "Next", at: at(5 * M) },
+                ],
+              }
+            : each,
+        ),
+      })
+    : billingRetried([retry(30_996, 5 * M)], answer);
+
 /**
  * A request routed to billing, failed, and to a machine's destination
  * nobody took, cancelled: a delivery with no attempt beside another's
@@ -768,6 +857,25 @@ export const billingReplayAnswered = () =>
         status: 200,
         contentType: "application/json",
         bodyExcerpt: bytes('{"received":true}'),
+      }),
+    }),
+    sent: sentVerified,
+  });
+
+/** Billing's third attempt whole, made at `retryReplayedAt`. */
+export const billingRetryAnswered = (status: number) =>
+  new AttemptDetail({
+    attempt: new Attempt({
+      id: attemptId(2, 3),
+      deliveryId: deliveryId(2),
+      number: 3,
+      url: urls[2] ?? null,
+      startedAt: at(retryReplayedAt + 20),
+      durationMillis: 85,
+      outcome: new Responded({
+        status,
+        contentType: "application/json",
+        bodyExcerpt: bytes("{}"),
       }),
     }),
     sent: sentVerified,

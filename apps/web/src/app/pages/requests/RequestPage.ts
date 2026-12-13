@@ -62,11 +62,12 @@
  * its attempts is shown) asks first, as Replay request does, naming the
  * environment and the destination (`replayDeliveryAsked`). A delivery
  * being replayed is not sent again until its replay is answered
- * (`replayingDeliveries`), nor, if it was settled, until the timeline
- * read shows that replay and its attempt (`replayedUnread`): the failure
- * still shown after the answer, or the lane pending with the replay's
- * attempt due, is not what the delivery may now be, and a press on it
- * would send it again, unasked, where it may be delivered. Once sent,
+ * (`replayingDeliveries`), nor until the timeline read shows that replay
+ * and its attempt (`replayedUnread`): the failure still shown after the
+ * answer, or the lane pending with the replay's attempt due, is not what
+ * the delivery may now be, and a press on it would send it again,
+ * unasked, where it may be delivered. One pending, which a replay may
+ * store nothing for, waits instead for an attempt more. Once sent,
  * the page follows that delivery
  * (`followed`): its latest attempt stays the one shown, where focus is,
  * even when another delivery's failure would now be the first thing
@@ -392,6 +393,15 @@ export class CheckRequest extends Command.Service<CheckRequest>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
+/** The countdown's clock, or the page's, whichever is later. */
+const nowOf = (
+  props: { readonly now: DateTime.Utc },
+  model: { readonly clock: DateTime.Utc | null },
+): DateTime.Utc =>
+  model.clock !== null && DateTime.isGreaterThan(model.clock, props.now)
+    ? model.clock
+    : props.now;
+
 /** A command's arguments, on the request shown. */
 const onThis = (props: {
   readonly route: {
@@ -473,6 +483,7 @@ const replaySent = (
     readonly replayedUnread: ReadonlyArray<Unread>;
   },
   lane: Lane,
+  now: DateTime.Utc,
 ) => ({
   fields: {
     deliveryError: null,
@@ -483,12 +494,13 @@ const replaySent = (
       ...model.replayedUnread.filter(
         (each) => each.deliveryId !== lane.deliveryId,
       ),
-      // A settled delivery's replay always reopens it, so the timeline
-      // comes to show it. A pending one's may store nothing (it is owed,
-      // or being sent already), so there is nothing to wait for.
-      ...(lane.status === "pending"
-        ? []
-        : [{ deliveryId: lane.deliveryId, after: lastReplayed(lane) }]),
+      {
+        deliveryId: lane.deliveryId,
+        after: lastReplayed(lane),
+        ...(lane.status === "pending"
+          ? { pending: { attempts: lane.attempts, due: dueAt(lane, now) } }
+          : {}),
+      },
     ],
   },
   clearAddress:
@@ -499,15 +511,50 @@ const replaySent = (
 });
 
 /**
- * A settled delivery replayed here whose outcome the timeline read does
- * not show yet (`stillUnread`).
+ * A delivery replayed here whose outcome the timeline read does not show
+ * yet (`stillUnread`).
  */
 const Unread = Schema.Struct({
   deliveryId: DeliveryId,
   /** The lane's last replay when it was sent, if it had one. */
   after: Schema.NullOr(Schema.DateTimeUtc),
+  /**
+   * Its lane when it was sent, if pending: how many attempts it had, and
+   * whether its next attempt was due (`dueAt`), so its replay may store
+   * nothing (it is owed, or being sent already) and no replay is to come.
+   */
+  pending: Schema.optionalKey(
+    Schema.Struct({ attempts: Schema.Int, due: Schema.Boolean }),
+  ),
 });
 type Unread = typeof Unread.Type;
+
+/**
+ * Whether a pending lane's next attempt is due at `now`, so a replay
+ * finds it owed (or being sent) and stores nothing. One counting down to
+ * a retry, sent by the dispatcher (`Next`) or waiting for a machine from
+ * then (`Waited`), is reopened by a replay, which the timeline comes to
+ * show. A pause says nothing of when, and holds every attempt back, so a
+ * paused one counts as due.
+ */
+const dueAt = (lane: Lane, now: DateTime.Utc): boolean => {
+  const last = lane.steps.at(-1);
+  const from =
+    last?._tag === "Next"
+      ? last.at
+      : last?._tag === "Waited" && last.to === null && last.reason === "machine"
+        ? last.from
+        : undefined;
+  return from === undefined || !DateTime.isGreaterThan(from, now);
+};
+
+/** Whether a pending lane waits on a machine or a pause, not its attempt. */
+const waitsElsewhere = (lane: Lane): boolean => {
+  const last = lane.steps.at(-1);
+  return (
+    lane.status === "pending" && last?._tag === "Waited" && last.to === null
+  );
+};
 
 /** Where a lane was last replayed: the step's place and when. */
 const lastReplay = (
@@ -533,6 +580,13 @@ const lastReplayed = (lane: Lane): DateTime.Utc | null =>
  * pending as it would just before that attempt delivers it, and a press
  * then could send it again, unasked. One whose lane the read no longer
  * has is let go, as there is nothing of it to press.
+ *
+ * One pending when sent is read too once its lane has an attempt more
+ * than it had, or is settled: its replay may never show, as one owed or
+ * being sent stores nothing. Until then the lane still says the retry it
+ * was replayed from, whose attempt may have delivered it already. One
+ * that was due, and so stored nothing, is read as well once it waits on a
+ * machine or a pause, which may be for as long as an hour.
  */
 const stillUnread = (
   timeline: TimelineData,
@@ -543,6 +597,14 @@ const stillUnread = (
       (one) => one.deliveryId === each.deliveryId,
     );
     if (lane === undefined) return false;
+    if (
+      each.pending !== undefined &&
+      (lane.status !== "pending" ||
+        lane.attempts > each.pending.attempts ||
+        (each.pending.due && waitsElsewhere(lane)))
+    ) {
+      return false;
+    }
     const replay = lastReplay(lane);
     if (
       replay === undefined ||
@@ -671,7 +733,7 @@ export const RequestPageNoDeps = Html.component({
      */
     replayingDeliveries: Schema.Array(DeliveryId),
     /**
-     * Settled deliveries replayed here whose replay, and its attempt, the
+     * Deliveries replayed here whose replay, and its attempt, the
      * timeline read does not show yet (`stillUnread`): Replay delivery on
      * one asks nothing and sends nothing until it does, as what is still
      * shown is not what it now is.
@@ -810,7 +872,7 @@ export const RequestPageNoDeps = Html.component({
           },
         });
       }
-      const sent = replaySent($.props, $.model, lane);
+      const sent = replaySent($.props, $.model, lane, nowOf($.props, $.model));
       const step = $.evolve(sent.fields).run(
         replayDelivery(onThis($.props), deliveryId),
       );
@@ -841,7 +903,7 @@ export const RequestPageNoDeps = Html.component({
       if (lane === undefined || holding($.model, lane.deliveryId)) {
         return $.evolve({ replayDeliveryAsked: null });
       }
-      const sent = replaySent($.props, $.model, lane);
+      const sent = replaySent($.props, $.model, lane, nowOf($.props, $.model));
       const step = $.evolve({ ...sent.fields, replayDeliveryAsked: null }).run(
         replayDelivery(onThis($.props), lane.deliveryId),
       );
@@ -995,11 +1057,7 @@ export const RequestPageNoDeps = Html.component({
     const connections = href(
       AppRoute.Connections({ params: { environmentId } }),
     );
-    // The countdown's clock, or the page's, whichever is later.
-    const now =
-      model.clock !== null && DateTime.isGreaterThan(model.clock, h.props.now)
-        ? model.clock
-        : h.props.now;
+    const now = nowOf(h.props, model);
     const timeline = timelineOf(h.queries.timeline);
     // Its own page's address, to open on what is shown here: what was
     // chosen, else what the delivery it follows shows (the row it was

@@ -51,8 +51,10 @@ import { chip, choicesOf } from "../ui/chips.ts";
 import {
   attemptId,
   billingAnswered,
+  billingRetryAnswered,
   failedToBilling,
   retrying as retryingTimeline,
+  retryingReplayed,
   unrouted,
 } from "./timelines.ts";
 
@@ -549,7 +551,15 @@ describe("RequestPage", () => {
             deliveryId: deliveryId(2),
           }),
         );
+        s.expect(HtmlLocator.role("alert")).toBeAbsent();
+        // Brought forward, its attempt may deliver it while a read still
+        // says the retry: held until one shows that attempt.
         s.loaded("timeline", retryingTimeline());
+        s.expect(toBilling).toHaveAttribute("data-loading");
+        s.loaded("timeline", retryingReplayed(503)).loaded(
+          "attempt",
+          billingRetryAnswered(503),
+        );
         s.expect(HtmlLocator.role("alert")).toBeAbsent();
         s.expect(toBilling).toHaveAttribute("data-loading", false);
       }),

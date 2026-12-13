@@ -37,6 +37,7 @@ import {
   billingReplayDue,
   billingReplayedCiFailed,
   billingReplayedTwice,
+  billingRetryAnswered,
   cancelled,
   checkedTimeline,
   failedBesideMachineCancelled,
@@ -47,7 +48,9 @@ import {
   machine,
   machineCancelled,
   members,
+  retryDue,
   retrying,
+  retryingReplayed,
   shopifyRequest,
   timedOut,
   unrouted,
@@ -952,22 +955,196 @@ describe("replaying one of two failed deliveries", () => {
   );
 
   it.effect(
-    "a pending delivery's replay, which may change nothing it shows, is pressable again once answered",
+    "a retry replayed before it is due is held while the read says the retry, then a delivered one asks",
     () =>
       Effect.gen(function* () {
+        // The replay brings the retry forward and its attempt delivers it,
+        // while the read still says the 500 and the countdown.
         const s = yield* open(retrying());
         s.loaded("attempt", billingAnswered());
-        const replay = HtmlLocator.role("button", {
-          name: "Replay delivery to billing",
-        });
-        s.click(replay).expectExact(ReplayDelivery);
+        s.click(replayBilling).expectExact(ReplayDelivery);
         s.resolve(
           ReplayDelivery,
           RequestPageMessage.SucceededReplayDelivery({
             deliveryId: deliveryId(2),
           }),
         );
-        s.expect(replay).toHaveAttribute("data-loading", false);
+        s.expect(replayBilling).toHaveAttribute("data-loading");
+        s.click(replayBilling).expectIgnored();
+        expect(s.pending).toHaveLength(0);
+
+        // A read from before the replay changes nothing, nor one of the
+        // replay with its attempt still due.
+        s.loaded("timeline", retrying());
+        s.click(replayBilling).expectIgnored();
+        s.loaded("timeline", retryingReplayed());
+        s.expect(replayBilling).toHaveAttribute("data-loading");
+        s.click(replayBilling).expectIgnored();
+        expect(s.pending).toHaveLength(0);
+
+        // Read with its attempt, delivered: another asks first.
+        s.loaded("timeline", retryingReplayed(204)).loaded(
+          "attempt",
+          billingRetryAnswered(204),
+        );
+        s.expect(attemptCard).toHaveText(/Attempt 3 of 3 to billing/);
+        s.expect(replayBilling).toHaveAttribute("data-loading", false);
+        s.click(replayBilling).expectNone();
+        s.expect(HtmlLocator.role("alertdialog")).toExist();
+      }),
+  );
+
+  it.effect(
+    "a retry replayed early that fails again is pressable again once read, and one press sends once",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(retrying());
+        s.loaded("attempt", billingAnswered());
+        s.click(replayBilling).expectExact(ReplayDelivery);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+        s.loaded("timeline", retryingReplayed(503)).loaded(
+          "attempt",
+          billingRetryAnswered(503),
+        );
+        s.expect(replayBilling).toHaveAttribute("data-loading", false);
+        s.click(replayBilling).expectExact(ReplayDelivery);
+        expect(s.pending).toHaveLength(1);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+        // Held again, by the read it was sent from.
+        s.expect(replayBilling).toHaveAttribute("data-loading");
+        s.click(replayBilling).expectIgnored();
+        expect(s.pending).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "a replay of a retry already due, which stores nothing, is held until a read shows its attempt",
+    () =>
+      Effect.gen(function* () {
+        // Owed, or being sent: no replay is stored to wait for, and the
+        // attempt it was owed may deliver it.
+        const s = yield* open(retryDue());
+        s.loaded("attempt", billingAnswered());
+        s.click(replayBilling).expectExact(ReplayDelivery);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+        s.loaded("timeline", retryDue());
+        s.expect(replayBilling).toHaveAttribute("data-loading");
+        s.click(replayBilling).expectIgnored();
+        expect(s.pending).toHaveLength(0);
+
+        // Its attempt, with no replay on the lane, is enough.
+        s.loaded("timeline", retryDue(204)).loaded(
+          "attempt",
+          billingRetryAnswered(204),
+        );
+        s.expect(replayBilling).toHaveAttribute("data-loading", false);
+        s.click(replayBilling).expectNone();
+        s.expect(HtmlLocator.role("alertdialog")).toExist();
+      }),
+  );
+
+  it.effect(
+    "a replay of a pending delivery is let go once it waits on a pause or a machine, a replay of its retry only once that shows",
+    () =>
+      Effect.gen(function* () {
+        const pausedFrom = (timeline: Timeline, replayed: boolean) =>
+          withBilling(timeline, (lane) => ({
+            ...lane,
+            steps: [
+              ...lane.steps.filter((step) => step._tag !== "Next"),
+              ...(replayed
+                ? [{ _tag: "Replayed" as const, at: now, by: null }]
+                : []),
+              { _tag: "Waited", reason: "paused", from: now, to: null },
+            ],
+          }));
+        const machineFrom = (from: DateTime.Utc) =>
+          withBilling(retrying(), (lane) => ({
+            ...lane,
+            via: "listen" as const,
+            steps: [
+              ...lane.steps.slice(0, 3),
+              { _tag: "Waited", reason: "machine", from, to: null },
+            ],
+          }));
+        const press = RequestPageMessage.ClickedReplayDelivery({
+          deliveryId: deliveryId(2),
+        });
+        const replayedOn = (timeline: Timeline) =>
+          Effect.gen(function* () {
+            const story = yield* Story.make(RequestPageNoDeps, props());
+            story
+              .loaded("request", checkedRequest(verdict(passed())))
+              .loaded("timeline", timeline)
+              .keepPending("attempt");
+            story.send(press).expectExact(ReplayDelivery);
+            story.resolve(
+              ReplayDelivery,
+              RequestPageMessage.SucceededReplayDelivery({
+                deliveryId: deliveryId(2),
+              }),
+            );
+            return story;
+          });
+
+        // Due, it stores nothing: a pause or a machine, which may last an
+        // hour, is all there is to wait for.
+        const due = yield* replayedOn(retryDue());
+        due.loaded("timeline", pausedFrom(retryDue(), false));
+        expect(due.model.replayedUnread).toEqual([]);
+        const machineDue = yield* replayedOn(machineFrom(at(5 * 60_000)));
+        expect(machineDue.model.replayedUnread).toEqual([]);
+
+        // Its retry still to come, the replay reopens it: a machine's wait
+        // from before is the retry's, and held, until the replay shows.
+        const machineLater = yield* replayedOn(machineFrom(at(8 * 60_000)));
+        expect(machineLater.model.replayedUnread).toHaveLength(1);
+        machineLater.send(press).expectNone();
+        const early = yield* replayedOn(retrying());
+        early.loaded("timeline", pausedFrom(retrying(), false));
+        expect(early.model.replayedUnread).toHaveLength(1);
+        early.loaded("timeline", pausedFrom(retrying(), true));
+        expect(early.model.replayedUnread).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "a refused replay of a pending delivery is pressable again at once",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(retrying());
+        s.loaded("attempt", billingAnswered());
+        s.click(replayBilling).expectExact(ReplayDelivery);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.FailedReplayDelivery({
+            deliveryId: deliveryId(2),
+            message: "Nothing answered.",
+          }),
+        );
+        s.expect(replayBilling).toHaveAttribute("data-loading", false);
+        s.click(replayBilling).expectExact(ReplayDelivery);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
       }),
   );
 
