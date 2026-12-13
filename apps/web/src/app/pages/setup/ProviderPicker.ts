@@ -93,6 +93,13 @@ export const ProviderPicker = <M>(
             .class(cn("text-sm font-medium"))
             .children("Connect another provider"),
         h.div.class(cn("grid grid-cols-2 gap-2 lg:grid-cols-4")).children(
+          h.a
+            .class(option)
+            .attrs({
+              href: setupLink(environmentId, "provider", "other"),
+              "data-provider": "other",
+            })
+            .children(Icons.Webhook(h, 18), "Any HTTP sender"),
           providerChoices.map((each) =>
             h.a
               .key(each.name)
@@ -103,13 +110,6 @@ export const ProviderPicker = <M>(
               })
               .children(ProviderMark(h, each), each.title),
           ),
-          h.a
-            .class(option)
-            .attrs({
-              href: setupLink(environmentId, "provider", "other"),
-              "data-provider": "other",
-            })
-            .children(Icons.Webhook(h, 18), "Other provider"),
         ),
       ),
       h.div

@@ -44,7 +44,8 @@ state in a word on its row, why in its detail.
    destinations, since routing may change before it runs; it points a
    failed delivery to its own Replay delivery. Cancel has focus first, a
    second confirm sends nothing more, and Back never asks it again.
-2. **The timeline,** one card, Live in its head. A row per stage
+2. **The timeline** opens as a list of attempts grouped by destination.
+   On wide screens, **Timing chart** shows the same history on a shared axis. A row per stage
    (Received, Verify, Route), each its mark, its name and its state in a
    word, then under a Deliver heading a lane per delivery, its
    destination's name and its state in a word, with every attempt as a

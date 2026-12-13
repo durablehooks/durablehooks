@@ -8,10 +8,10 @@
  * it knows the route and the counts), Docs, and the account menu at the
  * foot. The search takes
  * a request's or a delivery's identifier, which opens that request beside
- * the Webhooks list, and anything else as a search of bodies and headers,
- * which opens Webhooks with it (`q`). ⌘K, or Ctrl+K, puts focus in it from
+ * the Activity list, and anything else as a search of bodies and headers,
+ * which opens Activity with it (`q`). ⌘K, or Ctrl+K, puts focus in it from
  * anywhere: the one shortcut that works wherever focus is, since it is
- * never typing. Over Webhooks (`requests`) the bar has no search: that
+ * never typing. Over Activity (`requests`) the bar has no search: that
  * screen's own does the same, with what else narrows the list beside it,
  * and ⌘K is that screen's, so there is one search field on the page.
  *
@@ -189,7 +189,7 @@ export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
 /**
  * The request an identifier leads to: itself for a request's, and the
  * request it was made for, for a delivery's. Fails with what to say when
- * it leads nowhere. The Webhooks screen's search finds one the same way.
+ * it leads nowhere. The Activity screen's search finds one the same way.
  */
 export const requestOf = (
   api: Context.Service.Shape<typeof DashboardApi>,
@@ -326,7 +326,7 @@ export const EnvironmentShellNoDeps = Html.component({
      */
     path: Schema.String,
     /**
-     * The Webhooks list shown, if it is: the bar then has no search, as
+     * The Activity list shown, if it is: the bar then has no search, as
      * the list has its own.
      */
     requests: Schema.optional(RequestsRoute),
@@ -474,7 +474,7 @@ export const EnvironmentShellNoDeps = Html.component({
   // ⌘K, or Ctrl+K, wherever focus is, a field included: it types nothing.
   // Escape closes the folded sidebar while it is open, unless a menu in it
   // is, which Escape closes first.
-  // Over Webhooks, whose own search ⌘K focuses, the bar has none.
+  // Over Activity, whose own search ⌘K focuses, the bar has none.
   subscriptions: ({ model, props }) => [
     HtmlSubscription.shortcuts([
       ...(props.requests === undefined
@@ -966,7 +966,7 @@ export const EnvironmentShellNoDeps = Html.component({
           .class(markVariants())
           .attrs({
             href: webhooks(environmentId),
-            "aria-label": "Webhooks",
+            "aria-label": "Activity",
           })
           .children(MarkIcon(h)),
         ShellBarSlash(h, { class: cn("max-sm:hidden") }),

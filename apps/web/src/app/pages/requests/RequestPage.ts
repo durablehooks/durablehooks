@@ -1054,9 +1054,7 @@ export const RequestPageNoDeps = Html.component({
     const inPanel = h.props.layout === "panel";
     const picked = pickedOf(h.props, model);
     const requests = href(AppRoute.Requests({ params: { environmentId } }));
-    const connections = href(
-      AppRoute.Connections({ params: { environmentId } }),
-    );
+
     const now = nowOf(h.props, model);
     const timeline = timelineOf(h.queries.timeline);
     // Its own page's address, to open on what is shown here: what was
@@ -1605,8 +1603,16 @@ export const RequestPageNoDeps = Html.component({
       const source = request.source;
       const seeConnections = h.a
         .class(buttonVariants({ variant: "outline", size: "sm" }))
-        .attr("href", connections)
-        .children("See connections");
+        .attr(
+          "href",
+          href(
+            AppRoute.Connections({
+              params: { environmentId },
+              search: { q: source ?? undefined },
+            }),
+          ),
+        )
+        .children("View endpoints");
       return Card(h, { class: cn("mb-4 overflow-hidden") })
         .attr("data-slot", "route")
         .children(
@@ -1723,7 +1729,6 @@ export const RequestPageNoDeps = Html.component({
           found,
           detail: h.queries.attempt,
           showHeaders: RequestPageMessage.ClickedPane({ pane: "headers" }),
-          narrow: inPanel,
           actions: [
             cancelButton(lane),
             Button(h, {
@@ -1866,8 +1871,7 @@ export const RequestPageNoDeps = Html.component({
           ? [Method(h, { class: cn("text-sm") }).children(request.method), path]
           : eventType;
       // What it is, said once, under the title: its method and path when
-      // the title is its event type, its size, and when it arrived. Its
-      // source and whether it is a test are the badges beside the title.
+      // the title is its event type, its size, and when it arrived. Only badge a source if the path does not already name it.
       const facts = [
         eventType === null ? undefined : `${request.method} ${path}`,
         Format.bytes(request.body.byteLength),
@@ -1887,7 +1891,9 @@ export const RequestPageNoDeps = Html.component({
                     .class(cn("truncate text-lg font-semibold tracking-tight"))
                     .attr("title", eventType ?? path)
                     .children(titled),
-                  request.source !== null && Badge(h).children(request.source),
+                  request.source !== null &&
+                    request.path !== "/" + request.source &&
+                    Badge(h).children(request.source),
                   request.test && TestMark(h),
                 ),
                 h.p
@@ -1903,11 +1909,16 @@ export const RequestPageNoDeps = Html.component({
             PageHeader(h, {
               title: titled,
               meta: facts,
+              class: cn("break-words"),
               beside: [
-                request.source !== null && Badge(h).children(request.source),
+                request.source !== null &&
+                  request.path !== "/" + request.source &&
+                  Badge(h).children(request.source),
                 request.test && TestMark(h),
               ],
-              actions: [curl, replay, editAndSend],
+              actions: h.div
+                .class(cn("flex flex-wrap gap-2"))
+                .children(curl, replay, editAndSend),
             }).key("header"),
           ];
 
@@ -1998,7 +2009,12 @@ export const RequestPageNoDeps = Html.component({
           .attrs({ tabindex: "-1", "data-slot": "chosen" })
           .class(cn("outline-none"))
           .children(chosenDetail(request)),
-        h.div.key("received").children(received(request)),
+        h.div
+          .key("received")
+          .children(
+            h.h2.class(cn("mb-2 font-semibold")).children("Incoming request"),
+            received(request),
+          ),
         cancelDialog,
         replayDialog(request),
         replayDeliveryDialog,
@@ -2230,9 +2246,9 @@ export const RequestPageNoDeps = Html.component({
       );
     }
 
-    return Page(h, { width: "full" }).children(
+    return Page(h, { width: "column" }).children(
       Breadcrumb(h).children(
-        BreadcrumbLink(h, { href: requests }).children("Webhooks"),
+        BreadcrumbLink(h, { href: requests }).children("Activity"),
         BreadcrumbSeparator(h),
         BreadcrumbCurrent(h).children(Code(h).children(requestId)),
         CopyButton(h, {

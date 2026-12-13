@@ -85,7 +85,7 @@ for (const provider of ["github", "polar"] as const) {
         } else {
           yield* page.navigate(path + "/connections");
           yield* page.shows("[data-slot=new-connection]");
-          yield* press(page, "New connection");
+          yield* press(page, "New endpoint");
           yield* page.click(
             "[data-slot=connect-dialog] button[data-provider=github]",
           );

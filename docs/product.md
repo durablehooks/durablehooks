@@ -1,6 +1,6 @@
 # Durablehooks product direction
 
-**Test webhooks locally. Run the same handler in production.**
+**Webhook infrastructure you can count on.**
 
 Durablehooks gives developers an open-source CLI to build and test a
 webhook handler and a managed service to receive, verify and deliver real
@@ -20,6 +20,11 @@ The hard part is finding out whether the integration works. Can they
 generate that event without starting a paid subscription? Does their app
 reject a bad signature? If their database is unavailable, can they recover
 the one failed delivery without running successful work again?
+
+Let them inspect a webhook from any HTTP sender before choosing a handler.
+Keep the same Activity screen as they move from local development to
+production. One incoming webhook can have several deliveries. Let them
+switch between those views without losing the webhook they are debugging.
 
 Start with the first verified webhook reaching their app. Every extra
 thing they need to learn before that moment costs us a chance to help.

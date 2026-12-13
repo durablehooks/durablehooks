@@ -618,6 +618,12 @@ export const OverviewPageNoDeps = Html.component({
       }).children(
         Stat(h, {
           label: "Requests received",
+          href: href(
+            AppRoute.Requests({
+              params: route.params,
+              search: { since: window },
+            }),
+          ),
           value: Format.count(activity.received),
           note: change === null ? undefined : `${change} on ${chosen.before}`,
         }),
@@ -636,6 +642,13 @@ export const OverviewPageNoDeps = Html.component({
         }),
         Stat(h, {
           label: "Failed",
+          // Failures are the current backlog, including older deliveries.
+          href: href(
+            AppRoute.Deliveries({
+              params: route.params,
+              search: { status: "failed" },
+            }),
+          ),
           // Past the cap, how many is not known, only that it is more;
           // on an answer from before it was counted, not even that.
           value:
@@ -816,7 +829,7 @@ export const OverviewPageNoDeps = Html.component({
             CardTitle(h).children("Sources"),
             h.span.class(cn("flex-1")),
             more(
-              "Connections",
+              "Endpoints",
               href(AppRoute.Connections({ params: { environmentId } })),
             ),
           ),
@@ -1059,7 +1072,7 @@ export const OverviewPageNoDeps = Html.component({
       chart(activity),
       h.div
         .class(cn("grid grid-cols-2 items-start gap-4 max-md:grid-cols-1"))
-        .children(destinations(activity), sources(activity)),
+        .children(sources(activity), destinations(activity)),
     ];
 
     /**
@@ -1135,6 +1148,19 @@ export const OverviewPageNoDeps = Html.component({
             : `Last received ${Format.ago(now, newest.receivedAt)}`,
         actions: [
           sendOne,
+          newest &&
+            h.a
+              .class(buttonVariants({ variant: "outline", size: "sm" }))
+              .attr(
+                "href",
+                href(
+                  AppRoute.Requests({
+                    params: route.params,
+                    search: { request: newest.id },
+                  }),
+                ),
+              )
+              .children("Latest webhook"),
           fresh !== true &&
             Segmented(h, { label: "Window" }).children(
               windows.map((each) =>

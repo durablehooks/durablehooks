@@ -1,13 +1,13 @@
 /**
  * An owner whose hosted environment's routing comes from a config file
  * adds a destination from the dashboard: a second source sent to another
- * app, from Connections' **New connection**. Webhooks to that source are
+ * app, from Connections' **New endpoint**. Webhooks to that source are
  * delivered there at once; the dashboard marks what it added **Not in
  * config**, and **Add to config** gives the lines that bring the file up
  * to date, which `dh apply` then takes.
  *
  * The documented promises (docs/routing; docs/definition.md, "Routing"):
- * **New connection** connects a source to the address of an app,
+ * **New endpoint** connects a source to the address of an app,
  * merged into the routing in force, the destination named for the person
  * (`app`, then `app-2`); on a hosted environment that is not a member's
  * own local one, it is sent from the cloud, not through `dh listen`.
@@ -103,8 +103,8 @@ browserJourney(
         `${hosted.webUrl}/app/env/${connecting.id}/connections`,
       );
       yield* page.shows('tr[data-destination="app"]', "30 seconds");
-      yield* press(page, "New connection");
-      yield* press(page, "Other provider");
+      yield* press(page, "New endpoint");
+      yield* press(page, "Any HTTP sender");
       yield* page.shows("[data-slot=connect-dialog] input[name=source]");
       yield* page.fill(
         "[data-slot=connect-dialog] input[name=source]",
@@ -209,7 +209,7 @@ browserJourney(
         hosted.webUrl + "/app/env/" + env.id + "/connections",
       );
       yield* page.shows("[data-slot=new-connection]", "30 seconds");
-      yield* press(page, "New connection");
+      yield* press(page, "New endpoint");
       yield* page.click(
         "[data-slot=connect-dialog] button[data-provider=polar]",
       );

@@ -1,54 +1,46 @@
-/**
- * The top of the home page: what Durablehooks is in one line, the two
- * ways to start, and the diagram of what it does.
- */
+/** The two ways in are a hosted quickstart and a local CLI walkthrough. */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import { hero } from "../../Content.ts";
+import { Icon } from "../../components/Icon.ts";
 import { Actions, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
 import { Diagram } from "./Diagram.ts";
 
-export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
-  h.div
-    .class(
-      cn("hero-glow relative pt-20 pb-10 text-center max-md:pt-11 max-md:pb-7"),
-    )
-    .children(
-      h.div
-        .attr("aria-hidden", "true")
-        .class(cn("dot-grid pointer-events-none absolute inset-0")),
-      Wrap(h, {
-        class: cn("suite-width relative flex flex-col items-center"),
-      }).children(
+export const Hero = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
+  h.div.class(cn("overflow-hidden")).children(
+    Wrap(h, {
+      class: cn(
+        "suite-width grid items-center pt-12 pb-6 md:grid-cols-2 md:py-10",
+      ),
+    }).children(
+      h.div.class(cn("relative z-1")).children(
         h.h1
-          .class(cn("suite-title mb-5 font-semibold text-balance"))
+          .class(cn("suite-title font-semibold"))
           .children(
             hero.headline,
-            h.span
-              .class(cn("spectrum bg-clip-text text-transparent md:block"))
-              .children(hero.accent),
+            h.span.class(cn("block")).children(hero.accent),
           ),
         h.p
           .class(
             cn(
-              "mb-7 text-xl leading-normal tracking-tight text-balance text-muted-foreground max-sm:text-md",
+              "mt-5 max-w-md text-xl leading-normal tracking-tight text-pretty text-muted-foreground max-lg:text-md",
             ),
           )
-          .children(hero.lede, h.br, hero.scope),
-        Actions(h, { class: cn("justify-center max-sm:gap-2") }).children(
+          .children(hero.lede),
+        Actions(h, { class: cn("mt-7") }).children(
           h.a
-            .attr("href", options.links[hero.start.link])
+            .attr("href", links[hero.start.link])
             .class(
               buttonVariants({
                 size: "lg",
-                class: cn("text-base max-sm:px-3 max-sm:text-sm"),
+                class: cn("px-6 text-base max-sm:px-3 max-sm:text-sm"),
               }),
             )
             .children(hero.start.label),
           h.a
-            .attr("href", options.links[hero.setup.link])
+            .attr("href", links[hero.setup.link])
             .class(
               buttonVariants({
                 variant: "outline",
@@ -56,24 +48,9 @@ export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
                 class: cn("text-base max-sm:px-3 max-sm:text-sm"),
               }),
             )
-            .children(hero.setup.label),
+            .children(Icon(h, "Terminal", 16), hero.setup.label),
         ),
-        h.div
-          .class(
-            cn(
-              "mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-xs text-muted-foreground",
-            ),
-          )
-          .children(
-            h.code
-              .class(
-                cn(
-                  "rounded-md border bg-background px-2.5 py-1.5 text-foreground select-all",
-                ),
-              )
-              .children(hero.demo),
-            hero.note,
-          ),
-        Diagram(h, options.links),
       ),
-    );
+      Diagram(h),
+    ),
+  );

@@ -53,7 +53,11 @@ describe("the build", () => {
       "main.js.map",
       "orbit.svg",
       "social.png",
+      "webhook-flow.svg",
     ]);
+    expect(read(web, "webhook-flow.svg")).toContain(
+      "prefers-reduced-motion: no-preference",
+    );
   });
 
   test("leaves nothing of its own work in either directory, or beside them", () => {

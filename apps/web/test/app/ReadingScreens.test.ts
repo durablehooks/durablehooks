@@ -834,6 +834,13 @@ describe("OverviewPage", () => {
         s.expect(getStarted).toBeAbsent();
         s.expect(Locator.text("No webhooks yet")).toBeAbsent();
         s.expect(windowLink("7d")).toHaveAttribute("aria-current", "true");
+        s.expect(
+          HtmlLocator.role("link", { name: "Requests received" }),
+        ).toHaveAttribute("href", `/env/${environmentId}/requests?since=7d`);
+        s.expect(HtmlLocator.role("link", { name: "Failed" })).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/deliveries?status=failed`,
+        );
         s.expect(windowLink("24h")).toExist();
         s.expect(Locator.text("Requests received")).toExist();
         s.expect(Locator.attr("data-slot", "destination-alert")).toExist();
@@ -1460,7 +1467,7 @@ describe("ConnectionsPage", () => {
       const s = yield* open(true);
       s.loaded("routing", routing({ destinations: {}, connections: [] }));
 
-      s.expect(Locator.text("No connections")).toExist();
+      s.expect(Locator.text("No endpoints")).toExist();
     }),
   );
 });

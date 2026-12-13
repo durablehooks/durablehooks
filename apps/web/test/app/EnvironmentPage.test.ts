@@ -5,7 +5,7 @@
  * and environments and signs out, whose strip finds a request by its
  * identifier, and which folds on a narrow window behind a button.
  *
- * The count beside Deliveries is of what is failed now, so a failed
+ * The count on a recovery shortcut is of what is failed now, so a failed
  * delivery replayed and delivered leaves it, and the sidebar agrees with
  * the failed list it leads to. An environment an operator suspended says
  * so above every screen, and nothing is said of one that is not.
@@ -105,7 +105,7 @@ describe("EnvironmentPage", () => {
 
   const none = { count: 0, more: false };
 
-  it.effect("shows a source's screen under Connections in the sidebar", () =>
+  it.effect("shows a source's screen under Endpoints in the sidebar", () =>
     Effect.gen(function* () {
       const s = (yield* HtmlScene.make(EnvironmentPageNoDeps, {
         route: AppRoute.Source({ params: { environmentId, source: "stripe" } }),
@@ -117,9 +117,10 @@ describe("EnvironmentPage", () => {
         .loaded("failed", { count: 0, more: false })
         .loaded("issues", noIssues)
         .loaded("delivered", setUp);
-      s.expect(
-        HtmlLocator.role("link", { name: "Connections" }),
-      ).toHaveAttribute("aria-current", "page");
+      s.expect(HtmlLocator.role("link", { name: "Endpoints" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
     }),
   );
 
@@ -202,13 +203,12 @@ describe("EnvironmentPage", () => {
           .loaded("issues", noIssues)
           .loaded("delivered", setUp);
 
-        // Webhooks first, where an environment opens, at the address
+        // Activity opens at the address
         // every link to the list already made keeps.
         for (const [name, path] of [
-          ["Webhooks", "/requests"],
+          ["Activity", "/requests"],
           ["Overview", ""],
-          ["Deliveries", "/deliveries"],
-          ["Connections", "/connections"],
+          ["Endpoints", "/connections"],
         ] as const) {
           s.expect(HtmlLocator.role("link", { name })).toHaveAttributes({
             href: `/env/${environmentId}${path}`,
@@ -333,7 +333,7 @@ describe("EnvironmentPage", () => {
       }),
   );
 
-  it.effect("counts the deliveries failed now beside Deliveries", () =>
+  it.effect("counts the deliveries failed now on a recovery shortcut", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("addresses", addresses)
@@ -346,7 +346,10 @@ describe("EnvironmentPage", () => {
       // hear "Deliveries40 failed".
       s.expect(
         HtmlLocator.role("link", { name: "Deliveries 40 failed" }),
-      ).toHaveAttribute("href", `/env/${environmentId}/deliveries`);
+      ).toHaveAttribute(
+        "href",
+        `/env/${environmentId}/deliveries?status=failed`,
+      );
       s.expect(HtmlLocator.role("link", { name: "Overview" })).toHaveAttribute(
         "aria-current",
         "page",
@@ -364,7 +367,7 @@ describe("EnvironmentPage", () => {
       s.loaded("failed", none)
         .loaded("issues", noIssues)
         .loaded("delivered", setUp);
-      s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
+      s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toBeAbsent();
       s.expect(Locator.text("failed")).toBeAbsent();
     }),
   );
@@ -373,13 +376,13 @@ describe("EnvironmentPage", () => {
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("addresses", addresses).loaded("places", places);
-      s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
+      s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toBeAbsent();
 
       s.loaded("failed", none)
         .loaded("issues", noIssues)
         .loaded("delivered", setUp);
 
-      s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
+      s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toBeAbsent();
       s.expect(Locator.text("failed")).toBeAbsent();
     }),
   );
@@ -712,7 +715,7 @@ describe("EnvironmentShell", () => {
   );
 
   it.effect(
-    "over Webhooks the bar has no search and leaves ⌘K to the list's own",
+    "over Activity the bar has no search and leaves ⌘K to the list's own",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
@@ -724,7 +727,7 @@ describe("EnvironmentShell", () => {
         s.fireDocument("keydown", { key: "k", meta: true }).expectIgnored();
         // The mark opens the environment's webhooks, as the dashboard does.
         s.expect(
-          HtmlLocator.role("link", { name: "Webhooks" }),
+          HtmlLocator.role("link", { name: "Activity" }),
         ).toHaveAttribute("href", `/env/${environmentId}/requests`);
       }),
   );
@@ -940,7 +943,7 @@ describe("EnvironmentPage, watching the environment", () => {
       });
       s.loaded("addresses", addresses);
       s.expect(Locator.text("Loading…")).toExist();
-      s.expect(HtmlLocator.role("link", { name: "Webhooks" })).toExist();
+      s.expect(HtmlLocator.role("link", { name: "Activity" })).toExist();
     }),
   );
 

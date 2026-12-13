@@ -224,7 +224,7 @@ For [Polar or GitHub](/docs/cli#provider-connections), use the built-in
 setup. For a provider you register yourself, choose a matching
 [signature check](/docs/verifying-signatures#providers). Here the sender
 uses Standard Webhooks and your app is running on port 3000.
-If `dh connect --help` lacks `--verify`, choose **Other provider** in the
+If `dh connect --help` lacks `--verify`, choose **Any HTTP sender** in the
 dashboard to set up verification.
 
 ```bash
@@ -256,7 +256,7 @@ Durablehooks. A Stripe handler that uses the Stripe SDK checks
 `Stripe-Signature` with the Stripe endpoint's signing secret, for example
 in `STRIPE_WEBHOOK_SECRET`. Use either check, or both.
 
-Send a sandbox event from the provider. In **Webhooks**, look for
+Send a sandbox event from the provider. In **Activity**, look for
 **Verified** and open the timeline to check the response. The source's
 page shows the same response under **Last from**. To test a saved
 fixture from a second terminal, use the same local environment.
@@ -344,7 +344,7 @@ yours, each with its owner's name.
 Choose the sender in **Get started** and use your local app's address,
 such as `http://localhost:3000/webhooks`. On your local environment, the
 CLI forwards deliveries to your machine. The same applies to destinations
-added through **Connections**. In **Get started**, the commands appear
+added through **Endpoints**. In **Get started**, the commands appear
 beside the field for your handler's URL.
 
 :::Steps
@@ -364,7 +364,7 @@ Run `dh listen` and leave it running.
 
 :::
 
-Once your machine is connected, send a sandbox event. Open **Webhooks**
+Once your machine is connected, send a sandbox event. Open **Activity**
 to check the signature and the response from your app.
 
 In a config file, a destination marked `via: "listen"` is sent through

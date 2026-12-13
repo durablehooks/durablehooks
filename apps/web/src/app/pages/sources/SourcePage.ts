@@ -842,7 +842,7 @@ export const SourcePageNoDeps = Html.component({
 
     return Page(h, { width: "full" }).children(
       Breadcrumb(h).children(
-        BreadcrumbLink(h, { href: connections }).children("Connections"),
+        BreadcrumbLink(h, { href: connections }).children("Endpoints"),
         BreadcrumbSeparator(h),
         BreadcrumbCurrent(h).children(Code(h).children(name)),
       ),

@@ -102,7 +102,7 @@ export const AppRoute = Route.union({
    * provider, which (`provider`, a preset's name). With no `way` the screen
    * goes on from where the environment is (the provider picker before
    * anything arrived, the steps after); `way=provider` asks for the picker
-   * itself, as Webhooks' Connect provider does in an environment already
+   * itself, as Activity’s Guided setup does in an environment already
    * set up.
    */
   Setup: Route.make("/env/:environmentId/setup", {
@@ -186,7 +186,10 @@ export const AppRoute = Route.union({
   }),
   Connections: Route.make("/env/:environmentId/connections", {
     params: environment,
-    search: { approval: Schema.optional(Schema.Literal("cancelled")) },
+    search: {
+      approval: Schema.optional(Schema.Literal("cancelled")),
+      q: Schema.optional(Schema.String),
+    },
   }),
   /**
    * One source: how its provider is connected, its secret, test events,

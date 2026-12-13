@@ -59,11 +59,10 @@ export const TableRow = <Msg>(
     /** The row holds a `RowLink`. */
     readonly link?: boolean | undefined;
     /**
-     * Something in the row went wrong: a wash of the destructive colour and
-     * a bar down its start. Say what in the row's words too.
+     * Something in the row went wrong: a wash of the destructive colour. Say what in the row's words too.
      */
     readonly marked?: boolean | undefined;
-    /** Its detail is open beside the list: a wash and a bar down its start. */
+    /** Its detail is open beside the list: a neutral background. */
     readonly selected?: boolean | undefined;
   } = {},
 ) =>
@@ -77,13 +76,11 @@ export const TableRow = <Msg>(
         "group/row",
         options.link === true &&
           "relative cursor-pointer focus-within:bg-muted hover:bg-muted",
-        options.marked === true &&
-          "bg-destructive/5 *:first:shadow-[inset_2px_0_0_var(--destructive)]",
+        options.marked === true && "bg-destructive/5",
         options.link === true &&
           options.marked === true &&
           "hover:bg-destructive/10",
-        options.selected === true &&
-          "bg-accent *:first:shadow-[inset_2px_0_0_var(--foreground)] hover:bg-accent",
+        options.selected === true && "bg-accent hover:bg-accent",
         options.class,
       ),
     );

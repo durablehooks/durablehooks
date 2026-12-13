@@ -37,7 +37,7 @@ export const rows: ReadonlyArray<FeedItem> = Array.from(
 );
 
 export const LiveFeed = <M>(h: Html.H<M>) =>
-  Preview(h)
+  Preview(h, { class: cn("h-34") })
     .attrs({ role: "img", "aria-label": "Requests arriving" })
     .children(
       // The row a request has just arrived in, lit for a moment.

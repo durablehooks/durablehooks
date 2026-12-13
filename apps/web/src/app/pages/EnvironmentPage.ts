@@ -108,20 +108,16 @@ import { SourcePage } from "./sources/SourcePage.ts";
 import { type Signal, Watcher } from "../services/Watcher.ts";
 
 /**
- * The screens in the sidebar, in its order, each with its icon and the
- * word it goes by. Webhooks (the Requests route, whose address every link
- * already made keeps) is first: it is where an environment opens. Settings
- * is at its foot, apart, and the person's saved views a section of their
- * own after these (`components/SavedViewsNav.ts`). Issues comes after
- * Deliveries, with how many are open or acknowledged beside it.
+ * Activity owns both lists. Only a live backlog gets an additional
+ * shortcut, directly to the deliveries that still need recovery.
  */
-const screens = [
-  { tag: "Requests", label: "Webhooks", icon: Icons.Inbox },
-  { tag: "Overview", label: "Overview", icon: Icons.LayoutDashboard },
-  { tag: "Deliveries", label: "Deliveries", icon: Icons.Send },
-  { tag: "Issues", label: "Issues", icon: Icons.TriangleAlert },
-  { tag: "Connections", label: "Connections", icon: Icons.Route },
-] as const;
+const screens = {
+  overview: { tag: "Overview", label: "Overview", icon: Icons.LayoutDashboard },
+  activity: { tag: "Requests", label: "Activity", icon: Icons.Inbox },
+  issues: { tag: "Issues", label: "Issues", icon: Icons.TriangleAlert },
+  endpoints: { tag: "Connections", label: "Endpoints", icon: Icons.Route },
+} as const;
+type Screen = (typeof screens)[keyof typeof screens];
 
 /**
  * The screen of the sidebar a route is under: a request's own page is
@@ -132,8 +128,8 @@ const screens = [
 const screenOf = (
   route: EnvironmentRoute,
   setUp: boolean,
-): (typeof screens)[number]["tag"] | "Setup" | "Settings" =>
-  route._tag === "Request"
+): Screen["tag"] | "Setup" | "Settings" =>
+  route._tag === "Request" || route._tag === "Deliveries"
     ? "Requests"
     : route._tag === "Source"
       ? "Connections"
@@ -612,7 +608,45 @@ export const EnvironmentPageNoDeps = Html.component({
       !model.setUp &&
       AsyncResult.isSuccess(h.queries.delivered) &&
       h.queries.delivered.value.items.length === 0;
+    const item = ({ tag, label, icon }: Screen) =>
+      SidebarItem(h, {
+        href: href(AppRoute[tag]({ params: { environmentId } })),
+        label,
+        current: current === tag,
+        icon: icon(h),
+        trailing:
+          tag === "Issues" && liveIssues !== undefined
+            ? Badge(h, { variant: "destructive" })
+                .attr("data-slot", "issues-badge")
+                .children(
+                  liveIssues,
+                  h.span.class(cn("sr-only")).children(" open"),
+                )
+            : undefined,
+      }).key(tag);
     const nav = SidebarSection(h).children(
+      item(screens.overview),
+      item(screens.activity),
+      failed !== undefined &&
+        failed.count > 0 &&
+        SidebarItem(h, {
+          href: href(
+            AppRoute.Deliveries({
+              params: { environmentId },
+              search: { status: "failed" },
+            }),
+          ),
+          label: "Deliveries",
+          current: false,
+          icon: Icons.Send(h),
+          trailing: Badge(h, { variant: "destructive" }).children(
+            `${Format.capped(failed)} failed`,
+          ),
+        }).key("failed"),
+      item(screens.issues),
+    );
+    const receive = SidebarSection(h, { heading: "Receive" }).children(
+      item(screens.endpoints),
       settingUp &&
         SidebarItem(h, {
           href: href(AppRoute.Setup({ params: { environmentId } })),
@@ -622,30 +656,6 @@ export const EnvironmentPageNoDeps = Html.component({
         })
           .key("Setup")
           .attr("data-slot", "get-started"),
-      screens.map(({ tag, label, icon }) =>
-        SidebarItem(h, {
-          href: href(AppRoute[tag]({ params: { environmentId } })),
-          label,
-          current: current === tag,
-          icon: icon(h),
-          // What is failed now, which a replay that delivers it takes
-          // away: not a window's failures.
-          trailing:
-            tag === "Deliveries" && failed !== undefined && failed.count > 0
-              ? Badge(h, { variant: "destructive" }).children(
-                  `${Format.capped(failed)} failed`,
-                )
-              : // Open or acknowledged now: resolved ones need nobody.
-                tag === "Issues" && liveIssues !== undefined
-                ? Badge(h, { variant: "destructive" })
-                    .attr("data-slot", "issues-badge")
-                    .children(
-                      liveIssues,
-                      h.span.class(cn("sr-only")).children(" open"),
-                    )
-                : undefined,
-        }).key(tag),
-      ),
     );
     // The person's own saved views of this environment's lists, once the
     // environment is known to be theirs to reach.
@@ -722,6 +732,7 @@ export const EnvironmentPageNoDeps = Html.component({
               now,
               ingest,
               capture,
+              localWorkspace: offersLocal ? here.place.workspace.id : undefined,
               environment,
               local,
               freshness,
@@ -837,7 +848,7 @@ export const EnvironmentPageNoDeps = Html.component({
         requests: route._tag === "Requests" ? route : undefined,
       },
       slots: {
-        nav: [nav, views],
+        nav: [nav, receive, views],
         settings,
         status: saysFreshness(route) && Freshness(h, freshness),
         // Every screen shows an address to post to: it waits for the API

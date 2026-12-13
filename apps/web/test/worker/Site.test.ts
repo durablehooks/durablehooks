@@ -54,7 +54,7 @@ describe("pages", () => {
   }
 
   it("each address has its own page", () => {
-    expect(bodyOf(get("/"))).toContain("Connect your webhook providers");
+    expect(bodyOf(get("/"))).toContain("One URL for any sender.");
     expect(bodyOf(get("/pricing"))).toContain("Webhook delivery pricing");
     expect(get("/").headers.etag).not.toBe(get("/pricing").headers.etag);
   });

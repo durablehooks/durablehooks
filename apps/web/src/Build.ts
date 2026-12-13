@@ -188,6 +188,7 @@ const bundleInto = async (
   options: Parameters<typeof bundle>[0],
 ) => {
   const result = await Bun.build({
+    external: ["/assets/webhook-flow.svg"],
     // The stylesheet is an entry of its own: nothing imports it, so the
     // same source renders on a server and in a test with no CSS in sight.
     entrypoints: [...options.scripts, `${source}/styles/main.css`],
@@ -251,6 +252,10 @@ export const build = async (options: Options = {}): Promise<Built> => {
   await writeChanged(
     join(webAssets(into), "social.png"),
     await asset("social.png"),
+  );
+  await writeChanged(
+    join(webAssets(into), "webhook-flow.svg"),
+    await asset("webhook-flow.svg"),
   );
   for (const directory of [webDirectory, adminDirectory]) {
     const assets = join(into, directory, "assets");

@@ -1,14 +1,19 @@
 ---
 title: Inspecting requests
-description: Find a webhook you received: filter and search the Webhooks list, read a request's timeline and attempts, and see what the Overview says needs you.
+description: Find a webhook you received: filter and search the Activity list, read a request's timeline and attempts, and see what the Overview says needs you.
 ---
 
 Every webhook an environment receives is kept as a request, exactly as it
 arrived.
 
-## The Webhooks list
+## The Activity list
 
-**Webhooks**, where an environment opens, lists every webhook it received,
+An environment opens on **Activity**. Choose **Received** for one row per
+webhook or **Deliveries** for one row per destination delivery. Switching
+keeps the time range and any open webhook. Filters specific to the previous
+view stay in your browser history.
+
+**Received** lists every webhook the environment received,
 newest first: what it is about (its event type, or its method and path),
 its status, and when it arrived. Its status is one of:
 
@@ -35,8 +40,8 @@ routing does not use yet, `inbox` (or `inbox-2`, and so on, when routing
 already names it). Send anything to it, JSON or plain text, and it is
 listed here as **Captured**. It is for looking at what a sender sends:
 nothing is forwarded or verified until you connect it to a destination,
-from **Connect provider** (which opens the provider picker) or
-**Connections**. Before your first webhook, the list shows the URL under
+from **Set up forwarding** or
+**Endpoints**. Before your first webhook, the list shows the URL under
 **Send a webhook to this URL**, with a `curl` command for it. `dh inbox` prints the same
 URL: see [the CLI](/docs/cli#capturing-webhooks). It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep
@@ -45,14 +50,14 @@ and reads the list again every five seconds until it can. Narrow it with
 the filters above the list, one chip each: click a chip to pick from its
 choices. A chip that narrows the list is filled in and has a **×**, which
 sets it back to its default: **All** for **Source**, **Any** for
-**Verification** and **Deliveries**, and **Any time** for **Received**.
+**Verification** and **Outcome**, and **Any time** for **Time**.
 
 | Filter           | Choices                                                                    |
 | ---------------- | -------------------------------------------------------------------------- |
 | **Source**       | **All**, or one source: the first segment of a path, routed or captured.   |
 | **Verification** | **Any**, **Verified**, **Failed**, or **Not checked**.                     |
-| **Deliveries**   | **Any**, **Failed**, **Pending**, or **No deliveries** (captured or held). |
-| **Received**     | **Last hour**, **Last 24 hours**, **Last 7 days**, **Any time**.           |
+| **Outcome**      | **Any**, **Failed**, **Pending**, or **No deliveries** (captured or held). |
+| **Time**         | **Last hour**, **Last 24 hours**, **Last 7 days**, **Any time**.           |
 
 The filters are part of the page's address, so a link to it shows the same
 list.
@@ -142,7 +147,7 @@ mode). One that passed is not marked: **Verification** narrows the list to
 ### Saved views
 
 Narrowed a list the way you look at it often? **Save view**, at the end
-of the filter bar on **Webhooks** and **Deliveries**, keeps it under a
+of the filter bar on **Activity** and **Deliveries**, keeps it under a
 name: its filters, its search and its columns, not the page you were on.
 It is listed under **Saved views** in the sidebar, and opens the list
 narrowed that way again, marked while it is the list shown.
@@ -193,8 +198,9 @@ new test event from the same source: see
 
 ### The timeline
 
-The **Timeline** card has a row for each stage, with how it stands in a
-word, then a lane for each delivery, under its destination's name:
+The **Timeline** groups attempts by destination. Choose an attempt to see
+its response. On a wide screen, open **Timing chart** to compare attempts
+and waits across destinations. Both views show the same stages.
 
 | Row          | What it says                                                                                                                                                                                                                                                                       |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -204,14 +210,14 @@ word, then a lane for each delivery, under its destination's name:
 | **Deliver**  | A lane per delivery, each **Delivered**, **Retrying** (**Due** before its first attempt), **Waiting** (for your machine), **Paused**, **Pending** or **Failed**. With none, **Skipped**.                                                                                           |
 
 A stage that did nothing for this webhook is drawn grey. Why it stands as
-it does is its detail, below the card: choose its row. Every row shares
+it does is its detail, below the card: choose its row. In the chart, rows share
 one line of time, so what happened at the same moment lines up. It stays
 up to date while it is open (**Live**), and a delivery waiting for a
 retry counts down to it: **next attempt in 12 s**, with **as Retry-After
 asked** when your app's answer asked for a longer wait
 ([Retries](/docs/deliveries#retries)).
 
-Each attempt is a bar, green where your app answered with a `2xx` and red
+In the timing chart, each attempt is a bar, green where your app answered with a `2xx` and red
 where it did not, labelled with its status and how long it took
 (`503 · 312 ms`, **Timed out**, **Could not connect**). Between them:
 
@@ -246,7 +252,7 @@ in the margin.
 
 ### Choosing what to read
 
-Choose a stage's row or an attempt's bar on the timeline, and its
+Choose a stage or an attempt in either view and its
 detail opens below. On a request's own page the address says what is
 chosen, so a link to it opens on the same thing; beside the list, **Open
 on its own page** opens on what you chose. With nothing chosen, a request
@@ -267,7 +273,7 @@ took, and then:
   the start of its body. An attempt that **Timed out** or **Could not
   connect** says which, and after how long or why. A cookie your app set
   is named, and its value is **Not kept**.
-- **What we added**: every header Durablehooks added to the request's own,
+- **Delivery headers**: every header Durablehooks added to the request's own,
   with its value (`x-durablehooks-delivery-id`, `x-durablehooks-attempt`
   and the rest), except a signature, which is described instead: **Signed
   with your destination's secret ending a3f9** for ours, and for a
@@ -313,15 +319,15 @@ webhook routed nowhere says why, with **See connections**.
 
 ## Finding a request
 
-On **Webhooks**, its search field, **Search webhooks, bodies and
+On **Activity**, its search field, **Search webhooks, bodies and
 headers**, is the quickest way to a webhook: press **⌘K** (on Windows and
 Linux, **Ctrl+K**) to go to it. On every other screen the same field is
 across the top.
 
 - A request's id (`req_…`), or one of its deliveries' ids (`dlv_…`), such
   as one your app logged from `x-durablehooks-delivery-id`, opens that
-  request beside the Webhooks list.
-- Anything else searches **Webhooks** for it: see
+  request beside the Activity list.
+- Anything else searches **Activity** for it: see
   [Searching bodies and headers](#searching-bodies-and-headers). The
   list's other filters stay as they are.
 

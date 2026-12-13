@@ -77,6 +77,7 @@ import { FilterActions, FilterBar } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
+import { ActivitySwitch } from "../../components/ActivitySwitch.ts";
 import { SaveViewControl } from "../../components/SaveView.ts";
 import {
   DeliveryStatus,
@@ -698,7 +699,8 @@ export const DeliveriesPageNoDeps = Html.component({
 
     const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
-        title: "Deliveries",
+        title: "Activity",
+        beside: ActivitySwitch(h, route),
         actions: replayButton,
       }),
       model.outcome !== null &&

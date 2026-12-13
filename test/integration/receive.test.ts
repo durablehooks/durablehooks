@@ -423,7 +423,7 @@ test(
     expect(site.status).toBe(200);
     expect(home).toContain('<html lang="en"');
     expect(home).toMatch(
-      /<title[^>]*>Durablehooks · Test webhooks locally and deliver them reliably<\/title>/,
+      /<title[^>]*>Durablehooks · Webhook infrastructure you can count on<\/title>/,
     );
     expect(home).toContain('href="/docs/local-development"');
     expect(home).toContain(
