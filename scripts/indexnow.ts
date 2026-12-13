@@ -16,11 +16,19 @@ const publicPath = Schema.String.check(
 );
 export const notify = async (previous: Snapshot, request: RequestPage) => {
   const read = async (url: string, method = "GET") => {
-    const response = await request(url, {
-      method,
-      redirect: "error",
-      signal: AbortSignal.timeout(10000),
-    });
+    const attempt = () =>
+      request(url, {
+        method,
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      });
+    let response = await attempt();
+    // A transient edge failure on one page would block the whole batch.
+    // Only repeat safe production reads, never the submission.
+    if (response.status >= 500) {
+      await response.body?.cancel();
+      response = await attempt();
+    }
     if (response.status !== 200)
       throw new Error("Production check failed: " + response.status);
     return response;
@@ -46,7 +54,14 @@ export const notify = async (previous: Snapshot, request: RequestPage) => {
     await Promise.all(
       urls.slice(i, i + 5).map(async (url) => {
         const { headers } = await read(url, "HEAD");
-        const tag = headers.get("etag");
+        // Status.check replaces the timestamp and probe results on each
+        // request. Announce the page on discovery and full resubmissions.
+        const tag =
+          headers.get("etag") ??
+          (url === origin + "/status" &&
+          headers.get("cache-control") === "no-store"
+            ? "live"
+            : null);
         if (!tag || headers.get("content-type")?.split(";")[0] !== "text/html")
           throw new Error("Expected HTML with an ETag");
         next[url] = tag;

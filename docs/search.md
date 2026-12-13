@@ -79,7 +79,9 @@ page.
 
 After a successful production deploy, `scripts/indexnow.ts` checks the live
 verification file and sitemap. It submits new and changed HTML pages to
-IndexNow based on their ETags. A missing cache submits all public pages.
+IndexNow based on their ETags. The live `/status` page has no ETag and is
+submitted on discovery and full resubmissions. A missing cache submits all
+public pages.
 A rejected request leaves the previous snapshot in place for the next run.
 If a notification succeeded but its cache save failed, rerun the IndexNow job
 to submit every live page again. Manual deploys also bypass the cache.

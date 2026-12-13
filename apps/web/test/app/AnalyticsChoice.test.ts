@@ -10,10 +10,13 @@ test("previous analytics grants require fresh consent but refusals persist", () 
   expect(analyticsChoice(read)).toBeNull();
   stored.set("durablehooks.analytics.v1", "off");
   expect(analyticsChoice(read)).toBe("off");
-  stored.set("durablehooks.analytics.v2", "new-browser");
-  expect(analyticsChoice(read)).toBe("new-browser");
-  stored.set("durablehooks.analytics.v2", "off");
+  stored.set("durablehooks.analytics.v1", "v2:new-browser");
+  expect(analyticsChoice(read)).toBe("v2:new-browser");
+  // A stale privacy tab or a rollback writes the original key alone.
+  stored.set("durablehooks.analytics.v1", "off");
   expect(analyticsChoice(read)).toBe("off");
+  stored.set("durablehooks.analytics.v1", "legacy-grant");
+  expect(analyticsChoice(read)).toBeNull();
   expect(
     analyticsChoice(() => {
       throw new Error("storage disabled");
