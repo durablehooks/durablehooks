@@ -135,6 +135,9 @@ describe("Metering", () => {
         delivered: 0,
         failed: 0,
         requests_rejected: 0,
+        verified_receipts: 0,
+        verified_dispatches: 0,
+        verified_recoveries: 0,
       });
       expect(reported.sent).toEqual([at(noon)]);
       // Sent again if the ledger has not confirmed it in ten minutes.

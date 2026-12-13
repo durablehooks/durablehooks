@@ -1128,7 +1128,23 @@ export const layer = Layer.effect(
               .insert(deliveryStats)
               .values(counted.values)
               .onConflictDoUpdate(counted.onConflict);
-            const metered = MeterRows.attemptRecorded(delivery, attempt, at);
+            // Only a successful hosted send needs the indexed request lookup.
+            // retries resets on replay, so a repeated success alone never counts as recovery.
+            const verifiedDispatch =
+              delivery.isDispatched &&
+              delivery.status === "delivered" &&
+              (yield* tx
+                .select({ id: requests.id })
+                .from(requests)
+                .where(
+                  sql`${requests.id} = ${delivery.requestId} AND ${requests.test} = 0 AND ${requests.verification} = 'verified'`,
+                )).length > 0;
+            const metered = MeterRows.attemptRecorded(
+              delivery,
+              attempt,
+              at,
+              verifiedDispatch,
+            );
             yield* tx
               .insert(usageHours)
               .values(metered.values)

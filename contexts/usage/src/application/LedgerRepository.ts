@@ -57,7 +57,8 @@ export class LedgerRepository extends Context.Service<
     /**
      * Writes each hour's totals, newest version wins: an hour is replaced
      * only by a higher version than the one stored, and a meter it no
-     * longer names is set to zero. A row is not made for a zero.
+     * longer names is set to zero. Verified counters instead keep
+     * their newest explicit reading, including its version and any zero.
      */
     readonly writeHours: (
       hours: ReadonlyArray<HourWrite>,

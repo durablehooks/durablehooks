@@ -675,7 +675,7 @@ export const layer = Layer.effect(
             .insert(requestStats)
             .values(counted.values)
             .onConflictDoUpdate(counted.onConflict);
-          const metered = MeterRows.requestStored(request, owed.length);
+          const metered = MeterRows.requestStored(request, owed);
           if (metered !== undefined) {
             yield* tx
               .insert(usageHours)
@@ -858,7 +858,8 @@ export const layer = Layer.effect(
             const metered = MeterRows.requestReleased(
               input.request,
               input.at,
-              input.deliveries.length,
+              input.deliveries,
+              input.verification?.status === "verified",
             );
             if (metered !== undefined) {
               yield* tx

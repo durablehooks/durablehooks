@@ -21,6 +21,9 @@ import { usageFlush, usageHours } from "./schema.ts";
 
 const HourRow = Schema.Struct({
   hour: Schema.DateTimeUtcFromMillis,
+  verifiedReceipts: MeterCount,
+  verifiedDispatches: MeterCount,
+  verifiedRecoveries: MeterCount,
   requests: MeterCount,
   requestBytes: MeterCount,
   deliveries: MeterCount,
@@ -57,6 +60,11 @@ const toMeterHour = (row: typeof HourRow.Type): MeterHour =>
     settledVersion: row.settledVersion,
     sentAt: row.sentAt,
     meters: {
+      // Explicit zero distinguishes a measured zero from a producer
+      // predating these counters during a rolling upgrade or rollback.
+      verified_receipts: row.verifiedReceipts,
+      verified_dispatches: row.verifiedDispatches,
+      verified_recoveries: row.verifiedRecoveries,
       requests: row.requests,
       request_bytes: row.requestBytes,
       deliveries: row.deliveries,

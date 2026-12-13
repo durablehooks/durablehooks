@@ -260,6 +260,7 @@ describe("Query plans", () => {
         hour: at("2026-11-30T12:00:00Z"),
         version: 2,
         meters: { requests: 1 },
+        verifiedVersions: {},
       });
       const now = at("2026-11-30T12:05:00Z");
       for (const statement of [

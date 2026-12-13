@@ -26,6 +26,9 @@ import { usageHours } from "./schema.ts";
 
 /** The columns a count adds to: every meter's. */
 type MeterColumn =
+  | "verifiedReceipts"
+  | "verifiedDispatches"
+  | "verifiedRecoveries"
   | "requests"
   | "requestBytes"
   | "deliveries"
@@ -58,6 +61,11 @@ const add = (
 /** `deliveries` added only when there are some, so a count reads as one. */
 const created = (count: number) => (count > 0 ? { deliveries: count } : {});
 
+// A source can collect before routing exists. A relay-only route, even
+// in a shared environment, is evidence only of local development.
+const hosted = (owed: readonly Delivery[]) =>
+  owed.length === 0 || owed.some((d) => d.isDispatched);
+
 /**
  * A request stored: one more, and its body's bytes, in the hour it came,
  * the deliveries it was given (`owed`), and what it counts on `billable`
@@ -73,7 +81,10 @@ const created = (count: number) => (count > 0 ? { deliveries: count } : {});
  * included: `undefined`, and nothing is written. What delivering it sends
  * is counted as any attempt.
  */
-export const requestStored = (request: ReceivedRequest, owed: number) =>
+export const requestStored = (
+  request: ReceivedRequest,
+  owed: readonly Delivery[],
+) =>
   request.test
     ? undefined
     : add(
@@ -81,10 +92,16 @@ export const requestStored = (request: ReceivedRequest, owed: number) =>
         request.held
           ? { requestsRejected: 1 }
           : {
+              ...(request.verification?.status === "verified" && hosted(owed)
+                ? { verifiedReceipts: 1 }
+                : {}),
               requests: 1,
               requestBytes: request.body.byteLength,
-              ...created(owed),
-              billable: Billable.ofWebhook(request.body.byteLength, owed),
+              ...created(owed.length),
+              billable: Billable.ofWebhook(
+                request.body.byteLength,
+                owed.length,
+              ),
             },
       );
 
@@ -99,15 +116,17 @@ export const requestStored = (request: ReceivedRequest, owed: number) =>
 export const requestReleased = (
   request: ReceivedRequestSummary,
   at: DateTime.Utc,
-  owed: number,
+  owed: readonly Delivery[],
+  verified: boolean,
 ) =>
   request.test
     ? undefined
     : add(at, {
+        ...(verified && hosted(owed) ? { verifiedReceipts: 1 } : {}),
         requests: 1,
         requestBytes: request.bodySize,
-        ...created(owed),
-        billable: Billable.ofWebhook(request.bodySize, owed),
+        ...created(owed.length),
+        billable: Billable.ofWebhook(request.bodySize, owed.length),
       });
 
 /**
@@ -136,8 +155,15 @@ export const attemptRecorded = (
   delivery: Delivery,
   attempt: Attempt,
   at: DateTime.Utc,
+  verifiedDispatch: boolean,
 ) =>
   add(at, {
+    ...(verifiedDispatch
+      ? {
+          verifiedDispatches: 1,
+          ...(delivery.retries > 0 ? { verifiedRecoveries: 1 } : {}),
+        }
+      : {}),
     ...(delivery.status === "delivered" ? { delivered: 1 } : {}),
     ...(delivery.status === "failed" ? { failed: 1 } : {}),
     ...(sentNothing(delivery, attempt)

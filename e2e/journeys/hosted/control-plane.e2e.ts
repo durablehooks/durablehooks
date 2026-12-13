@@ -469,14 +469,15 @@ browserJourney(
       yield* eventually(
         Effect.gen(function* () {
           yield* page.navigate(`${hosted.adminUrl}${workspaceScreen}`);
-          yield* page.shows("main [data-slot=usage]");
-          const row = yield* page.evaluate(
-            `(() => { const link = [...document.querySelectorAll("main tbody a")].find((each) => each.textContent.trim() === "shop"); return link ? link.closest("tr").querySelector("[data-slot=received]").textContent : ""; })()`,
+          // The directory can render the row before the separate usage
+          // query fills its cells. Wait for this environment's count.
+          const received = yield* page.shows(
+            `main tbody tr:has(a[href="/environments/${environment.id}"]) [data-slot=received]`,
           );
           return yield* holds(
             "the environment's row to count one received",
-            String(row),
-            (received) => received === "1",
+            received,
+            (count) => count === "1",
           );
         }),
         {

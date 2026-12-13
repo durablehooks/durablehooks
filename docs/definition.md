@@ -310,6 +310,11 @@ edge).
   is right again: it is outside the service, so it can say so when the
   service's own notifier is down with it (docs/notices.md, "Acme's own").
 
+- [Growth](growth/README.md) in the control plane counts workspaces with
+  verified receipts and successful hosted deliveries, and whether they
+  receive again on day 7 or 30. These are non-billable observations.
+  Operator reporting is independent of optional browser analytics.
+
 - Notices tell whoever runs the service what matters, in Slack
   (docs/notices.md). A notice is data, from a context of its own
   (`contexts/notices`): the Worker that sees something happen puts it on
