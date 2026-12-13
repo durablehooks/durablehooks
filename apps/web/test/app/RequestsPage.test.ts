@@ -68,6 +68,30 @@ const open = (
 
 describe("RequestsPage", () => {
   it.effect(
+    "changing activity views keeps the time and trace but drops request-only filters",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({
+          source: "stripe",
+          request: requestId(2),
+          since: "1h",
+          q: "invoice",
+          before: requestId(8),
+        });
+        s.loaded("routing", routing).loaded("page", {
+          items: [request(2)],
+          next: null,
+        });
+        s.expect(
+          HtmlLocator.role("link", { name: "Deliveries" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/deliveries?since=1h&request=${requestId(2)}`,
+        );
+      }),
+  );
+
+  it.effect(
     "has a chip for each filter, each with the choice the address holds and its default",
     () =>
       Effect.gen(function* () {
@@ -78,8 +102,8 @@ describe("RequestsPage", () => {
         expect(chipLabels(s)).toEqual([
           "Source",
           "Verification",
-          "Deliveries",
-          "Received",
+          "Outcome",
+          "Time",
         ]);
         expect(chip(s, "verification")?.value).toBe("failed");
         expect(chip(s, "source")?.value).toBe("");
@@ -283,6 +307,13 @@ describe("RequestsPage", () => {
     () =>
       Effect.gen(function* () {
         const fresh = yield* open();
+        fresh.keepPending("page").keepPending("routing");
+        fresh
+          .expect(Locator.attr("data-slot", "connect-provider"))
+          .toBeAbsent();
+        fresh
+          .expect(Locator.attr("data-slot", "setup-forwarding"))
+          .toBeAbsent();
         fresh
           .loaded("routing", makeRouting({ destinations: {}, connections: [] }))
           .loaded("page", { items: [], next: null });
@@ -312,8 +343,20 @@ describe("RequestsPage", () => {
             /curl -X POST 'https:\/\/in\.acme\.test\/in\/k3v8q2x9\/inbox'/,
           );
         fresh
-          .expect(HtmlLocator.role("link", { name: "Connect a provider" }))
+          .expect(HtmlLocator.role("link", { name: "Guided setup" }))
           .toHaveAttribute("href", `/env/${environmentId}/setup?way=provider`);
+        fresh
+          .expect(HtmlLocator.role("link", { name: "Set up forwarding" }))
+          .toHaveAttribute(
+            "href",
+            `/env/${environmentId}/setup?provider=other`,
+          );
+        fresh
+          .expect(HtmlLocator.role("link", { name: "Deliveries" }))
+          .toHaveAttribute("href", `/env/${environmentId}/deliveries`);
+        fresh
+          .expect(HtmlLocator.role("link", { name: "Received" }))
+          .toHaveAttribute("aria-current", "page");
         fresh
           .expect(Locator.attr("data-slot", "cli"))
           .toHaveText(/dh inbox -e /);

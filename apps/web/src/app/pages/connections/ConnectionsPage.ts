@@ -1,10 +1,10 @@
 /**
- * The Connections screen (docs/signatures.md, "The dashboard"): routing
+ * The Endpoints screen (docs/signatures.md, "The dashboard"): routing
  * first, and how each end of it stands beside it.
  *
  * - The head says which version of routing is in force (it counts every
  *   change, applied with `dh apply` or connected here), copies the command
- *   that applies the config file, and offers **New connection**: a dialog
+ *   that applies the config file, and offers **New endpoint**: a dialog
  *   with guided setup for supported providers and a custom source form.
  *   Both merge the new route into the routing in force. On a
  *   member's own local environment on a hosted stack it is added for a
@@ -19,7 +19,7 @@
  *   answered. A route to a destination that needs a person is drawn red
  *   and dashed. A few sources webhooks came from that routing does not
  *   name are drawn after the rest, faint. The map is the day's numbers and
- *   the routes; it offers nothing to do, which the tables below do.
+ *   the routes. The tables above it hold the actions.
  * - **Sources**: a table, one source a row: its provider's mark, the
  *   address to give the provider, its standing and its secret (the
  *   provider's, which its webhooks are checked with), and what puts it
@@ -97,6 +97,7 @@ import {
   TableRow,
 } from "#ui/table";
 import { BadgeTip } from "#ui/tooltip";
+import { FilterBar, FilterSearch } from "#ui/filter-bar";
 import { ConnectForm } from "../../components/ConnectForm.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
@@ -199,9 +200,10 @@ export const routedBy = (
 };
 
 export const ConnectionsPageMessage = UiSchema.TaggedEnum({
-  /** **New connection**: the dialog, with a source to type. */
+  /** **New endpoint**: the dialog, with a source to type. */
   ClickedAddDestination: {},
-  /** A provider of the grid, or `null` for **Other provider**. */
+  Searched: { text: Schema.String },
+  /** A provider of the grid, or `null` for **Any HTTP sender**. */
   ChoseProvider: { provider: Schema.NullOr(PresetName) },
   /** **Connect** on a source routing does not name: the dialog, fixed to it. */
   ClickedConnect: { source: Schema.String },
@@ -246,7 +248,7 @@ export const ConnectionsPageNoDeps = Html.component({
     connecting: Schema.NullOr(
       Schema.Struct({
         source: Schema.NullOr(Schema.String),
-        provider: Schema.optionalKey(Schema.NullOr(PresetName)),
+        provider: Schema.NullOr(PresetName),
       }),
     ),
   }),
@@ -290,10 +292,21 @@ export const ConnectionsPageNoDeps = Html.component({
 }).make({
   init: () => ({ connecting: null }),
   update: {
-    ClickedAddDestination: ($) => $.evolve({ connecting: { source: null } }),
+    Searched: ($, { text }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { q: text.trim() || undefined },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
+    ClickedAddDestination: ($) =>
+      $.evolve({ connecting: { source: null, provider: null } }),
     ChoseProvider: ($, { provider }) =>
       $.evolve({ connecting: { source: null, provider } }),
-    ClickedConnect: ($, { source }) => $.evolve({ connecting: { source } }),
+    ClickedConnect: ($, { source }) =>
+      $.evolve({ connecting: { source, provider: null } }),
     ClosedConnect: ($) => $.evolve({ connecting: null }),
     Connected: ($) => $.evolve({ connecting: null }),
     PreparedSource: ($, { source }) =>
@@ -309,11 +322,25 @@ export const ConnectionsPageNoDeps = Html.component({
         ).pipe(Command.asNoop),
       ),
   },
-  head: () => [Head.title("Connections")],
+  head: () => [Head.title("Endpoints")],
   view: (h, model) => {
     const { ingest, local, now, route, via } = h.props;
     const { environmentId } = route.params;
     const target = { signIn: !local, environmentId };
+    const query = route.search.q?.trim().toLowerCase() ?? "";
+    const matches = (name: string) => name.toLowerCase().includes(query);
+    const directorySearch = () =>
+      FilterBar(h).children(
+        FilterSearch(h, {
+          label: "Search endpoints and destinations",
+          placeholder: "Search by endpoint or destination name",
+          value: route.search.q,
+          clear: query
+            ? href(AppRoute.Connections({ params: route.params }))
+            : null,
+          onSubmit: (text) => ConnectionsPageMessage.Searched({ text }),
+        }),
+      );
     const pushed = WatchRules.pushes(h.props.freshness);
 
     const sourceHref = (source: string, hash = "") =>
@@ -381,18 +408,18 @@ export const ConnectionsPageNoDeps = Html.component({
           `Version ${applied.version} · applied ${Format.ago(now, applied.appliedAt)}`,
         );
 
-    /** **New connection**: in the head, or the empty screen's one action. */
+    /** **New endpoint**: in the head, or the empty screen's one action. */
     const newConnection = () =>
       Button(h, {
         size: "sm",
         onPress: ConnectionsPageMessage.ClickedAddDestination(),
       })
         .attr("data-slot", "new-connection")
-        .children(Icons.Plus(h, 14), "New connection");
+        .children(Icons.Plus(h, 14), "New endpoint");
 
     const head = (applied: AppliedRouting | undefined, empty = false) =>
       PageHeader(h, {
-        title: "Connections",
+        title: "Endpoints",
         actions: h.div.class(cn("flex flex-wrap items-center gap-2")).children(
           applied !== undefined && versionBadge(applied),
           CopyButton(h, {
@@ -591,8 +618,8 @@ export const ConnectionsPageNoDeps = Html.component({
           Card(h, { class: cn("bg-muted p-4") }).children(
             starts === 0 && destinations.length === 0
               ? State(h, {
-                  title: "No connections",
-                  text: "Connect a provider to deliver webhooks to your app.",
+                  title: "No endpoints",
+                  text: "Forward incoming webhooks to your app or local handler.",
                 })
               : RouteMap(h).children(
                   RouteSide(h).children(
@@ -678,11 +705,20 @@ export const ConnectionsPageNoDeps = Html.component({
     const sourceRow = (source: SourceOverview) => {
       const address = `${ingest}/${source.name}`;
       const standing = SourceSetup.standing(source);
-      return TableRow(h, { link: true })
+      return TableRow(h, {
+        link: true,
+        class: cn(
+          "max-sm:grid max-sm:grid-cols-2 max-sm:items-center max-sm:border-b max-sm:px-3 max-sm:py-2 max-sm:last:border-b-0",
+        ),
+      })
         .key(source.name)
         .attr("data-source", source.name)
         .children(
-          TableCell(h).children(
+          TableCell(h, {
+            class: cn(
+              "max-sm:h-auto max-sm:border-0 max-sm:px-0 max-sm:first:pl-0",
+            ),
+          }).children(
             h.div.class(cn("flex min-w-0 items-center gap-2")).children(
               SourceMark(h, source.verify, { size: "sm" }),
               RowLink(h, {
@@ -691,7 +727,7 @@ export const ConnectionsPageNoDeps = Html.component({
               }).children(source.name),
             ),
           ),
-          TableCell(h, { hideBelow: "md", class: cn("max-w-64") }).children(
+          TableCell(h, { class: cn("max-w-52 max-lg:hidden") }).children(
             // Above the row's link, so the copy button can be pressed.
             h.div
               .class(
@@ -714,28 +750,58 @@ export const ConnectionsPageNoDeps = Html.component({
               ),
           ),
           TableCell(h, {
-            class: cn("max-w-80 py-2 whitespace-normal"),
+            class: cn(
+              "max-w-80 py-2 whitespace-normal max-sm:h-auto max-sm:border-0 max-sm:p-0",
+            ),
           }).children(
             h.div.class(cn("leading-snug")).children(
-              h.div.class(cn("flex flex-wrap items-center gap-1.5")).children(
-                Status(h, {
-                  class: cn(
-                    standing.tone === "none" && "text-muted-foreground",
-                    standing.tone === "destructive" && "text-destructive",
-                  ),
-                }).children(Dot(h, { tone: standing.tone }), standing.label),
-                source.verify?.mode === "report" &&
-                  standing.fix !== null &&
-                  Badge(h, { variant: "warning" }).children("Report"),
-              ),
+              h.div
+                .class(
+                  cn("flex flex-wrap items-center gap-1.5 max-sm:justify-end"),
+                )
+                .children(
+                  Status(h, {
+                    class: cn(
+                      standing.tone === "none" && "text-muted-foreground",
+                      standing.tone === "destructive" && "text-destructive",
+                    ),
+                  }).children(Dot(h, { tone: standing.tone }), standing.label),
+                  source.verify?.mode === "report" &&
+                    standing.fix !== null &&
+                    Badge(h, { variant: "warning" }).children("Report"),
+                ),
               source.verify !== null &&
                 h.div
                   .class(cn("truncate text-xs max-sm:hidden"))
                   .children(sourceSecret(source)),
             ),
           ),
-          TableCell(h, { align: "end" }).children(
-            standing.fix !== null && fixOf(source, standing.fix),
+          TableCell(h, {
+            align: "end",
+            class: cn(
+              "max-sm:col-span-2 max-sm:h-auto max-sm:max-w-none max-sm:border-0 max-sm:px-0 max-sm:pt-2",
+            ),
+          }).children(
+            h.div
+              .class(
+                cn(
+                  "flex items-center justify-end gap-3 max-sm:justify-start max-sm:gap-5",
+                ),
+              )
+              .children(
+                standing.fix !== null && fixOf(source, standing.fix),
+                TextLink(h, {
+                  href: href(
+                    AppRoute.Requests({
+                      params: route.params,
+                      search: { source: source.name },
+                    }),
+                  ),
+                  class: cn("relative z-10 text-xs"),
+                })
+                  .attr("aria-label", `Activity for ${source.name}`)
+                  .children("Activity"),
+              ),
           ),
         );
     };
@@ -746,26 +812,39 @@ export const ConnectionsPageNoDeps = Html.component({
 
     const sourcesHeader = () => SectionHeader(h, { title: "Sources" });
 
-    const sourcesSection = (overview: SourcesOverview) =>
-      Section(h)
+    const sourcesSection = (overview: SourcesOverview) => {
+      const visible = overview.sources.filter(
+        (source) => matches(source.name) || source.destinations.some(matches),
+      );
+      return Section(h)
         .attr("data-slot", "sources")
         .children(
           sourcesHeader(),
-          overview.sources.length === 0
-            ? Card(h).children(State(h, { title: "No sources yet" }))
+          visible.length === 0
+            ? Card(h).children(
+                State(h, {
+                  title: query ? "No matching sources" : "No sources yet",
+                }),
+              )
             : TableFrame(h, { class: cn("overflow-x-auto") }).children(
-                Table(h).children(
-                  TableHeader(h).children(
-                    h.tr.children(
-                      TableHead(h).children("Source"),
-                      TableHead(h, { hideBelow: "md" }).children("Address"),
-                      TableHead(h).children("Verification"),
-                      TableHead(h).children(
-                        h.span.class(cn("sr-only")).children("Actions"),
+                Table(h, { class: cn("max-sm:block") }).children(
+                  TableHeader(h)
+                    .class(cn("max-sm:sr-only"))
+                    .children(
+                      h.tr.children(
+                        TableHead(h).children("Source"),
+                        TableHead(h, { class: cn("max-lg:hidden") }).children(
+                          "Address",
+                        ),
+                        TableHead(h).children("Verification"),
+                        TableHead(h).children(
+                          h.span.class(cn("sr-only")).children("Actions"),
+                        ),
                       ),
                     ),
-                  ),
-                  TableBody(h).children(overview.sources.map(sourceRow)),
+                  TableBody(h)
+                    .class(cn("max-sm:block"))
+                    .children(visible.map(sourceRow)),
                 ),
               ),
           overview.unlisted > 0 &&
@@ -774,7 +853,7 @@ export const ConnectionsPageNoDeps = Html.component({
               .class(cn("mt-2 text-xs text-muted-foreground"))
               .children(unlistedSources(overview.unlisted)),
         );
-
+    };
     // Destinations.
 
     const destinationRow = (
@@ -916,8 +995,16 @@ export const ConnectionsPageNoDeps = Html.component({
       applied: AppliedRouting,
       sources: AsyncResult.AsyncResult<SourcesOverview, unknown>,
     ) => {
+      // Match both ends of a route. Keep the full applied definition for
+      // signing, config snippets and writes even when rows are hidden.
+      const related = new Set<string>(
+        applied.definition.connections
+          .filter((c) => matches(c.source))
+          .map((c) => c.destination),
+      );
       const names = DestinationHealth.ordered(
         Object.keys(applied.definition.destinations)
+          .filter((name) => matches(name) || related.has(name))
           .sort()
           .map((name) => healthOf(name) ?? DestinationHealth.quiet(name)),
         retryingMore,
@@ -939,7 +1026,11 @@ export const ConnectionsPageNoDeps = Html.component({
         .children(
           SectionHeader(h, { title: "Destinations" }),
           names.length === 0
-            ? Card(h).children(State(h, { title: "No destinations" }))
+            ? Card(h).children(
+                State(h, {
+                  title: query ? "No matching destinations" : "No destinations",
+                }),
+              )
             : TableFrame(h, { class: cn("overflow-x-auto") }).children(
                 Table(h).children(
                   TableHeader(h).children(
@@ -974,23 +1065,19 @@ export const ConnectionsPageNoDeps = Html.component({
     };
 
     /**
-     * The connect dialog: **New connection**, with a source to type, or
+     * The connect dialog: **New endpoint**, with a source to type, or
      * **Connect** for one source. Drawn once routing is read, which the
      * form names its destination by (`Setup.destinationName`).
      */
     const connectDialog = (applied: AppliedRouting) => {
       const source = model.connecting?.source ?? null;
-      const provider = model.connecting?.provider;
+      const provider = model.connecting?.provider ?? null;
       // Polar and GitHub can be set up at the provider; any other preset,
-      // and Other provider, take the connect form, as on Get started.
+      // and Any HTTP sender, take the connect form, as on Get started.
       const guided =
-        provider !== undefined && provider !== null && isGuided(provider)
-          ? provider
-          : undefined;
+        provider !== null && isGuided(provider) ? provider : undefined;
       const verify =
-        provider !== undefined && provider !== null
-          ? provider
-          : Setup.verificationFor(applied, source);
+        provider !== null ? provider : Setup.verificationFor(applied, source);
       const option = (
         key: string,
         pressed: boolean,
@@ -1031,9 +1118,7 @@ export const ConnectionsPageNoDeps = Html.component({
                   .children(
                     AlertDialogHeader(h).children(
                       AlertDialogTitle(h, alertDialog).children(
-                        source === null
-                          ? "New connection"
-                          : `Connect ${source}`,
+                        source === null ? "New endpoint" : `Connect ${source}`,
                       ),
                     ),
                     guided !== undefined &&
@@ -1049,6 +1134,13 @@ export const ConnectionsPageNoDeps = Html.component({
                       h.div
                         .class(cn("grid grid-cols-2 gap-2 sm:grid-cols-4"))
                         .children(
+                          option(
+                            "other",
+                            provider === null,
+                            ConnectionsPageMessage.ChoseProvider({
+                              provider: null,
+                            }),
+                          ).children(Icons.Webhook(h, 18), "Any HTTP sender"),
                           providerChoices.map((item) =>
                             option(
                               item.name,
@@ -1058,46 +1150,38 @@ export const ConnectionsPageNoDeps = Html.component({
                               }),
                             ).children(ProviderMark(h, item), item.title),
                           ),
-                          option(
-                            "other",
-                            provider === null,
-                            ConnectionsPageMessage.ChoseProvider({
-                              provider: null,
-                            }),
-                          ).children(Icons.Webhook(h, 18), "Other provider"),
                         ),
-                    source === null && provider === undefined
-                      ? null
-                      : guided !== undefined
-                        ? ProviderSetup(
-                            h,
-                            {
-                              provider: guided,
-                              environmentId,
-                              via,
-                              destinations: Setup.destinationsOf(applied),
-                            },
-                            local ? undefined : h.queries.providers,
-                          )
-                        : ConnectForm(h, {
-                            key: `connect:${source ?? provider ?? ""}`,
-                            props: {
-                              environmentId,
-                              source,
-                              ...(verify === undefined ? {} : { verify }),
-                              via,
-                              destinations: Setup.destinationsOf(applied),
-                              pushed,
-                            },
-                            onEmit: {
-                              Connected: (event) =>
-                                event.verify !== undefined
-                                  ? ConnectionsPageMessage.PreparedSource({
-                                      source: event.source,
-                                    })
-                                  : ConnectionsPageMessage.Connected(),
-                            },
-                          }),
+                    guided !== undefined
+                      ? ProviderSetup(
+                          h,
+                          {
+                            provider: guided,
+                            environmentId,
+                            via,
+                            destinations: Setup.destinationsOf(applied),
+                          },
+                          local ? undefined : h.queries.providers,
+                        )
+                      : ConnectForm(h, {
+                          key: `connect:${source ?? provider ?? ""}`,
+                          props: {
+                            environmentId,
+                            source,
+                            ...(verify === undefined ? {} : { verify }),
+                            via,
+                            destinations: Setup.destinationsOf(applied),
+                            pushed,
+                          },
+                          onEmit: {
+                            Connected: (event) =>
+                              event.verify !== undefined ||
+                              !matches(event.source)
+                                ? ConnectionsPageMessage.PreparedSource({
+                                    source: event.source,
+                                  })
+                                : ConnectionsPageMessage.Connected(),
+                          },
+                        }),
                     guided === undefined &&
                       AlertDialogFooter(h).children(
                         Button(h, {
@@ -1148,8 +1232,8 @@ export const ConnectionsPageNoDeps = Html.component({
                 .attr("data-slot", "no-connections")
                 .children(
                   State(h, {
-                    title: "No connections",
-                    text: "Connect a provider to deliver webhooks to your app.",
+                    title: "No endpoints",
+                    text: "Forward incoming webhooks to your app or local handler.",
                     action: newConnection(),
                   }),
                 ),
@@ -1159,7 +1243,7 @@ export const ConnectionsPageNoDeps = Html.component({
           return [
             head(applied),
             cancelled,
-            mapSection(applied, sources),
+            directorySearch(),
             AsyncResult.match(h.queries.sources, {
               onInitial: () =>
                 Section(h).children(
@@ -1174,7 +1258,8 @@ export const ConnectionsPageNoDeps = Html.component({
               onSuccess: ({ value }) =>
                 sourcesSection(routedBy(applied, value)),
             }),
-            destinationsSection(applied, h.queries.sources),
+            !bare && destinationsSection(applied, h.queries.sources),
+            !bare && !query && mapSection(applied, sources),
             connectDialog(applied),
           ];
         },

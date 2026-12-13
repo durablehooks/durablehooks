@@ -10,6 +10,7 @@ import { CodeBlock } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { Dot, type Tone } from "#ui/status";
 import { Logo } from "../../components/Logo.ts";
+import { ExampleInfo } from "./ExampleInfo.ts";
 
 const invoice = {
   id: "evt_example",
@@ -29,9 +30,7 @@ const row = cn(
 
 const result = <M>(h: Html.H<M>, tone: Tone, text: string) =>
   h.span
-    .class(
-      cn("flex items-center gap-1.5 text-xs font-medium whitespace-nowrap"),
-    )
+    .class(cn("flex items-center gap-1.5 text-xs font-medium text-right"))
     .children(Dot(h, { tone, size: "sm" }), text);
 
 const request = <M>(h: Html.H<M>, invalid: boolean) =>
@@ -57,21 +56,18 @@ const request = <M>(h: Html.H<M>, invalid: boolean) =>
   );
 
 const payload = <M>(h: Html.H<M>) =>
-  h.details.class(cn("group border-t bg-muted/30")).children(
-    h.summary
-      .class(
-        cn(
-          "flex cursor-pointer list-none items-center gap-2 px-5 py-3 text-xs font-medium hover:underline focus-visible:-outline-offset-4 max-sm:px-3",
-        ),
-      )
-      .children(
-        Icons.Down(h).class(cn("group-open:rotate-180")),
+  h.div
+    .class(cn("border-t bg-muted/30 px-5 py-3 max-sm:px-3"))
+    .children(
+      ExampleInfo(
+        h,
+        "payload",
         "View payload",
+        CodeBlock(h, { class: cn("whitespace-pre-wrap break-words") }).children(
+          JSON.stringify(invoice, null, 2),
+        ),
       ),
-    CodeBlock(h, {
-      class: cn("px-5 pt-0 whitespace-pre-wrap break-words max-sm:px-3"),
-    }).children(JSON.stringify(invoice, null, 2)),
-  );
+    );
 
 const destination = <M>(h: Html.H<M>, name: string, attempts: string) =>
   h.div
@@ -103,9 +99,7 @@ export const DeliveryDemo = <M>(h: Html.H<M>, verify: boolean) => {
   const outcome = verify ? request : billing;
   return h.div
     .class(
-      cn(
-        "min-w-0 overflow-hidden rounded-2xl border bg-background text-sm shadow-sm",
-      ),
+      cn("min-w-0 overflow-hidden rounded-xl border bg-background text-sm"),
     )
     .attr("data-slot", verify ? "example-request" : "example-delivery")
     .children(
@@ -123,7 +117,7 @@ export const DeliveryDemo = <M>(h: Html.H<M>, verify: boolean) => {
           .class(
             cn(
               row,
-              "cursor-pointer list-none flex-wrap bg-muted/30 text-xs text-muted-foreground focus-visible:-outline-offset-4",
+              "cursor-pointer list-none flex-wrap bg-muted/30 max-sm:gap-1 text-xs text-muted-foreground focus-visible:-outline-offset-4",
             ),
           )
           .children(

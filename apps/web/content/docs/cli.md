@@ -344,7 +344,7 @@ dh inbox --json   # { url, source, environmentId, routingVersion, mode: "capture
 ```
 
 `dh inbox` prints the environment's capture URL, the same one
-**Webhooks** shows: the ingest address with a source routing does not use
+**Activity** shows: the ingest address with a source routing does not use
 yet (`inbox`, else `inbox-2`, and so on). It only reads; it changes
 nothing. What is sent there is kept and listed, not forwarded or verified,
 until you connect the source: standard error says so, and points to

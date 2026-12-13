@@ -8,7 +8,7 @@
  * the sample path ever dispatches the first event after connecting.
  *
  * The address may ask for the provider picker itself (`way=provider`), as
- * Webhooks' Connect provider does: then it opens on the picker however far
+ * Activity’s Guided setup does: then it opens on the picker however far
  * the environment has come, instead of the steps of its first webhook.
  * Without a `way` it goes on from where the environment is.
  *
@@ -742,7 +742,7 @@ export const SetupPageNoDeps = Html.component({
                   "flex items-center gap-2 text-lg font-semibold tracking-tight",
                 ),
               )
-              .children(chosen ? ProviderName(h, chosen) : "Other provider"),
+              .children(chosen ? ProviderName(h, chosen) : "Any HTTP sender"),
             TextLink(h, {
               href: setupLink(environmentId, "provider"),
               class: cn("text-sm"),

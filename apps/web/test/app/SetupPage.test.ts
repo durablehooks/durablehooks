@@ -353,7 +353,7 @@ describe("Get started", () => {
   );
 
   it.effect(
-    "asked for the picker (Webhooks' Connect provider), it opens on it however far the environment has come, and asks nothing on load",
+    "asked for the picker (Guided setup in Activity), it opens on it however far the environment has come, and asks nothing on load",
     () =>
       Effect.gen(function* () {
         const done = {
@@ -604,7 +604,7 @@ describe("sending the first webhook", () => {
         s.expect(
           HtmlLocator.role("heading", { name: "Connect your first webhook" }),
         ).toExist();
-        for (const name of ["Polar", "GitHub", "Stripe", "Other provider"]) {
+        for (const name of ["Polar", "GitHub", "Stripe", "Any HTTP sender"]) {
           s.expect(HtmlLocator.role("link", { name })).toExist();
         }
         s.expect(

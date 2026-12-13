@@ -85,8 +85,8 @@ export interface NavItem {
 }
 
 export const nav: ReadonlyArray<NavItem> = [
-  { label: "Receive", link: "receive" },
-  { label: "Deliver", link: "deliver" },
+  { label: "Product", link: "receive" },
+  { label: "CLI", link: "cli" },
   { label: "Pricing", link: "pricing" },
   { label: "Docs", link: "docs", optional: true },
   { label: "GitHub", link: "github", optional: true },
@@ -111,7 +111,7 @@ export const headerActions = {
 } as const satisfies Record<string, Action>;
 
 /** The footer's line, after the mark. */
-export const footerTagline = "Webhook testing and delivery.";
+export const footerTagline = "Webhook infrastructure you can count on.";
 
 /** The footer's links, after its tagline. */
 export const footerLinks: ReadonlyArray<NavItem> = [
@@ -125,39 +125,44 @@ export const footerLinks: ReadonlyArray<NavItem> = [
 
 /** The site's introduction, also used by answer engines. */
 export const tagline =
-  "Build webhook integrations with an open-source CLI and take the same handler to production with managed delivery from Durablehooks.";
+  "Receive webhooks from any provider, forward them to your app and replay failed deliveries. Test locally with the open-source CLI.";
 
 export const homeHead = {
-  title: "Durablehooks · Test webhooks locally and deliver them reliably",
+  title: "Durablehooks · Webhook infrastructure you can count on",
   description: tagline,
 } as const;
 
-/** The diagram shows both sides of the same delivery. */
 export const hero = {
-  headline: "The webhook platform ",
-  accent: "for developers.",
-  lede: "Test signed webhooks locally with our open-source CLI.",
-  scope: "Run the same handler in production with managed delivery.",
-  start: { label: "Try it locally", link: "localDocs" },
-  setup: { label: "Set up with an agent", link: "agent" },
-  demo: "npx durablehooks@latest demo",
-  note: "Free local testing. No account required.",
+  headline: "Webhook infrastructure ",
+  accent: "you can count on.",
+  lede: "Receive and forward webhooks with automatic retries and real-time delivery logs.",
+  illustration:
+    "Webhook traffic flows from multiple senders through Durablehooks to different destinations.",
+  start: { label: "Start receiving", link: "quickstart" },
+  setup: { label: "Try the CLI", link: "local" },
   shortcuts: [
-    { icon: "ChartGantt", label: "Inspect a request", link: "receive" },
-    { icon: "Replay", label: "Try a replay", link: "deliver" },
-    { icon: "Terminal", label: "See the CLI", link: "local" },
+    { icon: "ArrowDownLeft", label: "Receive webhooks", link: "receive" },
+    { icon: "Split", label: "Forward", link: "forward" },
+    { icon: "ChartGantt", label: "Monitor", link: "monitor" },
+    { icon: "Replay", label: "Replay", link: "deliver" },
+    { icon: "Terminal", label: "Develop locally", link: "local" },
   ],
 } as const;
 
-export const providersHeading = "Connect your webhook providers";
+export const providersHeading = "Which providers can I use?";
 export const providersNote =
-  "Sign in with Polar or GitHub, or give any webhook sender a Durablehooks URL.";
+  "Any service that posts to a URL. Connect Polar or GitHub directly, or paste your URL into your provider’s webhook settings.";
 
 /** An abbreviated transcript of two attempts at the same local delivery. */
 export const tools = {
-  heading: "Test against your own app",
-  lede: "Generate signed test events on localhost. Inspect the response and replay the same event as you work.",
-  more: { label: "Try the demo", link: "localDocs" },
+  heading: "Bring real traffic to localhost.",
+  lede: "Point your provider at a hosted URL. Run dh listen to forward events to localhost. Inspect requests in the same dashboard you use in production.",
+  tunnel: "Connect localhost",
+  example: "Local simulation · open-source CLI",
+  demo: "npx durablehooks@latest demo",
+  note: "Free local testing. No account required.",
+  agent: "Set up with an agent",
+  more: { label: "Try it locally", link: "localDocs" },
   resources: [
     { label: "Inspect requests", link: "inspect" },
     { label: "CLI reference", link: "cli" },
@@ -181,7 +186,7 @@ export interface Reason {
 /** "Ready for real traffic": what it is built on, and that it is open source. */
 export const production = {
   heading: "Managed or self-hosted",
-  lede: "The CLI, dashboard, API and delivery engine are open source. Choose who runs them.",
+  lede: "Use the same handler with Durablehooks Cloud or your own deployment.",
   reasons: [
     {
       brand: "cloudflare",
@@ -281,23 +286,19 @@ export type Preview =
   | { readonly _: "lines"; readonly lines: ReadonlyArray<Line> }
   | { readonly _: "live" };
 
-export type Direction = "in" | "out";
-
 export interface Tile {
+  readonly label: string;
   readonly icon: IconName;
   readonly title: string;
   readonly body: string;
   readonly preview: Preview;
 }
 
-/** A band of the home page: a kicker, a heading, a line, and its tiles. */
 export interface FeatureBand {
-  /** The section's id, for links such as `/#receive`. */
-  readonly id: string;
-  readonly direction: Direction;
-  readonly kicker: { readonly icon: IconName; readonly text: string };
+  readonly id: "receive" | "forward" | "monitor" | "deliver";
   readonly heading: string;
   readonly lede: string;
+  readonly action: Action;
   readonly tiles: ReadonlyArray<Tile>;
 }
 
@@ -322,116 +323,135 @@ const lines = (...all: ReadonlyArray<Line>): Preview => ({
   lines: all,
 });
 
-export const receive: FeatureBand = {
-  id: "receive",
-  direction: "in",
-  kicker: { icon: "ArrowDownLeft", text: "Receive" },
-  heading: "Verify incoming webhooks",
-  lede: "Forward only requests that pass your provider’s signature check. Inspect failed checks in the dashboard.",
-  tiles: [
-    {
-      icon: "Split",
-      title: "Route by source",
-      body: "Connect one webhook URL to multiple destinations. Each delivery has its own retry history.",
-      preview: lines(
-        line(bold("stripe"), arrow, clip("/billing")),
-        line(bold("stripe"), arrow, clip("/analytics")),
-        line(bold("github"), arrow, clip("/deploy")),
-      ),
-    },
-    {
-      icon: "Search",
-      title: "Find a webhook",
-      body: "Search request bodies and headers for an order or customer ID.",
-      preview: lines(
-        line(clip("data.object.customer:cus_8x2f")),
-        line(
-          dot("delivered"),
-          bold("invoice.paid"),
-          spacer,
-          faint("09:14", true),
+export const workflows: ReadonlyArray<FeatureBand> = [
+  {
+    id: "receive",
+    heading: "One URL for any sender.",
+    lede: "Inspect the first request before you write a handler. Turn on signature verification to block forged requests.",
+    action: { label: "Explore signature checks", link: "verification" },
+    tiles: [],
+  },
+  {
+    id: "forward",
+    heading: "One webhook, multiple destinations.",
+    lede: "Forward the same event to billing and analytics. Each destination gets its own signing secret. Cloud destinations retry automatically by default.",
+    action: { label: "Set up forwarding", link: "quickstart" },
+    tiles: [
+      {
+        icon: "Split",
+        label: "Routing",
+        title: "Route by source",
+        body: "Connect one webhook URL to multiple destinations. Each delivery has its own retry history.",
+        preview: lines(
+          line(bold("stripe"), arrow, clip("/billing")),
+          line(bold("stripe"), arrow, clip("/analytics")),
+          line(bold("github"), arrow, clip("/deploy")),
         ),
-        line(
-          dot("delivered"),
-          bold("customer.updated"),
-          spacer,
-          faint("09:02", true),
+      },
+      {
+        icon: "Signature",
+        label: "Signing",
+        title: "Signed deliveries",
+        body: "Verify deliveries in your app with a separate signing secret for each destination.",
+        preview: lines(
+          line(clip("webhook-signature")),
+          line(clip("v1,K5oZfzN95Z9UVu1EsfQmfVNQ…")),
+          line(dot("delivered"), bold("Signed"), spacer, faint("Key rotation")),
         ),
-      ),
-    },
-    {
-      icon: "ScanSearch",
-      title: "Inspect every request",
-      body: "View the payload, headers and delivery attempts for each webhook.",
-      preview: { _: "live" },
-    },
-  ],
-};
-
-export const deliver: FeatureBand = {
-  id: "deliver",
-  direction: "out",
-  kicker: { icon: "ArrowUpRight", text: "Deliver" },
-  heading: "Replay a failed delivery",
-  lede: "Retry one endpoint without resending to the others.",
-  tiles: [
-    {
-      icon: "Refresh",
-      title: "Automatic retries",
-      // The schedule's waits run from 30 seconds to 8 hours, nine in a day
-      // (`RetrySchedule.ts`); a destination may set its own count, 0 to 20.
-      body: "Set a retry limit per destination and see when the next attempt is due.",
-      preview: lines(
-        line(
-          dot("failed"),
-          text("Attempt 1"),
-          clip("503"),
-          spacer,
-          faint("09:14:02", true),
+      },
+      {
+        icon: "Refresh",
+        label: "Retries",
+        title: "Automatic retries",
+        // The schedule's waits run from 30 seconds to 8 hours, nine in a day
+        // (`RetrySchedule.ts`); a destination may set its own count, 0 to 20.
+        body: "Set a retry limit for each cloud destination. Deliveries through dh listen get one attempt.",
+        preview: lines(
+          line(
+            dot("failed"),
+            text("Attempt 1"),
+            clip("503"),
+            spacer,
+            faint("09:14:02", true),
+          ),
+          line(
+            dot("failed"),
+            text("Attempt 2"),
+            clip("timeout"),
+            spacer,
+            faint("+30 s", true),
+          ),
+          line(
+            dot("delivered"),
+            text("Attempt 3"),
+            clip("200 OK"),
+            spacer,
+            faint("+2 min", true),
+          ),
         ),
-        line(
-          dot("failed"),
-          text("Attempt 2"),
-          clip("timeout"),
-          spacer,
-          faint("+30 s", true),
+      },
+    ],
+  },
+  {
+    id: "monitor",
+    heading: "Follow every attempt.",
+    lede: "Find a webhook by order ID, inspect the payload and see how each destination responded.",
+    action: { label: "Explore activity", link: "inspect" },
+    tiles: [
+      {
+        icon: "ScanSearch",
+        label: "Activity",
+        title: "Inspect every request",
+        body: "View the payload, headers and delivery attempts for each webhook.",
+        preview: { _: "live" },
+      },
+      {
+        icon: "Search",
+        label: "Search",
+        title: "Find a webhook",
+        body: "Search request bodies and headers for an order or customer ID.",
+        preview: lines(
+          line(clip("data.object.customer:cus_8x2f")),
+          line(
+            dot("delivered"),
+            bold("invoice.paid"),
+            spacer,
+            faint("09:14", true),
+          ),
+          line(
+            dot("delivered"),
+            bold("customer.updated"),
+            spacer,
+            faint("09:02", true),
+          ),
         ),
-        line(
-          dot("delivered"),
-          text("Attempt 3"),
-          clip("200 OK"),
-          spacer,
-          faint("+2 min", true),
+      },
+      {
+        icon: "BellRing",
+        label: "Alerts",
+        title: "Failure alerts",
+        body: "Group related failures into one issue. Get alerts in Slack or by email.",
+        preview: lines(
+          line(
+            dot("failed"),
+            bold("billing · HTTP 503"),
+            spacer,
+            faint("2 min ago", true),
+          ),
+          line(clip("37 deliveries · 52 failed attempts", false)),
+          line(faint("Sent to"), { _: "marks", marks: alertChannels }),
         ),
-      ),
-    },
-    {
-      icon: "Signature",
-      title: "Signed deliveries",
-      body: "Verify deliveries in your app with a separate signing secret for each destination.",
-      preview: lines(
-        line(clip("webhook-signature")),
-        line(clip("v1,K5oZfzN95Z9UVu1EsfQmfVNQ…")),
-        line(dot("delivered"), bold("Signed"), spacer, faint("Key rotation")),
-      ),
-    },
-    {
-      icon: "BellRing",
-      title: "Failure alerts",
-      body: "Group related failures into one issue. Get alerts in Slack or by email.",
-      preview: lines(
-        line(
-          dot("failed"),
-          bold("billing · HTTP 503"),
-          spacer,
-          faint("2 min ago", true),
-        ),
-        line(clip("37 deliveries · 52 failed attempts", false)),
-        line(faint("Sent to"), { _: "marks", marks: alertChannels }),
-      ),
-    },
-  ],
-};
+      },
+    ],
+  },
+  {
+    id: "deliver",
+    heading: "Replay a failed delivery",
+    lede: "Retry one endpoint without resending to the others.",
+    action: { label: "Learn about replay", link: "replay" },
+    tiles: [],
+  },
+];
 
 /**
  * The invented requests the "Inspect every request" tile shows arriving,

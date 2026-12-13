@@ -209,20 +209,6 @@
   }
 
   /*
-   * The public site's three movements, none of which needs a script.
-   *
-   * A pulse along a wire: a short dash that travels the length of a path
-   * whose `stroke-dasharray` and `stroke-dashoffset` are set as attributes.
-   */
-  --animate-flow: flow 2.4s linear infinite;
-
-  @keyframes flow {
-    to {
-      stroke-dashoffset: 0;
-    }
-  }
-
-  /*
    * A list of requests that moves down one row (34px) at the start of
    * every beat of 2.4 seconds, seven beats to a turn. The list ends with
    * the rows it starts with, so the turn back to the top cannot be seen.
@@ -284,34 +270,6 @@
  * class like any other, made of the tokens.
  */
 
-/* The top of the home page: inbound's blue from one corner, outbound's pink from the other. */
-@utility hero-glow {
-  background:
-    radial-gradient(
-      560px 320px at 20% 0,
-      color-mix(in srgb, var(--inbound-from) 6%, transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      560px 320px at 80% 0,
-      color-mix(in srgb, var(--outbound-from) 7%, transparent),
-      transparent 70%
-    ),
-    var(--background);
-}
-
-/* A field of dots that fades out towards its edges. */
-@utility dot-grid {
-  background-image: radial-gradient(var(--input) 1px, transparent 1px);
-  background-size: 22px 22px;
-  mask-image: radial-gradient(
-    ellipse 70% 62% at 50% 34%,
-    #000 25%,
-    transparent 78%
-  );
-  opacity: 0.7;
-}
-
 /* Both directions at once, as the fill of something small. */
 @utility spectrum {
   background-image: linear-gradient(
@@ -356,6 +314,20 @@
     scrollbar-gutter: stable;
   }
 
+  /* Following a fragment link leaves native details open. Reserve its
+     height during the jump without moving the sticky header. */
+  @media (width < 860px) {
+    html:has(.suite-header details[open]) {
+      --menu-space: min(16rem, 40dvh);
+      scroll-padding-top: var(--menu-space);
+    }
+
+    .suite-header details nav {
+      max-height: var(--menu-space);
+      overflow-y: auto;
+    }
+  }
+
   body {
     font-size: 13px;
     line-height: 1.5;
@@ -397,42 +369,79 @@
     padding-inline: max(28px, (100% - 1224px) / 2);
   }
 }
-/* The shared hub stays readable even when the paths shrink to phone width. */
 @utility suite-width {
   max-width: 1280px;
 }
 @utility suite-title {
-  font-size: clamp(3rem, 6vw, 5.5rem);
-  line-height: 1.06;
-  letter-spacing: -0.055em;
-  @media (width < 560px) {
-    font-size: clamp(2.5rem, 11.8vw, 3.5rem);
+  font-size: clamp(2rem, 4.9vw, 4.5rem);
+  line-height: 1.05;
+  letter-spacing: -0.066em;
+  max-width: 8.5em;
+  @media (width < 860px) {
+    font-size: min(10.8vw, 4rem);
   }
 }
-@utility suite-chip {
-  width: clamp(8rem, 15vw, 12.5rem);
-  @media (width < 560px) {
-    width: clamp(5.25rem, 25vw, 7rem);
-    & svg {
-      width: 13px;
+@utility webhook-art {
+  background: center / contain no-repeat url("/assets/webhook-flow.svg");
+  aspect-ratio: 650 / 500;
+  margin-inline: -5%;
+  @media (width < 860px) {
+    margin: 1rem auto 0;
+    width: min(100%, 24rem);
+  }
+}
+/* Default to Receive on an unfragmented URL or a jump outside the switcher. */
+@utility example-switch {
+  & label:has(:checked) {
+    background: var(--background);
+    color: var(--foreground);
+    border-color: var(--foreground);
+  }
+  & label:has(:focus-visible) {
+    outline: 2px solid var(--inbound);
+    outline-offset: -3px;
+  }
+  & label:not(:has(:checked)) + div {
+    visibility: hidden;
+  }
+}
+/* Share the grid track so even a wrapped line in another panel reserves its space. */
+@utility workflows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  & > section {
+    scroll-margin-top: 9rem;
+    grid-area: 2 / 1;
+    min-width: 0;
+  }
+  & > section:not(:target):not(#receive),
+  &:has(> section:target) > #receive:not(:target) {
+    visibility: hidden;
+  }
+  & > nav a {
+    text-align: center;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+  }
+  &:not(:has(> section:target)) > nav a:first-child,
+  &:has(> #receive:target) a[href$="#receive"],
+  &:has(> #forward:target) a[href$="#forward"],
+  &:has(> #monitor:target) a[href$="#monitor"],
+  &:has(> #deliver:target) a[href$="#deliver"],
+  &:has(> #local:target) a[href$="#local"] {
+    color: var(--inbound);
+    border-color: currentColor;
+  }
+  @media (width < 860px) {
+    & > nav {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      align-items: stretch;
+      gap: 0;
     }
-  }
-}
-@utility suite-reverse {
-  animation-direction: reverse;
-}
-@utility suite-map {
-  &:has(.suite-motion[open]) [data-slot="flow"] {
-    animation-play-state: paused;
-  }
-}
-@utility suite-motion {
-  & summary::-webkit-details-marker {
-    display: none;
-  }
-  &[open] summary > span:first-child,
-  &:not([open]) summary > span:last-child {
-    display: none;
+    & > nav a {
+      font-size: clamp(0.625rem, 2.8vw, 0.75rem);
+    }
   }
 }
 

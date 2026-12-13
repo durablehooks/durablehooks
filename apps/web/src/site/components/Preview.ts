@@ -64,7 +64,7 @@ export const PreviewRow = <M>(
 ) =>
   h.div.class(
     cn(
-      "flex h-8.5 min-w-0 items-center gap-2 border-b px-3 whitespace-nowrap",
+      "flex h-8.5 min-w-0 items-center gap-2 border-b px-3 last:border-0 whitespace-nowrap",
       options.class,
     ),
   );
@@ -82,7 +82,7 @@ export const Preview = <M>(
 ) =>
   h.div.class(
     cn(
-      "relative mt-auto h-31 overflow-hidden rounded-t-lg border border-b-0 bg-muted text-xs",
+      "relative mt-auto overflow-hidden rounded-lg border bg-muted/40 text-xs",
       options.class,
     ),
   );

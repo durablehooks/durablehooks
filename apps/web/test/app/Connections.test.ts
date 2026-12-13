@@ -1,5 +1,5 @@
 /**
- * Connections as a place to add a destination: **New connection** and a
+ * Connections as a place to add a destination: **New endpoint** and a
  * source's **Connect**, each opening the connect form, how a destination is
  * added on a member's own local environment, the dialog closing once the
  * form connected; and **Not in config**, marked only where a config file is
@@ -107,7 +107,37 @@ const formProps = (view: Parameters<typeof Scene.children>[0]) =>
   Scene.children(view, ConnectForm)[0]?.props as
     Component.Props<typeof ConnectFormNoDeps> | undefined;
 
-const addDestination = HtmlLocator.role("button", { name: "New connection" });
+it.effect(
+  "a filtered endpoint directory keeps the matching route and links to its traffic",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* open(
+        fileThenApp,
+        {
+          route: AppRoute.Connections({
+            params: { environmentId },
+            search: { q: "HELLO" },
+          }),
+        },
+        sources(
+          source("stripe", { destinations: ["billing"] }),
+          source("hello", { destinations: ["app"] }),
+        ),
+      );
+      s.expect(Locator.attr("data-source", "hello")).toExist();
+      s.expect(Locator.attr("data-source", "stripe")).toBeAbsent();
+      s.expect(Locator.attr("data-destination", "app")).toExist();
+      s.expect(Locator.attr("data-destination", "billing")).toBeAbsent();
+      s.expect(
+        HtmlLocator.role("link", { name: "Activity for hello" }),
+      ).toHaveAttribute("href", `/env/${environmentId}/requests?source=hello`);
+      s.expect(
+        HtmlLocator.role("link", { name: "Clear the search" }),
+      ).toHaveAttribute("href", `/env/${environmentId}/connections`);
+    }),
+);
+
+const addDestination = HtmlLocator.role("button", { name: "New endpoint" });
 
 describe("adding a destination from Connections", () => {
   it.effect(
@@ -170,7 +200,7 @@ describe("adding a destination from Connections", () => {
   }
 
   it.effect(
-    "a fresh workspace is one empty state, its one action New connection",
+    "a fresh workspace is one empty state, its one action New endpoint",
     () =>
       Effect.gen(function* () {
         const bare = routing({ destinations: {}, connections: [] });
@@ -180,7 +210,7 @@ describe("adding a destination from Connections", () => {
           sources(),
         );
         s.expect(Locator.attr("data-slot", "no-connections")).toHaveText(
-          /No connections/,
+          /No endpoints/,
         );
         s.expect(addDestination).toHaveCount(1);
         for (const slot of ["connections", "sources", "destinations"]) {
@@ -203,6 +233,8 @@ describe("adding a destination from Connections", () => {
           sources(source("shopify", { inRouting: false, destinations: [] })),
         );
         s.expect(Locator.attr("data-slot", "no-connections")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "connections")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "destinations")).toBeAbsent();
         s.expect(
           HtmlLocator.role("button", { name: "Connect shopify" }),
         ).toExist();
@@ -227,7 +259,7 @@ describe("adding a destination from Connections", () => {
       }),
   );
 
-  it.effect("New connection opens the connect form with a source to type", () =>
+  it.effect("New endpoint opens the connect form with a source to type", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.expect(addDestination).toHaveCount(1);
@@ -235,11 +267,11 @@ describe("adding a destination from Connections", () => {
       expect(formProps(s.view)).toBeUndefined();
 
       s.click(addDestination);
-      s.click(HtmlLocator.role("button", { name: "Other provider" }));
-      s.expect(Locator.attr("data-slot", "connect-dialog")).toExist();
       s.expect(
-        HtmlLocator.role("heading", { name: "New connection" }),
-      ).toExist();
+        HtmlLocator.role("button", { name: "Any HTTP sender" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      s.expect(Locator.attr("data-slot", "connect-dialog")).toExist();
+      s.expect(HtmlLocator.role("heading", { name: "New endpoint" })).toExist();
       expect(formProps(s.view)).toEqual({
         environmentId,
         source: null,
@@ -300,7 +332,9 @@ describe("adding a destination from Connections", () => {
         ),
       );
       s.click(addDestination);
-      s.click(HtmlLocator.role("button", { name: "Other provider" }));
+      s.expect(
+        HtmlLocator.role("button", { name: "Any HTTP sender" }),
+      ).toHaveAttribute("aria-pressed", "true");
       s.childEmit(
         ConnectForm,
         "connect:",
@@ -326,7 +360,9 @@ describe("adding a destination from Connections", () => {
       Effect.gen(function* () {
         const s = yield* open(routing(fromFile), { via: "listen" });
         s.click(addDestination);
-        s.click(HtmlLocator.role("button", { name: "Other provider" }));
+        s.expect(
+          HtmlLocator.role("button", { name: "Any HTTP sender" }),
+        ).toHaveAttribute("aria-pressed", "true");
         expect(formProps(s.view)?.via).toBe("listen");
       }),
   );

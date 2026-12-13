@@ -76,13 +76,15 @@ test("the home page leads to a local test or a copyable agent prompt without sig
 }) => {
   await app.open("/");
   await expect(
-    screen.getByRole("heading", "The webhook platform for developers."),
+    screen.getByRole("heading", "Webhook infrastructure you can count on."),
   ).toBeVisible();
   expect(
     await browser.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
+  await screen.getByRole("link", "Develop locally").tap();
+  await expect(browser).toHaveURL("/#local");
   await screen.getByRole("link", "Try it locally").tap();
   await expect(browser).toHaveURL("/docs/local-development");
   await expect(
@@ -97,6 +99,7 @@ test("the home page leads to a local test or a copyable agent prompt without sig
     ),
   ).toBe("npx durablehooks@latest demo");
   await app.open("/");
+  await screen.getByRole("link", "Develop locally").tap();
   await screen.getByRole("link", "Set up with an agent").tap();
   await expect(browser).toHaveURL(
     "/docs/local-development#with-a-coding-agent",
@@ -121,12 +124,13 @@ test("inspect an example webhook and replay only its failed delivery", async ({
   browser,
 }) => {
   await app.open("/");
-  await screen.getByRole("link", "Inspect a request").tap();
+  await screen.getByRole("link", "Receive webhooks").tap();
   await expect(browser).toHaveURL("/#receive");
-  await screen.getByText("View payload", { exact: true }).tap();
+  await screen.getByRole("button", "View payload").tap();
   await expect(
     screen.getByText('"amount_paid": 1500', { exact: false }),
   ).toBeVisible();
+  await screen.getByRole("button", "Close payload").tap();
   await screen.getByText("Try invalid signature", { exact: true }).tap();
   await expect(
     screen.getByText("Signature mismatch", { exact: true }),
@@ -139,7 +143,7 @@ test("inspect an example webhook and replay only its failed delivery", async ({
     screen.getByText("Signature mismatch", { exact: true }),
   ).not.toBeVisible();
 
-  await screen.getByRole("link", "Try a replay").tap();
+  await screen.getByRole("link", "Replay").tap();
   await expect(browser).toHaveURL("/#deliver");
   const statuses = () =>
     browser.evaluate(() =>
@@ -164,4 +168,79 @@ test("inspect an example webhook and replay only its failed delivery", async ({
   expect(after[1]).toBe(original[1]);
   await screen.getByText("Reset example", { exact: true }).last().tap();
   expect(await statuses()).toEqual(original);
+});
+
+test("workflow previews keep the page still", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/#forward");
+  const top = () =>
+    browser.evaluate(
+      () =>
+        document.getElementById("production-heading")?.getBoundingClientRect()
+          .top ?? null,
+    );
+  await expect(
+    screen.getByText("Route by source", { exact: true }),
+  ).toBeVisible();
+  const start = await top();
+  expect(start).not.toBe(null);
+  await screen.getByText("Signing", { exact: true }).tap();
+  await expect(
+    screen.getByText("webhook-signature", { exact: true }),
+  ).toBeVisible();
+  expect(await top()).toBe(start);
+  await screen.getByRole("link", "Monitor").tap();
+  await screen.getByText("Alerts", { exact: true }).tap();
+  await expect(
+    screen.getByText("Failure alerts", { exact: true }),
+  ).toBeVisible();
+  expect(await top()).toBe(start);
+});
+
+test("the mobile menu stays in reach after scrolling and clears the selected workflow", async ({
+  app,
+  browser,
+}) => {
+  await app.open("/");
+  const menuFits = await browser.evaluate(() => {
+    window.scrollTo(0, window.innerHeight);
+    document.querySelector<HTMLElement>("header summary")?.click();
+    const menu = document
+      .querySelector("header details nav")
+      ?.getBoundingClientRect();
+    return (
+      window.scrollY > 0 &&
+      !!menu &&
+      menu.height > 0 &&
+      menu.top >= 0 &&
+      menu.bottom <= window.innerHeight
+    );
+  });
+  expect(menuFits).toBe(true);
+  await browser.evaluate(() => {
+    document
+      .querySelector<HTMLAnchorElement>('header details a[href="/#receive"]')
+      ?.click();
+    return null;
+  });
+  await expect(browser).toHaveURL("/#receive");
+  expect(
+    await browser.evaluate(() => {
+      const menu = document
+        .querySelector("header details nav")
+        ?.getBoundingClientRect();
+      const workflows = document
+        .querySelector('nav[aria-label="Webhook workflows"]')
+        ?.getBoundingClientRect();
+      return (
+        !!menu &&
+        !!workflows &&
+        workflows.top >= menu.bottom &&
+        workflows.bottom < window.innerHeight
+      );
+    }),
+  ).toBe(true);
 });

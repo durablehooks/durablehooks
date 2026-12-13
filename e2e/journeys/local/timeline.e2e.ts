@@ -156,7 +156,7 @@ browserJourney(
       expect(billingSecret.code).toBe(0);
       const billingLastFour = billingSecret.stdout.trim().slice(-4);
 
-      // On a desktop's screen, the page leads with the timeline's axis, a
+      // On a desktop's screen, open the timeline's axis, a
       // row per stage with its state in a word, and no strip of stages
       // above it.
       yield* page.resize(1280, 900);
@@ -219,6 +219,8 @@ browserJourney(
       );
       expect(summary.stdout).not.toContain("http");
       expect(summary.stdout).not.toContain("invoice.paid");
+      yield* page.shows('[data-slot=timeline-list] [data-lane="billing"]');
+      yield* page.click("[data-slot=timing-toggle]");
       const axis = "[data-slot=timeline-axis]";
       expect(
         yield* page.shows(
@@ -291,6 +293,7 @@ browserJourney(
           "10 seconds",
         ),
       ).toContain("500");
+      yield* page.click("[data-slot=delivery-headers]");
       // What was added: ours signed with the destination's secret, and
       // Stripe's made fresh with the source's, each by its last four.
       yield* page.says(

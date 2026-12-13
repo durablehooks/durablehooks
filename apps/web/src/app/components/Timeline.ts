@@ -1,6 +1,6 @@
 /**
  * A request's timeline, as its page draws it (docs/timeline.md): one card,
- * a row per stage (Received, Verify, Route, then Deliver) and a lane per
+ * a compact list by destination, with an optional chart showing each
  * delivery on one time axis, every attempt a bar that can be chosen, every
  * wait a labelled break. A row says its stage's name and its state in a
  * word; why, and what each attempt came to in full, are the detail of
@@ -700,7 +700,7 @@ export const TimelineCard = <M, B extends View.Input<M, unknown> = never>(
         ),
     );
 
-  return Card(h, { class: cn("mb-4 overflow-hidden") })
+  return Card(h, { class: cn("relative mb-4 overflow-hidden") })
     .attrs({ "aria-label": "Timeline", "data-slot": "timeline" })
     .children(
       CardHeader(h).children(
@@ -708,10 +708,23 @@ export const TimelineCard = <M, B extends View.Input<M, unknown> = never>(
         h.span.class(cn("flex-1")),
         options.beside,
       ),
-      grid,
-      PhoneList(h, options).key("list"),
-      axis.breaks.length > 0 &&
-        Legend(h, options.narrow).key("legend").attr("data-slot", "legend"),
+      h.details
+        .class(cn("peer group", wideOnly(options.narrow)))
+        .key("timings")
+        .children(
+          h.summary
+            .attr("data-slot", "timing-toggle")
+            .class(
+              cn(
+                "absolute top-2 left-25 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted group-open:bg-muted group-open:text-foreground",
+              ),
+            )
+            .children("Timing chart"),
+          grid,
+          axis.breaks.length > 0 &&
+            Legend(h, options.narrow).key("legend").attr("data-slot", "legend"),
+        ),
+      DeliveryList(h, options).key("list"),
     );
 };
 
@@ -745,11 +758,11 @@ const Legend = <M>(h: Html.H<M>, narrow: boolean | undefined) =>
   });
 
 /**
- * The timeline narrower than `sm`: no axis. The stages are rows, chosen
+ * The default timeline groups attempts by destination. The stages are rows, chosen
  * as on the axis, each its name and its word; then each lane a list of
  * what happened in it, the time since the line before in the margin.
  */
-const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
+const DeliveryList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
   const { timeline, now, chosen, names, choose } = options;
   const gap = (from: DateTime.Utc, to: DateTime.Utc) =>
     `+${Words.length(ms(to) - ms(from))}`;
@@ -762,7 +775,7 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
         "data-state": stage.state,
         "data-slot": stage.key === "deliver" ? "nothing-delivered" : undefined,
       })
-      .class(cn("border-t"))
+      .class(cn("min-w-0 border-t", stage.key === "deliver" && "col-span-full"))
       .children(
         StageChooser(
           h,
@@ -803,7 +816,7 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
                   })
                   .class(
                     cn(
-                      "cursor-pointer text-left hover:underline",
+                      "cursor-pointer rounded-sm px-1.5 py-1 text-left hover:bg-muted max-sm:text-xs aria-pressed:bg-muted aria-pressed:font-medium",
                       Words.succeeded(step)
                         ? "text-foreground"
                         : "text-destructive",
@@ -942,32 +955,45 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
     });
     return h.li
       .key(each.deliveryId)
-      .class(cn("border-t px-4 py-2.5"))
+      .class(
+        cn(
+          "col-span-full min-w-0 border-t px-4 py-3",
+          options.narrow !== true &&
+            "md:grid md:grid-cols-3 md:items-start md:gap-4",
+        ),
+      )
       .attrs({
         "data-lane": each.destination,
         "data-state": Words.laneState(each),
       })
       .children(
-        h.div
-          .class(cn("mb-1 flex min-w-0 items-center gap-1.5"))
-          .attr("title", Words.laneAddress(each))
-          .children(
-            StageName(
-              h,
-              each.destination,
-              Words.laneWord(each),
-              Words.laneState(each),
+        h.div.class(cn("min-w-0")).children(
+          h.div
+            .class(cn("mb-1 flex min-w-0 items-center gap-1.5"))
+            .attr("title", Words.laneAddress(each))
+            .children(
+              StageName(
+                h,
+                each.destination,
+                Words.laneWord(each),
+                Words.laneState(each),
+              ),
             ),
-          ),
-        h.ol.children(items),
+          h.p
+            .class(cn("truncate text-xs text-muted-foreground"))
+            .attr("title", Words.laneAddress(each))
+            .children(Words.laneAddress(each)),
+        ),
+        h.ol.class(cn("col-span-2 min-w-0")).children(items),
       );
   };
 
   return h.div
-    .class(cn(options.narrow !== true && "sm:hidden"))
+    .class(cn(options.narrow !== true && "sm:peer-open:hidden"))
     .attr("data-slot", "timeline-list")
     .children(
       h.ol
+        .class(cn(options.narrow !== true && "md:grid md:grid-cols-3"))
         .attr("aria-label", "What happened, stage by stage")
         .children(
           stages,
@@ -976,10 +1002,10 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
               .key("deliver")
               .class(
                 cn(
-                  "border-t bg-muted px-4 pt-2 pb-1.5 text-2xs font-medium tracking-wide text-faint-foreground uppercase",
+                  "col-span-full border-t bg-muted/50 px-4 pt-2 pb-1.5 text-2xs font-medium tracking-wide text-faint-foreground uppercase",
                 ),
               )
-              .children("Deliver"),
+              .children("Deliveries"),
           timeline.lanes.map(lane),
         ),
     );

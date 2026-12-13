@@ -46,7 +46,7 @@ shows at first), **Open**, **Acknowledged**, **Resolved** or **All**. It
 stays up to date while it is open (**Live**).
 
 Click an issue to open it beside the list (**J**, **K**, **Enter** and
-**Esc** work as on [Webhooks](/docs/inspecting#a-request)). Its state is
+**Esc** work as on [Activity](/docs/inspecting#a-request)). Its state is
 a badge (**Open**, **Acknowledged**, **Resolved**); beside one not yet resolved, ⓘ
 says what resolves it. Below are your app's last answer and when it came
 (click it to open the request whose attempt failed last, with its

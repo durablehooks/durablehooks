@@ -1,5 +1,5 @@
 /**
- * The Webhooks screen (the Requests route, `/env/:id/requests`, whose
+ * The Activity screen (the Requests route, `/env/:id/requests`, whose
  * address is kept for every link and saved view already made): every
  * webhook the environment received, newest first, narrowed by source, by
  * its verdict, by what became of its deliveries, and by time. It is where
@@ -98,6 +98,7 @@ import { TextLink } from "#ui/link";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
+import { ActivitySwitch } from "../../components/ActivitySwitch.ts";
 import {
   CaptureAddress,
   captureCommands,
@@ -124,6 +125,7 @@ import { DashboardApi } from "../../services/DashboardApi.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { cn } from "#lib/cn";
+import { SetupTarget } from "../setup/SetupTarget.ts";
 import { setupLink } from "../setup/ProviderPicker.ts";
 import { RequestPage } from "./RequestPage.ts";
 
@@ -376,6 +378,7 @@ export const RequestsPageNoDeps = Html.component({
      * shown without it.
      */
     capture: Schema.NullOr(Schema.String),
+    localWorkspace: Schema.optional(WorkspaceId),
     /** The environment's name, which the panel's Replay request names. */
     environment: Schema.String,
     /** Whether the stack runs with sign-in off, for the panel's commands. */
@@ -583,7 +586,7 @@ export const RequestsPageNoDeps = Html.component({
         ).pipe(Command.asNoop),
       ),
   },
-  head: () => [Head.title("Webhooks")],
+  head: () => [Head.title("Activity")],
   // ⌘K or Ctrl+K wherever focus is, a field included: it types nothing.
   // The letters only while focus is in the list or the panel: a letter is
   // typing, or another screen's, anywhere else. Esc closes an open request
@@ -858,9 +861,8 @@ export const RequestsPageNoDeps = Html.component({
 
     const capture = captureOf(h.props.capture, h.queries.routing);
     const target = { signIn: !local, environmentId };
-    // The picker itself, however far the environment has come: Get started
-    // with no `way` would show the steps of its first webhook instead.
-    const setup = setupLink(environmentId, "provider");
+    // A handler needs no preset. Guided setup is a separate choice.
+    const setup = setupLink(environmentId, "provider", "other");
     // Nothing received, and nothing narrowed: no list to narrow either.
     const fresh =
       AsyncResult.isSuccess(h.queries.page) &&
@@ -906,10 +908,29 @@ export const RequestsPageNoDeps = Html.component({
               }),
             h.div.class(cn("flex flex-wrap items-center gap-2")).children(
               h.a
-                .class(buttonVariants({ variant: "outline", size: "sm" }))
-                .attrs({ href: setup, "data-slot": "connect-provider" })
-                .children("Connect a provider"),
+                .class(buttonVariants({ variant: "default", size: "sm" }))
+                .attrs({ href: setup, "data-slot": "setup-forwarding" })
+                .children("Set up forwarding"),
+              h.a
+                .class(buttonVariants({ variant: "ghost", size: "sm" }))
+                .attrs({
+                  href: setupLink(environmentId, "provider"),
+                  "data-slot": "connect-provider",
+                })
+                .children("Guided setup"),
+              h.props.localWorkspace === undefined &&
+                h.a
+                  .class(buttonVariants({ variant: "ghost", size: "sm" }))
+                  .attr("href", "/docs/local-development")
+                  .children(Icons.Terminal(h, 14), "Develop locally"),
             ),
+            h.props.localWorkspace !== undefined &&
+              SetupTarget(h, {
+                props: {
+                  workspaceId: h.props.localWorkspace,
+                  provider: "other",
+                },
+              }),
             CliCommands(h, {
               class: cn("mt-1"),
               commands: [
@@ -923,26 +944,30 @@ export const RequestsPageNoDeps = Html.component({
           ),
         );
 
+    // While loading we don't yet know which setup actions belong in the
+    // header. Avoid briefly replacing Guided setup with a different link.
+    const showActions = !fresh && !AsyncResult.isInitial(h.queries.page);
     const list = Page(h, { width: "full" }).children(
       // One row on a phone, or beside an open request, for the title and
-      // Connect provider, and the capture URL under them; one row when
+      // Set up forwarding, and the capture URL under them; one row when
       // wide. With nothing received, the URL is the list's, not said twice.
       PageHeader(h, {
-        title: "Webhooks",
+        title: "Activity",
+        beside: ActivitySwitch(h, route),
         class: cn("max-md:gap-y-2"),
         actions: [
-          !fresh &&
+          showActions &&
             CaptureAddress(h, capture, {
               class: cn(
                 "max-md:order-last",
                 open !== undefined && "order-last",
               ),
             }),
-          !fresh &&
+          showActions &&
             h.a
               .class(buttonVariants({ variant: "ghost", size: "sm" }))
-              .attrs({ href: setup, "data-slot": "connect-provider" })
-              .children("Connect provider"),
+              .attrs({ href: setup, "data-slot": "setup-forwarding" })
+              .children("Set up forwarding"),
         ],
       }),
       !fresh &&
@@ -1000,7 +1025,7 @@ export const RequestsPageNoDeps = Html.component({
           Filter(h, {
             key: "deliveries",
             props: {
-              label: "Deliveries",
+              label: "Outcome",
               value: search.deliveries ?? "",
               choices: deliveriesChoices,
             },
@@ -1012,7 +1037,7 @@ export const RequestsPageNoDeps = Html.component({
           Filter(h, {
             key: "since",
             props: {
-              label: "Received",
+              label: "Time",
               value: search.since,
               defaultValue: "all",
               choices: Since.Since.literals.map((since) => ({

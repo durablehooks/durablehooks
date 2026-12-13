@@ -14,13 +14,16 @@ account, [start on localhost](/docs/local-development) or
 
 Open the [dashboard](/app). If this is your first time, create an account
 and confirm your address with the six-digit code in your email. Your
-`Personal` workspace opens on **Webhooks**, with a **Capture URL** to
+`Personal` workspace opens on **Activity**, with a **Capture URL** to
 copy: send it anything to see what arrives, before setting up a sender.
 
 ### Choose a sender
 
-Choose **Connect a provider** to open **Get started**, and pick your provider. Choose **Other provider** if it isn't listed. If you
-haven't written a handler yet, **Copy agent prompt** gives your coding agent
+In **Activity**, choose **Set up forwarding** for any HTTP sender.
+For a provider preset, choose **Set up forwarding** → **Change provider**.
+If you haven't received a webhook yet, **Guided setup** opens the presets directly.
+
+If you haven't written a handler yet, **Copy agent prompt** gives your coding agent
 a local test for your choice. It leaves out your webhook URL and secrets.
 
 To try delivery without a provider, choose **Test event** or **curl** instead.
@@ -43,7 +46,7 @@ and shows how to run `dh listen`. Leave it running while testing.
   Durablehooks URL into Stripe's webhook settings. Return to Durablehooks
   and set the signing secret for that endpoint. Until then, incoming events
   are held.
-- For **Other provider**, name the source and select how the sender signs.
+- For **Any HTTP sender**, name the source and select how the sender signs.
   For a [custom HMAC or shared token](/docs/verifying-signatures#a-sender-of-your-own),
   configure verification in code first. Enter that source's exact name and
   choose **Add no check** to keep its existing check. On a new source this
@@ -59,7 +62,7 @@ destination signing secret: follow **Signing secret** under **Sends to**
 on the source page and select **Reveal** beside your destination. Store
 each key privately in your app.
 
-Send a sandbox event from the provider. In **Webhooks**, open that event.
+Send a sandbox event from the provider. In **Activity**, open that event.
 **Verified** means the signature matched. The source page then shows it
 in its **Last from** card, with your app's HTTP response for each
 destination. Confirm the intended change in your app.
@@ -85,7 +88,7 @@ before confirming a replay.
 - [Verifying signatures](/docs/verifying-signatures): check that each
   webhook came from its provider, and hold back what did not.
 - [Deliveries](/docs/deliveries): what each status means.
-- [Inspecting requests](/docs/inspecting): the Webhooks list, its filters,
+- [Inspecting requests](/docs/inspecting): the Activity list, its filters,
   and the Overview's numbers.
 
 ## Signing in again
@@ -140,4 +143,4 @@ dh requests list --source stripe --origin sender --verification verified --limit
 
 `--origin sender` leaves out test events. Only `--verification verified`
 means the signature passed. If `dh requests list --help` lacks `--origin`,
-check **Webhooks** in the dashboard instead.
+check **Activity** in the dashboard instead.

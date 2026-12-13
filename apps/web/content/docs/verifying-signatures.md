@@ -34,11 +34,11 @@ from Durablehooks. Use either check, or both.
 ## Turning it on for a source
 
 When you connect a new source, pick the provider in **Get started** or
-a signing method under **Connections** → **New connection** → **Other provider**.
+a signing method under **Endpoints** → **New endpoint** → **Any HTTP sender**.
 For Stripe, [connect from the CLI](/docs/cli#connect-your-provider) with `dh connect stripe --url https://example.com/webhooks`.
 Until you [set the secret](#setting-the-secret), the source holds incoming events.
 
-**Enforced** in Connections or Overview describes a rule. **Verified**
+**Enforced** in Endpoints or Overview describes a rule. **Verified**
 on the request means the signature passed. A **Test** event checks your
 handler. Send an event from the provider to verify the full setup.
 
@@ -159,7 +159,7 @@ with the rest.
 
 ## Setting the secret
 
-Open **Connections**, then the source under **Sources**, to reach its
+Open **Endpoints**, then the source under **Sources**, to reach its
 screen. Until it is connected, **Connect Stripe** comes first, with what
 each step needs under it:
 
@@ -218,10 +218,10 @@ Apply the source with `mode: "report"`, and set its secret.
 
 ### Watch what fails
 
-**Connections** shows what each source received over the last day, and
+**Endpoints** shows what each source received over the last day, and
 its own screen how many of those failed (**Last day**, such as `9
 received · 3 failed verification`). On
-**Webhooks**, **Verification**: **Failed** lists what failed, each marked
+**Activity**, **Verification**: **Failed** lists what failed, each marked
 **Failed, delivered**.
 
 ### Enforce
@@ -233,7 +233,7 @@ Once nothing fails that should not, take `mode` out (or write
 
 ## Reading why one failed
 
-**Webhooks** says which webhooks failed their check: a held one says
+**Activity** says which webhooks failed their check: a held one says
 **Held** where its deliveries would be, and one delivered under report
 mode is marked **Failed, delivered**. **Verification** narrows the list
 to **Verified**, **Failed** or **Not checked**.
@@ -364,7 +364,7 @@ does on hover:
 The result says it was sent and to how many deliveries (**Test event sent ·
 1 delivery**), marks its verdict (**Verified**, **Held**), shows the check
 step by step, and leads to the request. A test event is an ordinary webhook in every other way: it is
-listed under **Webhooks**, marked **Test**, and delivered to your app like
+listed under **Activity**, marked **Test**, and delivered to your app like
 any other. A source that does not verify is sent the sample unsigned.
 
 Every delivery of a test event carries `x-durablehooks-test: true`, and no

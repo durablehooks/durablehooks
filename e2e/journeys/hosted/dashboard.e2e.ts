@@ -96,12 +96,14 @@ browserJourney(
       yield* page.shows("[data-slot=captured]", "10 seconds");
       expect(yield* page.shows("[data-slot=row-link]")).toContain("/inbox");
       // Get started stays a click away, to connect a provider.
-      yield* page.click("[data-slot=connect-provider]");
+      yield* page.click("[data-slot=setup-forwarding]");
       yield* eventually(
         Effect.flatMap(page.address, (at) =>
-          holds("Get started", at, (where) => where.includes("/setup")),
+          holds("Get started", at, (where) =>
+            where.includes("/setup?provider=other"),
+          ),
         ),
-        { what: "Connect provider to open Get started", within: "5 seconds" },
+        { what: "Set up forwarding to open Get started", within: "5 seconds" },
       );
       // The Overview counts it.
       yield* page.navigate(`${hosted.webUrl}/app/env/${environment}`);

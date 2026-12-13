@@ -1983,7 +1983,7 @@ describe("Connections: where webhooks go, then sources and destinations", () => 
           s.expect(HtmlLocator.role("heading", { name })).toExist();
         }
         s.expect(
-          HtmlLocator.role("heading", { name: "Connections" }),
+          HtmlLocator.role("heading", { name: "Endpoints" }),
         ).toHaveCount(1);
         // What it sent; how it stands is its row's in the table, with
         // what puts it right.

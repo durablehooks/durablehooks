@@ -1,16 +1,8 @@
-/**
- * The home page, `/`: laid out as the Home screen of
- * `docs/mockups/marketing-suite.html`, less what the product does not do. The
- * sections whose content will change (logos, tiles, channels) are laid
- * out from `Content.ts`; each of the others is a file under `home/`.
- *
- * The page is rendered on the server and has no script: it keeps no Model
- * and takes no message.
- */
+/** The script-free homepage shares its workflow links with the other public pages. */
 import { Head } from "@effect/ui";
 import { Html, HtmlHead } from "@effect/ui/html";
 import { Schema } from "effect";
-import { deliver, homeHead, receive } from "../Content.ts";
+import { homeHead } from "../Content.ts";
 import { LogoSprite } from "../components/Logo.ts";
 import { SiteFrame } from "../components/SiteFrame.ts";
 import { Links } from "../Links.ts";
@@ -18,8 +10,6 @@ import { Closing } from "./home/Closing.ts";
 import { Features } from "./home/Features.ts";
 import { Hero } from "./home/Hero.ts";
 import { Production } from "./home/Production.ts";
-import { Providers } from "./home/Providers.ts";
-import { Tools } from "./home/Tools.ts";
 
 export const HomePage = Html.component({
   name: "HomePage",
@@ -45,10 +35,7 @@ export const HomePage = Html.component({
       children: [
         LogoSprite(h),
         Hero(h, { links }),
-        Tools(h, { links }),
-        Providers(h),
-        Features(h, { links, band: receive }),
-        Features(h, { links, band: deliver }),
+        Features(h, { links }),
         Production(h),
         Closing(h, { links }),
       ],

@@ -13,7 +13,7 @@ button to copy it; and on **Get started**, under **Send a webhook**, in the
 `curl` command and, with a source on the end, as the address to give a
 provider.
 
-**Webhooks** offers a **Capture URL** beside its title: the address with a
+**Activity** offers a **Capture URL** beside its title: the address with a
 source routing does not use yet (`inbox`, or `inbox-2` and so on), ready
 to copy and send anything to. What arrives there is kept and listed as
 **Captured**, not forwarded or verified, until you connect that source.
@@ -35,7 +35,7 @@ and the path `/stripe/events`.
 A source needs no setting up. A source name is lower-case letters, digits,
 `-` and `_`, starting with a letter or digit, up to 63 characters. A
 webhook whose path does not start with one is still stored, with no
-source, so routing never sends it anywhere. **Connections** lists each source under
+source, so routing never sends it anywhere. **Endpoints** lists each source under
 **Sources**, with the address it is sent to; open one for its own screen.
 One that routing does not name is marked **Not connected**, with
 **Connect**, which sends it to a destination.

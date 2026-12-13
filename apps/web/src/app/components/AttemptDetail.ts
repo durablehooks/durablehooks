@@ -113,8 +113,6 @@ export const AttemptCard = <
     readonly actions?: A | undefined;
     /** Others drawn with it, when it is one of a run. */
     readonly run?: R | undefined;
-    /** Drawn in a narrow column (the panel beside a list): one column. */
-    readonly narrow?: boolean | undefined;
   },
 ) => {
   const { found } = options;
@@ -132,7 +130,7 @@ export const AttemptCard = <
     h.div
       .class(cn("flex min-w-0 gap-3.5"))
       .children(
-        h.dt.class(cn("w-16 shrink-0 text-muted-foreground")).children(label),
+        h.dt.class(cn("shrink-0 text-muted-foreground")).children(label),
         h.dd.class(cn("min-w-0")).children(value),
       );
 
@@ -141,7 +139,7 @@ export const AttemptCard = <
     if (outcome._tag !== "Responded") {
       return h.p
         .attr("data-slot", "no-response")
-        .class(cn("text-muted-foreground"))
+        .class(cn("break-words text-muted-foreground"))
         .children(Words.noResponse(outcome));
     }
     const said = Json.text(outcome.bodyExcerpt);
@@ -204,7 +202,7 @@ export const AttemptCard = <
             .attr("aria-label", "Headers we added")
             .children(detail.sent.added.flatMap((header) => added(h, header))),
           h.p
-            .class(cn("mt-2.5 text-xs text-muted-foreground"))
+            .class(cn("my-2.5 text-xs text-muted-foreground"))
             .children(
               Words.forwardedLine(detail.sent.forwarded.length),
               detail.sent.forwarded.length > 0 && [
@@ -246,67 +244,59 @@ export const AttemptCard = <
             h.span
               .class(cn(ok ? "text-success" : "text-destructive"))
               .children(Words.outcomeWord(attempt)),
-            ` · ${Words.length(attempt.durationMillis)} · ${Words.clockMillis(attempt.startedAt)}`,
           ),
         h.span.class(cn("flex-1")),
         options.actions,
       ),
       options.run,
-      h.div
-        .class(
-          cn(
-            "grid grid-cols-2 max-md:grid-cols-1",
-            options.narrow === true && "grid-cols-1",
-          ),
-        )
-        .children(
-          h.div.class(cn("min-w-0 p-4")).children(
-            Heading(h).children("Response"),
-            h.dl
-              .class(cn("mb-3 flex flex-col gap-1"))
-              .children(
-                fact(
-                  "Sent to",
-                  where === null
-                    ? NotRecorded(h)
-                    : Code(h, { class: cn("break-all") }).children(where),
-                ),
-                fact("Started", Format.moment(attempt.startedAt)),
-                fact("Took", Words.length(attempt.durationMillis)).attr(
-                  "title",
-                  `Ended ${Format.moment(ended)}`,
-                ),
+      h.div.children(
+        h.div.class(cn("min-w-0 p-4")).children(
+          Heading(h).children("Response"),
+          h.dl
+            .class(cn("mb-3 flex flex-wrap gap-x-6 gap-y-1"))
+            .children(
+              fact(
+                "Sent to",
+                where === null
+                  ? NotRecorded(h)
+                  : Code(h, { class: cn("break-all") }).children(where),
               ),
-            Result.match(options.detail, {
-              onInitial: () => Loading(h),
-              onFailure: (failed) => Problem(h, failureOf(failed)),
-              onSuccess: ({ value }) => response(value),
+              fact("Started", Format.moment(attempt.startedAt)).attr(
+                "title",
+                Words.clockMillis(attempt.startedAt),
+              ),
+              fact("Took", Words.length(attempt.durationMillis)).attr(
+                "title",
+                `Ended ${Format.moment(ended)}`,
+              ),
+            ),
+          Result.match(options.detail, {
+            onInitial: () => Loading(h),
+            onFailure: (failed) => Problem(h, failureOf(failed)),
+            onSuccess: ({ value }) => response(value),
+          }),
+        ),
+        h.details.class(cn("border-t px-4")).children(
+          h.summary
+            .attr("data-slot", "delivery-headers")
+            .class(cn("cursor-pointer py-3 font-medium hover:underline"))
+            .children("Delivery headers"),
+          Heading(h, { class: cn("flex items-center gap-1") }).children(
+            "Added by Durablehooks",
+            InfoTip(h, {
+              key: "signature-tip",
+              props: {
+                text: "A signature is described, never shown: shown, it would sign any body",
+                label: "About signatures",
+              },
             }),
           ),
-          h.div
-            .class(
-              cn(
-                "min-w-0 border-l p-4 max-md:border-t max-md:border-l-0",
-                options.narrow === true && "border-t border-l-0",
-              ),
-            )
-            .children(
-              Heading(h, { class: cn("flex items-center gap-1") }).children(
-                "What we added",
-                InfoTip(h, {
-                  key: "signature-tip",
-                  props: {
-                    text: "A signature is described, never shown: shown, it would sign any body",
-                    label: "About signatures",
-                  },
-                }),
-              ),
-              Result.match(options.detail, {
-                onInitial: () => Loading(h),
-                onFailure: (failed) => Problem(h, failureOf(failed)),
-                onSuccess: ({ value }) => sent(value),
-              }),
-            ),
+          Result.match(options.detail, {
+            onInitial: () => Loading(h),
+            onFailure: (failed) => Problem(h, failureOf(failed)),
+            onSuccess: ({ value }) => sent(value),
+          }),
         ),
+      ),
     );
 };

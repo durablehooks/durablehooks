@@ -105,8 +105,8 @@ describe("every page", () => {
           const site = HtmlLocator.role("navigation", { name: "Site" });
           const inSite = (label: string) =>
             Locator.inside(site, HtmlLocator.role("link", { name: label }));
-          s.expect(inSite("Receive")).toHaveAttribute("href", "/#receive");
-          s.expect(inSite("Deliver")).toHaveAttribute("href", "/#deliver");
+          s.expect(inSite("Product")).toHaveAttribute("href", "/#receive");
+          s.expect(inSite("CLI")).toHaveAttribute("href", "/docs/cli");
           s.expect(inSite("Pricing")).toHaveAttribute("href", "/pricing");
           s.expect(inSite("GitHub")).toHaveAttribute("href", Links.repository);
           s.expect(
@@ -245,16 +245,25 @@ describe("every page", () => {
       }
     });
 
-    test(`${path} offers nothing to fill in or press until a script shows it`, () => {
+    test(`${path} only exposes controls that work without scripts`, () => {
       expect(body).not.toContain("<form");
       expect(body).not.toContain("<select");
       // The docs' controls are hidden until their script shows them, and
       // the search field is in a dialog that is closed.
       for (const button of body.match(/<button[^>]*>/g) ?? []) {
+        if (path === "/" && button.includes("popovertarget=")) {
+          const target = /popovertarget="([^"]+)"/.exec(button)?.[1];
+          expect(body).toContain(`id="${target}" popover="auto"`);
+          continue;
+        }
         expect(button).toMatch(/\shidden[\s=>]/);
       }
       const outsideDialogs = body.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
-      expect(outsideDialogs).not.toContain("<input");
+      for (const input of outsideDialogs.match(/<input[^>]*>/g) ?? []) {
+        expect(path).toBe("/");
+        expect(input).toContain('type="radio"');
+        expect(input).toMatch(/name="(forward|monitor)"/);
+      }
       expect(body.match(/<dialog[^>]*\sopen/g) ?? []).toHaveLength(0);
     });
   }
@@ -339,7 +348,7 @@ describe("sign-up", () => {
     }
   });
 
-  test("open, the home page still starts with the local demo, which needs no account", () => {
+  test("open, the local demo still needs no account", () => {
     const body = open.pages.get("/") ?? "";
     const main = body.slice(body.indexOf("<main"));
     const text = textOf(main, "");
@@ -375,15 +384,15 @@ describe("sign-up", () => {
 });
 
 describe("the home page", () => {
-  test("starts with a local test and carries it into managed delivery", () => {
+  test("leads with infrastructure and lets visitors choose a workflow", () => {
     const text = home.replace(/<[^>]+>/g, "");
     const headings = [
-      "The webhook platform for developers.",
-      "Test against your own app",
-      "Connect your webhook providers",
-      "Verify incoming webhooks",
-      "Inspect every request",
+      "Webhook infrastructure you can count on.",
+      "One URL for any sender.",
+      "One webhook, multiple destinations.",
+      "Follow every attempt.",
       "Replay a failed delivery",
+      "Bring real traffic to localhost.",
       "Managed or self-hosted",
       "Connect your first webhook",
     ];
@@ -393,30 +402,32 @@ describe("the home page", () => {
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 
-  it.effect("names each band, and the header's links land on two of them", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(HomePage, { links });
+  it.effect(
+    "names each workflow and preserves deep links to both examples",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(HomePage, { links });
 
-      for (const name of [
-        "Verify incoming webhooks",
-        "Replay a failed delivery",
-        "Test against your own app",
-        "Managed or self-hosted",
-        "Connect your first webhook",
-      ]) {
-        s.expect(HtmlLocator.role("region", { name })).toExist();
-      }
-      s.expect(
-        HtmlLocator.role("region", {
-          name: "Verify incoming webhooks",
-        }),
-      ).toHaveAttribute("id", "receive");
-      s.expect(
-        HtmlLocator.role("region", {
-          name: "Replay a failed delivery",
-        }),
-      ).toHaveAttribute("id", "deliver");
-    }),
+        for (const name of [
+          "One URL for any sender.",
+          "Replay a failed delivery",
+          "Bring real traffic to localhost.",
+          "Managed or self-hosted",
+          "Connect your first webhook",
+        ]) {
+          s.expect(HtmlLocator.role("region", { name })).toExist();
+        }
+        s.expect(
+          HtmlLocator.role("region", {
+            name: "One URL for any sender.",
+          }),
+        ).toHaveAttribute("id", "receive");
+        s.expect(
+          HtmlLocator.role("region", {
+            name: "Replay a failed delivery",
+          }),
+        ).toHaveAttribute("id", "deliver");
+      }),
   );
 
   it.effect("starts and ends with the two ways in", () =>
@@ -463,6 +474,7 @@ describe("the home page", () => {
       "10,000 deliveries per month",
       "Polar or GitHub",
       "Automatic retries",
+      "Cloud destinations retry automatically",
       "Signature mismatch",
       "View payload",
       "Stripe-Signature",
@@ -475,7 +487,14 @@ describe("the home page", () => {
     ]) {
       expect(text).toContain(label);
     }
-    for (const id of ["setup", "deliver", "receive", "local"]) {
+    for (const id of [
+      "setup",
+      "deliver",
+      "receive",
+      "forward",
+      "monitor",
+      "local",
+    ]) {
       expect(home).toContain(`id="${id}"`);
     }
     for (const url of [
@@ -505,33 +524,24 @@ describe("the home page", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(HomePage, { links });
         s.expect(
-          HtmlLocator.role("link", { name: "Inspect a request" }),
+          HtmlLocator.role("link", { name: "Receive webhooks" }),
         ).toHaveAttribute("href", links.receive);
-        s.expect(
-          HtmlLocator.role("link", { name: "Try a replay" }),
-        ).toHaveAttribute("href", links.deliver);
+        s.expect(HtmlLocator.role("link", { name: "Replay" })).toHaveAttribute(
+          "href",
+          links.deliver,
+        );
         s.expect(Locator.attr("data-slot", "example-request")).toHaveCount(1);
         s.expect(Locator.attr("data-slot", "example-delivery")).toHaveCount(1);
       }),
   );
 
-  it.effect("draws the diagram, with a pulse on every wire", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(HomePage, { links });
-
-      s.expect(
-        HtmlLocator.role("img", { name: /^Webhooks from Stripe, GitHub/ }),
-      ).toExist();
-      s.expect(Locator.attr("data-slot", "wire")).toHaveCount(6);
-      s.expect(Locator.attr("data-slot", "flow")).toHaveCount(6);
-      // A reader who asked for less motion is shown the wires alone.
-      for (const flow of home.match(/<path[^>]*data-slot="flow"[^>]*>/g) ??
-        []) {
-        expect(flow).toContain("animate-flow");
-        expect(flow).toContain("motion-reduce:hidden");
-      }
-    }),
-  );
+  test("links directly to every workflow and serves the illustration locally", () => {
+    for (const key of ["receive", "forward", "monitor", "deliver", "local"]) {
+      expect(home).toContain(`href="/#${key}"`);
+    }
+    expect(home).toContain("Webhook traffic flows from multiple senders");
+    expect(home).toContain("dh listen");
+  });
 
   it.effect(
     "names what its pictures are, for someone who cannot see them",
