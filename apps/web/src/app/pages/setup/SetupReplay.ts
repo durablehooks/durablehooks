@@ -1,6 +1,12 @@
 /** Recovery for a single failed delivery. The parent keys this component
  * by delivery ID, so a live update cannot transfer a confirmation to the
- * next webhook. No replay is performed by opening this control. */
+ * next webhook. No replay is performed by opening this control.
+ *
+ * The question says where the replay goes as the service decides it when
+ * the attempt is handed out (`Deliveries.retarget`, docs/definition.md):
+ * the destination's URL then, or, if routing has dropped the destination
+ * or moved it to the other sender, the URL the delivery last had. It
+ * names the destination, never a URL. */
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -87,6 +93,7 @@ export const SetupReplayNoDeps = Html.component({
         model.confirm &&
           h.p
             .class(cn("basis-full"))
+            .attr("data-slot", "replay-question")
             .children(
               "Replay to ",
               Code(h).children(h.props.destination),
@@ -94,7 +101,9 @@ export const SetupReplayNoDeps = Html.component({
               Code(h)
                 .class(cn("wrap-anywhere"))
                 .children(h.props.environmentId),
-              "? We use the destination URL configured at send time. Your app may repeat an action.",
+              "? Sent to its current URL, or its last one if ",
+              h.props.destination,
+              " was removed or moved to or from dh listen. Your app may repeat an action.",
             ),
         Button(h, {
           size: "sm",

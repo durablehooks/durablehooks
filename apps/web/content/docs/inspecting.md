@@ -251,7 +251,9 @@ body for whoever can send one. An attempt made
 before Durablehooks kept these says **Not recorded for this attempt**.
 
 **Replay delivery** on an attempt sends that delivery again: another attempt of the
-same delivery, at the end of its lane. While a delivery is pending,
+same delivery, at the end of its lane. It goes to the destination's current
+URL, or the URL it last used if the destination was removed from routing or
+moved to or from `dh listen`. While a delivery is pending,
 **Cancel delivery** beside it stops it: see
 [Deliveries](/docs/deliveries#cancel).
 

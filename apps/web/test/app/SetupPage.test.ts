@@ -849,9 +849,17 @@ describe("fixing a failed first delivery", () => {
         });
         s.click(replay).expectNone();
         s.expect(confirm).toExist();
-        s.expect(
-          Locator.text("destination URL configured at send time"),
-        ).toExist();
+        // Where it goes is decided when it is sent: the destination's URL
+        // then, or the one it last had if routing dropped it or moved it to
+        // the other sender. Never a URL shown, and never "at send time"
+        // alone, which a removed destination would contradict.
+        const said = Locator.attr("data-slot", "replay-question");
+        s.expect(said).toHaveText(
+          /Sent to its current URL, or its last one if app was removed or moved to or from dh listen\./,
+        );
+        s.expect(said).toHaveText(/Your app may repeat an action\./);
+        s.expect(Locator.text("send time")).toBeAbsent();
+        s.expect(Locator.text("https://")).toBeAbsent();
         s.expect(Locator.text(details.environmentId)).toExist();
         s.click(HtmlLocator.role("button", { name: "Cancel" })).expectNone();
         s.expect(confirm).toBeAbsent();

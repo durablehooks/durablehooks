@@ -67,6 +67,8 @@ your handler. A provider event also tests registration and the real signing key.
 
 If an event is held, open the verification details and check the secret.
 If delivery failed, fix the handler, then choose **Replay delivery**.
+It goes to the destination's current URL, or the URL it last used if the
+destination was removed or moved to or from `dh listen`.
 A replay can repeat actions in your app. [Handle duplicates](/docs/signed-deliveries)
 before confirming a replay.
 
