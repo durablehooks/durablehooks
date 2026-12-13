@@ -910,7 +910,8 @@ test(
       "/v1/directory/usage/growth",
     );
     expect(read.status).toBe(200);
-    expect(Object.keys(json(read) as object).sort()).toEqual([
+    const report = json(read);
+    expect(Object.keys(report as object).sort()).toEqual([
       "activated",
       "activePaid",
       "asOf",
@@ -926,10 +927,19 @@ test(
       "received",
       "recovered",
     ]);
-    expect(json(read)).toMatchObject({
+    // Other files on the hosted stack can already have delivered verified
+    // requests. None of the stack's workspaces is seven days old.
+    const { activated, medianHours } = yield* Schema.decodeUnknownEffect(
+      Schema.Struct({
+        activated: Schema.Int,
+        medianHours: Schema.NullOr(Schema.Number),
+      }),
+    )(report);
+    if (activated === 0) expect(medianHours).toBeNull();
+    else expect(medianHours).toBeGreaterThanOrEqual(0);
+    expect(report).toMatchObject({
       day7: { mature: 0, returned: 0 },
       day30: { mature: 0, returned: 0 },
-      medianHours: null,
     });
   }),
   Stack.timeout,
