@@ -18,10 +18,11 @@ export class Destinations extends Context.Service<
   {
     /**
      * What routing has for the destination of this name now, or `None` if
-     * routing no longer has it.
+     * routing no longer has it or changed the action the delivery would run.
      */
     readonly find: (
       name: string,
+      queuedUrl: string,
     ) => Effect.Effect<Option.Option<DeliveryTarget>, PersistenceError>;
   }
 >()("@durablehooks/delivery/application/Destinations") {}

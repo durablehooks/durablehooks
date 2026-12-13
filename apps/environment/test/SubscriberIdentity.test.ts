@@ -610,3 +610,28 @@ it.effect(
       );
     }),
 );
+
+it.effect(
+  "a second approved input retains its own receipt after approval is removed",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      yield* h.client.applyRouting(
+        routesFor({
+          "team.main": { url: urlOf("main"), events: ["invoice.paid"] },
+          "team.slack": mixed.destinations["team.slack"],
+        }),
+      );
+      const first = yield* h.client.publish(notice, {
+        ...(yield* claim(h)),
+        approval,
+      });
+      const second = yield* claim(h);
+      expect(
+        (yield* h.client.publish(notice, { ...second, approval })).request.id,
+      ).toBe(first.request.id);
+      expect((yield* h.client.publish(notice, second)).request.id).toBe(
+        first.request.id,
+      );
+    }),
+);

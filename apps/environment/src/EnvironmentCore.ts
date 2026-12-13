@@ -1041,12 +1041,20 @@ export const make = (options: Options) =>
       Destinations,
       Effect.map(Effect.service(Routing), (routing) =>
         Destinations.of({
-          find: (name) =>
+          find: (name, queuedUrl) =>
             routing.current.pipe(
               Effect.map(({ definition, endpointGenerations }) =>
                 Option.fromNullishOr(
                   isDestinationName(name) ? definition.target(name) : undefined,
                 ).pipe(
+                  // Follow ordinary URL corrections, but never turn a queued
+                  // HTTP send into a transformation or change its action.
+                  Option.filter(
+                    (target) =>
+                      target.url === queuedUrl ||
+                      (!Actions.internal(queuedUrl) &&
+                        !Actions.internal(target.url)),
+                  ),
                   Option.map((target) => ({
                     ...deliveryTarget(target),
                     endpointGeneration: name.includes(".")

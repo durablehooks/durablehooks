@@ -172,8 +172,10 @@ Verified publications have a separate ID namespace from application events.
 The insert checks that the incoming delivery still belongs to the unexpired
 claim. The reviewed routing version must still match, and at least one
 current subscriber must have matched the event when queued and
-remained installed. An automatic retry keeps that snapshot. Explicit
-request replay selects current subscribers unless an attempt is in flight.
+remained installed. Queued deliveries keep the action and subscriber
+snapshot through automatic retries. HTTP address corrections remain live.
+Only explicit request replay can switch between HTTP and a transformation
+or change its filter, unless an attempt is in flight.
 A committed receipt survives routing changes. Bot-approved receipts have
 their own namespace. The same incoming request can recover its original
 receipt across a change of approval. A GitHub redelivery with different

@@ -24,6 +24,7 @@ import {
   DeliveryCreated,
   type DeliveryEvent,
   DeliveryReplayed,
+  DeliveryRetargeted,
 } from "../domain/DeliveryEvent.ts";
 import {
   type DeliveryId,
@@ -131,16 +132,37 @@ export class Replays extends Context.Service<
           );
           if (
             replay._tag !== "Sending" &&
-            target?.queuedVersion !== undefined &&
-            target.queuedSubscribers !== undefined
+            target &&
+            target.via === delivery.via &&
+            (target.queuedVersion !== undefined ||
+              delivery.queuedVersion !== undefined)
           ) {
+            // An explicit request replay chooses the action and its
+            // subscriber snapshot together, including a switch back to HTTP.
+            const {
+              queuedVersion: _,
+              queuedSubscribers: _names,
+              ...base
+            } = replay._tag === "Owed" ? delivery : replay.delivery;
             const next = owedNow(
               new Delivery({
-                ...(replay._tag === "Owed" ? delivery : replay.delivery),
-                queuedVersion: target.queuedVersion,
-                queuedSubscribers: target.queuedSubscribers,
+                ...base,
+                url: target.url,
+                timeoutSeconds: target.timeoutSeconds,
+                ...(target.queuedVersion !== undefined &&
+                target.queuedSubscribers !== undefined
+                  ? {
+                      queuedVersion: target.queuedVersion,
+                      queuedSubscribers: target.queuedSubscribers,
+                    }
+                  : {}),
               }),
             );
+            if (
+              delivery.url !== next.url ||
+              delivery.timeoutSeconds !== next.timeoutSeconds
+            )
+              events.push(DeliveryRetargeted.of(delivery, next, now));
             reopened.push(next);
             events.push(DeliveryReplayed.of(delivery, next, now, by));
             owed.push(next);

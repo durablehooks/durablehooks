@@ -640,31 +640,28 @@ export const layer = Layer.effect(
             .where(eq(requests.publishKey, prior.key))
             .limit(1)
         : [];
-      // A second input may have acknowledged the alternate without
-      // inserting another publication. Its delivery keeps that decision.
-      const acknowledged =
-        prior &&
-        alternate &&
-        (alternate.headers["x-durablehooks-parent"] === prior.parent ||
-          (yield* tx
-            .select({ id: deliveries.id })
-            .from(deliveries)
-            .where(
-              and(
-                eq(deliveries.requestId, prior.parent),
-                eq(deliveries.publicationId, alternate.id),
-              ),
-            )
-            .limit(1)).length > 0);
-      const [primary] = acknowledged
-        ? [alternate]
-        : yield* tx
-            .select()
-            .from(requests)
-            .where(eq(requests.publishKey, publishKey))
-            .limit(1);
-      const existing = primary ?? alternate;
+      const [primary] = yield* tx
+        .select()
+        .from(requests)
+        .where(eq(requests.publishKey, publishKey))
+        .limit(1);
+      // A redelivery can have accepted either receipt before its approval
+      // changed. Recover that decision even if both keys now exist.
+      const links =
+        prior && (alternate || primary)
+          ? yield* tx
+              .select({ id: deliveries.publicationId })
+              .from(deliveries)
+              .where(eq(deliveries.requestId, prior.parent))
+          : [];
+      const belongs = (row: typeof primary) =>
+        !!row &&
+        !!prior &&
+        (row.headers["x-durablehooks-parent"] === prior.parent ||
+          links.some((link) => link.id === row.id));
+      const existing = belongs(alternate) ? alternate : (primary ?? alternate);
       if (existing) {
+        const bound = belongs(existing);
         const row = yield* decodeRequestRow(existing);
         const previous = yield* tx
           .select({
@@ -676,7 +673,8 @@ export const layer = Layer.effect(
           .where(eq(deliveries.requestId, row.id))
           .orderBy(deliveries.id);
         return {
-          sharedOnly: !primary,
+          bound,
+          sharedOnly: !primary && !bound,
           covered: new Map(previous.map((d) => [d.destination, d.generation])),
           request: new ReceivedRequest({
             ...row,
@@ -695,7 +693,7 @@ export const layer = Layer.effect(
       const found = yield* db.transaction((tx) => receipt(tx, key, prior));
       // Only a fresh routing decision can say whether a different
       // parent's shared receipt covers all currently authorized targets.
-      return found?.sharedOnly ? undefined : found;
+      return prior && !found?.bound ? undefined : found;
     }, failAs("RequestRepository.publication"));
 
     const add = Effect.fn("RequestRepository.add")(function* (
@@ -719,19 +717,21 @@ export const layer = Layer.effect(
             publishKey === undefined
               ? undefined
               : yield* receipt(tx, publishKey, prior);
-          if (existing && (!existing.sharedOnly || !claim)) return existing;
-          // A different authority can conflict on shared HTTP work, but
-          // cannot reserve the exclusive action's ID. Keep its delivery
-          // independent and remember the partial conflict across retries.
+          if (existing && (!prior || !claim || existing.bound)) return existing;
+          // A same-key duplicate still needs a durable link for this
+          // input. A different authority can conflict on shared HTTP work
+          // but cannot reserve the exclusive action's ID.
           const mismatch = existing && !existing.request.hasBody(request.body);
-          if (mismatch && !claim?.exclusive.length) return existing;
+          if (mismatch && (!existing.sharedOnly || !claim?.exclusive.length))
+            return existing;
           const owed = existing
             ? proposed.filter(
                 (d) =>
-                  claim?.exclusive.includes(d.destination) ||
-                  (!mismatch &&
-                    existing.covered.get(d.destination) !==
-                      (d.endpointGeneration ?? null)),
+                  existing.sharedOnly &&
+                  (claim?.exclusive.includes(d.destination) ||
+                    (!mismatch &&
+                      existing.covered.get(d.destination) !==
+                        (d.endpointGeneration ?? null))),
               )
             : proposed;
           const sharedConflict = !!mismatch && owed.length < proposed.length;
