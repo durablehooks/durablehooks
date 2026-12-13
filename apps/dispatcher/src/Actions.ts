@@ -67,10 +67,8 @@ const handle = Effect.fn("Actions.handle")(function* (
     const repository = parsed.value.repository.full_name;
     const notice = Actions.match(filter, kind, body.value, repository);
     if (Option.isNone(notice)) return respond(204);
-    const { definition } = yield* client.getRouting();
+    const { definition, version } = yield* client.getRouting();
     const subscribers = definition.subscribers(recipient, "github.notice");
-    if (!subscribers.length)
-      return respond(409, "No subscriber for github.notice");
     if (
       subscribers.some((d) => d.url.startsWith(Actions.root)) &&
       (!config ||
@@ -86,7 +84,7 @@ const handle = Effect.fn("Actions.handle")(function* (
         type: "github.notice",
         data,
       },
-      request.id,
+      { parent: request.id, version },
     );
     return respond(result.deliveries.length ? 200 : 409, result.request.id);
   }
@@ -143,8 +141,8 @@ export const send = Effect.fn("Actions.send")(function* (
       ),
     ),
     Effect.catchTag("SlackRejected", () => Effect.succeed(respond(502))),
-    Effect.catchTag("EventConflict", () =>
-      Effect.succeed(respond(409, "Event ID already used")),
+    Effect.catchTag("EventConflict", ({ message }) =>
+      Effect.succeed(respond(409, message)),
     ),
     Effect.catch(() => Effect.succeed(respond(503))),
   );

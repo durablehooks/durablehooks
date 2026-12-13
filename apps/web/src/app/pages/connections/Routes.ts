@@ -29,7 +29,7 @@ const options = Schema.Struct({
   recipient: Recipient,
   slack: Schema.Boolean,
 });
-const Messages = UiSchema.TaggedEnum({
+export const RouteMessage = UiSchema.TaggedEnum({
   Preview: { draft: options },
   Edit: {},
   Save: {},
@@ -136,7 +136,7 @@ export class Install extends Command.Service<Install>()("routes/Install", {
     draft: options,
     action: Schema.optional(Actions.Action),
   },
-  success: Messages,
+  success: RouteMessage,
   invalidates: () => [RoutingTag],
 }) {
   static readonly layer = this.toLayer(
@@ -153,9 +153,9 @@ export class Install extends Command.Service<Install>()("routes/Install", {
                 !current.slackAction ||
                 Actions.slack(action) !== Actions.slack(current.slackAction)))
           )
-            return Messages.Failed();
+            return RouteMessage.Failed();
           const definition = plan(current, draft);
-          if (!definition) return Messages.Failed();
+          if (!definition) return RouteMessage.Failed();
           yield* api.routing.apply({
             params,
             query: {},
@@ -165,12 +165,12 @@ export class Install extends Command.Service<Install>()("routes/Install", {
               protectAdditions: true,
             },
           });
-          return Messages.Done();
-        }).pipe(Effect.catch(() => Effect.succeed(Messages.Failed())));
+          return RouteMessage.Done();
+        }).pipe(Effect.catch(() => Effect.succeed(RouteMessage.Failed())));
     }),
   ).pipe(Layer.provide(DashboardApi.layer));
 }
-const RouteForm = Html.component({
+export const RoutesNoDeps = Html.component({
   name: "Routes",
   props: Schema.Struct({
     environmentId: EnvironmentId,
@@ -193,7 +193,7 @@ const RouteForm = Html.component({
     draft: Schema.NullOr(options),
     notice: Schema.String,
   }),
-  message: Messages,
+  message: RouteMessage,
   restore: false,
 }).make({
   init: () => ({ draft: null, notice: "" }),
@@ -296,13 +296,13 @@ const RouteForm = Html.component({
                   ),
                   h.div.class(cn("flex gap-2")).children(
                     Button(h, {
-                      onPress: Messages.Save(),
+                      onPress: RouteMessage.Save(),
                       loading: busy,
                     }).children("Create route"),
                     Button(h, {
                       variant: "outline",
                       props: { disabled: busy },
-                      onPress: Messages.Edit(),
+                      onPress: RouteMessage.Edit(),
                     }).children("Back"),
                   ),
                 ]
@@ -310,7 +310,7 @@ const RouteForm = Html.component({
                   .class(cn("grid gap-3"))
                   .on("submit", ({ entries }) => {
                     const target = field(entries, "target");
-                    return Messages.Preview({
+                    return RouteMessage.Preview({
                       draft: Schema.decodeUnknownSync(options)({
                         source: field(entries, "source"),
                         filter: field(entries, "filter"),
@@ -381,4 +381,4 @@ const RouteForm = Html.component({
     );
   },
 });
-export const Routes = RouteForm.pipe(Component.provide(Install.layer));
+export const Routes = RoutesNoDeps.pipe(Component.provide(Install.layer));

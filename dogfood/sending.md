@@ -42,8 +42,14 @@ disposable local stage with a loopback Slack fixture.
    automatically. Avoid replays across that boundary. A crash after Slack
    accepts a message but before the sent mark commits can duplicate it.
 5. Verify one real GitHub event, its linked outgoing delivery and one Slack
-   post. For rollback, stop new routes, drain or cancel pending Slack sends
-   and restore the saved routing with another reviewed apply. Retire the
+   post. For rollback, remove the incoming publication connection first.
+   Keep the Slack subscriber installed and suspend manual replays. Drain or
+   cancel all pending incoming transformations, including scheduled retries.
+   Cancellation cannot stop an active claim. Wait for those attempts to
+   finish and recheck that no incoming transformation can publish again.
+   Only then drain or cancel outgoing Slack deliveries, wait for active
+   posts to finish and recheck both queues. Restore the saved routing with
+   another reviewed apply before resuming the old sender. Retire the
    old Worker only after verification and separate approval. Retain its D1
    history. The manual Dogfood workflow is independent of platform deploys.
 

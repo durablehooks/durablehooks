@@ -663,6 +663,8 @@ export const RequestsPageNoDeps = Html.component({
     )?.key;
     const q = search.q?.trim() === "" ? undefined : search.q;
     const narrowed =
+      search.origin === "sender" ||
+      search.origin === "test" ||
       q !== undefined ||
       search.source !== undefined ||
       search.deliveries !== undefined ||

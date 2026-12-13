@@ -346,6 +346,7 @@ import {
   DispatchJobWire,
   EnvironmentGone,
   type EnvironmentRpc,
+  RouteOrigin,
   IssuePageWire,
   IssuesQueryWire,
   IssueWire,
@@ -1815,7 +1816,7 @@ export const make = (options: Options) =>
             Effect.flatMap(encodeMeterHours),
           ),
         ),
-      publish: (environmentId: unknown, input: unknown, parent?: unknown) =>
+      publish: (environmentId: unknown, input: unknown, route?: unknown) =>
         published(
           refuseIfPurged(
             Effect.gen(function* () {
@@ -1823,21 +1824,42 @@ export const make = (options: Options) =>
                 yield* decodeEnvironmentId(environmentId),
               );
               const event = yield* decode(Publication)(input);
-              const { definition, endpointGenerations } =
+              const origin =
+                route === undefined
+                  ? undefined
+                  : yield* decode(RouteOrigin)(route);
+              const { definition, endpointGenerations, version } =
                 yield* routing.current;
+              const subscribers = definition.subscribers(
+                event.recipient,
+                event.type,
+              );
+              // The dispatcher authorized the action against this version. Never
+              // claim a route ID on a different snapshot or without deliveries.
+              if (origin && (version !== origin.version || !subscribers.length))
+                return yield* new EventConflict({
+                  message:
+                    "Routing changed or no subscriber matches. Retry the route.",
+                });
               const received = yield* requests.receive({
                 environmentId: id,
                 method: "POST",
                 path: "/@" + event.recipient,
                 query: "",
                 source: "@" + event.recipient,
-                publishKey: JSON.stringify([event.recipient, event.id]),
+                // Preserve existing application keys. A public publisher must
+                // never supply a receipt for a verified transformation.
+                publishKey: JSON.stringify(
+                  origin
+                    ? ["github", event.recipient, event.id]
+                    : [event.recipient, event.id],
+                ),
                 headers: {
                   "content-type": "application/json",
-                  ...(parent === undefined
+                  ...(origin === undefined
                     ? {}
                     : {
-                        "x-durablehooks-parent": yield* decodeRequestId(parent),
+                        "x-durablehooks-parent": origin.parent,
                       }),
                 },
                 body: new TextEncoder().encode(
@@ -1847,13 +1869,10 @@ export const make = (options: Options) =>
                     data: event.data,
                   }),
                 ),
-                targets: definition
-                  .subscribers(event.recipient, event.type)
-                  .map((target) => ({
-                    ...deliveryTarget(target),
-                    endpointGeneration:
-                      endpointGenerations?.[target.destination],
-                  })),
+                targets: subscribers.map((target) => ({
+                  ...deliveryTarget(target),
+                  endpointGeneration: endpointGenerations?.[target.destination],
+                })),
                 verification: null,
                 test: false,
               });

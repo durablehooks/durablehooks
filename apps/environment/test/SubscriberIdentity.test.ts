@@ -225,3 +225,50 @@ for (const check of ["retries", "issues"] as const) {
     }),
   );
 }
+
+const notice = Schema.decodeUnknownSync(Publication)({
+  recipient: "team",
+  id: "github:123",
+  type: "github.notice",
+  data: {},
+});
+const subscribed = routing({
+  destinations: {
+    "team.main": { url: urlOf("main"), events: ["github.notice"] },
+  },
+  connections: [],
+});
+it.effect(
+  "a native route cannot reserve an ID without a subscriber or on stale routing",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const parent = (yield* h.receive("/github")).request.id;
+      const before = yield* h.client.getRouting();
+      const send = (version: number) =>
+        h.client.publish(notice, { parent, version });
+      expect((yield* Effect.flip(send(before.version)))._tag).toBe(
+        "EventConflict",
+      );
+      const current = yield* h.client.applyRouting(subscribed);
+      expect((yield* Effect.flip(send(before.version)))._tag).toBe(
+        "EventConflict",
+      );
+      expect((yield* send(current.version)).deliveries).toHaveLength(1);
+    }),
+);
+it.effect("an application cannot claim a verified publication's receipt", () =>
+  Effect.gen(function* () {
+    const h = yield* ObjectHarness.make();
+    const parent = (yield* h.receive("/github")).request.id;
+    const app = yield* h.client.publish(notice);
+    expect(app.deliveries).toHaveLength(0);
+    const current = yield* h.client.applyRouting(subscribed);
+    const send = h.client.publish(notice, { parent, version: current.version });
+    const native = yield* send;
+    expect(native.request.id).not.toBe(app.request.id);
+    expect(native.deliveries).toHaveLength(1);
+    expect((yield* send).request.id).toBe(native.request.id);
+    expect((yield* h.client.publish(notice)).request.id).toBe(app.request.id);
+  }),
+);

@@ -149,7 +149,7 @@ affect only issues from that subscription’s lifetime. Older workers cannot
 read generation-aware routing. Keep the compatible Environment worker
 during [recovery](pitfalls.md#workers-and-storage).
 
-The event ID is unique per recipient during environment retention. Repeating the
+An application event ID is unique per recipient during environment retention. Repeating the
 same encoded event returns the existing receipt, different content conflicts.
 An event without matches is stored with zero deliveries. A later subscription
 does not receive earlier events. Recover one delivery by its ID. The outgoing
@@ -168,7 +168,10 @@ runs the same filter and message formatter on synthetic data.
 The dispatcher interprets reserved `https://actions.invalid/` addresses
 locally. The incoming delivery publishes a minimal `github.notice` in the
 same environment, using a stable ID derived from repository and notice.
-The outgoing event records its first incoming request ID. The incoming
+Verified publications have a separate ID namespace from application events.
+They reserve an ID only when the reviewed routing version still matches
+and at least one subscriber is eligible. The outgoing event records its
+first incoming request ID. The incoming
 attempt stores the outgoing ID. Retry a failed Slack post on the outgoing
 delivery. Both directions use normal retention, metering and recovery.
 Unsupported events and generated tests do not publish. Slack is opt-in for

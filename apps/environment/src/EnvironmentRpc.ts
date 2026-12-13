@@ -99,7 +99,7 @@ import {
   Headers,
   ReceivedRequest,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
-import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { RequestTimeline } from "@durablehooks/delivery/domain/RequestTimeline";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -133,6 +133,11 @@ import type { RuntimeContext } from "alchemy";
 import type { TermsWire } from "./Terms.ts";
 import { type Effect, Schema } from "effect";
 
+/** Trusted dispatcher metadata, separate from the public event payload. */
+export const RouteOrigin = Schema.Struct({
+  parent: RequestId,
+  version: Schema.Int,
+});
 export const ReceivedWire = Schema.toCodecJson(Received);
 export const RequestWire = Schema.toCodecJson(ReceivedRequest);
 export const RequestPageWire = Schema.toCodecJson(RequestPage);
@@ -283,7 +288,7 @@ export interface EnvironmentRpc {
   readonly publish: (
     environmentId: EnvironmentId,
     input: Publication,
-    parent?: RequestId,
+    origin?: typeof RouteOrigin.Type,
   ) => Call<
     typeof ReceivedWire,
     | EventConflict
