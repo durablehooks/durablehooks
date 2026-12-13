@@ -62,7 +62,12 @@
  * its attempts is shown) asks first, as Replay request does, naming the
  * environment and the destination (`replayDeliveryAsked`). A delivery
  * being replayed is not sent again until its replay is answered
- * (`replayingDeliveries`). Once sent, the page follows that delivery
+ * (`replayingDeliveries`), nor, if it was settled, until the timeline
+ * read shows that replay and its attempt (`replayedUnread`): the failure
+ * still shown after the answer, or the lane pending with the replay's
+ * attempt due, is not what the delivery may now be, and a press on it
+ * would send it again, unasked, where it may be delivered. Once sent,
+ * the page follows that delivery
  * (`followed`): its latest attempt stays the one shown, where focus is,
  * even when another delivery's failure would now be the first thing
  * wrong, until something else is chosen.
@@ -195,6 +200,8 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
   ConfirmedReplayDelivery: {},
   SucceededReplayDelivery: { deliveryId: DeliveryId },
   FailedReplayDelivery: { deliveryId: DeliveryId, message: Schema.String },
+  /** The timeline was read: a replay it now shows is no longer held. */
+  ReadTimeline: {},
   /** Cancel delivery was pressed: asked first. */
   ClickedCancelDelivery: { deliveryId: DeliveryId },
   DismissedCancelDelivery: {},
@@ -461,7 +468,10 @@ const replaySent = (
     readonly layout: RequestLayout;
     readonly route: { readonly search: typeof Picked.Type };
   },
-  model: { readonly replayingDeliveries: ReadonlyArray<DeliveryId> },
+  model: {
+    readonly replayingDeliveries: ReadonlyArray<DeliveryId>;
+    readonly replayedUnread: ReadonlyArray<Unread>;
+  },
   lane: Lane,
 ) => ({
   fields: {
@@ -469,6 +479,17 @@ const replaySent = (
     followed: lane.deliveryId,
     picked: {},
     replayingDeliveries: [...model.replayingDeliveries, lane.deliveryId],
+    replayedUnread: [
+      ...model.replayedUnread.filter(
+        (each) => each.deliveryId !== lane.deliveryId,
+      ),
+      // A settled delivery's replay always reopens it, so the timeline
+      // comes to show it. A pending one's may store nothing (it is owed,
+      // or being sent already), so there is nothing to wait for.
+      ...(lane.status === "pending"
+        ? []
+        : [{ deliveryId: lane.deliveryId, after: lastReplayed(lane) }]),
+    ],
   },
   clearAddress:
     props.layout === "page" &&
@@ -476,6 +497,93 @@ const replaySent = (
       props.route.search.step !== undefined),
   focusDetail: lane.attempts === 0,
 });
+
+/**
+ * A settled delivery replayed here whose outcome the timeline read does
+ * not show yet (`stillUnread`).
+ */
+const Unread = Schema.Struct({
+  deliveryId: DeliveryId,
+  /** The lane's last replay when it was sent, if it had one. */
+  after: Schema.NullOr(Schema.DateTimeUtc),
+});
+type Unread = typeof Unread.Type;
+
+/** Where a lane was last replayed: the step's place and when. */
+const lastReplay = (
+  lane: Lane,
+): { readonly index: number; readonly at: DateTime.Utc } | undefined =>
+  lane.steps.reduce<
+    { readonly index: number; readonly at: DateTime.Utc } | undefined
+  >(
+    (last, step, index) =>
+      step._tag === "Replayed" ? { index, at: step.at } : last,
+    undefined,
+  );
+
+/** When a lane was last replayed, if it ever was. */
+const lastReplayed = (lane: Lane): DateTime.Utc | null =>
+  lastReplay(lane)?.at ?? null;
+
+/**
+ * The replays a timeline read leaves unread. One is read once its lane
+ * has a replay later than `after`, and has moved on from it: an attempt
+ * since, settled, or waiting for something other than its attempt (a
+ * machine, a pause). Replayed with its attempt still due, the lane says
+ * pending as it would just before that attempt delivers it, and a press
+ * then could send it again, unasked. One whose lane the read no longer
+ * has is let go, as there is nothing of it to press.
+ */
+const stillUnread = (
+  timeline: TimelineData,
+  unread: ReadonlyArray<Unread>,
+): ReadonlyArray<Unread> =>
+  unread.filter((each) => {
+    const lane = timeline.lanes.find(
+      (one) => one.deliveryId === each.deliveryId,
+    );
+    if (lane === undefined) return false;
+    const replay = lastReplay(lane);
+    if (
+      replay === undefined ||
+      (each.after !== null && !DateTime.isGreaterThan(replay.at, each.after))
+    ) {
+      return true;
+    }
+    const since = lane.steps.slice(replay.index + 1);
+    return (
+      lane.status === "pending" &&
+      since.at(-1)?._tag === "Next" &&
+      !since.some((step) => step._tag === "Attempt")
+    );
+  });
+
+/**
+ * Whether a delivery's replay is not to be sent again: one is on its way,
+ * or was answered and the timeline does not show it yet.
+ */
+const holding = (
+  model: {
+    readonly replayingDeliveries: ReadonlyArray<DeliveryId>;
+    readonly replayedUnread: ReadonlyArray<Unread>;
+  },
+  deliveryId: DeliveryId,
+): boolean =>
+  model.replayingDeliveries.includes(deliveryId) ||
+  model.replayedUnread.some((each) => each.deliveryId === deliveryId);
+
+/**
+ * Replays a delivery. While nothing is pushed, its answer waits for the
+ * timeline it invalidated to be read again, so the two land together;
+ * while Live, it invalidates nothing, and `replayedUnread` waits instead.
+ */
+const replayDelivery = (
+  args: ReturnType<typeof onThis>,
+  deliveryId: DeliveryId,
+) =>
+  ReplayDelivery.make({ ...args, deliveryId }).pipe(
+    Command.afterRefetch(WatchRules.readWithin),
+  );
 
 /** The timeline, once it has been read. */
 const timelineOf = (
@@ -563,6 +671,13 @@ export const RequestPageNoDeps = Html.component({
      */
     replayingDeliveries: Schema.Array(DeliveryId),
     /**
+     * Settled deliveries replayed here whose replay, and its attempt, the
+     * timeline read does not show yet (`stillUnread`): Replay delivery on
+     * one asks nothing and sends nothing until it does, as what is still
+     * shown is not what it now is.
+     */
+    replayedUnread: Schema.Array(Unread),
+    /**
      * The delivery last replayed here, whose latest attempt is shown while
      * nothing else is chosen (`pickedOf`): its outcome stays in view, and
      * focus with it, when another delivery's failure becomes the first
@@ -591,6 +706,7 @@ export const RequestPageNoDeps = Html.component({
     replayAsked: null,
     replayDeliveryAsked: null,
     replayingDeliveries: [],
+    replayedUnread: [],
     cancelling: null,
   }),
   queries: {
@@ -598,6 +714,10 @@ export const RequestPageNoDeps = Html.component({
     timeline: {
       query: GetTimeline,
       args: ({ props }) => props.route.params,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result)
+          ? RequestPageMessage.ReadTimeline()
+          : undefined,
     },
     // Read only once an attempt is chosen, by the address or by default.
     attempt: {
@@ -645,6 +765,7 @@ export const RequestPageNoDeps = Html.component({
     replayedNowhere: false,
     replayDeliveryAsked: null,
     replayingDeliveries: [],
+    replayedUnread: [],
     followed: null,
     cancelling: null,
     deliveryError: null,
@@ -678,10 +799,7 @@ export const RequestPageNoDeps = Html.component({
     // it is not on this request's timeline.
     ClickedReplayDelivery: ($, { deliveryId }) => {
       const lane = laneOf($.queries.timeline, deliveryId);
-      if (
-        lane === undefined ||
-        $.model.replayingDeliveries.includes(deliveryId)
-      ) {
+      if (lane === undefined || holding($.model, deliveryId)) {
         return $;
       }
       if (Words.alreadyDelivered(lane)) {
@@ -694,7 +812,7 @@ export const RequestPageNoDeps = Html.component({
       }
       const sent = replaySent($.props, $.model, lane);
       const step = $.evolve(sent.fields).run(
-        ReplayDelivery.make({ ...onThis($.props), deliveryId }),
+        replayDelivery(onThis($.props), deliveryId),
       );
       const focus = HtmlCommand.Focus.make({ ref: DetailRef }).pipe(
         Command.asNoop,
@@ -720,18 +838,12 @@ export const RequestPageNoDeps = Html.component({
         asked === null || asked.requestId !== $.props.route.params.requestId
           ? undefined
           : laneOf($.queries.timeline, asked.deliveryId);
-      if (
-        lane === undefined ||
-        $.model.replayingDeliveries.includes(lane.deliveryId)
-      ) {
+      if (lane === undefined || holding($.model, lane.deliveryId)) {
         return $.evolve({ replayDeliveryAsked: null });
       }
       const sent = replaySent($.props, $.model, lane);
       const step = $.evolve({ ...sent.fields, replayDeliveryAsked: null }).run(
-        ReplayDelivery.make({
-          ...onThis($.props),
-          deliveryId: lane.deliveryId,
-        }),
+        replayDelivery(onThis($.props), lane.deliveryId),
       );
       return sent.clearAddress
         ? step.run(
@@ -744,19 +856,42 @@ export const RequestPageNoDeps = Html.component({
           )
         : step;
     },
-    SucceededReplayDelivery: ($, { deliveryId }) =>
-      $.evolve({
+    // Answered, it is held still until the timeline shows it: the read
+    // that does may land before the answer, as it was waited for or
+    // pushed, or after it.
+    SucceededReplayDelivery: ($, { deliveryId }) => {
+      const timeline = timelineOf($.queries.timeline);
+      return $.evolve({
         replayingDeliveries: $.model.replayingDeliveries.filter(
           (each) => each !== deliveryId,
         ),
-      }),
+        replayedUnread:
+          timeline === undefined
+            ? $.model.replayedUnread
+            : stillUnread(timeline, $.model.replayedUnread),
+      });
+    },
+    // Refused, nothing was replayed, so there is nothing to wait for.
     FailedReplayDelivery: ($, { deliveryId, message }) =>
       $.evolve({
         replayingDeliveries: $.model.replayingDeliveries.filter(
           (each) => each !== deliveryId,
         ),
+        replayedUnread: $.model.replayedUnread.filter(
+          (each) => each.deliveryId !== deliveryId,
+        ),
         deliveryError: { deliveryId, message },
       }),
+    ReadTimeline: ($) => {
+      const timeline = timelineOf($.queries.timeline);
+      if (timeline === undefined || $.model.replayedUnread.length === 0) {
+        return $.model;
+      }
+      const unread = stillUnread(timeline, $.model.replayedUnread);
+      return unread.length === $.model.replayedUnread.length
+        ? $.model
+        : $.evolve({ replayedUnread: unread });
+    },
     ClickedCancelDelivery: ($, { deliveryId }) =>
       $.evolve({ cancelling: deliveryId }),
     DismissedCancelDelivery: ($) => $.evolve({ cancelling: null }),
@@ -884,8 +1019,7 @@ export const RequestPageNoDeps = Html.component({
           : { step: picked.step, attempt: picked.attempt };
     /** Whether a delivery's replay is on its way. */
     const replayingOne = (deliveryId: DeliveryId) =>
-      model.replayingDeliveries.includes(deliveryId) ||
-      h.isRunning(ReplayDelivery, { deliveryId });
+      holding(model, deliveryId) || h.isRunning(ReplayDelivery, { deliveryId });
     const names: Words.Names = new Map(
       AsyncResult.isSuccess(h.queries.members)
         ? h.queries.members.value.map((member) => [member.userId, member.name])

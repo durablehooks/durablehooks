@@ -542,14 +542,16 @@ describe("RequestPage", () => {
         });
         s.expect(toBilling).toHaveAttribute("data-loading");
         // A replay that succeeds says nothing of its own: the timeline,
-        // read again, shows it.
+        // read again, shows it, and its answer waits for that read.
         s.resolve(
           ReplayDelivery,
           RequestPageMessage.SucceededReplayDelivery({
             deliveryId: deliveryId(2),
           }),
         );
+        s.loaded("timeline", retryingTimeline());
         s.expect(HtmlLocator.role("alert")).toBeAbsent();
+        s.expect(toBilling).toHaveAttribute("data-loading", false);
       }),
   );
 
@@ -590,6 +592,7 @@ describe("RequestPage", () => {
         s.expect(toApi).toHaveAttribute("data-loading");
         s.resolve(Router.PatchSearch, "navigated");
         s.resolve(ReplayDelivery, Component.noop);
+        s.loaded("timeline", retryingTimeline());
       }),
   );
 });

@@ -431,6 +431,32 @@ export const billingReplayed = (): Timeline => {
 };
 
 /**
+ * `billingReplayed` replayed again ten minutes later, and delivered again:
+ * what the timeline reads once a second replay is stored.
+ */
+export const billingReplayedTwice = (): Timeline => {
+  const once = billingReplayed();
+  const again = billingReplayedAt + 10 * M;
+  return new Timeline({
+    request: once.request,
+    stages: once.stages,
+    lanes: once.lanes.map((each) =>
+      each.destination === "billing"
+        ? {
+            ...each,
+            attempts: 5,
+            steps: [
+              ...each.steps,
+              { _tag: "Replayed", at: at(again), by: sam },
+              attempt(2, 5, again + 20, 90, 200),
+            ],
+          }
+        : each,
+    ),
+  });
+};
+
+/**
  * `timeline` with a third destination, ci, that answered 500 twice and
  * failed: a request with a failure beside billing's, after it.
  */
@@ -475,6 +501,32 @@ export const failedToBillingAndCi = (): Timeline =>
  */
 export const billingReplayedCiFailed = (): Timeline =>
   withCiFailed(billingReplayed());
+
+/**
+ * `failedToBillingAndCi` just after billing was replayed: pending again,
+ * the replay's attempt due and not yet made, as a read between the replay
+ * and its attempt shows it.
+ */
+export const billingReplayDue = (): Timeline => {
+  const failed = failedToBillingAndCi();
+  return new Timeline({
+    request: failed.request,
+    stages: failed.stages,
+    lanes: failed.lanes.map((each) =>
+      each.destination === "billing"
+        ? {
+            ...each,
+            status: "pending" as const,
+            steps: [
+              ...each.steps,
+              { _tag: "Replayed", at: at(billingReplayedAt), by: sam },
+              { _tag: "Next", at: at(billingReplayedAt) },
+            ],
+          }
+        : each,
+    ),
+  });
+};
 
 /**
  * A request routed to billing, failed, and to a machine's destination

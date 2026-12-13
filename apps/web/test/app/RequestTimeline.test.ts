@@ -25,6 +25,7 @@ import {
   RequestPageNoDeps,
 } from "../../src/app/pages/requests/RequestPage.ts";
 import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
+import { Failure } from "../../src/app/services/Failure.ts";
 import { AppRoute, type TimelineStep } from "../../src/app/routes.ts";
 import { deliveryId, environmentId, now, requestId } from "./fixtures.ts";
 import {
@@ -33,7 +34,9 @@ import {
   billingAnswered,
   billingReplayAnswered,
   billingReplayed,
+  billingReplayDue,
   billingReplayedCiFailed,
+  billingReplayedTwice,
   cancelled,
   checkedTimeline,
   failedBesideMachineCancelled,
@@ -735,6 +738,10 @@ describe("replaying a delivery already delivered", () => {
             deliveryId: deliveryId(2),
           }),
         );
+        // Until the timeline shows that replay, a press asks nothing.
+        story.send(press).expectNone();
+        expect(story.model.replayDeliveryAsked).toBeNull();
+        story.loaded("timeline", billingReplayedTwice()).keepPending("attempt");
 
         // Asked, then Back to the page: the question is not asked again.
         story.send(press);
@@ -748,10 +755,18 @@ describe("replaying a delivery already delivered", () => {
         }
         expect(
           restore(
-            { ...story.model, replayingDeliveries: [deliveryId(2)] },
+            {
+              ...story.model,
+              replayingDeliveries: [deliveryId(2)],
+              replayedUnread: [{ deliveryId: deliveryId(2), after: null }],
+            },
             props(),
           ),
-        ).toMatchObject({ replayDeliveryAsked: null, replayingDeliveries: [] });
+        ).toMatchObject({
+          replayDeliveryAsked: null,
+          replayingDeliveries: [],
+          replayedUnread: [],
+        });
 
         // Asked of one request, a confirm once another is shown sends
         // nothing.
@@ -823,6 +838,138 @@ describe("replaying one of two failed deliveries", () => {
         }),
     );
   }
+
+  it.effect(
+    "answered before the timeline is read again, a second press sends nothing until it shows the replay, then asks",
+    () =>
+      Effect.gen(function* () {
+        // Live: the replay's rows are pushed and read in turn, so its
+        // answer can come while the timeline read still shows the 503.
+        const s = yield* open(failedToBillingAndCi());
+        s.loaded("attempt", billingAnswered());
+        s.click(replayBilling).expectExact(ReplayDelivery);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+        s.expect(attemptCard).toHaveText(/Attempt 3 of 3 to billing/);
+        s.expect(replayBilling).toHaveAttribute("data-loading");
+        // The failure still shown is not what the delivery is now: a
+        // press sends nothing, and asks nothing.
+        s.click(replayBilling).expectIgnored();
+        expect(s.pending).toHaveLength(0);
+        s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
+
+        // A read from before the replay changes nothing.
+        s.loaded("timeline", failedToBillingAndCi());
+        s.expect(replayBilling).toHaveAttribute("data-loading");
+        s.click(replayBilling).expectIgnored();
+
+        // Nor one of the replay with its attempt still due: pending, as
+        // it would be just before that attempt delivers it.
+        s.loaded("timeline", billingReplayDue());
+        s.expect(replayBilling).toHaveAttribute("data-loading");
+        s.click(replayBilling).expectIgnored();
+        expect(s.pending).toHaveLength(0);
+
+        // Read with the replay, delivered: another asks first.
+        s.loaded("timeline", billingReplayedCiFailed()).loaded(
+          "attempt",
+          billingReplayAnswered(),
+        );
+        s.expect(attemptCard).toHaveText(/Attempt 4 of 4 to billing/);
+        s.expect(replayBilling).toHaveAttribute("data-loading", false);
+        s.click(replayBilling).expectNone();
+        s.expect(HtmlLocator.role("alertdialog")).toExist();
+      }),
+  );
+
+  it.effect(
+    "not Live, its answer waits for the timeline read again, so a second press asks",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(RequestPageNoDeps, {
+          ...props(),
+          freshness: "polling" as const,
+        });
+        s.loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", failedToBillingAndCi())
+          .loaded("attempt", billingAnswered());
+        s.click(replayBilling).expectExact(ReplayDelivery);
+        const sent = s.pending[0]!.command;
+        expect(
+          Query.invalidatesEntry(sent, GetTimeline, {
+            environmentId,
+            requestId: requestId(1),
+          }),
+        ).toBe(true);
+        // Its answer waits for the read it invalidated, and lands with it.
+        expect(sent.afterRefetch).toBeDefined();
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+        s.expect(replayBilling).toHaveAttribute("data-loading");
+        s.loaded("timeline", billingReplayedCiFailed()).loaded(
+          "attempt",
+          billingReplayAnswered(),
+        );
+        s.expect(attemptCard).toHaveText(/Attempt 4 of 4 to billing/);
+        s.expect(replayBilling).toHaveAttribute("data-loading", false);
+        s.click(replayBilling).expectNone();
+        s.expect(HtmlLocator.role("alertdialog")).toExist();
+      }),
+  );
+
+  it.effect(
+    "a timeline that fails to be read again shows why, and the replay once it is read",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(failedToBillingAndCi());
+        s.loaded("attempt", billingAnswered());
+        s.click(replayBilling).expectExact(ReplayDelivery);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+        s.loadFailed(
+          "timeline",
+          new Failure({ reason: "unreachable", message: "Nothing answered." }),
+        );
+        s.expect(replayBilling).toBeAbsent();
+        s.loaded("timeline", billingReplayedCiFailed()).loaded(
+          "attempt",
+          billingReplayAnswered(),
+        );
+        s.expect(replayBilling).toHaveAttribute("data-loading", false);
+      }),
+  );
+
+  it.effect(
+    "a pending delivery's replay, which may change nothing it shows, is pressable again once answered",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(retrying());
+        s.loaded("attempt", billingAnswered());
+        const replay = HtmlLocator.role("button", {
+          name: "Replay delivery to billing",
+        });
+        s.click(replay).expectExact(ReplayDelivery);
+        s.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(2),
+          }),
+        );
+        s.expect(replay).toHaveAttribute("data-loading", false);
+      }),
+  );
 
   it.effect("choosing another attempt after it is honoured", () =>
     Effect.gen(function* () {
@@ -1372,6 +1519,52 @@ describe("a delivery that ended with no attempt", () => {
         "This does not exist in this environment.",
       );
     }),
+  );
+
+  it.effect(
+    "replayed, it is pressable again once a read shows it waiting for a machine",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(RequestPageNoDeps, props());
+        story
+          .loaded("request", checkedRequest(null))
+          .loaded("timeline", nobodyTookIt())
+          .keepPending("attempt");
+        const press = RequestPageMessage.ClickedReplayDelivery({
+          deliveryId: deliveryId(6),
+        });
+        story.send(press).expectExact(ReplayDelivery, HtmlCommand.Focus);
+        story.resolve(HtmlCommand.Focus, { found: true });
+        story.resolve(
+          ReplayDelivery,
+          RequestPageMessage.SucceededReplayDelivery({
+            deliveryId: deliveryId(6),
+          }),
+        );
+        // Answered, the read still says it failed: held.
+        story.send(press).expectNone();
+        expect(story.model.replayedUnread).toHaveLength(1);
+        // Read again, it waits for a machine, which may take an hour:
+        // nothing more to wait for here.
+        story.loaded(
+          "timeline",
+          withBilling(nobodyTookIt(), (lane) => ({
+            ...lane,
+            status: "pending",
+            steps: [
+              ...lane.steps,
+              { _tag: "Replayed", at: at(61 * 60_000), by: null },
+              {
+                _tag: "Waited",
+                reason: "machine",
+                from: at(61 * 60_000),
+                to: null,
+              },
+            ],
+          })),
+        );
+        expect(story.model.replayedUnread).toEqual([]);
+      }),
   );
 
   it.effect(
