@@ -12,17 +12,21 @@ import {
 import { environmentId, requestId } from "./fixtures.ts";
 
 const props = {
+  manage: false,
   environmentId,
   environment: "production",
   pushed: false,
-  subscribers: [{ destination: "acme.billing", events: ["invoice.paid"] }],
+  subscriberCount: 1,
 };
 const form = Locator.attr("data-slot", "sending-form");
 for (const publish of [false, true]) {
   const action = publish ? "Publish event" : "Add subscriber";
   it.effect(action + " requires confirmation and keeps contents private", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(SendingNoDeps, props);
+      const s = yield* HtmlScene.make(SendingNoDeps, {
+        ...props,
+        manage: !publish,
+      });
       s.click(HtmlLocator.role("button", { name: action }));
       const value = publish
         ? '{"amount":4200}'

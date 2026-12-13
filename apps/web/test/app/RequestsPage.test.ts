@@ -98,9 +98,17 @@ describe("RequestsPage", () => {
       const s = yield* open({ origin: "outgoing" });
       s.loaded("routing", routing).loaded("page", { items: [], next: null });
       s.expect(Locator.text("No outgoing events yet")).toExist();
+      s.expect(
+        HtmlLocator.role("link", { name: "Deliveries" }),
+      ).toHaveAttribute(
+        "href",
+        `/env/${environmentId}/deliveries?direction=outgoing`,
+      );
       s.expect(Locator.attr("data-slot", "setup-forwarding")).toBeAbsent();
       s.expect(Locator.attr("data-slot", "capture-url")).toBeAbsent();
-      s.expect(HtmlLocator.role("heading", { name: "Sending" })).toExist();
+      s.expect(
+        HtmlLocator.role("heading", { name: "Outgoing events" }),
+      ).toExist();
     }),
   );
   it.effect("outgoing events show the recipient and no-match outcome", () =>

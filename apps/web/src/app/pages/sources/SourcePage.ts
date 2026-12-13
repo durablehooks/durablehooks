@@ -85,7 +85,7 @@ import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import { SourceEvents } from "../../queries/SourceEvents.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
-import { AppRoute, href } from "../../routes.ts";
+import { AppRoute, href, directoryHref } from "../../routes.ts";
 import { CheckHeldSection } from "./CheckHeldSection.ts";
 import { SourceDelivery } from "./SourceDelivery.ts";
 import { SecretSection } from "./SecretSection.ts";
@@ -163,7 +163,10 @@ export const SourcePageNoDeps = Html.component({
     const address = `${ingest}/${name}`;
     const target = { signIn: !local, environmentId };
     const connections = href(
-      AppRoute.Connections({ params: { environmentId } }),
+      AppRoute.Connections({
+        params: { environmentId },
+        search: { section: "sources" },
+      }),
     );
 
     // The address, with its copy button: under the name, or in the
@@ -553,7 +556,7 @@ export const SourcePageNoDeps = Html.component({
                           : destination,
                       ),
                       TextLink(h, {
-                        href: `${connections}#destination-${destination}`,
+                        href: `${directoryHref(environmentId, "destinations")}#destination-${destination}`,
                         class: cn("text-xs"),
                       })
                         .attr("aria-label", `Signing secret for ${destination}`)
@@ -842,7 +845,7 @@ export const SourcePageNoDeps = Html.component({
 
     return Page(h, { width: "full" }).children(
       Breadcrumb(h).children(
-        BreadcrumbLink(h, { href: connections }).children("Endpoints"),
+        BreadcrumbLink(h, { href: connections }).children("Sources"),
         BreadcrumbSeparator(h),
         BreadcrumbCurrent(h).children(Code(h).children(name)),
       ),

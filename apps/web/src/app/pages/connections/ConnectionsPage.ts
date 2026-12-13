@@ -71,7 +71,7 @@ import {
 } from "#ui/alert-dialog";
 import { Badge, type BadgeVariant } from "#ui/badge";
 import { glyphSize, MarkTile } from "#ui/brand";
-import { Button, buttonVariants } from "#ui/button";
+import { Button } from "#ui/button";
 import { Card } from "#ui/card";
 import { Code } from "#ui/code";
 import * as Icons from "#ui/icons";
@@ -118,11 +118,20 @@ import { GetActivity } from "../../queries/GetActivity.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import { ListSecrets } from "../../queries/ListSecrets.ts";
-import { AppRoute, href, sendingHref } from "../../routes.ts";
+import { Sending } from "../requests/Sending.ts";
+import { AppRoute, href } from "../../routes.ts";
 import { AddToConfig } from "./AddToConfig.ts";
 import { DestinationSecret } from "./DestinationSecret.ts";
 import { VerifyInCode } from "./VerifyInCode.ts";
 
+const directoryTitle = (section?: string) =>
+  section === "sources"
+    ? "Sources"
+    : section === "destinations"
+      ? "Destinations"
+      : section === "subscribers"
+        ? "Subscribers"
+        : "Endpoints";
 const ConnectionsRoute = AppRoute.subset(["Connections"]);
 
 /** A provider that can be set up at the provider (`ProviderForm`). */
@@ -227,6 +236,7 @@ export const ConnectionsPageNoDeps = Html.component({
   name: "ConnectionsPage",
   props: Schema.Struct({
     route: ConnectionsRoute,
+    environment: Schema.optional(Schema.String),
     now: Schema.DateTimeUtc,
     /** Where this environment's webhooks are sent, without the source. */
     ingest: Schema.String,
@@ -322,21 +332,32 @@ export const ConnectionsPageNoDeps = Html.component({
         ).pipe(Command.asNoop),
       ),
   },
-  head: () => [Head.title("Endpoints")],
+  head: ({ props }) => [Head.title(directoryTitle(props.route.search.section))],
   view: (h, model) => {
     const { ingest, local, now, route, via } = h.props;
     const { environmentId } = route.params;
+    const { section } = route.search;
+    const title = directoryTitle(section);
     const target = { signIn: !local, environmentId };
     const query = route.search.q?.trim().toLowerCase() ?? "";
     const matches = (name: string) => name.toLowerCase().includes(query);
     const directorySearch = () =>
       FilterBar(h).children(
         FilterSearch(h, {
-          label: "Search endpoints and destinations",
-          placeholder: "Search by endpoint or destination name",
+          label: section
+            ? "Search " + section
+            : "Search endpoints and destinations",
+          placeholder: section
+            ? "Search " + section
+            : "Search by endpoint or destination name",
           value: route.search.q,
           clear: query
-            ? href(AppRoute.Connections({ params: route.params }))
+            ? href(
+                AppRoute.Connections({
+                  params: route.params,
+                  search: { section },
+                }),
+              )
             : null,
           onSubmit: (text) => ConnectionsPageMessage.Searched({ text }),
         }),
@@ -419,13 +440,9 @@ export const ConnectionsPageNoDeps = Html.component({
 
     const head = (applied: AppliedRouting | undefined, empty = false) =>
       PageHeader(h, {
-        title: "Endpoints",
+        title,
         actions: h.div.class(cn("flex flex-wrap items-center gap-2")).children(
           applied !== undefined && versionBadge(applied),
-          h.a
-            .class(buttonVariants({ variant: "outline", size: "sm" }))
-            .attr("href", sendingHref(environmentId))
-            .children("Sending & subscribers"),
           CopyButton(h, {
             key: "apply",
             props: {
@@ -434,7 +451,10 @@ export const ConnectionsPageNoDeps = Html.component({
               caption: "dh apply",
             },
           }),
-          applied !== undefined && !empty && newConnection(),
+          section !== "subscribers" &&
+            applied !== undefined &&
+            !empty &&
+            newConnection(),
         ),
       });
 
@@ -814,7 +834,8 @@ export const ConnectionsPageNoDeps = Html.component({
     const unlistedSources = (count: number) =>
       `+${Format.count(count)} quieter ${count === 1 ? "source" : "sources"} in the last day`;
 
-    const sourcesHeader = () => SectionHeader(h, { title: "Sources" });
+    const sourcesHeader = () =>
+      section !== "sources" && SectionHeader(h, { title: "Sources" });
 
     const sourcesSection = (overview: SourcesOverview) => {
       const visible = overview.sources.filter(
@@ -896,7 +917,11 @@ export const ConnectionsPageNoDeps = Html.component({
       return TableRow(h, {
         marked: state !== null && DestinationHealth.needsPerson(state),
       })
-        .key(name)
+        .key(
+          destination?.events
+            ? name + "#" + (applied.endpointGenerations?.[name] ?? 0)
+            : name,
+        )
         .attrs({ "data-destination": name, id: `destination-${name}` })
         .children(
           TableCell(h, { class: cn("py-2") }).children(
@@ -908,7 +933,15 @@ export const ConnectionsPageNoDeps = Html.component({
                     href: href(
                       AppRoute.Deliveries({
                         params: { environmentId },
-                        search: { destination: name },
+                        search: {
+                          destination: name,
+                          direction:
+                            section === "subscribers"
+                              ? "outgoing"
+                              : section === "destinations"
+                                ? "incoming"
+                                : undefined,
+                        },
                       }),
                     ),
                     class: cn(
@@ -1012,6 +1045,12 @@ export const ConnectionsPageNoDeps = Html.component({
       );
       const names = DestinationHealth.ordered(
         Object.keys(applied.definition.destinations)
+          .filter(
+            (name) =>
+              section === undefined ||
+              Boolean(applied.definition.destinations[name]?.events) ===
+                (section === "subscribers"),
+          )
           .filter((name) => matches(name) || related.has(name))
           .sort()
           .map((name) => healthOf(name) ?? DestinationHealth.quiet(name)),
@@ -1032,11 +1071,24 @@ export const ConnectionsPageNoDeps = Html.component({
       return Section(h)
         .attr("data-slot", "destinations")
         .children(
-          SectionHeader(h, { title: "Destinations" }),
+          section !== "destinations" &&
+            SectionHeader(h, {
+              title:
+                section === "subscribers"
+                  ? "Subscribed endpoints"
+                  : "Destinations",
+            }),
           names.length === 0
             ? Card(h).children(
                 State(h, {
-                  title: query ? "No matching destinations" : "No destinations",
+                  title:
+                    section === "subscribers"
+                      ? query
+                        ? "No matching subscribers"
+                        : "No subscribers yet"
+                      : query
+                        ? "No matching destinations"
+                        : "No destinations",
                 }),
               )
             : TableFrame(h, { class: cn("overflow-x-auto") }).children(
@@ -1219,11 +1271,39 @@ export const ConnectionsPageNoDeps = Html.component({
               .attr("role", "status")
               .class(cn("text-sm text-muted-foreground"))
               .children("Authorization cancelled. No connection was created.");
+          if (section === "subscribers")
+            return [
+              head(applied),
+              Sending(h, {
+                key: environmentId,
+                props: {
+                  manage: true,
+                  environmentId,
+                  environment: h.props.environment ?? environmentId,
+                  pushed,
+                  subscriberCount: Object.values(
+                    applied.definition.destinations,
+                  ).filter((d) => d.events).length,
+                },
+              }),
+              directorySearch(),
+              destinationsSection(applied, h.queries.sources),
+            ];
+          if (section === "destinations")
+            return [
+              head(applied),
+              cancelled,
+              directorySearch(),
+              destinationsSection(applied, h.queries.sources),
+              connectDialog(applied),
+            ];
           // Nothing routed and nothing received: one empty state, not an
           // empty map, an empty table of sources and one of destinations.
           const bare =
             RoutingMap.mapOf(applied.definition).length === 0 &&
-            Object.keys(applied.definition.destinations).length === 0;
+            Object.values(applied.definition.destinations).every(
+              (d) => section === "sources" && d.events !== undefined,
+            );
           if (bare && AsyncResult.isInitial(h.queries.sources)) {
             return [head(applied, true), Loading(h, { shape: "detail" })];
           }
@@ -1240,7 +1320,8 @@ export const ConnectionsPageNoDeps = Html.component({
                 .attr("data-slot", "no-connections")
                 .children(
                   State(h, {
-                    title: "No endpoints",
+                    title:
+                      section === "sources" ? "No sources" : "No endpoints",
                     text: "Forward incoming webhooks to your app or local handler.",
                     action: newConnection(),
                   }),
@@ -1266,7 +1347,9 @@ export const ConnectionsPageNoDeps = Html.component({
               onSuccess: ({ value }) =>
                 sourcesSection(routedBy(applied, value)),
             }),
-            !bare && destinationsSection(applied, h.queries.sources),
+            !section &&
+              !bare &&
+              destinationsSection(applied, h.queries.sources),
             !bare && !query && mapSection(applied, sources),
             connectDialog(applied),
           ];

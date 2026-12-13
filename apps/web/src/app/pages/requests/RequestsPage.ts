@@ -614,7 +614,11 @@ export const RequestsPageNoDeps = Html.component({
   },
   head: ({ props }) => [
     Head.title(
-      props.route.search.origin === "outgoing" ? "Sending" : "Activity",
+      props.route.search.origin === "outgoing"
+        ? "Outgoing events"
+        : props.route.search.origin
+          ? "Incoming events"
+          : "Activity",
     ),
   ],
   // ⌘K or Ctrl+K wherever focus is, a field included: it types nothing.
@@ -658,7 +662,7 @@ export const RequestsPageNoDeps = Html.component({
     const q = search.q?.trim() === "" ? undefined : search.q;
     const narrowed =
       q !== undefined ||
-      search.origin !== undefined ||
+      (search.origin !== undefined && search.origin !== "incoming") ||
       search.source !== undefined ||
       search.deliveries !== undefined ||
       search.verification !== undefined ||
@@ -1023,8 +1027,12 @@ export const RequestsPageNoDeps = Html.component({
       // Set up forwarding, and the capture URL under them; one row when
       // wide. With nothing received, the URL is the list's, not said twice.
       PageHeader(h, {
-        title: sending ? "Sending" : "Activity",
-        beside: sending ? undefined : ActivitySwitch(h, route),
+        title: sending
+          ? "Outgoing events"
+          : search.origin
+            ? "Incoming events"
+            : "Activity",
+        beside: ActivitySwitch(h, route),
         class: cn("max-md:gap-y-2"),
         actions: [
           showActions &&
@@ -1053,11 +1061,10 @@ export const RequestsPageNoDeps = Html.component({
                 environmentId,
                 environment: h.props.environment,
                 pushed: WatchRules.pushes(freshness),
-                subscribers: Object.entries(
+                manage: false,
+                subscriberCount: Object.values(
                   value.definition.destinations,
-                ).flatMap(([destination, d]) =>
-                  d.events ? [{ destination, events: d.events }] : [],
-                ),
+                ).filter((d) => d.events).length,
               },
             }),
         }),
@@ -1094,7 +1101,8 @@ export const RequestsPageNoDeps = Html.component({
               value: search.origin ?? "",
               choices: [
                 { value: "", label: "All" },
-                { value: "sender", label: "Incoming" },
+                { value: "incoming", label: "Incoming" },
+                { value: "sender", label: "From senders" },
                 { value: "outgoing", label: "Outgoing" },
                 { value: "test", label: "Test" },
               ],

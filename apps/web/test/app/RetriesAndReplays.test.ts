@@ -626,10 +626,10 @@ describe("DeliveriesPage", () => {
     ),
     next: null,
   });
-  const open = () =>
+  const open = (selected = route) =>
     Effect.tap(
       HtmlScene.make(DeliveriesPageNoDeps, {
-        route,
+        route: selected,
         now,
         ingest: "https://in.acme.test/in/k3v8q2x9",
         environment: "production",
@@ -645,6 +645,30 @@ describe("DeliveriesPage", () => {
         }),
     );
 
+  it.effect(
+    "empty outgoing deliveries lead to subscribers, with a way back to outgoing events",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(
+          AppRoute.Deliveries({ params, search: { direction: "outgoing" } }),
+        );
+        s.loaded("failed", counted(0));
+        s.loaded("page", { items: [], next: null });
+        s.expect(
+          HtmlLocator.role("link", { name: "Set up subscribers" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/connections?section=subscribers`,
+        );
+        s.expect(HtmlLocator.role("link", { name: "Events" })).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?origin=outgoing`,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "Get started" }),
+        ).toBeAbsent();
+      }),
+  );
   it.effect("a row waiting for a retry says so, and when", () =>
     Effect.gen(function* () {
       const s = yield* open();

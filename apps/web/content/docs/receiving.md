@@ -35,8 +35,7 @@ and the path `/stripe/events`.
 A source needs no setting up. A source name is lower-case letters, digits,
 `-` and `_`, starting with a letter or digit, up to 63 characters. A
 webhook whose path does not start with one is still stored, with no
-source, so routing never sends it anywhere. **Endpoints** lists each source under
-**Sources**, with the address it is sent to; open one for its own screen.
+source, so routing never sends it anywhere. **Receive → Sources** lists each source, with the address it is sent to; open one for its own screen.
 One that routing does not name is marked **Not connected**, with
 **Connect**, which sends it to a destination.
 

@@ -143,7 +143,7 @@ import { GetSources } from "../../queries/GetSources.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import * as Usage from "../../domain/Usage.ts";
 import { GetWorkspaceUsage } from "../../queries/GetWorkspaceUsage.ts";
-import { AppRoute, href, sendingHref } from "../../routes.ts";
+import { AppRoute, href, directoryHref, sendingHref } from "../../routes.ts";
 
 const OverviewRoute = AppRoute.subset(["Overview"]);
 
@@ -831,8 +831,11 @@ export const OverviewPageNoDeps = Html.component({
             ),
             h.span.class(cn("flex-1")),
             more(
-              "Endpoints",
-              href(AppRoute.Connections({ params: { environmentId } })),
+              hasRecipients ? "Subscribers" : "Sources",
+              directoryHref(
+                environmentId,
+                hasRecipients ? "subscribers" : "sources",
+              ),
             ),
           ),
           rows.length === 0
@@ -1078,7 +1081,7 @@ export const OverviewPageNoDeps = Html.component({
             icon: Icons.Webhook(h),
             class: cn("py-12"),
             title: "No webhooks yet",
-            text: "Get started with incoming webhooks or open Sending to add a subscriber.",
+            text: "Get started with incoming webhooks or open Subscribers to add a subscriber.",
             action: h.a
               .class(buttonVariants({}))
               .attr("href", href(AppRoute.Setup({ params: { environmentId } })))
@@ -1178,7 +1181,7 @@ export const OverviewPageNoDeps = Html.component({
             .key("sending")
             .class(buttonVariants({ variant: "outline", size: "sm" }))
             .attr("href", sendingHref(environmentId))
-            .children("Sending"),
+            .children("Outgoing events"),
           sendOne,
           newest &&
             h.a

@@ -25,6 +25,7 @@
  * "Save view", at the end of the filter bar, keeps the list as it is
  * narrowed as one of the person's saved views (`components/SaveView.ts`).
  */
+import { Direction } from "@durablehooks/delivery/domain/RequestOrigin";
 import {
   countCap,
   type DeliveryCount,
@@ -94,7 +95,7 @@ import { CountDeliveries } from "../../queries/CountDeliveries.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
 import { DeliveriesTag, RequestTag, unlessPushed } from "../../queries/tags.ts";
-import { AppRoute, href } from "../../routes.ts";
+import { AppRoute, href, directoryHref, sendingHref } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
 import { RequestPage } from "../requests/RequestPage.ts";
@@ -241,6 +242,7 @@ export class ReplayFailed extends Command.Service<ReplayFailed>()(
   {
     args: {
       environmentId: EnvironmentId,
+      direction: Schema.optional(Direction),
       destination: Schema.optional(Schema.String),
       since: Since.Since,
       pushed: Schema.Boolean,
@@ -253,13 +255,14 @@ export class ReplayFailed extends Command.Service<ReplayFailed>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, destination, since }) =>
+      return ({ environmentId, direction, destination, since }) =>
         Effect.flatMap(DateTime.now, (now) =>
           replayEveryBatch((before) =>
             api.deliveries.replayMatching({
               params: { environmentId },
               payload: {
                 status: "failed",
+                direction,
                 destination,
                 since: Since.start(since, now),
                 before,
@@ -337,6 +340,7 @@ export const DeliveriesPageNoDeps = Html.component({
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         status: "failed" as const,
+        direction: props.route.search.direction,
         destination: props.route.search.destination,
         since: props.route.search.since,
       }),
@@ -348,6 +352,7 @@ export const DeliveriesPageNoDeps = Html.component({
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         status: "pending" as const,
+        direction: props.route.search.direction,
         destination: props.route.search.destination,
         since: props.route.search.since,
       }),
@@ -462,6 +467,7 @@ export const DeliveriesPageNoDeps = Html.component({
         ? $.evolve({ confirming: false }).run(
             ReplayFailed.make({
               environmentId: $.props.route.params.environmentId,
+              direction: $.props.route.search.direction,
               destination: $.props.route.search.destination,
               since: $.props.route.search.since,
               pushed: WatchRules.pushes($.props.freshness),
@@ -544,11 +550,27 @@ export const DeliveriesPageNoDeps = Html.component({
 
     const destinations = new Set<string>(
       AsyncResult.isSuccess(h.queries.routing)
-        ? Object.keys(h.queries.routing.value.definition.destinations)
+        ? Object.keys(h.queries.routing.value.definition.destinations).filter(
+            (name) =>
+              !search.direction ||
+              name.includes(".") === (search.direction === "outgoing"),
+          )
         : [],
     );
     if (search.destination !== undefined) destinations.add(search.destination);
 
+    const outgoing = search.direction === "outgoing";
+    const start = outgoing
+      ? destinations.size > 0
+        ? { href: sendingHref(environmentId), label: "Publish an event" }
+        : {
+            href: directoryHref(environmentId, "subscribers"),
+            label: "Set up subscribers",
+          }
+      : {
+          href: href(AppRoute.Setup({ params: { environmentId } })),
+          label: "Get started",
+        };
     // A state's choice, with how many are in it now when there are any.
     const state = (
       label: string,
@@ -678,7 +700,7 @@ export const DeliveriesPageNoDeps = Html.component({
                       : `Replay every failed delivery to ${where}?`,
                   ),
                   AlertDialogDescription(h, alertDialog).children(
-                    `${exact ? "" : `More than ${countCap} match. `}${created}Each is sent again now, to its destination's current URL.`,
+                    `${exact ? "" : `More than ${countCap} match. `}${created}Each is sent again now to its original endpoint. A retired endpoint uses its last known URL.`,
                   ),
                 ),
                 AlertDialogFooter(h).children(
@@ -704,7 +726,12 @@ export const DeliveriesPageNoDeps = Html.component({
 
     const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
-        title: "Activity",
+        title:
+          search.direction === "outgoing"
+            ? "Outgoing events"
+            : search.direction === "incoming"
+              ? "Incoming events"
+              : "Activity",
         beside: ActivitySwitch(h, route),
         actions: replayButton,
       }),
@@ -803,22 +830,15 @@ export const DeliveriesPageNoDeps = Html.component({
                     title: "No deliveries match",
                     text: "Try a wider choice above.",
                   })
-                : // None ever: nothing was received, or nothing routed,
-                  // which Get started connects.
-                  State(h, {
+                : State(h, {
                     icon: Icons.Send(h),
-                    title: "No deliveries yet",
+                    title: outgoing
+                      ? "No outgoing deliveries yet"
+                      : "No deliveries yet",
                     action: h.a
                       .class(buttonVariants({ size: "sm" }))
-                      .attr(
-                        "href",
-                        href(
-                          AppRoute.Setup({
-                            params: { environmentId },
-                          }),
-                        ),
-                      )
-                      .children("Get started"),
+                      .attr("href", start.href)
+                      .children(start.label),
                   })
               : [
                   Table(h)

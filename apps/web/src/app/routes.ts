@@ -9,7 +9,10 @@
  * open in its panel (`request`): a link opens the list and the panel
  * together, Back closes it, and paging and filters keep it.
  */
-import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
+import {
+  Direction,
+  RequestOrigin,
+} from "@durablehooks/delivery/domain/RequestOrigin";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
@@ -163,6 +166,7 @@ export const AppRoute = Route.union({
     params: environment,
     search: {
       status: Schema.optional(DeliveryStatus),
+      direction: Schema.optional(Direction),
       destination: Schema.optional(Schema.String),
       since: anyTime,
       before: Schema.optional(DeliveryId),
@@ -189,6 +193,9 @@ export const AppRoute = Route.union({
   Connections: Route.make("/env/:environmentId/connections", {
     params: environment,
     search: {
+      section: Schema.optional(
+        Schema.Literals(["sources", "destinations", "subscribers"]),
+      ),
       approval: Schema.optional(Schema.Literal("cancelled")),
       q: Schema.optional(Schema.String),
     },
@@ -236,4 +243,12 @@ export const sendingHref = (environmentId: EnvironmentId) =>
       params: { environmentId },
       search: { origin: "outgoing" },
     }),
+  );
+
+export const directoryHref = (
+  environmentId: EnvironmentId,
+  section: "sources" | "destinations" | "subscribers",
+) =>
+  href(
+    AppRoute.Connections({ params: { environmentId }, search: { section } }),
   );

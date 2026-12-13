@@ -17,13 +17,29 @@ export const ActivitySwitch = <M>(h: Html.H<M>, route: ActivityRoute) => {
     params,
     search: { since, request },
   } = route;
+  const direction =
+    route._tag === "Deliveries"
+      ? route.search.direction
+      : route.search.origin === "outgoing"
+        ? "outgoing"
+        : route.search.origin
+          ? "incoming"
+          : undefined;
   const link = (tag: "Requests" | "Deliveries", text: string) =>
     SegmentedLink(h, {
       current: route._tag === tag,
       href: href(
         route._tag === tag
           ? route
-          : AppRoute[tag]({ params, search: { since, request } }),
+          : tag === "Requests"
+            ? AppRoute.Requests({
+                params,
+                search: { since, request, origin: direction },
+              })
+            : AppRoute.Deliveries({
+                params,
+                search: { since, request, direction },
+              }),
       ),
     })
       .attr("aria-current", route._tag === tag ? "page" : undefined)

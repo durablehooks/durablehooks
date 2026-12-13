@@ -10,7 +10,10 @@
  * are the same list. A value a view keeps that the routes no longer read
  * is left out when it is opened, as an old link's would be.
  */
-import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
+import {
+  Direction,
+  RequestOrigin,
+} from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
@@ -80,6 +83,7 @@ export const searchOf = (route: EnvironmentRoute): Record<string, string> => {
       const { search } = route;
       return kept([
         ["status", search.status],
+        ["direction", search.direction],
         ["destination", search.destination],
         ["since", search.since === "all" ? undefined : search.since],
       ]);
@@ -130,6 +134,9 @@ export const routeOf = (
         params: { environmentId },
         search: {
           status: isDeliveryStatus(status) ? status : undefined,
+          direction: Schema.is(Direction)(view.search.direction)
+            ? view.search.direction
+            : undefined,
           destination: text("destination"),
           since: isSince(since) ? since : "all",
         },

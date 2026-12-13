@@ -1125,7 +1125,7 @@ describe("a source's screen", () => {
           HtmlLocator.role("link", { name: "Signing secret for billing" }),
         ).toHaveAttribute(
           "href",
-          `/env/${environmentId}/connections#destination-billing`,
+          `/env/${environmentId}/connections?section=destinations#destination-billing`,
         );
         s.expect(Locator.text("billing via dh listen")).toExist();
         s.expect(

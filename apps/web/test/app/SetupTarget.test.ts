@@ -251,7 +251,7 @@ describe("where Get started offers it", () => {
             ingest: "https://in.acme.test",
             api: "https://api.acme.test",
           })
-          .loaded("failed", { count: 0, more: false })
+
           .loaded("issues", noIssues)
           .loaded("delivered", {
             items: [delivery(1, { status: "failed" })],

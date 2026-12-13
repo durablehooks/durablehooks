@@ -328,7 +328,7 @@ describe("the timeline's states", () => {
         // Why, and what puts it right, are the detail's, once.
         s.expect(onAxis(Locator.text("does not verify"))).toBeAbsent();
         s.expect(
-          HtmlLocator.role("link", { name: "View endpoints" }),
+          HtmlLocator.role("link", { name: "View sources" }),
         ).toHaveCount(1);
         // Nothing chosen: Route, which sent it nowhere.
         s.expect(Locator.attr("data-slot", "route")).toHaveText(

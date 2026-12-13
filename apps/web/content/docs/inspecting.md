@@ -8,12 +8,12 @@ arrived.
 
 ## The Activity list
 
-An environment opens on **Activity**. Choose **Received** for one row per
+An environment opens on **Activity**. Choose **Receive → Incoming events** for webhooks from senders or **Send → Outgoing events** for events you publish. Choose **Events** for one row per
 webhook or **Deliveries** for one row per destination delivery. Switching
 keeps the time range and any open webhook. Filters specific to the previous
 view stay in your browser history.
 
-**Received** lists every webhook the environment received,
+**Incoming events** lists every webhook the environment received,
 newest first: what it is about (its event type, or its method and path),
 its status, and when it arrived. Its status is one of:
 
@@ -41,7 +41,7 @@ already names it). Send anything to it, JSON or plain text, and it is
 listed here as **Captured**. It is for looking at what a sender sends:
 nothing is forwarded or verified until you connect it to a destination,
 from **Set up forwarding** or
-**Endpoints**. Before your first webhook, the list shows the URL under
+**Sources**. Before your first webhook, the list shows the URL under
 **Send a webhook to this URL**, with a `curl` command for it. `dh inbox` prints the same
 URL: see [the CLI](/docs/cli#capturing-webhooks). It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep

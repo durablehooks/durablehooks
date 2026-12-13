@@ -305,7 +305,7 @@ and delivers it to your app's URL:
   with the source on the end (`<ingest address>/stripe`), name the source
   with `verify: "stripe"` in the config file and apply it, and set the
   endpoint's signing secret with `dh secrets set stripe`, or on the
-  source's screen under **Endpoints**. A forged webhook, or one signed
+  source's screen under **Sources**. A forged webhook, or one signed
   with another secret, is held: answered `401`, stored with why it failed,
   and not delivered. See
   [Verifying signatures](/docs/verifying-signatures).

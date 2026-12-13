@@ -351,7 +351,7 @@ yours, each with its owner's name.
 Choose the sender in **Get started** and use your local app's address,
 such as `http://localhost:3000/webhooks`. On your local environment, the
 CLI forwards deliveries to your machine. The same applies to destinations
-added through **Endpoints**. In **Get started**, the commands appear
+added through **Sources**. In **Get started**, the commands appear
 beside the field for your handler's URL.
 
 :::Steps

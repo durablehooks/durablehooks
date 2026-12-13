@@ -1610,6 +1610,7 @@ export const RequestPageNoDeps = Html.component({
             AppRoute.Connections({
               params: { environmentId },
               search: {
+                section: source?.startsWith("@") ? "subscribers" : "sources",
                 q: source?.startsWith("@")
                   ? source.slice(1) + "."
                   : (source ?? undefined),
@@ -1617,7 +1618,9 @@ export const RequestPageNoDeps = Html.component({
             }),
           ),
         )
-        .children("View endpoints");
+        .children(
+          source?.startsWith("@") ? "View subscribers" : "View sources",
+        );
       return Card(h, { class: cn("mb-4 overflow-hidden") })
         .attr("data-slot", "route")
         .children(

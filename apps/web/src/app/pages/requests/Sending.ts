@@ -1,4 +1,4 @@
-/** Subscriber setup and publication share the outgoing history. Keep form
+/** Subscriber setup and publication share a confirmation form. Keep form
  * contents out of the model and redact URLs and JSON before dispatch. */
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -15,7 +15,7 @@ import { Hint, Label } from "#ui/label";
 import { TextLink } from "#ui/link";
 import { field } from "../../domain/Form.ts";
 import { DeliveriesTag, RoutingTag, unlessPushed } from "../../queries/tags.ts";
-import { AppRoute, href } from "../../routes.ts";
+import { AppRoute, href, directoryHref, sendingHref } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 
 const Draft = Schema.Struct({
@@ -125,12 +125,8 @@ export const SendingNoDeps = Html.component({
     environmentId: EnvironmentId,
     environment: Schema.String,
     pushed: Schema.Boolean,
-    subscribers: Schema.Array(
-      Schema.Struct({
-        destination: Schema.String,
-        events: Schema.Array(Schema.String),
-      }),
-    ),
+    manage: Schema.Boolean,
+    subscriberCount: Schema.Int,
   }),
   model: Schema.Struct({
     mode: Schema.Literals(["closed", "subscribe", "publish"]),
@@ -166,7 +162,7 @@ export const SendingNoDeps = Html.component({
       $.evolve({ mode: "closed", notice: message, request }),
   },
   view: (h, model) => {
-    const { subscribers, environmentId, environment } = h.props;
+    const { manage, subscriberCount, environmentId, environment } = h.props;
     const publish = model.mode === "publish";
     const busy = h.isRunning(SubmitSending);
     const input = (
@@ -188,7 +184,7 @@ export const SendingNoDeps = Html.component({
           })
           .prop("defaultValue", initial),
       );
-    const hasSubscribers = subscribers.length > 0;
+    const hasSubscribers = subscriberCount > 0;
     return Card(h, { class: cn("mb-4 grid gap-3 p-4") }).children(
       h.div
         .class(cn("flex flex-wrap items-center justify-between gap-3"))
@@ -199,46 +195,43 @@ export const SendingNoDeps = Html.component({
               h.h2
                 .class(cn("text-sm font-medium"))
                 .children(
-                  hasSubscribers
-                    ? "Subscribers (" + subscribers.length + ")"
-                    : "Send webhooks to customers",
+                  manage
+                    ? "Subscribe a customer endpoint"
+                    : hasSubscribers
+                      ? "Publish to a recipient"
+                      : "Send webhooks to customers",
                 ),
               Hint(h).children(
-                hasSubscribers
-                  ? "Events go to every matching endpoint for the recipient. "
-                  : "Add a subscriber, then publish a signed event. ",
+                manage
+                  ? "Choose which events each endpoint receives. "
+                  : hasSubscribers
+                    ? "Events go to every matching endpoint for the recipient. "
+                    : "Add a subscriber, then publish a signed event. ",
                 TextLink(h, { href: "/docs/sending" }).children(
                   "Sending guide",
                 ),
               ),
             ),
           model.mode === "closed" &&
-            h.div.class(cn("flex flex-wrap gap-2")).children(
-              Button(h, {
-                size: "sm",
-                variant: hasSubscribers ? "outline" : "default",
-                onPress: SendingMessage.Open({ publish: false }),
-              }).children("Add subscriber"),
-              hasSubscribers &&
+            h.div.class(cn("flex flex-wrap items-center gap-3")).children(
+              manage
+                ? hasSubscribers &&
+                    TextLink(h, {
+                      href: sendingHref(environmentId),
+                    }).children("Outgoing events")
+                : TextLink(h, {
+                    href: directoryHref(environmentId, "subscribers"),
+                  }).children(
+                    hasSubscribers
+                      ? "Subscribers (" + subscriberCount + ")"
+                      : "Set up subscribers",
+                  ),
+              (manage || hasSubscribers) &&
                 Button(h, {
                   size: "sm",
-                  onPress: SendingMessage.Open({ publish: true }),
-                }).children("Publish event"),
+                  onPress: SendingMessage.Open({ publish: !manage }),
+                }).children(manage ? "Add subscriber" : "Publish event"),
             ),
-        ),
-      hasSubscribers &&
-        h.ul.class(cn("grid max-h-32 gap-1 overflow-auto text-xs")).children(
-          subscribers.map(({ destination, events }) =>
-            h.li
-              .key(destination)
-              .class(cn("flex flex-wrap gap-x-3 wrap-anywhere"))
-              .children(
-                h.code.children(destination),
-                h.span
-                  .class(cn("text-muted-foreground"))
-                  .children(events.join(", ")),
-              ),
-          ),
         ),
       model.notice &&
         h.div

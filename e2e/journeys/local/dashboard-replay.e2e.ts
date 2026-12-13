@@ -11,10 +11,9 @@
  * where. Replay request sends to every destination again, the delivered
  * ones too, only once the person has confirmed it, and once. Replay
  * delivery on a delivery already delivered asks first too, and sends
- * nothing when dismissed. The counts beside Deliveries in the sidebar and on the State
- * filter, set to Failed, are of what is failed now, and the count beside
- * Issues of the issues open now: once a replay delivers them, none counts
- * them. The Overview's banner counts what is failed now too, and goes
+ * nothing when dismissed. The State filter counts failed deliveries and the sidebar
+ * counts open issues. One success resolves the issue, but the remaining
+ * failures still count until recovered. The Overview's banner counts what is failed now too, and goes
  * with the last of them, though the window's failures are still history
  * (the rule and its words: `apps/web/test/app/DestinationHealth.test.ts`).
  *
@@ -73,13 +72,11 @@ const linksShow = (
   );
 
 /**
- * A count beside Deliveries or Issues in the sidebar, or on the State
+ * A count beside Issues in the sidebar, or on the State
  * filter.
  */
 const counted = (text: string) =>
-  /^(Deliveries \d+\+? failed|Issues \d+\+? open|State Failed \d+\+?)$/.test(
-    text,
-  );
+  /^(Issues \d+\+? open|State Failed \d+\+?)$/.test(text);
 
 /**
  * What the Overview says, as a person reads it: each destination's banner,
@@ -202,13 +199,12 @@ browserJourney(
         "45 seconds",
       );
       yield* page.says(`Attempt ${attemptsUntilFailed} · 500`);
-      // The sidebar counts the three failed, and the one issue they opened.
+      // The sidebar counts the one issue the failures opened.
       yield* linksShow(
         page,
-        "the sidebar to count three failed and one issue",
+        "the sidebar to count one issue",
         (texts) =>
-          texts.includes("Deliveries 3 failed") &&
-          texts.includes("Issues 1 open"),
+          texts.includes("Incoming events") && texts.includes("Issues 1 open"),
       );
 
       // 2. It is fixed, and one delivery is replayed from its request's
@@ -300,7 +296,7 @@ browserJourney(
 
       // 3. The other two, from the Deliveries list, after saying how many.
       yield* page.navigate(
-        `${down.dashboard}/deliveries?destination=app&status=failed`,
+        `${down.dashboard}/deliveries?direction=incoming&destination=app&status=failed`,
       );
       yield* page.says("Replay 2 failed", "20 seconds");
       // Two are failed now; the success resolved the issue.
@@ -308,7 +304,7 @@ browserJourney(
         page,
         "the sidebar and the filter to count two failed, and no issue",
         (texts) =>
-          texts.includes("Deliveries 2 failed") &&
+          texts.includes("Incoming events") &&
           texts.includes("State Failed 2") &&
           texts.includes("Issues"),
       );

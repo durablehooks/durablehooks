@@ -1,19 +1,19 @@
 ---
 title: Routing
-description: Connections, destinations and fan-out, what the Endpoints screen shows, adding a destination from the dashboard, and setting routing from a config file.
+description: Connections, destinations and fan-out, how to inspect incoming routes, adding a destination from the dashboard, and setting routing from a config file.
 ---
 
 An environment's routing is its connections: each one sends one source's
 webhooks to one destination, a URL of your app.
 
-## The Endpoints screen
+## Incoming routes
 
-Select **New endpoint**. **Any HTTP sender** is selected by default.
+Open **Receive → Sources** and select **New endpoint**. **Any HTTP sender** is selected by default.
 Enter a source name and your handler URL, then choose a signature check.
 For guided setup, choose a provider instead.
 
 Search by source or destination name to see both ends of the matching
-routes. Choose **Activity** on a source row to see what came in. Select
+routes. Choose **Activity** on a source row to see what came in. Under **Destinations**, select
 a destination name to see deliveries to it. Clear the search for the
 full routing map. Once you have a
 connection, **Where webhooks go** shows the last day of activity. Follow a
@@ -46,7 +46,7 @@ yet to be added to your [configuration file](#when-the-config-file-is-behind).
 
 ## Connecting Polar or GitHub
 
-Open **Endpoints** → **New endpoint**. Pick **Polar** or **GitHub**,
+Open **Sources** → **New endpoint**. Pick **Polar** or **GitHub**,
 give the source a unique name and enter your app’s URL. Open **Events** to
 change the selection. Polar starts with subscription events. GitHub starts
 with pushes, pull requests and issues.
@@ -72,7 +72,7 @@ and save the endpoint’s secret. Incoming webhooks are held until they can
 be verified. You can [check them again](/docs/verifying-signatures#checking-again).
 
 If automatic registration could not be confirmed, check the provider before
-adding another endpoint. The protected route remains in Endpoints. Finish
+adding another endpoint. The protected route remains in Sources. Finish
 manually, resetting the endpoint secret if you no longer have it.
 
 You can also [connect from the CLI or MCP](/docs/cli#provider-connections).
@@ -176,7 +176,7 @@ dh apply
 
 `dh apply` checks the whole file before it changes anything, and the file
 replaces the environment's routing as a whole. Each apply is a new version,
-which **Endpoints** shows. To apply from CI, use an
+which **Sources** shows. To apply from CI, use an
 [API key](/docs/api-keys).
 
 ### When the config file is behind
@@ -199,7 +199,7 @@ Add them and apply again, or apply with `--force` to replace routing with
 the file as it is, which removes them. Once a file is applied, nothing is
 behind it.
 
-On **Endpoints**, each destination with something the file is behind on
+On **Destinations**, each destination with something the file is behind on
 is marked **Not in config**, with **Add to config**: the lines to add to
 `sources`, `destinations` and `connections`, and the `dh apply` command, each to
 copy. An environment whose routing was only ever added in the dashboard
