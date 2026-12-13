@@ -144,9 +144,11 @@ export const homeHead = {
 } as const;
 
 export const hero = {
-  headline: "Webhooks you ",
-  accent: "can replay.",
-  lede: "Receive webhooks from any provider and send signed events to your customers. Track every attempt and replay failed deliveries.",
+  headline: "The reliable webhook platform ",
+  accent: "for developers.",
+  lede: "Receive and send webhooks without building the infrastructure. We handle verification, retries and replay.",
+  illustration:
+    "Webhook traffic flows from multiple senders through Durablehooks to different destinations.",
   start: headerActions.start,
   docs: { label: "Read the docs", link: "docs" },
   local: {

@@ -7,18 +7,18 @@ import { ShortArrow } from "#ui/icons";
 import { hero } from "../../Content.ts";
 import { Actions, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
-import { SignatureExample } from "./SignatureExample.ts";
+import { Diagram } from "./Diagram.ts";
 
 export const Hero = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
   h.div.class(cn("overflow-hidden")).children(
     Wrap(h, {
       class: cn(
-        "suite-width grid items-center gap-9 py-10 lg:grid-cols-2 lg:gap-14 lg:py-20",
+        "suite-width grid items-center pt-10 pb-5 md:grid-cols-2 md:py-10",
       ),
     }).children(
       h.div.class(cn("relative z-1")).children(
         h.h1
-          .class(cn("suite-title font-semibold"))
+          .class(cn("suite-title font-semibold text-balance"))
           .children(
             hero.headline,
             h.span.class(cn("block")).children(hero.accent),
@@ -60,6 +60,6 @@ export const Hero = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
           )
           .children(hero.local.label),
       ),
-      SignatureExample(h),
+      Diagram(h),
     ),
   );
