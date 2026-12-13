@@ -23,6 +23,10 @@
  * - A delivery that failed is not retried: stderr says so, with the replay
  *   for this environment and stack, which delivers it once the cause is
  *   fixed. One that succeeded says nothing more.
+ * - Every command it suggests names the environment and the API it
+ *   resolved to, even when that was only `dh use local`: a bare `dh listen`
+ *   says `--local`. A destination's query is sent, and never printed, on
+ *   either stream or with `--json`.
  *
  * And what it says of signatures (docs/signatures.md, "Developing against
  * it locally"): once listening, each destination it sends to with the
@@ -169,7 +173,10 @@ journey(
     // Stripe source among what goes there, and a destination that is not
     // this machine (0.0.0.0 reaches Acme here, but is not a loopback name).
     const app = yield* Names.receiver("app");
-    const appUrl = acme.hook(app);
+    // A token in the query, as some handlers take one: sent, never printed.
+    const appQuery = "sample=synthetic_131";
+    const appUrl = `${acme.hook(app)}?${appQuery}`;
+    const appShown = `${acme.hook(app)}?…`;
     const elsewhere = yield* Names.receiver("elsewhere");
     const elsewhereUrl = `http://0.0.0.0:${new URL(acme.url).port}/hooks/${elsewhere}`;
     yield* dh.write(
@@ -209,15 +216,22 @@ journey(
     const tail = yield* dh.start("tail");
     yield* tail.line(/^Watching .+ Ctrl-C to stop\.$/, "15 seconds");
 
-    // 3. Listening again: it says what it signs with, sends what waited,
-    // sends a verified webhook signed as Stripe's and ours, and refuses
-    // the destination that is not this machine.
+    // 3. Listening again, told only by `dh use local` where: it says what
+    // it signs with, sends what waited, sends a verified webhook signed as
+    // Stripe's and ours, and refuses the destination that is not this
+    // machine.
     const reason =
       "Not sent: 0.0.0.0 is not this machine. Restart dh listen with --allow-host 0.0.0.0 to allow it.";
     const second = yield* Effect.scoped(
       Effect.gen(function* () {
-        const process = yield* dh.start("listen", "--local");
-        yield* process.line(/^Listening to /, "30 seconds");
+        const process = yield* dh.start("listen");
+        // The local stack, as `dh use local` chose it.
+        yield* process.line(
+          new RegExp(
+            `^Listening to ${environment} at ${literal(open.apiUrl)} as .+\\. Ctrl-C to stop\\.$`,
+          ),
+          "30 seconds",
+        );
         yield* process.line(
           /^ +stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret$/,
           "15 seconds",
@@ -245,12 +259,13 @@ journey(
         const [request] = arrived.requests;
         expect(request?.method).toBe("POST");
         expect(request?.headers["x-durablehooks-delivery-id"]).toBe(waitingId);
+        expect(request?.query).toBe(appQuery);
         expect(
           JSON.parse(Buffer.from(request!.bodyBase64, "base64").toString()),
         ).toEqual({ sent: "while away" });
         yield* process.line(
           new RegExp(
-            `^${waitingId}  delivered +\\d+ms  ${literal(appUrl)}  200  `,
+            `^${waitingId}  delivered +\\d+ms  ${literal(appShown)}  200  `,
           ),
           "30 seconds",
         );
@@ -308,7 +323,7 @@ journey(
         expect(signedId).not.toBe("");
         yield* process.line(
           new RegExp(
-            `^${literal(signedId)}  delivered +\\d+ms  ${literal(appUrl)}  200  .*  verified$`,
+            `^${literal(signedId)}  delivered +\\d+ms  ${literal(appShown)}  200  .*  verified$`,
           ),
           "30 seconds",
         );
@@ -343,6 +358,7 @@ journey(
       (yield* second.process.outputOf("stdout")) +
       (yield* second.process.outputOf("stderr"));
     expect(secondSaid).not.toContain(second.secret);
+    expect(secondSaid).not.toContain(appQuery);
     expect(secondSaid.match(/No automatic retry/g)).toHaveLength(1);
     expect(
       (yield* acme.received(elsewhere, { wait: 0 })).requests,
@@ -402,6 +418,8 @@ journey(
     for (const each of outcomes)
       yield* Schema.decodeUnknownEffect(Reported)(each);
     expect(yield* third.outputOf("stderr")).not.toContain(second.secret);
+    for (const stream of ["stdout", "stderr"] as const)
+      expect(yield* third.outputOf(stream)).not.toContain(appQuery);
 
     // 5. Asked with --show-secrets, the signing secret is printed whole, on
     // stderr: the one reveal prints.
@@ -414,6 +432,8 @@ journey(
         );
         expect(shown).toBe(second.secret);
         expect(yield* process.outputOf("stdout")).toBe("");
+        // The key alone: the destination's query is still not printed.
+        expect(yield* process.outputOf("stderr")).not.toContain(appQuery);
       }),
     );
   }),

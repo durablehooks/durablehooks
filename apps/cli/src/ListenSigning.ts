@@ -6,10 +6,11 @@
  * carries; and on each delivery's line, whether its webhook was verified.
  *
  * - The secret is hidden unless asked for with `--show-secrets`, so it
- *   is not in output that is shared, recorded or shown on a call (a
- *   destination's address still is, whole, query and all): the line says the
- *   command that reads it, for the same environment and API, as it does
- *   when the reveal was refused or failed. Asked for, it is printed whole,
+ *   is not in output that is shared, recorded or shown on a call, and a
+ *   destination's address is printed without its user, password, query or
+ *   fragment (`ShownUrl.ts`) even then: the line says the command that
+ *   reads the secret, for the same environment and API, as it does when the
+ *   reveal was refused or failed. Asked for, it is printed whole,
  *   on stderr, as `stripe listen` prints its own. Never under `--json`,
  *   which prints the outcomes and nothing else of the environment, and
  *   refuses `--show-secrets`. Listening never waits on it. dh 0.0.5 and
@@ -33,6 +34,7 @@ import * as Presets from "@durablehooks/signatures/domain/Presets";
 import type { Scheme } from "@durablehooks/signatures/domain/Scheme";
 import { Option, Schema } from "effect";
 import { printable } from "./Printable.ts";
+import * as ShownUrl from "./ShownUrl.ts";
 
 const decodeVerify = Schema.decodeUnknownOption(Presets.Verify);
 const isSourceName = Schema.is(SourceName);
@@ -243,7 +245,7 @@ export const lines = (input: {
         : [`${indent}${sourceLine(source, scheme, hasSecret(source))}`];
     });
     return [
-      `  ${printable(sent.name).padEnd(width)}  ${printable(sent.url)}`,
+      `  ${printable(sent.name).padEnd(width)}  ${ShownUrl.shown(sent.url)}`,
       `${indent}${secretLine(sent, input.target)}`,
       ...verifying,
     ];

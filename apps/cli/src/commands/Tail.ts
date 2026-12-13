@@ -31,6 +31,7 @@ import {
 import { exitWith } from "../Failures.ts";
 import * as RelayRules from "../RelayRules.ts";
 import * as RequestFormat from "../RequestFormat.ts";
+import * as ShownUrl from "../ShownUrl.ts";
 import * as Stopping from "../Stopping.ts";
 import * as Tail from "../Tail.ts";
 import * as TailRules from "../TailRules.ts";
@@ -119,7 +120,7 @@ export const tail = Command.make(
               ? Console.error("Reconnected.")
               : Effect.void
             : Console.error(
-                `Watching ${label} at ${where.api.url}. Ctrl-C to stop.`,
+                `Watching ${label} at ${ShownUrl.shown(where.api.url)}. Ctrl-C to stop.`,
               );
           lostSince = false;
           return said;

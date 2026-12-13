@@ -36,6 +36,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { type HttpApiEndpoint, HttpApiClient } from "effect/http-api";
 import * as Credentials from "./Credentials.ts";
+import * as ShownUrl from "./ShownUrl.ts";
 import * as Target from "./Target.ts";
 import * as TenancyFormat from "./TenancyFormat.ts";
 import * as Unavailable from "./Unavailable.ts";
@@ -253,7 +254,7 @@ export const sessionEndedFor =
           sent._tag === "Session"
             ? Effect.fail(
                 new SessionEnded({
-                  message: `Session ended for ${apiUrl}. Log in again: dh login`,
+                  message: `Session ended for ${ShownUrl.shown(apiUrl)}. Log in again: dh login`,
                 }),
               )
             : Effect.fail(error),

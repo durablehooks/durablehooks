@@ -173,6 +173,26 @@ describe("ListenSigning", () => {
     );
   });
 
+  test("a destination's address prints without its credentials, query or fragment, even with --show-secrets", () => {
+    const said = ListenSigning.lines({
+      definition,
+      sent: [
+        {
+          name: app,
+          url: "http://user:pw@localhost:3000/webhooks?sample=synthetic_131#t",
+          secret: { _tag: "Shown", secret: "whsec_shown" },
+        },
+      ],
+      overview: undefined,
+      target,
+    }).join("\n");
+    expect(said).toContain("  app  http://localhost:3000/webhooks?…");
+    // Asked for, the key is printed; the address still keeps its query.
+    expect(said).toContain("Signing secret: whsec_shown");
+    for (const secret of ["synthetic_131", "user:pw", "#t"])
+      expect(said).not.toContain(secret);
+  });
+
   test("nothing is said when nothing goes via dh listen", () => {
     expect(
       ListenSigning.lines({

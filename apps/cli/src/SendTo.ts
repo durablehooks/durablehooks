@@ -40,7 +40,7 @@ export const refusal = (
   try {
     parsed = new URL(url);
   } catch {
-    return Option.some(`dh listen could not read the URL ${url}.`);
+    return Option.some("dh listen could not read the destination's URL.");
   }
   const hostname = parsed.hostname;
   if (isThisMachine(hostname)) {

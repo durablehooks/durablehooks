@@ -385,7 +385,8 @@ export const inspect = Effect.fn("Development.inspect")(function* (
   );
 });
 /** `plain` says the send was a named event with no body, header or seed of
- * its own (`LocalDiagnosis.Facts`). History does not record it. */
+ * its own, and `scenario` the command that runs the scenario it was a step
+ * of (`LocalDiagnosis.Facts`). History records neither. */
 export const summary = (
   {
     id,
@@ -399,6 +400,7 @@ export const summary = (
     body,
   }: Entry,
   plain = false,
+  scenario?: string,
 ): Summary => {
   const latest = attempts.at(-1);
   const ok =
@@ -419,6 +421,7 @@ export const summary = (
     ok,
     placeholders: Fixtures.hasPlaceholders(body),
     plain,
+    ...(scenario === undefined ? {} : { scenario }),
     attempts,
   });
   return {
@@ -630,7 +633,8 @@ const runPinned = Effect.fn("Development.runPinned")(function* (
   initial: Entry | string,
   count: number,
   showAnswer: boolean,
-  plain = false,
+  plain: boolean = false,
+  scenario?: string,
 ) {
   const reserve = Effect.acquireUseRelease(
     HistoryLock.acquire(project.folder),
@@ -665,7 +669,7 @@ const runPinned = Effect.fn("Development.runPinned")(function* (
           current = done.entry;
           answer = done.answer;
         }
-        return { summary: summary(current, plain), answer };
+        return { summary: summary(current, plain, scenario), answer };
       }),
     ({ unpin }) => unpin,
   );
@@ -695,6 +699,8 @@ export interface Input {
   readonly fault?: Fault | undefined;
   readonly repeat?: number;
   readonly seed?: string | undefined;
+  /** When bundled examples are built: one time for a scenario's steps. */
+  readonly at?: DateTime.Utc | undefined;
 }
 const prepareEntry = Effect.fn("Development.prepareEntry")(function* (
   project: Project,
@@ -706,6 +712,7 @@ const prepareEntry = Effect.fn("Development.prepareEntry")(function* (
   const built = event
     ? yield* Fixtures.example(source, event, {
         seed: input.seed,
+        at: input.at,
         active: bound,
         sending: {
           bodyGiven: input.data !== undefined,
@@ -769,6 +776,13 @@ export const sendShowing = Effect.fn("Development.sendShowing")(function* (
 });
 export const send = (input: Input, active?: Project) =>
   Effect.map(sendShowing(input, active, false), (run) => run.summary);
+/**
+ * Runs a scenario's steps in order at the source's handler. Every step is
+ * checked and built before the first is sent (`ProjectFixtures.scenario`),
+ * from one seed and one build time, so the steps name the same resources
+ * and tell one history even across a second's boundary. A send that
+ * cannot start ends the run with the results so far.
+ */
 export const runScenario = Effect.fn("Development.runScenario")(function* (
   source: string,
   name: string,
@@ -777,13 +791,25 @@ export const runScenario = Effect.fn("Development.runScenario")(function* (
   const project = active ?? (yield* required);
   const bound = yield* bind(project, source);
   const seed = randomUUID();
-  const events = yield* Fixtures.scenario(source, name, bound);
-  const pending = yield* Effect.forEach(events, (event) =>
-    prepareEntry(project, { source, event, seed }),
+  const at = yield* DateTime.now;
+  const steps = yield* Fixtures.scenario(source, name, bound);
+  const pending = yield* Effect.forEach(steps, (step) =>
+    prepareEntry(project, {
+      source,
+      event: step.event,
+      seed,
+      at,
+      ...(step.githubEvent === undefined
+        ? {}
+        : { headers: { "x-github-event": step.githubEvent } }),
+    }),
   );
+  const again = "dh scenario " + source + " " + name;
   const results: Summary[] = [];
   for (const entry of pending) {
-    const completed = yield* Effect.result(runPinned(project, entry, 1, false));
+    const completed = yield* Effect.result(
+      runPinned(project, entry, 1, false, false, again),
+    );
     if (Result.isFailure(completed))
       return { results, error: completed.failure.message };
     results.push(completed.success.summary);

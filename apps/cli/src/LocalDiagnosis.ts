@@ -17,6 +17,9 @@
  * header or seed of its own may take another branch of the handler, and
  * history or a replay does not say which were given, so then the hint says
  * to add the test to the same trigger instead, without repeating a value.
+ * A step of a scenario was never a trigger of its own: a pass offers no
+ * next test, which would mean a trigger the scenario does not send, and a
+ * failure that may already have acted says to run the scenario again.
  *
  * Every send runs the handler, and a handler that answered may already have
  * acted. So a replay is offered only for a failure, as the retry a provider
@@ -52,6 +55,8 @@ export interface Facts {
    * new `dh trigger <source> <event> --dev` sends the same input. Absent
    * when that is not known, as for history and replays. */
   readonly plain?: boolean;
+  /** The command that runs the scenario this send was a step of. */
+  readonly scenario?: string;
   readonly attempts: ReadonlyArray<{
     readonly status: number | null;
     readonly error: string | null;
@@ -192,6 +197,7 @@ const nextTest = (
  * again: the next test, or for a faulted pass the unfaulted control that
  * `FaultOutcome.note` asks for. Only a plain trigger is given as a command. */
 const afterPass = (facts: Facts): Diagnosis => {
+  if (facts.scenario !== undefined) return {};
   const trigger = "dh trigger " + facts.source + " " + facts.event + " --dev";
   const rebuilt = facts.plain === true && facts.event !== "custom";
   // FaultOutcome's note says how to run the control on any other input.
@@ -227,7 +233,10 @@ const acted = (
             " was accepted with " +
             attempt?.status +
             ", so the handler") +
-        " may already have acted, and a replay would run it again. Once it is fixed, run the same trigger again."
+        " may already have acted, and a replay would run it again. Once it is fixed, " +
+        (facts.scenario === undefined
+          ? "run the same trigger again."
+          : "run the scenario again: " + facts.scenario + ".")
       );
     }),
     Option.getOrUndefined,

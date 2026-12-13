@@ -41,10 +41,11 @@ Slack API is simulated. No accounts, public URLs or Slack credentials are needed
    PR the dispatcher retries the 503 automatically. The test checks both
    attempt histories and a total of four Slack calls and two posts.
 
-Listener output is safe to share: it hides the destination signing key
-and names `dh secrets reveal` instead, unless started with
-`--show-secrets`. After the 503 it prints the replay command the journey
-runs. The local stack permits loopback destinations. A production route
+Listener output hides the destination signing key and names
+`dh secrets reveal` instead, unless started with `--show-secrets`, and
+prints addresses without their query or credentials. CLI 0.0.3 to 0.0.5
+print the key by default. After the 503 it prints the replay command the
+journey runs. The local stack permits loopback destinations. A production route
 requires a public HTTPS endpoint for this example.
 
 `bun test dogfood` also runs the CLI's bundled `workflow_run.completed`

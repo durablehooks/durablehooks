@@ -212,23 +212,31 @@ failure looks like and what alerting does with it.
 $ dh listen -e env_01J...
 Listening to acme-dev (env_01J...) at https://api.durablehooks.dev as kais-mbp. Ctrl-C to stop.
   app  http://localhost:3000/webhooks
-       Signing secret: hidden. Reveal: dh secrets reveal --destination app -e env_01J...   (webhook-signature, Standard Webhooks)
+       Signing secret: hidden. Reveal: dh secrets reveal --destination app -e env_01J... --api-url https://api.durablehooks.dev   (webhook-signature, Standard Webhooks)
        stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret
 dlv_01J...  delivered     41ms  http://localhost:3000/webhooks  200  text/plain  verified
 dlv_01K...  failed        12ms  http://localhost:3000/webhooks  503  text/plain  verified
-No automatic retry through dh listen. Once fixed: dh deliveries replay dlv_01K... -e env_01J...
+No automatic retry through dh listen. Once fixed: dh deliveries replay dlv_01K... -e env_01J... --api-url https://api.durablehooks.dev
 ```
 
 Each delivery's line ends with `verified` or `failed verification` when
 its source verified it, read from the job's own `x-durablehooks-verified`,
 so no call is made. The secret is hidden by default, so the output can be
 shared, recorded or shown on a call: the line names the reveal for the
-same environment and API (`NextCommand.ts`, which never names a
-credential), as it does when the reveal is refused or fails.
-`--show-secrets` prints it whole, on stderr, read through the reveal
-endpoint, as `stripe listen` prints its own; whether it is printed never
-depends on a terminal. `--json` never prints it and refuses
-`--show-secrets`. dh 0.0.5 and earlier printed it by default. Listening
+environment and the API the listener resolved to, named outright
+(`--local`, or `--api-url` with the origin, the hosted one included) even
+when only `dh use` chose it, so it reaches the same place after `dh use`
+in another terminal (`NextCommand.forApi`, which never names a
+credential and puts an API with a path or a user in words instead), as it
+does when the reveal is refused or fails. No address is printed with its
+user, password, query or fragment, on either stream or in `--json`
+(`ShownUrl.ts`): not the API on startup, a destination's line, a
+delivery's line, an outcome's reason nor an error. The request still goes
+to the whole URL. `--show-secrets` prints the secret whole, on stderr,
+read through the reveal endpoint, as `stripe listen` prints its own, and
+nothing else that was hidden; whether it is printed never depends on a
+terminal. `--json` never prints it and refuses `--show-secrets`. dh 0.0.3
+to 0.0.5 printed it by default, and addresses whole. Listening
 never waits on either: they are read in a fiber of their own once the
 first connection is up, and printed when they have been, so connecting
 and every delivery go on meanwhile. A source that verifies with no secret

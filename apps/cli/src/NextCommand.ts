@@ -13,7 +13,7 @@ import {
 } from "@durablehooks/routing/domain/Names";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { Option, Schema } from "effect";
-import type { Inputs } from "./Target.ts";
+import type { Api, Inputs } from "./Target.ts";
 
 const origin = Schema.is(
   Schema.String.check(
@@ -68,6 +68,21 @@ export const forEnvironment = (
     manual: `Set the signing secret on the same API in environment ${id}.`,
   };
 };
+
+/**
+ * `forEnvironment` for the API a command resolved to, rather than the
+ * flags it was given. A long-running command (`dh listen`) prints its
+ * follow-ups once and they are run later, maybe in another terminal after
+ * `dh use` has changed the current API, so they name it outright: the
+ * local stack as `--local`, any other API by its origin, the hosted one
+ * included. An API whose address is not a bare origin is never put in a
+ * command (`target` is `undefined`, and each follow-up says it in words).
+ */
+export const forApi = (id: EnvironmentId, api: Api) =>
+  forEnvironment(id, {
+    local: api.local,
+    apiUrl: api.local ? Option.none() : Option.some(api.url),
+  });
 
 export const held = (verify: Presets.PresetName) =>
   `Webhooks are held until they pass ${Presets.presetOf(verify).title} verification.`;

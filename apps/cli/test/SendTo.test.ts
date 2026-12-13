@@ -51,7 +51,7 @@ describe("SendTo.refusal", () => {
 
   test("refuses what it cannot read", () => {
     expect(SendTo.refusal("not a url", [])).toEqual(
-      Option.some("dh listen could not read the URL not a url."),
+      Option.some("dh listen could not read the destination's URL."),
     );
   });
 });

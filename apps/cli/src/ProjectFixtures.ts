@@ -6,7 +6,7 @@ import { join } from "node:path";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import * as Fresh from "@durablehooks/fixtures/Fresh";
 import { SourceName } from "@durablehooks/routing/domain/Names";
-import { DateTime, Effect, Option, Predicate, Schema } from "effect";
+import { DateTime, Effect, Option, Predicate, Result, Schema } from "effect";
 import * as PrivateFile from "./PrivateFile.ts";
 import { nearest, current, type Active } from "./DevelopmentProject.ts";
 import { CommandProblem, problem } from "./CommandResult.ts";
@@ -34,10 +34,6 @@ export const Name = Schema.String.check(
 );
 export const Copies = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: 20 }),
-);
-const Events = Schema.Array(Event).check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(30),
 );
 export const json = Schema.fromJsonString(Schema.Json);
 // A GitHub handler can check our Standard Webhooks delivery signature
@@ -225,6 +221,28 @@ export const list = Effect.fn("ProjectFixtures.list")(function* (
       .map((event) => ({ event, description: "Project fixture" })),
   ];
 });
+// A file that is there, whatever else is wrong with it: a project file
+// named as a built-in event or scenario would otherwise be passed over
+// without a word.
+const present = (file: string) =>
+  Effect.promise(() =>
+    stat(file).then(
+      () => true,
+      () => false,
+    ),
+  );
+const shadowed = (source: string, event: string, active?: Active) =>
+  Schema.is(SourceName)(source) && Schema.is(Name)(event)
+    ? Effect.flatMap(
+        active
+          ? Effect.succeed(join(active.root, ".durablehooks"))
+          : projectHome.pipe(Effect.orElseSucceed(() => undefined)),
+        (home) =>
+          home === undefined
+            ? Effect.succeed(false)
+            : present(join(home, "fixtures", source, event + ".json")),
+      )
+    : Effect.succeed(false);
 /**
  * An event's body and headers: a bundled fixture built now, or a project
  * file. `sending` is given when it is about to be sent rather than shown:
@@ -236,6 +254,9 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
   event: string,
   options: {
     readonly seed?: string | undefined;
+    /** When a bundled example is built, so a scenario's steps tell one
+     * history whatever the clock does between them. Now by default. */
+    readonly at?: DateTime.Utc | undefined;
     readonly active?: Active | undefined;
     readonly sending?: Sending | undefined;
   } = {},
@@ -248,6 +269,17 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
     : yield* providerFor(source);
   const fixture = Fixtures.find(provider, event);
   if (Option.isSome(fixture)) {
+    // A project file of the same name would be passed over without a word:
+    // events are bundled over time (GitHub's workflow_run.completed among
+    // them), and a project may have had its own file by that name first.
+    if (yield* shadowed(source, event, active))
+      return yield* problem(
+        ".durablehooks/fixtures/" +
+          source +
+          "/" +
+          event +
+          ".json has a built-in event's name, and the built-in one would be sent instead. Rename the file, then use the new name.",
+      );
     const bytes =
       seed === undefined
         ? randomBytes(1024)
@@ -258,7 +290,9 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
                 .digest(),
             ),
           );
-    return fixture.value.build(Fresh.make(yield* DateTime.now, bytes));
+    return fixture.value.build(
+      Fresh.make(options.at ?? (yield* DateTime.now), bytes),
+    );
   }
   const plain = { "content-type": "application/json" };
   const body = sending?.bodyGiven
@@ -300,25 +334,142 @@ const builtinScenarios: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
     ["workflow_run.completed", "workflow_run.completed.rerun"],
   ],
 ]);
+/**
+ * GitHub's name for an event as `x-github-event` carries it, such as
+ * `workflow_job`: lower case and underscores, without the action, which
+ * GitHub puts in the body.
+ */
+export const GitHubEvent = Schema.String.check(
+  Schema.isPattern(/^[a-z][a-z_]{0,63}$/),
+);
+// A project fixture in a GitHub scenario, with the event GitHub would name
+// it in. A file keeps only the body, and its name is never taken as the
+// event (`githubHeaders`), so the step says it. Exactly these two keys: a
+// misspelt one must not send the fixture without its event.
+const FixtureStep = Schema.Struct({ fixture: Name, githubEvent: GitHubEvent });
+const decodeFixtureStep = Schema.decodeUnknownOption(FixtureStep, {
+  onExcessProperty: "error",
+});
+/** One step of a scenario, ready to send: an event by name, and for a
+ * GitHub project fixture the `x-github-event` its step gives. */
+export interface Step {
+  readonly event: string;
+  readonly githubEvent?: string | undefined;
+}
+const fixtureStep = (fixture: string, githubEvent: string) =>
+  JSON.stringify({ fixture, githubEvent });
+// A step ready to send, or what is wrong with it. Every step is checked
+// before any is sent, so a bad last step sends none of the others.
+const checkStep = (
+  provider: string,
+  step: unknown,
+): Result.Result<Step, string> => {
+  if (typeof step === "string") {
+    if (!Schema.is(Event)(step))
+      return Result.fail(
+        "an event name is letters, digits and . _ - / : up to 150 characters.",
+      );
+    if (provider === "github" && Option.isNone(Fixtures.find(provider, step)))
+      return Result.fail(
+        step +
+          " is not a built-in GitHub event, and GitHub names its event in x-github-event, which a project fixture does not keep and dh does not take from its name. Write the step as " +
+          fixtureStep(step, "<event>") +
+          ", such as " +
+          fixtureStep(step, "workflow_job") +
+          ".",
+      );
+    return Result.succeed({ event: step });
+  }
+  return Option.match(decodeFixtureStep(step), {
+    onNone: () =>
+      Result.fail(
+        "a step is an event name, or " +
+          fixtureStep("<project fixture>", "<event>") +
+          " with nothing else, for a GitHub project fixture: the file's name, and GitHub's event in lower case, such as workflow_job.",
+      ),
+    onSome: ({ fixture, githubEvent }) =>
+      provider !== "github"
+        ? Result.fail(
+            "githubEvent is only for a GitHub source. Name the fixture alone: " +
+              JSON.stringify(fixture) +
+              ".",
+          )
+        : Option.isSome(Fixtures.find(provider, fixture))
+          ? Result.fail(
+              fixture +
+                " is a built-in event and carries its own x-github-event. Name it alone: " +
+                JSON.stringify(fixture) +
+                ".",
+            )
+          : Result.succeed({ event: fixture, githubEvent }),
+  });
+};
+const ScenarioFile = Schema.Array(Schema.Unknown).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(30),
+);
+const decodeScenarioFile = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ScenarioFile),
+);
+/**
+ * A scenario's steps, every one checked before the first is sent: a
+ * built-in sequence, or the project's own file, a JSON array of 1 to 30
+ * steps. A step is an event name, bundled or a project fixture, or for a
+ * GitHub source a project fixture with its event, `{"fixture":
+ * "custom-job-qa", "githubEvent": "workflow_job"}`.
+ */
 export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
   source: string,
   name: string,
   active?: Active,
 ) {
-  const bundled = builtinScenarios.get(
-    (active
-      ? examplesOf(source, active.session.preset)
-      : yield* providerFor(source)) +
-      " " +
-      name,
+  const provider = active
+    ? examplesOf(source, active.session.preset)
+    : yield* providerFor(source);
+  const file = ".durablehooks/scenarios/" + source + "/" + name + ".json";
+  const bundled = builtinScenarios.get(provider + " " + name);
+  if (bundled !== undefined) {
+    const home =
+      active && Schema.is(Name)(name) && Schema.is(SourceName)(source)
+        ? join(active.root, ".durablehooks")
+        : undefined;
+    if (
+      home !== undefined &&
+      (yield* present(join(home, "scenarios", source, name + ".json")))
+    )
+      return yield* problem(
+        file +
+          " has a built-in scenario's name, and the built-in one would run instead. Rename the file, then run dh scenario " +
+          source +
+          " <new name>.",
+      );
+    return bundled.map((event): Step => ({ event }));
+  }
+  const steps = yield* Effect.flatMap(
+    read("scenarios", source, name, active),
+    (raw) =>
+      Option.match(decodeScenarioFile(raw), {
+        onNone: () =>
+          Effect.fail(
+            problem(
+              "A scenario is a JSON array of 1–30 steps: event names, or " +
+                fixtureStep("<project fixture>", "<event>") +
+                " for a GitHub project fixture.",
+            ),
+          ),
+        onSome: Effect.succeed,
+      }),
   );
-  if (bundled !== undefined) return bundled;
-  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Events))(
-    yield* read("scenarios", source, name, active),
-  ).pipe(
-    Effect.mapError(() =>
-      problem("A scenario is a JSON array of 1–30 event names."),
-    ),
+  const checked = steps.map((step) => checkStep(provider, step));
+  const problems = checked.flatMap((each, i) =>
+    Result.isFailure(each)
+      ? ["Step " + (i + 1) + " of " + file + ": " + each.failure]
+      : [],
+  );
+  if (problems.length > 0)
+    return yield* problem(problems.join("\n") + "\nNothing was sent.");
+  return checked.flatMap((each) =>
+    Result.isSuccess(each) ? [each.success] : [],
   );
 });
 /** What a masked string reads as. A body that still has one was never

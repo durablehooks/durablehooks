@@ -4,7 +4,7 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Option } from "effect";
-import { forEnvironment } from "../src/NextCommand.ts";
+import { forApi, forEnvironment } from "../src/NextCommand.ts";
 
 const sandbox = EnvironmentId.make("env_01M8F9MCJBW473FFFN7ETJA5S0");
 
@@ -90,4 +90,40 @@ test("reading a replay's result keeps its environment and API, and an unsafe API
   expect(unsafe.deliveryReplay(delivery)).toBe(
     `dh deliveries replay ${delivery}, on the same API in environment ${sandbox}`,
   );
+});
+
+test("a listener's follow-ups name the API it resolved to, however it was chosen", () => {
+  const delivery = DeliveryId.make("dlv_01M8F9MCJBW473FFFN7ETJA5S0");
+  // After dh use local, with no flag: the local stack, by name.
+  expect(
+    forApi(sandbox, { url: "http://localhost:8787", local: true }).target,
+  ).toBe(`-e ${sandbox} --local`);
+  // The hosted API chosen by default, or by dh use, by its origin, so a
+  // later dh use elsewhere does not move it.
+  expect(
+    forApi(sandbox, {
+      url: "https://api.durablehooks.com",
+      local: false,
+    }).deliveryReplay(delivery),
+  ).toBe(
+    `dh deliveries replay ${delivery} -e ${sandbox} --api-url https://api.durablehooks.com`,
+  );
+  expect(
+    forApi(sandbox, { url: "http://[::1]:4822", local: false }).target,
+  ).toBe(`-e ${sandbox} --api-url 'http://[::1]:4822'`);
+  expect(
+    forApi(sandbox, { url: "https://hooks.internal.test:8443", local: false })
+      .target,
+  ).toBe(`-e ${sandbox} --api-url https://hooks.internal.test:8443`);
+  // A self-hosted API behind a path, or with a user in it: said, not typed.
+  for (const url of [
+    "https://example.test/durablehooks",
+    "https://name:secret@example.test",
+  ]) {
+    const next = forApi(sandbox, { url, local: false });
+    expect(next.target).toBeUndefined();
+    expect(next.deliveryReplay(delivery)).toBe(
+      `dh deliveries replay ${delivery}, on the same API in environment ${sandbox}`,
+    );
+  }
 });

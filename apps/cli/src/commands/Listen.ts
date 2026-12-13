@@ -11,8 +11,15 @@
  * signing secret (the secret itself only with `--show-secrets`, never with
  * `--json`) and what a delivery from each source that verifies carries
  * (`ListenSigning.ts`); and after a delivery that failed, that nothing
- * will retry it and the replay to run once it is fixed, for the same
- * environment and API. A delivery that succeeded says nothing more.
+ * will retry it and the replay to run once it is fixed. A delivery that
+ * succeeded says nothing more.
+ *
+ * Every suggested command names the environment and the API this listener
+ * resolved to, however it was chosen (`-e`, `dh use`, `dh use local`, the
+ * hosted default), so running it later in another terminal reaches the
+ * same place. No address is printed with its user, password, query or
+ * fragment (`ShownUrl.ts`), on either stream or in `--json`: a destination
+ * or an API can carry a token there, and listener output is shared.
  */
 import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
 import { Outcome } from "@durablehooks/api/Relay";
@@ -39,6 +46,7 @@ import * as ListenSigning from "../ListenSigning.ts";
 import * as MachineName from "../MachineName.ts";
 import * as NextCommand from "../NextCommand.ts";
 import * as RelayRules from "../RelayRules.ts";
+import * as ShownUrl from "../ShownUrl.ts";
 import * as Stopping from "../Stopping.ts";
 
 /** The JSON form of an `Outcome`, as the relay's contract encodes it. */
@@ -164,9 +172,10 @@ export const listen = Command.make(
     const where = yield* target;
     const environmentId = yield* environment;
     const api = yield* client;
-    // Where a suggested command goes: this environment and API, never a
-    // credential (`NextCommand.ts`).
-    const next = NextCommand.forEnvironment(environmentId, root);
+    // Where a suggested command goes: this environment and the API it
+    // resolved to, named outright, so a later `dh use` elsewhere does not
+    // move it; never a credential (`NextCommand.forApi`).
+    const next = NextCommand.forApi(environmentId, where.api);
     const here: ListenSigning.Target = {
       environment: environmentId,
       flags: next.target,
@@ -205,14 +214,16 @@ export const listen = Command.make(
           return event.again
             ? Console.error("Reconnected.")
             : Console.error(
-                `Listening to ${label} at ${where.api.url} as ${machine}. Ctrl-C to stop.`,
+                `Listening to ${label} at ${ShownUrl.shown(where.api.url)} as ${machine}. Ctrl-C to stop.`,
               ).pipe(
                 Effect.andThen(Deferred.succeed(welcomed, undefined)),
                 Effect.asVoid,
               );
         case "Lost":
           return Console.error(
-            RelayRules.lostLine(event.ending, event.retryInMillis),
+            ShownUrl.scrubbed(
+              RelayRules.lostLine(event.ending, event.retryInMillis),
+            ),
           );
         case "Settled":
           return Console.log(
@@ -222,7 +233,7 @@ export const listen = Command.make(
                   deliveryId: event.report.outcome.deliveryId,
                   status: event.status,
                   durationMillis: event.report.outcome.durationMillis,
-                  url: event.report.url,
+                  url: ShownUrl.shown(event.report.url),
                   outcome: event.report.outcome.outcome,
                   verified: ListenSigning.verifiedWords(event.report.verified),
                 }),

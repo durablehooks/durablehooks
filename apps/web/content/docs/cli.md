@@ -518,18 +518,32 @@ can take a replay. Update `dh` and start `dh listen` again. The delivery
 stays pending until a listener takes it or its one-hour wait ends.
 
 Once listening, it prints on standard error each destination it sends to,
-the command that reveals its signing secret for the same environment and
-API, and for each source connected to one that verifies, what its
-deliveries carry. The secret itself is hidden, so the output can be
-shared or recorded. `--show-secrets` prints it whole on standard error;
-`--json` never prints it and refuses `--show-secrets`. CLI 0.0.5 and
-earlier printed it by default. Each delivery's line ends with `verified`
-or `failed verification` when its webhook was checked.
+the command that reveals its signing secret, and for each source connected
+to one that verifies, what its deliveries carry. Each delivery's line ends
+with `verified` or `failed verification` when its webhook was checked.
+
+The signing secret is hidden. `--show-secrets` prints it whole on standard
+error, and nothing more. `--json` never prints it and refuses
+`--show-secrets`. Addresses print without a user name, password, query or
+fragment, on both streams and in `--json`, so a token in a destination's
+query stays out of output you share. Requests still go to the whole URL.
+
+Every command `dh listen` suggests names the environment and API it is
+listening to, even when `dh use` or `dh use local` chose them. It still
+works after `dh use` in another terminal. An API whose address has a path
+or credentials is named in words instead of a command.
 
 A delivery through `dh listen` gets one attempt. After one that failed,
 standard error says so with the replay to run once it is fixed, such as
 `dh deliveries replay dlv_01... -e env_01... --local`. Standard output,
 and its `--json` form, stays one line per delivery.
+
+**CLI 0.0.3 to 0.0.5** print every destination's signing secret when
+`dh listen` starts, and addresses in full. Run `dh --version`. Until a
+newer CLI is published, add `--json` before you share or record the
+output: it hides the secrets. Addresses still print in full on standard
+error, so remove tokens from them first. If a secret was shared, replace
+it with `dh secrets roll --destination <name>`.
 
 ## Replaying
 
@@ -574,7 +588,9 @@ other source; with neither, it sends a small sample. `--as` with no
 source lists that provider's bundled events and does nothing else: no
 sign-in, project, `dh dev` session or network, with `--json` for a
 script. It takes only `--list` and `--json`, and refuses a flag that
-sends or picks a target. Through the API only bundled events are sent;
+sends or picks a target. CLI 0.0.5 and earlier don't have it: run
+`dh events github` there, which needs no sign-in or `dh dev` session.
+Through the API only bundled events are sent;
 send another to a local handler with `dh trigger --dev <source> <event> -d
 @event.json` ([Local development](/docs/local-development)). `--fault` is
 `tampered`, `stale`, `unsigned` or `wrong-secret`. `-d` replaces the body

@@ -15,6 +15,9 @@
  *   connection. However it ends, it is reported: a defect in sending is an
  *   `Unreachable` outcome, so a request that broke never holds a place in
  *   hand for good.
+ * - An outcome's reason never carries more of a URL than `ShownUrl.shown`
+ *   prints: an HTTP client's error names the request it made, query and
+ *   all, and the reason goes to stdout, `--json` and the environment.
  *
  * Its listener identifier is made by the caller, once per process.
  */
@@ -46,6 +49,7 @@ import * as ListenSigning from "./ListenSigning.ts";
 import * as RelayRules from "./RelayRules.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as SendTo from "./SendTo.ts";
+import * as ShownUrl from "./ShownUrl.ts";
 
 /** What happened, for `dh listen` to tell its user. */
 export type Event =
@@ -168,7 +172,10 @@ const send = Effect.fnUntraced(function* (
     deliveryId: job.deliveryId,
     ...(job.claimId === undefined ? {} : { claimId: job.claimId }),
     durationMillis: sent.durationMillis,
-    outcome: sent.outcome,
+    outcome:
+      sent.outcome._tag === "Unreachable"
+        ? new Unreachable({ reason: ShownUrl.scrubbed(sent.outcome.reason) })
+        : sent.outcome,
   });
 });
 
@@ -200,7 +207,9 @@ const sendOrReport = (
               ...(job.claimId === undefined ? {} : { claimId: job.claimId }),
               durationMillis: 0,
               outcome: new Unreachable({
-                reason: `dh could not make the request: ${whyBroken(cause)}`,
+                reason: ShownUrl.scrubbed(
+                  `dh could not make the request: ${whyBroken(cause)}`,
+                ),
               }),
             }),
           ),

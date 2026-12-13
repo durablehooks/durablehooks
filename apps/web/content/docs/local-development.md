@@ -87,13 +87,18 @@ Use `dh events polar` to list other examples and
 `dh example polar subscription.active` to preview the payload. To test a
 sequence of events, run `dh scenario polar subscription-lifecycle`.
 `dh trigger --as github --list` lists a provider's bundled events before
-you choose a handler or sign in.
+you choose a handler or sign in. CLI 0.0.5 and earlier don't have it:
+run `dh events github` instead.
 
 For GitHub Actions, `workflow_run.completed` is a CI run that failed on its
 first attempt and `workflow_run.completed.rerun` the same run passing on
 attempt 2, each with its own `X-GitHub-Delivery`.
-`dh scenario github ci-rerun` sends both, in order, for one run. Give the
-two triggers the same `--seed` to send them one at a time.
+`dh scenario github ci-rerun` sends both, in order, for one run, built at
+the same moment so their times agree. Give the two triggers the same
+`--seed` to send them one at a time. These events need a CLI newer than
+0.0.5. Until one is published, save a run's JSON body as
+`.durablehooks/fixtures/github/ci-failed.json` and send it with
+`dh trigger --dev github ci-failed -H 'x-github-event: workflow_run' -H 'x-github-delivery: <new UUID>'`.
 
 `dh dev` remembers a loopback HTTP target for each source in this
 directory and exits. Subdirectories inherit the nearest active session,
@@ -206,10 +211,33 @@ Here `--reviewed` keeps the synthetic event name so the handler can route it. Th
 booleans and structure can still be sensitive. Use `--reviewed` only with
 safe values. A project scenario is an array of fixture names such as
 `["signup","activated"]` in `.durablehooks/scenarios/analytics/onboarding.json`.
-Run it with `dh scenario analytics onboarding`. The CLI checks every fixture before
-sending the first event. It sends events in order and reports each
-response. If a later send cannot start, the results already recorded are
-still returned. Real deliveries can arrive out of order.
+Run it with `dh scenario analytics onboarding`. The CLI checks every step
+and fixture before sending the first event, and names each step that is
+wrong. It sends events in order and reports each response. If a later
+send cannot start, the results already recorded are still returned. Real
+deliveries can arrive out of order.
+
+GitHub names each event in the `x-github-event` header, which a project
+fixture doesn't keep, and the CLI never takes it from the file's name. In
+a GitHub scenario, name a project fixture's event in its step:
+
+```json
+[
+  "workflow_run.completed",
+  { "fixture": "custom-job-qa", "githubEvent": "workflow_job" }
+]
+```
+
+`githubEvent` is GitHub's event name in lower case, without the action.
+Each step gets a new `x-github-delivery`. Name built-in events, such as
+`workflow_run.completed`, alone. A scenario written for an older CLI that
+names a GitHub project fixture alone is refused before anything is sent,
+with the step to write instead. Object steps need a CLI newer than 0.0.5.
+With 0.0.5 and earlier, send each fixture with
+`dh trigger --dev github custom-job-qa -H 'x-github-event: workflow_job' -H 'x-github-delivery: <new UUID>'`.
+
+A project fixture or scenario with a built-in one's name, such as
+`ci-rerun.json`, is refused rather than skipped. Rename it.
 
 Before each local send, the CLI saves an entry in `unconfirmed`. It removes
 that entry when it saves the result. If a process stops between those
@@ -398,9 +426,14 @@ command that reveals its signing secret. Load it in your app as
 [check each delivery](/docs/signed-deliveries#checking-it-in-your-app),
 for example
 `export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination app -e "$ENV_ID")"`.
-The signing secret stays hidden. Destination addresses print in full,
-including any token in a query string, so check them before you share the
-output. Add `--show-secrets` to print the signing secret instead.
+The signing secret stays hidden, and addresses print without a user
+name, password, query or fragment. Add `--show-secrets` to print the
+signing secret as well. The reveal and replay commands it prints name the
+environment and API it is listening to, so they still work after `dh use`
+in another terminal. CLI 0.0.3 to 0.0.5 print signing secrets and full
+addresses by default: until a newer CLI is published, add `--json` before
+sharing the output and remove tokens from the addresses
+([CLI reference](/docs/cli#listening-on-your-machine)).
 For a source that [verifies](/docs/verifying-signatures) as Stripe, it
 also says that deliveries carry a fresh `Stripe-Signature` for your Stripe
 secret, so your app's own Stripe check passes too. Each delivery's line

@@ -486,4 +486,86 @@ describe("Listen.run", () => {
         yield* Fiber.interrupt(fiber);
       }),
   );
+
+  it.effect(
+    "an outcome's reason names the request without the destination's credentials, query or fragment",
+    () =>
+      Effect.gen(function* () {
+        // Nothing listens on port 9, so the request breaks as a transport
+        // error, whose message names the whole URL; and a sender that dies
+        // with the URL in its message.
+        const secretUrl = (path: string) =>
+          `http://user:pw@localhost:9/${path}?sample=synthetic_131#frag`;
+        let jobs = 0;
+        const outcomes: Array<Relay.Outcome> = [];
+        const reported: Array<Listen.Event> = [];
+        const stand = yield* relay({
+          onFrame: ({ socket }, frame) => {
+            if (frame._tag === "Take") {
+              jobs++;
+              socket.send(
+                encodeDown(
+                  jobs === 1
+                    ? jobFor(1, secretUrl("hook"))
+                    : new Relay.Nothing({}),
+                ),
+              );
+            }
+            if (frame._tag === "Outcome") {
+              outcomes.push(frame);
+              socket.send(
+                encodeDown(
+                  new Relay.Settled({
+                    deliveryId: frame.deliveryId,
+                    claimId: frame.claimId,
+                    status: "failed",
+                  }),
+                ),
+              );
+            }
+          },
+        });
+        const { events, fiber } = yield* listening(stand.url);
+        yield* until("an outcome", () => outcomes.length === 1, {
+          step: "1 millis",
+        });
+        yield* until(
+          "settled",
+          () => events.some((event) => event._tag === "Settled"),
+          { step: "1 millis" },
+        );
+        reported.push(...events);
+        yield* Fiber.interrupt(fiber);
+
+        const dying = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.die(new Error(`could not POST ${request.url}?token=t0k`)),
+          ),
+        );
+        jobs = 0;
+        const again = yield* listening(stand.url, { http: dying });
+        yield* until("a second outcome", () => outcomes.length === 2, {
+          step: "1 millis",
+        });
+        yield* Fiber.interrupt(again.fiber);
+
+        const [transport, defect] = outcomes;
+        expect(transport?.outcome).toMatchObject({ _tag: "Unreachable" });
+        const reason = (outcome: Relay.Outcome | undefined) =>
+          outcome?.outcome._tag === "Unreachable" ? outcome.outcome.reason : "";
+        // Still says what failed and where.
+        expect(reason(transport)).toContain("localhost:9/hook?…");
+        expect(reason(defect)).toContain("dh could not make the request");
+        expect(reason(defect)).toContain("localhost:9/hook?…");
+        for (const said of [reason(transport), reason(defect)])
+          for (const secret of ["synthetic_131", "user:pw", "frag", "t0k"])
+            expect(said).not.toContain(secret);
+        // What the command prints is the same outcome: the reported one.
+        const settled = reported.find((event) => event._tag === "Settled");
+        expect(
+          settled?._tag === "Settled" ? settled.report.outcome : undefined,
+        ).toEqual(transport);
+      }),
+  );
 });

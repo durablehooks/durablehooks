@@ -37,6 +37,7 @@ import {
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import { Option, type Redacted, Result, Schema } from "effect";
 import { localStack, type Stored } from "./Credentials.ts";
+import * as ShownUrl from "./ShownUrl.ts";
 
 /** What a command was told on its command line and in its environment. */
 export interface Inputs {
@@ -218,8 +219,8 @@ export const unselected = (where: Target): EnvironmentUnselected =>
   new EnvironmentUnselected({
     message:
       where.credential._tag === "Session"
-        ? `No environment selected for ${where.api.url}.\nChoose one: dh use (or pass -e)`
-        : `Not logged in to ${where.api.url}.\nLog in: dh login (or pass --api-key)`,
+        ? `No environment selected for ${ShownUrl.shown(where.api.url)}.\nChoose one: dh use (or pass -e)`
+        : `Not logged in to ${ShownUrl.shown(where.api.url)}.\nLog in: dh login (or pass --api-key)`,
   });
 
 /**

@@ -35,7 +35,8 @@ Check `dh --help` and the project's existing handler and test conventions.
    `-H 'x-github-event: <event>'`, or name the event and give the body
    (`dh trigger <source> workflow_job.completed --dev -d @<file>`; in MCP,
    `trigger_event` with `event` and `data`), which also sets a new
-   `x-github-delivery`. A replay of the
+   `x-github-delivery`. In a GitHub scenario file, write such a step as
+   `{"fixture": "<file name>", "githubEvent": "<event>"}`. A replay of the
    earlier ID resends its saved body, placeholders included. Report a fix
    only after a local send fails the way the original did and then passes. After `dh fixtures capture`, follow its `hints`.
    Never turn verification off or send unsigned to make a test pass.

@@ -692,6 +692,146 @@ test("a custom GitHub event reaches the handler as GitHub names it, and only a s
   expect(seen.at(-1)?.delivery).toMatch(uuid);
 }, 60000);
 
+test("a GitHub scenario sends a project fixture with the event its step names, checks every step first, and never takes a file's name as the event", async () => {
+  await using app = await project();
+  const { root, run, ok, server, seen } = app;
+  await ok(root, "dev", "github", "--to", server.url.href);
+  const fixtures = join(root, ".durablehooks/fixtures/github");
+  const scenarios = join(root, ".durablehooks/scenarios/github");
+  await mkdir(fixtures, { recursive: true });
+  await mkdir(scenarios, { recursive: true });
+  const job = '{"action":"completed","workflow_job":{"name":"qa"}}';
+  await writeFile(join(fixtures, "custom-job-qa.json"), job);
+  const scenario = (name: string, steps: unknown) =>
+    writeFile(join(scenarios, name + ".json"), JSON.stringify(steps));
+  const history = async () =>
+    (await readdir(join(root, "..", "config"), { recursive: true })).filter(
+      (file) => file.endsWith(".json") && file.includes("dev_"),
+    ).length;
+
+  // The reported scenario: a bundled event, then a captured fixture by
+  // its file's name. Refused before either is sent, saying how to name
+  // the event in the step, not with a flag dh scenario does not take.
+  await scenario("qa", ["workflow_run.completed", "custom-job-qa"]);
+  const before = { sent: seen.length, saved: await history() };
+  const refused = await run(root, "scenario", "github", "qa");
+  expect(refused.code).toBe(1);
+  expect(refused.err).toContain(
+    'Step 2 of .durablehooks/scenarios/github/qa.json: custom-job-qa is not a built-in GitHub event, and GitHub names its event in x-github-event, which a project fixture does not keep and dh does not take from its name. Write the step as {"fixture":"custom-job-qa","githubEvent":"<event>"}, such as {"fixture":"custom-job-qa","githubEvent":"workflow_job"}.',
+  );
+  expect(refused.err).toContain("Nothing was sent.");
+  expect(refused.err).not.toContain("-H");
+  expect({ sent: seen.length, saved: await history() }).toEqual(before);
+
+  // Named in the step: both sent, in order, as GitHub names them.
+  await scenario("qa", [
+    "workflow_run.completed",
+    { fixture: "custom-job-qa", githubEvent: "workflow_job" },
+  ]);
+  const rows = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Array(Summary)),
+  )(await ok(root, "scenario", "github", "qa"));
+  expect(rows.map((row) => [row.event, row.ok])).toEqual([
+    ["workflow_run.completed", true],
+    ["custom-job-qa", true],
+  ]);
+  const [ci, qa] = seen.slice(-2);
+  expect(ci?.event).toBe("workflow_run");
+  expect(qa).toMatchObject({ event: "workflow_job", body: job });
+  expect(qa?.delivery).toMatch(uuid);
+  expect(qa?.delivery).not.toBe(ci?.delivery);
+  expect(qa?.hub).toStartWith("sha256=");
+  // A step is not a trigger of its own: no step says to run one again.
+  for (const row of rows) {
+    expect(row.hint).toBeUndefined();
+    expect(row.next).toBeUndefined();
+  }
+
+  // Every step is checked first: a bad last step sends none before it.
+  const bad: ReadonlyArray<readonly [unknown, string]> = [
+    [
+      { fixture: "custom-job-qa", githubEvent: "Workflow-Job" },
+      "a step is an event name, or",
+    ],
+    [
+      { fixture: "custom-job-qa", githubEvent: "workflow_job", headers: {} },
+      "with nothing else",
+    ],
+    [
+      { fixture: "../custom-job-qa", githubEvent: "workflow_job" },
+      "a step is an event name, or",
+    ],
+    [
+      { fixture: "push", githubEvent: "workflow_job" },
+      'push is a built-in event and carries its own x-github-event. Name it alone: "push".',
+    ],
+    ["push\u001b[31m", "an event name is letters, digits"],
+    [42, "a step is an event name, or"],
+  ];
+  for (const [last, said] of bad) {
+    await scenario("late", ["push", "workflow_run.completed", last]);
+    const sent = seen.length;
+    const late = await run(root, "scenario", "github", "late");
+    expect(late.code, JSON.stringify(last)).toBe(1);
+    expect(late.err).toContain(
+      "Step 3 of .durablehooks/scenarios/github/late.json: ",
+    );
+    expect(late.err).toContain(said);
+    expect(late.err).not.toContain("\u001b");
+    expect(seen.length).toBe(sent);
+  }
+  expect(await history()).toBe(before.saved + 2);
+
+  // A project file named as a built-in one is not passed over in silence.
+  await scenario("ci-rerun", ["push"]);
+  const shadowed = await run(root, "scenario", "github", "ci-rerun");
+  expect(shadowed.code).toBe(1);
+  expect(shadowed.err).toContain(
+    ".durablehooks/scenarios/github/ci-rerun.json has a built-in scenario's name, and the built-in one would run instead. Rename the file",
+  );
+  await rm(join(scenarios, "ci-rerun.json"));
+  await writeFile(join(fixtures, "workflow_run.completed.json"), job);
+  const fixture = await run(
+    root,
+    "trigger",
+    "--dev",
+    "github",
+    "workflow_run.completed",
+  );
+  expect(fixture.code).toBe(1);
+  expect(fixture.err).toContain(
+    ".durablehooks/fixtures/github/workflow_run.completed.json has a built-in event's name, and the built-in one would be sent instead. Rename the file, then use the new name.",
+  );
+  expect(seen.length).toBe(before.sent + 2);
+}, 60000);
+
+test("githubEvent is only for a GitHub source", async () => {
+  await using app = await project();
+  const { root, run, ok, server, seen } = app;
+  await ok(root, "dev", "analytics", "--to", server.url.href);
+  const dir = join(root, ".durablehooks");
+  await mkdir(join(dir, "fixtures/analytics"), { recursive: true });
+  await mkdir(join(dir, "scenarios/analytics"), { recursive: true });
+  await writeFile(join(dir, "fixtures/analytics/signup.json"), "{}");
+  await writeFile(
+    join(dir, "scenarios/analytics/onboarding.json"),
+    JSON.stringify(["signup", { fixture: "signup", githubEvent: "push" }]),
+  );
+  const refused = await run(root, "scenario", "analytics", "onboarding");
+  expect(refused.code).toBe(1);
+  expect(refused.err).toContain(
+    'Step 2 of .durablehooks/scenarios/analytics/onboarding.json: githubEvent is only for a GitHub source. Name the fixture alone: "signup".',
+  );
+  expect(seen).toHaveLength(0);
+  // Plain names still run as they did.
+  await writeFile(
+    join(dir, "scenarios/analytics/onboarding.json"),
+    JSON.stringify(["signup", "signup"]),
+  );
+  await ok(root, "scenario", "analytics", "onboarding");
+  expect(seen).toHaveLength(2);
+}, 30000);
+
 test("pasting each setup export keeps the previous signing keys, including aliases", async () => {
   const base = await mkdtemp(join(tmpdir(), "dh-key-names-"));
   const run = cli(join(base, "config"), "http://127.0.0.1:1");

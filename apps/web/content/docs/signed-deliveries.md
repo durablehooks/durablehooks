@@ -157,7 +157,9 @@ destination taken out of routing and put back keeps it.
 
 `dh secrets reveal --destination app` prints it alone, for a script.
 `dh listen` names that command for each destination it sends to, and
-prints the secret itself only with `--show-secrets`.
+prints the secret itself only with `--show-secrets`. CLI 0.0.3 to 0.0.5
+print it by default: add `--json` there to hide it, and roll a secret
+that was shared.
 
 ## Rolling it
 
