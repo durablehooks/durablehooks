@@ -1184,6 +1184,52 @@ describe("a source's screen", () => {
       }),
   );
 
+  it.effect(
+    "verified once, then one not checked while its check was off: still connected, and the newest never called verified",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              counts: { received: 2, verified: 1, unchecked: 1 },
+            }),
+          ),
+        )
+          .loaded("failures", { items: [], next: null })
+          // As `SourceEvents` reads it: the newest from Stripe, then the
+          // older verified one that proves the setup.
+          .loaded("recent", {
+            items: [
+              new RequestListEntry({ ...request(3), verification: null }),
+              new RequestListEntry({
+                ...request(2),
+                verification: verdict(passed()),
+              }),
+            ],
+            next: null,
+          });
+        s.expect(Locator.attr("data-slot", "connect-source")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "Verified",
+        );
+        // Last from Stripe is the one not checked, with no verdict: its
+        // apps' responses are not offered as proof of the signature.
+        const last = Locator.attr("data-slot", "last-from-sender");
+        s.expect(last).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests/${requestId(3)}`,
+        );
+        s.expect(
+          Locator.inside(last, Locator.attr("data-verdict")),
+        ).toBeAbsent();
+        expect(Scene.children(s.view, SourceDelivery)).toHaveLength(0);
+      }),
+  );
+
   test("offers a test event only once it can be signed", () => {
     expect(signable(source("stripe"))).toBe(true);
     expect(signable(source("stripe", { verify: "stripe" }))).toBe(false);

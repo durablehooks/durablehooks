@@ -172,7 +172,9 @@ each step needs under it:
    use is refused, such as a Standard Webhooks secret that is not base64
    after `whsec_`.
 3. **Receive a verified webhook from Stripe**: the step waits for one,
-   or shows why the newest one from Stripe failed.
+   or shows why the newest one from Stripe failed. Once one has
+   verified, the step stays done when a later one fails or arrives
+   while the check is off.
 
 Each step is marked done as the environment sees it happen, and once all
 three are, the steps go and the address sits under the source's name. A

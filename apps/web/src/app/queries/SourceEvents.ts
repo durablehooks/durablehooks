@@ -2,7 +2,10 @@
  * Setup needs the sender's latest request and evidence of a successful
  * signature check. The server filters before pagination, so generated
  * tests cannot push either out of view. Usually the first row answers
- * both questions. Read one older verified row only after a rejection.
+ * both questions. When it is not verified (rejected, or not checked
+ * while the source's check was removed for a while), read one older
+ * verified row as the evidence, after it: the first stays the real
+ * newest, so "Last from" never calls an unchecked request verified.
  */
 import { RequestListPage } from "@durablehooks/api/Verdicts";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -35,7 +38,8 @@ export class SourceEvents extends Query.Service<SourceEvents>()(
           const first = latest.items[0];
           if (
             latest.next === null ||
-            first?.verification?.status !== "failed"
+            first === undefined ||
+            first.verification?.status === "verified"
           ) {
             return latest;
           }
