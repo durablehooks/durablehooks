@@ -2,6 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import {
+  ReplayPlan,
+  ReplayTarget,
+} from "@durablehooks/delivery/application/ReplayConditions";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Option, Result } from "effect";
 import * as Replay from "../src/Replay.ts";
@@ -65,6 +69,15 @@ describe("dh deliveries replay", () => {
     expect(Replay.replayedCount(0)).toBe("No failed deliveries to replay.");
     expect(Replay.replayedCount(1)).toBe("Replayed 1 failed delivery");
     expect(Replay.replayedCount(130)).toBe("Replayed 130 failed deliveries");
+  });
+
+  test("says how many it left failed because their source now verifies", () => {
+    expect(Replay.replayedCount(0, 2)).toBe(
+      "Replayed 0 failed deliveries. Left 2 failed: their source now enforces verification and they were never verified.",
+    );
+    expect(Replay.replayedCount(1, 1)).toMatch(
+      /^Replayed 1 failed delivery\. Left 1 failed:/,
+    );
   });
 });
 
@@ -188,5 +201,62 @@ describe("a replay accepted", () => {
         }),
       ),
     ).toBe(`${deliveryId} to app: delivered (200)`);
+  });
+});
+
+describe("dh requests replay --dry-run", () => {
+  const target = (
+    destination: string,
+    delivery: ReplayTarget["delivery"],
+    via: ReplayTarget["via"] = "dispatch",
+  ) =>
+    new ReplayTarget({
+      destination,
+      via,
+      origin: via === "dispatch" ? `https://${destination}.example.com` : "",
+      delivery,
+    });
+  const plan = (
+    targets: ReadonlyArray<ReplayTarget>,
+    refusal: ReplayPlan["refusal"] = null,
+  ) => new ReplayPlan({ routingVersion: 3, refusal, targets });
+
+  test("names each destination, how it is reached, and what it does there, and sends nothing", () => {
+    expect(
+      Replay.requestPlanned(
+        plan([
+          target("analytics", {
+            id: deliveryId,
+            status: "delivered",
+            attemptCount: 1,
+            nextAttemptAt: null,
+          }),
+          target("app", null, "listen"),
+        ]),
+        Option.none(),
+      ),
+    ).toBe(
+      [
+        "Would replay to 2 destinations now:",
+        "  analytics  https://analytics.example.com  delivered before: its handler runs again",
+        "  app        via dh listen                  first delivery",
+        "Nothing was sent.",
+      ].join("\n"),
+    );
+  });
+
+  test("says why it would not replay, or that it would go nowhere", () => {
+    expect(
+      Replay.requestPlanned(
+        plan([target("app", null)], "unverified"),
+        Option.none(),
+      ),
+    ).toMatch(/now enforces signature verification/);
+    expect(Replay.requestPlanned(plan([], "held"), Option.none())).toMatch(
+      /held/,
+    );
+    expect(Replay.requestPlanned(plan([]), Option.some("app"))).toBe(
+      "Would replay nowhere: the request's source is not routed to app.",
+    );
   });
 });

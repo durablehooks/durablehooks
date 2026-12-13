@@ -3,7 +3,7 @@
  * reopened. In its own module so the API and its clients can name it
  * without loading `Replays`, which does it.
  */
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { DeliveryId } from "../domain/DeliveryId.ts";
 
 /**
@@ -39,5 +39,14 @@ export const ReplayedBatch = Schema.Struct({
    * batch is found by identifier, not by counting.
    */
   next: Schema.NullOr(DeliveryId),
+  /**
+   * The failed deliveries the batch left alone because their requests'
+   * source now enforces verification and they were never verified
+   * (`ReplayConditions.ts`). They stay failed. Absent from an older
+   * server's answer, which reads as none.
+   */
+  withheld: Schema.Array(DeliveryId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
 });
 export type ReplayedBatch = typeof ReplayedBatch.Type;

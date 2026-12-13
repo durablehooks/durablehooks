@@ -7,7 +7,12 @@ import type { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
+import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
+import { expectationOf } from "@durablehooks/delivery/application/ReplayConditions";
 import { Replays } from "@durablehooks/delivery/application/Replays";
+import { ReplayStale } from "@durablehooks/delivery/application/ReplayStale";
+import { RequestUnverified } from "@durablehooks/delivery/application/RequestUnverified";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
@@ -440,7 +445,7 @@ describe("Failed deliveries replayed in bulk", () => {
         const status = (id: DeliveryId) =>
           Effect.map(reads.get(id), (detail) => detail.delivery.status);
 
-        expect(batch).toEqual({ replayed: [failed], next: null });
+        expect(batch).toEqual({ replayed: [failed], next: null, withheld: [] });
         expect(yield* queued).toEqual([failed]);
         expect(yield* status(failed)).toBe("pending");
         expect(yield* status(old)).toBe("failed");
@@ -499,6 +504,7 @@ describe("Failed deliveries replayed in bulk", () => {
       expect(yield* replays.replayMatching({ status: "failed" })).toEqual({
         replayed: [],
         next: null,
+        withheld: [],
       });
       expect(yield* queued).toEqual([]);
     }).pipe(Effect.provide(NoRetries)),
@@ -648,5 +654,285 @@ describe("A request replayed to where routing sends it now", () => {
           .pipe(Effect.flip),
       ).toBeInstanceOf(RequestNotFound);
     }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("A replay under the source's check as routing has it now", () => {
+  const enforcing = { enforced: ["stripe"] };
+  const checked = (status: "verified" | "failed", mode: "enforce" | "report") =>
+    new Verification({
+      status,
+      mode,
+      reason: status === "failed" ? "NoMatch" : null,
+      scheme: "standard-webhooks",
+      check: { steps: [], verdict: { _tag: "Verified" } },
+    });
+
+  it.effect(
+    "a request stored unchecked, or failed while its source only reported, is refused by request, by delivery and in bulk once the source enforces; its record is left as it was",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        const requests = yield* Requests;
+        const reads = yield* DeliveryReads;
+        // Stored unchecked and delivered to billing; a second failed under
+        // `report` and failed at billing.
+        const unchecked = yield* requests.receive(
+          receiveInput({ targets: [billing] }),
+        );
+        const reported = yield* requests.receive(
+          receiveInput({
+            targets: [billing],
+            verification: checked("failed", "report"),
+          }),
+        );
+        yield* attempt(unchecked.deliveries[0]!, ok);
+        yield* attempt(reported.deliveries[0]!, serverError);
+        yield* queued;
+
+        const byRequest = yield* replays
+          .replayRequest({
+            id: unchecked.request.id,
+            targets: [billing, audit],
+            policy: enforcing,
+          })
+          .pipe(Effect.flip);
+        const byDelivery = yield* replays
+          .replay(reported.deliveries[0]!, undefined, { policy: enforcing })
+          .pipe(Effect.flip);
+        const bulk = yield* replays.replayMatching(
+          { status: "failed" },
+          undefined,
+          enforcing,
+        );
+        const stored = yield* requests.get(unchecked.request.id);
+
+        expect(byRequest).toBeInstanceOf(RequestUnverified);
+        expect(byRequest).toMatchObject({ source: "stripe" });
+        expect(byDelivery).toBeInstanceOf(RequestUnverified);
+        expect(bulk).toEqual({
+          replayed: [],
+          next: null,
+          withheld: [reported.deliveries[0]!],
+        });
+        expect(yield* queued).toEqual([]);
+        expect(
+          (yield* reads.ofRequest(unchecked.request.id)).map(
+            (each) => each.delivery.destination,
+          ),
+        ).toEqual(["billing"]);
+        expect(stored.verification).toBeNull();
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "a verified request is replayed under enforcement, and any request to a source that does not enforce",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        const requests = yield* Requests;
+        const verified = yield* requests.receive(
+          receiveInput({
+            targets: [billing],
+            verification: checked("verified", "enforce"),
+          }),
+        );
+        const unchecked = yield* requests.receive(
+          receiveInput({ targets: [billing] }),
+        );
+        for (const each of [verified, unchecked]) {
+          yield* attempt(each.deliveries[0]!, serverError);
+        }
+        yield* queued;
+
+        const allowed = yield* replays.replayRequest({
+          id: verified.request.id,
+          targets: [billing, audit],
+          policy: enforcing,
+        });
+        const unprotected = yield* replays.replay(
+          unchecked.deliveries[0]!,
+          undefined,
+          { policy: { enforced: ["github"] } },
+        );
+
+        expect(allowed.map((each) => each.destination)).toEqual([
+          "billing",
+          "audit",
+        ]);
+        expect(unprotected.status).toBe("pending");
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "the plan says where it would go, the origin without path or query, the delivery there, and the refusal; it stores nothing",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        const requests = yield* Requests;
+        const secretPath = {
+          ...audit,
+          url: "https://user:pw@audit.example.com/in/tok_secret?key=k",
+        };
+        const received = yield* requests.receive(
+          receiveInput({ targets: [billing] }),
+        );
+        yield* attempt(received.deliveries[0]!, ok);
+        yield* queued;
+
+        const plan = yield* replays.planRequest({
+          id: received.request.id,
+          routingVersion: 7,
+          targets: [billing, secretPath],
+        });
+        const refused = yield* replays.planRequest({
+          id: received.request.id,
+          routingVersion: 7,
+          targets: [billing],
+          policy: enforcing,
+        });
+
+        expect(plan.routingVersion).toBe(7);
+        expect(plan.refusal).toBeNull();
+        expect(
+          plan.targets.map((each) => [
+            each.destination,
+            each.origin,
+            each.delivery?.status ?? null,
+            each.delivery?.attemptCount ?? null,
+          ]),
+        ).toEqual([
+          ["billing", "http://localhost:3000", "delivered", 1],
+          ["audit", "https://audit.example.com", null, null],
+        ]);
+        expect(JSON.stringify(plan)).not.toContain("tok_secret");
+        expect(JSON.stringify(plan)).not.toContain("pw");
+        expect(refused.refusal).toBe("unverified");
+        expect(yield* queued).toEqual([]);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "confirmed against what was shown: a destination added since, or a delivery that moved on, stores and sends nothing; the same plan read again replays exactly it",
+    () =>
+      Effect.gen(function* () {
+        const replays = yield* Replays;
+        const reads = yield* DeliveryReads;
+        const received = yield* receiveFor(billing);
+        const [billingId] = received.deliveries as [DeliveryId];
+        yield* attempt(billingId, serverError);
+        yield* queued;
+        const shown = yield* replays.planRequest({
+          id: received.request.id,
+          routingVersion: 1,
+          targets: [billing],
+        });
+        const expected = expectationOf(shown).targets;
+
+        // `dh` connects audit while the question is open.
+        const widened = yield* replays
+          .replayRequest({
+            id: received.request.id,
+            targets: [billing, audit],
+            expect: expected,
+          })
+          .pipe(Effect.flip);
+        // Another tab replays billing, and it fails again.
+        yield* replays.replay(billingId);
+        yield* attempt(billingId, serverError);
+        yield* queued;
+        const moved = yield* replays
+          .replayRequest({
+            id: received.request.id,
+            targets: [billing],
+            expect: expected,
+          })
+          .pipe(Effect.flip);
+        const movedOne = yield* replays
+          .replay(billingId, undefined, {
+            expect: { status: "failed", attemptCount: 1 },
+          })
+          .pipe(Effect.flip);
+        const attemptsBefore = (yield* reads.get(billingId)).delivery
+          .attemptCount;
+
+        expect(widened).toBeInstanceOf(ReplayStale);
+        expect(widened).toMatchObject({ reason: "routing" });
+        expect(moved).toMatchObject({
+          _tag: "ReplayStale",
+          reason: "delivery",
+        });
+        expect(movedOne).toMatchObject({
+          _tag: "ReplayStale",
+          reason: "delivery",
+        });
+        expect(yield* queued).toEqual([]);
+        expect(
+          (yield* reads.ofRequest(received.request.id)).map(
+            (each) => each.delivery.destination,
+          ),
+        ).toEqual(["billing"]);
+
+        const again = yield* replays.planRequest({
+          id: received.request.id,
+          routingVersion: 1,
+          targets: [billing, audit],
+        });
+        const replayed = yield* replays.replayRequest({
+          id: received.request.id,
+          targets: [billing, audit],
+          expect: expectationOf(again).targets,
+        });
+        expect(attemptsBefore).toBe(2);
+        expect(replayed.map((each) => each.destination)).toEqual([
+          "billing",
+          "audit",
+        ]);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "the write is made only over what the replay read: a delivery that moved between them, or one created since, stores nothing",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* DeliveryRepository;
+        const reads = yield* DeliveryReads;
+        yield* TestClock.setTime(start);
+        const received = yield* receiveFor(billing);
+        const [billingId] = received.deliveries as [DeliveryId];
+        yield* attempt(billingId, serverError);
+        const read = (yield* reads.get(billingId)).delivery;
+        const now = yield* DateTime.now;
+        // Another replay lands between this one's read and its write.
+        yield* Effect.flatMap(Replays, (replays) => replays.replay(billingId));
+        yield* TestClock.adjust("1 second");
+        const stale = yield* repository.replay({
+          reopened: [{ read, next: read.replayed(now) }],
+          created: [],
+          events: [],
+        });
+        const afterStale = (yield* reads.get(billingId)).delivery;
+        const fresh = yield* repository.replay({
+          reopened: [{ read: afterStale, next: afterStale.replayed(now) }],
+          created: [],
+          events: [],
+        });
+        // A second delivery to billing for the same request.
+        const duplicate = yield* repository.replay({
+          reopened: [],
+          created: [read],
+          events: [],
+        });
+
+        expect(stale).toBe(false);
+        expect(DateTime.formatIso(afterStale.readyAt)).toBe(after("0 seconds"));
+        expect(fresh).toBe(true);
+        expect(duplicate).toBe(false);
+        expect(
+          (yield* reads.ofRequest(received.request.id)).map(
+            (each) => each.delivery.id,
+          ),
+        ).toEqual([billingId]);
+      }).pipe(Effect.provide(NoRetries)),
   );
 });

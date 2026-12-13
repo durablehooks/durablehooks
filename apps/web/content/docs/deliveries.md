@@ -159,10 +159,15 @@ fails, the retries start again.
 - **A whole request:** **Replay request** at the top of a request. Each of
   its deliveries is sent again, and it gets a delivery to any destination
   its source has been connected to since it arrived. So a webhook that came
-  before its connection existed can still be delivered. Those already
-  delivered get it again too, so Durablehooks asks first. If
-  `invoice.paid` reached **api-prod** and failed at **billing**, use
-  **Replay delivery** on billing's attempt to send it to billing alone.
+  before its connection existed can still be delivered. Durablehooks asks
+  first, listing each destination it would go to now, how it is reached
+  (an address's origin, or `dh listen`), and what happens there: a
+  handler that already succeeded runs again, a failed delivery is tried
+  again, or a destination gets it for the first time. The button names
+  whom it replays to. If routing sends the request nowhere, there is
+  nothing to confirm. If `invoice.paid` reached **api-prod** and failed at
+  **billing**, use **Replay delivery** on billing's attempt to send it to
+  billing alone.
 - **Every failed delivery:** **Replay N failed** on **Deliveries** replays
   the failed deliveries the **Destination** and **Created** filters name,
   after it asks how many and where.
@@ -172,6 +177,31 @@ failed its source's signature check has no deliveries and cannot be
 replayed, since a replay would deliver it round the check: once the
 source's secret is right, it is
 [checked again](/docs/verifying-signatures#checking-again) instead.
+
+### When something changed since you looked
+
+What you confirm is what is sent. If routing changes after the question
+opens (a destination added, removed or given a new URL, even under the
+same name), or a delivery it lists changes (another tab or `dh` replays
+it, or a retry runs), the replay is refused and nothing is sent. The
+page says so. Press **Replay request** again to see where it goes now.
+**Replay delivery** works the same way: a delivery you see as failed
+that was replayed elsewhere meanwhile is not sent twice.
+
+This covers the moment you confirm. The replay goes to the destination's
+address when it is sent, so routing changed after that applies to it, as
+it does to any delivery.
+
+### After a source starts verifying
+
+Once a source [enforces](/docs/verifying-signatures) signature checks, a
+request it stored without a check, or one that failed a check in report
+mode, is not replayed: by request, by delivery or among **Replay N
+failed**, which leaves those failed and says how many. Nothing about the
+request changes: it stays unchecked, with its deliveries as they were.
+Send a [test event](#edit-and-send) instead. A request that passed its
+check is replayed as before, even after the secret is rolled. Sources
+that do not verify are replayed as before.
 
 A cancelled delivery is replayed the same way, and is pending again.
 

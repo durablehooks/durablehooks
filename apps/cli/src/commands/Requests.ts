@@ -7,7 +7,8 @@
  * (`SearchQuery.ts`, read here first, as the API reads it); `get` shows one with its check
  * step by step, its headers and body, `deliveries` what the routing made
  * of one, and `replay` sends one again to where routing sends its source
- * now. A held request is not replayed (`RequestHeld`, said in
+ * now (with `--dry-run`, says where and what it would do, and sends
+ * nothing). A held request is not replayed (`RequestHeld`, said in
  * `Failures.ts`): `verify` checks it again, or every held one, with what
  * its source says now, and delivers each that passes (`CheckAgain.ts`).
  */
@@ -172,10 +173,25 @@ const replay = Command.make(
       Flag.withDescription("Replay only to this destination"),
       Flag.optional,
     ),
+    dryRun: Flag.Boolean("dry-run").pipe(
+      Flag.withDescription(
+        "Say where it would go now and what it would do there; send nothing",
+      ),
+      Flag.withDefault(false),
+    ),
   },
-  Effect.fn(function* ({ id, destination }) {
+  Effect.fn(function* ({ id, destination, dryRun }) {
     const environmentId = yield* environment;
     const api = yield* client;
+    if (dryRun) {
+      const plan = yield* api.requests.replayPlan({
+        params: { environmentId, requestId: id },
+        query: { destination: Option.getOrUndefined(destination) },
+      });
+      return yield* show(answerOf(endpoints.replayPlan), plan, (shown) =>
+        Replay.requestPlanned(shown, destination),
+      );
+    }
     const replayed = yield* api.requests.replay({
       params: { environmentId, requestId: id },
       payload: { destination: Option.getOrUndefined(destination) },

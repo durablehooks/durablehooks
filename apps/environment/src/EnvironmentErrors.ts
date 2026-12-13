@@ -23,6 +23,8 @@ import { AllowanceReached } from "@durablehooks/delivery/application/AllowanceRe
 import { HeldNotKept } from "@durablehooks/delivery/application/HeldNotKept";
 import { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import { ReplayStale } from "@durablehooks/delivery/application/ReplayStale";
+import { RequestUnverified } from "@durablehooks/delivery/application/RequestUnverified";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
@@ -64,6 +66,8 @@ export const environmentErrors = [
   InvalidVerify,
   InvalidSecret,
   RequestHeld,
+  RequestUnverified,
+  ReplayStale,
   DeliverySending,
   DeliverySettled,
   SigningUnavailable,

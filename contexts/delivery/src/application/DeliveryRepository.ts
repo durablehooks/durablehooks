@@ -247,12 +247,21 @@ export class DeliveryRepository extends Context.Service<
      * counted on its request, so a request routing had sent nowhere is no
      * longer among those with no delivery. Either all of it is stored or
      * none of it is.
+     *
+     * Only over what was read: each reopened delivery is stored only if it
+     * is still as `read` was, and each created one only if its request has
+     * none to that destination yet. If any is not, nothing is stored and
+     * the answer is false, so a replay never overwrites what came between
+     * its read and its write.
      */
     readonly replay: (input: {
-      readonly reopened: ReadonlyArray<Delivery>;
+      readonly reopened: ReadonlyArray<{
+        readonly read: Delivery;
+        readonly next: Delivery;
+      }>;
       readonly created: ReadonlyArray<Delivery>;
       readonly events: ReadonlyArray<DeliveryEvent>;
-    }) => Effect.Effect<void, PersistenceError>;
+    }) => Effect.Effect<boolean, PersistenceError>;
 
     /**
      * Stores an attempt, the delivery as the attempt left it, and the events

@@ -70,9 +70,10 @@ export interface TimelineOptions<Msg> {
   /**
    * Replay for a delivery that ended with no attempt (a machine's no
    * machine took): it has no attempt's detail to replay it from, so its
-   * lane offers it where it ended.
+   * lane offers it where it ended. Absent: replaying is not offered (the
+   * environment would refuse it), and no lane says it is.
    */
-  readonly replay: (lane: Lane) => Msg;
+  readonly replay: ((lane: Lane) => Msg) | undefined;
   /** Whether a replay of the lane's delivery is under way. */
   readonly replaying: (lane: Lane) => boolean;
   /**
@@ -221,6 +222,7 @@ const StageChooser = <M>(
 
 /** Replay for a lane that ended with no attempt, named for its delivery. */
 const ReplayLane = <M>(h: Html.H<M>, options: TimelineOptions<M>, lane: Lane) =>
+  options.replay !== undefined &&
   Button(h, {
     variant: "outline",
     size: "sm",

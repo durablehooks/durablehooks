@@ -283,7 +283,7 @@ export const mcp = Command.make(
               "Managed replay disabled. Start dh mcp with --allow-replay to opt in.",
             )
           : api.deliveries
-              .replay({ params: { environmentId, deliveryId } })
+              .replay({ params: { environmentId, deliveryId }, payload: {} })
               .pipe(
                 Effect.tap(() => changed),
                 Effect.map((d) => ({

@@ -15,6 +15,14 @@
  * A paused environment stores a replay and tells nobody (`Announce`): what
  * it reopens or creates is due at once, so the sweep that `Pauses.resume`
  * wakes sends it on as soon as the pause ends.
+ *
+ * What a replay must find first is `ReplayConditions.ts`: a request its
+ * source now enforces verification for is replayed only if it was
+ * verified (`RequestUnverified`), and a caller that says what a person
+ * was shown is refused if any of it changed (`ReplayStale`). The store
+ * itself is made only over the deliveries as they were read
+ * (`DeliveryRepository.replay`), so nothing that came between the read
+ * and the write is overwritten.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
@@ -35,14 +43,54 @@ import { DeliveryNotFound } from "./DeliveryNotFound.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { PauseRepository } from "./PauseRepository.ts";
 import {
+  type DeliveryExpectation,
+  firstChanged,
+  noPolicy,
+  planOf,
+  type ReplayPlan,
+  type ReplayPolicy,
+  refusedBy,
+  unchanged,
+} from "./ReplayConditions.ts";
+import {
   type ReplayDeliveriesQuery,
   type ReplayedBatch,
   replayBatchSize,
 } from "./ReplayedBatch.ts";
 import type { ReplayRequestInput } from "./ReplayRequestInput.ts";
+import {
+  changedMeanwhile,
+  deliveryChanged,
+  type ReplayStale,
+  routingChanged,
+} from "./ReplayStale.ts";
 import { RequestNotFound } from "./RequestNotFound.ts";
 import { type RequestHeld, refuseReplay } from "./RequestHeld.ts";
 import { RequestRepository } from "./RequestRepository.ts";
+import {
+  type RequestUnverified,
+  refuseUnverified,
+} from "./RequestUnverified.ts";
+
+/** What a caller of `Replays.replay` may add. */
+export interface ReplayOptions {
+  /** Which sources enforce verification now. Absent: none (`noPolicy`). */
+  readonly policy?: ReplayPolicy | undefined;
+  /**
+   * The delivery as a person was shown it: refused (`ReplayStale`) if it
+   * is no longer so. Absent: replayed as it is.
+   */
+  readonly expect?: DeliveryExpectation | undefined;
+}
+
+/** What `Replays.planRequest` is given: a request and routing's reading. */
+export interface PlanRequestInput {
+  readonly id: ReplayRequestInput["id"];
+  /** The version of routing `targets` were read from. */
+  readonly routingVersion: number;
+  readonly targets: ReplayRequestInput["targets"];
+  readonly policy?: ReplayPolicy | undefined;
+}
 
 export class Replays extends Context.Service<
   Replays,
@@ -54,22 +102,32 @@ export class Replays extends Context.Service<
      * schedule, and its sender is told as a new delivery's is. One being
      * sent right now is left as it is, and one already pending and ready
      * is only told of again. Returns the delivery as it now is. `by` is
-     * who asked, kept on the replay's event (`DeliveryReplayed`).
+     * who asked, kept on the replay's event (`DeliveryReplayed`). Refused
+     * if its request's source now enforces verification and the request
+     * was never verified (`RequestUnverified`), and, when `expect` says
+     * how it was shown, if it is no longer so (`ReplayStale`).
      */
     readonly replay: (
       id: DeliveryId,
       by?: string,
-    ) => Effect.Effect<Delivery, DeliveryNotFound | PersistenceError>;
+      options?: ReplayOptions,
+    ) => Effect.Effect<
+      Delivery,
+      DeliveryNotFound | RequestUnverified | ReplayStale | PersistenceError
+    >;
 
     /**
      * Replays, as `replay` does, the failed deliveries the query names,
      * newest first, at most `replayBatchSize` of them, in one write. The
      * rest are reached by calling again with `before` set to `next`.
+     * One whose request `replay` would refuse as unverified is left
+     * failed, and named in `withheld`.
      */
     readonly replayMatching: (
       query: ReplayDeliveriesQuery,
       by?: string,
-    ) => Effect.Effect<ReplayedBatch, PersistenceError>;
+      policy?: ReplayPolicy,
+    ) => Effect.Effect<ReplayedBatch, ReplayStale | PersistenceError>;
 
     /**
      * Replays a request to each of `targets`: a delivery it already has to
@@ -78,15 +136,32 @@ export class Replays extends Context.Service<
      * destinations not among the targets are left alone. Returns the
      * deliveries for the targets, as they now are, in the targets' order.
      * A held request is refused (`RequestHeld`): a replay never goes round
-     * verification.
+     * verification. Nor does one its source now enforces verification for
+     * and that was never verified (`RequestUnverified`), whether it would
+     * reopen a delivery or create one. With `expect`, refused unless the
+     * targets and their deliveries are as shown (`ReplayStale`).
      */
     readonly replayRequest: (
       input: ReplayRequestInput,
       by?: string,
     ) => Effect.Effect<
       ReadonlyArray<Delivery>,
-      RequestNotFound | RequestHeld | PersistenceError
+      | RequestNotFound
+      | RequestHeld
+      | RequestUnverified
+      | ReplayStale
+      | PersistenceError
     >;
+
+    /**
+     * What `replayRequest` would do now with these targets, for a person
+     * to confirm: each destination, who sends it, where it is without its
+     * path or query, and the delivery it has there already; and whether
+     * it would be refused. Reads only.
+     */
+    readonly planRequest: (
+      input: PlanRequestInput,
+    ) => Effect.Effect<ReplayPlan, RequestNotFound | PersistenceError>;
   }
 >()("@durablehooks/delivery/application/Replays") {
   static readonly layer = Layer.effect(
@@ -117,7 +192,10 @@ export class Replays extends Context.Service<
         const owedNow = (delivery: Delivery) =>
           untold ? delivery.untold(now) : delivery;
         const created = given.map(owedNow);
-        const reopened: Array<Delivery> = [];
+        const reopened: Array<{
+          readonly read: Delivery;
+          readonly next: Delivery;
+        }> = [];
         const events: Array<DeliveryEvent> = [];
         const owed: Array<Delivery> = [];
         const result: Array<Delivery> = [];
@@ -126,7 +204,7 @@ export class Replays extends Context.Service<
           switch (replay._tag) {
             case "Reopened": {
               const reopenedNow = owedNow(replay.delivery);
-              reopened.push(reopenedNow);
+              reopened.push({ read: delivery, next: reopenedNow });
               events.push(DeliveryReplayed.of(delivery, reopenedNow, now, by));
               owed.push(reopenedNow);
               result.push(reopenedNow);
@@ -150,22 +228,66 @@ export class Replays extends Context.Service<
           result.push(delivery);
         }
         // Nothing waits on anything outside the environment between the
-        // reads above and this write, so nothing can come between them.
+        // reads above and this write, and the write is made only over the
+        // deliveries as they were read, and only where none was created
+        // since: whatever came between is never overwritten.
         if (events.length > 0) {
-          yield* deliveries.replay({ reopened, created, events });
+          const stored = yield* deliveries.replay({
+            reopened,
+            created,
+            events,
+          });
+          if (!stored) {
+            return yield* changedMeanwhile();
+          }
         }
         yield* announce(owed);
         return result;
       });
 
+      /**
+       * The source that would refuse the request of a delivery from
+       * `source` now, if any. Its request is read only when that source
+       * enforces verification.
+       */
+      const refusing = Effect.fnUntraced(function* (
+        delivery: Delivery,
+        policy: ReplayPolicy,
+      ) {
+        if (
+          delivery.source === null ||
+          !policy.enforced.includes(delivery.source)
+        ) {
+          return undefined;
+        }
+        const request = yield* requests.findSummary(delivery.requestId);
+        return Option.isNone(request)
+          ? undefined
+          : refusedBy(request.value, policy);
+      });
+
       const replay = Effect.fn("Replays.replay")(function* (
         id: DeliveryId,
         by?: string,
+        options?: ReplayOptions,
       ) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
         const found = yield* deliveries.findById(id);
         if (Option.isNone(found)) {
           return yield* new DeliveryNotFound({ id });
+        }
+        const refusedSource = yield* refusing(
+          found.value,
+          options?.policy ?? noPolicy,
+        );
+        if (refusedSource !== undefined) {
+          return yield* refuseUnverified(found.value.requestId, refusedSource);
+        }
+        if (
+          options?.expect !== undefined &&
+          !unchanged(found.value, options.expect)
+        ) {
+          return yield* deliveryChanged(found.value.destination);
         }
         const [replayed = found.value] = yield* reopen(
           [found.value],
@@ -182,6 +304,7 @@ export class Replays extends Context.Service<
       const replayMatching = Effect.fn("Replays.replayMatching")(function* (
         query: ReplayDeliveriesQuery,
         by?: string,
+        policy: ReplayPolicy = noPolicy,
       ) {
         // One more than a batch says whether another is left.
         const rows = yield* deliveries.list({
@@ -193,14 +316,24 @@ export class Replays extends Context.Service<
           destination: query.destination,
         });
         const batch = rows.slice(0, replayBatchSize);
-        yield* reopen(batch, [], yield* DateTime.now, by);
+        const allowed: Array<Delivery> = [];
+        const withheld: Array<DeliveryId> = [];
+        for (const delivery of batch) {
+          if ((yield* refusing(delivery, policy)) === undefined) {
+            allowed.push(delivery);
+          } else {
+            withheld.push(delivery.id);
+          }
+        }
+        yield* reopen(allowed, [], yield* DateTime.now, by);
         yield* Effect.annotateCurrentSpan({
-          "durablehooks.replay.count": batch.length,
+          "durablehooks.replay.count": allowed.length,
         });
         const last = batch.at(-1);
         return {
-          replayed: batch.map((delivery) => delivery.id),
+          replayed: allowed.map((delivery) => delivery.id),
           next: rows.length > replayBatchSize && last ? last.id : null,
+          withheld,
         };
       });
 
@@ -211,16 +344,32 @@ export class Replays extends Context.Service<
         yield* Effect.annotateCurrentSpan({
           "durablehooks.request.id": input.id,
         });
-        const request = yield* requests.findById(input.id);
+        const request = yield* requests.findSummary(input.id);
         if (Option.isNone(request)) {
           return yield* new RequestNotFound({ id: input.id });
         }
-        // Nothing is delivered round a failed check.
+        // Nothing is delivered round a failed check, nor round one turned
+        // on since it arrived.
         if (request.value.held) {
           return yield* refuseReplay(input.id);
         }
+        const refusedSource = refusedBy(
+          request.value,
+          input.policy ?? noPolicy,
+        );
+        if (refusedSource !== undefined) {
+          return yield* refuseUnverified(input.id, refusedSource);
+        }
         const now = yield* DateTime.now;
         const owned = yield* deliveries.ofRequest(input.id);
+        if (input.expect !== undefined) {
+          const changed = firstChanged(input.targets, owned, input.expect);
+          if (changed !== undefined) {
+            return yield* changed === ""
+              ? routingChanged()
+              : deliveryChanged(changed);
+          }
+        }
         const existing: Array<Delivery> = [];
         const created: Array<Delivery> = [];
         for (const target of input.targets) {
@@ -253,7 +402,27 @@ export class Replays extends Context.Service<
         );
       });
 
-      return Replays.of({ replay, replayMatching, replayRequest });
+      const planRequest = Effect.fn("Replays.planRequest")(function* (
+        input: PlanRequestInput,
+      ) {
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.request.id": input.id,
+        });
+        const request = yield* requests.findSummary(input.id);
+        if (Option.isNone(request)) {
+          return yield* new RequestNotFound({ id: input.id });
+        }
+        return planOf({
+          routingVersion: input.routingVersion,
+          request: request.value,
+          targets: input.targets,
+          owned: yield* deliveries.ofRequest(input.id),
+          policy: input.policy ?? noPolicy,
+          now: yield* DateTime.now,
+        });
+      });
+
+      return Replays.of({ replay, replayMatching, replayRequest, planRequest });
     }),
   );
 }

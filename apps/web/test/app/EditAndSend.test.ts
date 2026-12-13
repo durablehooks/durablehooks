@@ -24,13 +24,14 @@ import {
   SendEdited,
 } from "../../src/app/pages/requests/EditAndSend.ts";
 import {
+  PlanReplay,
   ReplayRequest,
   RequestPageEvents,
   RequestPageMessage,
   RequestPageNoDeps,
 } from "../../src/app/pages/requests/RequestPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
-import { environmentId, requestId } from "./fixtures.ts";
+import { environmentId, replayPlan, requestId } from "./fixtures.ts";
 import { checkedTimeline } from "./timelines.ts";
 import { failures, passed, verdict } from "./verdicts.ts";
 
@@ -490,6 +491,7 @@ describe("Edit and send on a request", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(RequestPageNoDeps, props("page"));
+        const toApp = replayPlan([{ destination: "app" }]);
         s.loaded("request", stored()).loaded(
           "timeline",
           checkedTimeline(verdict(passed())),
@@ -498,12 +500,19 @@ describe("Edit and send on a request", () => {
           EditAndSend,
           "edit-and-send",
           EditAndSendEvents.ReplayInstead(),
-        ).expectNone();
+        ).expectExact(PlanReplay);
+        s.resolve(
+          PlanReplay,
+          RequestPageMessage.SucceededPlanReplay({
+            requestId: requestId(1),
+            plan: toApp,
+          }),
+        );
         s.expect(Locator.text("Replay this request in production?")).toExist();
         s.click(
           Locator.inside(
             HtmlLocator.role("alertdialog"),
-            HtmlLocator.role("button", { name: "Replay request" }),
+            HtmlLocator.role("button", { name: "Replay to app" }),
           ),
         ).expectExact(ReplayRequest);
         s.resolve(

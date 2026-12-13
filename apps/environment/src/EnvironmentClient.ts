@@ -23,6 +23,10 @@ import type { ListIssuesQuery } from "@durablehooks/delivery/application/IssuePa
 import type { ListDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryPage";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import type { ReplayDeliveriesQuery } from "@durablehooks/delivery/application/ReplayedBatch";
+import type {
+  DeliveryExpectation,
+  RequestExpectation,
+} from "@durablehooks/delivery/application/ReplayConditions";
 import type { IncomingRequest } from "@durablehooks/delivery/application/Requests";
 import type { ListRequestsQuery } from "@durablehooks/delivery/application/RequestPage";
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
@@ -58,6 +62,9 @@ import {
   CountQueryWire,
   DeliveriesQueryWire,
   DeliveriesWire,
+  DeliveryExpectationWire,
+  ReplayPlanWire,
+  RequestExpectationWire,
   DeliveryCountWire,
   DeliveryDetailsWire,
   DeliveryDetailWire,
@@ -130,6 +137,9 @@ const decodePausedSince = decode(PausedSinceWire);
 const encodeReplayQuery = encode(ReplayQueryWire);
 const decodeReplayed = decode(ReplayedBatchWire);
 const decodeDeliveries = decode(DeliveriesWire);
+const decodeReplayPlan = decode(ReplayPlanWire);
+const encodeDeliveryExpectation = encode(DeliveryExpectationWire);
+const encodeRequestExpectation = encode(RequestExpectationWire);
 const encodeSettledHours = encode(SettledHoursWire);
 const encodeTerms = encode(TermsWire);
 const decodeMeterHours = decode(MeterHoursWire);
@@ -329,11 +339,25 @@ export const make = <Stub extends EnvironmentStub>(
     resolveIssue: (id: IssueId, by: string) =>
       reachable(stub.resolveIssue(id, by)).pipe(Effect.flatMap(decodeIssue)),
 
-    /** `by` is who asked, as `SetBy.ts` labels a caller. */
-    replayDelivery: (id: DeliveryId, by?: string) =>
-      reachable(stub.replayDelivery(id, by ?? null)).pipe(
-        Effect.flatMap(decodeDelivery),
-      ),
+    /**
+     * `by` is who asked, as `SetBy.ts` labels a caller. With `expect`,
+     * only if the delivery is still as the caller showed it.
+     */
+    replayDelivery: (
+      id: DeliveryId,
+      by?: string,
+      expect?: DeliveryExpectation,
+    ) =>
+      // Sent only when given, so an object from before it was passed is
+      // called exactly as it was.
+      (expect === undefined
+        ? reachable(stub.replayDelivery(id, by ?? null))
+        : encodeDeliveryExpectation(expect).pipe(
+            Effect.flatMap((wire) =>
+              reachable(stub.replayDelivery(id, by ?? null, wire)),
+            ),
+          )
+      ).pipe(Effect.flatMap(decodeDelivery)),
 
     /** `by` is who asked, as `SetBy.ts` labels a caller. */
     cancelDelivery: (id: DeliveryId, by?: string) =>
@@ -349,10 +373,30 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap(decodeReplayed),
       ),
 
-    /** To `destination` only, or with `null` to every one routing gives. */
-    replayRequest: (id: RequestId, destination: string | null, by?: string) =>
-      reachable(stub.replayRequest(id, destination, by ?? null)).pipe(
-        Effect.flatMap(decodeDeliveries),
+    /**
+     * To `destination` only, or with `null` to every one routing gives.
+     * With `expect`, only if routing and the deliveries are as the caller
+     * showed them (`replayPlan`).
+     */
+    replayRequest: (
+      id: RequestId,
+      destination: string | null,
+      by?: string,
+      expect?: RequestExpectation,
+    ) =>
+      (expect === undefined
+        ? reachable(stub.replayRequest(id, destination, by ?? null))
+        : encodeRequestExpectation(expect).pipe(
+            Effect.flatMap((wire) =>
+              reachable(stub.replayRequest(id, destination, by ?? null, wire)),
+            ),
+          )
+      ).pipe(Effect.flatMap(decodeDeliveries)),
+
+    /** What replaying a request would do now, to `destination` only or all. */
+    replayPlan: (id: RequestId, destination: string | null = null) =>
+      reachable(stub.replayPlan(id, destination)).pipe(
+        Effect.flatMap(decodeReplayPlan),
       ),
 
     /**

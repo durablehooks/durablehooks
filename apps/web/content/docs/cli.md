@@ -532,11 +532,14 @@ dh deliveries replay --failed --destination app --since 24h
 dh deliveries cancel dlv_01...          # a pending delivery, never attempted again
 dh requests replay req_01...            # to every destination its source goes to now
 dh requests replay req_01... --destination app
+dh requests replay req_01... --dry-run  # where it would go now, and what it would do; sends nothing
 ```
 
 A replay is another attempt of the same delivery. See
 [Deliveries](/docs/deliveries#replay). A held webhook is refused: it is
-checked again with `dh requests verify` instead. `dh deliveries cancel`
+checked again with `dh requests verify` instead. So is a request its
+source stored without a check, or that failed one in report mode, once
+the source enforces verification: send a test event instead. `dh deliveries cancel`
 refuses a delivery being sent at that moment, and one that is no longer
 pending: see [Deliveries](/docs/deliveries#cancel).
 

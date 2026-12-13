@@ -162,6 +162,7 @@ export const SourceDeliveryNoDeps = Html.component({
                       environmentId,
                       requestId,
                       deliveryId: lane.deliveryId,
+                      attempts: lane.attempts,
                       destination,
                     },
                   }),

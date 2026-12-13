@@ -6,7 +6,11 @@
  * the attempt is handed out (`Deliveries.retarget`, docs/definition.md):
  * the destination's URL then, or, if routing has dropped the destination
  * or moved it to the other sender, the URL the delivery last had. It
- * names the destination, never a URL. */
+ * names the destination, never a URL.
+ *
+ * It replays only the failure shown: the delivery's attempts as shown are
+ * sent with it, and if another tab or `dh` has replayed it meanwhile the
+ * environment refuses it, sending nothing, and says so here. */
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -34,6 +38,8 @@ const ids = {
   environmentId: EnvironmentId,
   requestId: RequestId,
   deliveryId: DeliveryId,
+  /** How many attempts the failed delivery had as shown. */
+  attempts: Schema.Int,
 };
 export class RetryDelivery extends Command.Service<RetryDelivery>()(
   "setup/RetryDelivery",
@@ -49,14 +55,19 @@ export class RetryDelivery extends Command.Service<RetryDelivery>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return ({ environmentId, deliveryId }) =>
-        api.deliveries.replay({ params: { environmentId, deliveryId } }).pipe(
-          Effect.match({
-            onSuccess: () => ReplayMessage.Replayed(),
-            onFailure: (error) =>
-              ReplayMessage.Failed({ message: Failure.from(error).message }),
-          }),
-        );
+      return ({ environmentId, deliveryId, attempts }) =>
+        api.deliveries
+          .replay({
+            params: { environmentId, deliveryId },
+            payload: { expect: { status: "failed", attemptCount: attempts } },
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: () => ReplayMessage.Replayed(),
+              onFailure: (error) =>
+                ReplayMessage.Failed({ message: Failure.from(error).message }),
+            }),
+          );
     }),
   ).pipe(Layer.provide(DashboardApi.layer));
 }
@@ -77,9 +88,9 @@ export const SetupReplayNoDeps = Html.component({
     ClickedCancel: ($) => $.evolve({ confirm: false }),
     Confirmed: ($) => {
       if (!$.model.confirm) return $.model;
-      const { environmentId, requestId, deliveryId } = $.props;
+      const { environmentId, requestId, deliveryId, attempts } = $.props;
       return $.evolve({ confirm: false }).run(
-        RetryDelivery.make({ environmentId, requestId, deliveryId }),
+        RetryDelivery.make({ environmentId, requestId, deliveryId, attempts }),
       );
     },
     Replayed: ($) => $.evolve({ confirm: false, error: null }),

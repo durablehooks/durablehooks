@@ -782,6 +782,8 @@ describe("fixing a failed first delivery", () => {
     environmentId,
     requestId: failed.requestId,
     deliveryId: failed.id,
+    // As shown: the environment replays it only if it still is.
+    attempts: failed.attemptCount,
   };
   const replay = HtmlLocator.role("button", { name: "Replay delivery" });
   const confirm = HtmlLocator.role("button", { name: "Confirm replay" });

@@ -9,7 +9,8 @@
  * was delivered. The Deliveries list replays the failed deliveries its
  * destination and time name, once the person has confirmed how many and
  * where. Replay request sends to every destination again, the delivered
- * ones too, only once the person has confirmed it, and once. Replay
+ * ones too, only once the person has confirmed it, and once, naming the
+ * destinations it goes to as the environment reads them then. Replay
  * delivery on a delivery already delivered asks first too, and sends
  * nothing when dismissed. The counts beside Deliveries in the sidebar and on the State
  * filter, set to Failed, are of what is failed now, and the count beside
@@ -273,13 +274,16 @@ browserJourney(
       const replayRequest =
         'button[aria-label="Replay request to all its destinations"]';
       yield* page.click(replayRequest);
-      // Where it goes, and that what succeeded runs again; Cancel first.
+      // Where it goes now, as the environment reads it, and that the
+      // handler that succeeded runs again; Cancel first.
       yield* page.says("Replay this request in local?");
-      yield* page.says("Handlers that already succeeded run again.");
+      yield* page.says("Sent now to this destination only:");
+      yield* page.says("Delivered: handler runs again");
+      yield* page.says("1 handler that succeeded runs again.");
       yield* dismissed;
       yield* page.click(replayRequest);
       yield* page.says("Replay this request in local?");
-      yield* press(page, "Replay request");
+      yield* press(page, "Replay to app");
       yield* page.says(
         `Attempt ${attemptsUntilFailed + 2} · 200`,
         "30 seconds",

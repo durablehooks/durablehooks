@@ -13,6 +13,11 @@ import {
 import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
+import {
+  type ReplayRefusal,
+  ReplayPlan,
+  ReplayTarget,
+} from "@durablehooks/delivery/application/ReplayConditions";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import {
   Attempt,
@@ -527,3 +532,50 @@ export const planUsage = (
     })),
   });
 };
+
+/** One destination a replay would go to, as the environment says it. */
+export interface PlannedTarget {
+  readonly destination: string;
+  readonly via?: "dispatch" | "listen";
+  readonly origin?: string;
+  /** The delivery the request has there already; absent: none. */
+  readonly delivery?: {
+    readonly id: DeliveryId;
+    readonly status: "pending" | "delivered" | "failed" | "cancelled";
+    readonly attemptCount: number;
+    readonly nextAttemptAt?: DateTime.Utc;
+  };
+}
+
+/**
+ * What replaying a request would do now (`GET .../replay`): where it
+ * goes, at routing version 3 unless said, and whether it is refused.
+ */
+export const replayPlan = (
+  targets: ReadonlyArray<PlannedTarget> = [],
+  options: {
+    readonly refusal?: ReplayRefusal | null;
+    readonly routingVersion?: number;
+  } = {},
+) =>
+  new ReplayPlan({
+    routingVersion: options.routingVersion ?? 3,
+    refusal: options.refusal ?? null,
+    targets: targets.map(
+      (target) =>
+        new ReplayTarget({
+          destination: target.destination,
+          via: target.via ?? "dispatch",
+          origin: target.origin ?? `https://${target.destination}.example.com`,
+          delivery:
+            target.delivery === undefined
+              ? null
+              : {
+                  id: target.delivery.id,
+                  status: target.delivery.status,
+                  attemptCount: target.delivery.attemptCount,
+                  nextAttemptAt: target.delivery.nextAttemptAt ?? null,
+                },
+        }),
+    ),
+  });

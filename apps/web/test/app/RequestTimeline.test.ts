@@ -27,7 +27,13 @@ import {
 import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import { AppRoute, type TimelineStep } from "../../src/app/routes.ts";
-import { deliveryId, environmentId, now, requestId } from "./fixtures.ts";
+import {
+  deliveryId,
+  environmentId,
+  now,
+  replayPlan,
+  requestId,
+} from "./fixtures.ts";
 import {
   at,
   attemptId,
@@ -149,12 +155,20 @@ const open = (
     ),
     (s) =>
       Effect.sync(() => {
-        s.loaded(
-          "request",
-          options.request ?? checkedRequest(verdict(passed())),
-        ).loaded("timeline", timeline);
+        const request = options.request ?? checkedRequest(verdict(passed()));
+        s.loaded("request", request).loaded("timeline", timeline);
+        // One never verified asks the environment whether it may be
+        // replayed; here, it may.
+        if (unverified(request)) s.loaded("replayPlan", offered);
       }),
   );
+
+/** A replay plan that refuses nothing, for a request never verified. */
+const offered = replayPlan([{ destination: "api-prod" }]);
+const unverified = (request: RequestDetail) =>
+  request.source !== null &&
+  !request.held &&
+  request.verification?.status !== "verified";
 
 describe("the timeline's states", () => {
   it.effect(
@@ -533,6 +547,7 @@ describe("an attempt's detail", () => {
         requestId: requestId(1),
         pushed: true,
         deliveryId: deliveryId(2),
+        expect: { status: "pending", attemptCount: 2 },
       });
       // Live, the replay's rows are pushed and read through the page's
       // watcher in turn: the command itself restarts no read.
@@ -748,9 +763,12 @@ describe("replaying a delivery already delivered", () => {
 
         // Asked, then Back to the page: the question is not asked again.
         story.send(press);
-        expect(story.model.replayDeliveryAsked).toEqual({
+        // Asked about as shown: delivered, so a confirm sends that, and
+        // the environment refuses it if it is no longer.
+        expect(story.model.replayDeliveryAsked).toMatchObject({
           requestId: requestId(1),
           deliveryId: deliveryId(2),
+          expect: { status: "delivered" },
         });
         const restore = RequestPageNoDeps.definition.restore;
         if (typeof restore !== "function") {
@@ -1706,6 +1724,7 @@ describe("a delivery that ended with no attempt", () => {
         story
           .loaded("request", checkedRequest(null))
           .loaded("timeline", nobodyTookIt())
+          .loaded("replayPlan", offered)
           .keepPending("attempt");
         const press = RequestPageMessage.ClickedReplayDelivery({
           deliveryId: deliveryId(6),

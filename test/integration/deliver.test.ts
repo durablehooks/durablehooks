@@ -582,6 +582,7 @@ test(
     fixed.add("cancel-one");
     const replayed = yield* api.deliveries.replay({
       params: { environmentId, deliveryId },
+      payload: undefined,
     });
     expect(replayed.status).toBe("pending");
     const delivered = yield* settled(deliveryId);

@@ -142,6 +142,7 @@ const replay = Command.make(
     if (chosen._tag === "One") {
       const delivery = yield* api.deliveries.replay({
         params: { environmentId, deliveryId: chosen.id },
+        payload: {},
       });
       yield* actedOnEnvironment(environmentId);
       const next = NextCommand.forEnvironment(environmentId, yield* dh);
@@ -154,6 +155,7 @@ const replay = Command.make(
     // starts below the last one's oldest, so it ends.
     const from = yield* Paging.sinceTime(chosen.since);
     const replayed: Array<DeliveryId> = [];
+    const withheld: Array<DeliveryId> = [];
     let before: DeliveryId | undefined;
     do {
       const batch = yield* api.deliveries.replayMatching({
@@ -166,6 +168,7 @@ const replay = Command.make(
         },
       });
       replayed.push(...batch.replayed);
+      withheld.push(...batch.withheld);
       before = batch.next ?? undefined;
     } while (before !== undefined);
     yield* actedOnEnvironment(environmentId);
@@ -173,8 +176,8 @@ const replay = Command.make(
     // there been no limit.
     yield* show(
       answerOf(endpoints.replayMatching),
-      { replayed, next: null },
-      (all) => Replay.replayedCount(all.replayed.length),
+      { replayed, next: null, withheld },
+      (all) => Replay.replayedCount(all.replayed.length, all.withheld.length),
     );
   }, sessionEnded),
 ).pipe(Command.withDescription("Replay a delivery, or every failed one"));

@@ -15,9 +15,19 @@
  * had failed. So a person is told it was accepted, which attempt comes
  * next, what the one before got, and the command that reads the result
  * where the replay was made. Nothing waits for it.
+ *
+ * `dh requests replay --dry-run` sends nothing: it says what a replay
+ * would do now, as the environment reads it (`ReplayPlan`): each
+ * destination, how it is reached (an origin at most, never a path or
+ * query), and whether its handler would run again or get it for the
+ * first time; or why it would not be replayed at all.
  */
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type {
+  ReplayPlan,
+  ReplayTarget,
+} from "@durablehooks/delivery/application/ReplayConditions";
 import { Option, Result, Schema } from "effect";
 
 /** A call of `dh deliveries replay` that names neither form, or both. */
@@ -122,10 +132,13 @@ export const accepted = (delivery: Delivery, check: string): string =>
   ].join("\n");
 
 /** What a bulk replay did, once every batch has been replayed. */
-export const replayedCount = (count: number): string =>
-  count === 0
+export const replayedCount = (count: number, withheld = 0): string =>
+  (count === 0 && withheld === 0
     ? "No failed deliveries to replay."
-    : `Replayed ${count} failed ${count === 1 ? "delivery" : "deliveries"}`;
+    : `Replayed ${count} failed ${count === 1 ? "delivery" : "deliveries"}`) +
+  (withheld === 0
+    ? ""
+    : `. Left ${withheld} failed: their source now enforces verification and they were never verified.`);
 
 /**
  * The deliveries a request was replayed to, one line each (`acceptedLine`),
@@ -149,4 +162,64 @@ export const requestReplayed = (
     onSome: (name) =>
       `Nothing replayed: the request's source is not routed to ${name}.`,
   });
+};
+
+/** What a replay would do at one destination, in a few words. */
+const plannedImpact = (target: ReplayTarget): string => {
+  const delivery = target.delivery;
+  if (delivery === null) return "first delivery";
+  switch (delivery.status) {
+    case "delivered":
+      return "delivered before: its handler runs again";
+    case "failed":
+      return "failed: tried again";
+    case "cancelled":
+      return "cancelled: sent again";
+    case "pending":
+      return delivery.nextAttemptAt === null
+        ? "pending: sent as due"
+        : "retry scheduled: sent now";
+  }
+};
+
+/**
+ * What `dh requests replay --dry-run` says: the destinations a replay
+ * would reach now and what it would do at each, or why it would not.
+ * Nothing is sent, and routing may change before a replay is.
+ */
+export const requestPlanned = (
+  plan: ReplayPlan,
+  destination: Option.Option<string>,
+): string => {
+  switch (plan.refusal) {
+    case "held":
+      return "Would not replay: the request is held. Check it again with dh requests verify.";
+    case "unverified":
+      return "Would not replay: its source now enforces signature verification, and this request was never verified. Send a test event instead.";
+    case null:
+      break;
+  }
+  if (plan.targets.length === 0) {
+    return Option.match(destination, {
+      onNone: () => "Would replay nowhere: the request's source is not routed.",
+      onSome: (name) =>
+        `Would replay nowhere: the request's source is not routed to ${name}.`,
+    });
+  }
+  const width = Math.max(
+    ...plan.targets.map((target) => target.destination.length),
+  );
+  const reach = (target: ReplayTarget) =>
+    target.via === "listen" ? "via dh listen" : target.origin;
+  const reachWidth = Math.max(
+    ...plan.targets.map((target) => reach(target).length),
+  );
+  return [
+    `Would replay to ${plan.targets.length === 1 ? "1 destination" : `${plan.targets.length} destinations`} now:`,
+    ...plan.targets.map(
+      (target) =>
+        `  ${target.destination.padEnd(width)}  ${reach(target).padEnd(reachWidth)}  ${plannedImpact(target)}`,
+    ),
+    "Nothing was sent.",
+  ].join("\n");
 };

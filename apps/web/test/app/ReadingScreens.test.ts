@@ -1349,7 +1349,9 @@ describe("RequestPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open({ step: "route" });
-        s.loaded("request", received).loaded("timeline", retrying());
+        s.loaded("request", received)
+          .loaded("timeline", retrying())
+          .keepPending("replayPlan");
 
         // Its facts, once, in the line under its title.
         s.expect(Locator.text("49 B · 27 Nov, 08:55:08 UTC")).toExist();
@@ -1367,7 +1369,9 @@ describe("RequestPage", () => {
   it.effect("switches between the body and the headers", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("request", received).loaded("timeline", unrouted());
+      s.loaded("request", received)
+        .loaded("timeline", unrouted())
+        .keepPending("replayPlan");
 
       s.expect(Locator.attr("data-slot", "nothing-delivered")).toExist();
       s.expect(HtmlLocator.role("tab", { name: "Headers 2" })).toExist();

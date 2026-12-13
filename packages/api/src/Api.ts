@@ -26,6 +26,13 @@ import {
   IssuePage,
 } from "@durablehooks/delivery/application/IssuePage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import {
+  DeliveryExpectation,
+  ReplayPlan,
+  RequestExpectation,
+} from "@durablehooks/delivery/application/ReplayConditions";
+import { ReplayStale } from "@durablehooks/delivery/application/ReplayStale";
+import { RequestUnverified } from "@durablehooks/delivery/application/RequestUnverified";
 import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
 import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
@@ -606,6 +613,24 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         "Check a held request again with what its source says now, its timestamp read against when it arrived: delivered if it passes, or if its source no longer holds what fails. A request not held is left as it is",
       ),
     ),
+    // The same path as `replay`, read: what a replay would do now.
+    HttpApiEndpoint.get(
+      "replayPlan",
+      "/environments/:environmentId/requests/:requestId/replay",
+      {
+        params: { environmentId: EnvironmentId, requestId: RequestId },
+        query: {
+          /** Only this destination. Absent: every one routing gives. */
+          destination: Schema.optional(Schema.String),
+        },
+        success: ReplayPlan,
+        error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Read what replaying a request would do now, without doing it: the routing version, each destination it would go to (its name, who sends it, its origin without path or query, and the delivery it already has there), and whether it would be refused. Send the version and destinations back as `expect` to replay only that",
+      ),
+    ),
     HttpApiEndpoint.post(
       "replay",
       "/environments/:environmentId/requests/:requestId/replay",
@@ -614,17 +639,25 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         payload: Schema.Struct({
           /** Only to this destination. Absent: every one routing gives. */
           destination: Schema.optional(Schema.String),
+          /**
+           * What was confirmed (`replayPlan`): refused, with nothing sent,
+           * unless routing is at that version and each delivery is as it
+           * was. Absent: replayed as routing has it now.
+           */
+          expect: Schema.optional(RequestExpectation),
         }),
         success: Schema.Array(Delivery),
         error: [
           RequestNotFound.pipe(HttpApiSchema.status(404)),
           RequestHeld.pipe(HttpApiSchema.status(409)),
+          RequestUnverified.pipe(HttpApiSchema.status(409)),
+          ReplayStale.pipe(HttpApiSchema.status(409)),
           ...refused,
         ],
       },
     ).annotateMerge(
       summary(
-        "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created. A request held by verification is refused",
+        "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created. Refused if verification holds it, or if its source now enforces verification and it was never verified. With `expect`, refused with nothing sent if routing or a delivery changed since",
       ),
     ),
   )
@@ -684,12 +717,27 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
       "/environments/:environmentId/deliveries/:deliveryId/replay",
       {
         params: { environmentId: EnvironmentId, deliveryId: DeliveryId },
+        // No body, as every client sent before `expect`, reads as none.
+        payload: Schema.UndefinedOr(
+          Schema.Struct({
+            /**
+             * The delivery as it was shown: refused, with nothing sent,
+             * if its status or attempts changed since.
+             */
+            expect: Schema.optional(DeliveryExpectation),
+          }),
+        ),
         success: Delivery,
-        error: [DeliveryNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+        error: [
+          DeliveryNotFound.pipe(HttpApiSchema.status(404)),
+          RequestUnverified.pipe(HttpApiSchema.status(409)),
+          ReplayStale.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
       },
     ).annotateMerge(
       summary(
-        "Replay a delivery: attempt it again, whatever its status, as another attempt of its own",
+        "Replay a delivery: attempt it again, whatever its status, as another attempt of its own. Refused if its request's source now enforces verification and the request was never verified. With `expect`, refused with nothing sent if it changed since",
       ),
     ),
     HttpApiEndpoint.post(
@@ -717,11 +765,11 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
         params: { environmentId: EnvironmentId },
         payload: ReplayDeliveriesQuery,
         success: ReplayedBatch,
-        error: refused,
+        error: [ReplayStale.pipe(HttpApiSchema.status(409)), ...refused],
       },
     ).annotateMerge(
       summary(
-        "Replay failed deliveries, newest first, up to 100 a call: call again with `before` set to `next` until it is null",
+        "Replay failed deliveries, newest first, up to 100 a call: call again with `before` set to `next` until it is null. Those whose source now enforces verification and were never verified stay failed, listed in `withheld`",
       ),
     ),
   )

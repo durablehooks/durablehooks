@@ -12,7 +12,8 @@
  * `--destination` and `--since`, and says how many. `dh requests replay
  * <id>` sends a request where routing sends its source now, giving it a
  * delivery for a destination it had none for, and says so when routing
- * sends it nowhere. A pending delivery is cancelled with `dh deliveries
+ * sends it nowhere; with `--dry-run` it says where it would go and what
+ * it would do there, and sends nothing. A pending delivery is cancelled with `dh deliveries
  * cancel <id>` (/docs/deliveries#cancel): it is never attempted again,
  * cancelling it again is refused, saying it is cancelled already and how
  * to send it again, and it is listed under `--status cancelled`. Each
@@ -282,6 +283,21 @@ journey(
       }),
     );
     expect((yield* dh.run("apply")).code).toBe(0);
+    // Asked first with --dry-run: where it would go now and what it would
+    // do there, and nothing is sent.
+    const planned = yield* dh.run(
+      "requests",
+      "replay",
+      unrouted.id,
+      "--dry-run",
+    );
+    expect(planned.code, planned.stderr).toBe(0);
+    expect(planned.stdout).toContain("Would replay to 1 destination now:");
+    expect(planned.stdout).toMatch(/app\s+.+\s+first delivery/);
+    expect(planned.stdout).toContain("Nothing was sent.");
+    expect(
+      (yield* dh.json(Page, "requests", "list", "--deliveries", "none")).items,
+    ).toHaveLength(1);
     const given = yield* dh.run("requests", "replay", unrouted.id);
     expect(given.code).toBe(0);
     expect(given.stdout).toContain("app");

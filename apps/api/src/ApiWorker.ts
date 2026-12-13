@@ -769,6 +769,11 @@ export default ApiWorker.make(
                 ),
               ),
             )
+            .handle("replayPlan", ({ params, query }) =>
+              onEnvironment(params, (object) =>
+                object.replayPlan(params.requestId, query.destination ?? null),
+              ),
+            )
             .handle("replay", ({ params, payload }) =>
               Effect.flatMap(caller, (who) =>
                 onEnvironment(params, (object) =>
@@ -776,6 +781,7 @@ export default ApiWorker.make(
                     params.requestId,
                     payload.destination ?? null,
                     setBy(who),
+                    payload.expect,
                   ),
                 ),
               ),
@@ -804,10 +810,14 @@ export default ApiWorker.make(
               object.getDelivery(params.deliveryId),
             ),
           )
-          .handle("replay", ({ params }) =>
+          .handle("replay", ({ params, payload }) =>
             Effect.flatMap(caller, (who) =>
               onEnvironment(params, (object) =>
-                object.replayDelivery(params.deliveryId, setBy(who)),
+                object.replayDelivery(
+                  params.deliveryId,
+                  setBy(who),
+                  payload?.expect,
+                ),
               ),
             ),
           )

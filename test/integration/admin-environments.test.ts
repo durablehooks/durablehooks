@@ -380,6 +380,7 @@ test(
     // A replay by hand is taken, and waits: nothing is sent while suspended.
     const replayed = yield* api.deliveries.replay({
       params: { ...params, deliveryId: audited.id },
+      payload: undefined,
     });
     yield* dispatchedSince(tenant);
     const replayedLater = yield* api.deliveries.get({

@@ -39,6 +39,12 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
   RequestHeld: (error) =>
     messageOf(error) ??
     "Held requests can't be replayed. Fix the source's secret, then check it again.",
+  RequestUnverified: (error) =>
+    messageOf(error) ??
+    "Not replayed: its source now enforces signature verification, and this request was never verified.",
+  ReplayStale: (error) =>
+    messageOf(error) ??
+    "Nothing was sent: it changed since you looked. Review it, then replay again.",
   InvalidSecret: (error) =>
     `That secret cannot be used: ${messageOf(error) ?? "the source's scheme cannot make a key of it"}.`,
   TooManySecrets: (error) => {

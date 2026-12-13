@@ -81,6 +81,13 @@ import {
   RequestPage,
 } from "@durablehooks/delivery/application/RequestPage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import {
+  DeliveryExpectation,
+  ReplayPlan,
+  RequestExpectation,
+} from "@durablehooks/delivery/application/ReplayConditions";
+import type { ReplayStale } from "@durablehooks/delivery/application/ReplayStale";
+import type { RequestUnverified } from "@durablehooks/delivery/application/RequestUnverified";
 import { DeliverySending } from "@durablehooks/delivery/application/DeliverySending";
 import { DeliverySettled } from "@durablehooks/delivery/application/DeliverySettled";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
@@ -157,6 +164,14 @@ export const PresenceWire = Schema.toCodecJson(Presence);
 export const ReplayQueryWire = Schema.toCodecJson(ReplayDeliveriesQuery);
 export const ReplayedBatchWire = Schema.toCodecJson(ReplayedBatch);
 export const DeliveriesWire = Schema.toCodecJson(Schema.Array(Delivery));
+/**
+ * What a person was shown before confirming a replay, sent back with it.
+ * Left out by a caller that showed nothing, and by one from before it was
+ * passed.
+ */
+export const DeliveryExpectationWire = Schema.toCodecJson(DeliveryExpectation);
+export const RequestExpectationWire = Schema.toCodecJson(RequestExpectation);
+export const ReplayPlanWire = Schema.toCodecJson(ReplayPlan);
 export const IssuesQueryWire = Schema.toCodecJson(ListIssuesQuery);
 export const IssuePageWire = Schema.toCodecJson(IssuePage);
 export const IssueWire = Schema.toCodecJson(Issue);
@@ -418,7 +433,17 @@ export interface EnvironmentRpc {
   readonly replayDelivery: (
     id: DeliveryId,
     by: string | null,
-  ) => Call<typeof DeliveryWire, DeliveryNotFound>;
+    /**
+     * The delivery as the caller showed it: refused (`ReplayStale`) if it
+     * is no longer so. Refused too if its request's source now enforces
+     * verification and the request was never verified
+     * (`RequestUnverified`), whoever asks.
+     */
+    expect?: (typeof DeliveryExpectationWire)["Encoded"],
+  ) => Call<
+    typeof DeliveryWire,
+    DeliveryNotFound | RequestUnverified | ReplayStale
+  >;
 
   /**
    * Cancels a pending delivery nobody holds, by hand: nothing more is sent
@@ -465,7 +490,7 @@ export interface EnvironmentRpc {
   readonly replayDeliveries: (
     query: (typeof ReplayQueryWire)["Encoded"],
     by: string | null,
-  ) => Call<typeof ReplayedBatchWire>;
+  ) => Call<typeof ReplayedBatchWire, ReplayStale>;
 
   /**
    * Replays a request to the destinations routing sends its source to now,
@@ -478,7 +503,29 @@ export interface EnvironmentRpc {
     id: RequestId,
     destination: string | null,
     by: string | null,
-  ) => Call<typeof DeliveriesWire, RequestNotFound | RequestHeld>;
+    /**
+     * What the caller showed before it was confirmed (`replayPlan`):
+     * refused (`ReplayStale`), with nothing stored or sent, unless routing
+     * is at that version and every delivery is as shown. Absent: replayed
+     * as routing has it now, as before.
+     */
+    expect?: (typeof RequestExpectationWire)["Encoded"],
+  ) => Call<
+    typeof DeliveriesWire,
+    RequestNotFound | RequestHeld | RequestUnverified | ReplayStale
+  >;
+
+  /**
+   * What replaying a request would do now, for a person to confirm: the
+   * routing version, each destination it would go to (its name, who
+   * sends it, its origin, and the delivery the request has there), and
+   * whether it would be refused. Writes nothing. Only the destination
+   * named, if one is.
+   */
+  readonly replayPlan: (
+    id: RequestId,
+    destination: string | null,
+  ) => Call<typeof ReplayPlanWire, RequestNotFound>;
 
   /**
    * Replaces the environment's routing. Refused whole, naming the source,

@@ -711,6 +711,7 @@ export const SetupPageNoDeps = Html.component({
                 environmentId,
                 deliveryId: delivery.id,
                 requestId: delivery.requestId,
+                attempts: delivery.attemptCount,
                 destination: delivery.destination,
               },
             }),

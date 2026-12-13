@@ -467,3 +467,90 @@ test(
   }),
   timeout,
 );
+
+test(
+  "a request stored unchecked is not replayed once its source enforces verification, by request or by delivery, from any client, and stays unchecked",
+  Effect.gen(function* () {
+    const { ingestUrl } = yield* stack;
+    const { api, environmentId } = yield* setUp;
+    // Received before stripe verified anything: stored, delivered, unchecked.
+    const response = yield* HttpClient.execute(
+      HttpClientRequest.post(`${ingestUrl}/in/${environmentId}/stripe`).pipe(
+        HttpClientRequest.bodyText(body, "application/json"),
+      ),
+    );
+    const { id } = (yield* response.json) as { readonly id: string };
+    const requestId = RequestId.make(id);
+    const params = { environmentId, requestId };
+    const before = (yield* api.requests.deliveries({ params })).map(
+      (detail) => detail.delivery,
+    );
+    const seen = yield* api.requests.replayPlan({ params, query: {} });
+    expect(response.status).toBe(200);
+    expect(before.map((delivery) => delivery.destination)).toEqual(["app"]);
+    expect(seen.refusal).toBeNull();
+    expect(seen.targets.map((target) => target.origin)).toEqual([
+      "http://localhost:3000",
+    ]);
+
+    // Then stripe enforces.
+    yield* api.routing.apply({
+      query: {},
+      params: { environmentId },
+      payload: verifying,
+    });
+
+    // Confirmed against routing before it did: stale, nothing sent.
+    const stale = yield* Effect.flip(
+      api.requests.replay({
+        params,
+        payload: {
+          expect: {
+            routingVersion: seen.routingVersion,
+            targets: seen.targets.map((target) => ({
+              destination: target.destination,
+              delivery:
+                target.delivery === null
+                  ? null
+                  : {
+                      id: target.delivery.id,
+                      status: target.delivery.status,
+                      attemptCount: target.delivery.attemptCount,
+                    },
+            })),
+          },
+        },
+      }),
+    );
+    // Read again, it says why, and every client is refused.
+    const now = yield* api.requests.replayPlan({ params, query: {} });
+    const byRequest = yield* Effect.flip(
+      api.requests.replay({ params, payload: {} }),
+    );
+    // A client older than the precondition sends no body at all.
+    const byDelivery = yield* Effect.flip(
+      api.deliveries.replay({
+        params: { environmentId, deliveryId: before[0]!.id },
+        payload: undefined,
+      }),
+    );
+    const after = (yield* api.requests.deliveries({ params })).map(
+      (detail) => detail.delivery,
+    );
+    const request = yield* api.requests.get({ params });
+
+    expect(stale._tag).toBe("ReplayStale");
+    expect(now.refusal).toBe("unverified");
+    expect(byRequest._tag).toBe("RequestUnverified");
+    expect(byDelivery._tag).toBe("RequestUnverified");
+    // No delivery made for it. (Its own retries to an address nothing
+    // answers go on; that a refusal reopens nothing is the object's test,
+    // `apps/environment/test/Replaying.test.ts`.)
+    expect(after.map((delivery) => delivery.id)).toEqual(
+      before.map((delivery) => delivery.id),
+    );
+    // No trust given after the fact, and none taken away.
+    expect(request.verification).toBeNull();
+  }),
+  timeout,
+);

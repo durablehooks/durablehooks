@@ -863,6 +863,23 @@ export const layer = Layer.effect(
       );
     }, failAs("DeliveryRepository.save"));
 
+    /**
+     * The delivery's row still as `read` was: every field a change can
+     * move. `IS` compares as `=` does, and also matches null to null.
+     */
+    const unchangedSince = (read: Delivery) =>
+      and(
+        eq(deliveries.id, read.id),
+        eq(deliveries.status, read.status),
+        eq(deliveries.attemptCount, read.attemptCount),
+        eq(deliveries.retries, read.retries),
+        // Stored as `NULL` on deliveries from before retries, which read
+        // as their `created_at`.
+        sql`coalesce(${deliveries.readyAt}, ${deliveries.createdAt}) = ${DateTime.toEpochMillis(read.readyAt)}`,
+        sql`${deliveries.dueAt} IS ${millisOrNull(read.dueAt)}`,
+        sql`${deliveries.claimedUntil} IS ${millisOrNull(read.claimedUntil)}`,
+      );
+
     const saveIfUnchanged = Effect.fn("DeliveryRepository.saveIfUnchanged")(
       function* (
         changed: ReadonlyArray<{
@@ -895,7 +912,6 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const stored: Array<DeliveryId> = [];
             for (const { read, next, logRows, handedOut } of withLog) {
-              // `IS` compares as `=` does, and also matches null to null.
               const updated = yield* tx
                 .update(deliveries)
                 .set(
@@ -909,15 +925,7 @@ export const layer = Layer.effect(
                 )
                 .where(
                   and(
-                    eq(deliveries.id, read.id),
-                    eq(deliveries.status, read.status),
-                    eq(deliveries.attemptCount, read.attemptCount),
-                    eq(deliveries.retries, read.retries),
-                    // Stored as `NULL` on deliveries from before retries,
-                    // which read as their `created_at`.
-                    sql`coalesce(${deliveries.readyAt}, ${deliveries.createdAt}) = ${DateTime.toEpochMillis(read.readyAt)}`,
-                    sql`${deliveries.dueAt} IS ${millisOrNull(read.dueAt)}`,
-                    sql`${deliveries.claimedUntil} IS ${millisOrNull(read.claimedUntil)}`,
+                    unchangedSince(read),
                     handedOut === undefined
                       ? undefined
                       : sql`${deliveries.lastClaim} IS ${handedOut.previous}`,
@@ -939,7 +947,10 @@ export const layer = Layer.effect(
     );
 
     const replay = Effect.fn("DeliveryRepository.replay")(function* (input: {
-      readonly reopened: ReadonlyArray<Delivery>;
+      readonly reopened: ReadonlyArray<{
+        readonly read: Delivery;
+        readonly next: Delivery;
+      }>;
       readonly created: ReadonlyArray<Delivery>;
       readonly events: ReadonlyArray<DeliveryEvent>;
     }) {
@@ -957,9 +968,33 @@ export const layer = Layer.effect(
         });
       }
 
-      yield* db.transaction((tx) =>
+      return yield* db.transaction((tx) =>
         Effect.gen(function* () {
-          for (const delivery of input.reopened) {
+          // Checked first, in the transaction that writes: anything that
+          // changed since the replay read it, and a delivery made since to
+          // a destination it is creating one for, stores nothing.
+          for (const { read } of input.reopened) {
+            const still = yield* tx
+              .select({ id: deliveries.id })
+              .from(deliveries)
+              .where(unchangedSince(read))
+              .limit(1);
+            if (still.length === 0) return false;
+          }
+          for (const delivery of input.created) {
+            const already = yield* tx
+              .select({ id: deliveries.id })
+              .from(deliveries)
+              .where(
+                and(
+                  eq(deliveries.requestId, delivery.requestId),
+                  eq(deliveries.destination, delivery.destination),
+                ),
+              )
+              .limit(1);
+            if (already.length > 0) return false;
+          }
+          for (const { next: delivery } of input.reopened) {
             yield* tx
               .update(deliveries)
               .set(changes(delivery))
@@ -1010,6 +1045,7 @@ export const layer = Layer.effect(
           yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
             tx.insert(changeLog).values(run),
           );
+          return true;
         }),
       );
     }, failAs("DeliveryRepository.replay"));

@@ -46,6 +46,7 @@ import {
   RequestPageNoDeps,
   ReplayDelivery,
   CancelDelivery,
+  PlanReplay,
   ReplayRequest,
 } from "../../src/app/pages/requests/RequestPage.ts";
 import {
@@ -80,6 +81,7 @@ import { GetRequest } from "../../src/app/queries/GetRequest.ts";
 import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
 import { ListMembers } from "../../src/app/queries/ListMembers.ts";
 import { GetRouting } from "../../src/app/queries/GetRouting.ts";
+import { GetReplayPlan } from "../../src/app/queries/GetReplayPlan.ts";
 import { ListSecrets } from "../../src/app/queries/ListSecrets.ts";
 import * as Verdict from "../../src/app/domain/Verdict.ts";
 import { AppRoute } from "../../src/app/routes.ts";
@@ -98,6 +100,7 @@ import {
   noIssues,
   receivedBefore,
   neverReceived,
+  replayPlan,
 } from "./fixtures.ts";
 import {
   checkedAgain,
@@ -235,10 +238,9 @@ describe("a request's Verification card", () => {
   it.effect("a request not checked has no card", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("request", checkedRequest(null)).loaded(
-        "timeline",
-        checkedTimeline(null),
-      );
+      s.loaded("request", checkedRequest(null))
+        .loaded("timeline", checkedTimeline(null))
+        .loaded("replayPlan", replayPlan([{ destination: "api-prod" }]));
       s.expect(card).toBeAbsent();
       s.expect(
         HtmlLocator.role("button", {
@@ -377,13 +379,12 @@ describe("a request's Verification card", () => {
   it.effect("in report mode: failed, and delivered anyway, with Replay", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded(
-        "request",
-        checkedRequest(verdict(failures.NoMatch, "report")),
-      ).loaded(
-        "timeline",
-        checkedTimeline(verdict(failures.NoMatch, "report")),
-      );
+      s.loaded("request", checkedRequest(verdict(failures.NoMatch, "report")))
+        .loaded(
+          "timeline",
+          checkedTimeline(verdict(failures.NoMatch, "report")),
+        )
+        .loaded("replayPlan", replayPlan([{ destination: "api-prod" }]));
       // Said by its mark and its mode, and by no banner above.
       s.expect(Locator.attr("data-slot", "deliveries-note")).toBeAbsent();
       s.expect(
@@ -491,6 +492,8 @@ describe("a request's Verification card", () => {
                 ),
               ),
               ReplayRequest.toLayer(() => Effect.never),
+              PlanReplay.toLayer(() => Effect.never),
+              GetReplayPlan.toLayer(() => Effect.never),
               ReplayDelivery.toLayer(() => Effect.never),
               CancelDelivery.toLayer(() => Effect.never),
               GetRouting.toLayer(() => Effect.never),
@@ -567,7 +570,10 @@ describe("a request's Verification card", () => {
           }),
         );
         // Read again: its source no longer verifies, so it has no verdict.
-        s.loaded("request", checkedRequest(null));
+        s.loaded("request", checkedRequest(null)).loaded(
+          "replayPlan",
+          replayPlan([{ destination: "api-prod" }]),
+        );
         s.expect(card).toBeAbsent();
         s.expect(Locator.attr("data-slot", "checked-again")).toHaveText(
           /Released, and delivered/,
@@ -676,22 +682,29 @@ describe("a request's Verification card", () => {
   it.effect("a replay the API refuses as held is said plainly", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded(
-        "request",
-        checkedRequest(verdict(failures.NoMatch, "report")),
-      ).loaded(
-        "timeline",
-        checkedTimeline(verdict(failures.NoMatch, "report")),
-      );
+      const toApi = replayPlan([{ destination: "api-prod" }]);
+      s.loaded("request", checkedRequest(verdict(failures.NoMatch, "report")))
+        .loaded(
+          "timeline",
+          checkedTimeline(verdict(failures.NoMatch, "report")),
+        )
+        .loaded("replayPlan", toApi);
       s.click(
         HtmlLocator.role("button", {
           name: "Replay request to all its destinations",
         }),
-      ).expectNone();
+      ).expectExact(PlanReplay);
+      s.resolve(
+        PlanReplay,
+        RequestPageMessage.SucceededPlanReplay({
+          requestId: requestId(1),
+          plan: toApi,
+        }),
+      );
       s.click(
         Locator.inside(
           HtmlLocator.role("alertdialog"),
-          HtmlLocator.role("button", { name: "Replay request" }),
+          HtmlLocator.role("button", { name: "Replay to api-prod" }),
         ),
       ).expectExact(ReplayRequest);
       s.resolve(
