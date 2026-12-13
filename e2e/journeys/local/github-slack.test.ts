@@ -182,8 +182,15 @@ journey(
       via: "listen",
       statuses: [503],
     });
+    // The listener says nothing retries it, and how to replay it here,
+    // on stderr, so its --json output stays one outcome per line.
+    const [, replay = ""] = yield* listener.line(
+      /^No automatic retry through dh listen\. Once fixed: (.+)$/,
+      "15 seconds",
+    );
+    expect(replay).toBe(`dh deliveries replay ${id} -e ${environment} --local`);
     for (const count of [2, 3]) {
-      expect((yield* dh.run("deliveries", "replay", id)).code).toBe(0);
+      expect((yield* dh.run(...replay.split(" ").slice(1))).code).toBe(0);
       const result = yield* settled(id, "delivered", count);
       expect(result.statuses).toEqual(
         count === 2 ? [503, 204] : [503, 204, 204],

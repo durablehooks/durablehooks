@@ -294,3 +294,13 @@ const onDeliveryFrame = (
     }
   }
 };
+
+/**
+ * What `dh listen` says, on stderr, after a delivery that failed: nothing
+ * sends it again (docs/definition.md, "Retries via `dh listen`"), unlike a
+ * destination the dispatcher sends, so the replay to run once the cause is
+ * fixed. `replay` is `NextCommand`'s, for the environment and API listened
+ * to. A delivery that succeeded says nothing more.
+ */
+export const failedNext = (replay: string): string =>
+  `No automatic retry through dh listen. Once fixed: ${replay}`;

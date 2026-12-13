@@ -611,6 +611,7 @@
       },
       "devDependencies": {
         "@cloudflare/workers-types": "catalog:",
+        "@durablehooks/fixtures": "workspace:*",
         "@durablehooks/testing": "workspace:*",
         "@effect/sql-sqlite-bun": "catalog:",
         "@types/bun": "catalog:",

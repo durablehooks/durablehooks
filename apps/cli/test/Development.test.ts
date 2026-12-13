@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { Schema } from "effect";
 import { Summary } from "../src/Development.ts";
+import { Listed } from "../src/ProjectFixtures.ts";
 import { createHmac } from "node:crypto";
 
 /** Run dh from source in a directory, with a private config directory and
@@ -59,6 +60,8 @@ const project = async (failFirst = false) => {
     body: string;
     signature: string | null;
     time: string | null;
+    event: string | null;
+    delivery: string | null;
   }[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -70,6 +73,8 @@ const project = async (failFirst = false) => {
         body: await request.text(),
         signature: h.get("webhook-signature"),
         time: h.get("webhook-timestamp"),
+        event: h.get("x-github-event"),
+        delivery: h.get("x-github-delivery"),
       });
       return new Response("private customer data", {
         status: failFirst && seen.length === 1 ? 500 : 200,
@@ -106,6 +111,20 @@ const project = async (failFirst = false) => {
 };
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
+/** What the tests read of a GitHub `workflow_run` body. */
+const decodeRun = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      workflow_run: Schema.Struct({
+        id: Schema.Number,
+        run_number: Schema.Number,
+        run_attempt: Schema.Number,
+        conclusion: Schema.String,
+        path: Schema.String,
+      }),
+    }),
+  ),
+);
 
 test("nested folders find their own project and conflicting targets never send", async () => {
   await using app = await project();
@@ -280,6 +299,160 @@ test("examples work with destination signatures, source aliases and project file
   expect(seen.at(-1)?.body).toContain("subscription.revoked");
   await ok(other, "dev", "--stop");
   expect((await run(other, "inspect", "latest")).code).toBe(1);
+}, 30000);
+
+test("a provider's bundled events browse offline: no project, session, file or request", async () => {
+  const base = await mkdtemp(join(tmpdir(), "dh-browse-"));
+  const empty = join(base, "empty");
+  await mkdir(empty);
+  let asked = 0;
+  const hosted = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => {
+      asked++;
+      return new Response(null, { status: 500 });
+    },
+  });
+  try {
+    const command = cli(join(base, "config"), hosted.url.origin);
+    for (const args of [
+      ["trigger", "--as", "github", "--list"],
+      ["trigger", "--as", "github"],
+      ["--local", "trigger", "--as", "github", "--list"],
+    ]) {
+      const listed = await command(empty, args);
+      expect(listed.code, listed.err).toBe(0);
+      expect(listed.err).toBe("");
+      expect(listed.out).toContain(
+        "workflow_run.completed.rerun  The same CI run passed when rerun",
+      );
+      expect(listed.out).toContain(
+        "Locally: dh dev github --to localhost:3000/webhooks, then dh trigger --dev github <event>",
+      );
+    }
+    const json = await command(empty, ["trigger", "--as", "github", "--json"]);
+    expect(json.code, json.err).toBe(0);
+    expect(JSON.parse(json.out)).toContainEqual({
+      provider: "github",
+      event: "workflow_run.completed",
+      description: "CI failed on a pull request, on the run's first attempt",
+    });
+    const unknown = await command(empty, [
+      "trigger",
+      "--as",
+      "gitlab",
+      "--list",
+    ]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.err).toContain("--as takes: stripe, github, shopify, polar");
+    // Without a provider, the refusal says how to browse one.
+    const bare = await command(empty, ["trigger", "--list"]);
+    expect(bare.code).toBe(1);
+    expect(bare.err).toContain("dh trigger --as github --list");
+    expect(asked).toBe(0);
+    expect(await readdir(empty)).toEqual([]);
+    expect(await readdir(base)).toEqual(["empty"]);
+  } finally {
+    await hosted.stop(true);
+    await rm(base, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("a CI run fails then passes on its rerun, and an unbundled event says how to send it", async () => {
+  await using app = await project();
+  const { root, run, ok, server, seen } = app;
+  await ok(root, "dev", "github", "--to", server.url.href);
+  // Listed beside GitHub's other events, as dh trigger --dev lists them.
+  const listed = Schema.decodeUnknownSync(Schema.fromJsonString(Listed))(
+    await ok(root, "trigger", "github", "--dev"),
+  );
+  expect(listed.map((e) => e.event)).toContain("workflow_run.completed.rerun");
+  const sent = (n: number) => {
+    const at = seen.at(n);
+    return {
+      event: at?.event,
+      delivery: at?.delivery,
+      body: Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(
+        at?.body ?? "{}",
+      ),
+    };
+  };
+  const ciRun = (n: number) => decodeRun(seen.at(n)?.body ?? "{}").workflow_run;
+  await ok(root, "scenario", "github", "ci-rerun");
+  const [failure, rerun] = [ciRun(-2), ciRun(-1)];
+  for (const each of [sent(-2), sent(-1)])
+    expect(each.event).toBe("workflow_run");
+  expect(failure).toMatchObject({
+    run_attempt: 1,
+    conclusion: "failure",
+    path: ".github/workflows/ci.yml",
+  });
+  expect(rerun).toMatchObject({
+    id: failure.id,
+    run_number: failure.run_number,
+    run_attempt: 2,
+    conclusion: "success",
+  });
+  expect(sent(-1).delivery).not.toBe(sent(-2).delivery);
+  // The same pair from two triggers that share a seed.
+  await ok(root, "trigger", "github", "workflow_run.completed", "--seed", "a");
+  await ok(
+    root,
+    "trigger",
+    "github",
+    "workflow_run.completed.rerun",
+    "--seed",
+    "a",
+  );
+  expect(ciRun(-1).id).toBe(ciRun(-2).id);
+  expect(ciRun(-1).id).not.toBe(failure.id);
+
+  // An event GitHub sends that is not bundled: what there is, and how to
+  // write it, with the header it needs.
+  const missing = await run(
+    root,
+    "trigger",
+    "github",
+    "workflow_job.completed",
+  );
+  expect(missing.code).toBe(1);
+  expect(missing.err).toContain(
+    "No github event workflow_job.completed. Built in: ping, push, pull_request.opened, issues.opened, workflow_run.completed, workflow_run.completed.rerun. For another, save its JSON body as .durablehooks/fixtures/github/workflow_job.completed.json in the project, or pass it with -d @event.json, and add -H 'x-github-event: workflow_job'.",
+  );
+  // A body and header given are enough: no file is needed.
+  const before = seen.length;
+  await ok(
+    root,
+    "trigger",
+    "github",
+    "workflow_job.completed",
+    "-d",
+    '{"action":"completed"}',
+    "-H",
+    "x-github-event: workflow_job",
+  );
+  expect(seen.length).toBe(before + 1);
+  expect(sent(-1)).toMatchObject({
+    event: "workflow_job",
+    body: { action: "completed" },
+  });
+  // A project file still works, with the header passed by hand.
+  const folder = join(root, ".durablehooks/fixtures/github");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "star.created.json"), '{"action":"created"}');
+  await ok(
+    root,
+    "trigger",
+    "github",
+    "star.created",
+    "-H",
+    "x-github-event: star",
+  );
+  expect(sent(-1)).toMatchObject({
+    event: "star",
+    body: { action: "created" },
+  });
 }, 30000);
 
 test("pasting each setup export keeps the previous signing keys, including aliases", async () => {

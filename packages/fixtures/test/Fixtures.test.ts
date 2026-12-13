@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { Built, Fixture } from "../src/Fixture.ts";
 import * as Fixtures from "../src/Fixtures.ts";
@@ -74,6 +74,8 @@ describe("The fixtures", () => {
       "github push",
       "github pull_request.opened",
       "github issues.opened",
+      "github workflow_run.completed",
+      "github workflow_run.completed.rerun",
       "shopify orders/create",
       "shopify orders/paid",
       "shopify app/uninstalled",
@@ -95,7 +97,7 @@ describe("The fixtures", () => {
   });
 
   test("are found by provider and event, and only so", () => {
-    expect(Fixtures.forProvider("github")).toHaveLength(4);
+    expect(Fixtures.forProvider("github")).toHaveLength(6);
     expect(Fixtures.forProvider("gitlab")).toEqual([]);
     expect(Fixtures.find("stripe", "invoice.paid")._tag).toBe("Some");
     expect(Fixtures.find("github", "invoice.paid")._tag).toBe("None");
@@ -167,6 +169,118 @@ describe("The fixtures", () => {
   }
 });
 
+/** What a CI handler reads of a `workflow_run` body. */
+const Side = Schema.Struct({ id: Schema.Number, name: Schema.String });
+const decodeRun = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      action: Schema.String,
+      workflow_run: Schema.Struct({
+        id: Schema.Number,
+        run_number: Schema.Number,
+        run_attempt: Schema.Number,
+        head_sha: Schema.String,
+        check_suite_id: Schema.Number,
+        path: Schema.String,
+        status: Schema.String,
+        conclusion: Schema.String,
+        event: Schema.String,
+        previous_attempt_url: Schema.NullOr(Schema.String),
+        pull_requests: Schema.Array(
+          Schema.Struct({
+            number: Schema.Number,
+            head: Schema.Struct({ ref: Schema.String, repo: Side }),
+            base: Schema.Struct({ ref: Schema.String, repo: Side }),
+          }),
+        ),
+      }),
+      repository: Schema.Struct({
+        id: Schema.Number,
+        full_name: Schema.String,
+      }),
+    }),
+  ),
+);
+
+describe("GitHub's workflow run and its rerun", () => {
+  const at = DateTime.makeUnsafe("2026-12-01T12:00:00Z");
+  const bytes = new Uint8Array(1024).map((_, index) => (index * 37 + 11) % 256);
+  const built = (event: string) => {
+    const fixture = Fixtures.find("github", event);
+    if (fixture._tag === "None") throw new Error(`No github ${event}`);
+    const { headers, body } = fixture.value.build(Fresh.make(at, bytes));
+    return { headers, body: decodeRun(body) };
+  };
+  const failure = built("workflow_run.completed");
+  const rerun = built("workflow_run.completed.rerun");
+
+  test("say what a CI handler reads: the event, the workflow, the attempt and how it ended", () => {
+    for (const { headers, body } of [failure, rerun]) {
+      expect(headers["x-github-event"]).toBe("workflow_run");
+      expect(body).toMatchObject({
+        action: "completed",
+        workflow_run: {
+          path: ".github/workflows/ci.yml",
+          status: "completed",
+          event: "pull_request",
+        },
+        repository: { full_name: "example-org/example-repo" },
+      });
+      // The run's pull request is on the repository the body names.
+      expect(body.workflow_run.pull_requests[0]?.base.repo.id).toBe(
+        body.repository.id,
+      );
+    }
+    expect(failure.body.workflow_run).toMatchObject({
+      run_attempt: 1,
+      conclusion: "failure",
+      previous_attempt_url: null,
+    });
+    expect(rerun.body.workflow_run).toMatchObject({
+      run_attempt: 2,
+      conclusion: "success",
+    });
+  });
+
+  test("built from the same bytes, are the same run in two deliveries", () => {
+    for (const key of [
+      "id",
+      "run_number",
+      "head_sha",
+      "check_suite_id",
+    ] as const) {
+      expect(rerun.body.workflow_run[key]).toBe(failure.body.workflow_run[key]);
+    }
+    expect(rerun.body.workflow_run.pull_requests).toEqual(
+      failure.body.workflow_run.pull_requests,
+    );
+    expect(rerun.body.repository).toEqual(failure.body.repository);
+    expect(rerun.body.workflow_run.previous_attempt_url).toEndWith(
+      `/actions/runs/${failure.body.workflow_run.id}/attempts/1`,
+    );
+    expect(rerun.headers["x-github-delivery"]).not.toBe(
+      failure.headers["x-github-delivery"],
+    );
+  });
+});
+
+describe("Fixtures.eventHeader", () => {
+  test("names the header a hand-written event of a provider needs", () => {
+    expect(Fixtures.eventHeader("github", "workflow_job.completed")).toEqual(
+      Option.some("x-github-event: workflow_job"),
+    );
+    expect(Fixtures.eventHeader("github", "star")).toEqual(
+      Option.some("x-github-event: star"),
+    );
+    expect(Fixtures.eventHeader("shopify", "orders/updated")).toEqual(
+      Option.some("x-shopify-topic: orders/updated"),
+    );
+    expect(Fixtures.eventHeader("stripe", "invoice.created")).toEqual(
+      Option.none(),
+    );
+  });
+});
+
 describe("Fresh", () => {
   const at = DateTime.makeUnsafe("2026-12-01T12:00:00Z");
 
@@ -175,6 +289,7 @@ describe("Fresh", () => {
     expect(fresh.seconds).toBe(1_796_126_400);
     expect(fresh.iso).toBe("2026-12-01T12:00:00.000Z");
     expect(fresh.secondsAfter(60)).toBe(1_796_126_460);
+    expect(fresh.isoBefore(252)).toBe("2026-12-01T11:55:48.000Z");
   });
 
   test("makes identifiers of the length asked, from the bytes given", () => {

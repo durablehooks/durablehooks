@@ -41,9 +41,18 @@ Slack API is simulated. No accounts, public URLs or Slack credentials are needed
    PR the dispatcher retries the 503 automatically. The test checks both
    attempt histories and a total of four Slack calls and two posts.
 
-Use `--json` when capturing listener output. Normal startup prints the
-destination signing key. The local stack permits loopback destinations.
-A production route requires a public HTTPS endpoint for this example.
+Listener output is safe to share: it hides the destination signing key
+and names `dh secrets reveal` instead, unless started with
+`--show-secrets`. After the 503 it prints the replay command the journey
+runs. The local stack permits loopback destinations. A production route
+requires a public HTTPS endpoint for this example.
+
+`bun test dogfood` also runs the CLI's bundled `workflow_run.completed`
+and `workflow_run.completed.rerun` through the Worker's message rules: a
+CI failure, then its recovery in the same thread. The Worker answers 204
+to signed Durablehooks test events without posting, so `dh trigger` and
+`dh scenario github ci-rerun` check a handler's connectivity here, not
+its Slack posts.
 
 To run the stack alone against a local Slack simulator, set the repository,
 environment, channel and signing secret below using synthetic values.

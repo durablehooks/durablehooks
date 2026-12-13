@@ -42,6 +42,28 @@ export const find = (provider: string, event: string): Option.Option<Fixture> =>
     ),
   );
 
+/**
+ * The header a provider names an event in, as `name: value`, for an event
+ * that has no fixture here: a project's own JSON file sends only its body,
+ * so a handler that dispatches on this header needs it passed with `-H`.
+ * None for a provider that names the event in the body (Stripe's and
+ * Polar's `type`).
+ */
+export const eventHeader = (
+  provider: string,
+  event: string,
+): Option.Option<string> => {
+  switch (provider) {
+    case "github":
+      // GitHub names the event; the action after the dot is in the body.
+      return Option.some(`x-github-event: ${event.split(".")[0] ?? event}`);
+    case "shopify":
+      return Option.some(`x-shopify-topic: ${event}`);
+    default:
+      return Option.none();
+  }
+};
+
 /** How many random bytes one build draws. */
 const freshBytes = 1024;
 

@@ -733,6 +733,22 @@ describe("dh, run as a person runs it", () => {
     expect(changes.slice(before)).toEqual([]);
   });
 
+  test("dh listen --json refuses --show-secrets, and never listens", async () => {
+    const refused = await run([
+      "--local",
+      "listen",
+      "--json",
+      "--show-secrets",
+    ]);
+
+    expect(refused.code).toBe(1);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr.trim()).toBe(
+      "--json never prints signing secrets. Read one with dh secrets reveal --destination <name>.",
+    );
+    expect(upgrades).toEqual([]);
+  });
+
   test("dh listen on an environment that is not the caller's is refused, and never listens", async () => {
     const refused = await run(["--local", "listen"], api.port ?? 0, notYours);
 

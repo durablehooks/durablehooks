@@ -115,7 +115,14 @@ const sharedValueFlags = new Set([
  * parsed, to leave out the update check, which reads the config directory
  * and asks npm.
  */
-export const requested = (argv: ReadonlyArray<string>): boolean => {
+export const requested = (argv: ReadonlyArray<string>): boolean =>
+  argv[commandAt(argv)] === "demo";
+
+/**
+ * Where the command's name is in these arguments: the first word that is
+ * neither a flag nor a shared flag's value, or -1 when there is none.
+ */
+export const commandAt = (argv: ReadonlyArray<string>): number => {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
     if (sharedValueFlags.has(arg)) i++;
@@ -124,9 +131,9 @@ export const requested = (argv: ReadonlyArray<string>): boolean => {
       booleanValue(argv[i + 1])
     )
       i++;
-    else if (!arg.startsWith("-")) return arg === "demo";
+    else if (!arg.startsWith("-")) return i;
   }
-  return false;
+  return -1;
 };
 
 const io = <A>(fn: () => Promise<A>, message: string) =>

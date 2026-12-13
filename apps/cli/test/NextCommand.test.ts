@@ -80,4 +80,14 @@ test("reading a replay's result keeps its environment and API, and an unsafe API
     `dh deliveries get ${delivery}, on the same API in environment ${sandbox}`,
   );
   expect(unsafe.deliveryGet(delivery)).not.toContain("secret");
+  // A failed listener delivery's replay goes where it was listened to.
+  expect(stack.deliveryReplay(delivery)).toBe(
+    `dh deliveries replay ${delivery} -e ${sandbox} --local`,
+  );
+  expect(hosted.deliveryReplay(delivery)).toBe(
+    `dh deliveries replay ${delivery} -e ${sandbox}`,
+  );
+  expect(unsafe.deliveryReplay(delivery)).toBe(
+    `dh deliveries replay ${delivery}, on the same API in environment ${sandbox}`,
+  );
 });

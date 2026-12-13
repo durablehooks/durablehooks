@@ -50,6 +50,9 @@ test("only dh demo leaves out the update check", () => {
   expect(Demo.requested(["dev", "demo"])).toBe(false);
   expect(Demo.requested(["trigger", "polar", "demo"])).toBe(false);
   expect(Demo.requested([])).toBe(false);
+  // Where the command is, for main.ts to ask the command's own rules.
+  expect(Demo.commandAt(["--local", "false", "trigger", "--as", "x"])).toBe(2);
+  expect(Demo.commandAt(["-e", "env_x"])).toBe(-1);
 });
 
 test("the next steps never replay a delivery that may have succeeded", () => {

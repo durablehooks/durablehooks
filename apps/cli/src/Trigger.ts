@@ -12,6 +12,12 @@
  * sends the small sample `dh send` sends. With no event named, or with
  * `--list`, it lists the provider's events.
  *
+ * `--as <provider>` with no source browses that provider's bundled events
+ * and nothing else: no project, session, credentials, API or network are
+ * read, so a person can see what ships before signing in or choosing a
+ * handler (`browsing`, which `main.ts` also asks, to leave out the update
+ * check).
+ *
  * What was received is said as `dh send` says it (`Send.accepted`,
  * `VerdictFormat.reasonBlock`), so the two say the same things, with a
  * `Fault` row saying whether the fault asked for had its effect. A test
@@ -113,18 +119,93 @@ export const list = (
   source: string,
   chosenBy: "as" | "source" = "source",
   target: string | null = "",
-): string => {
-  const fixtures = Fixtures.forProvider(provider);
-  const width = Math.max(...fixtures.map((fixture) => fixture.event.length));
-  return [
-    ...fixtures.map(
-      (fixture) => `${fixture.event.padEnd(width)}  ${fixture.description}`,
-    ),
+): string =>
+  [
+    ...table(provider),
     "",
     target === null
       ? "Use the same API and environment to send a test event."
       : `Send one: dh trigger ${source} <event>${chosenBy === "as" ? ` --as ${provider}` : ""}${target ? " " + target : ""}`,
   ].join("\n");
+
+/** A provider's events, one per line, each with what it is. */
+const table = (provider: string): ReadonlyArray<string> => {
+  const fixtures = Fixtures.forProvider(provider);
+  const width = Math.max(...fixtures.map((fixture) => fixture.event.length));
+  return fixtures.map(
+    (fixture) => `${fixture.event.padEnd(width)}  ${fixture.description}`,
+  );
+};
+
+/**
+ * A provider's events browsed offline (`dh trigger --as <provider>`), each
+ * with what it is, then how to send one: locally with no account, or from
+ * a source of the person's own.
+ */
+export const browse = (provider: string): string =>
+  [
+    ...table(provider),
+    "",
+    `Locally: dh dev ${provider} --to localhost:3000/webhooks, then dh trigger --dev ${provider} <event>`,
+    `From a source: dh trigger <source> <event> --as ${provider}`,
+  ].join("\n");
+
+/** The `dh trigger` options that send, and the values they take. */
+const sendingFlags = new Set([
+  "--data",
+  "-d",
+  "--header",
+  "-H",
+  "--fault",
+  "--repeat",
+  "--seed",
+]);
+const otherValueFlags = new Set([
+  "--as",
+  "--api-url",
+  "--environment",
+  "-e",
+  "--api-key",
+]);
+const booleanFlags = new Set([
+  "--list",
+  "--json",
+  "--local",
+  "--dev",
+  "--hosted",
+]);
+const booleanValues = new Set([
+  "true",
+  "yes",
+  "on",
+  "1",
+  "y",
+  "false",
+  "no",
+  "off",
+  "0",
+  "n",
+]);
+
+/**
+ * Whether the words after `dh trigger` only browse a provider's events:
+ * `--as` with no source, nor anything that sends. `main.ts` asks before
+ * the command is parsed (`Demo.commandAt` finds `trigger`), so browsing
+ * neither reads the config directory nor asks npm for an update.
+ */
+export const browsing = (rest: ReadonlyArray<string>): boolean => {
+  let as = false;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] ?? "";
+    const [name = ""] = arg.split("=", 1);
+    if (name === "--as") as = true;
+    if (sendingFlags.has(name) || ["--wait", "--response"].includes(name))
+      return false;
+    if (otherValueFlags.has(arg)) i++;
+    else if (booleanFlags.has(arg) && booleanValues.has(rest[i + 1] ?? "")) i++;
+    else if (!arg.startsWith("-")) return false;
+  }
+  return as;
 };
 
 /** A provider's events as `--json` prints them. */

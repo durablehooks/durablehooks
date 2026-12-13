@@ -6,7 +6,7 @@ import { join } from "node:path";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import * as Fresh from "@durablehooks/fixtures/Fresh";
 import { SourceName } from "@durablehooks/routing/domain/Names";
-import { DateTime, Effect, Option, Schema } from "effect";
+import { DateTime, Effect, Option, Predicate, Schema } from "effect";
 import * as PrivateFile from "./PrivateFile.ts";
 import { nearest, current, type Active } from "./DevelopmentProject.ts";
 import { problem } from "./CommandResult.ts";
@@ -48,6 +48,7 @@ const read = Effect.fn("ProjectFixtures.read")(function* (
   source: string,
   name: string,
   active?: Active,
+  missing?: string,
 ) {
   if (!Schema.is(SourceName)(source) || !Schema.is(Name)(name))
     return yield* problem("Invalid source or fixture name.");
@@ -66,18 +67,47 @@ const read = Effect.fn("ProjectFixtures.read")(function* (
       if (Buffer.byteLength(body) > 5242880) throw new Error();
       return body;
     },
-    catch: () =>
-      problem(
-        "Cannot read " +
-          folder +
-          "/" +
-          source +
-          "/" +
-          name +
-          ".json (must be a regular project file up to 5 MiB).",
-      ),
+    catch: (error) =>
+      missing !== undefined &&
+      Predicate.hasProperty(error, "code") &&
+      error.code === "ENOENT"
+        ? problem(missing)
+        : problem(
+            "Cannot read " +
+              folder +
+              "/" +
+              source +
+              "/" +
+              name +
+              ".json (must be a regular project file up to 5 MiB).",
+          ),
   });
 });
+// Said when an event is neither bundled nor a project file: whether the
+// name was mistyped (the bundled ones), and how to write one, with the
+// header a provider names its events in, which a file does not carry.
+const unknownEvent = (source: string, provider: string, event: string) => {
+  const bundled = Fixtures.forProvider(provider).map((f) => f.event);
+  const header = Option.match(Fixtures.eventHeader(provider, event), {
+    onNone: () => "",
+    onSome: (h) => ", and add -H '" + h + "'",
+  });
+  return (
+    "No " +
+    source +
+    " event " +
+    event +
+    "." +
+    (bundled.length > 0 ? " Built in: " + bundled.join(", ") + "." : "") +
+    " For another, save its JSON body as .durablehooks/fixtures/" +
+    source +
+    "/" +
+    event +
+    ".json in the project, or pass it with -d @event.json" +
+    header +
+    "."
+  );
+};
 export const list = Effect.fn("ProjectFixtures.list")(function* (
   source: string,
 ) {
@@ -110,13 +140,13 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
   event: string,
   seed?: string,
   active?: Active,
+  // `-d` supplies the body: an event with no file of its own is only a name.
+  bodyGiven = false,
 ) {
-  const fixture = Fixtures.find(
-    active
-      ? examplesOf(source, active.session.preset)
-      : yield* providerFor(source),
-    event,
-  );
+  const provider = active
+    ? examplesOf(source, active.session.preset)
+    : yield* providerFor(source);
+  const fixture = Fixtures.find(provider, event);
   if (Option.isSome(fixture)) {
     const bytes =
       seed === undefined
@@ -130,29 +160,51 @@ export const example = Effect.fn("ProjectFixtures.example")(function* (
           );
     return fixture.value.build(Fresh.make(yield* DateTime.now, bytes));
   }
-  const body = yield* read("fixtures", source, event, active);
+  if (bodyGiven)
+    return { body: "", headers: { "content-type": "application/json" } };
+  const body = yield* read(
+    "fixtures",
+    source,
+    event,
+    active,
+    unknownEvent(source, provider, event),
+  );
   if (Option.isNone(Schema.decodeUnknownOption(json)(body)))
     return yield* problem("Project fixtures must contain valid JSON.");
   return { body, headers: { "content-type": "application/json" } };
 });
-export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
-  source: string,
-  name: string,
-  active?: Active,
-) {
-  if (
-    (active
-      ? examplesOf(source, active.session.preset)
-      : yield* providerFor(source)) === "polar" &&
-    name === "subscription-lifecycle"
-  )
-    return [
+// Sequences of bundled events sharing one seed, so they name the same
+// resources: a subscription through its life, a CI run failing and then
+// passing on its rerun.
+const builtinScenarios: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  [
+    "polar subscription-lifecycle",
+    [
       "subscription.created",
       "subscription.active",
       "subscription.cycled",
       "subscription.canceled",
       "subscription.revoked",
-    ];
+    ],
+  ],
+  [
+    "github ci-rerun",
+    ["workflow_run.completed", "workflow_run.completed.rerun"],
+  ],
+]);
+export const scenario = Effect.fn("ProjectFixtures.scenario")(function* (
+  source: string,
+  name: string,
+  active?: Active,
+) {
+  const bundled = builtinScenarios.get(
+    (active
+      ? examplesOf(source, active.session.preset)
+      : yield* providerFor(source)) +
+      " " +
+      name,
+  );
+  if (bundled !== undefined) return bundled;
   return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Events))(
     yield* read("scenarios", source, name, active),
   ).pipe(

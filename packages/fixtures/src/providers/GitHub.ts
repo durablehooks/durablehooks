@@ -6,24 +6,35 @@
  *
  * Every repository is `example-org/example-repo` and every person
  * `example-user`, at example.com.
+ *
+ * A GitHub Actions run comes as a pair: CI failing on its first attempt,
+ * then the same run passing when rerun. Built from the same bytes (one
+ * `--seed`, or `dh scenario github ci-rerun`), the two share the run, the
+ * pull request and the repository, as GitHub's two deliveries do, while
+ * each has a delivery ID of its own, so a handler that drops a repeated
+ * delivery still sees the rerun.
  */
 import { type Built, type Fixture, json } from "../Fixture.ts";
 import type { Fresh } from "../Fresh.ts";
 
 /**
  * The headers GitHub sends with an event of `name`, for one hook on the
- * repository `repositoryId`: the hook's target is that repository.
+ * repository `repositoryId`: the hook's target is that repository. The
+ * delivery ID is the `delivery`th drawn from here, so a later delivery of
+ * the same thing, built from the same bytes, has its own.
  */
 const headers = (
   fresh: Fresh,
   name: string,
   hookId: number,
   repositoryId: number,
+  delivery = 1,
 ) => ({
   "content-type": "application/json",
   "user-agent": `GitHub-Hookshot/${fresh.hex(7)}`,
   "x-github-event": name,
-  "x-github-delivery": fresh.uuid(),
+  "x-github-delivery":
+    Array.from({ length: delivery }, () => fresh.uuid()).at(-1) ?? "",
   "x-github-hook-id": String(hookId),
   "x-github-hook-installation-target-type": "repository",
   "x-github-hook-installation-target-id": String(repositoryId),
@@ -65,6 +76,90 @@ const event = (
       ...payload(hookId),
       repository: repo,
       sender: user(fresh),
+    }),
+  };
+};
+
+/** How a run of the CI workflow ended, and on which attempt. */
+interface Completed {
+  readonly attempt: number;
+  readonly conclusion: "failure" | "success";
+  /** How long the attempt took, in seconds. */
+  readonly took: number;
+}
+
+/**
+ * The CI workflow's run on a pull request, completed. Everything that
+ * names the run is drawn before anything that names this attempt, in the
+ * same order whatever the attempt, so the same bytes give the same run.
+ */
+const workflowRun = (fresh: Fresh, completed: Completed): Built => {
+  const hookId = fresh.digits(9);
+  const repo = repository(fresh);
+  const runId = fresh.digits(10);
+  const runNumber = fresh.digits(3);
+  const workflowId = fresh.digits(8);
+  const checkSuiteId = fresh.digits(10);
+  const pullNumber = fresh.digits(3);
+  const headSha = fresh.hex(40);
+  const baseSha = fresh.hex(40);
+  const actor = user(fresh);
+  const path = ".github/workflows/ci.yml";
+  const runUrl = `https://github.com/example-org/example-repo/actions/runs/${runId}`;
+  const { attempt, conclusion, took } = completed;
+  return {
+    headers: headers(fresh, "workflow_run", hookId, repo.id, attempt),
+    body: json({
+      action: "completed",
+      workflow_run: {
+        id: runId,
+        name: "CI",
+        display_title: "Add a feature",
+        path,
+        workflow_id: workflowId,
+        check_suite_id: checkSuiteId,
+        head_branch: "add-a-feature",
+        head_sha: headSha,
+        event: "pull_request",
+        status: "completed",
+        conclusion,
+        run_number: runNumber,
+        run_attempt: attempt,
+        run_started_at: fresh.isoBefore(took),
+        created_at: fresh.isoBefore(took),
+        updated_at: fresh.iso,
+        html_url: runUrl,
+        previous_attempt_url:
+          attempt > 1
+            ? `https://api.github.com/repos/example-org/example-repo/actions/runs/${runId}/attempts/${attempt - 1}`
+            : null,
+        pull_requests: [
+          {
+            number: pullNumber,
+            head: {
+              ref: "add-a-feature",
+              sha: headSha,
+              repo: { id: repo.id, name: repo.name },
+            },
+            base: {
+              ref: "main",
+              sha: baseSha,
+              repo: { id: repo.id, name: repo.name },
+            },
+          },
+        ],
+        actor,
+        triggering_actor: actor,
+        repository: { id: repo.id, full_name: repo.full_name },
+      },
+      workflow: {
+        id: workflowId,
+        name: "CI",
+        path,
+        state: "active",
+      },
+      repository: repo,
+      sender: actor,
     }),
   };
 };
@@ -186,5 +281,19 @@ export const githubFixtures: ReadonlyArray<Fixture> = [
           },
         };
       }),
+  },
+  {
+    provider: "github",
+    event: "workflow_run.completed",
+    description: "CI failed on a pull request, on the run's first attempt",
+    build: (fresh) =>
+      workflowRun(fresh, { attempt: 1, conclusion: "failure", took: 252 }),
+  },
+  {
+    provider: "github",
+    event: "workflow_run.completed.rerun",
+    description: "The same CI run passed when rerun: attempt 2, a new delivery",
+    build: (fresh) =>
+      workflowRun(fresh, { attempt: 2, conclusion: "success", took: 238 }),
   },
 ];

@@ -517,11 +517,19 @@ discards the late result. An older CLI may ask you to update before it
 can take a replay. Update `dh` and start `dh listen` again. The delivery
 stays pending until a listener takes it or its one-hour wait ends.
 
-Once listening, it prints on standard error the signing secret of each
-destination it sends to, and for each source connected to one that
-verifies, what its deliveries carry; with `--json` it prints the command
-that reveals the secret instead. Each delivery's line ends with `verified`
+Once listening, it prints on standard error each destination it sends to,
+the command that reveals its signing secret for the same environment and
+API, and for each source connected to one that verifies, what its
+deliveries carry. The secret itself is hidden, so the output can be
+shared or recorded. `--show-secrets` prints it whole on standard error;
+`--json` never prints it and refuses `--show-secrets`. CLI 0.0.5 and
+earlier printed it by default. Each delivery's line ends with `verified`
 or `failed verification` when its webhook was checked.
+
+A delivery through `dh listen` gets one attempt. After one that failed,
+standard error says so with the replay to run once it is fixed, such as
+`dh deliveries replay dlv_01... -e env_01... --local`. Standard output,
+and its `--json` form, stays one line per delivery.
 
 ## Replaying
 
@@ -543,6 +551,7 @@ pending: see [Deliveries](/docs/deliveries#cancel).
 ## Verifying signatures
 
 ```bash
+dh trigger --as github --list                    # GitHub's bundled events, offline, no sign-in
 dh trigger stripe                                # list Stripe's test events
 dh trigger stripe payment_intent.succeeded       # send one, signed with the source's secret
 dh trigger stripe invoice.paid --fault stale     # one that fails its check on purpose
@@ -561,7 +570,10 @@ service signs it with the source's own secret, as its provider signs, and
 receives it as any webhook, marked as a test. A source that verifies as
 Stripe, GitHub, Polar or Shopify is offered that provider's events (`--list`
 lists them, as does naming none); `--as` chooses whose events for any
-other source; with neither, it sends a small sample. `--fault` is
+other source; with neither, it sends a small sample. `--as` with no
+source lists that provider's bundled events and does nothing else: no
+sign-in, project, `dh dev` session or network, with `--json` for a
+script. `--fault` is
 `tampered`, `stale`, `unsigned` or `wrong-secret`. `-d` replaces the body
 and `-H` adds headers, as `dh send` takes them. It says the verdict as
 `dh send` does, and exits with 1 when the event was held and no fault was

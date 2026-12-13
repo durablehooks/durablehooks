@@ -40,6 +40,8 @@ const definition = Schema.decodeUnknownSync(RoutingDefinition)({
 });
 
 const app = DestinationName.make("app");
+/** Listening to a local stack: what a suggested command names. */
+const target = { environment: "env_local", flags: "-e env_local --local" };
 const worker = DestinationName.make("worker");
 
 const overview = (withSecret: ReadonlyArray<string>) =>
@@ -111,6 +113,7 @@ describe("ListenSigning", () => {
           },
         ],
         overview: overview(["stripe", "github", "custom"]),
+        target,
       }),
     ).toEqual([
       "  app     http://localhost:3000/webhooks",
@@ -134,38 +137,50 @@ describe("ListenSigning", () => {
         },
       ],
       overview: overview(["github"]),
+      target,
     });
     expect(stripe).toBe(
       "       stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret. No secret, so its webhooks fail: dh secrets set stripe",
     );
   });
 
-  test("with --json, or when it could not be read, the secret's line says how to read it", () => {
-    const [withheld, unread] = (["Withheld", "Unread"] as const).map(
-      (tag) =>
-        ListenSigning.lines({
-          definition,
-          sent: [
-            {
-              name: app,
-              url: "http://localhost:3000/webhooks",
-              secret: { _tag: tag },
-            },
-          ],
-          overview: undefined,
-        })[1],
+  test("hidden by default and with --json, or unread, the secret's line says how to read it there", () => {
+    const line = (
+      tag: "Hidden" | "Unread",
+      at: ListenSigning.Target = target,
+    ) =>
+      ListenSigning.lines({
+        definition,
+        sent: [
+          {
+            name: app,
+            url: "http://localhost:3000/webhooks",
+            secret: { _tag: tag },
+          },
+        ],
+        overview: undefined,
+        target: at,
+      })[1];
+    expect(line("Hidden")).toBe(
+      "       Signing secret: hidden. Reveal: dh secrets reveal --destination app -e env_local --local   (webhook-signature, Standard Webhooks)",
     );
-    expect(withheld).toBe(
-      "       Signing secret: hidden with --json (dh secrets reveal --destination app)   (webhook-signature, Standard Webhooks)",
+    expect(line("Unread")).toBe(
+      "       Signing secret: unavailable. Try: dh secrets reveal --destination app -e env_local --local   (webhook-signature, Standard Webhooks)",
     );
-    expect(unread).toBe(
-      "       Signing secret: unavailable (dh secrets reveal --destination app)   (webhook-signature, Standard Webhooks)",
+    // An API that cannot be named safely in a command is described instead.
+    expect(line("Hidden", { environment: "env_x", flags: undefined })).toBe(
+      "       Signing secret: hidden. Reveal: dh secrets reveal --destination app, on the same API in environment env_x   (webhook-signature, Standard Webhooks)",
     );
   });
 
   test("nothing is said when nothing goes via dh listen", () => {
     expect(
-      ListenSigning.lines({ definition, sent: [], overview: undefined }),
+      ListenSigning.lines({
+        definition,
+        sent: [],
+        overview: undefined,
+        target,
+      }),
     ).toEqual([]);
   });
 });

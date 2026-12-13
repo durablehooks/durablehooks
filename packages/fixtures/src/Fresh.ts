@@ -21,6 +21,8 @@ export interface Fresh {
    * payment to be tried again.
    */
   readonly secondsAfter: (seconds: number) => number;
+  /** A time `seconds` before `at`, as ISO 8601: when a run started. */
+  readonly isoBefore: (seconds: number) => string;
   /** Letters and digits, `length` of them, after `prefix`: `pi_3Pq...`. */
   readonly id: (prefix: string, length?: number) => string;
   /** Digits, `length` of them, never starting with 0: a numeric id. */
@@ -57,6 +59,8 @@ export const make = (at: DateTime.Utc, bytes: Uint8Array): Fresh => {
     seconds,
     iso: DateTime.formatIso(at),
     secondsAfter: (later) => seconds + later,
+    isoBefore: (earlier) =>
+      DateTime.formatIso(DateTime.subtract(at, { seconds: earlier })),
     id: (prefix, length = 24) =>
       `${prefix}${Array.from({ length }, () => pick(alphabet)).join("")}`,
     digits: (length) =>

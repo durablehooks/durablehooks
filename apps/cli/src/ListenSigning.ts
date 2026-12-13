@@ -5,11 +5,14 @@
  * prints its own, and what a delivery from each source that verifies
  * carries; and on each delivery's line, whether its webhook was verified.
  *
- * - The secret is printed whole, on stderr, since this is where a
- *   developer copies it from. Not under `--json`, which prints the
- *   outcomes and nothing else of the environment: the line then says how
- *   to read it (`dh secrets reveal`), as it does when the reveal was
- *   refused or failed. Listening never waits on it.
+ * - The secret is hidden unless asked for with `--show-secrets`, so the
+ *   output can be shared, recorded or shown on a call: the line says the
+ *   command that reads it, for the same environment and API, as it does
+ *   when the reveal was refused or failed. Asked for, it is printed whole,
+ *   on stderr, as `stripe listen` prints its own. Never under `--json`,
+ *   which prints the outcomes and nothing else of the environment, and
+ *   refuses `--show-secrets`. Listening never waits on it. dh 0.0.5 and
+ *   earlier printed the secret by default.
  * - A source is described from routing, read with the registry as the
  *   service reads it, so a custom HMAC names its header as a preset does.
  *   Its secret's state, from the sources' overview, adds a warning when it
@@ -68,10 +71,11 @@ export const verifiedWords = (verified: Verified): string | undefined =>
 
 /** How a destination's secret is to be shown. */
 export type ShownSecret =
+  /** Asked for with `--show-secrets`. */
   | { readonly _tag: "Shown"; readonly secret: string }
-  /** Not printed: a machine reads the output (`--json`). */
-  | { readonly _tag: "Withheld" }
-  /** The reveal was refused or failed. */
+  /** Not printed, as by default, and always under `--json`. */
+  | { readonly _tag: "Hidden" }
+  /** Asked for, but the reveal was refused or failed. */
   | { readonly _tag: "Unread" };
 
 /** A destination this machine sends to, with its secret as it is shown. */
@@ -170,32 +174,47 @@ export const sourceLine = (
     : said;
 };
 
-const revealCommand = (destination: string) =>
-  `dh secrets reveal --destination ${printable(destination)}`;
+/**
+ * The command that prints a destination's secret, for the environment and
+ * API listened to: `target` is `NextCommand`'s, which never carries a
+ * credential, and is absent when the API cannot be named safely.
+ */
+const revealCommand = (destination: DestinationName, target: Target): string =>
+  target.flags === undefined
+    ? `dh secrets reveal --destination ${destination}, on the same API in environment ${target.environment}`
+    : `dh secrets reveal --destination ${destination} ${target.flags}`;
+
+/** Where `dh listen` listens, as a command names it. */
+export interface Target {
+  readonly environment: string;
+  /** `-e <id>` and `--local` or `--api-url`, as `NextCommand.target`. */
+  readonly flags: string | undefined;
+}
 
 /** The signing secret's line, after the destination's. */
-export const secretLine = (sent: Sent): string => {
+export const secretLine = (sent: Sent, target: Target): string => {
   const about = "(webhook-signature, Standard Webhooks)";
   switch (sent.secret._tag) {
     case "Shown":
       return `Signing secret: ${sent.secret.secret}   ${about}`;
-    case "Withheld":
-      return `Signing secret: hidden with --json (${revealCommand(sent.name)})   ${about}`;
+    case "Hidden":
+      return `Signing secret: hidden. Reveal: ${revealCommand(sent.name, target)}   ${about}`;
     case "Unread":
-      return `Signing secret: unavailable (${revealCommand(sent.name)})   ${about}`;
+      return `Signing secret: unavailable. Try: ${revealCommand(sent.name, target)}   ${about}`;
   }
 };
 
 /**
  * Every line `dh listen` prints of its destinations once it is listening:
- * each destination and its URL, its signing secret, and a line per source
- * routing connects to it that verifies. `overview` says which of those
- * have a secret, when it could be read.
+ * each destination and its URL, its signing secret or how to read it, and
+ * a line per source routing connects to it that verifies. `overview` says
+ * which of those have a secret, when it could be read.
  */
 export const lines = (input: {
   readonly definition: RoutingDefinition;
   readonly sent: ReadonlyArray<Sent>;
   readonly overview: SourcesOverview | undefined;
+  readonly target: Target;
 }): ReadonlyArray<string> => {
   if (input.sent.length === 0) {
     return [];
@@ -224,7 +243,7 @@ export const lines = (input: {
     });
     return [
       `  ${printable(sent.name).padEnd(width)}  ${printable(sent.url)}`,
-      `${indent}${secretLine(sent)}`,
+      `${indent}${secretLine(sent, input.target)}`,
       ...verifying,
     ];
   });

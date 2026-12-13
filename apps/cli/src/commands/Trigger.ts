@@ -97,7 +97,9 @@ export const trigger = Command.make(
       Flag.optional,
     ),
     list: Flag.Boolean("list").pipe(
-      Flag.withDescription("List the source's events"),
+      Flag.withDescription(
+        "List the source's events. With --as and no source, list the provider's offline",
+      ),
       Flag.withDefault(false),
     ),
     as: Flag.String("as").pipe(
@@ -143,6 +145,31 @@ export const trigger = Command.make(
   }) {
     const added = yield* Effect.fromResult(Send.headers(header));
     const flags = yield* dh;
+    // A provider and no source: its bundled events, read from this build
+    // alone, before any project, session, credential or API is looked for.
+    if (
+      Option.isSome(as) &&
+      Option.isNone(given) &&
+      Option.isNone(data) &&
+      Option.isNone(fault) &&
+      header.length === 0 &&
+      !wait &&
+      !response &&
+      repeat === 1 &&
+      Option.isNone(seed)
+    ) {
+      // Refuses a provider with no events, naming those there are.
+      yield* Effect.fromResult(
+        Trigger.providerOf({ as, preset: Option.none() }),
+      );
+      const chosen = as.value;
+      return flags.json
+        ? yield* printJson(
+            Schema.Array(Trigger.ListedEvent),
+            Trigger.listed(chosen),
+          )
+        : yield* show(Schema.String, Trigger.browse(chosen), (text) => text);
+    }
     if ((flags.local && hosted) || (dev && (hosted || flags.local)))
       return yield* problem("Choose one of --dev, --local or --hosted.");
     const project =
@@ -212,7 +239,7 @@ export const trigger = Command.make(
       );
     if (Option.isNone(given))
       return yield* problem(
-        "Specify a source, or start local simulation with dh dev --to localhost:3000/webhooks.",
+        `Specify a source, or start local simulation with dh dev --to localhost:3000/webhooks. To see a provider's events first: dh trigger --as github --list`,
       );
     const source = given.value;
     const environmentId = yield* environment;
@@ -302,6 +329,6 @@ export const trigger = Command.make(
 ).pipe(
   Command.withShortDescription("Send a signed test event"),
   Command.withDescription(
-    "Send a provider's test event from a source, signed with the source's secret. With no event, list the events, or send a sample if the source has none",
+    "Send a provider's test event from a source, signed with the source's secret. With no event, list the events, or send a sample if the source has none. Browse a provider's bundled events offline, with no sign-in or dh dev: dh trigger --as github --list",
   ),
 );

@@ -20,10 +20,14 @@
  *   starts.
  * - `dh listen` sends only to its own machine unless told `--allow-host`;
  *   anything else fails as unreachable, saying the host and the flag.
+ * - A delivery that failed is not retried: stderr says so, with the replay
+ *   for this environment and stack, which delivers it once the cause is
+ *   fixed. One that succeeded says nothing more.
  *
  * And what it says of signatures (docs/signatures.md, "Developing against
- * it locally"): once listening, each destination it sends to with its
- * signing secret in full, the one `dh secrets reveal` prints, and what a
+ * it locally"): once listening, each destination it sends to with the
+ * command that reveals its signing secret there, never the secret, on
+ * stdout or stderr, unless asked with `--show-secrets`, and what a
  * verified source's deliveries carry; each delivery's line ends with
  * whether its webhook was verified. What arrives at the app passes
  * Stripe's check with the Stripe secret the app has, and a Standard
@@ -83,6 +87,13 @@ const Presence = Schema.Struct({
 
 const stripeSecret = "whsec_listen_journey_stripe_4e1a";
 const body = '{"id":"evt_listen","type":"payment_intent.succeeded"}';
+
+/** A suggested `dh ...` command as the harness runs it: its words, after dh. */
+const pasted = (command: string): ReadonlyArray<string> => {
+  const [dh, ...words] = command.split(" ");
+  expect(dh).toBe("dh");
+  return words;
+};
 
 /** Text as a regular expression that matches only itself. */
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -211,22 +222,22 @@ journey(
           /^ +stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret$/,
           "15 seconds",
         );
-        // App's block: its name, then its signing secret in full, which is
-        // the one reveal prints.
+        // App's block: its name, then the command that reveals its signing
+        // secret here, which is pasted as it is to read it.
         const said = (yield* process.outputOf("stderr")).split("\n");
         const appLine = said.findIndex((line) => /^ {2}app {2}/.test(line));
         expect(appLine).toBeGreaterThanOrEqual(0);
-        const [, printed = ""] =
-          /^ +Signing secret: (whsec_\S+)\s{3}\(webhook-signature, Standard Webhooks\)$/.exec(
+        const [, reveal = ""] =
+          /^ +Signing secret: hidden\. Reveal: (dh secrets reveal --destination app -e \S+ --local)\s{3}\(webhook-signature, Standard Webhooks\)$/.exec(
             said[appLine + 1] ?? "",
           ) ?? [];
-        const revealed = yield* dh.run(
-          "secrets",
-          "reveal",
-          "--destination",
-          "app",
+        expect(reveal).toBe(
+          `dh secrets reveal --destination app -e ${environment} --local`,
         );
-        expect(revealed.stdout.trim()).toBe(printed);
+        const revealed = yield* dh.run(...pasted(reveal));
+        expect(revealed.code).toBe(0);
+        const printed = revealed.stdout.trim();
+        expect(printed).toStartWith("whsec_");
 
         // What waited arrives, once, as it was sent.
         const arrived = yield* acme.received(app, { wait: 1, timeout: 30_000 });
@@ -315,16 +326,31 @@ journey(
         expect((yield* settled(refusedId, "failed")).attempts).toEqual([
           { outcome: { _tag: "Unreachable", reason } },
         ]);
-        return process;
+        // Nothing retries it: stderr says so, with the replay for here.
+        const [, replay = ""] = yield* process.line(
+          /^No automatic retry through dh listen\. Once fixed: (.+)$/,
+          "15 seconds",
+        );
+        expect(replay).toBe(
+          `dh deliveries replay ${refusedId} -e ${environment} --local`,
+        );
+        return { process, replay, refusedId, secret: printed };
       }),
     );
-    expect(yield* second.exited).toBe(0);
+    expect(yield* second.process.exited).toBe(0);
+    // The secret was never printed, and only the failure has a next step.
+    const secondSaid =
+      (yield* second.process.outputOf("stdout")) +
+      (yield* second.process.outputOf("stderr"));
+    expect(secondSaid).not.toContain(second.secret);
+    expect(secondSaid.match(/No automatic retry/g)).toHaveLength(1);
     expect(
       (yield* acme.received(elsewhere, { wait: 0 })).requests,
     ).toHaveLength(0);
 
     // 4. Allowed with --allow-host, and with --json: it arrives, and stdout
-    // is the outcome alone, one JSON document per delivery.
+    // is the outcome alone, one JSON document per delivery. The replay
+    // suggested for the refused one, pasted, now delivers it.
     const third = yield* Effect.scoped(
       Effect.gen(function* () {
         const process = yield* dh.start(
@@ -352,12 +378,43 @@ journey(
           },
         );
         yield* settled(allowedId, "delivered");
+
+        const replayed = yield* dh.run(...pasted(second.replay));
+        expect(replayed.code).toBe(0);
+        const again = yield* acme.received(elsewhere, {
+          wait: 2,
+          timeout: 30_000,
+        });
+        expect(again.requests[1]?.headers["x-durablehooks-delivery-id"]).toBe(
+          second.refusedId,
+        );
+        const shown = yield* settled(second.refusedId, "delivered");
+        expect(shown.attempts.map((each) => each.outcome._tag)).toEqual([
+          "Unreachable",
+          "Responded",
+        ]);
         return process;
       }),
     );
     expect(yield* third.exited).toBe(0);
-    expect((yield* third.outputOf("stdout")).trim().split("\n")).toHaveLength(
-      1,
+    const outcomes = (yield* third.outputOf("stdout")).trim().split("\n");
+    expect(outcomes).toHaveLength(2);
+    for (const each of outcomes)
+      yield* Schema.decodeUnknownEffect(Reported)(each);
+    expect(yield* third.outputOf("stderr")).not.toContain(second.secret);
+
+    // 5. Asked with --show-secrets, the signing secret is printed whole, on
+    // stderr: the one reveal prints.
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const process = yield* dh.start("listen", "--local", "--show-secrets");
+        const [, shown = ""] = yield* process.line(
+          /^ +Signing secret: (whsec_\S+)\s{3}\(webhook-signature, Standard Webhooks\)$/,
+          "30 seconds",
+        );
+        expect(shown).toBe(second.secret);
+        expect(yield* process.outputOf("stdout")).toBe("");
+      }),
     );
   }),
   { timeout: 120_000 },

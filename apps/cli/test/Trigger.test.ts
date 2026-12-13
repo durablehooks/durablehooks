@@ -183,7 +183,44 @@ describe("Trigger.list", () => {
       "push",
       "pull_request.opened",
       "issues.opened",
+      "workflow_run.completed",
+      "workflow_run.completed.rerun",
     ]);
+  });
+});
+
+describe("Trigger.browse", () => {
+  test("a provider's events, then how to send one locally or from a source", () => {
+    expect(Trigger.browse("shopify").split("\n")).toEqual([
+      "orders/create    A test order of $49.00 was placed, payment pending",
+      "orders/paid      A test order of $49.00 was paid",
+      "app/uninstalled  The app was uninstalled from the shop",
+      "",
+      "Locally: dh dev shopify --to localhost:3000/webhooks, then dh trigger --dev shopify <event>",
+      "From a source: dh trigger <source> <event> --as shopify",
+    ]);
+  });
+
+  test("only --as with no source, nor anything that sends, browses offline", () => {
+    for (const rest of [
+      ["--as", "github"],
+      ["--as", "github", "--list"],
+      ["--as=github", "--json"],
+      ["--list", "true", "--as", "github"],
+      ["-e", "env_x", "--as", "github", "--list"],
+    ])
+      expect(Trigger.browsing(rest)).toBe(true);
+    for (const rest of [
+      [],
+      ["--list"],
+      ["github", "--list"],
+      ["orders", "--as", "github", "push"],
+      ["--as", "github", "-d", "{}"],
+      ["--as", "github", "--header=x: y"],
+      ["--as", "github", "--wait"],
+      ["--as", "github", "--seed", "a"],
+    ])
+      expect(Trigger.browsing(rest)).toBe(false);
   });
 });
 

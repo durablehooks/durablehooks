@@ -441,3 +441,11 @@ test("a delayed acknowledgement drops only that claim across a reconnect", () =>
     { _tag: "Settled", report: { outcome: { claimId: second } } },
   ]);
 });
+
+test("a failed delivery says nothing retries it, and the replay to run once fixed", () => {
+  expect(
+    ListenRules.failedNext("dh deliveries replay dlv_01 -e env_x --local"),
+  ).toBe(
+    "No automatic retry through dh listen. Once fixed: dh deliveries replay dlv_01 -e env_x --local",
+  );
+});

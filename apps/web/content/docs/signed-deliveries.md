@@ -155,9 +155,9 @@ you choose **Done**. It is made the first time it is needed, and it can
 always be read again. It belongs to the destination's name, so a
 destination taken out of routing and put back keeps it.
 
-`dh listen` prints the signing secret of each destination it sends to
-when it starts, and `dh secrets reveal --destination app` prints it alone,
-for a script.
+`dh secrets reveal --destination app` prints it alone, for a script.
+`dh listen` names that command for each destination it sends to, and
+prints the secret itself only with `--show-secrets`.
 
 ## Rolling it
 
@@ -259,7 +259,7 @@ them.
 ```bash
 dh secrets reveal --destination app               # the signing secret, alone
 dh secrets roll --destination app --keep 24h      # a new one; the old accepted for a day
-dh listen                                         # prints each destination's signing secret
+dh listen --show-secrets                          # also prints each destination's signing secret
 ```
 
 See [the CLI reference](/docs/cli#secrets).

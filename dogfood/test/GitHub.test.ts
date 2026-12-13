@@ -1,7 +1,9 @@
 /** Which GitHub events become Slack notifications, with what keys and links,
  * and that nothing a contributor writes reaches the message. */
 import { describe, expect, test } from "bun:test";
-import { Exit, Option, Schema } from "effect";
+import * as Fixtures from "@durablehooks/fixtures/Fixtures";
+import * as Fresh from "@durablehooks/fixtures/Fresh";
+import { DateTime, Exit, Option, Schema } from "effect";
 import { notification, Repository } from "../src/GitHub.ts";
 
 const REPO = Schema.decodeUnknownSync(Repository)("acme/widgets");
@@ -94,6 +96,38 @@ describe("CI", () => {
     });
     expect(passed?.threadKey).toBe(failed?.threadKey);
     expect(passed?.key).not.toBe(failed?.key);
+  });
+
+  // What `dh scenario github ci-rerun` sends, or the two events with one
+  // --seed: the bundled fixtures, built from the same bytes.
+  test("dh trigger's failed run and its rerun are a failure and its recovery", () => {
+    const at = DateTime.makeUnsafe("2026-12-12T10:04:12Z");
+    const bytes = new Uint8Array(1024).map(
+      (_, index) => (index * 53 + 7) % 256,
+    );
+    const sent = (event: string) => {
+      const fixture = Option.getOrThrow(Fixtures.find("github", event));
+      const built = fixture.build(Fresh.make(at, bytes));
+      return Option.getOrThrow(
+        notification(
+          built.headers["x-github-event"] ?? "",
+          JSON.parse(built.body),
+          Schema.decodeUnknownSync(Repository)("example-org/example-repo"),
+        ),
+      );
+    };
+    const failed = sent("workflow_run.completed");
+    const recovered = sent("workflow_run.completed.rerun");
+    expect(failed.text).toMatch(
+      /^CI failed on pull request #\d+: run #\d+ after 4m 12s$/,
+    );
+    expect(failed.attempt).toBe(1);
+    expect(recovered.text).toMatch(
+      /^CI recovered on pull request #\d+: run #\d+, attempt 2 in 3m 58s$/,
+    );
+    expect(recovered).toMatchObject({ attempt: 2, recovery: true });
+    expect(recovered.threadKey).toBe(failed.threadKey);
+    expect(recovered.key).not.toBe(failed.key);
   });
 
   test("a first pass, a cancellation and a run in progress say nothing", () => {

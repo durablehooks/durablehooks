@@ -7,9 +7,12 @@
  * Stdout is one line per delivery once it is settled, ending with whether
  * its webhook was verified; with `--json`, the outcome reported, in the
  * relay contract's encoding. Everything else goes to stderr: once it is
- * listening, each destination it sends to, with its signing secret (not
- * under `--json`) and what a delivery from each source that verifies
- * carries (`ListenSigning.ts`).
+ * listening, each destination it sends to, with the command that reads its
+ * signing secret (the secret itself only with `--show-secrets`, never with
+ * `--json`) and what a delivery from each source that verifies carries
+ * (`ListenSigning.ts`); and after a delivery that failed, that nothing
+ * will retry it and the replay to run once it is fixed, for the same
+ * environment and API. A delivery that succeeded says nothing more.
  */
 import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
 import { Outcome } from "@durablehooks/api/Relay";
@@ -28,11 +31,13 @@ import {
   target,
   tokenOf,
 } from "../Dh.ts";
+import { problem } from "../CommandResult.ts";
 import { exitWith } from "../Failures.ts";
 import * as Listen from "../Listen.ts";
 import * as ListenRules from "../ListenRules.ts";
 import * as ListenSigning from "../ListenSigning.ts";
 import * as MachineName from "../MachineName.ts";
+import * as NextCommand from "../NextCommand.ts";
 import * as RelayRules from "../RelayRules.ts";
 import * as Stopping from "../Stopping.ts";
 
@@ -79,7 +84,8 @@ const warnIfNothingGoesHere = Effect.fnUntraced(function* (
 const signingLines = Effect.fnUntraced(function* (
   api: ApiClient,
   environmentId: EnvironmentId,
-  json: boolean,
+  show: boolean,
+  target: ListenSigning.Target,
 ) {
   const applied = yield* api.routing
     .get({ params: { environmentId } })
@@ -93,10 +99,10 @@ const signingLines = Effect.fnUntraced(function* (
     return [];
   }
   const sent = yield* Effect.forEach(destinations, (destination) =>
-    json
+    !show
       ? Effect.succeed<ListenSigning.Sent>({
           ...destination,
-          secret: { _tag: "Withheld" },
+          secret: { _tag: "Hidden" },
         })
       : api.secrets
           .revealDestination({
@@ -123,6 +129,7 @@ const signingLines = Effect.fnUntraced(function* (
     definition,
     sent,
     overview: Option.getOrUndefined(overview),
+    target,
   });
 });
 
@@ -141,12 +148,29 @@ export const listen = Command.make(
       ),
       Flag.atLeast(0),
     ),
+    showSecrets: Flag.Boolean("show-secrets").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Print each destination's signing secret on stderr. Hidden by default so the output can be shared; read one alone with dh secrets reveal --destination <name>",
+      ),
+    ),
   },
-  Effect.fn(function* ({ name, allowHost }) {
+  Effect.fn(function* ({ name, allowHost, showSecrets }) {
     const root = yield* dh;
+    if (root.json && showSecrets)
+      return yield* problem(
+        "--json never prints signing secrets. Read one with dh secrets reveal --destination <name>.",
+      );
     const where = yield* target;
     const environmentId = yield* environment;
     const api = yield* client;
+    // Where a suggested command goes: this environment and API, never a
+    // credential (`NextCommand.ts`).
+    const next = NextCommand.forEnvironment(environmentId, root);
+    const here: ListenSigning.Target = {
+      environment: environmentId,
+      flags: next.target,
+    };
     // What is only said, never needed: the hint that nothing is sent
     // here, then the destinations' signing. Read once the first connection
     // is up, in a fiber of its own, and printed when it has been read:
@@ -156,7 +180,7 @@ export const listen = Command.make(
     yield* Effect.forkChild(
       Deferred.await(welcomed).pipe(
         Effect.andThen(warnIfNothingGoesHere(api, environmentId)),
-        Effect.andThen(signingLines(api, environmentId, root.json)),
+        Effect.andThen(signingLines(api, environmentId, showSecrets, here)),
         Effect.flatMap((lines) =>
           Effect.forEach(lines, (line) => Console.error(line), {
             discard: true,
@@ -202,6 +226,16 @@ export const listen = Command.make(
                   outcome: event.report.outcome.outcome,
                   verified: ListenSigning.verifiedWords(event.report.verified),
                 }),
+          ).pipe(
+            Effect.andThen(
+              event.status === "failed"
+                ? Console.error(
+                    ListenRules.failedNext(
+                      next.deliveryReplay(event.report.outcome.deliveryId),
+                    ),
+                  )
+                : Effect.void,
+            ),
           );
         case "Ignored":
           return Console.error(

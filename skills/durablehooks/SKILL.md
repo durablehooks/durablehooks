@@ -49,7 +49,7 @@ Check `dh --help` and the project's existing handler and test conventions.
    destination authentication work. Hand browser
    approval to the user. Tests and replays may trigger real side effects.
 5. Before testing managed delivery, swap the local key for the managed one
-   the handler's check needs. The destination signing secret from `dh listen`
+   the handler's check needs. The destination signing secret (`dh secrets reveal --destination <name>`)
    verifies the Standard Webhooks signature and proves delivery from
    Durablehooks. A Stripe SDK check uses the Stripe endpoint secret and does
    not prove that. Keep the checks the handler has, reject any that fail,

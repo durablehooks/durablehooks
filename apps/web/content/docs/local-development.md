@@ -86,6 +86,14 @@ Replay runs the handler again and can repeat side effects.
 Use `dh events polar` to list other examples and
 `dh example polar subscription.active` to preview the payload. To test a
 sequence of events, run `dh scenario polar subscription-lifecycle`.
+`dh trigger --as github --list` lists a provider's bundled events before
+you choose a handler or sign in.
+
+For GitHub Actions, `workflow_run.completed` is a CI run that failed on its
+first attempt and `workflow_run.completed.rerun` the same run passing on
+attempt 2, each with its own `X-GitHub-Delivery`.
+`dh scenario github ci-rerun` sends both, in order, for one run. Give the
+two triggers the same `--seed` to send them one at a time.
 
 `dh dev` remembers a loopback HTTP target for each source in this
 directory and exits. Subdirectories inherit the nearest active session,
@@ -172,7 +180,11 @@ delivery again with its original fault.
 CLI 0.0.3 exits 1 for every non-2xx, including the expected rejection.
 Check the attempt's status there instead.
 
-For a sender without a built-in example, send its body directly.
+For a sender without a built-in example, send its body directly. An event
+name with no example and no project file says which are built in and
+where to save one. Pass the header the provider names events in, such as
+`-H 'x-github-event: workflow_job'`, since a project file carries only its
+body.
 
 ```bash
 dh dev analytics --to localhost:3000/hook
@@ -372,9 +384,14 @@ your machine in the same way; one without it is refused for `localhost`,
 since the cloud sends only to public addresses
 ([Routing](/docs/routing#destinations)).
 
-When it starts, `dh listen` prints the signing secret of each destination
-it sends to: put it in your app as `DURABLEHOOKS_SIGNING_SECRET` to
-[check each delivery](/docs/signed-deliveries#checking-it-in-your-app).
+When it starts, `dh listen` prints each destination it sends to with the
+command that reveals its signing secret. Load it in your app as
+`DURABLEHOOKS_SIGNING_SECRET` to
+[check each delivery](/docs/signed-deliveries#checking-it-in-your-app),
+for example
+`export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination app -e "$ENV_ID")"`.
+The secret stays hidden, so the output is safe to share. Add
+`--show-secrets` to print it instead.
 For a source that [verifies](/docs/verifying-signatures) as Stripe, it
 also says that deliveries carry a fresh `Stripe-Signature` for your Stripe
 secret, so your app's own Stripe check passes too. Each delivery's line
@@ -386,7 +403,8 @@ and **online** at once.
 :::Callout{tone="note" title="Deliveries wait an hour for your machine"}
 A delivery for your machine waits up to an hour for it to connect, then
 fails. It is attempted once and not retried: replay it when your app is
-ready. See [Deliveries](/docs/deliveries#replay).
+ready. After a failure, `dh listen` prints the replay command for that
+environment. See [Deliveries](/docs/deliveries#replay).
 :::
 
 ## Seeing whether it is connected

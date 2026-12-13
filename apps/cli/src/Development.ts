@@ -704,7 +704,13 @@ const prepareEntry = Effect.fn("Development.prepareEntry")(function* (
   const bound = yield* bind(project, source);
   const target = bound.session;
   const built = event
-    ? yield* Fixtures.example(source, event, input.seed, bound)
+    ? yield* Fixtures.example(
+        source,
+        event,
+        input.seed,
+        bound,
+        input.data !== undefined,
+      )
     : { body: "{}", headers: { "content-type": "application/json" } };
   const body = input.data ?? built.body;
   if (Buffer.byteLength(body) > 5242880)

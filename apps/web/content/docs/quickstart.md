@@ -130,7 +130,7 @@ dh listen -e "$ENV_ID"
 Keep `dh listen` running in a separate terminal. If your
 handler checks `Stripe-Signature`, replace the development key with the
 Stripe endpoint's signing secret. If it checks [Durablehooks signatures](/docs/signed-deliveries),
-use the destination signing secret from `dh listen`. Restart the handler
+use the destination signing secret from the command `dh listen` prints. Restart the handler
 after changing its configuration, then send a Stripe sandbox event.
 
 ```bash

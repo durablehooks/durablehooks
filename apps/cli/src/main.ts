@@ -38,7 +38,8 @@
  *
  * Before the command, a release says on stderr when a newer one is on npm,
  * at most once a day (`UpdateCheck.ts`), except before `dh demo`, which
- * touches nothing outside its temporary directory (`Demo.ts`).
+ * touches nothing outside its temporary directory (`Demo.ts`), and before
+ * browsing a provider's events, which is offline (`Trigger.browsing`).
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import * as BunSocket from "@effect/platform-bun/BunSocket";
@@ -86,6 +87,7 @@ import { dh } from "./Dh.ts";
 import * as Demo from "./Demo.ts";
 import * as Failures from "./Failures.ts";
 import * as Stopping from "./Stopping.ts";
+import * as Trigger from "./Trigger.ts";
 import * as UpdateCheck from "./UpdateCheck.ts";
 import * as Version from "./Version.ts";
 
@@ -108,11 +110,17 @@ const platform =
       };
 
 /** The update check beside the command, but not beside `dh demo`, which
- * keeps to its own temporary directory and loopback. */
+ * keeps to its own temporary directory and loopback, nor beside browsing
+ * a provider's bundled events (`dh trigger --as github`), which is offline. */
+const offline = (argv: ReadonlyArray<string>) => {
+  const at = Demo.commandAt(argv);
+  return (
+    argv[at] === "demo" ||
+    (argv[at] === "trigger" && Trigger.browsing(argv.slice(at + 1)))
+  );
+};
 const checkingUpdates = <A, E, R>(command: Effect.Effect<A, E, R>) =>
-  Demo.requested(process.argv.slice(2))
-    ? command
-    : UpdateCheck.alongside(command);
+  offline(process.argv.slice(2)) ? command : UpdateCheck.alongside(command);
 
 dh.pipe(
   Command.withSubcommands([

@@ -56,6 +56,11 @@ export const forEnvironment = (
       target === undefined
         ? `dh deliveries get ${delivery}, on the same API in environment ${id}`
         : `dh deliveries get ${delivery} ${target}`,
+    // Send a delivery again where it failed, once its cause is fixed.
+    deliveryReplay: (delivery: DeliveryId) =>
+      target === undefined
+        ? `dh deliveries replay ${delivery}, on the same API in environment ${id}`
+        : `dh deliveries replay ${delivery} ${target}`,
     requestDeliveries: (request: RequestId) =>
       target === undefined
         ? `dh requests deliveries ${request}, on the same API in environment ${id}`

@@ -94,7 +94,7 @@ Alchemy's source, and everything else ran in the local simulator.
 | How secrets are kept       | In the environment's own database, each encrypted (AES-256-GCM) under a key derived from the secrets key in Cloudflare's Secrets Store that the bootstrap stack makes, in versions, so it can be rotated. The data stays with its environment, and no database holds a readable secret.                                                                                                                                                                                                      |
 | Switching a live source    | A source verifies in `enforce` (hold back what fails) or `report` (record the verdict, deliver anyway), so verification can be turned on without holding back live traffic by mistake.                                                                                                                                                                                                                                                                                                       |
 | Who may manage secrets     | Mine, open to change: whoever may change the environment's routing (`Access.toEnvironment`), a key included, since `dh secrets set` belongs in CI and the canary needs a destination's secret. A key can already read every payload and reroute it.                                                                                                                                                                                                                                          |
-| Can a secret be read back  | Mine: a provider's secret never through the API (only its last four characters, as Cloudflare does); a destination's signing secret always (as Stripe does), since `dh listen` prints it. One exception is in the nature of two patterns: a `token` or `basic` source's secret is the header its sender sends, so it is in every stored request from that source, and goes on to the destination with it.                                                                                    |
+| Can a secret be read back  | Mine: a provider's secret never through the API (only its last four characters, as Cloudflare does); a destination's signing secret always (as Stripe does), since `dh listen --show-secrets` prints it and an app needs it. One exception is in the nature of two patterns: a `token` or `basic` source's secret is the header its sender sends, so it is in every stored request from that source, and goes on to the destination with it.                                                 |
 | Billing a rejected webhook | Not decided. It is counted apart (`requests_rejected`) so billing can leave it out.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Adding a provider          | One file of data. A provider is a preset: a named filling-in of a pattern. Verifying, making a signature fresh, `dh verify`, `dh trigger`, the config file's types and the dashboard all read one list of presets, and none names a provider.                                                                                                                                                                                                                                                |
 | Patterns to begin with     | Three, so the interface is proven by more than one. `hmac` (every preset above but GitLab), `token` (a shared token in a header, as GitLab sends) and `basic`. Hookdeck and Convoy both offer those three.                                                                                                                                                                                                                                                                                   |
@@ -178,7 +178,9 @@ for a held webhook, so the two say the same things. A source that
 verifies as a preset with fixtures is offered that provider's events, and
 naming none lists them; any other is offered none unless `--as
 <provider>` chooses whose, and with neither `dh trigger <source>` sends
-the small sample `dh send` sends. `-d` replaces the body and `-H` adds
+the small sample `dh send` sends. `--as <provider>` with no source lists
+the bundled events and reads nothing else, so it works before signing in
+or choosing a handler, and `main.ts` leaves out the update check for it. `-d` replaces the body and `-H` adds
 headers, as `dh send` takes them. A test event held when no fault was
 asked for exits 1, as a held `dh send` does; one held by the fault asked
 for exits 0.
@@ -191,24 +193,32 @@ failure looks like and what alerting does with it.
 **Developing against it locally.**
 
 ```
-$ dh listen
+$ dh listen -e env_01J...
 Listening to acme-dev (env_01J...) at https://api.durablehooks.dev as kais-mbp. Ctrl-C to stop.
   app  http://localhost:3000/webhooks
-       Signing secret: whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw   (webhook-signature, Standard Webhooks)
+       Signing secret: hidden. Reveal: dh secrets reveal --destination app -e env_01J...   (webhook-signature, Standard Webhooks)
        stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret
 dlv_01J...  delivered     41ms  http://localhost:3000/webhooks  200  text/plain  verified
+dlv_01K...  failed        12ms  http://localhost:3000/webhooks  503  text/plain  verified
+No automatic retry through dh listen. Once fixed: dh deliveries replay dlv_01K... -e env_01J...
 ```
 
 Each delivery's line ends with `verified` or `failed verification` when
 its source verified it, read from the job's own `x-durablehooks-verified`,
-so no call is made. The secret is printed whole, on stderr, read through
-the reveal endpoint; under `--json` it is not printed, and the line names
-`dh secrets reveal --destination app` instead, as it does when the reveal
-is refused or fails. Listening never waits on either: they are read in
-a fiber of their own once the first connection is up, and printed when
-they have been, so connecting and every delivery go on meanwhile. A source that
-verifies with no secret adds that every webhook from it fails, and how to
-set one.
+so no call is made. The secret is hidden by default, so the output can be
+shared, recorded or shown on a call: the line names the reveal for the
+same environment and API (`NextCommand.ts`, which never names a
+credential), as it does when the reveal is refused or fails.
+`--show-secrets` prints it whole, on stderr, read through the reveal
+endpoint, as `stripe listen` prints its own; whether it is printed never
+depends on a terminal. `--json` never prints it and refuses
+`--show-secrets`. dh 0.0.5 and earlier printed it by default. Listening
+never waits on either: they are read in a fiber of their own once the
+first connection is up, and printed when they have been, so connecting
+and every delivery go on meanwhile. A source that verifies with no secret
+adds that every webhook from it fails, and how to set one. A delivery
+that failed adds, on stderr, that nothing retries it and the replay to
+run once it is fixed.
 
 The app's existing `stripe.webhooks.constructEvent` passes with the Stripe
 secret it already has, on the first attempt and on a replay next week. An
@@ -729,11 +739,15 @@ takes, with `test` set.
 preset's name), an event name, a one-line description and a `build` from
 `Fresh` (the time, and identifiers drawn from random bytes) to the headers
 that provider sends and a JSON body. `Fixtures.ts` is the registry
-(`fixtures`, `providers`, `forProvider`, `find`, `build`). Stripe
+(`fixtures`, `providers`, `forProvider`, `find`, `eventHeader`, `build`). Stripe
 (`payment_intent.succeeded`, `checkout.session.completed`,
 `invoice.paid`, `invoice.payment_failed`, `customer.subscription.created`,
 `customer.subscription.deleted`, `charge.refunded`), GitHub (`ping`,
-`push`, `pull_request.opened`, `issues.opened`), Shopify
+`push`, `pull_request.opened`, `issues.opened`, and
+`workflow_run.completed` with `workflow_run.completed.rerun`: the CI
+workflow failing on a pull request, then the same run passing on attempt
+2; built from the same bytes, as `--seed` and `dh scenario github
+ci-rerun` build them, they share the run and differ in delivery ID), Shopify
 (`orders/create`, `orders/paid`, `app/uninstalled`) and Polar (the eight
 subscription events selected by default in Connections). The package imports
 only `effect`, so a browser runs it as Bun does; the CLI and the dashboard
