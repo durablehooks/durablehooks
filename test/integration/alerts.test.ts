@@ -178,6 +178,9 @@ test(
         destinations: {
           billing: {
             url: `http://localhost:${server.port}/until-fixed/${key}`,
+            // The first failure opens the issue. Make it terminal so
+            // the opening alert itself proves we can replay the delivery.
+            retries: 0,
           },
         },
         connections: [{ source: "stripe", destination: "billing" }],
@@ -220,7 +223,6 @@ test(
 
     // The destination fails: one issue, one alert by each way.
     const first = yield* Stack.post(ingestUrl, environment.slug, "/stripe");
-    yield* Stack.settled(ownerApi, environmentId, first.deliveries[0]!);
     yield* eventually(
       () =>
         posted.filter((one) => one.path === hook).length >= 1 &&
@@ -259,7 +261,6 @@ test(
     yield* ownerApi.deliveries.replay({
       params: { environmentId, deliveryId: first.deliveries[0]! },
     });
-    yield* Stack.settled(ownerApi, environmentId, first.deliveries[0]!);
     yield* eventually(
       () =>
         posted.filter((one) => one.path === hook).length >= 2 &&
