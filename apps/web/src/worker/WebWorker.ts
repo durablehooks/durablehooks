@@ -241,7 +241,9 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const url = new URL(request.url, "http://web");
+        // Effect strips the origin from request.url. The ownership file
+        // needs the actual incoming origin, including the scheme.
+        const url = new URL(request.originalUrl, "http://web");
         if (url.pathname === "/inbox" || url.pathname === "/inbox/claim")
           return yield* Inbox.respond(
             request,
@@ -360,6 +362,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
           (yield* site).respond({
             method: request.method,
             path: url.pathname,
+            origin: url.origin,
             ifNoneMatch: request.headers["if-none-match"],
           }),
         );

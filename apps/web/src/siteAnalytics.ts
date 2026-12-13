@@ -1,7 +1,7 @@
 /** No SDK or DOM scraping on the public site. Only fixed event names and
- * page categories reach the same-origin ingestion proxy after opt-in. */
+ * page and referral categories reach the same-origin ingestion proxy after opt-in. */
 import { browserId, offerAnalytics } from "./AnalyticsChoice.ts";
-import { sitePage } from "./ProductEvents.ts";
+import { referralSource, sitePage } from "./ProductEvents.ts";
 
 const page = sitePage(location.pathname);
 const capture = (event: string) => {
@@ -21,6 +21,10 @@ const capture = (event: string) => {
         $process_person_profile: false,
         $geoip_disable: true,
         page,
+        referral_source:
+          event === "site page viewed" && page !== "inbox"
+            ? referralSource(document.referrer, location.search)
+            : undefined,
       },
     }),
   }).catch(() => undefined);

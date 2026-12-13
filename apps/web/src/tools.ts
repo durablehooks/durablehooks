@@ -91,6 +91,21 @@ if (provider && body && key && signature && label && result) {
   if (!body.value && !key.value && !signature.value) sample();
   for (const [id, run] of Object.entries({
     generate: sample,
+    "copy-payload": async () => {
+      invalidate();
+      const current = revision;
+      if (!body.value) {
+        result.textContent = "Generate or enter a payload first.";
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(body.value);
+        if (current === revision) result.textContent = "Payload copied.";
+      } catch {
+        if (current === revision)
+          result.textContent = "Select the request body and copy it manually.";
+      }
+    },
     clear,
     verify: () => calculate(false),
     sign: () => calculate(true),

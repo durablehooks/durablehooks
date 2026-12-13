@@ -447,3 +447,34 @@ test("verify GitHub and Shopify examples locally and catch a changed body", asyn
     await expect(result).toContainText("Enter a body");
   }
 });
+
+test("generate a payload, verify a signed sample and open the tester from the tools navigation", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/tools/payload-generator");
+  const page = liveSurface(chromium).page();
+  await page.getByLabel("Example event").selectOption("shopify");
+  await screen.getByRole("button", "Generate sample").tap();
+  expect(await page.getByLabel("Raw request body").inputValue()).toContain(
+    '"financial_status": "paid"',
+  );
+  await liveSurface(chromium)
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.baseUrl,
+    });
+  await screen.getByRole("button", "Copy payload").tap();
+  await expect(screen.getByRole("status")).toContainText("Payload copied");
+  expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(
+    await page.getByLabel("Raw request body").inputValue(),
+  );
+  await screen.getByRole("link", "Signature verifier").tap();
+  await screen.getByRole("button", "Generate sample").tap();
+  await expect(screen.getByRole("status")).toContainText("Signature generated");
+  await screen.getByRole("button", "Check signature").tap();
+  await expect(screen.getByRole("status")).toContainText("Signature matches");
+  await screen.getByRole("link", "Tester").tap();
+  await expect(screen.getByRole("button", "Get a test URL")).toBeVisible();
+});

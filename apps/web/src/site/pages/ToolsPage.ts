@@ -125,7 +125,12 @@ export const ToolsPage = Html.component({
                         .attr("value", "shopify")
                         .children("Shopify · orders/create"),
                     ),
-                  action("generate", "Generate sample"),
+                  h.div
+                    .class(cn("flex flex-wrap gap-3"))
+                    .children(
+                      action("generate", "Generate sample"),
+                      action("copy-payload", "Copy payload"),
+                    ),
                   label("payload", "Raw request body"),
                   h.textarea
                     .attrs({

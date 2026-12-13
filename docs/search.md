@@ -30,7 +30,9 @@ page.
 | `/docs/config-file`              | durablehooks.config.ts reference                                                                                                                                                                                                                                                              | `contexts/routing/src/domain/RoutingDefinition.ts`, `apps/cli/src/config.ts`                                                                                                    | 2026-12-11 |
 | `/docs/guides/stripe`            | handle Stripe webhooks; stripe webhook signature verification failed; No signatures found matching the expected signature for payload; verify Stripe webhooks in Express or Next.js; stripe constructEvent raw body; Timestamp outside the tolerance zone; which Stripe webhook secret to use | `contexts/signatures/src/domain/presets/Stripe.ts`, `packages/fixtures/src/providers/Stripe.ts`, `contexts/signatures/src/domain/DeliveryHeaders.ts`, `apps/cli/src/Trigger.ts` | 2026-12-11 |
 | `/start`                         | how do I start receiving or sending webhooks                                                                                                                                                                                                                                                  | `apps/web/src/site/components/Quickstart.ts`                                                                                                                                    | 2026-12-13 |
-| `/tools`                         | get a temporary webhook test URL, generate a sample payload or check a signature                                                                                                                                                                                                              | `apps/web/src/tools.ts`, `apps/web/src/worker/Inbox.ts`                                                                                                                         | 2026-12-13 |
+| `/tools`                         | inspect a webhook at a temporary test URL                                                                                                                                                                                                                                                     | `apps/web/src/worker/Inbox.ts`                                                                                                                                                  | 2026-12-13 |
+| `/tools/payload-generator`       | generate a sample GitHub push or Shopify order payload                                                                                                                                                                                                                                        | `apps/web/src/tools.ts`                                                                                                                                                         | 2026-12-13 |
+| `/tools/signature-verifier`      | check GitHub or Shopify HMAC signatures in the browser                                                                                                                                                                                                                                        | `apps/web/src/tools.ts`                                                                                                                                                         | 2026-12-13 |
 | `/docs/sending`                  | send signed customer webhooks and subscribe an endpoint                                                                                                                                                                                                                                       | `apps/cli/src`, `apps/api/src`                                                                                                                                                  | 2026-12-13 |
 | `/blog`                          | webhook engineering articles                                                                                                                                                                                                                                                                  | `apps/web/content/docs/blog/index.md`, `apps/web/src/site/Docs.ts`                                                                                                              | 2026-12-13 |
 | `/blog/replay`                   | why did the provider get 200 when my app failed                                                                                                                                                                                                                                               | `apps/web/content/docs/blog/replay.md`, `contexts/signatures/src/domain/presets`, `apps/cli/src`, `contexts/delivery/src`                                                       | 2026-12-13 |
@@ -68,7 +70,26 @@ page.
 ## After publication
 
 1. Check the live sitemap for the new HTML addresses. Keep guest inboxes, Markdown alternates and app pages out of the index.
-2. Submit the sitemap in Google Search Console and Bing Webmaster Tools. Inspect the homepage, tools, GitHub guide and Hookdeck comparison. Record the selected canonical and any crawl failures.
+2. The sitemap is submitted in Google Search Console and Bing Webmaster Tools. Check the latest fetch in each. Inspect the homepage, tools, GitHub guide and Hookdeck comparison. Record the selected canonical and any crawl failures.
 3. Weekly, compare search impressions, clicks and click-through rate by landing page. Separate branded queries from provider errors and comparisons. Review once a page has impressions before rewriting its title.
 4. Compare those trends with consented setup actions, first verified events and first successful deliveries. Keep offline CLI tests private. A prompt copy alone does not establish activation.
 5. Recheck competitor facts against the sources linked on each page before changing the review date.
+
+## Discovery and attribution
+
+After a successful production deploy, `scripts/indexnow.ts` checks the live
+verification file and sitemap. It submits new and changed HTML pages to
+IndexNow based on their ETags. The live `/status` page has no ETag and is
+submitted on discovery and full resubmissions. A missing cache submits all
+public pages.
+A rejected request leaves the previous snapshot in place for the next run.
+If a notification succeeded but its cache save failed, rerun the IndexNow job
+to submit every live page again. Manual deploys also bypass the cache.
+Check the Notify IndexNow job separately from deployment. Acceptance confirms
+receipt only.
+
+In PostHog, break down the first consented `site page viewed` event by
+`referral_source` and compare subsequent `sign up clicked`, `email confirmed`
+and `first environment opened` events for the same browser. A missing source
+is unknown. Previous analytics grants require fresh consent for attribution.
+Existing refusals are respected. The tester, generator and verifier never run analytics.

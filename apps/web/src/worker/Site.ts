@@ -1,6 +1,6 @@
 /**
  * What the site answers to each request, as a pure function of the method,
- * the path and the `If-None-Match` header. The pages are the public site's
+ * the origin, path and `If-None-Match` header. The pages are the public site's
  * and the docs', and `llms.txt` is served beside the docs as plain text,
  * each docs page's Markdown at its address with `.md` added as Markdown
  * (naming its HTML page as canonical in a `Link` header, where the origin
@@ -22,6 +22,7 @@
  */
 import { Effect, type Option } from "effect";
 import type { Links } from "../site/Links.ts";
+import * as IndexNow from "../site/IndexNow.ts";
 import * as Render from "../site/Render.ts";
 import * as Security from "./Security.ts";
 
@@ -123,6 +124,7 @@ export interface Site {
   readonly respond: (request: {
     readonly method: string;
     readonly path: string;
+    readonly origin?: string;
     readonly ifNoneMatch?: string | undefined;
   }) => Reply;
 }
@@ -175,7 +177,7 @@ export const make = (rendered: Render.Rendered): Site => {
   const notFound = page(rendered.notFound);
 
   return {
-    respond: ({ method, path, ifNoneMatch }) => {
+    respond: ({ method, path, origin, ifNoneMatch }) => {
       // A static file is served before the Worker is asked, so a path
       // under `/assets/` that reaches here names a file that does not
       // exist. It is not answered with a page: whatever asked for a
@@ -188,7 +190,12 @@ export const make = (rendered: Render.Rendered): Site => {
         };
       }
 
-      const found = pages.get(path);
+      // Alternate hostnames can reach the same production Worker.
+      const lookup = (name: string) =>
+        name === IndexNow.path && origin !== IndexNow.origin
+          ? undefined
+          : pages.get(name);
+      const found = lookup(path);
 
       if (method !== "GET" && method !== "HEAD") {
         return {
@@ -217,7 +224,7 @@ export const make = (rendered: Render.Rendered): Site => {
         if (
           path.length > 1 &&
           path.endsWith("/") &&
-          pages.has(path.slice(0, -1))
+          lookup(path.slice(0, -1)) !== undefined
         ) {
           return {
             status: 308,

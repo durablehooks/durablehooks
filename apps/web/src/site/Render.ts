@@ -45,6 +45,7 @@ import {
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
+import * as IndexNow from "./IndexNow.ts";
 import * as SiteLlms from "./LlmsTxt.ts";
 import { docsHead, makeDocsPage } from "./pages/DocsPage.ts";
 import { HomePage } from "./pages/HomePage.ts";
@@ -396,6 +397,9 @@ export const render = (
         [SiteLlms.llmsFullTxtPath, SiteLlms.llmsFullTxt(manifest, site)],
         [llmsTxtPath, llmsTxt(manifest, { origin: site })],
         [robotsPath, robots(origin)],
+        ...(site === IndexNow.origin
+          ? [[IndexNow.path, IndexNow.key] as const]
+          : []),
       ]),
       // The sitemap lists `pages` alone: a page's Markdown is an
       // alternate of it, and the HTML is the address to index.

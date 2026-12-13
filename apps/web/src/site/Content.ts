@@ -156,10 +156,9 @@ export const hero = {
 } as const;
 
 export const toolsHead = {
-  title:
-    "Webhook tester, payload generator and signature verifier · Durablehooks",
+  title: "Free webhook tester · Durablehooks",
   description:
-    "Create a test URL, generate sample webhook payloads and check GitHub or Shopify signatures in your browser.",
+    "Get a temporary webhook URL, send a test event and inspect the request body and content type without creating an account.",
 } as const;
 
 export const toolPages = {
@@ -793,7 +792,7 @@ export const policies = {
       ],
       [
         "Cookies and optional analytics",
-        "Essential cookies keep you signed in and let you read your temporary inbox. We store your analytics choice in your browser. With your permission we use PostHog in the EU to understand which features people use, where setup fails and how to improve the service. We use a browser identifier, page types, feature actions and outcomes. We do not record sessions or send webhook contents, form values or secrets to analytics. You can change your choice on this page.",
+        "Essential cookies keep you signed in and let you read your temporary inbox. We store your analytics choice in your browser. With your permission we use PostHog in the EU to understand which features people use, where setup fails and how to improve the service. We use a browser identifier, page types, feature actions and outcomes. On supported pages we record the name of a recognized search or AI service that referred you. We never send the referring URL or search terms to analytics. We do not record sessions or send webhook contents, form values or secrets to analytics. You can change your choice on this page.",
       ],
       [
         "Your choices and rights",
