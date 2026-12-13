@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "c1f5175e-4bff-4ddc-9e21-7028211e611b",
   "prevIds": [
-    "8159fcd2-aad1-49dc-b057-ed2f843d12cc"
+    "0aa7e14d-a8e4-44fe-a0ca-8bde1696317f"
   ],
   "ddl": [
     {
@@ -1541,6 +1541,36 @@
     {
       "table": "usage_hours",
       "name": "billable",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "usage_hours",
+      "name": "verified_receipts",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "usage_hours",
+      "name": "verified_dispatches",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "usage_hours",
+      "name": "verified_recoveries",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,

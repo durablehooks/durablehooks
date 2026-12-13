@@ -1570,6 +1570,36 @@
     },
     {
       "table": "usage_hours",
+      "name": "verified_receipts",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "usage_hours",
+      "name": "verified_dispatches",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "usage_hours",
+      "name": "verified_recoveries",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "usage_hours",
       "name": "attempts",
       "type": "integer",
       "notNull": true,
