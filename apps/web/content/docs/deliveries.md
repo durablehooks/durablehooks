@@ -3,7 +3,7 @@ title: Deliveries
 description: Find a failed attempt, check the response and replay a delivery.
 ---
 
-Open **Activity** → **Deliveries** and filter by **State**, **Destination** or **Created**. Each row represents one webhook going to one destination.
+Open **Receive → Incoming events** or **Send → Outgoing events**. Choose **Deliveries** and filter by **State**, **Destination** or **Created**. Each row represents one webhook going to one destination.
 
 ## Where to see them
 
@@ -136,7 +136,7 @@ If an invoice reached your API but failed at billing, open the billing attempt a
 | **Replay request**  | The original body to all current destinations, including new ones and those that succeeded.                     |
 | **Replay N failed** | Failed deliveries matching **Destination** and **Created**. Review the count and environment before confirming. |
 
-The delivery uses the current URL, or its last URL if the destination was removed or switched to or from `dh listen`. Signatures are refreshed. A failure restarts the retry schedule where retries apply.
+The delivery uses the current URL, or its last URL if the destination was removed or switched to or from `dh listen`. Re-adding a subscriber with the same name creates a separate endpoint. An older delivery still goes to its last recorded URL with its original signing key. Signatures are refreshed. A failure restarts the retry schedule where retries apply.
 
 For **Held** webhooks, [fix verification and check again](/docs/verifying-signatures#checking-again). Running **Copy as cURL** creates a new request.
 

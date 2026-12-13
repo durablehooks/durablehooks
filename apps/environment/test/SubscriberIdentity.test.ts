@@ -165,3 +165,63 @@ it.effect(
       ).toBe(1);
     }),
 );
+
+for (const check of ["retries", "issues"] as const) {
+  it.effect("a retired subscriber keeps its own " + check, () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const first = urlOf("original"),
+        replacement = urlOf("replacement");
+      const apply = (url: string) =>
+        h.client.applyRouting(
+          routing({
+            destinations: {
+              "acme.main": { url, events: ["invoice.paid"], retries: 0 },
+            },
+            connections: [],
+          }),
+        );
+      const publish = (id: string) =>
+        Effect.gen(function* () {
+          const receipt = yield* h.client.publish(
+            Schema.decodeUnknownSync(Publication)({
+              recipient: "acme",
+              id,
+              type: "invoice.paid",
+              data: {},
+            }),
+          );
+          const delivery = receipt.deliveries[0];
+          if (!delivery) throw new Error("missing subscriber");
+          return delivery;
+        });
+      const failure = Destinations.status(503, { body: "unavailable" });
+      const release = yield* Latch.make(false);
+      h.destinations.answer(first, Destinations.held(release, failure));
+      h.destinations.answer(replacement, failure);
+      yield* apply(first);
+      const old = yield* publish("old");
+      yield* h.drain;
+      expect(h.destinations.arrivalsOf(old)).toHaveLength(1);
+      yield* h.client.applyRouting(
+        routing({ destinations: {}, connections: [] }),
+      );
+      yield* apply(replacement);
+      h.destinations.answer(first, Destinations.ok);
+      yield* release.open;
+      const settled = yield* h.settled(old);
+      if (check === "retries") {
+        expect(settled.attempts).toHaveLength(1);
+        expect(settled.delivery.status).toBe("failed");
+        return;
+      }
+      const next = yield* publish("new");
+      expect((yield* h.settled(next)).delivery.status).toBe("failed");
+      yield* h.client.replayDelivery(old, "anyone");
+      expect((yield* h.settled(old)).delivery.status).toBe("delivered");
+      const live = yield* h.client.listIssues({ state: "live", limit: 10 });
+      expect(live.items.map((i) => i.last.deliveryId)).toEqual([next]);
+      expect(live.items[0]?.deliveriesAffected).toBe(1);
+    }),
+  );
+}

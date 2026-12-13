@@ -27,7 +27,12 @@ const AddedJson = Schema.toCodecJson(Added);
 const RoutingRow = Schema.Struct({
   version: Schema.Int,
   appliedAt: Schema.DateTimeUtcFromMillis,
-  definition: DefinitionJson,
+  // Old workers must reject versioned routing rather than dispatch a retired
+  // delivery by name. Keep the wrapper even after the last subscriber leaves.
+  definition: Schema.Union([
+    DefinitionJson,
+    Schema.Struct({ subscriberRouting: DefinitionJson }),
+  ]),
   endpointGenerations: Schema.NullOr(
     Schema.Record(Schema.String, EndpointGeneration),
   ),
@@ -55,10 +60,15 @@ export const layer = Layer.effect(
       if (row === undefined) {
         return Option.none<AppliedRouting>();
       }
-      const { endpointGenerations, ...decoded } = yield* decodeRow(row);
+      const { definition, endpointGenerations, ...decoded } =
+        yield* decodeRow(row);
       return Option.some(
         new AppliedRouting({
           ...decoded,
+          definition:
+            "subscriberRouting" in definition
+              ? definition.subscriberRouting
+              : definition,
           ...(endpointGenerations === null ? {} : { endpointGenerations }),
           added: decoded.added ?? Added.none,
         }),
@@ -88,7 +98,10 @@ export const layer = Layer.effect(
       const values = {
         version: applied.version,
         appliedAt: DateTime.toEpochMillis(applied.appliedAt),
-        definition,
+        definition:
+          applied.endpointGenerations === undefined
+            ? definition
+            : { subscriberRouting: definition },
         endpointGenerations: applied.endpointGenerations ?? null,
         added: yield* encodeAdded(applied.added),
       };

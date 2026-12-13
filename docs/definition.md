@@ -139,6 +139,14 @@ fan-out, metering and deduplication commit together. Each customer is a recipien
 named in configuration or by `dh subscribe`. The subscription API adds one destination with a conditional routing write and refuses to replace an existing one. An exact event subscription on `recipient.endpoint`
 cannot connect to an ingest source. A delivery keeps its subscriber identity through retry and replay. A continuous subscription follows URL corrections and retains its signing key. After removal, reusing the name through either config or subscribe creates a new identity and key. Historical work keeps its last recorded URL and original signing identity. The first routing version of a continuous subscription identifies it. Existing rows without that version share the pre-migration identity until removal. Cancel pending work before retiring an endpoint.
 
+A subscriber delivery records its explicit retry limit at creation and
+each hand-out. Active routing governs retries while the same subscription
+exists. After retirement the last recorded limit applies, with the normal
+schedule when none was recorded. A subscriber’s failures and recoveries
+affect only issues from that subscription’s lifetime. Older workers cannot
+read generation-aware routing. Keep the compatible Environment worker
+during [recovery](pitfalls.md#workers-and-storage).
+
 The event ID is unique per recipient during environment retention. Repeating the
 same encoded event returns the existing receipt, different content conflicts.
 An event without matches is stored with zero deliveries. A later subscription

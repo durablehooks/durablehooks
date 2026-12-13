@@ -66,6 +66,7 @@ const DeliveryRow = Schema.Struct({
   source: Schema.NullOr(Schema.String),
   destination: Schema.NonEmptyString,
   endpointGeneration: Schema.NullOr(EndpointGeneration),
+  endpointRetryLimit: Schema.NullOr(Schema.Int),
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
   via: DeliveryVia,
@@ -182,10 +183,12 @@ const millisOrNull = (time: DateTime.Utc | null): number | null =>
  */
 const toDelivery = ({
   endpointGeneration,
+  endpointRetryLimit,
   ...row
 }: typeof DeliveryRow.Type): Delivery =>
   new Delivery({
     ...row,
+    ...(endpointRetryLimit === null ? {} : { endpointRetryLimit }),
     ...(endpointGeneration === null ? {} : { endpointGeneration }),
     readyAt: row.readyAt ?? row.createdAt,
   });
@@ -200,6 +203,7 @@ export const deliveryRow = (
   source: delivery.source,
   destination: delivery.destination,
   endpointGeneration: delivery.endpointGeneration ?? null,
+  endpointRetryLimit: delivery.endpointRetryLimit ?? null,
   url: delivery.url,
   timeoutSeconds: delivery.timeoutSeconds,
   via: delivery.via,
@@ -228,6 +232,7 @@ const changes = (delivery: Delivery) => {
   return {
     url: row.url,
     timeoutSeconds: row.timeoutSeconds,
+    endpointRetryLimit: row.endpointRetryLimit,
     status: row.status,
     completedAt: row.completedAt,
     readyAt: row.readyAt,
@@ -1133,7 +1138,7 @@ export const layer = Layer.effect(
             );
             // What it did to its destination's issues, its events after
             // the attempt's in the log.
-            yield* IssueRows.write(tx, issueStep, delivery.id);
+            yield* IssueRows.write(tx, issueStep, delivery);
             return true;
           }),
         );

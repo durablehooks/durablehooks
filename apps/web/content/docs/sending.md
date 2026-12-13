@@ -200,6 +200,10 @@ dh deliveries get <failed-delivery-id> --json
 After fixing the receiver, choose **Replay delivery** on the failed attempt. Confirm the environment and destination. A replay may repeat side effects. Check the new attempt before retrying again. Use the **Deliveries** tab to see attempts across outgoing events.
 
 Correcting an active subscriber’s URL keeps its signing key and redirects retries to the corrected URL. Removing and adding the same name creates a new subscriber with a new key. Earlier deliveries still use the old key and their last recorded URL, including on replay.
+Earlier deliveries keep the retry limit recorded when they were created or
+last sent. If no limit was recorded, the default retry schedule applies.
+A successful replay to a retired URL cannot resolve an issue at the new one.
+
 Unsubscribing stops new events. Cancel pending deliveries separately
 before retiring a URL. Each new delivery counts towards usage.
 

@@ -577,3 +577,34 @@ describe("Routing written over the version read", () => {
       }).pipe(Effect.provide(RacingLayer)),
   );
 });
+
+it.effect(
+  "older routing readers fail closed after a versioned subscriber is installed or removed",
+  () =>
+    Effect.gen(function* () {
+      const routing = yield* Routing;
+      const db = yield* Database;
+      const legacy = Schema.decodeUnknownOption(
+        Schema.toCodecJson(RoutingDefinition),
+      );
+      const subscriber = decode({
+        destinations: {
+          "acme.main": {
+            url: "https://example.com/hooks",
+            events: ["invoice.paid"],
+          },
+        },
+        connections: [],
+      });
+      for (const definition of [
+        subscriber,
+        RoutingDefinition.empty,
+        subscriber,
+      ]) {
+        yield* routing.apply({ environmentId, definition });
+        const [row] = yield* db.select().from(routingTable);
+        expect(Option.isNone(legacy(row?.definition))).toBe(true);
+        expect((yield* routing.current).definition).toEqual(definition);
+      }
+    }).pipe(Effect.provide(TestLayer)),
+);

@@ -44,7 +44,11 @@ export class AppliedRouting extends Schema.Class<AppliedRouting>(
         : EndpointGeneration.make(this.version + 1);
       if (generation !== undefined) generations[name] = generation;
     }
-    return Object.keys(generations).length === 0
+    // An empty map remembers that this environment can have retired
+    // subscribers, even when all current destinations are receiving routes.
+    return this.endpointGenerations === undefined &&
+      !Object.values(this.definition.destinations).some((d) => d.events) &&
+      Object.keys(generations).length === 0
       ? {}
       : { endpointGenerations: generations };
   }
