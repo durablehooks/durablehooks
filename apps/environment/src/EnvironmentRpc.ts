@@ -92,7 +92,8 @@ import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFo
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
-import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { ClaimId } from "@durablehooks/delivery/domain/ClaimId";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Issue } from "@durablehooks/delivery/domain/Issue";
 import type { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import {
@@ -136,6 +137,8 @@ import { type Effect, Schema } from "effect";
 /** Trusted dispatcher metadata, separate from the public event payload. */
 export const RouteOrigin = Schema.Struct({
   parent: RequestId,
+  deliveryId: DeliveryId,
+  claimId: ClaimId,
   queuedVersion: Schema.Int,
   queuedSubscribers: Schema.Array(Schema.String),
   approval: Schema.optionalKey(

@@ -1889,36 +1889,44 @@ export const make = (options: Options) =>
                   : matching;
               // A stale attempt may recover a committed receipt, never insert.
               // The ordinary insert checks for duplicates in its transaction.
-              const received =
-                origin && (version !== origin.version || !subscribers.length)
+              const publication = {
+                environmentId: id,
+                method: "POST" as const,
+                path: "/@" + event.recipient,
+                query: "",
+                source: "@" + event.recipient,
+                publishKey,
+                ...(prior ? { prior } : {}),
+                headers: {
+                  "content-type": "application/json",
+                  ...(origin === undefined
+                    ? {}
+                    : {
+                        "x-durablehooks-parent": origin.parent,
+                        ...(origin.approval
+                          ? { "x-durablehooks-approval": origin.approval }
+                          : {}),
+                      }),
+                },
+                body,
+                targets: subscribers.map((target) => ({
+                  ...deliveryTarget(target),
+                  endpointGeneration: endpointGenerations?.[target.destination],
+                })),
+                verification: null,
+                test: false,
+              };
+              const received = !origin
+                ? yield* requests.receive(publication)
+                : version !== origin.version || !subscribers.length
                   ? yield* requests.publication(publishKey, body, prior)
-                  : yield* requests.receive({
-                      environmentId: id,
-                      method: "POST",
-                      path: "/@" + event.recipient,
-                      query: "",
-                      source: "@" + event.recipient,
-                      publishKey,
-                      ...(prior ? { prior } : {}),
-                      headers: {
-                        "content-type": "application/json",
-                        ...(origin === undefined
-                          ? {}
-                          : {
-                              "x-durablehooks-parent": origin.parent,
-                              ...(origin.approval
-                                ? { "x-durablehooks-approval": origin.approval }
-                                : {}),
-                            }),
-                      },
-                      body,
-                      targets: subscribers.map((target) => ({
-                        ...deliveryTarget(target),
-                        endpointGeneration:
-                          endpointGenerations?.[target.destination],
-                      })),
-                      verification: null,
-                      test: false,
+                  : yield* requests.receiveClaimed(publication, {
+                      parent: origin.parent,
+                      claimId: origin.claimId,
+                      deliveryId: origin.deliveryId,
+                      exclusive: subscribers
+                        .filter((t) => Actions.internal(t.url))
+                        .map((t) => t.destination),
                     });
               if (!received)
                 return yield* new EventConflict({

@@ -6,6 +6,7 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { RequestOrigin } from "../domain/RequestOrigin.ts";
 import type { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
+import type { ClaimId } from "../domain/ClaimId.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
@@ -23,8 +24,16 @@ import type {
 } from "../domain/Verification.ts";
 import type { LastFailure } from "./SourceVerdicts.ts";
 
-/** An approval change may select another namespace for the same parent.
- * Never recover a different parent's receipt across that boundary. */
+/** A route may publish only while it owns the incoming delivery. */
+export interface PublicationClaim {
+  readonly parent: RequestId;
+  readonly deliveryId: DeliveryId;
+  readonly claimId: ClaimId;
+  /** Targets covered only by this authority, never by the alternate key. */
+  readonly exclusive: readonly string[];
+}
+
+/** Two authorities may share subscribers for one logical event. */
 export interface PriorPublication {
   readonly key: string;
   readonly parent: RequestId;
@@ -56,12 +65,14 @@ export class RequestRepository extends Context.Service<
       events: ReadonlyArray<DeliveryEvent>,
       publishKey?: string,
       prior?: PriorPublication,
+      claim?: PublicationClaim,
     ) => Effect.Effect<
+      | "lost"
+      | { readonly inserted: ReadonlyArray<Delivery> }
       | {
           readonly request: ReceivedRequest;
           readonly deliveries: ReadonlyArray<DeliveryId>;
-        }
-      | undefined,
+        },
       PersistenceError
     >;
 

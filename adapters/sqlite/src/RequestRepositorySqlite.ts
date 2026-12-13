@@ -22,6 +22,7 @@ import type { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin"
 import {
   RequestRepository,
   type PriorPublication,
+  type PublicationClaim,
 } from "@durablehooks/delivery/application/RequestRepository";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
@@ -61,8 +62,16 @@ import {
   VerificationStatus,
 } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
-import { DateTime, Duration, Effect, Layer, Option, Schema } from "effect";
+import { and, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
+import {
+  Clock,
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
@@ -631,7 +640,7 @@ export const layer = Layer.effect(
             .where(eq(requests.publishKey, prior.key))
             .limit(1)
         : [];
-      const [existing] =
+      const [primary] =
         prior && alternate?.headers["x-durablehooks-parent"] === prior.parent
           ? [alternate]
           : yield* tx
@@ -639,6 +648,7 @@ export const layer = Layer.effect(
               .from(requests)
               .where(eq(requests.publishKey, publishKey))
               .limit(1);
+      const existing = primary ?? alternate;
       if (existing) {
         const row = yield* decodeRequestRow(existing);
         const previous = yield* tx
@@ -647,6 +657,7 @@ export const layer = Layer.effect(
           .where(eq(deliveries.requestId, row.id))
           .orderBy(deliveries.id);
         return {
+          sharedOnly: !primary,
           request: new ReceivedRequest({
             ...row,
             verification: yield* verificationOf(row),
@@ -661,17 +672,21 @@ export const layer = Layer.effect(
       key: string,
       prior?: PriorPublication,
     ) {
-      return yield* db.transaction((tx) => receipt(tx, key, prior));
+      const found = yield* db.transaction((tx) => receipt(tx, key, prior));
+      // Only a fresh routing decision can say whether a different
+      // parent's shared receipt covers all currently authorized targets.
+      return found?.sharedOnly ? undefined : found;
     }, failAs("RequestRepository.publication"));
 
     const add = Effect.fn("RequestRepository.add")(function* (
       request: ReceivedRequest,
-      owed: ReadonlyArray<Delivery>,
+      proposed: ReadonlyArray<Delivery>,
       events: ReadonlyArray<DeliveryEvent>,
       publishKey?: string,
       prior?: PriorPublication,
+      claim?: PublicationClaim,
     ) {
-      const logRows = yield* ChangeLog.rows(events, {
+      const proposedRows = yield* ChangeLog.rows(events, {
         encode: encodeEvent,
         subjectId,
       });
@@ -680,9 +695,38 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           // Serialized with the insert. A concurrent retry must neither enqueue
           // nor meter again, even if subscriptions changed in the meantime.
-          if (publishKey !== undefined) {
-            const existing = yield* receipt(tx, publishKey, prior);
-            if (existing) return existing;
+          const existing =
+            publishKey === undefined
+              ? undefined
+              : yield* receipt(tx, publishKey, prior);
+          // A different parent under the other authority already covered
+          // the shared targets. Only newly authorized targets remain.
+          if (existing && (!existing.sharedOnly || !claim?.exclusive.length))
+            return existing;
+          const owed = existing
+            ? proposed.filter((d) => claim?.exclusive.includes(d.destination))
+            : proposed;
+          const subjects = existing
+            ? new Set<string>([request.id, ...owed.map((d) => d.id)])
+            : undefined;
+          const logRows = subjects
+            ? proposedRows.filter((row) => subjects.has(row.subjectId))
+            : proposedRows;
+          if (claim) {
+            const now = yield* Clock.currentTimeMillis;
+            const [owner] = yield* tx
+              .select({ id: deliveries.id })
+              .from(deliveries)
+              .where(
+                and(
+                  eq(deliveries.id, claim.deliveryId),
+                  eq(deliveries.requestId, claim.parent),
+                  eq(deliveries.status, "pending"),
+                  eq(deliveries.lastClaim, claim.claimId),
+                  gt(deliveries.claimedUntil, now),
+                ),
+              );
+            if (!owner) return "lost" as const;
           }
           yield* tx.insert(requests).values({
             publishKey: publishKey ?? null,
@@ -723,6 +767,7 @@ export const layer = Layer.effect(
           yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
             tx.insert(changeLog).values(run),
           );
+          return { inserted: owed };
         }),
       );
     }, failAs("RequestRepository.add"));

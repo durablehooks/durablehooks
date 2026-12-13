@@ -100,7 +100,11 @@ const handle = Effect.fn("Actions.handle")(function* (
   if (Option.isNone(body)) return respond(400);
   const target = Actions.publication(job.url);
   if (target) {
-    if (job.queuedVersion === undefined || !job.queuedSubscribers)
+    if (
+      !job.claimId ||
+      job.queuedVersion === undefined ||
+      !job.queuedSubscribers
+    )
       return respond(409, "Replay the request to select subscribers");
     const verdict = request.verification;
     if (
@@ -145,6 +149,8 @@ const handle = Effect.fn("Actions.handle")(function* (
       : undefined;
     const result = yield* client.publish(publication, {
       parent: request.id,
+      deliveryId: job.deliveryId,
+      claimId: job.claimId,
       version,
       ...(approval ? { approval } : {}),
       queuedVersion: job.queuedVersion,

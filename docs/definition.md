@@ -169,15 +169,18 @@ The dispatcher interprets reserved `https://actions.invalid/` addresses
 locally. The incoming delivery publishes a minimal `github.notice` in the
 same environment, using a stable ID derived from repository and notice.
 Verified publications have a separate ID namespace from application events.
-They reserve an ID only when the reviewed routing version still matches
-and at least one current subscriber matched the event when queued and
-has remained installed. An automatic retry keeps that snapshot. Explicit
+The insert checks that the incoming delivery still belongs to the unexpired
+claim. The reviewed routing version must still match, and at least one
+current subscriber must have matched the event when queued and
+remained installed. An automatic retry keeps that snapshot. Explicit
 request replay selects current subscribers unless an attempt is in flight.
 A committed receipt survives routing changes. Bot-approved receipts have
 their own namespace. The same incoming request can recover its original
-receipt across a change of approval. The outgoing event records its first
-incoming request ID and any signed Slack approval. The incoming
-attempt stores the outgoing ID. Retry a failed Slack post on the outgoing
+receipt across a change of approval. A GitHub redelivery with different
+approval reuses existing HTTP work. If a new input qualifies for Slack
+after HTTP delivery was queued, only Slack gets a new delivery.
+The outgoing event records its first incoming request ID and any signed
+Slack approval. The incoming attempt stores the outgoing ID. Retry a failed Slack post on the outgoing
 delivery. Both directions use normal retention, metering and recovery.
 A refused Slack action leaves eligible HTTP deliveries intact. When no
 eligible subscriber remains, the route fails without reserving an ID.
