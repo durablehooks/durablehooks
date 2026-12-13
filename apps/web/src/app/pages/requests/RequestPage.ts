@@ -48,7 +48,11 @@
  *
  * Replay delivery, on a failed delivery's attempt, is the filled button;
  * Replay request never is, since it also sends again to every destination
- * already delivered.
+ * already delivered. For the same reason Replay request asks first, in a
+ * dialog that says so without counting destinations: the replay goes
+ * where routing sends the source when it runs, which the page cannot know
+ * (`replayAsked`). It is sent once: a confirm with no question open, for
+ * another request, or while one is on its way sends nothing.
  */
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import type { Timeline as TimelineData } from "@durablehooks/api/Timeline";
@@ -165,7 +169,10 @@ export const RequestPageEvents = UiSchema.TaggedEnum({
 export const RequestPageMessage = UiSchema.TaggedEnum({
   ClickedClose: {},
   ClickedPane: { pane: Pane },
+  /** Replay request was pressed: asked first. */
   ClickedReplayRequest: {},
+  DismissedReplayRequest: {},
+  ConfirmedReplayRequest: {},
   /** How many deliveries the replay reached: none when routing sent it nowhere. */
   SucceededReplayRequest: { replayed: Schema.Int },
   FailedReplayRequest: { message: Schema.String },
@@ -461,6 +468,16 @@ export const RequestPageNoDeps = Html.component({
     /** Why the last check again could not be made. */
     checkError: Schema.NullOr(Schema.String),
     pane: Pane,
+    /**
+     * The request Replay request asks about, while it asks: a confirm
+     * replays only this one, never another the page shows by then.
+     */
+    replayAsked: Schema.NullOr(RequestId),
+    /**
+     * A replay of the request is on its way: until it is answered,
+     * pressing Replay request again asks nothing and sends nothing.
+     */
+    replayingRequest: Schema.Boolean,
     /** Why replaying the request failed, until it is replayed again. */
     replayError: Schema.NullOr(Schema.String),
     /** The last replay of the request reached no destination. */
@@ -478,7 +495,8 @@ export const RequestPageNoDeps = Html.component({
   }),
   message: RequestPageMessage,
   events: RequestPageEvents,
-  restore: (model) => ({ ...model, clock: null }),
+  // No run outlives the page, so none is on its way once it is restored.
+  restore: (model) => ({ ...model, clock: null, replayingRequest: false }),
   queries: {
     request: { query: GetRequest, args: ({ props }) => props.route.params },
     timeline: {
@@ -525,6 +543,8 @@ export const RequestPageNoDeps = Html.component({
     checkedFrom: null,
     checkError: null,
     pane: "body" as const,
+    replayAsked: null,
+    replayingRequest: false,
     replayError: null,
     replayedNowhere: false,
     cancelling: null,
@@ -536,12 +556,24 @@ export const RequestPageNoDeps = Html.component({
     ClickedClose: ($) => $.emit(RequestPageEvents.Closed()),
     ClickedPane: ($, { pane }) => $.evolve({ pane }),
     ClickedReplayRequest: ($) =>
-      $.evolve({ replayError: null, replayedNowhere: false }).run(
-        ReplayRequest.make(onThis($.props)),
-      ),
+      $.model.replayingRequest
+        ? $
+        : $.evolve({ replayAsked: $.props.route.params.requestId }),
+    DismissedReplayRequest: ($) => $.evolve({ replayAsked: null }),
+    ConfirmedReplayRequest: ($) =>
+      $.model.replayAsked !== $.props.route.params.requestId ||
+      $.model.replayingRequest
+        ? $.evolve({ replayAsked: null })
+        : $.evolve({
+            replayAsked: null,
+            replayingRequest: true,
+            replayError: null,
+            replayedNowhere: false,
+          }).run(ReplayRequest.make(onThis($.props))),
     SucceededReplayRequest: ($, { replayed }) =>
-      $.evolve({ replayedNowhere: replayed === 0 }),
-    FailedReplayRequest: ($, { message }) => $.evolve({ replayError: message }),
+      $.evolve({ replayingRequest: false, replayedNowhere: replayed === 0 }),
+    FailedReplayRequest: ($, { message }) =>
+      $.evolve({ replayingRequest: false, replayError: message }),
     ClickedReplayDelivery: ($, { deliveryId }) =>
       $.evolve({ deliveryError: null }).run(
         ReplayDelivery.make({ ...onThis($.props), deliveryId }),
@@ -1398,7 +1430,8 @@ export const RequestPageNoDeps = Html.component({
         request.query === ""
           ? request.path
           : `${request.path}?${request.query}`;
-      const replayingRequest = h.isRunning(ReplayRequest);
+      const replayingRequest =
+        model.replayingRequest || h.isRunning(ReplayRequest);
 
       const curl = CopyButton(h, {
         key: "curl",
@@ -1414,8 +1447,8 @@ export const RequestPageNoDeps = Html.component({
         !request.held &&
         Button(h, {
           // Never the filled button: it sends again to every destination,
-          // those already delivered too. One delivery's replay is in its
-          // attempt's detail.
+          // those already delivered too, so it asks first. One delivery's
+          // replay is in its attempt's detail.
           variant: "outline",
           loading: replayingRequest,
           onPress: RequestPageMessage.ClickedReplayRequest(),
@@ -1582,6 +1615,7 @@ export const RequestPageNoDeps = Html.component({
         h.div.key("detail").children(chosenDetail(request)),
         h.div.key("received").children(received(request)),
         cancelDialog,
+        replayDialog(request),
       ];
     };
 
@@ -1640,6 +1674,74 @@ export const RequestPageNoDeps = Html.component({
           ),
         ),
     });
+
+    // Asked of the request shown: once another is, the question goes. It
+    // names no count of destinations, since the replay goes where routing
+    // sends the source when it runs. Where a delivery failed, its own
+    // replay is the way to retry it alone.
+    const replayDialog = (request: RequestDetail) => {
+      const failedTo = (timeline?.lanes ?? [])
+        .filter((lane) => lane.status === "failed")
+        .map((lane) => lane.destination);
+      return AlertDialog(h, {
+        key: "replay-request",
+        props: { open: model.replayAsked === requestId },
+        onEmit: {
+          RequestedOpen: () => undefined,
+          RequestedClose: () => RequestPageMessage.DismissedReplayRequest(),
+          Settled: () => undefined,
+        },
+        view: (alertDialog) =>
+          h.div.children(
+            alertDialog.portal(h.div)?.children(
+              AlertDialogBackdrop(h, alertDialog, {
+                class: cn("data-[ending-style]:transition-none"),
+              }),
+              AlertDialogViewport(h, alertDialog).children(
+                AlertDialogPopup(h, alertDialog, {
+                  size: "sm",
+                  class: cn("data-[ending-style]:transition-none"),
+                }).children(
+                  AlertDialogHeader(h).children(
+                    AlertDialogTitle(h, alertDialog).children(
+                      "Replay this request?",
+                    ),
+                    AlertDialogDescription(h, alertDialog).children(
+                      request.source === null
+                        ? "It is sent again now to every destination routing matches, including any already delivered, whose handlers run again."
+                        : `It is sent again now to every destination routing sends ${request.source} to, including any already delivered, whose handlers run again.`,
+                    ),
+                    failedTo.length > 0 &&
+                      h.p
+                        .attr("data-slot", "replay-one")
+                        .class(cn("text-sm text-muted-foreground"))
+                        .children(
+                          failedTo.length === 1
+                            ? `To retry only ${failedTo[0]}, use Replay delivery on its attempt.`
+                            : "To retry only the failed deliveries, use Replay delivery on each attempt.",
+                        ),
+                  ),
+                  AlertDialogFooter(h).children(
+                    // Focus starts on the answer that changes nothing.
+                    alertDialog
+                      .initialFocus(
+                        alertDialog.close(
+                          h.button.class(
+                            buttonVariants({ variant: "outline" }),
+                          ),
+                        ),
+                      )
+                      .children("Cancel"),
+                    Button(h, {
+                      onPress: RequestPageMessage.ConfirmedReplayRequest(),
+                    }).children("Replay request"),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      });
+    };
 
     const content = AsyncResult.match(h.queries.request, {
       onInitial: () => Loading(h, { shape: "detail" }),

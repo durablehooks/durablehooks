@@ -484,22 +484,31 @@ describe("Edit and send on a request", () => {
     }),
   );
 
-  it.effect("Replay chosen in its place replays the request", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(RequestPageNoDeps, props("page"));
-      s.loaded("request", stored()).loaded(
-        "timeline",
-        checkedTimeline(verdict(passed())),
-      );
-      s.childEmit(
-        EditAndSend,
-        "edit-and-send",
-        EditAndSendEvents.ReplayInstead(),
-      ).expectExact(ReplayRequest);
-      s.resolve(
-        ReplayRequest,
-        RequestPageMessage.SucceededReplayRequest({ replayed: 1 }),
-      );
-    }),
+  it.effect(
+    "Replay chosen in its place asks, as Replay request does, then replays the request",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(RequestPageNoDeps, props("page"));
+        s.loaded("request", stored()).loaded(
+          "timeline",
+          checkedTimeline(verdict(passed())),
+        );
+        s.childEmit(
+          EditAndSend,
+          "edit-and-send",
+          EditAndSendEvents.ReplayInstead(),
+        ).expectNone();
+        s.expect(Locator.text("Replay this request?")).toExist();
+        s.click(
+          Locator.inside(
+            HtmlLocator.role("alertdialog"),
+            HtmlLocator.role("button", { name: "Replay request" }),
+          ),
+        ).expectExact(ReplayRequest);
+        s.resolve(
+          ReplayRequest,
+          RequestPageMessage.SucceededReplayRequest({ replayed: 1 }),
+        );
+      }),
   );
 });

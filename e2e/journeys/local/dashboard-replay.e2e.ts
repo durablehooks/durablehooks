@@ -8,7 +8,8 @@
  * that same delivery, and its lane, marked where it was replayed, says it
  * was delivered. The Deliveries list replays the failed deliveries its
  * destination and time name, once the person has confirmed how many and
- * where. The counts beside Deliveries in the sidebar and on the State
+ * where. Replay request sends to every destination again, the delivered
+ * ones too, only once the person has confirmed it, and once. The counts beside Deliveries in the sidebar and on the State
  * filter, set to Failed, are of what is failed now, and the count beside
  * Issues of the issues open now: once a replay delivers them, none counts
  * them. The Overview's banner counts what is failed now too, and goes
@@ -221,6 +222,37 @@ browserJourney(
       const detail = yield* down.until(one, "delivered");
       expect(detail.attempts).toHaveLength(attemptsUntilFailed + 1);
 
+      // Replay request sends to every destination again, the delivered one
+      // too, so it asks first: dismissed, it sends nothing; confirmed, it
+      // sends once more, another attempt of the same delivery.
+      const replayRequest =
+        'button[aria-label="Replay request to all its destinations"]';
+      const asking = () =>
+        page.evaluate(`!!document.querySelector("[role=alertdialog]")`);
+      yield* page.click(replayRequest);
+      yield* page.says("Replay this request?");
+      yield* page.says("including any already delivered");
+      yield* page.press("Escape");
+      yield* eventually(
+        Effect.flatMap(asking(), (open) =>
+          holds("the question to go", open, (shown) => !shown),
+        ),
+        {
+          what: "the question to go",
+          within: "5 seconds",
+          every: "100 millis",
+        },
+      );
+      yield* page.click(replayRequest);
+      yield* page.says("Replay this request?");
+      yield* press(page, "Replay request");
+      yield* page.says(
+        `Attempt ${attemptsUntilFailed + 2} · 200`,
+        "30 seconds",
+      );
+      const again = yield* down.until(one, "delivered");
+      expect(again.attempts).toHaveLength(attemptsUntilFailed + 2);
+
       // The Overview counts the two failed still, not the one replayed.
       yield* page.navigate(down.dashboard);
       yield* overviewSays(
@@ -253,12 +285,14 @@ browserJourney(
 
       yield* down.until(second, "delivered");
       yield* down.until(third, "delivered");
-      // Each was tried until it failed, then once more.
+      // Each was tried until it failed, then once more; the first once
+      // more again, for the request replayed once it was confirmed, and
+      // never for the question dismissed.
       const received = yield* down.acme.received(down.receiver, {
-        wait: 3 * attemptsUntilFailed + 3,
+        wait: 3 * attemptsUntilFailed + 4,
         timeout: 30_000,
       });
-      expect(received.count).toBe(3 * attemptsUntilFailed + 3);
+      expect(received.count).toBe(3 * attemptsUntilFailed + 4);
       // Nothing failed is left to replay: the button goes.
       yield* eventually(
         Effect.flatMap(

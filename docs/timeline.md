@@ -37,7 +37,11 @@ state in a word on its row, why in its detail.
 1. **The title:** the event type (or the method and path), with its
    source and **Test** for a test event as badges beside it, and one line
    of facts under it: the method and path, its size, when it arrived. Copy
-   as cURL, Replay and Edit and send are its actions.
+   as cURL, Replay request and Edit and send are its actions. Replay
+   request asks first, since it sends again to every destination routing
+   names when it runs, those delivered too; the question counts none,
+   since routing may change before it runs, and points a failed delivery
+   to its own Replay delivery.
 2. **The timeline,** one card, Live in its head. A row per stage
    (Received, Verify, Route), each its mark, its name and its state in a
    word, then under a Deliver heading a lane per delivery, its
@@ -54,7 +58,8 @@ state in a word on its row, why in its detail.
    is no axis: the stages are rows to choose, as on the axis, and each
    lane a list of its attempts.
 3. **What was chosen,** below the timeline: an attempt's detail (its
-   response, what we sent, and Replay for its delivery), or a stage's (the
+   response, what we sent, and Replay delivery, the filled button when the
+   delivery failed), or a stage's (the
    Verify stage's is what the Verification card was: the verdict, every
    check made of it step by step, Check again and Set secret, and the
    commands from the terminal; Route's, each destination and how it came
@@ -66,7 +71,9 @@ state in a word on its row, why in its detail.
    then the last attempt of the first lane whose last attempt failed), or
    else on the last attempt. A lane replayed and delivered since it
    failed is not wrong: it opens on the attempt that delivered it, its
-   failures and the replay's mark still on the lane before it.
+   failures and the replay's mark still on the lane before it. Beside
+   Deliveries a row is one delivery, and opens on that delivery's own
+   last attempt, never on another destination's failure.
 4. **Body and Headers,** as they arrived.
 
 ### The stages
@@ -119,7 +126,7 @@ is the name's title.
 ### An attempt's detail
 
 A card, "Attempt 2 of 6 to `billing`", with its outcome, duration and
-start in its head, and Replay for its delivery.
+start in its head, and Replay delivery for its delivery.
 
 - **When and where:** Sent to (the URL it went to; for an attempt from
   before that was kept, the lane's address, or "Not recorded for this

@@ -10,6 +10,7 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
 import { Component, Query } from "@effect/ui";
+import { Dialog, DialogEvents } from "@effect/ui-kit";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
@@ -49,6 +50,7 @@ import { chip, choicesOf } from "../ui/chips.ts";
 import {
   attemptId,
   billingAnswered,
+  failedToBilling,
   retrying as retryingTimeline,
   unrouted,
 } from "./timelines.ts";
@@ -92,6 +94,7 @@ describe("RequestPage", () => {
         story.loaded("request", received()).loaded("timeline", unrouted());
         story
           .send(RequestPageMessage.ClickedReplayRequest())
+          .send(RequestPageMessage.ConfirmedReplayRequest())
           .expectExact(ReplayRequest);
         expect(story.pending[0]?.command.args).toEqual({
           environmentId,
@@ -109,7 +112,12 @@ describe("RequestPage", () => {
         const replay = HtmlLocator.role("button", {
           name: "Replay request to all its destinations",
         });
-        s.click(replay).expectExact(ReplayRequest);
+        const confirm = Locator.inside(
+          HtmlLocator.role("alertdialog"),
+          HtmlLocator.role("button", { name: "Replay request" }),
+        );
+        s.click(replay).expectNone();
+        s.click(confirm).expectExact(ReplayRequest);
         s.expect(replay).toHaveAttribute("data-loading");
         s.expect(replay).toHaveText("Replaying…");
         s.resolve(
@@ -123,6 +131,9 @@ describe("RequestPage", () => {
 
         // Asked again, the note goes until the answer says otherwise.
         s.click(replay);
+        // Only once it is confirmed: asked, the note stays.
+        s.expect(Locator.attr("data-slot", "replayed-nowhere")).toExist();
+        s.click(confirm);
         s.expect(Locator.attr("data-slot", "replayed-nowhere")).toBeAbsent();
         s.resolve(
           ReplayRequest,
@@ -132,6 +143,132 @@ describe("RequestPage", () => {
         );
         s.expect(HtmlLocator.role("alert")).toHaveText(
           "Durablehooks could not be reached. Try again.",
+        );
+      }),
+  );
+
+  it.effect(
+    "asks before replaying the whole request, since it sends again to every destination routing names now, and sends it once",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(RequestPageNoDeps, props);
+        story
+          .loaded("request", received("stripe"))
+          .loaded("timeline", failedToBilling())
+          .keepPending("attempt");
+
+        // Asked, nothing is sent; cancelled, nothing is, and a confirm
+        // after the question has gone sends nothing either.
+        story.send(RequestPageMessage.ClickedReplayRequest()).expectNone();
+        story.send(RequestPageMessage.DismissedReplayRequest()).expectNone();
+        story.send(RequestPageMessage.ConfirmedReplayRequest()).expectNone();
+
+        // Confirmed, it is sent once: a second confirm, or Replay request
+        // pressed again while the first is on its way, sends no other.
+        story
+          .send(RequestPageMessage.ClickedReplayRequest())
+          .send(RequestPageMessage.ConfirmedReplayRequest())
+          .expectExact(ReplayRequest)
+          .keepPending(ReplayRequest);
+        story
+          .send(RequestPageMessage.ConfirmedReplayRequest())
+          .send(RequestPageMessage.ClickedReplayRequest())
+          .send(RequestPageMessage.ConfirmedReplayRequest());
+        expect(story.pending).toHaveLength(1);
+        story.resolve(
+          ReplayRequest,
+          RequestPageMessage.SucceededReplayRequest({ replayed: 2 }),
+        );
+        // Answered, it can be asked for again.
+        story
+          .send(RequestPageMessage.ClickedReplayRequest())
+          .send(RequestPageMessage.ConfirmedReplayRequest())
+          .expectExact(ReplayRequest);
+        story.resolve(
+          ReplayRequest,
+          RequestPageMessage.FailedReplayRequest({ message: "No." }),
+        );
+
+        // Asked of one request, a confirm once another is shown replays
+        // neither.
+        story.send(RequestPageMessage.ClickedReplayRequest());
+        story.props({
+          ...props,
+          route: AppRoute.Request({
+            params: { ...params, requestId: requestId(2) },
+          }),
+        });
+        story
+          .keepPending("request")
+          .keepPending("timeline")
+          .send(RequestPageMessage.ConfirmedReplayRequest())
+          .expectNone();
+        expect(story.model.replayAsked).toBe(null);
+
+        const s = yield* HtmlScene.make(RequestPageNoDeps, props);
+        s.loaded("request", received("stripe"))
+          .loaded("timeline", failedToBilling())
+          .keepPending("attempt");
+        const replay = HtmlLocator.role("button", {
+          name: "Replay request to all its destinations",
+        });
+        const dialog = HtmlLocator.role("alertdialog");
+        s.expect(dialog).toBeAbsent();
+        s.click(replay).expectNone();
+        s.expect(dialog).toExist();
+        s.expect(
+          Locator.inside(dialog, Locator.text("Replay this request?")),
+        ).toExist();
+        // What it does, from routing as it is now, never a count of
+        // destinations the page cannot know; and the one failed delivery's
+        // own replay, which sends nothing again to api-prod.
+        s.expect(
+          Locator.inside(
+            dialog,
+            Locator.text(
+              "It is sent again now to every destination routing sends stripe to, including any already delivered, whose handlers run again.",
+            ),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(
+            dialog,
+            Locator.text(
+              "To retry only billing, use Replay delivery on its attempt.",
+            ),
+          ),
+        ).toExist();
+        // Cancel, Escape or the close: the dialog asks to close.
+        s.expect(
+          Locator.inside(
+            dialog,
+            HtmlLocator.role("button", { name: "Cancel" }),
+          ),
+        ).toExist();
+        s.childEmit(
+          Dialog,
+          "replay-request",
+          DialogEvents.RequestedClose({ reason: "close-press" }),
+        ).expectNone();
+        s.expect(dialog).toBeAbsent();
+
+        s.click(replay).expectNone();
+        s.click(
+          Locator.inside(
+            dialog,
+            HtmlLocator.role("button", { name: "Replay request" }),
+          ),
+        ).expectExact(ReplayRequest);
+        s.keepPending(ReplayRequest);
+        s.expect(dialog).toBeAbsent();
+        s.expect(replay).toHaveAttribute("data-loading");
+        // Pressed again while on its way, it asks nothing and sends nothing.
+        s.click(replay).expectIgnored();
+        expect(s.pending).toHaveLength(1);
+        s.expect(dialog).toBeAbsent();
+        s.resolve(
+          ReplayRequest,
+          RequestPageMessage.SucceededReplayRequest({ replayed: 2 }),
         );
       }),
   );
@@ -147,6 +284,7 @@ describe("RequestPage", () => {
         polling.loaded("request", received()).loaded("timeline", unrouted());
         polling
           .send(RequestPageMessage.ClickedReplayRequest())
+          .send(RequestPageMessage.ConfirmedReplayRequest())
           .expectExact(ReplayRequest);
         const asked = polling.pending[0]!.command;
         expect(Query.invalidatesEntry(asked, GetTimeline, own(1))).toBe(true);
@@ -167,6 +305,7 @@ describe("RequestPage", () => {
         live.loaded("request", received()).loaded("timeline", unrouted());
         live
           .send(RequestPageMessage.ClickedReplayRequest())
+          .send(RequestPageMessage.ConfirmedReplayRequest())
           .expectExact(ReplayRequest);
         const pushed = live.pending[0]!.command;
         expect(pushed.args).toMatchObject({ pushed: true });
@@ -330,6 +469,7 @@ describe("RequestPage", () => {
             story.loaded("request", received()).loaded("timeline", unrouted());
             story
               .send(RequestPageMessage.ClickedReplayRequest())
+              .send(RequestPageMessage.ConfirmedReplayRequest())
               .expectExact(ReplayRequest);
             const asked = story.pending[0]!.command;
             expect(asked.args).toMatchObject({

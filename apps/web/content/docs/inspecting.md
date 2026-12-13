@@ -147,8 +147,11 @@ at its top.
 request on a page of its own, with the same parts laid out wider, at an
 address you can share.
 
-**Replay request** at the top sends the request's deliveries again, to wherever
-its source is connected now: see [Deliveries](/docs/deliveries#replay).
+**Replay request** at the top sends the request again to every
+destination its source is connected to now, including those that already
+delivered it, so it asks first. To retry one failed delivery, use
+**Replay delivery** on its attempt instead: see
+[Deliveries](/docs/deliveries#replay).
 **Copy as cURL** copies a `curl` command that sends the same request to
 your ingest address again, as a new request: a way to send it once more
 while you work on your app.
@@ -219,7 +222,8 @@ opens on the first thing that is wrong (a check that failed, a source
 routed nowhere, a delivery whose last attempt failed), or else on the last
 attempt. A delivery you replayed and that was delivered opens on the
 attempt that delivered it, with the attempts that failed before it and
-who replayed it still on its lane.
+who replayed it still on its lane. A row of **Deliveries** opens on that
+delivery's own latest attempt, even when another destination's failed.
 
 **An attempt** shows where it was sent, when it started and how long it
 took, and then:
@@ -289,14 +293,14 @@ banner, **billing is failing**, with a line of facts: what it last
 answered (such as `503 Service Unavailable`, a timeout, or that it could
 not connect) and when, how many deliveries are retrying and when the next
 attempt is, and how many ran out of retries, as in `503 Service
-Unavailable · 2m ago · 12 retrying · next attempt in 2 min · 3 failed, not
-retried`, with **View 12 deliveries** and **View 3 failed**. A destination
+Unavailable · 2m ago · 12 retrying · next attempt in 2 min · 3 failed`,
+with **View 12 deliveries** and **View 3 failed**. A destination
 that is not failing but has deliveries that ran out of retries has a
 banner of its own, **Deliveries to billing failed**, with the same facts:
 what it last answered, how many are still retrying and when the next
 attempt is when some are, and what failed (`200 OK · 2m ago · 2 retrying ·
-next attempt in 2 min · 3 failed, not retried`), with **View 2
-deliveries** when some are retrying and **View 3 failed**. More than two
+next attempt in 2 min · 3 failed`), with **View 2 deliveries** when some
+are retrying and **View 3 failed**. More than two
 destinations that need you are one banner, **3 destinations need
 attention**, naming them, with **View pending deliveries** when any of
 them has deliveries retrying and **View failed deliveries** when any has

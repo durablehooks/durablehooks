@@ -683,6 +683,12 @@ describe("a request's Verification card", () => {
         HtmlLocator.role("button", {
           name: "Replay request to all its destinations",
         }),
+      ).expectNone();
+      s.click(
+        Locator.inside(
+          HtmlLocator.role("alertdialog"),
+          HtmlLocator.role("button", { name: "Replay request" }),
+        ),
       ).expectExact(ReplayRequest);
       s.resolve(
         ReplayRequest,
