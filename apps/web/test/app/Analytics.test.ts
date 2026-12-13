@@ -215,6 +215,65 @@ describe("every event, last", () => {
   });
 });
 
+describe("an address in the address bar", () => {
+  // Signing up, confirming by code and resetting a password keep the
+  // address in the search, so a reload keeps the step (`routes.ts`). It is
+  // a person's own address, and never leaves in an event.
+  const canary = "canary.9a0c+confirm@example.test";
+  const encoded = encodeURIComponent(canary);
+
+  test("leaves no page's route or pattern with the address", () => {
+    for (const route of [
+      AppRoute.SignUp({ search: { email: canary } }),
+      AppRoute.ConfirmEmail({ search: { email: canary } }),
+      AppRoute.ResetPassword({ search: { email: canary } }),
+    ]) {
+      const page = pageOf(route);
+      expect(JSON.stringify([page, pathOfPage(page)])).not.toContain("canary");
+    }
+    expect(
+      pageOf(AppRoute.ConfirmEmail({ search: { email: canary } })),
+    ).toEqual({ route: "ConfirmEmail", pattern: "/sign-in/confirm" });
+  });
+
+  test("leaves no event, error or defect with the address", () => {
+    const event = sanitize({
+      event: "$pageview",
+      properties: {
+        $current_url: `https://dash.test/app/sign-in/confirm?email=${encoded}`,
+        $pathname: "/app/sign-in/confirm",
+        $referrer: `https://dash.test/app/sign-up?email=${canary}`,
+        $prev_pageview_pathname: `/app/sign-in/reset-password?email=${encoded}`,
+        $exception_list: [
+          {
+            type: "Error",
+            value: `GET https://dash.test/app/sign-in/confirm?email=${encoded} failed`,
+          },
+        ],
+      },
+      $set: { $current_url: `https://dash.test/app/sign-up?email=${encoded}` },
+      $set_once: {
+        $initial_current_url: `https://dash.test/app/sign-in/confirm?email=${canary}#code`,
+      },
+    });
+
+    expect(event.properties?.["$current_url"]).toBe(
+      "https://dash.test/app/sign-in/confirm",
+    );
+    expect(event.properties?.["$referrer"]).toBe(
+      "https://dash.test/app/sign-up",
+    );
+    const sent = JSON.stringify(event);
+    expect(sent).not.toContain("canary");
+    expect(sent).not.toContain("example.test");
+
+    const error = errorOf(
+      new Error(`fetch /app/sign-in/confirm?email=${encoded} failed`),
+    );
+    expect(JSON.stringify(error)).not.toContain("canary");
+  });
+});
+
 describe("an error, as it is sent", () => {
   test("keeps its type and frames, and scrubs its message", () => {
     const original = new Error("GET /v1/requests?source=a failed");

@@ -536,7 +536,9 @@ tests set. The API, ingest and admin Workers all read that switch.
   operators' list) and lets no disabled account in. Nothing at run time
   changes it: no endpoint, no control plane switch; the admin Worker only
   reads it, for `GET /v1/sign-up/mail`'s `open`, which the Sign-up screen
-  shows. With mail, an operator
+  shows. `prod`'s deploy passes it from the `production` environment's
+  variable, `false` when that is unset (`.github/workflows/deploy.yml`).
+  With mail, an operator
   adding an address also mails it a link to the dashboard's sign-up
   (`SignUpInvitation`, `<web origin>/app/sign-up?email=<address>`; the
   admin Worker is bound the sender and, by the stack, the web origin,

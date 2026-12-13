@@ -158,6 +158,15 @@ jobs:
       # the stack would have no mail, accounts would not be confirmed and
       # passwords could not be reset.
       DURABLEHOOKS_MAIL_FROM: noreply@mail.durablehooks.com
+      # Whether anyone may make an account, or only an operator and the
+      # addresses operators let in or members invite (docs/definition.md,
+      # Sign-up). Closed unless the `production` environment's
+      # DURABLEHOOKS_SIGNUP_OPEN variable is `true`: unset is `false` here,
+      # so removing the variable closes it on the next deploy too. Read when
+      # the stack is built and bound to the API, admin and web Workers, so
+      # a change takes a deploy. Any value other than `true` or `false`
+      # stops the deploy, and so does `true` without the sender above.
+      DURABLEHOOKS_SIGNUP_OPEN: ${{ vars.DURABLEHOOKS_SIGNUP_OPEN || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
