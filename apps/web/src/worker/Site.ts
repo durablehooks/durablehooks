@@ -48,7 +48,7 @@ export const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-/** Copying a prompt needs the local script but no network connections. */
+/** Copying prompts and generating test signatures need local scripts but no network connections. */
 export const quickstartContentSecurityPolicy = contentSecurityPolicy.replace(
   "script-src 'none'",
   "script-src 'self'",
@@ -140,7 +140,7 @@ export const make = (rendered: Render.Rendered): Site => {
             html,
             rendered.scripted.has(path)
               ? docsSecurity
-              : path === "/" || path === "/start"
+              : path === "/" || path === "/start" || path === "/tools"
                 ? quickstartSecurity
                 : pageSecurity,
           ),

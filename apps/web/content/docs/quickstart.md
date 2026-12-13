@@ -1,20 +1,15 @@
 ---
 title: Quickstart
-description: Connect a provider, verify its first webhook and see how your app responded.
+description: Connect a provider and confirm that a signed event reaches your app.
 ---
 
-[Sign in or create an account](/app/sign-up). To test a handler without an
-account, [start on localhost](/docs/local-development) or
-[use a coding agent](/docs/local-development#with-a-coding-agent).
+Without an account, [get a test URL](/start), [test locally](/docs/local-development) or [use a coding agent](/docs/local-development#with-a-coding-agent).
 
 :::Steps
 
 ### Sign in
 
-Open the [dashboard](/app). If this is your first time, create an account
-and confirm your address with the six-digit code in your email. Your
-`Personal` workspace opens on **Activity**, with a **Capture URL** to
-copy: send it anything to see what arrives, before setting up a sender.
+Open the [dashboard](/app). For a new account, confirm the six-digit email code.
 
 Already have a [test inbox](/start)? Sign in from the same browser before
 the hour ends. Open **Activity** in the environment you want and choose
@@ -24,97 +19,35 @@ Earlier test requests stay private and expire on schedule.
 
 ### Choose a sender
 
-In **Activity**, choose **Set up forwarding** for any HTTP sender.
-For a provider preset, choose **Set up forwarding** → **Change provider**.
-If you haven't received a webhook yet, **Guided setup** opens the presets directly.
+In **Activity**, choose **Set up forwarding** → **Change provider**. For your first webhook, **Guided setup** also opens the provider list.
 
-If you haven't written a handler yet, **Copy agent prompt** gives your coding agent
-a local test for your choice. It leaves out your webhook URL and secrets.
-
-To try delivery without a provider, choose **Test event** or **curl** instead.
-Send the sample, enter the URL of a test handler and choose **Connect**
-once Get started has checked the sample. Durablehooks forwards the sample
-to that handler once. Use a separate source for your provider so you can
-verify its signatures.
+No handler yet? Choose **Copy agent prompt** for a local test without sharing your webhook URL or secrets.
 
 ### Connect your app
 
-Enter your app's public HTTPS endpoint, such as
-`https://example.com/webhooks`. If the app runs on localhost, choose
-**On my machine** first. This opens a [local environment](/docs/local-development#your-local-environment)
-and shows how to run `dh listen`. Leave it running while testing.
+Enter your app’s HTTPS URL. For localhost, choose **On my machine** and leave [dh listen](/docs/local-development#receive-real-webhooks) running.
 
-- For **Polar** or **GitHub**, [sign in to your provider](/docs/routing#connecting-polar-or-github)
-  if offered. Review the events and approve access. Durablehooks registers
-  the webhook and saves the signing secret. **Manual** lets you do this yourself.
-- For **Stripe**, choose **Create source**. Copy your new
-  Durablehooks URL into Stripe's webhook settings. Return to Durablehooks
-  and set the signing secret for that endpoint. Until then, incoming events
-  are held.
-- For **Any HTTP sender**, name the source and select how the sender signs.
-  For a [custom HMAC or shared token](/docs/verifying-signatures#a-sender-of-your-own),
-  configure verification in code first. Enter that source's exact name and
-  choose **Add no check** to keep its existing check. On a new source this
-  leaves verification to your app.
+- **Polar or GitHub** — [sign in to the provider](/docs/routing#connecting-polar-or-github) and approve the events, or choose **Manual**.
+- **Stripe** — choose **Create source**, register the URL in Stripe and save that endpoint’s signing secret in Durablehooks. Events wait until you set it.
+- **Any HTTP sender** — choose [how to verify it](/docs/verifying-signatures). **Add no check** preserves an existing check. On a new source your app must authenticate the sender.
 
 ### See it delivered
 
-Your app can check the provider's signature, the Durablehooks signature,
-or both. The Stripe SDK's check uses the Stripe endpoint's signing secret.
-To confirm a delivery came from Durablehooks, check its
-[Standard Webhooks signature](/docs/signed-deliveries) with the
-destination signing secret: follow **Signing secret** under **Sends to**
-on the source page and select **Reveal** beside your destination. Store
-each key privately in your app.
-
-Send a sandbox event from the provider. In **Activity**, open that event.
-**Verified** means the signature matched. The source page then shows it
-in its **Last from** card, with your app's HTTP response for each
-destination. Confirm the intended change in your app.
-
-A **Test** badge means Durablehooks generated the event. Use it to test
-your handler. A provider event also tests registration and the real signing key.
-
-If an event is held, open the verification details and check the secret.
-If delivery failed, fix the handler, then choose **Replay delivery**.
-It goes to the destination's current URL, or the URL it last used if the
-destination was removed or moved to or from `dh listen`.
-A replay can repeat actions in your app. [Handle duplicates](/docs/signed-deliveries)
-before confirming a replay.
+Send a sandbox event from your provider. In **Activity**, open it and check **Verified**, your app’s response and the change in your app. A **Test** event alone can’t confirm provider registration.
 
 :::
 
 ## Next
 
-- [Routing](/docs/routing): more destinations, fan-out, and the config
-  file.
-- [Receiving webhooks](/docs/receiving): what a provider is answered, and
-  the limits.
-- [Verifying signatures](/docs/verifying-signatures): check that each
-  webhook came from its provider, and hold back what did not.
-- [Deliveries](/docs/deliveries): what each status means.
-- [Inspecting requests](/docs/inspecting): the Activity list, its filters,
-  and the Overview's numbers.
+- **Held** — check the source secret and [check again](/docs/verifying-signatures#checking-again).
+- **Failed** — fix the handler and [review the destination before replaying](/docs/deliveries#replay). A replay can repeat work.
+- **Delivered** — [verify the destination signature](/docs/signed-deliveries) in your app or [connect another endpoint](/docs/guides/fan-out).
 
 ## Signing in again
 
-Your confirmation code works for ten minutes. If you leave and come back,
-enter the account password again. After a minute you can request another code.
+Email codes last ten minutes. Request another after a minute. **Forgot your password?** lets you reset by email and signs you out everywhere.
 
-Forgotten your password? Choose **Forgot your password?** under the
-password, give your address, and enter the code we mail to it with a new
-password. Setting it signs you out everywhere you were signed in.
-
-You can also sign in with a passkey, without typing your password. Open
-**Settings**, and under **Your account** choose **Passkeys**, then **Add a
-passkey**: your browser asks for your fingerprint, face or PIN, and the
-passkey is listed with its name. From then on, choose **Sign in with a
-passkey** below **Sign in**; no email address is asked for. Your password
-still works beside it, and is how you get back in if you lose the device.
-**Rename** and **Remove** are beside each passkey. A passkey is added
-within a day of signing in: if it has been longer, Settings says **Sign in
-again to add a passkey**. If there is no **Add a passkey**, your browser
-cannot make one.
+To add a passkey, open **Settings** → **Your account** → **Passkeys** within a day of signing in. Choose **Add a passkey** on a supported browser. Keep your password for recovery.
 
 ## From the terminal
 

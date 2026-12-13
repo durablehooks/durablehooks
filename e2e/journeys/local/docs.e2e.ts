@@ -301,6 +301,7 @@ test("a developer can start a customer integration before signing in", async ({
   await screen.getByRole("link", "See how to send").tap();
   await expect(browser).toHaveURL("/docs/sending#add-a-subscriber");
   await expect(screen.getByRole("heading", "Add a subscriber")).toBeVisible();
+  await screen.getByText("Read the prompt").tap();
   await expect(
     screen.getByText("Use a local stub and synthetic data.", { exact: false }),
   ).toBeVisible();
@@ -373,4 +374,71 @@ test("a visitor receives a provider POST in a private inbox without signing in",
   await expect(
     screen.getByText("invoice.paid <script>test</script>"),
   ).toBeVisible();
+});
+
+test("a reader can copy a local task without expanding a long prompt", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/docs/guides/duplicates");
+  await liveSurface(chromium)
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.baseUrl,
+    });
+  const prompt = screen.getByText("Find the webhook handler", { exact: false });
+  await expect(prompt).not.toBeVisible();
+  await screen.getByRole("button", "Copy prompt for agent").tap();
+  await expect(screen.getByText("Copied the prompt")).toBeVisible();
+  await expect
+    .poll(() => browser.evaluate(() => navigator.clipboard.readText()))
+    .toContain("two concurrent copies");
+  await screen.getByText("Read the prompt").tap();
+  await expect(prompt).toBeVisible();
+});
+
+test("verify GitHub and Shopify examples locally and catch a changed body", async ({
+  app,
+  screen,
+}) => {
+  await app.open("/tools");
+  const page = liveSurface(chromium).page();
+  const payload = page.getByLabel("Raw request body");
+  const check = screen.getByRole("button", "Check signature");
+  const result = screen.getByRole("status");
+  for (const example of [
+    {
+      provider: "github",
+      header: "X-Hub-Signature-256",
+      key: "It's a Secret to Everybody",
+      body: "Hello, World!",
+      signature:
+        "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+    },
+    {
+      provider: "shopify",
+      header: "X-Shopify-Hmac-Sha256",
+      key: "shpss_example_app_secret",
+      body: '{"id":820982911946154508,"email":"jon@example.com"}',
+      signature: "Pkjpl1OJ9gqYrW1lyJQrFwhMiXeTvMwvcevM3CSeVlg=",
+    },
+  ]) {
+    await page.getByLabel("Example event").selectOption(example.provider);
+    await payload.fill(example.body);
+    await page.getByLabel("Test signing secret").fill(example.key);
+    await page.getByLabel(example.header).fill(example.signature);
+    await check.tap();
+    await expect(result).toContainText("Signature matches");
+    await payload.fill(example.body + " ");
+    await check.tap();
+    await expect(result).toContainText("mismatch");
+    await screen.getByRole("button", "Generate sample").tap();
+    await expect(result).toContainText("Signature generated");
+    await check.tap();
+    await expect(result).toContainText("Signature matches");
+    await screen.getByRole("button", "Clear").tap();
+    await check.tap();
+    await expect(result).toContainText("Enter a body");
+  }
 });

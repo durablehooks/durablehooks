@@ -1,35 +1,19 @@
 ---
 title: Verifying signatures
-description: Check that each webhook really came from its provider, hold back what fails, and put right a wrong secret.
+description: Check a sender’s signature and recover held webhooks.
 ---
 
-Stripe, GitHub, Shopify and most other providers sign each webhook with a
-secret only you and they know. Turn verification on for a source and
-Durablehooks checks that signature on every webhook from it, before
-anything is delivered, so your app is sent only what the provider really
-sent.
+Choose a provider when you connect your source. Save the signing secret from that provider’s endpoint. [Find your provider’s guide](/docs/guides).
 
 ## What verification does
 
-A source that verifies checks each webhook against its secret when it
-arrives:
+With enforcement on, a matching signature shows **Verified**. A failed check returns 401 and puts the webhook on hold. Fix the secret and [check again](#checking-again).
 
-- **Verified**: the signature matches. The webhook is delivered as usual,
-  marked as verified.
-- **Held**: it does not. The webhook is stored, with why it failed, and
-  not delivered. The provider is answered `401`, so it knows the webhook
-  was refused.
+To verify the delivery in your own app, use the [destination signing secret](/docs/signed-deliveries). For verified Stripe events you can also use the fresh Stripe signature with your Stripe endpoint secret.
 
-A held webhook is kept like any other: you can read it, see why it failed,
-and once its source's secret is right, [check it again](#checking-again)
-to deliver it.
-
-Your app may also check a signature on each delivery. For a verified
-Stripe webhook, Durablehooks makes `Stripe-Signature` fresh at each
-attempt, so the Stripe SDK's check passes with the Stripe endpoint's
-signing secret. Only the [Durablehooks signature](/docs/signed-deliveries),
-checked with the destination signing secret, shows that a delivery came
-from Durablehooks. Use either check, or both.
+```text [Agent prompt]
+Review this app’s webhook route locally. Identify the provider, which key it expects and where the raw body is read. Use synthetic fixtures to test valid, missing and incorrect signatures. Prove rejected requests cause no writes. Report any gaps without printing secrets, sending real events or changing hosted settings.
+```
 
 ## Turning it on for a source
 
@@ -279,23 +263,9 @@ secret on your machine, with the body saved as `body.json` (see
 
 ## Checking again
 
-A held webhook is never replayed: a replay would deliver it round the
-check. Once the source's secret is right, it is checked again instead,
-with the secrets the source has now and its time read against when it
-first arrived. One that passes is delivered to where routing sends its
-source now.
+After fixing the secret, choose **Check again** on one webhook or **Check N again** under **Held** on the source. Durablehooks uses the current keys and the original arrival time. A passing webhook goes to the current destinations. A failing one stays held.
 
-- **One webhook:** **Check again** on its page, or **Set as stripe's
-  secret and check again** once a secret you tested there passes. The
-  secret it replaces is still accepted for a day, as when you roll one.
-- **Everything a source holds:** **Check N again** on the source's
-  screen, under **Held**. It goes through every held
-  webhook a batch at a time and says what came of them in one line, such
-  as `Checked 50 again: 50 verified and delivered.`
-
-A source that no longer verifies, or now only reports, has nothing to
-hold a webhook for: checking it again releases and delivers it. One that
-fails again stays held, with the reason it fails for now.
+**Set as stripe's secret and check again** also keeps the old key valid for a day. Switching off enforcement or selecting report mode releases held events when you check them again.
 
 :::Callout{tone="warning" title="A provider may send it again too"}
 A held webhook was answered `401`, so its provider may also send the same

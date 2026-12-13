@@ -1,17 +1,9 @@
 ---
 title: Environments and workspaces
-description: Keeping production and staging apart, switching between environments, who is in a workspace, and inviting a teammate.
+description: Separate staging from production and manage workspace members.
 ---
 
-A workspace holds environments and has members. An environment has its own
-ingest address, its own routing, and its own requests and deliveries:
-nothing is shared between two. Use one for production and another for
-staging, for instance.
-
-Your first sign-in gives you a workspace, `Personal`, with one environment,
-`production`.
-
-See [Plans and usage](/docs/plans-and-usage) for workspace limits and how deliveries count across environments.
+Your first workspace, **Personal**, starts with **production**. Create a separate environment for staging. Each has its own URL, routing and history. Members and [usage limits](/docs/plans-and-usage) belong to the workspace.
 
 ## Switching
 

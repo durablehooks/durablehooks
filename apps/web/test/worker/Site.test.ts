@@ -24,10 +24,20 @@ const bodyOf = (reply: Site.Reply): string => {
   return reply.body ?? "";
 };
 
+const docs = docsSite.navigation.flatMap((group) =>
+  group.pages.map((name) => {
+    const root = /^(blog|compare)\//.test(name) ? "" : "/docs";
+    return (root + "/" + name).replace(/\/index$/, "");
+  }),
+);
+
 const pages = [
   "/",
   "/start",
   "/pricing",
+  "/tools",
+  "/compare/hookdeck",
+  "/blog/replay",
   "/docs",
   "/docs/routing",
   "/docs/cli",
@@ -45,9 +55,9 @@ describe("pages", () => {
       );
       expect(reply.headers.etag).toMatch(/^"[0-9a-f]+"$/);
       expect(reply.headers["content-security-policy"]).toBe(
-        path.startsWith("/docs")
+        /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? Site.docsContentSecurityPolicy
-          : path === "/" || path === "/start"
+          : path === "/" || path === "/start" || path === "/tools"
             ? Site.quickstartContentSecurityPolicy
             : Site.contentSecurityPolicy,
       );
@@ -176,9 +186,6 @@ describe("for crawlers", () => {
       body.matchAll(/<loc>([^<]+)<\/loc>/g),
       (match) => match[1],
     );
-    const docs = docsSite.navigation.flatMap((group) =>
-      group.pages.map((name) => (name === "index" ? "/docs" : `/docs/${name}`)),
-    );
 
     expect(body.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(
       true,
@@ -187,7 +194,7 @@ describe("for crawlers", () => {
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     );
     expect(listed.sort()).toEqual(
-      ["/", "/start", "/pricing", "/privacy", "/terms", ...docs]
+      ["/", "/start", "/pricing", "/tools", "/privacy", "/terms", ...docs]
         .map((path) => `${origin}${path}`)
         .sort(),
     );
@@ -359,9 +366,7 @@ describe("for agents", () => {
 
   it("llms-full.txt is every docs page's Markdown, in reading order", () => {
     const body = bodyOf(get("/llms-full.txt"));
-    const docs = docsSite.navigation.flatMap((group) =>
-      group.pages.map((name) => (name === "index" ? "/docs" : `/docs/${name}`)),
-    );
+
     const starts = docs.map((path) =>
       body.indexOf(`---\n\nSource: ${path}\n\n# `),
     );
@@ -404,12 +409,12 @@ describe("the policy the docs are sent with", () => {
   });
 });
 
-it("allows the quickstart script without network access on both entry points", () => {
+it("allows local scripts without network access on quickstart and tools pages", () => {
   const policy = Site.contentSecurityPolicy.replace(
     "script-src 'none'",
     "script-src 'self'",
   );
-  for (const path of ["/", "/start"]) {
+  for (const path of ["/", "/start", "/tools"]) {
     const reply = get(path);
     expect(reply.headers["content-security-policy"]).toBe(policy);
     expect(

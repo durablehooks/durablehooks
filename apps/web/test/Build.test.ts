@@ -76,6 +76,8 @@ describe("the build", () => {
       "quickstart.js",
       "quickstart.js.map",
       "social.png",
+      "tools.js",
+      "tools.js.map",
       "webhook-flow.svg",
     ]);
     expect(read(web, "webhook-flow.svg")).toContain(

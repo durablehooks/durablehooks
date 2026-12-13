@@ -15,6 +15,8 @@ delivery, or [run the open-source stack yourself](SELFHOST.md).
 
 **[durablehooks.com](https://durablehooks.com)** · [Docs](https://durablehooks.com/docs) · [Quickstart](https://durablehooks.com/docs/quickstart)
 
+[Webhook tutorials](https://durablehooks.com/docs/guides) · [Test URL and signature verifier](https://durablehooks.com/tools) · [Set up with an agent](https://durablehooks.com/docs/guides/agents)
+
 ## Try a failed delivery
 
 With Node.js 22.18 or later and npm, run

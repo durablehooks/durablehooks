@@ -54,7 +54,7 @@ describe("with the site's origin", () => {
       expect(description).toHaveLength(1);
       expect(meta(head, "og:description")).toEqual(description);
       expect(meta(head, "og:type")).toEqual([
-        path.startsWith("/docs") ? "article" : "website",
+        /^\/(docs|blog|compare)(?:\/|$)/.test(path) ? "article" : "website",
       ]);
       expect(meta(head, "og:site_name")).toEqual(["Durablehooks"]);
       expect(meta(head, "twitter:card")).toEqual(["summary_large_image"]);

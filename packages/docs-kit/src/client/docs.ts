@@ -46,6 +46,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(
   ) {
     continue;
   }
+  const prompt = button.hasAttribute("data-agent-prompt");
   const label = button.textContent ?? "Copy";
   let reset: ReturnType<typeof setTimeout> | undefined;
   button.hidden = false;
@@ -59,8 +60,16 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(
       }, 1500);
     };
     navigator.clipboard.writeText(code.textContent ?? "").then(
-      () => show("Copied", "Copied the code"),
-      () => show("Not copied", "The code could not be copied"),
+      () => show("Copied", prompt ? "Copied the prompt" : "Copied the code"),
+      () => {
+        if (prompt) code.closest("details")?.setAttribute("open", "");
+        show(
+          "Not copied",
+          prompt
+            ? "Select the prompt to copy it manually"
+            : "The code could not be copied",
+        );
+      },
     );
   });
 }

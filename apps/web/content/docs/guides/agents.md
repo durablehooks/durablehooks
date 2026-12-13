@@ -1,0 +1,24 @@
+---
+title: Test webhooks with Claude Code or Codex
+description: Give a coding agent a local webhook task and check what it actually proved.
+---
+
+Open your project in your coding agent. Start with a test database and disable real email, payments and other external actions.
+
+## Give the agent a task
+
+```text [Agent prompt]
+Find the provider and webhook route in this project. Ask if either is ambiguous. Follow https://durablehooks.com/docs/local-development.md and use dh dev with a loopback URL. Load signingKeyFile privately. Use dh trigger with --dev for every test. For a signed provider, test a valid event, a tampered body and a duplicate. Use synthetic records only. Never print keys, use hosted credentials or contact customers. Report HTTP statuses, business changes and the commands I can repeat.
+```
+
+## Review the evidence
+
+| Test         | What to look for                      |
+| ------------ | ------------------------------------- |
+| Valid event  | 2xx and the intended database change  |
+| Changed body | A signature error and no change       |
+| Duplicate    | Two successes and one business action |
+
+A failing duplicate test usually needs a [stable operation key](/docs/guides/duplicates). If both signatures fail, start with the [provider guide](/docs/guides).
+
+The agent can also use `dh mcp --dev` after local setup. A passing local test leaves one last step. [Send a real sandbox event](/docs/quickstart) to check registration and the provider’s key.

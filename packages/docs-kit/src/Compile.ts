@@ -259,7 +259,7 @@ const isInternal = (basePath: string, url: string): boolean =>
 
 /** Every link of every page leads to a page, and a heading, that exist. */
 const checkLinks = Effect.fnUntraced(function* (
-  basePath: string,
+  roots: ReadonlyArray<string>,
   pages: ReadonlyArray<Parsed>,
 ) {
   const byPath = new Map(pages.map((page) => [page.path, page]));
@@ -277,7 +277,7 @@ const checkLinks = Effect.fnUntraced(function* (
           let fragment: string | undefined;
           if (url.startsWith("#")) {
             fragment = url.slice(1);
-          } else if (isInternal(basePath, url)) {
+          } else if (roots.some((root) => isInternal(root, url))) {
             const [beforeHash = "", hash] = url.split("#", 2);
             const path = beforeHash.split("?", 1)[0] ?? "";
             target = byPath.get(path);
@@ -371,6 +371,7 @@ export const compile = Effect.fn("DocsKit.compile")(function* (
     }
   }
 
+  const sections = site.rootSections ?? [];
   const addresses = new Map<string, string>();
   const parsed: Array<Parsed> = [];
   for (const { name, group } of listed) {
@@ -378,7 +379,10 @@ export const compile = Effect.fn("DocsKit.compile")(function* (
     if (source === undefined) {
       continue;
     }
-    const path = address(site.basePath, name);
+    const atRoot = sections.some(
+      (section) => name === section || name.startsWith(`${section}/`),
+    );
+    const path = address(atRoot ? "" : site.basePath, name);
     const other = addresses.get(path);
     if (other !== undefined) {
       return yield* fail(
@@ -392,7 +396,10 @@ export const compile = Effect.fn("DocsKit.compile")(function* (
     parsed.push(yield* parse({ ...source, name, path }, group));
   }
 
-  yield* checkLinks(site.basePath, parsed);
+  yield* checkLinks(
+    [site.basePath, ...sections.map((section) => `/${section}`)],
+    parsed,
+  );
 
   const linkTo = (page: Parsed | undefined): PageLink | null =>
     page === undefined ? null : { path: page.path, title: page.title };

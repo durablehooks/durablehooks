@@ -33,8 +33,15 @@ import {
 import { HtmlServer } from "@effect/ui/html";
 import { Effect, Option } from "effect";
 import * as Head from "../Head.ts";
+import { ToolsPage } from "./pages/ToolsPage.ts";
 import { PolicyPage } from "./pages/PolicyPage.ts";
-import { homeHead, pricingHead, startHead, policies } from "./Content.ts";
+import {
+  policies,
+  toolsHead,
+  homeHead,
+  pricingHead,
+  startHead,
+} from "./Content.ts";
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
@@ -262,6 +269,19 @@ export const render = (
         ),
       ),
     );
+    const tools = yield* HtmlServer.renderToHtml(
+      ToolsPage,
+      { links, signUpOpen },
+      options,
+    ).pipe(
+      Effect.flatMap(
+        finished(
+          "tools",
+          '<script defer src="/assets/tools.js"></script>',
+          metaTags({ path: "/tools", type: "website", ...toolsHead }, origin),
+        ),
+      ),
+    );
     const pricing = yield* HtmlServer.renderToHtml(
       PricingPage,
       { links, billing: settings.billing === true, signUpOpen },
@@ -333,12 +353,19 @@ export const render = (
       ["/", home],
       ["/start", start],
       ["/pricing", pricing],
+      ["/tools", tools],
       ...policyPages,
       ...docsPages,
     ]);
-    if (settings.analytics)
-      for (const [path, html] of pages)
+    const scripted = new Set(docsPages.map(([path]) => path));
+    if (settings.analytics) {
+      for (const [path, html] of pages) {
+        // The verifier accepts signing secrets. Keep its no-connect policy even with analytics enabled.
+        if (path === "/tools") continue;
         pages.set(path, html.replace("</head>", Head.analyticsTag + "</head>"));
+        scripted.add(path);
+      }
+    }
     return {
       pages,
       texts: new Map([
@@ -369,9 +396,7 @@ export const render = (
         onSome: (site) =>
           new Map([[sitemapPath, sitemap(site, Array.from(pages.keys()))]]),
       }),
-      scripted: new Set(
-        settings.analytics ? pages.keys() : docsPages.map(([path]) => path),
-      ),
+      scripted,
       notFound,
     };
   });
