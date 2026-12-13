@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { describe, plan } from "../src/Promotion.ts";
@@ -55,14 +55,18 @@ test("promotion redacts paths and binds approval to the exact target, file, miss
 test("loading a config that changes the selected API cannot redirect a confirmed write", async () => {
   const dir = await mkdtemp(join(tmpdir(), "dh-promotion-"));
   const writes: string[] = [];
+  const bodies: unknown[] = [];
   const serve = (name: string) =>
     Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
-      fetch(req) {
+      async fetch(req) {
         if (!new URL(req.url).pathname.endsWith("/routing"))
           return new Response(null, { status: 404 });
-        if (req.method === "PUT") writes.push(name);
+        if (req.method === "PUT") {
+          writes.push(name);
+          bodies.push(await req.json());
+        }
         return Response.json({
           version: 0,
           appliedAt: null,
@@ -118,6 +122,13 @@ test("loading a config that changes the selected API cannot redirect a confirmed
     );
     const applied = await run("--confirm", confirm);
     expect(writes).toEqual(["selected"]);
+    // An older API decodes a bare routing definition and must refuse this write.
+    expect(
+      Option.isNone(Schema.decodeUnknownOption(RoutingDefinition)(bodies[0])),
+    ).toBe(true);
+    expect(bodies).toEqual([
+      { expectedVersion: 0, definition: { destinations: {}, connections: [] } },
+    ]);
     expect(applied.err).not.toContain(other.url.origin);
   } finally {
     await rm(dir, { recursive: true, force: true });

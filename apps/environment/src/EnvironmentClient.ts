@@ -33,7 +33,7 @@ import type { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import type { RoutingWrite } from "@durablehooks/routing/domain/RoutingWrite";
 import type { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import type { SigningSecret } from "@durablehooks/signatures/domain/SigningSecret";
 import { Effect, Option, Predicate, Redacted, Schema } from "effect";
@@ -83,7 +83,7 @@ import {
   RequestsQueryWire,
   RequestWire,
   RevealedSecretWire,
-  RoutingDefinitionWire,
+  RoutingWriteWire,
   SecretSummariesWire,
   SecretSummaryWire,
   SettledHoursWire,
@@ -124,7 +124,7 @@ const encodeCountQuery = encode(CountQueryWire);
 const decodeJob = decode(DispatchJobWire);
 const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
-const encodeDefinition = encode(RoutingDefinitionWire);
+const encodeWrite = encode(RoutingWriteWire);
 const encodeConnect = encode(ConnectWire);
 const decodePresence = decode(PresenceWire);
 const decodeSince = decode(SinceWire);
@@ -365,16 +365,10 @@ export const make = <Stub extends EnvironmentStub>(
      * With `force`, even if it leaves out what was added one at a time,
      * which it then removes.
      */
-    applyRouting: (
-      definition: RoutingDefinition,
-      force = false,
-      expectedVersion?: number,
-    ) =>
-      encodeDefinition(definition).pipe(
+    applyRouting: (write: RoutingWrite, force = false) =>
+      encodeWrite(write).pipe(
         Effect.flatMap((wire) =>
-          reachable(
-            stub.applyRouting(environmentId, wire, force, expectedVersion),
-          ),
+          reachable(stub.applyRouting(environmentId, wire, force)),
         ),
         Effect.flatMap(decodeRouting),
       ),

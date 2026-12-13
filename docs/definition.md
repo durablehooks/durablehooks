@@ -25,7 +25,9 @@ For sending, `init send` writes a local subscriber
 configuration without changing a remote environment. With an active local
 handler, remote `dh apply` requires a preview and explicit confirmation bound
 to the target, routing version, proposed definition and force flag. Local
-signing material stays local. The API enforces the reviewed version on write.
+signing material stays local. The environment enforces the reviewed version on write.
+The API and object carry a reviewed definition inside a versioned request.
+An older peer cannot read it as an unconditional replacement.
 
 Start with an ordinary HTTP handler. A developer or their agent can send
 an example, inspect a failed attempt, fix the handler and replay the event

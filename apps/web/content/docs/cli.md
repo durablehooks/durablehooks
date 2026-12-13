@@ -279,6 +279,9 @@ Keep local signing keys on your machine. Preview again after setting secrets.
 
 Use the confirmation code only after reviewing the changes. Keep the same
 API, environment, file and flags. A change to routing invalidates the code.
+For self-hosting, update both the API and environment service before using
+confirmation. An older service rejects the reviewed request. If that happens,
+upgrade and preview again. Avoid retrying as a direct apply.
 If removal requires `--force`, include it during preview too. An active
 `dh dev` project requires confirmation for remote writes. Outside it, plain
 `dh apply` writes immediately. The doctor checks access, destinations and

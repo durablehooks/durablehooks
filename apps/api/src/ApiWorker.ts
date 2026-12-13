@@ -1040,18 +1040,19 @@ export default ApiWorker.make(
             .handle("apply", ({ params, query, payload }) =>
               onEnvironment(params, (object) =>
                 Effect.gen(function* () {
-                  yield* checked(payload);
+                  const definition =
+                    "expectedVersion" in payload ? payload.definition : payload;
+                  yield* checked(definition);
                   if (limits.enabled) {
                     const environment = yield* directory.get(
                       yield* caller,
                       params.environmentId,
                     );
-                    yield* limits.routing(environment.workspaceId, payload);
+                    yield* limits.routing(environment.workspaceId, definition);
                   }
                   return yield* object.applyRouting(
                     payload,
                     query.force === "true",
-                    query.expectedVersion,
                   );
                 }),
               ),

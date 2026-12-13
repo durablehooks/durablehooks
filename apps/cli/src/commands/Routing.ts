@@ -139,11 +139,11 @@ export const apply = Command.make(
     const ahead = yield* api.routing
       .apply({
         params: { environmentId },
-        query: {
-          ...(force ? { force: "true" as const } : {}),
-          expectedVersion,
-        },
-        payload: definition,
+        query: force ? { force: "true" } : {},
+        payload:
+          expectedVersion === undefined
+            ? definition
+            : { definition, expectedVersion },
       })
       .pipe(
         Effect.map(Option.some),
