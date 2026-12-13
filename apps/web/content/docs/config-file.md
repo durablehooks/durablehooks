@@ -26,6 +26,12 @@ export default defineConfig({
 });
 ```
 
+## Outgoing destinations
+
+A key such as `acme.billing` names the customer and endpoint, separated
+by a dot. Give it a URL and an `events` list of exact event types.
+Leave it out of `connections`. See [Send webhooks](/docs/sending).
+
 ## Sources
 
 `sources` is optional. Each key is a source's name, and says how that

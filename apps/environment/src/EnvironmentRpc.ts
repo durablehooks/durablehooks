@@ -27,6 +27,11 @@
  * asks for it to post (`AlertWebhookWire`), and on no other call. Every
  * other answer about alerts says its host and last four.
  */
+import type { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
+import type {
+  EventConflict,
+  Publication,
+} from "@durablehooks/routing/domain/Publication";
 import {
   AlertsKeyUnavailable,
   WebhookUnreadable,
@@ -273,6 +278,18 @@ export interface EnvironmentRpc {
    * and while they refuse held ones, one that would be held fails with
    * `HeldNotKept`; either stores and counts nothing (docs/billing.md).
    */
+  readonly publish: (
+    environmentId: EnvironmentId,
+    input: Publication,
+  ) => Call<
+    typeof ReceivedWire,
+    | EventConflict
+    | PayloadTooLarge
+    | EnvironmentPaused
+    | AllowanceReached
+    | HeldNotKept
+  >;
+
   readonly receive: (
     input: IncomingRequest,
   ) => Call<
@@ -499,6 +516,11 @@ export interface EnvironmentRpc {
    * destination there already is never changed (`DestinationExists`);
    * one not there needs a URL (`DestinationNotFound`).
    */
+  readonly subscribe: (
+    environmentId: EnvironmentId,
+    input: Subscription,
+    by: string,
+  ) => Call<typeof AppliedRoutingWire, DestinationExists>;
   readonly connectDestination: (
     environmentId: EnvironmentId,
     input: (typeof ConnectWire)["Encoded"],

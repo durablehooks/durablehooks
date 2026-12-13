@@ -125,7 +125,7 @@ export const footerLinks: ReadonlyArray<NavItem> = [
 
 /** The site's introduction, also used by answer engines. */
 export const tagline =
-  "Receive webhooks from any provider, forward them to your app and replay failed deliveries. Test locally with the open-source CLI.";
+  "Receive webhooks from any provider, send signed events to customers and replay failed deliveries. Test locally with the open-source CLI.";
 
 export const homeHead = {
   title: "Durablehooks · Webhook infrastructure you can count on",
@@ -135,13 +135,14 @@ export const homeHead = {
 export const hero = {
   headline: "Webhook infrastructure ",
   accent: "you can count on.",
-  lede: "Receive and forward webhooks with automatic retries and real-time delivery logs.",
+  lede: "Receive webhooks from any provider and send signed events to your customers. Track every attempt and replay failed deliveries.",
   illustration:
     "Webhook traffic flows from multiple senders through Durablehooks to different destinations.",
   start: { label: "Start receiving", link: "quickstart" },
   setup: { label: "Try the CLI", link: "local" },
   shortcuts: [
     { icon: "ArrowDownLeft", label: "Receive webhooks", link: "receive" },
+    { icon: "ArrowUpRight", label: "Send webhooks", link: "sending" },
     { icon: "Split", label: "Forward", link: "forward" },
     { icon: "ChartGantt", label: "Monitor", link: "monitor" },
     { icon: "Replay", label: "Replay", link: "deliver" },

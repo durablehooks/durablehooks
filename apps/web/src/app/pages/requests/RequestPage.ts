@@ -1608,7 +1608,11 @@ export const RequestPageNoDeps = Html.component({
           href(
             AppRoute.Connections({
               params: { environmentId },
-              search: { q: source ?? undefined },
+              search: {
+                q: source?.startsWith("@")
+                  ? source.slice(1) + "."
+                  : (source ?? undefined),
+              },
             }),
           ),
         )
@@ -1662,15 +1666,17 @@ export const RequestPageNoDeps = Html.component({
                   h.p
                     .class(cn("text-muted-foreground"))
                     .children(
-                      route.state === "waiting"
-                        ? "Routed once it passes a check."
-                        : source === null
-                          ? "Send it to a path that names a connected source."
-                          : [
-                              "Connect ",
-                              Code(h).children(source),
-                              ", then replay this request.",
-                            ],
+                      source?.startsWith("@")
+                        ? "No matching subscriptions. Check the recipient and event type, then publish with a new ID."
+                        : route.state === "waiting"
+                          ? "Routed once it passes a check."
+                          : source === null
+                            ? "Send it to a path that names a connected source."
+                            : [
+                                "Connect ",
+                                Code(h).children(source),
+                                ", then replay this request.",
+                              ],
                     ),
                   route.state === "idle" &&
                     h.div.class(cn("mt-3")).children(seeConnections),
@@ -1801,7 +1807,7 @@ export const RequestPageNoDeps = Html.component({
         const found = Words.findAttempt(timeline, choice.attemptId);
         return found === undefined ? null : attemptDetail(timeline, found);
       }
-      if (choice.step === "route") {
+      if (choice.step === "route" || request.source?.startsWith("@")) {
         return routeDetail(request, timeline);
       }
       return request.verification !== null
@@ -1818,17 +1824,21 @@ export const RequestPageNoDeps = Html.component({
       const replayingRequest =
         model.replayingRequest || h.isRunning(ReplayRequest);
 
-      const curl = CopyButton(h, {
-        key: "curl",
-        props: {
-          text: Curl.command(`${ingest}${path}`, request),
-          label: "Copy this request as a curl command",
-          caption: "Copy as cURL",
-        },
-      });
+      const outgoing = request.source?.startsWith("@");
+      const curl =
+        !outgoing &&
+        CopyButton(h, {
+          key: "curl",
+          props: {
+            text: Curl.command(`${ingest}${path}`, request),
+            label: "Copy this request as a curl command",
+            caption: "Copy as cURL",
+          },
+        });
       // A held request is checked again, never replayed: a replay would
       // deliver round the check, and the API refuses it.
       const replay =
+        !outgoing &&
         !request.held &&
         Button(h, {
           // Never the filled button: it sends again to every destination,
@@ -1846,6 +1856,7 @@ export const RequestPageNoDeps = Html.component({
       // A new test event from its source, with what was typed: never on a
       // request whose path names no source.
       const editAndSend =
+        !outgoing &&
         request.source !== null &&
         EditAndSend(h, {
           key: "edit-and-send",
@@ -1873,7 +1884,11 @@ export const RequestPageNoDeps = Html.component({
       // What it is, said once, under the title: its method and path when
       // the title is its event type, its size, and when it arrived. Only badge a source if the path does not already name it.
       const facts = [
-        eventType === null ? undefined : `${request.method} ${path}`,
+        outgoing
+          ? "Outgoing to " + request.source?.slice(1)
+          : eventType === null
+            ? undefined
+            : `${request.method} ${path}`,
         Format.bytes(request.body.byteLength),
         Format.moment(request.receivedAt),
       ]
@@ -2012,7 +2027,9 @@ export const RequestPageNoDeps = Html.component({
         h.div
           .key("received")
           .children(
-            h.h2.class(cn("mb-2 font-semibold")).children("Incoming request"),
+            h.h2
+              .class(cn("mb-2 font-semibold"))
+              .children(outgoing ? "Outgoing event" : "Incoming request"),
             received(request),
           ),
         cancelDialog,

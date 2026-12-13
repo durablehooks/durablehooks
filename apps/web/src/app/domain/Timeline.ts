@@ -314,6 +314,7 @@ export const routeLine = (stage: RouteStage, source: string | null): string => {
     return "Skipped";
   }
   if (stage.state === "idle") {
+    if (source?.startsWith("@")) return "No subscribers for " + source.slice(1);
     return source === null ? "No source" : `No connection for ${source}`;
   }
   const count = stage.destinations.length;

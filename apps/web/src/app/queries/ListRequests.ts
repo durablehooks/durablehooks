@@ -9,6 +9,7 @@
  * matched and says how far the search went (`searched`); a search the API
  * cannot read fails as `refused`, with its words.
  */
+import { RequestOrigin } from "@durablehooks/delivery/domain/RequestOrigin";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { RequestListPage } from "@durablehooks/api/Verdicts";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -37,6 +38,7 @@ export class ListRequests extends Query.Service<ListRequests>()(
     args: {
       environmentId: EnvironmentId,
       source: Schema.optional(Schema.String),
+      origin: Schema.optional(RequestOrigin),
       deliveries: Schema.optional(DeliveriesFilter),
       verification: Schema.optional(VerificationFilter),
       since: Since.Since,

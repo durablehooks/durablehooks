@@ -63,6 +63,7 @@ export type IncomingRequest = typeof IncomingRequest.Type;
 /** An incoming webhook, with where routing says it goes. */
 export const ReceiveRequestInput = Schema.Struct({
   ...IncomingRequest.fields,
+  publishKey: Schema.optionalKey(Schema.String),
   /**
    * The source the path names, or `null` when it names none. Like the
    * targets, it is the caller's reading of the request: this context keeps
@@ -101,6 +102,7 @@ export class Received extends Schema.Class<Received>(
   "@durablehooks/delivery/Received",
 )({
   request: ReceivedRequestSummary,
+  duplicate: Schema.optionalKey(Schema.Literals(["same", "conflict"])),
   /**
    * The deliveries created for it, one per target, in the targets' order.
    * None for a held request.
@@ -234,7 +236,7 @@ export class Requests extends Context.Service<
           return yield* new PayloadTooLarge({ size, limit: maxBodyBytes });
         }
 
-        const { targets, receivedAt: given, ...received } = input;
+        const { targets, publishKey, receivedAt: given, ...received } = input;
         const receivedAt = given ?? (yield* DateTime.now);
         const request = new ReceivedRequest({
           ...received,
@@ -282,7 +284,23 @@ export class Requests extends Context.Service<
           RequestReceived.of(request),
           ...deliveries.map((delivery) => DeliveryCreated.of(delivery)),
         ];
-        yield* repository.add(request, deliveries, events);
+        const previous = yield* repository.add(
+          request,
+          deliveries,
+          events,
+          publishKey,
+        );
+        if (previous) {
+          const body = previous.request.body;
+          const same =
+            body.length === request.body.length &&
+            body.every((byte, i) => byte === request.body[i]);
+          return new Received({
+            request: previous.request.summary,
+            deliveries: previous.deliveries,
+            duplicate: same ? "same" : "conflict",
+          });
+        }
 
         // The webhook is stored: from here on the sender must get a
         // success, so nothing that tells the senders may fail it.

@@ -2,5 +2,5 @@
  * test event. Origin does not say whether a signature was verified. */
 import { Schema } from "effect";
 
-export const RequestOrigin = Schema.Literals(["sender", "test"]);
+export const RequestOrigin = Schema.Literals(["sender", "test", "outgoing"]);
 export type RequestOrigin = typeof RequestOrigin.Type;

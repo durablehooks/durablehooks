@@ -223,7 +223,17 @@ export const routing = (
   const lines = [
     `Routing v${applied.version}, applied ${DateTime.formatIso(applied.appliedAt)}`,
   ];
-  if (applied.definition.connections.length === 0) {
+  for (const [name, destination] of Object.entries(
+    applied.definition.destinations,
+  )) {
+    if (destination.events)
+      lines.push(
+        "",
+        "Outgoing " + name + " · " + destination.events.join(", "),
+        "  -> " + destination.url,
+      );
+  }
+  if (applied.definition.connections.length === 0 && lines.length === 1) {
     lines.push("", "No connections: webhooks are stored, not delivered.");
   }
   for (const connection of applied.definition.connections) {

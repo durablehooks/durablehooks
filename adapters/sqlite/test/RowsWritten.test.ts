@@ -399,6 +399,7 @@ describe("Rows written", () => {
           "requests_failed_verification_source",
           "requests_held",
           "requests_held_source",
+          "requests_publish_key",
           "requests_source_id",
           "requests_unrouted",
           "sqlite_autoindex_requests_1",

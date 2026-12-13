@@ -117,24 +117,29 @@ interface Stage {
  * too, as a row of its own, when there is no lane to say how it stands.
  */
 const stagesOf = (timeline: TimelineData): ReadonlyArray<Stage> => {
+  const outgoing = timeline.request.source?.startsWith("@");
   const verify = Words.verifyOf(timeline);
   const route = Words.routeOf(timeline);
   const deliver = Words.deliverOf(timeline);
   return [
     {
       key: "received",
-      title: "Received",
+      title: outgoing ? "Published" : "Received",
       state: "done",
       word: null,
       choice: null,
     },
-    {
-      key: "verify",
-      title: "Verify",
-      state: verify.state,
-      word: Words.verifyWord(verify),
-      choice: { _tag: "Step", step: "verify" },
-    },
+    ...(outgoing
+      ? []
+      : [
+          {
+            key: "verify",
+            title: "Verify",
+            state: verify.state,
+            word: Words.verifyWord(verify),
+            choice: { _tag: "Step", step: "verify" },
+          } as const,
+        ]),
     {
       key: "route",
       title: "Route",
@@ -387,7 +392,7 @@ export const TimelineCard = <M, B extends View.Input<M, unknown> = never>(
     "received",
     timeline.request.receivedAt,
     "success",
-    `Received at ${Words.clockMillis(timeline.request.receivedAt)}`,
+    `${timeline.request.source?.startsWith("@") ? "Published" : "Received"} at ${Words.clockMillis(timeline.request.receivedAt)}`,
   );
 
   const verifyTrack = [
@@ -676,8 +681,11 @@ export const TimelineCard = <M, B extends View.Input<M, unknown> = never>(
       ),
   );
 
-  const [receivedStage, verifyStage, routeStage, deliverStage] =
-    stagesOf(timeline);
+  const stages = stagesOf(timeline);
+  const receivedStage = stages.find((stage) => stage.key === "received");
+  const verifyStage = stages.find((stage) => stage.key === "verify");
+  const routeStage = stages.find((stage) => stage.key === "route");
+  const deliverStage = stages.find((stage) => stage.key === "deliver");
 
   const grid = TrackScroller(h, { class: cn(wideOnly(options.narrow)) })
     .key("axis")

@@ -18,6 +18,8 @@
  * const page = yield* environment.listRequests({ limit: 50 })
  * ```
  */
+import type { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
+import type { Publication } from "@durablehooks/routing/domain/Publication";
 import type { CountDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryCount";
 import type { ListIssuesQuery } from "@durablehooks/delivery/application/IssuePage";
 import type { ListDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryPage";
@@ -220,6 +222,10 @@ export const make = <Stub extends EnvironmentStub>(
     );
 
   return {
+    publish: (input: Publication) =>
+      reachable(stub.publish(environmentId, input)).pipe(
+        Effect.flatMap(decodeReceived),
+      ),
     receive: (input: IncomingRequest) =>
       reachable(stub.receive(input)).pipe(Effect.flatMap(decodeReceived)),
 
@@ -368,6 +374,10 @@ export const make = <Stub extends EnvironmentStub>(
       ),
 
     /** Connects a source to a destination; `by` labels who asked. */
+    subscribe: (input: Subscription, by: string) =>
+      reachable(stub.subscribe(environmentId, input, by)).pipe(
+        Effect.flatMap(decodeRouting),
+      ),
     connectDestination: (input: (typeof ConnectWire)["Type"]) =>
       encodeConnect(input).pipe(
         Effect.flatMap((wire) =>

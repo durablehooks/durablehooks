@@ -26,7 +26,20 @@ export const SourceName = Name.pipe(Schema.brand("SourceName"));
 export type SourceName = typeof SourceName.Type;
 
 /** Where webhooks are sent on to. */
-export const DestinationName = Name.pipe(Schema.brand("DestinationName"));
+export const Recipient = Name.pipe(Schema.brand("Recipient"));
+export type Recipient = typeof Recipient.Type;
+export const Topic = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/),
+);
+
+// A dot cannot occur in an ingest source or a legacy destination. Keep
+// signing keys and historical deliveries scoped to one recipient forever.
+export const DestinationName = Schema.Union([
+  Name,
+  Schema.String.check(
+    Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,62}\.[a-z0-9][a-z0-9_-]{0,62}$/),
+  ),
+]).pipe(Schema.brand("DestinationName"));
 export type DestinationName = typeof DestinationName.Type;
 
 const decodeSourceName = Schema.decodeUnknownOption(SourceName);

@@ -58,7 +58,15 @@ export type SavedViewScreen = typeof SavedViewScreen.Type;
 export const searchKeys: Readonly<
   Record<SavedViewScreen, ReadonlyArray<string>>
 > = {
-  requests: ["source", "deliveries", "verification", "since", "columns", "q"],
+  requests: [
+    "source",
+    "origin",
+    "deliveries",
+    "verification",
+    "since",
+    "columns",
+    "q",
+  ],
   deliveries: ["status", "destination", "since"],
 };
 

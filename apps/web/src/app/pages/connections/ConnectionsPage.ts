@@ -875,6 +875,9 @@ export const ConnectionsPageNoDeps = Html.component({
       // which sources go there is the map's lines, and its health the
       // map's badge.
       const facts = [
+        destination?.events
+          ? "Outgoing · " + destination.events.join(", ")
+          : null,
         listen ? "via dh listen" : null,
         destination?.timeoutSeconds === undefined
           ? null
@@ -967,6 +970,7 @@ export const ConnectionsPageNoDeps = Html.component({
                         {
                           name,
                           url: destination.url,
+                          events: destination.events,
                           ...(destination.timeoutSeconds === undefined
                             ? {}
                             : { timeoutSeconds: destination.timeoutSeconds }),

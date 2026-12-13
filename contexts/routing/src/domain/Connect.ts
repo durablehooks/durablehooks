@@ -90,6 +90,13 @@ export const connect = (
     );
   }
   const name = request.destination;
+  if (name.includes("."))
+    return Result.fail(
+      new DestinationExists({
+        name,
+        message: "Choose an incoming destination without a dot.",
+      }),
+    );
   const existing = Object.hasOwn(definition.destinations, name)
     ? definition.destinations[name]
     : undefined;

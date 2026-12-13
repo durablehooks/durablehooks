@@ -20,6 +20,12 @@ tests set. The API, ingest and admin Workers all read that switch.
   is `GET /v1/sign-in` (`SignInGroup`, added after the middleware), which
   says how this deployment signs people in (`{ mail, passkeys }`) to a
   screen shown before anyone has.
+- **Sending.** Event publication and subscription creation both use
+  `Access.toEnvironment`. An API key belongs to the publishing application.
+  Never give it to an endpoint owner. Recipient identifiers partition
+  subscriptions and idempotency within that environment. Only a destination
+  signing secret is shared with its receiver. Public ingest cannot name the
+  reserved outgoing origin or attach to a recipient endpoint.
 - **Provider connections.** The dashboard, CLI and MCP can request a
   ten-minute approval link for an accessible environment. A session link
   belongs to its user. A key holder can propose a connection but cannot

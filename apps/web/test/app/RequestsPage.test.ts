@@ -67,6 +67,31 @@ const open = (
   );
 
 describe("RequestsPage", () => {
+  it.effect("outgoing events show the recipient and no-match outcome", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ origin: "outgoing" });
+      s.loaded("routing", routing).loaded("page", {
+        items: [
+          request(1, {
+            source: "@acme",
+            path: "/@acme",
+            eventType: "invoice.paid",
+            deliveries: { pending: 0, failed: 0, delivered: 0 },
+          }),
+        ],
+        next: null,
+      });
+      expect(chip(s, "origin")?.value).toBe("outgoing");
+      expect(chip(s, "source")?.choices).toContainEqual({
+        label: "To acme",
+        value: "@acme",
+      });
+      s.expect(Locator.text("No subscribers")).toExist();
+      s.expect(Locator.attr("data-slot", "row-meta")).toHaveText(
+        /Outgoing to acme/,
+      );
+    }),
+  );
   it.effect(
     "changing activity views keeps the time and trace but drops request-only filters",
     () =>
@@ -100,6 +125,7 @@ describe("RequestsPage", () => {
 
         s.expect(HtmlLocator.role("group", { name: "Filters" })).toExist();
         expect(chipLabels(s)).toEqual([
+          "Origin",
           "Source",
           "Verification",
           "Outcome",
@@ -355,7 +381,7 @@ describe("RequestsPage", () => {
           .expect(HtmlLocator.role("link", { name: "Deliveries" }))
           .toHaveAttribute("href", `/env/${environmentId}/deliveries`);
         fresh
-          .expect(HtmlLocator.role("link", { name: "Received" }))
+          .expect(HtmlLocator.role("link", { name: "Events" }))
           .toHaveAttribute("aria-current", "page");
         fresh
           .expect(Locator.attr("data-slot", "cli"))
@@ -469,7 +495,7 @@ describe("RequestsPage", () => {
         // Narrow (a phone, or a request open beside the list), the first
         // cell holds the row: the other cells and their heads are hidden,
         // and the stacked copy shows instead, so a reader meets each once.
-        for (const name of ["action", "Status", "Received"]) {
+        for (const name of ["action", "Status", "Time"]) {
           s.expect(HtmlLocator.role("columnheader", { name })).toHaveAttribute(
             "class",
             /@max-2xl:hidden/,

@@ -375,7 +375,7 @@ describe("unknownKeys", () => {
 
     expect(found.map((each) => each.message)).toEqual([
       '"source" is not a key routing takes. It takes destinations, connections, sources.',
-      'destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, timeoutSeconds, retries, via.',
+      'destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, events, timeoutSeconds, retries, via.',
       'connections[0]: "via" is not a key a connection takes. It takes source, destination.',
       'sources.github: "mode" is not a key a source takes. It takes verify.',
     ]);
@@ -406,4 +406,33 @@ describe("sourceOf", () => {
     expect(Option.isNone(sourceOf("/"))).toBe(true);
     expect(Option.isNone(sourceOf("/Not A Name/x"))).toBe(true);
   });
+});
+
+test("outgoing endpoints cannot be reached from ingest or carry Slack credentials", () => {
+  const url = "https://example.com/in";
+  const subscription = { url, events: ["invoice.paid"] };
+  const routing = (destination: unknown) => ({
+    destinations: { "acme.billing": destination },
+    connections: [],
+  });
+  expect(decode(routing(subscription)).targetsFor(stripe)).toEqual([]);
+  expect(() =>
+    decode({
+      ...routing(subscription),
+      connections: [{ source: "stripe", destination: "acme.billing" }],
+    }),
+  ).toThrow();
+  for (const invalid of [
+    { url },
+    { ...subscription, events: [] },
+    { ...subscription, via: "listen" },
+    { ...subscription, url: "http://customer.example.org/receive" },
+    { ...subscription, url: url + "?token=value" },
+    { ...subscription, url: "https://hooks.slack.com/services/example" },
+  ]) {
+    expect(() => decode(routing(invalid))).toThrow();
+  }
+  expect(() =>
+    decode({ destinations: { app: subscription }, connections: [] }),
+  ).toThrow();
 });

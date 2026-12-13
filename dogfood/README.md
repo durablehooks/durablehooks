@@ -198,3 +198,5 @@ crash after Slack accepts a post can cause a duplicate. Slack can still
 deliver an in-flight message out of order. A recovery that arrives before
 its failure is skipped and can be replayed after the failure posts. Use
 this for notifications only.
+
+See [the outbound migration](sending.md) for a separate local GitHub and Polar Sandbox rehearsal with an isolated Slack API.

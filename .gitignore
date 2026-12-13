@@ -26,3 +26,6 @@ node_modules
 
 # Local browser reports, screen captures and traces.
 .e2e/
+
+# Private dogfood notification ledger and SQLite sidecars.
+notifications.sqlite*

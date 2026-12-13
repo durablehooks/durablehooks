@@ -4,6 +4,12 @@
  * derived from it, and its OpenAPI document comes from it too. A capability
  * that is not here does not exist for clients.
  */
+import {
+  EventConflict,
+  Publication,
+} from "@durablehooks/routing/domain/Publication";
+import { AllowanceReached } from "@durablehooks/delivery/application/AllowanceReached";
+import { HeldNotKept } from "@durablehooks/delivery/application/HeldNotKept";
 import { NothingToAlert } from "@durablehooks/alerts/application/NothingToAlert";
 import { Channel } from "@durablehooks/alerts/domain/AlertSettings";
 import { InvalidWebhookUrl } from "@durablehooks/alerts/domain/WebhookUrl";
@@ -52,7 +58,10 @@ import {
   DestinationName,
   SourceName,
 } from "@durablehooks/routing/domain/Names";
-import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import {
+  RoutingDefinition,
+  Subscription,
+} from "@durablehooks/routing/domain/RoutingDefinition";
 import { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
 import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
@@ -509,6 +518,27 @@ export class KeysGroup extends HttpApiGroup.make("keys")
 
 export class RequestsGroup extends HttpApiGroup.make("requests")
   .add(
+    HttpApiEndpoint.post("publish", "/environments/:environmentId/events", {
+      params: { environmentId: EnvironmentId },
+      payload: Publication,
+      success: Schema.Struct({
+        id: RequestId,
+        duplicate: Schema.Boolean,
+        deliveries: Schema.Array(DeliveryId),
+      }),
+      error: [
+        EventConflict.pipe(HttpApiSchema.status(409)),
+        EnvironmentPaused.pipe(HttpApiSchema.status(409)),
+        AllowanceReached.pipe(HttpApiSchema.status(429)),
+        HeldNotKept.pipe(HttpApiSchema.status(429)),
+        PayloadTooLarge.pipe(HttpApiSchema.status(413)),
+        ...refused,
+      ],
+    }).annotateMerge(
+      summary(
+        "Publish one event to a recipient's subscribed destinations. Reuse its ID to retry safely.",
+      ),
+    ),
     HttpApiEndpoint.get("list", "/environments/:environmentId/requests", {
       params: { environmentId: EnvironmentId },
       query: {
@@ -968,6 +998,27 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
     ).annotateMerge(
       summary(
         "Connect a verified provider source. Supply a one-use token to register its webhook automatically",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "subscribe",
+      "/environments/:environmentId/subscriptions",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: Subscription,
+        success: Schema.Struct({
+          destination: DestinationName,
+          version: Schema.Int,
+        }),
+        error: [
+          InvalidDestination.pipe(HttpApiSchema.status(400)),
+          DestinationExists.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Add a recipient endpoint without changing other subscriptions or connections",
       ),
     ),
     HttpApiEndpoint.post(

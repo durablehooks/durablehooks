@@ -190,6 +190,11 @@
  * with `DURABLEHOOKS_RETENTION_DAYS`: a value that is not a whole number of
  * days, at least 1, stops the stack being built.
  */
+import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
+import {
+  EventConflict,
+  Publication,
+} from "@durablehooks/routing/domain/Publication";
 import * as Sources from "@durablehooks/api/Sources";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
@@ -820,6 +825,7 @@ export const make = (options: Options) =>
       webSocketError: (_socket: Socket, _error: unknown) => Effect.void,
       alarm: () => alarm.clear,
       presence: () => gone,
+      publish: (_environmentId: unknown, _input: unknown) => gone,
       receive: (_input: unknown) => gone,
       verifyRequest: (_environmentId: unknown, _id: unknown, _by: unknown) =>
         gone,
@@ -873,6 +879,8 @@ export const make = (options: Options) =>
         _force: unknown,
       ) => gone,
       connectDestination: (_environmentId: unknown, _input: unknown) => gone,
+      subscribe: (_environmentId: unknown, _input: unknown, _by: unknown) =>
+        gone,
       getRouting: () => gone,
       pause: () => gone,
       resume: () => gone,
@@ -1699,6 +1707,49 @@ export const make = (options: Options) =>
             Effect.flatMap(encodeMeterHours),
           ),
         ),
+      publish: (environmentId: unknown, input: unknown) =>
+        published(
+          refuseIfPurged(
+            Effect.gen(function* () {
+              const id = yield* ownId(
+                yield* decodeEnvironmentId(environmentId),
+              );
+              const event = yield* decode(Publication)(input);
+              const { definition } = yield* routing.current;
+              const received = yield* requests.receive({
+                environmentId: id,
+                method: "POST",
+                path: "/@" + event.recipient,
+                query: "",
+                source: "@" + event.recipient,
+                publishKey: JSON.stringify([event.recipient, event.id]),
+                headers: { "content-type": "application/json" },
+                body: new TextEncoder().encode(
+                  JSON.stringify({
+                    id: event.id,
+                    type: event.type,
+                    data: event.data,
+                  }),
+                ),
+                targets: definition
+                  .subscribers(event.recipient, event.type)
+                  .map(deliveryTarget),
+                verification: null,
+                test: false,
+              });
+              if (received.duplicate === "conflict")
+                return yield* new EventConflict({
+                  message:
+                    "This recipient already has a different event with that ID.",
+                });
+              if (!received.duplicate) {
+                yield* counted;
+                yield* pruning.checkSize;
+              }
+              return yield* encodeReceived(received);
+            }),
+          ),
+        ),
       receive: (input: unknown) =>
         published(
           refuseIfPurged(
@@ -2046,6 +2097,23 @@ export const make = (options: Options) =>
               Effect.flatMap(routing.apply),
               Effect.flatMap(encodeRouting),
             ),
+          ),
+        ),
+      subscribe: (environmentId: unknown, input: unknown, by: unknown) =>
+        published(
+          refuseIfPurged(
+            Effect.gen(function* () {
+              const id = yield* ownId(
+                yield* decodeEnvironmentId(environmentId),
+              );
+              return yield* encodeRouting(
+                yield* routing.subscribe(
+                  id,
+                  yield* decode(Subscription)(input),
+                  yield* decodeText(by),
+                ),
+              );
+            }),
           ),
         ),
       connectDestination: (environmentId: unknown, input: unknown) =>

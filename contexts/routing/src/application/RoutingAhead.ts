@@ -26,6 +26,7 @@ export class RoutingAhead extends Schema.TaggedError<RoutingAhead>()(
       Schema.Struct({
         name: Schema.String,
         url: Schema.String,
+        events: Schema.optional(Schema.Array(Schema.String)),
         via: Schema.Literals(["dispatch", "listen"]),
       }),
     ),
