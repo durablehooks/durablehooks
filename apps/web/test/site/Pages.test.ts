@@ -265,6 +265,28 @@ describe("sign-up", () => {
   const headerOf = (body: string) =>
     /<header[\s\S]*?<\/header>/.exec(body)?.[0] ?? "";
 
+  /**
+   * The text of a rendered document, each text node joined by `separator`.
+   * Bun's HTML parser reads it, so a `>` in an attribute or a comment is
+   * not taken for text, as stripping tags with a pattern would.
+   */
+  const textOf = (html: string, separator: string) => {
+    const nodes: Array<string> = [];
+    let node = "";
+    new HTMLRewriter()
+      .onDocument({
+        text(chunk) {
+          node += chunk.text;
+          if (chunk.lastInTextNode) {
+            nodes.push(node);
+            node = "";
+          }
+        },
+      })
+      .transform(html);
+    return nodes.join(separator);
+  };
+
   for (const [name, page] of pages) {
     it.effect(
       `${name} offers Sign up in its header where anyone may sign up`,
@@ -320,7 +342,7 @@ describe("sign-up", () => {
   test("open, the home page still starts with the local demo, which needs no account", () => {
     const body = open.pages.get("/") ?? "";
     const main = body.slice(body.indexOf("<main"));
-    const text = main.replace(/<[^>]+>/g, "");
+    const text = textOf(main, "");
 
     expect(main.indexOf("Try it locally")).toBeGreaterThan(0);
     expect(main.indexOf("Try it locally")).toBeLessThan(
@@ -334,7 +356,7 @@ describe("sign-up", () => {
 
   test("no page says sign-up needs an invitation, nor that it is open", () => {
     for (const [path, body] of [...documents, ...openDocuments]) {
-      const text = body.replace(/<[^>]+>/g, " ").toLowerCase();
+      const text = textOf(body, " ").toLowerCase();
       for (const claim of [
         "invited email",
         "requires an invitation",
