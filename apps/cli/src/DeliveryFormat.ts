@@ -9,7 +9,7 @@ import {
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { DateTime } from "effect";
-import { bodyText } from "./RequestFormat.ts";
+import { excerptText } from "./AttemptFormat.ts";
 
 /**
  * Whether a delivery is waiting for a retry: pending, with a failed attempt
@@ -184,7 +184,7 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
       `attempt ${attempt.number}  ${DateTime.formatIso(attempt.startedAt)}  ${attempt.durationMillis}ms  ${outcomeText(attempt.outcome)}${elsewhere}`,
     );
     if (attempt.outcome._tag === "Responded") {
-      lines.push(bodyText(attempt.outcome.bodyExcerpt));
+      lines.push(excerptText(attempt.outcome.bodyExcerpt));
     }
   }
   const last = attempts.at(-1);

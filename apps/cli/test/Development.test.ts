@@ -1,16 +1,59 @@
 /** A customer outside the checkout can test a handler with no account or provider. */
 import { expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { Schema } from "effect";
 import { Summary } from "../src/Development.ts";
 import { createHmac } from "node:crypto";
 
-test("isolated projects simulate, fail, inspect and replay the same signed event", async () => {
+/** Run dh from source in a directory, with a private config directory and
+ * a hosted API that records whether anything reached it. */
+const cli =
+  (config: string, hosted: string) =>
+  async (cwd: string, args: ReadonlyArray<string>, input?: string) => {
+    const child = Bun.spawn(
+      [process.execPath, resolve(import.meta.dir, "../src/main.ts"), ...args],
+      {
+        cwd,
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          DURABLEHOOKS_CONFIG_DIR: config,
+          DURABLEHOOKS_HOSTED_API_URL: hosted,
+          DURABLEHOOKS_API_KEY: "ambient-key",
+          DURABLEHOOKS_NO_UPDATE_CHECK: "1",
+        },
+        stdin: input === undefined ? "ignore" : Buffer.from(input),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(out + err).not.toContain("whsec_");
+    return { code, out, err };
+  };
+
+// Keep each journey's processes and traffic independent. In particular,
+// routing errors cannot consume the 500 used to prove signed replay.
+const project = async (failFirst = false) => {
   const base = await mkdtemp(join(tmpdir(), "dh-dev-"));
   const root = join(base, "app");
-  await mkdir(root);
+  const other = join(base, "other");
+  const nested = join(root, "nested");
+  const sub = join(other, "sub");
+  await mkdir(nested, { recursive: true });
+  await mkdir(sub, { recursive: true });
   const seen: {
     id: string | null;
     body: string;
@@ -29,201 +72,541 @@ test("isolated projects simulate, fail, inspect and replay the same signed event
         time: h.get("webhook-timestamp"),
       });
       return new Response("private customer data", {
-        status: seen.length === 1 ? 500 : 200,
+        status: failFirst && seen.length === 1 ? 500 : 200,
       });
     },
   });
+
+  const command = cli(join(base, "config"), "http://127.0.0.1:1");
   const run = async (cwd: string, ...args: string[]) => {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        resolve(import.meta.dir, "../src/main.ts"),
-        ...args,
-        "--json",
-      ],
-      {
-        cwd,
-        env: {
-          PATH: process.env["PATH"] ?? "",
-          DURABLEHOOKS_API_KEY: "ambient-key",
-          DURABLEHOOKS_CONFIG_DIR: root,
-          DURABLEHOOKS_HOSTED_API_URL: "http://127.0.0.1:1",
-          DURABLEHOOKS_NO_UPDATE_CHECK: "1",
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [out, err, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    expect(out + err).not.toContain("private customer data");
-    expect(out + err).not.toContain("whsec_");
-    return { code, out, err };
+    const result = await command(cwd, [...args, "--json"]);
+    expect(result.out + result.err).not.toContain("private customer data");
+    return result;
   };
   const ok = async (...args: Parameters<typeof run>) => {
     const r = await run(...args);
     expect(r.code, r.err).toBe(0);
     return r.out;
   };
-  try {
-    const other = join(base, "other");
-    await mkdir(other);
-    expect((await run(root, "dev", "--to", "https://example.org")).code).toBe(
-      1,
-    );
-    const session = Schema.decodeUnknownSync(
-      Schema.fromJsonString(Schema.Struct({ signingKeyFile: Schema.String })),
-    )(await ok(root, "dev", "polar", "--to", server.url.href));
-    const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
-    expect(await ok(root, "dev")).toContain(session.signingKeyFile);
-    const misplaced = await run(
-      other,
+
+  return {
+    root,
+    other,
+    nested,
+    sub,
+    seen,
+    server,
+    run,
+    ok,
+    async [Symbol.asyncDispose]() {
+      await server.stop(true);
+      await rm(base, { recursive: true, force: true });
+    },
+  };
+};
+
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
+
+test("nested folders find their own project and conflicting targets never send", async () => {
+  await using app = await project();
+  const { root, other, nested, run, ok, server, seen } = app;
+  expect((await run(root, "dev", "--to", "https://example.org")).code).toBe(1);
+  const session = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Struct({ signingKeyFile: Schema.String })),
+  )(await ok(root, "dev", "polar", "--to", server.url.href));
+  expect(await ok(root, "dev")).toContain(session.signingKeyFile);
+  const misplaced = await run(
+    other,
+    "trigger",
+    "polar",
+    "subscription.created",
+    "--dev",
+  );
+  expect(misplaced.code).toBe(1);
+  expect(misplaced.err).toContain("Run dh dev");
+  expect(
+    (await run(root, "trigger", "--dev", "--hosted", "--data", "{}")).code,
+  ).toBe(1);
+
+  expect(await ok(nested, "dev")).toContain(session.signingKeyFile);
+  for (const target of [
+    ["-e", "env_00000000000000000000000000"],
+    ["--api-url", "http://127.0.0.1:1"],
+  ]) {
+    const conflict = await run(
+      nested,
       "trigger",
       "polar",
-      "subscription.created",
-      "--dev",
+      ...target,
+      "--data",
+      "{}",
     );
-    expect(misplaced.code).toBe(1);
-    expect(misplaced.err).toContain("Run dh dev");
-    expect(
-      (await run(root, "trigger", "--dev", "--hosted", "--data", "{}")).code,
-    ).toBe(1);
-    const nested = join(root, "nested");
-    await mkdir(nested);
-    expect(await ok(nested, "dev")).toContain(session.signingKeyFile);
-    for (const target of [
-      ["-e", "env_00000000000000000000000000"],
-      ["--api-url", "http://127.0.0.1:1"],
+    expect(conflict.err).toContain("--hosted");
+    expect(conflict.err).toContain("--dev");
+    expect(conflict.code).toBe(1);
+  }
+  expect(seen).toHaveLength(0);
+  expect(
+    (await run(nested, "trigger", "--wait", "--data", "{}")).err,
+  ).toContain("--wait");
+  expect(
+    (await run(other, "trigger", "polar", "--hosted", "--repeat", "2")).err,
+  ).toContain("--repeat");
+
+  expect(seen).toHaveLength(0);
+}, 30000);
+
+test("isolated projects simulate, fail, inspect and replay the same signed event", async () => {
+  await using app = await project(true);
+  const { root, other, nested, run, ok, server, seen } = app;
+  const session = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Struct({ signingKeyFile: Schema.String })),
+  )(await ok(root, "dev", "polar", "--to", server.url.href));
+  const first = await run(nested, "trigger", "polar", "subscription.created");
+  expect(first.code).toBe(1);
+  const delivery = decode(first.out);
+  expect(delivery.attempts[0]?.status).toBe(500);
+  expect((await run(other, "inspect", "latest")).code).toBe(1);
+  const replayed = decode(await ok(root, "replay", delivery.id));
+  expect(replayed.attempts.map((a) => a.status)).toEqual([500, 200]);
+  expect(seen[0]?.body).toBe(seen[1]?.body);
+  expect(seen[0]?.id).toBe(seen[1]?.id);
+  const key = (await readFile(session.signingKeyFile, "utf8")).trim().slice(6);
+  const signed = seen[0]!;
+  expect(signed.signature).toBe(
+    "v1," +
+      createHmac("sha256", Buffer.from(key, "base64"))
+        .update([signed.id, signed.time, signed.body].join("."))
+        .digest("base64"),
+  );
+  await ok(root, "scenario", "polar", "subscription-lifecycle");
+  const resource = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({ data: Schema.Struct({ id: Schema.String }) }),
+    ),
+  );
+  const lifecycle = seen.slice(2).map((s) => resource(s.body).data.id);
+  expect(lifecycle.length).toBeGreaterThan(2);
+  expect(new Set(lifecycle).size).toBe(1);
+}, 30000);
+
+const addFixture = async (other: string) => {
+  const folder = join(other, ".durablehooks/fixtures/books");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "paid.json"), '{"amount":12}');
+
+  return folder;
+};
+
+test("project fixtures repeat, mask and stay apart from another project's history", async () => {
+  await using app = await project();
+  const { root, other, sub, run, ok, server, seen } = app;
+  await ok(root, "dev", "polar", "--to", server.url.href);
+  await ok(root, "trigger", "polar", "subscription.created", "--dev");
+  await ok(other, "dev", "books", "--to", server.url.href);
+  const folder = await addFixture(other);
+  const repeated = decode(
+    await ok(sub, "trigger", "books", "paid", "--repeat", "2"),
+  );
+  expect(repeated.attempts).toHaveLength(2);
+  expect(decode(await ok(sub, "inspect", repeated.id)).attempts).toEqual(
+    repeated.attempts,
+  );
+  expect(seen.at(-1)?.body).toBe('{"amount":12}');
+  expect(seen.at(-1)?.body).toBe(seen.at(-2)?.body);
+  expect(String(decode(await ok(other, "inspect", "latest")).source)).toBe(
+    "books",
+  );
+  expect(String(decode(await ok(root, "inspect", "latest")).source)).toBe(
+    "polar",
+  );
+  await ok(sub, "fixtures", "save", "latest", "--name", "copy");
+  expect(JSON.parse(await readFile(join(folder, "copy.json"), "utf8"))).toEqual(
+    { amount: 0 },
+  );
+  expect(
+    (
+      await run(
+        other,
+        "fixtures",
+        "save",
+        "latest",
+        "--name",
+        "copy",
+        "--reviewed",
+      )
+    ).code,
+  ).toBe(1);
+  expect(await ok(other, "events", "shopify")).toContain("orders/paid");
+  expect(await ok(other, "example", "shopify", "orders/paid")).toContain(
+    "financial_status",
+  );
+  expect((await run(other, "example", "books", "../books/paid")).code).toBe(1);
+}, 30000);
+
+test("examples work with destination signatures, source aliases and project files", async () => {
+  await using app = await project();
+  const { other, sub, server, seen, ok, run } = app;
+  await addFixture(other);
+  // A new handler using the destination secret still receives the provider's event.
+  await ok(
+    other,
+    "dev",
+    "github",
+    "--as",
+    "standard-webhooks",
+    "--to",
+    server.url.href,
+  );
+  expect(await ok(sub, "events", "github")).toContain("push");
+  expect(await ok(sub, "example", "github", "push")).toContain("repository");
+  await ok(sub, "trigger", "github", "push", "--dev");
+  expect(seen.at(-1)?.signature).toStartWith("v1,");
+  expect(seen.at(-1)?.body).toContain("repository");
+  // A project can name a source after its purpose, just like managed setup.
+  await ok(other, "dev", "books", "--as", "polar", "--to", server.url.href);
+  const events = await ok(sub, "events", "books");
+  expect(events).toContain("subscription.active");
+  expect(events).toContain("paid");
+  expect(await ok(sub, "example", "books", "subscription.active")).toContain(
+    "subscription.active",
+  );
+  const invoice = decode(
+    await ok(sub, "trigger", "books", "subscription.active", "--dev"),
+  );
+  expect(String(invoice.source)).toBe("books");
+  expect(seen.at(-1)?.signature).toStartWith("v1,");
+  await ok(other, "scenario", "books", "subscription-lifecycle");
+  expect(seen.at(-1)?.body).toContain("subscription.revoked");
+  await ok(other, "dev", "--stop");
+  expect((await run(other, "inspect", "latest")).code).toBe(1);
+}, 30000);
+
+test("pasting each setup export keeps the previous signing keys, including aliases", async () => {
+  const base = await mkdtemp(join(tmpdir(), "dh-key-names-"));
+  const run = cli(join(base, "config"), "http://127.0.0.1:1");
+  const exportsOf = async (...args: string[]) => {
+    const { code, out, err } = await run(base, ["dev", ...args]);
+    expect(code, err).toBe(0);
+    return out.split("\n").filter((line) => line.startsWith("export "));
+  };
+  try {
+    const setup = (source: string) =>
+      exportsOf(source, "--as", "stripe", "--to", "localhost:3000/" + source);
+    const lines: string[] = [];
+    for (const source of [
+      "billing",
+      "stripe",
+      "corp-sales",
+      "corp_sales",
+      "3",
     ]) {
-      const conflict = await run(
-        nested,
+      const added = await setup(source);
+      expect(added).toHaveLength(1);
+      lines.push(...added);
+    }
+    const variables = lines.map((line) => line.split("=")[0]);
+    expect(new Set(variables).size).toBe(lines.length);
+    for (const name of variables)
+      expect(name).toMatch(/^export [A-Z_][A-Z0-9_]*$/);
+    expect(await exportsOf()).toEqual(lines);
+    expect(await setup("stripe")).toEqual(lines.slice(1, 2));
+    expect(await exportsOf()).toEqual(lines);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("two sources in one project keep their own handlers, keys and replays", async () => {
+  const base = await mkdtemp(join(tmpdir(), "dh-dev-targets-"));
+  const root = join(base, "app");
+  const nested = join(root, "packages", "api");
+  await mkdir(nested, { recursive: true });
+  const config = join(base, "config");
+  const seen: { path: string; headers: Headers }[] = [];
+  const handler = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      seen.push({
+        path: new URL(request.url).pathname,
+        headers: request.headers,
+      });
+      return new Response(null, { status: 204 });
+    },
+  });
+  const hostedCalls: string[] = [];
+  const hosted = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      hostedCalls.push(new URL(request.url).pathname);
+      return new Response("{}", { status: 500 });
+    },
+  });
+  const dh = cli(config, hosted.url.href);
+  const ok = async (cwd: string, ...args: string[]) => {
+    const r = await dh(cwd, [...args, "--json"]);
+    expect(r.code, r.err).toBe(0);
+    return r.out;
+  };
+  const fails = async (cwd: string, ...args: string[]) => {
+    const r = await dh(cwd, args);
+    expect(r.code, r.out).toBe(1);
+    return r.err;
+  };
+  const address = "localhost:" + handler.port;
+  const Targets = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        source: Schema.optional(Schema.String),
+        targets: Schema.Array(
+          Schema.Struct({
+            source: Schema.String,
+            to: Schema.String,
+            preset: Schema.NullOr(Schema.String),
+            signingKeyFile: Schema.NullOr(Schema.String),
+            signingKey: Schema.String,
+          }),
+        ),
+      }),
+    ),
+  );
+  const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Summary));
+  const sessionFile = async () => {
+    const [folder] = await readdir(join(config, "development"));
+    return join(config, "development", folder ?? "", "session.json");
+  };
+  try {
+    // Started together, as two agents would: both targets are kept.
+    await Promise.all([
+      ok(root, "dev", "stripe", "--to", address + "/stripe"),
+      ok(
+        root,
+        "dev",
+        "analytics",
+        "--as",
+        "standard-webhooks",
+        "--to",
+        address + "/analytics",
+      ),
+    ]);
+    const both = Targets(await ok(nested, "dev"));
+    expect(both.source).toBeUndefined();
+    expect(both.targets.map((t) => [t.source, t.signingKey]).sort()).toEqual([
+      ["analytics", "ready"],
+      ["stripe", "ready"],
+    ]);
+    const human = (await dh(root, ["dev"])).out;
+    expect(human).toContain("export STRIPE_WEBHOOK_SECRET=");
+    expect(human).toContain("export DURABLEHOOKS_SIGNING_SECRET=");
+    expect(human).toContain("dh dev --stop");
+
+    const stripe = decode(
+      await ok(nested, "trigger", "stripe", "invoice.paid", "--dev"),
+    );
+    expect(seen.at(-1)?.path).toBe("/stripe");
+    expect(seen.at(-1)?.headers.get("stripe-signature")).toStartWith("t=");
+    // Adding a third target from a subdirectory joins the project.
+    await ok(nested, "dev", "books", "--to", address + "/books");
+    expect(Targets(await ok(root, "dev")).targets).toHaveLength(3);
+    const analytics = decode(
+      await ok(root, "trigger", "analytics", "--data", '{"a":1}'),
+    );
+    expect(seen.at(-1)?.path).toBe("/analytics");
+    expect(seen.at(-1)?.headers.get("webhook-signature")).toStartWith("v1,");
+    // The first source's delivery still replays after the others were added.
+    expect(decode(await ok(root, "replay", stripe.id)).attempts).toHaveLength(
+      2,
+    );
+    expect(seen.at(-1)?.path).toBe("/stripe");
+    expect(String(decode(await ok(root, "inspect", "latest")).id)).toBe(
+      stripe.id,
+    );
+    expect(String(decode(await ok(root, "inspect", analytics.id)).source)).toBe(
+      "analytics",
+    );
+    // Without a source, several targets are ambiguous; an unselected source
+    // is refused rather than sent through the API.
+    expect(await fails(root, "trigger", "--dev", "--data", "{}")).toContain(
+      "Choose a source",
+    );
+    for (const mode of [[], ["--dev"]]) {
+      const refused = await fails(
+        root,
         "trigger",
         "polar",
-        ...target,
-        "--data",
-        "{}",
+        "subscription.active",
+        ...mode,
       );
-      expect(conflict.err).toContain("--hosted");
-      expect(conflict.err).toContain("--dev");
-      expect(conflict.code).toBe(1);
+      expect(refused).toContain("No local target for polar");
+      expect(refused).toContain("dh dev polar --to");
     }
-    expect(seen).toHaveLength(0);
+    // Selecting the same target again changes nothing.
+    await ok(root, "dev", "stripe", "--to", address + "/stripe");
+    expect(decode(await ok(root, "replay", stripe.id)).attempts).toHaveLength(
+      3,
+    );
+    // A changed path, or a changed signing scheme, never receives a replay.
+    const before = seen.length;
     expect(
-      (await run(nested, "trigger", "--wait", "--data", "{}")).err,
-    ).toContain("--wait");
+      (await dh(root, ["dev", "stripe", "--to", address + "/v2"])).out,
+    ).toContain("Replaced stripe");
+    const movedPath = await fails(root, "replay", stripe.id);
+    expect(movedPath).toContain("now goes to " + address + "/v2");
+    expect(movedPath).toContain("dh dev stripe --to " + address + "/stripe");
+    await ok(root, "dev", "analytics", "--to", address + "/analytics");
+    const movedScheme = await fails(root, "replay", analytics.id);
+    expect(movedScheme).toContain("unsigned");
+    expect(movedScheme).toContain(
+      "dh dev analytics --as standard-webhooks --to " + address + "/analytics",
+    );
+    expect(seen).toHaveLength(before);
+
+    // Stopping one source leaves the others; one left is the original shape.
+    expect(await ok(nested, "dev", "books", "--stop")).toContain("remaining");
+    expect(await fails(root, "dev", "books", "--stop")).toContain(
+      "No local target for books",
+    );
+    await ok(root, "dev", "analytics", "--stop");
+    expect(JSON.parse(await readFile(await sessionFile(), "utf8"))).toEqual({
+      source: "stripe",
+      to: "http://" + address + "/v2",
+      preset: "stripe",
+    });
+    const single = Targets(await ok(root, "dev"));
+    expect(single.source).toBe("stripe");
+    expect(single.targets).toHaveLength(1);
+
+    // A session written by an earlier dh still works, and still replays.
+    await writeFile(
+      await sessionFile(),
+      JSON.stringify({
+        source: "stripe",
+        to: "http://" + address + "/stripe",
+        preset: "stripe",
+      }),
+    );
+    expect(decode(await ok(root, "replay", stripe.id)).attempts).toHaveLength(
+      4,
+    );
+    await ok(root, "dev", "analytics", "--to", address + "/analytics");
+    expect(Targets(await ok(root, "dev")).targets).toHaveLength(2);
+
+    // A damaged key is reported for its own target, without its contents.
+    const key = both.targets.find((t) => t.source === "stripe")?.signingKeyFile;
+    await writeFile(key ?? "", "private-damaged-key-material");
+    const damaged = await dh(root, ["dev"]);
+    expect(damaged.code).toBe(1);
+    expect(damaged.out).toContain("Needs attention · stripe");
+    expect(damaged.out).toContain("Ready · analytics");
+    expect(damaged.out + damaged.err).not.toContain("private-damaged");
+
+    // A damaged session stops every command that would send, never falls
+    // back to the API, and dh dev --stop clears it.
+    await writeFile(await sessionFile(), "{not json");
+    expect(await fails(root, "dev")).toContain("dh dev --stop");
+    expect(await fails(root, "trigger", "stripe", "invoice.paid")).toContain(
+      "unreadable",
+    );
+    expect(await fails(root, "dev", "stripe", "--stop")).toContain(
+      "dh dev --stop",
+    );
     expect(
-      (await run(other, "trigger", "polar", "--hosted", "--repeat", "2")).err,
-    ).toContain("--repeat");
-    const first = await run(nested, "trigger", "polar", "subscription.created");
-    expect(first.code).toBe(1);
-    const delivery = decode(first.out);
-    expect(delivery.attempts[0]?.status).toBe(500);
-    expect((await run(other, "inspect", "latest")).code).toBe(1);
-    const replayed = decode(await ok(root, "replay", delivery.id));
-    expect(replayed.attempts.map((a) => a.status)).toEqual([500, 200]);
-    expect(seen[0]?.body).toBe(seen[1]?.body);
-    expect(seen[0]?.id).toBe(seen[1]?.id);
-    const key = (await readFile(session.signingKeyFile, "utf8"))
-      .trim()
-      .slice(6);
-    const signed = seen[0]!;
-    expect(signed.signature).toBe(
-      "v1," +
-        createHmac("sha256", Buffer.from(key, "base64"))
-          .update([signed.id, signed.time, signed.body].join("."))
-          .digest("base64"),
-    );
-    await ok(root, "scenario", "polar", "subscription-lifecycle");
-    const resource = Schema.decodeUnknownSync(
-      Schema.fromJsonString(
-        Schema.Struct({ data: Schema.Struct({ id: Schema.String }) }),
-      ),
-    );
-    const lifecycle = seen.slice(2).map((s) => resource(s.body).data.id);
-    expect(lifecycle.length).toBeGreaterThan(2);
-    expect(new Set(lifecycle).size).toBe(1);
-    await ok(other, "dev", "books", "--to", server.url.href);
-    const folder = join(other, ".durablehooks/fixtures/books");
-    await mkdir(folder, { recursive: true });
-    await writeFile(join(folder, "paid.json"), '{"amount":12}');
-    const sub = join(other, "sub");
-    await mkdir(sub);
-    const repeated = decode(
-      await ok(sub, "trigger", "books", "paid", "--repeat", "2"),
-    );
-    expect(repeated.attempts).toHaveLength(2);
-    expect(decode(await ok(sub, "inspect", repeated.id)).attempts).toEqual(
-      repeated.attempts,
-    );
-    expect(seen.at(-1)?.body).toBe('{"amount":12}');
-    expect(seen.at(-1)?.body).toBe(seen.at(-2)?.body);
-    expect(String(decode(await ok(other, "inspect", "latest")).source)).toBe(
-      "books",
-    );
-    expect(String(decode(await ok(root, "inspect", "latest")).source)).toBe(
-      "polar",
-    );
-    await ok(sub, "fixtures", "save", "latest", "--name", "copy");
-    expect(
-      JSON.parse(await readFile(join(folder, "copy.json"), "utf8")),
-    ).toEqual({ amount: 0 });
-    expect(
-      (
-        await run(
-          other,
-          "fixtures",
-          "save",
-          "latest",
-          "--name",
-          "copy",
-          "--reviewed",
-        )
-      ).code,
-    ).toBe(1);
-    expect(await ok(other, "events", "shopify")).toContain("orders/paid");
-    expect(await ok(other, "example", "shopify", "orders/paid")).toContain(
-      "financial_status",
-    );
-    expect((await run(other, "example", "books", "../books/paid")).code).toBe(
-      1,
-    );
-    // A new handler using the destination secret still receives the provider's event.
-    await ok(
-      other,
-      "dev",
-      "github",
-      "--as",
-      "standard-webhooks",
-      "--to",
-      server.url.href,
-    );
-    expect(await ok(sub, "events", "github")).toContain("push");
-    expect(await ok(sub, "example", "github", "push")).toContain("repository");
-    await ok(sub, "trigger", "github", "push", "--dev");
-    expect(seen.at(-1)?.signature).toStartWith("v1,");
-    expect(seen.at(-1)?.body).toContain("repository");
-    // A project can name a source after its purpose, just like managed setup.
-    await ok(other, "dev", "books", "--as", "polar", "--to", server.url.href);
-    const events = await ok(sub, "events", "books");
-    expect(events).toContain("subscription.active");
-    expect(events).toContain("paid");
-    expect(await ok(sub, "example", "books", "subscription.active")).toContain(
-      "subscription.active",
-    );
-    const invoice = decode(
-      await ok(sub, "trigger", "books", "subscription.active", "--dev"),
-    );
-    expect(String(invoice.source)).toBe("books");
-    expect(seen.at(-1)?.signature).toStartWith("v1,");
-    await ok(other, "scenario", "books", "subscription-lifecycle");
-    expect(seen.at(-1)?.body).toContain("subscription.revoked");
-    await ok(other, "dev", "--stop");
-    expect((await run(other, "inspect", "latest")).code).toBe(1);
+      await fails(root, "dev", "books", "--to", address + "/books"),
+    ).toContain("dh dev --stop");
+    await ok(nested, "dev", "--stop");
+    expect(await fails(root, "dev")).toContain("Run dh dev");
+    expect(hostedCalls).toEqual([]);
   } finally {
-    await server.stop(true);
+    await handler.stop(true);
+    await hosted.stop(true);
+    await rm(base, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("the local MCP server lists and sends to each selected target", async () => {
+  const base = await mkdtemp(join(tmpdir(), "dh-dev-mcp-"));
+  const root = join(base, "app");
+  await mkdir(root);
+  const paths: string[] = [];
+  const handler = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      paths.push(new URL(request.url).pathname);
+      return new Response("private response", { status: 200 });
+    },
+  });
+  const dh = cli(join(base, "config"), "http://127.0.0.1:1");
+  const address = "localhost:" + handler.port;
+  try {
+    for (const [source, path] of [
+      ["stripe", "/stripe"],
+      ["analytics", "/analytics"],
+    ] as const)
+      expect(
+        (await dh(root, ["dev", source, "--to", address + path])).code,
+      ).toBe(0);
+    const call = (id: number, name: string, args: object = {}) => ({
+      id,
+      method: "tools/call",
+      params: { name, arguments: args },
+    });
+    // A server answers calls concurrently: each session only relies on
+    // what earlier sessions finished.
+    const session = async (calls: ReadonlyArray<object>) => {
+      const input =
+        [
+          {
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          },
+          { method: "notifications/initialized" },
+          ...calls,
+        ]
+          .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
+          .join("\n") + "\n";
+      const result = await dh(root, ["mcp", "--dev"], input);
+      expect(result.code, result.err).toBe(0);
+      expect(result.out).not.toContain("private response");
+      return new Map(
+        result.out
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as { id: number; result: unknown })
+          .map((reply) => [reply.id, JSON.stringify(reply.result)]),
+      );
+    };
+    const sent = await session([
+      call(2, "list_targets"),
+      call(3, "trigger_event", { source: "stripe", event: "invoice.paid" }),
+      call(4, "trigger_event", { source: "analytics", data: "{}" }),
+      call(5, "trigger_event", { source: "polar", data: "{}" }),
+    ]);
+    expect(sent.get(2)).toContain("analytics");
+    expect(sent.get(2)).toContain(address + "/stripe");
+    expect(sent.get(2)).toContain("signingKeyFile");
+    expect(sent.get(3)).toContain('\\"status\\":200');
+    expect(sent.get(5)).toContain("No local target for polar");
+    expect([...paths].sort()).toEqual(["/analytics", "/stripe"]);
+    const analytics = /dev_[0-9a-f-]{36}/.exec(sent.get(4) ?? "")?.[0];
+    expect(analytics).toBeDefined();
+    const read = await session([
+      call(6, "get_delivery", { id: analytics }),
+      call(7, "replay_delivery", { id: analytics }),
+    ]);
+    expect(read.get(6)).toContain("analytics");
+    expect(read.get(7)).toContain('\\"status\\":200');
+    expect(paths).toHaveLength(3);
+    expect(paths.at(-1)).toBe("/analytics");
+  } finally {
+    await handler.stop(true);
     await rm(base, { recursive: true, force: true });
   }
 }, 30000);

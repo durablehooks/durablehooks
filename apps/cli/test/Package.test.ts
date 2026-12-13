@@ -202,13 +202,28 @@ describe.skipIf(skipped)("the package npm would install", () => {
     };
     let signature: string | null = null;
     let raw = "";
+    let key = "";
+    const statuses: Array<number> = [];
+    // Every request is checked as a Stripe handler would, so a tampered
+    // body is refused. The accepted one is kept to check its signature.
     const handler = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
       async fetch(request) {
-        signature = request.headers.get("stripe-signature");
-        raw = await request.text();
-        return new Response("private response", { status: 201 });
+        const header = request.headers.get("stripe-signature") ?? "";
+        const body = await request.text();
+        const time = /t=(\d+)/.exec(header)?.[1];
+        const mac = createHmac("sha256", key)
+          .update(time + "." + body)
+          .digest("hex");
+        const valid = header === "t=" + time + ",v1=" + mac;
+        if (valid) {
+          signature = header;
+          raw = body;
+        }
+        const status = valid ? 201 : 401;
+        statuses.push(status);
+        return new Response("private response", { status });
       },
     });
     try {
@@ -227,7 +242,21 @@ describe.skipIf(skipped)("the package npm would install", () => {
       const { signingKeyFile } = JSON.parse(setup.stdout) as {
         signingKeyFile: string;
       };
-      const key = await readFile(signingKeyFile, "utf8");
+      key = await readFile(signingKeyFile, "utf8");
+      // A second source on the same app keeps the first one's target.
+      const second = await installed(
+        "dh",
+        [
+          "dev",
+          "analytics",
+          "--as",
+          "standard-webhooks",
+          "--to",
+          "localhost:" + handler.port + "/analytics",
+        ],
+        env,
+      );
+      expect(second.code, second.stderr).toBe(0);
       const input =
         [
           {
@@ -242,11 +271,28 @@ describe.skipIf(skipped)("the package npm would install", () => {
           { method: "notifications/initialized" },
           { id: 2, method: "tools/list", params: {} },
           {
+            id: 5,
+            method: "tools/call",
+            params: { name: "list_targets", arguments: {} },
+          },
+          {
             id: 3,
             method: "tools/call",
             params: {
               name: "trigger_event",
               arguments: { source: "stripe", event: "invoice.paid" },
+            },
+          },
+          {
+            id: 4,
+            method: "tools/call",
+            params: {
+              name: "trigger_event",
+              arguments: {
+                source: "stripe",
+                event: "invoice.paid",
+                fault: "tampered",
+              },
             },
           },
         ]
@@ -265,7 +311,21 @@ describe.skipIf(skipped)("the package npm would install", () => {
         .digest("hex");
       expect(String(signature)).toBe("t=" + time + ",v1=" + mac);
       expect(result.stdout).toContain('"status":201');
+      // The control is accepted and the tampered copy refused, which is a
+      // pass, with the status and fault in the result and a note on what it
+      // shows. The client may run the two calls in either order.
+      expect([...statuses].sort((a, b) => a - b)).toEqual([201, 401]);
+      const faulted = result.stdout
+        .split("\n")
+        .find((line) => line.includes('"id":4'));
+      expect(faulted).toContain('"status":401');
+      expect(faulted).toContain('"fault":"tampered"');
+      expect(faulted).toContain('"ok":true');
+      expect(faulted).toContain("without --fault");
+      expect(faulted).not.toContain('"isError":true');
       expect(result.stdout).toContain("run_scenario");
+      expect(result.stdout).toContain("/analytics");
+      expect(result.stdout).toContain("standard-webhooks");
       expect(result.stdout).not.toContain("connect_provider");
       expect(result.stdout + result.stderr).not.toContain(key);
       expect(result.stdout + result.stderr).not.toContain("private response");
@@ -333,6 +393,12 @@ describe.skipIf(skipped)("the package npm would install", () => {
         installed("dh", ["demo", "--json"], env),
         installed("dh", ["demo", "--json"], env),
         installed("dh", ["demo"], env),
+        // As npx runs it: dh is not on the PATH afterwards.
+        installed("dh", ["demo"], {
+          ...env,
+          npm_command: "exec",
+          npm_lifecycle_event: "npx",
+        }),
       ]);
       for (const run of runs) {
         expect(run.code, run.stderr).toBe(0);
@@ -388,6 +454,15 @@ describe.skipIf(skipped)("the package npm would install", () => {
       expect(human).toContain("dh mcp --dev");
       expect(human).toContain("dh trigger polar subscription.active --dev");
       expect(human).toContain("DURABLEHOOKS_SIGNING_SECRET");
+      expect(human).not.toContain("npm install");
+      const fetched = runs[3]?.stdout ?? "";
+      for (const shown of [human, fetched])
+        expect(shown).not.toContain("dh replay");
+      const lines = fetched.split("\n").map((line) => line.trim());
+      expect(lines.indexOf("npm install -g durablehooks")).toBeGreaterThan(-1);
+      expect(lines.indexOf("npm install -g durablehooks")).toBeLessThan(
+        lines.indexOf("dh dev polar --to localhost:3000/webhooks"),
+      );
       expect(
         human.split("\n").filter((line) => line.trim().startsWith("dh ")),
       ).toContain("  dh dev polar --to localhost:3000/webhooks");

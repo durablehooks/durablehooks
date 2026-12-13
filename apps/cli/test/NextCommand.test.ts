@@ -1,5 +1,7 @@
 /** Copied directions must keep the environment, even in an active dev project. */
 import { expect, test } from "bun:test";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Option } from "effect";
 import { forEnvironment } from "../src/NextCommand.ts";
@@ -50,4 +52,32 @@ test("an API override with credentials, a path or shell syntax never becomes a c
     expect(next.manual).toContain(sandbox);
     expect(next.manual).not.toContain(url);
   }
+});
+
+test("reading a replay's result keeps its environment and API, and an unsafe API is described, not typed", () => {
+  const delivery = DeliveryId.make("dlv_01M8F9MCJBW473FFFN7ETJA5S0");
+  const request = RequestId.make("req_01M8F9MCJBW473FFFN7ETJA5S0");
+  const stack = forEnvironment(sandbox, { local: true, apiUrl: Option.none() });
+  expect(stack.deliveryGet(delivery)).toBe(
+    `dh deliveries get ${delivery} -e ${sandbox} --local`,
+  );
+  expect(stack.requestDeliveries(request)).toBe(
+    `dh requests deliveries ${request} -e ${sandbox} --local`,
+  );
+  const hosted = forEnvironment(sandbox, {
+    local: false,
+    apiUrl: Option.none(),
+  });
+  // A replay checks where it was made: no --hosted, which only trigger takes.
+  expect(hosted.deliveryGet(delivery)).toBe(
+    `dh deliveries get ${delivery} -e ${sandbox}`,
+  );
+  const unsafe = forEnvironment(sandbox, {
+    local: false,
+    apiUrl: Option.some("https://name:secret@example.test"),
+  });
+  expect(unsafe.deliveryGet(delivery)).toBe(
+    `dh deliveries get ${delivery}, on the same API in environment ${sandbox}`,
+  );
+  expect(unsafe.deliveryGet(delivery)).not.toContain("secret");
 });

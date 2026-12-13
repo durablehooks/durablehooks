@@ -81,7 +81,8 @@ try {
   const duplicate = await dh(["replay", failed.id]);
   assert.equal(duplicate.attempts[2].status, 204);
   console.log("204 · Duplicate ignored.");
-  const invalid = await dh([...trigger, "--fault", "tampered"], 1);
+  const invalid = await dh([...trigger, "--fault", "tampered"]);
+  assert.equal(invalid.ok, true);
   assert.equal(invalid.attempts[0].status, 401);
   assert.deepEqual(messages, ["Subscription activated"]);
   console.log("401 · Tampered event rejected. One notification.");

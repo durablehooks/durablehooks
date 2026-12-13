@@ -4,6 +4,8 @@
  * types a secret. Only a bare API origin can appear in a command. An API
  * key, credentials, a private path or a query never should.
  */
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import {
   SourceName,
@@ -48,6 +50,16 @@ export const forEnvironment = (
       target !== undefined && Schema.is(DestinationName)(name)
         ? `export DURABLEHOOKS_SIGNING_SECRET="$(dh secrets reveal --destination ${name} ${target})"`
         : undefined,
+    // Read what came of a replay where it was made. An identifier is
+    // branded, so it carries nothing a shell would read.
+    deliveryGet: (delivery: DeliveryId) =>
+      target === undefined
+        ? `dh deliveries get ${delivery}, on the same API in environment ${id}`
+        : `dh deliveries get ${delivery} ${target}`,
+    requestDeliveries: (request: RequestId) =>
+      target === undefined
+        ? `dh requests deliveries ${request}, on the same API in environment ${id}`
+        : `dh requests deliveries ${request} ${target}`,
     manual: `Set the signing secret on the same API in environment ${id}.`,
   };
 };

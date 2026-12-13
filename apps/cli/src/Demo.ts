@@ -58,14 +58,33 @@ export const Report = Schema.Struct({
 });
 export type Report = typeof Report.Type;
 
-/** What to run next, against the person's own handler and for their agent. */
+/** What to run next, against the person's own handler and for their agent:
+ * select it, send the event, then check that it refuses a bad signature.
+ * No replay: the person's handler may accept the event, and replaying a
+ * pass runs its side effects again. A failed send names its own replay. */
 export const next: ReadonlyArray<string> = [
   "dh dev polar --to localhost:3000/webhooks",
   "dh trigger polar subscription.active --dev",
-  "dh inspect latest",
-  "dh replay latest",
+  "dh trigger polar subscription.active --dev --fault tampered",
   "dh mcp --dev",
 ];
+
+/** The command that installs dh, for a person who ran the demo with npx
+ * and so has no dh on their PATH afterwards. */
+export const install = "npm install -g durablehooks";
+
+/**
+ * Whether npx (or `npm exec`) ran this process. npm says so in the
+ * environment it gives the command, and npx keeps the package it fetched
+ * in a `_npx` folder of its cache.
+ */
+export const fromNpx = (
+  env: Readonly<Record<string, string | undefined>>,
+  script: string | undefined,
+): boolean =>
+  env["npm_command"] === "exec" ||
+  env["npm_lifecycle_event"] === "npx" ||
+  (script !== undefined && /[\\/]_npx[\\/]/.test(script));
 
 // The Boolean flag primitive accepts a separate literal or no value.
 // Its literal schemas are internal to Effect.
@@ -255,7 +274,7 @@ export const run = Effect.fn("Demo.run")(function* (parent: string) {
     to: app.url,
     preset: source,
   }).pipe(Effect.orDie);
-  const project = { folder: dir, root: dir, session };
+  const project = { folder: dir, root: dir, targets: [session] };
   const steps: Array<Step> = [];
   const take = Effect.fn("Demo.take")(function* (
     says: string,

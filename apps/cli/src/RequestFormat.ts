@@ -23,7 +23,7 @@ import type {
 import type { Searched } from "@durablehooks/delivery/domain/SearchQuery";
 import type { Verification } from "@durablehooks/delivery/domain/Verification";
 import { DateTime } from "effect";
-import { printable } from "./Printable.ts";
+import { printable, printableText } from "./Printable.ts";
 import * as VerdictFormat from "./VerdictFormat.ts";
 
 /**
@@ -134,14 +134,15 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * The body as text when it is valid UTF-8, and a note of its size otherwise:
- * raw bytes would garble a terminal.
+ * raw bytes would garble a terminal. Text keeps its lines and tabs, and
+ * loses any other character a terminal would obey (`Printable.ts`).
  */
 export const bodyText = (body: Uint8Array): string => {
   if (body.byteLength === 0) {
     return "(empty)";
   }
   try {
-    return decoder.decode(body);
+    return printableText(decoder.decode(body));
   } catch {
     return `(${body.byteLength} bytes, not text; use --json for base64)`;
   }

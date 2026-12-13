@@ -58,30 +58,46 @@ for the available tools.
 
 ## Test a handler without an account
 
-From your project directory, choose an event and point the CLI at your
-handler. Adjust the port and path to match your app.
+From your project directory, point the CLI at your handler. Adjust the port
+and path to match your app.
 
 ```bash
-dh events polar
-dh example polar subscription.active
 dh dev polar --to localhost:3000/webhooks
 ```
 
-Run the `export DURABLEHOOKS_SIGNING_SECRET=…` line that `dh dev` prints.
-Start your app in that shell and use this variable to verify the request.
+Run the `export` line printed by `dh dev`. Start your app in that shell.
+For Polar, use `DURABLEHOOKS_SIGNING_SECRET` to verify the raw request body.
+For Stripe, `dh dev stripe` with your handler URL prints `STRIPE_WEBHOOK_SECRET`.
+When several sources use the same signing method, use the variable printed
+for each source.
+
 From a second terminal in the same project, run
 
 ```bash
 dh trigger polar subscription.active --dev --json
 dh inspect latest
-dh replay latest
-dh scenario polar subscription-lifecycle
 ```
 
-`dh dev` remembers one loopback HTTP target for this working directory
-and exits. Subdirectories inherit the nearest active session and its fixtures.
-Run `dh dev` again to see the current target. Use `dh trigger --dev` in scripts
-and agent prompts so a missing session fails before any API call.
+If the delivery failed, read your handler's logs, fix it and run
+`dh replay <dev_id>` with the failed delivery's ID. If it was the last
+event you sent across all selected sources, `dh replay latest` works too.
+Replay runs the handler again and can repeat side effects.
+
+Use `dh events polar` to list other examples and
+`dh example polar subscription.active` to preview the payload. To test a
+sequence of events, run `dh scenario polar subscription-lifecycle`.
+
+`dh dev` remembers a loopback HTTP target for each source in this
+directory and exits. Subdirectories inherit the nearest active session,
+including its fixtures, and `dh dev` run there adds to it. Run `dh dev`
+again to see every target and whether its signing key is ready. Use
+`dh trigger --dev` in scripts and agent prompts so a missing session fails
+before any API call.
+
+Run `dh --version` to check your CLI. Version 0.0.3 keeps one target per
+directory, so selecting another source replaces it, and `dh dev` in a
+subdirectory starts a separate session. Later sections note other
+behaviour that differs in 0.0.3.
 
 You can name the source after its role. For example, `dh dev billing --as polar --to localhost:3000/polar`
 makes Polar examples available through `dh events billing`, `dh trigger billing subscription.active --dev`
@@ -91,10 +107,45 @@ and `dh scenario billing subscription-lifecycle`. Your own files still live unde
 An unfamiliar source sends unsigned requests unless you select a signing
 preset such as `dh dev analytics --as standard-webhooks --to localhost:3000/hook`.
 
-Each local trigger sends a POST directly to the handler. A non-2xx response
-or a connection failure exits 1. The JSON result includes a `dev_` ID and
-attempts, with no payload, headers or response body. To see the original
-local body privately, run `dh inspect latest --body`. Replay sends the
+One app can take several senders. Select each source, then name the source
+when you trigger. This needs a CLI newer than 0.0.3.
+
+```bash
+dh dev stripe --to localhost:3000/stripe
+dh dev analytics --as standard-webhooks --to localhost:3000/analytics
+dh trigger stripe invoice.paid --dev
+dh trigger analytics --dev --data '{"event":"signed_up"}'
+dh dev analytics --stop
+```
+
+Each source has its own key file. Selecting a source again with a new
+address or `--as` replaces only that source's target. Its earlier
+deliveries do not replay to the new target. Select the original again to
+replay them. `dh dev analytics --stop` deselects one source.
+
+Each local trigger sends a POST directly to the handler. Without `--fault`,
+a non-2xx response or a connection failure exits 1. The JSON result includes a `dev_` ID and
+attempts, with no payload, header values or response body. Each attempt
+lists the names of the headers it sent in `sentHeaders`. A failure can
+include a `hint` for its status. When available, `next` suggests a command.
+For a failed delivery, that can be a replay or `dh dev` to check your setup.
+For a successful one, it can be a new test with a bad signature or a duplicate.
+A body that still has a masked fixture's `"[redacted]"` values adds a
+`warning` ([Reproduce a managed request locally](#reproduce-a-managed-request-locally)).
+CLI 0.0.3 returns the attempts without `sentHeaders`, `hint`, `next` or
+`warning`.
+
+To read your handler's answer, add `--response` to `dh trigger --dev` or
+`dh replay` in your own terminal. It shows the answer to that send only. The CLI reads up to 2 KiB and
+30 lines of text for at most 2 seconds after the response starts.
+Terminal control characters are shown as text. Values the CLI sent in
+headers and the development key are replaced with `[redacted]`. Your app
+may return other private data. Keep the output out of logs and chat. The answer
+is never saved, and never goes into `--json`, a pipe or the MCP tools.
+Asking for it elsewhere, or with `--hosted`, is refused before anything is
+sent. CLI 0.0.3 has no `--response`.
+
+To see the original local body privately, run `dh inspect latest --body`. Replay sends the
 original payload again with a fresh signature to the same handler. Use
 `--repeat 2` to test duplicates (up to 20). All copies share a delivery ID.
 The command exits 1 if any copy fails. A later replay reports its own result.
@@ -104,11 +155,19 @@ resource identifiers with current timestamps. Try `--fault tampered`,
 signatures. Stale requires a scheme that signs time. For a token check such
 as GitLab, use `--fault unsigned`. Editing the body leaves the token valid.
 
+With `--fault`, the test passes only when the handler answers 400, 401 or 403. A 2xx, redirect, 404, 405, 429, server error or no response exits 1.
+The result shows the status, the fault and a `note`. A rejection alone does
+not show that the signature check caused it. First send the same event
+without `--fault` and confirm a 2xx. The CLI never sends that control for
+you. Replay sends a delivery again with its original fault.
+CLI 0.0.3 exits 1 for every non-2xx, including the expected rejection.
+Check the attempt's status there instead.
+
 For a sender without a built-in example, send its body directly.
 
 ```bash
 dh dev analytics --to localhost:3000/hook
-dh trigger --dev --data '{"event":"signed_up","distinct_id":"example_001"}'
+dh trigger analytics --dev --data '{"event":"signed_up","distinct_id":"example_001"}'
 dh fixtures save latest --name signup --reviewed
 dh trigger analytics signup --dev
 ```
@@ -132,7 +191,8 @@ Local history keeps the last 50 results and 50 unconfirmed entries for each of 1
 directory. Active replays and repeats keep their records until they finish,
 so the count can temporarily exceed 100. Original bodies and supplied headers are stored on disk
 under the CLI configuration directory in `development/`. Use synthetic
-data. `dh dev --stop` deselects this target and retains the files. While a
+data. `dh dev --stop` deselects every target and retains the files. It
+also clears a damaged session. While a
 session is active, `dh trigger` uses it even with a configured API key.
 If you also set `--environment`, `--api-url` or their environment variables,
 choose a mode before sending. Use `--dev` to keep the event on this machine.
@@ -212,9 +272,42 @@ dh fixtures capture <request-id> -e "$ENV_ID" --name regression
 ```
 
 Only the masked body goes into `.durablehooks/fixtures/analytics/regression.json`.
-Review keys and booleans for private data, then replace placeholders with
-synthetic values, including the event name. Run `dh trigger analytics regression --dev`
-to reproduce the shape on localhost without replaying to real destinations.
+Strings become `"[redacted]"` and numbers `0`. Headers, the event type
+and the sender's values never reach the file or the output. Review keys and
+booleans for private data, then replace placeholders and the numbers your
+handler reads with synthetic values. Restore the original event type, not
+a built-in example, which would run another code path. A fixture can't take
+a built-in event's name.
+
+The capture says how the original request was checked and suggests the
+`dh dev` command that signs local sends the same way. With `--json` it
+adds `verification`, `checkedAs`, `placeholders` and `hints`. CLI 0.0.3
+saves the same masked file and prints only its path. Check the request's
+verification in its timeline instead.
+
+```bash
+dh dev analytics --as standard-webhooks --to localhost:3000/hook
+dh trigger analytics regression --dev
+```
+
+| Original check                           | What the capture suggests                                                                                           |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| A preset, such as Stripe                 | `dh dev <source> --as <preset>`, or `--as standard-webhooks` if your handler checks the destination signature       |
+| A custom HMAC, token or basic check      | Sign with the sender's own helper and a synthetic secret, or `--as standard-webhooks` for the destination signature |
+| Not checked, or a scheme dh doesn't know | Select the signing your handler checks. dh never infers it from the source's name                                   |
+
+Keep verification enabled. GitHub, GitLab and Shopify name the event in a
+header, which a capture never keeps: add a synthetic one with `-H`. Check
+the original error with the `dh timeline <request-id> --summary` command
+the capture prints, which keeps its `-e`, `--local` or `--api-url`. A 2xx
+counts only after a local send fails the way the original did.
+
+A local send whose body still has `"[redacted]"` values adds a `warning` to
+its result, in the terminal, in `--json` and in the MCP tools. After a 2xx it
+offers no next test until you restore the body. A failure keeps its status,
+exit code and replay, and the warning says the placeholders may be the
+cause. A `--fault` test isn't warned, because placeholders don't change the
+signature check. Only strings are detected, since a real body can contain 0.
 
 ## Your local environment
 

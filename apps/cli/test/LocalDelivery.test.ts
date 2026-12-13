@@ -12,8 +12,9 @@ import {
   readdir,
 } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
+import { Fault } from "@durablehooks/signatures/domain/Fault";
 import { Effect, Schema } from "effect";
 import * as HistoryLock from "../src/HistoryLock.ts";
 import { Summary } from "../src/Development.ts";
@@ -33,13 +34,13 @@ const fixture = async (
     },
   });
   const to = listener.url.origin + "/handler";
-  const start = (...args: string[]) =>
+  const spawn = (args: ReadonlyArray<string>, json: boolean) =>
     Bun.spawn(
       [
         process.execPath,
         resolve(import.meta.dir, "../src/main.ts"),
         ...args,
-        "--json",
+        ...(json ? ["--json"] : []),
       ],
       {
         cwd: root,
@@ -56,8 +57,8 @@ const fixture = async (
         stderr: "pipe",
       },
     );
-  const run = async (...args: string[]) => {
-    const child = start(...args);
+  const start = (...args: string[]) => spawn(args, true);
+  const outcome = async (child: ReturnType<typeof start>) => {
     const [code, out, err] = await Promise.all([
       child.exited,
       new Response(child.stdout).text(),
@@ -65,6 +66,9 @@ const fixture = async (
     ]);
     return { code, out, err };
   };
+  const run = (...args: string[]) => outcome(start(...args));
+  /** As a person reads it, without --json. */
+  const human = (...args: string[]) => outcome(spawn(args, false));
   const setup = async (source: string) => {
     const result = await run("dev", source, "--to", to);
     expect(result.code, result.err).toBe(0);
@@ -78,6 +82,7 @@ const fixture = async (
     root,
     start,
     run,
+    human,
     setup,
     to,
     seen,
@@ -89,7 +94,12 @@ const fixture = async (
 };
 
 test("an unsigned GitLab test drops a supplied token and keeps ordinary headers", async () => {
-  await using app = await fixture(() => new Response());
+  await using app = await fixture(
+    (req) =>
+      new Response(null, {
+        status: req.headers.has("x-gitlab-token") ? 200 : 401,
+      }),
+  );
   await app.setup("gitlab");
   const sent = await app.run(
     "trigger",
@@ -106,6 +116,175 @@ test("an unsigned GitLab test drops a supplied token and keeps ordinary headers"
   expect(sent.code, sent.err).toBe(0);
   expect(app.seen[0]?.get("x-project")).toBe("sample");
   expect(app.seen[0]?.has("x-gitlab-token")).toBe(false);
+});
+test("a fault passes only when the handler rejects it, and says what that proves", async () => {
+  // A Stripe handler that checks the signature on the raw body, and can be
+  // told to answer something else for the next request.
+  let key = "";
+  let next: number | undefined;
+  await using app = await fixture(async (req) => {
+    const body = await req.text();
+    const header = req.headers.get("stripe-signature") ?? "";
+    const time = /t=(\d+)/.exec(header)?.[1];
+    const fresh = Math.abs(Date.now() / 1000 - Number(time)) <= 300;
+    const valid =
+      fresh &&
+      header ===
+        "t=" +
+          time +
+          ",v1=" +
+          createHmac("sha256", key)
+            .update(time + "." + body)
+            .digest("hex");
+    const status = next ?? (valid ? 204 : 401);
+    next = undefined;
+    return new Response("private response", { status });
+  });
+  const file = await app.setup("stripe");
+  if (!file) throw new Error("No key");
+  key = await readFile(file, "utf8");
+  const trigger = (...args: string[]) =>
+    app.run("trigger", "stripe", "invoice.paid", "--dev", ...args);
+
+  const control = await trigger();
+  expect(control.code, control.err).toBe(0);
+  expect(summary(control.out).fault).toBeUndefined();
+  expect(summary(control.out).note).toBeUndefined();
+
+  for (const fault of Fault.literals) {
+    const rejected = await trigger("--fault", fault);
+    expect(rejected.code, rejected.err).toBe(0);
+    const result = summary(rejected.out);
+    expect(result.ok).toBe(true);
+    expect(result.fault).toBe(fault);
+    expect(result.attempts.map((a) => a.status)).toEqual([401]);
+    expect(result.note).toContain("without --fault");
+  }
+  const replayed = await app.run("replay", "latest");
+  expect(replayed.code, replayed.err).toBe(0);
+  expect(summary(replayed.out).attempts.map((a) => a.status)).toEqual([
+    401, 401,
+  ]);
+
+  const read = await app.human(
+    "trigger",
+    "stripe",
+    "invoice.paid",
+    "--dev",
+    "--fault",
+    "tampered",
+  );
+  expect(read.code, read.err).toBe(0);
+  expect(read.out).toContain("401");
+  expect(read.out).toContain("Fault");
+  expect(read.out).toContain("tampered");
+  expect(read.out).toContain("without --fault");
+
+  for (const status of [200, 302, 404, 405, 429, 500]) {
+    next = status;
+    const wrong = await trigger("--fault", "tampered");
+    expect(wrong.code, String(status)).toBe(1);
+    const result = summary(wrong.out);
+    expect(result.ok).toBe(false);
+    expect(result.attempts.map((a) => a.status)).toEqual([status]);
+    expect(result.note).toContain(String(status));
+  }
+  next = 500;
+  const repeated = await trigger("--fault", "tampered", "--repeat", "2");
+  expect(repeated.code).toBe(1);
+  expect(summary(repeated.out).attempts.map((a) => a.status)).toEqual([
+    500, 401,
+  ]);
+  expect(summary(repeated.out).note).toContain("500");
+  expect(app.seen).toHaveLength(15);
+  for (const output of [control, repeated]) {
+    expect(output.out + output.err).not.toContain("private response");
+    expect(output.out + output.err).not.toContain(key);
+  }
+}, 30000);
+const unavailable = () =>
+  fixture(
+    () =>
+      new Response("private response", {
+        status: 503,
+        headers: { "content-type": "text/plain" },
+      }),
+  );
+test("a 503 is explained once, with the next command and sent header names, never values or the answer", async () => {
+  await using app = await unavailable();
+  await app.setup("stripe");
+  const sent = await app.human("trigger", "stripe", "invoice.paid", "--dev");
+  expect(sent.code).toBe(1);
+  const id = /dev_[0-9a-f-]{36}/.exec(sent.out)?.[0] ?? "";
+  expect(sent.out).toContain("not be ready");
+  // The handler may already have acted. A replay runs it again and shows
+  // only its own answer, so reading the answer is never the next step.
+  expect(sent.out.split("\n")).toContain("Next: dh replay " + id);
+  expect(sent.out).not.toContain("--response");
+  expect(sent.out).toContain("Sent headers: ");
+  expect(sent.out).toContain("stripe-signature");
+  const signature = app.seen[0]?.get("stripe-signature") ?? "";
+  expect(signature).not.toBe("");
+  // Both reads only open the saved history, so they can run together.
+  const [inspected, read] = await Promise.all([
+    app.human("inspect", id),
+    app.run("inspect", id),
+  ]);
+  // Inspect never tells a person to run the inspect they just ran.
+  expect(inspected.code, inspected.err).toBe(0);
+  expect(inspected.out).not.toContain("dh inspect");
+  expect(inspected.out.split("\n")).toContain("Next: dh replay " + id);
+  expect(inspected.out).not.toContain("--response");
+  expect(read.code, read.err).toBe(0);
+  const json = summary(read.out);
+  expect(json.hint).toContain("not be ready");
+  expect(json.next).toBe("dh replay " + id);
+  expect(json.attempts[0]?.sentHeaders).toContain("stripe-signature");
+  for (const output of [sent, inspected, read]) {
+    expect(output.out + output.err).not.toContain(signature);
+    expect(output.out + output.err).not.toContain("private response");
+  }
+  expect(app.seen).toHaveLength(1);
+});
+test("the answer is shown only on a terminal, and asking elsewhere is refused before the handler is called again", async () => {
+  await using app = await unavailable();
+  await app.setup("stripe");
+  const sent = await app.run("trigger", "stripe", "invoice.paid", "--dev");
+  expect(sent.code).toBe(1);
+  const id = summary(sent.out).id;
+  // Each is refused before it reads history or sends, so they can run together.
+  const [piped, scripted, hosted] = await Promise.all([
+    app.human("replay", id, "--response"),
+    app.run("replay", id, "--response"),
+    app.human("trigger", "stripe", "invoice.paid", "--hosted", "--response"),
+  ]);
+  expect(piped.code).toBe(1);
+  expect(piped.err).toContain("terminal");
+  expect(scripted.code).toBe(1);
+  expect(scripted.out + scripted.err).toContain("--json");
+  expect(hosted.code).toBe(1);
+  expect(hosted.err).toContain("--dev");
+  expect(app.seen).toHaveLength(1);
+  for (const output of [sent, piped, scripted, hosted])
+    expect(output.out + output.err).not.toContain("private response");
+});
+test("a fault with no response is not a pass", async () => {
+  await using app = await fixture(() => new Response());
+  await app.setup("polar");
+  await app.run("dev", "polar", "--to", "http://127.0.0.1:1/handler");
+  const refused = await app.run(
+    "trigger",
+    "--dev",
+    "--data",
+    "{}",
+    "--fault",
+    "tampered",
+  );
+  expect(refused.code).toBe(1);
+  const result = summary(refused.out);
+  expect(result.ok).toBe(false);
+  expect(result.attempts[0]?.status).toBeNull();
+  expect(result.note).toContain("No response");
 });
 test("a failed copy fails the batch, and replay starts a new result", async () => {
   await using app = await fixture(

@@ -10,7 +10,7 @@ import { Anyone } from "@durablehooks/tenancy/domain/Principal";
 import * as ListenerFormat from "../src/ListenerFormat.ts";
 import * as ListenRules from "../src/ListenRules.ts";
 import { Option } from "effect";
-import { printable, replacement } from "../src/Printable.ts";
+import { printable, printableText, replacement } from "../src/Printable.ts";
 
 const r = replacement;
 
@@ -44,6 +44,14 @@ describe("printable", () => {
       expect(printable(name)).toBe(expected);
     });
   }
+});
+
+describe("printableText", () => {
+  test("keeps lines and tabs, reads CRLF as a line, and replaces the rest", () => {
+    expect(printableText("a\r\n\tb\nc\rd\u001B[2Je\u202Ef")).toBe(
+      `a\n\tb\nc${r}d${r}[2Je${r}f`,
+    );
+  });
 });
 
 describe("a machine's name, where dh prints it", () => {

@@ -6,6 +6,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Effect } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { sessionEnded, answerOf, client, environment, show } from "../Dh.ts";
+import * as AttemptFormat from "../AttemptFormat.ts";
 import * as TimelineSummary from "../TimelineSummary.ts";
 import { pretty } from "../CommandResult.ts";
 export const timeline = Command.make(
@@ -52,7 +53,11 @@ export const attempt = Command.make(
         params: { environmentId: yield* environment, deliveryId, attemptId },
       })
       .pipe(sessionEnded);
-    yield* show(answerOf(TimelineGroup.endpoints.attempt), result, pretty);
+    yield* show(
+      answerOf(TimelineGroup.endpoints.attempt),
+      result,
+      AttemptFormat.detail,
+    );
   }),
 ).pipe(
   Command.withDescription(

@@ -5,7 +5,9 @@
  * (docs/signatures.md). The events are `@durablehooks/fixtures`'; which
  * are offered, and what is said of what was received, is `Trigger.ts`'s.
  *
- * `--fault` makes one that fails its check on purpose. `-d` replaces the
+ * `--fault` makes one that fails its check on purpose. Sent to a local
+ * handler, it passes only when the handler rejects it (`FaultOutcome.ts`).
+ * `-d` replaces the
  * body and `-H` adds headers, as `dh send` takes them. Stdout is the
  * result, `--json` the API's answer; where it was sent goes to stderr.
  */
@@ -17,11 +19,11 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import * as DeliveryResult from "../DeliveryResult.ts";
-import { current } from "../DevelopmentProject.ts";
+import { bind, current } from "../DevelopmentProject.ts";
 import * as Dev from "../Development.ts";
 import { problem } from "../CommandResult.ts";
 import * as Project from "../ProjectFixtures.ts";
-import { report } from "./Development.ts";
+import { answerAllowed, report, responseFlag } from "./Development.ts";
 import * as Body from "../Body.ts";
 import {
   actedOnEnvironment,
@@ -105,7 +107,9 @@ export const trigger = Command.make(
       Flag.optional,
     ),
     fault: Flag.Literals("fault", Fault.literals).pipe(
-      Flag.withDescription("Make it fail its check on purpose"),
+      Flag.withDescription(
+        "Make it fail its check on purpose. Locally, passes when the handler answers 400, 401 or 403",
+      ),
       Flag.optional,
     ),
     data: Flag.String("data").pipe(
@@ -120,6 +124,7 @@ export const trigger = Command.make(
       Flag.withDescription('Extra header as "name: value", repeatable'),
       Flag.atLeast(0),
     ),
+    response: responseFlag,
   },
   Effect.fn(function* ({
     source: given,
@@ -134,14 +139,22 @@ export const trigger = Command.make(
     wait,
     repeat,
     seed,
+    response,
   }) {
     const added = yield* Effect.fromResult(Send.headers(header));
     const flags = yield* dh;
     if ((flags.local && hosted) || (dev && (hosted || flags.local)))
       return yield* problem("Choose one of --dev, --local or --hosted.");
-    const active =
+    const project =
       flags.local || hosted ? undefined : yield* dev ? Dev.required : current;
-    if (active) {
+    if (response && !project)
+      return yield* problem(
+        "--response shows a local handler's answer. Use it with --dev, never with the API.",
+      );
+    if (response) yield* answerAllowed;
+    // A project with local targets never falls back to the API: a source
+    // without a target is refused, and the person chooses --hosted.
+    if (project) {
       if (
         !dev &&
         (Option.isSome(flags.environment) || Option.isSome(flags.apiUrl))
@@ -149,17 +162,18 @@ export const trigger = Command.make(
         return yield* problem(
           "This project has a local handler and an API target. Choose --dev for the handler or --hosted for the API.",
         );
-      const { session } = active;
       if (wait)
         return yield* problem(
           "Local tests already wait for the handler. Omit --wait.",
         );
-      const chosen = Option.getOrElse(given, () => session.source);
       if (Option.isSome(as))
         return yield* problem(
           "Use dh dev --as to select the development signing scheme.",
         );
       if (list || (Option.isNone(event) && Option.isNone(data))) {
+        const chosen = Option.isSome(given)
+          ? given.value
+          : (yield* bind(project)).session.source;
         const rows = yield* Project.list(chosen);
         return yield* show(
           Project.Listed,
@@ -169,15 +183,16 @@ export const trigger = Command.make(
             "Supply --data or create a project fixture.",
         );
       }
+      const { session } = yield* bind(project, Option.getOrUndefined(given));
       const body = Option.isSome(data)
         ? yield* textOf(
             yield* Body.read(Send.bodySource(data.value), Effect.succeed("")),
           )
         : undefined;
       return yield* report(
-        yield* Dev.send(
+        yield* Dev.sendShowing(
           {
-            source: chosen,
+            source: session.source,
             event: Option.getOrUndefined(event),
             headers: added,
             data: body,
@@ -185,7 +200,8 @@ export const trigger = Command.make(
             seed: Option.getOrUndefined(seed),
             fault: Option.getOrUndefined(fault),
           },
-          active,
+          project,
+          response,
         ),
         session.to,
       );

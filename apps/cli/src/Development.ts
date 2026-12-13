@@ -1,9 +1,10 @@
-/** A development session is a local target and a private spool per working
- * directory. Commands can be short-lived, even when started by separate agents.
- * Neither project files nor the last cloud login can change the target. */
+/** A development session is a set of local targets, one per source, and a
+ * private spool per project directory. Commands can be short-lived, even when
+ * started by separate agents. Neither project files nor the last cloud login
+ * can change a target, and a delivery only replays to the target it went to. */
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { local } from "@durablehooks/kernel/EnvironmentId";
 import { SourceName } from "@durablehooks/routing/domain/Names";
@@ -24,17 +25,24 @@ import {
   Schema,
 } from "effect";
 import { Mac, SecureRandom } from "effect/crypto";
+import * as FaultOutcome from "./FaultOutcome.ts";
 import * as HistoryLock from "./HistoryLock.ts";
+import * as LocalAnswer from "./LocalAnswer.ts";
+import * as LocalDiagnosis from "./LocalDiagnosis.ts";
 import * as PrivateFile from "./PrivateFile.ts";
 import {
-  here,
-  nearest,
-  Session,
+  bind,
   current,
-  type Active,
+  address,
+  nearest,
+  parse,
+  selectCommand,
+  Session,
+  stored,
+  type Project,
 } from "./DevelopmentProject.ts";
 import { problem } from "./CommandResult.ts";
-import * as Project from "./ProjectFixtures.ts";
+import * as Fixtures from "./ProjectFixtures.ts";
 
 export const Id = Schema.String.check(Schema.isPattern(/^dev_[0-9a-f-]{36}$/));
 const Attempt = Schema.Struct({
@@ -42,29 +50,44 @@ const Attempt = Schema.Struct({
   status: Schema.NullOr(Schema.Number),
   durationMs: Schema.Number,
   error: Schema.NullOr(Schema.String),
+  /** Names of the headers sent, never their values. Older entries lack it. */
+  sentHeaders: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 const Unconfirmed = Schema.Struct({
   id: Schema.String.check(Schema.isUUID()),
   at: Schema.String,
 });
-export const Summary = Schema.Struct({
+const Stored = {
   id: Id,
   source: SourceName,
   event: Schema.String,
   attempts: Schema.Array(Attempt),
   unconfirmed: Schema.optionalKey(Schema.Array(Unconfirmed)),
   ok: Schema.Boolean,
+};
+/** A result as commands and tools show it. `ok` means every attempt in the
+ * run got what the test asked for: a 2xx, or with `fault` a rejection
+ * (`FaultOutcome.ts`). `note` says what a faulted result proves, `hint`
+ * what an unfaulted status most likely means, `warning` that the body still
+ * has a masked fixture's placeholders and `next` the one command to run
+ * next (`LocalDiagnosis.ts`). None of them reads the handler's answer. */
+export const Summary = Schema.Struct({
+  ...Stored,
+  fault: Schema.optionalKey(Fault),
+  note: Schema.optionalKey(Schema.String),
+  hint: Schema.optionalKey(Schema.String),
+  warning: Schema.optionalKey(Schema.String),
+  next: Schema.optionalKey(Schema.String),
 });
 export type Summary = typeof Summary.Type;
 const RecordSchema = Schema.Struct({
-  ...Summary.fields,
+  ...Stored,
   target: Session,
   body: Schema.String,
   headers: Schema.Record(Schema.String, Schema.String),
   fault: Schema.NullOr(Fault),
 });
 type Entry = typeof RecordSchema.Type;
-const folder = Effect.map(nearest, (project) => project.folder);
 const io = <A>(
   fn: () => Promise<A>,
   message = "Cannot access the private development directory.",
@@ -79,9 +102,53 @@ const readOptional = async (file: string) => {
   }
 };
 const keyFile = (dir: string, source: string) => join(dir, source + ".key");
-export const stop = Effect.gen(function* () {
-  const dir = yield* folder;
-  yield* io(() => rm(join(dir, "session.json"), { force: true }));
+const sessionFile = (dir: string) => join(dir, "session.json");
+// Session edits read, change and replace the file under the history lock,
+// so two dh dev commands started together both keep their target.
+const locked = <A, E, R>(dir: string, body: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    HistoryLock.acquire(dir),
+    () => body,
+    (release) => release,
+  );
+const sourcesOf = (targets: ReadonlyArray<Session>) =>
+  targets.map((t) => t.source);
+/** Deselect one source's target, or every target. History and keys stay.
+ * Stopping everything never reads the session, so a damaged one clears. */
+export const stop = Effect.fn("Development.stop")(function* (source?: string) {
+  const { folder: dir, root, raw } = yield* nearest;
+  const file = sessionFile(dir);
+  if (source === undefined) {
+    const remove = io(() => rm(file, { force: true }));
+    if (raw !== undefined)
+      yield* locked(dir, remove).pipe(Effect.catch(() => remove));
+    return { root, remaining: [] as ReadonlyArray<string> };
+  }
+  if (raw === undefined)
+    return yield* problem("No local targets here. Nothing to stop.");
+  return yield* locked(
+    dir,
+    Effect.gen(function* () {
+      const text = yield* io(() => readOptional(file));
+      const targets = text === undefined ? [] : yield* parse(text, root);
+      if (!targets.some((t) => t.source === source))
+        return yield* problem(
+          "No local target for " +
+            source +
+            "." +
+            (targets.length
+              ? " Local targets: " + sourcesOf(targets).join(", ") + "."
+              : ""),
+        );
+      const remaining = targets.filter((t) => t.source !== source);
+      yield* io(() =>
+        remaining.length
+          ? PrivateFile.replaceJson(file, stored(remaining))
+          : rm(file, { force: true }),
+      );
+      return { root, remaining: sourcesOf(remaining) };
+    }),
+  );
 });
 export const required = Effect.gen(function* () {
   const session = yield* current;
@@ -97,21 +164,68 @@ const generated = Schema.String.check(
   Schema.isPattern(/^whsec_[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/),
 );
 const readKey = Effect.fn("Development.readKey")(function* (file: string) {
-  const raw = yield* io(() => readFile(file, "utf8"));
+  const raw = yield* io(
+    () => readFile(file, "utf8"),
+    "Cannot read the development signing key at " +
+      file +
+      ". Run dh dev for this source again to create it.",
+  );
   if (!Schema.is(generated)(raw))
     return yield* problem(
-      "Invalid development signing key. Move the damaged key aside and run dh dev again.",
+      "The development signing key at " +
+        file +
+        " is damaged. Move it aside and run dh dev for this source again.",
     );
   return SigningSecret.make(raw);
 });
-export const status = Effect.gen(function* () {
-  const { session, folder: dir } = yield* required;
-  if (session.preset) yield* readKey(keyFile(dir, session.source));
+/** Whether a target's handler can be given its key: never the key itself. */
+export const KeyState = Schema.Literals([
+  "none",
+  "ready",
+  "missing",
+  "invalid",
+]);
+export type KeyState = typeof KeyState.Type;
+export const Described = Schema.Struct({
+  source: SourceName,
+  to: Schema.String,
+  preset: Schema.NullOr(Presets.PresetName),
+  signingKeyFile: Schema.NullOr(Schema.String),
+  signingKey: KeyState,
+});
+export type Described = typeof Described.Type;
+const describeTarget = Effect.fn("Development.describeTarget")(function* (
+  dir: string,
+  target: Session,
+) {
+  const file = target.preset === null ? null : keyFile(dir, target.source);
+  const signingKey: KeyState =
+    file === null
+      ? "none"
+      : yield* io(() => readOptional(file)).pipe(
+          Effect.map((raw) =>
+            raw === undefined
+              ? "missing"
+              : Schema.is(generated)(raw)
+                ? "ready"
+                : "invalid",
+          ),
+          Effect.orElseSucceed((): KeyState => "invalid"),
+        );
   return {
-    ...session,
-    signingKeyFile:
-      session.preset === null ? null : keyFile(dir, session.source),
-  };
+    source: target.source,
+    to: new URL(target.to).href,
+    preset: target.preset,
+    signingKeyFile: file,
+    signingKey,
+  } satisfies Described;
+});
+export const status = Effect.gen(function* () {
+  const project = yield* required;
+  const targets = yield* Effect.forEach(project.targets, (target) =>
+    describeTarget(project.folder, target),
+  );
+  return { root: project.root, targets };
 });
 export const prepare = Effect.fn("Development.prepare")(function* (
   source: string,
@@ -132,13 +246,41 @@ export const prepare = Effect.fn("Development.prepare")(function* (
     ),
   );
   const session = { ...decoded, to: new URL(decoded.to).href };
-  const { folder: dir } = yield* here;
-  const signingKeyFile = preset === null ? null : keyFile(dir, source);
+  // Join the enclosing project, so a subdirectory adds a target to it
+  // instead of starting a session that hides the project's others.
+  const { folder: dir, root } = yield* nearest;
   yield* io(() => mkdir(dir, { recursive: true, mode: 0o700 }));
-  if (signingKeyFile) yield* signingKey(dir, source);
-  yield* io(() => PrivateFile.replaceJson(join(dir, "session.json"), session));
-  return { ...session, signingKeyFile };
+  if (preset !== null) yield* signingKey(dir, source);
+  const file = sessionFile(dir);
+  const { targets, previous } = yield* locked(
+    dir,
+    Effect.gen(function* () {
+      const text = yield* io(() => readOptional(file));
+      const existing = text === undefined ? [] : yield* parse(text, root);
+      const previous = existing.find((t) => t.source === source);
+      const targets = previous
+        ? existing.map((t) => (t.source === source ? session : t))
+        : [...existing, session];
+      yield* io(() => PrivateFile.replaceJson(file, stored(targets)));
+      return { targets, previous };
+    }),
+  );
+  const target = yield* describeTarget(dir, session);
+  return {
+    root,
+    target,
+    // Preserve selection order when suggesting environment variables.
+    targets: yield* Effect.forEach(targets, (t) =>
+      t.source === source ? Effect.succeed(target) : describeTarget(dir, t),
+    ),
+    replaced:
+      previous !== undefined && !same(previous, session) ? previous : undefined,
+  };
 });
+const same = (a: Session, b: Session) =>
+  a.source === b.source &&
+  new URL(a.to).href === new URL(b.to).href &&
+  a.preset === b.preset;
 /** The source's development key in this history folder, made the first time.
  * Concurrent commands agree on one key because only one create can succeed. */
 export const signingKey = Effect.fn("Development.signingKey")(function* (
@@ -180,11 +322,40 @@ const entries = async (dir: string) => {
     .filter((item) => item !== undefined)
     .sort((a, b) => b.mtime - a.mtime);
 };
+const signing = (target: Session) =>
+  target.preset === null ? "unsigned" : "signed as " + target.preset;
+// Name both targets, so the person can see what changed and select the
+// original again. Loopback addresses carry no credentials or query.
+const moved = (id: string, sent: Session, project: Project) => {
+  const now = project.targets.find((t) => t.source === sent.source);
+  return problem(
+    id +
+      " went to " +
+      sent.source +
+      " at " +
+      address(sent.to) +
+      ", " +
+      signing(sent) +
+      ". " +
+      (now
+        ? sent.source +
+          " now goes to " +
+          address(now.to) +
+          ", " +
+          signing(now) +
+          "."
+        : sent.source + " is no longer selected.") +
+      " A replay only goes to the original handler. Select it again with " +
+      selectCommand(sent) +
+      ", or trigger a new event.",
+  );
+};
 export const inspect = Effect.fn("Development.inspect")(function* (
   id: string,
-  project?: Active,
+  project?: Project,
 ) {
-  const { folder: dir, session } = project ?? (yield* required);
+  const active = project ?? (yield* required);
+  const dir = active.folder;
   if (id !== "latest" && !Schema.is(Id)(id))
     return yield* problem("Use latest or a dev_ delivery ID.");
   const names =
@@ -199,16 +370,16 @@ export const inspect = Effect.fn("Development.inspect")(function* (
     )(text).pipe(
       Effect.mapError(() => problem("Cannot read this development delivery.")),
     );
-    if (
-      entry.target.source === session.source &&
-      entry.id + ".json" === name &&
-      new URL(entry.target.to).href === new URL(session.to).href &&
-      entry.target.preset === session.preset
-    )
-      return entry;
+    if (entry.id + ".json" !== name) continue;
+    if (active.targets.some((t) => same(t, entry.target))) return entry;
+    if (id !== "latest") return yield* moved(id, entry.target, active);
   }
   return yield* problem(
-    "No matching delivery for this project's current development target.",
+    id === "latest"
+      ? "No delivery yet for this project's local targets (" +
+          sourcesOf(active.targets).join(", ") +
+          ")."
+      : "No local delivery " + id + " in this project.",
   );
 });
 export const summary = ({
@@ -218,14 +389,41 @@ export const summary = ({
   attempts,
   unconfirmed,
   ok,
-}: Entry): Summary => ({
-  id,
-  source,
-  event,
-  attempts,
-  unconfirmed: unconfirmed ?? [],
-  ok,
-});
+  fault,
+  target,
+  body,
+}: Entry): Summary => {
+  const note = FaultOutcome.note({
+    fault,
+    preset: target.preset,
+    attempts,
+    ok,
+  });
+  const { hint, warning, next } = LocalDiagnosis.diagnose({
+    id,
+    source,
+    event,
+    to: target.to,
+    preset: target.preset,
+    fault,
+    ok,
+    placeholders: Fixtures.hasPlaceholders(body),
+    attempts,
+  });
+  return {
+    id,
+    source,
+    event,
+    attempts,
+    unconfirmed: unconfirmed ?? [],
+    ok,
+    ...(fault === null ? {} : { fault }),
+    ...(note === undefined ? {} : { note }),
+    ...(hint === undefined ? {} : { hint }),
+    ...(warning === undefined ? {} : { warning }),
+    ...(next === undefined ? {} : { next }),
+  };
+};
 const cryptoLayer = Mac.layerWebCrypto.pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
@@ -239,7 +437,7 @@ const refused = (error: unknown) =>
 // explicit unknown outcome. Only the sender holding this attempt ID can
 // resolve it, even if another replay starts and finishes in the meantime.
 const record = Effect.fn("Development.record")(function* (
-  project: Active,
+  project: Project,
   target: Entry | string,
   marker: typeof Unconfirmed.Type,
   completed?: { readonly result: typeof Attempt.Type; readonly ok: boolean },
@@ -297,10 +495,11 @@ const record = Effect.fn("Development.record")(function* (
   ).pipe(Effect.uninterruptible);
 });
 const attempt = Effect.fn("Development.attempt")(function* (
-  project: Active,
+  project: Project,
   entry: Entry,
   fresh: boolean,
   previousOk: boolean,
+  showAnswer: boolean,
 ) {
   const { target, source, headers, body, fault } = entry;
   const dir = project.folder;
@@ -308,9 +507,15 @@ const attempt = Effect.fn("Development.attempt")(function* (
   const at = yield* DateTime.now;
   const request = { headers, body: new TextEncoder().encode(body) };
   let outgoing: TestRequest = request;
+  // What an echoed answer must not show: the key and every value sent.
+  const secrets: Array<string> = [];
   if (target.preset) {
     const scheme = Presets.resolve(target.preset);
     const secret = yield* readKey(keyFile(dir, source));
+    if (showAnswer) {
+      const value = Redacted.value(secret);
+      secrets.push(value, value.replace(/^whsec_/, ""));
+    }
     const key = scheme.key(secret, "current");
     if (Result.isFailure(key))
       return yield* problem("Signing key does not match this preset.");
@@ -337,14 +542,11 @@ const attempt = Effect.fn("Development.attempt")(function* (
         url.hostname = host;
         // A one-use direct HTTP agent ignores ambient proxy configuration
         // on both Node and Bun, and never follows redirects.
-        return new Promise<number>((resolve, reject) => {
+        return new Promise<IncomingMessage>((resolve, reject) => {
           const req = httpRequest(
             url,
             { method: "POST", headers: outgoing.headers, agent: false, signal },
-            (res) => {
-              resolve(res.statusCode ?? 0);
-              res.destroy();
-            },
+            resolve,
           );
           req.on("error", reject);
           req.end(Buffer.from(outgoing.body));
@@ -359,7 +561,7 @@ const attempt = Effect.fn("Development.attempt")(function* (
               return post("[::1]");
             })
           : await post(url.hostname);
-      return { status: response, error: null };
+      return { status: response.statusCode ?? 0, error: null, response };
     },
     catch: (error) =>
       problem(
@@ -376,24 +578,47 @@ const attempt = Effect.fn("Development.attempt")(function* (
           error._tag === "TimeoutError"
             ? "Handler timed out after 10s."
             : error.message,
+        response: undefined,
       }),
     ),
   );
   const durationMs = (yield* Clock.currentTimeMillis) - start;
-  const ok =
-    result.status !== null && result.status >= 200 && result.status < 300;
-  return yield* record(project, entry.id, marker, {
-    result: { at: marker.at, durationMs, ...result },
+  // The status is settled before the body is touched, so showing the
+  // answer never changes the result. Only an explicit request reads it,
+  // from this same response, within its own bounds.
+  const { response } = result;
+  let raw: LocalAnswer.Raw | undefined;
+  if (response !== undefined) {
+    if (showAnswer)
+      raw = yield* Effect.promise(() => LocalAnswer.read(response));
+    else response.destroy();
+  }
+  const ok = FaultOutcome.passed(fault, result.status);
+  const sentHeaders = [
+    ...new Set(Object.keys(outgoing.headers).map((k) => k.toLowerCase())),
+  ].sort();
+  const updated = yield* record(project, entry.id, marker, {
+    result: {
+      at: marker.at,
+      status: result.status,
+      durationMs,
+      error: result.error,
+      sentHeaders,
+    },
     ok: previousOk && ok,
   });
+  if (raw === undefined) return { entry: updated, answer: undefined };
+  secrets.push(...Object.values(outgoing.headers));
+  return { entry: updated, answer: LocalAnswer.show(raw, secrets) };
 }, Effect.provide(cryptoLayer));
 
 // Protect the history from lookup through the last write. Release the
 // project lock while waiting for HTTP so other commands can still run.
 const runPinned = Effect.fn("Development.runPinned")(function* (
-  project: Active,
+  project: Project,
   initial: Entry | string,
   count: number,
+  showAnswer: boolean,
 ) {
   const reserve = Effect.acquireUseRelease(
     HistoryLock.acquire(project.folder),
@@ -413,26 +638,43 @@ const runPinned = Effect.fn("Development.runPinned")(function* (
     ({ entry }) =>
       Effect.gen(function* () {
         let current = entry;
-        for (let i = 0; i < count; i++)
-          current = yield* attempt(
+        let answer: LocalAnswer.Answer | undefined;
+        for (let i = 0; i < count; i++) {
+          const done: {
+            readonly entry: Entry;
+            readonly answer: LocalAnswer.Answer | undefined;
+          } = yield* attempt(
             project,
             current,
             i === 0 && typeof initial !== "string",
             i === 0 || current.ok,
+            showAnswer && i === count - 1,
           );
-        return summary(current);
+          current = done.entry;
+          answer = done.answer;
+        }
+        return { summary: summary(current), answer };
       }),
     ({ unpin }) => unpin,
   );
 });
 
-export const replay = Effect.fn("Development.replay")(function* (
+/** A result, and the handler's answer to its last attempt only when the
+ * caller asked to show it. Agent tools take `summary` alone. */
+export interface Run {
+  readonly summary: Summary;
+  readonly answer: LocalAnswer.Answer | undefined;
+}
+export const replayShowing = Effect.fn("Development.replayShowing")(function* (
   id: string,
-  active?: Active,
+  active: Project | undefined,
+  showAnswer: boolean,
 ) {
   const project = active ?? (yield* required);
-  return yield* runPinned(project, id, 1);
+  return yield* runPinned(project, id, 1, showAnswer);
 });
+export const replay = (id: string, active?: Project) =>
+  Effect.map(replayShowing(id, active, false), (run) => run.summary);
 export interface Input {
   readonly source: string;
   readonly event?: string | undefined;
@@ -443,17 +685,14 @@ export interface Input {
   readonly seed?: string | undefined;
 }
 const prepareEntry = Effect.fn("Development.prepareEntry")(function* (
-  project: Active,
+  project: Project,
   input: Input,
 ) {
-  const target = project.session;
   const { source, event } = input;
-  if (target.source !== source)
-    return yield* problem(
-      "Different development source selected. Run dh dev again or use --hosted -e <environment>.",
-    );
+  const bound = yield* bind(project, source);
+  const target = bound.session;
   const built = event
-    ? yield* Project.example(source, event, input.seed, project)
+    ? yield* Fixtures.example(source, event, input.seed, bound)
     : { body: "{}", headers: { "content-type": "application/json" } };
   const body = input.data ?? built.body;
   if (Buffer.byteLength(body) > 5242880)
@@ -491,34 +730,36 @@ const prepareEntry = Effect.fn("Development.prepareEntry")(function* (
   };
   return entry;
 });
-export const send = Effect.fn("Development.send")(function* (
+export const sendShowing = Effect.fn("Development.sendShowing")(function* (
   input: Input,
-  active?: Active,
+  active: Project | undefined,
+  showAnswer: boolean,
 ) {
   const project = active ?? (yield* required);
   const entry = yield* prepareEntry(project, input);
   const count = input.repeat ?? 1;
-  return yield* runPinned(project, entry, count);
+  return yield* runPinned(project, entry, count, showAnswer);
 });
+export const send = (input: Input, active?: Project) =>
+  Effect.map(sendShowing(input, active, false), (run) => run.summary);
 export const runScenario = Effect.fn("Development.runScenario")(function* (
   source: string,
   name: string,
-  active?: Active,
+  active?: Project,
 ) {
   const project = active ?? (yield* required);
-  if (source !== project.session.source)
-    return yield* problem("Choose the scenario's source with dh dev first.");
+  const bound = yield* bind(project, source);
   const seed = randomUUID();
-  const events = yield* Project.scenario(source, name, project);
+  const events = yield* Fixtures.scenario(source, name, bound);
   const pending = yield* Effect.forEach(events, (event) =>
     prepareEntry(project, { source, event, seed }),
   );
   const results: Summary[] = [];
   for (const entry of pending) {
-    const completed = yield* Effect.result(runPinned(project, entry, 1));
+    const completed = yield* Effect.result(runPinned(project, entry, 1, false));
     if (Result.isFailure(completed))
       return { results, error: completed.failure.message };
-    results.push(completed.success);
+    results.push(completed.success.summary);
   }
   return { results, error: undefined };
 });

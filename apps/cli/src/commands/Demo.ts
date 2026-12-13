@@ -8,8 +8,10 @@ import { Command } from "effect/cli";
 import * as Demo from "../Demo.ts";
 import { show } from "../Dh.ts";
 
-const describe = (r: Demo.Report) =>
-  [
+const describe = (r: Demo.Report, installed: boolean) => {
+  const [select, ...rest] = r.next;
+  const agent = rest.at(-1);
+  return [
     "Polar " + r.event + " → demo handler " + r.handler,
     "",
     ...r.steps.map((step) => String(step.status ?? "—").padEnd(5) + step.says),
@@ -19,12 +21,15 @@ const describe = (r: Demo.Report) =>
       : "Demo failed. Expected one notification and the four responses above.",
     "",
     "Try it with your own handler on port 3000",
-    "  " + r.next[0],
+    ...(installed ? [] : ["  " + Demo.install]),
+    "  " + select,
     "  # Start your app with the DURABLEHOOKS_SIGNING_SECRET export from dh dev.",
-    ...r.next.slice(1, 4).map((line) => "  " + line),
+    ...rest.slice(0, -1).map((line) => "  " + line),
+    "A failed send names the replay to run once the handler is fixed.",
     "",
-    "For a coding agent, run " + r.next[4] + " in the same project.",
+    "For a coding agent, run " + agent + " in the same project.",
   ].join("\n");
+};
 
 export const demo = Command.make(
   "demo",
@@ -34,7 +39,9 @@ export const demo = Command.make(
       "Local demo · Temporary handler and signing key · No account needed",
     );
     const report = yield* Demo.run(tmpdir());
-    yield* show(Demo.Report, report, describe);
+    // npx leaves no dh on the PATH, so its next steps start by installing.
+    const installed = !Demo.fromNpx(process.env, process.argv[1]);
+    yield* show(Demo.Report, report, (r) => describe(r, installed));
     if (!report.ok) process.exitCode = 1;
   }),
 ).pipe(

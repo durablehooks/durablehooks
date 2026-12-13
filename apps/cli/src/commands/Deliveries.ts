@@ -16,10 +16,12 @@ import {
   actedOnEnvironment,
   answerOf,
   client,
+  dh,
   environment,
   sessionEnded,
   show,
 } from "../Dh.ts";
+import * as NextCommand from "../NextCommand.ts";
 import * as Paging from "../Paging.ts";
 import * as Replay from "../Replay.ts";
 
@@ -142,10 +144,9 @@ const replay = Command.make(
         params: { environmentId, deliveryId: chosen.id },
       });
       yield* actedOnEnvironment(environmentId);
-      return yield* show(
-        answerOf(endpoints.replay),
-        delivery,
-        DeliveryFormat.summaryLine,
+      const next = NextCommand.forEnvironment(environmentId, yield* dh);
+      return yield* show(answerOf(endpoints.replay), delivery, (reopened) =>
+        Replay.accepted(reopened, next.deliveryGet(reopened.id)),
       );
     }
 

@@ -1,5 +1,6 @@
-/** Local-only agent tools. Binding to a developer-selected target keeps
- * project content and tool arguments from choosing where requests go. */
+/** Local-only agent tools. Binding to developer-selected targets keeps
+ * project content and tool arguments from choosing where requests go: a
+ * tool names a source, and only `dh dev` decides where that source sends. */
 import { Fault } from "@durablehooks/signatures/domain/Fault";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { Effect, Layer, Path, Schema } from "effect";
@@ -12,6 +13,16 @@ const delivery = Schema.Struct({
   id: Schema.Union([Dev.Id, Schema.Literal("latest")]),
 });
 const tools = Toolkit.make(
+  Tool.make("list_targets", {
+    parameters: Tool.EmptyParams,
+    description:
+      "List the handlers selected with dh dev: source, loopback address, signing preset and whether its key file is ready. Never returns keys.",
+    success: Schema.Struct({
+      root: Schema.String,
+      targets: Schema.Array(Dev.Described),
+    }),
+    failure: Schema.String,
+  }).annotate(Tool.Readonly, true),
   Tool.make("list_events", {
     parameters: Schema.Struct({ source }),
     description: "List built-in and project fixtures",
@@ -35,13 +46,13 @@ const tools = Toolkit.make(
       seed: Schema.optionalKey(Schema.String),
     }),
     description:
-      "Send a fixture or custom test body to the current dh dev handler",
+      "Send a fixture or custom test body to the handler dh dev selected for this source. With fault, ok means the handler rejected it with 400, 401 or 403; read note",
     success: Dev.Summary,
     failure: Schema.String,
   }),
   Tool.make("run_scenario", {
     parameters: Schema.Struct({ source, name: Project.Name }),
-    description: "Run a scenario at the local handler",
+    description: "Run a scenario at the handler selected for this source",
     success: Schema.Struct({
       results: Schema.Array(Dev.Summary),
       error: Schema.optional(Schema.String),
@@ -50,19 +61,25 @@ const tools = Toolkit.make(
   }),
   Tool.make("get_delivery", {
     parameters: delivery,
-    description: "Read local attempts without bodies or headers",
+    description:
+      "Read local attempts, a hint and the next command. Never bodies, header values or the handler's answer",
     success: Dev.Summary,
     failure: Schema.String,
   }).annotate(Tool.Readonly, true),
   Tool.make("replay_delivery", {
     parameters: delivery,
     description:
-      "Retry one local delivery. This may repeat application effects.",
+      "Retry one local delivery with its original fault, if any. This may repeat application effects.",
     success: Dev.Summary,
     failure: Schema.String,
   }),
 );
 const handlers = tools.toLayer({
+  list_targets: () =>
+    Dev.status.pipe(
+      Effect.provide(Path.layer),
+      Effect.mapError((e) => e.message),
+    ),
   list_events: ({ source }) =>
     Project.list(source).pipe(
       Effect.provide(Path.layer),
