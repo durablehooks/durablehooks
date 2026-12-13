@@ -2,5 +2,13 @@
  * test event. Origin does not say whether a signature was verified. */
 import { Schema } from "effect";
 
-export const RequestOrigin = Schema.Literals(["sender", "test", "outgoing"]);
+/** Incoming includes generated tests. The two narrower legacy origins
+ * remain available for test-only and sender-only views. */
+export const Direction = Schema.Literals(["incoming", "outgoing"]);
+export type Direction = typeof Direction.Type;
+export const RequestOrigin = Schema.Literals([
+  "sender",
+  "test",
+  ...Direction.literals,
+]);
 export type RequestOrigin = typeof RequestOrigin.Type;

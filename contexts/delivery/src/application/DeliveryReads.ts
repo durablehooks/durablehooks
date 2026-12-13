@@ -67,6 +67,7 @@ export class DeliveryReads extends Context.Service<
           // Identifiers sort by time, so "since" is a bound on them.
           notBefore: query.since ? firstDeliveryIdAt(query.since) : undefined,
           status: query.status,
+          direction: query.direction,
           destination: query.destination,
         });
         const items = rows.slice(0, query.limit);
@@ -89,6 +90,7 @@ export class DeliveryReads extends Context.Service<
           // Identifiers sort by time, so "since" is a bound on them.
           notBefore: query.since ? firstDeliveryIdAt(query.since) : undefined,
           status: query.status,
+          direction: query.direction,
           destination: query.destination,
         });
         return {

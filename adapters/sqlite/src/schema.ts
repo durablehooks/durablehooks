@@ -161,6 +161,9 @@ export const routing = sqliteTable("routing", {
   /** Milliseconds since the Unix epoch. */
   appliedAt: integer("applied_at").notNull(),
   /** The definition, JSON-encoded with its Schema. */
+  endpointGenerations: text("endpoint_generations", {
+    mode: "json",
+  }).$type<unknown>(),
   definition: text("definition", { mode: "json" }).$type<unknown>().notNull(),
   /**
    * What was added one at a time since a definition was last applied
@@ -213,6 +216,7 @@ export const deliveries = sqliteTable(
     source: text("source"),
     /** The destination's name: fixed, as the delivery is one per name. */
     destination: text("destination").notNull(),
+    endpointGeneration: integer("endpoint_generation"),
     /**
      * Where the next attempt goes: the destination's URL when the delivery
      * was created, or when it was last handed out if routing had changed it

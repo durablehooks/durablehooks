@@ -169,12 +169,18 @@ export class Deliveries extends Context.Service<
       });
 
       /** How many retries routing gives a destination now, if it says. */
-      const retriesOf = (name: string) =>
+      const retriesOf = (
+        name: string,
+        generation: Delivery["endpointGeneration"],
+      ) =>
         destinations
           .find(name)
           .pipe(
             Effect.map((found) =>
-              Option.isSome(found) ? found.value.retries : undefined,
+              Option.isSome(found) &&
+              found.value.endpointGeneration === generation
+                ? found.value.retries
+                : undefined,
             ),
           );
 
@@ -192,6 +198,7 @@ export class Deliveries extends Context.Service<
         const current = yield* destinations.find(delivery.destination);
         if (
           Option.isNone(current) ||
+          current.value.endpointGeneration !== delivery.endpointGeneration ||
           current.value.via !== delivery.via ||
           (current.value.url === delivery.url &&
             current.value.timeoutSeconds === delivery.timeoutSeconds)

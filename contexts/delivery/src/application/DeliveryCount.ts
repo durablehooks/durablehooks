@@ -4,6 +4,7 @@
  * its own module so the API and its clients can name it without loading
  * `DeliveryReads`, which answers it.
  */
+import { Direction } from "../domain/RequestOrigin.ts";
 import { Schema } from "effect";
 import { DeliveryStatus } from "../domain/Delivery.ts";
 
@@ -18,6 +19,7 @@ export const CountDeliveriesQuery = Schema.Struct({
   /** Only deliveries in this state now. */
   status: DeliveryStatus,
   /** Only deliveries to this destination. */
+  direction: Schema.optional(Direction),
   destination: Schema.optional(Schema.String),
   /** Only deliveries created at or after this time. */
   since: Schema.optional(Schema.DateTimeUtc),

@@ -20,6 +20,7 @@
  * it, and nobody may send it before then. One a machine sends is never
  * retried: its one attempt settles it.
  */
+import { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Duration, Effect, Option, Schema } from "effect";
 import {
@@ -81,6 +82,7 @@ export type DeliveryVia = typeof DeliveryVia.Type;
 export const DeliveryTarget = Schema.Struct({
   /** The destination's name, for people. */
   destination: Schema.NonEmptyString,
+  endpointGeneration: Schema.optional(EndpointGeneration),
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
   via: DeliveryVia,
@@ -307,6 +309,7 @@ export class Delivery extends Schema.Class<Delivery>(
      */
     source: Schema.NullOr(Schema.String),
     destination: Schema.NonEmptyString,
+    endpointGeneration: Schema.optionalKey(EndpointGeneration),
     /**
      * Where its next attempt goes: its destination's URL when it was
      * created, or when it was last handed out, if routing had changed it by
@@ -377,6 +380,9 @@ export class Delivery extends Schema.Class<Delivery>(
       requestId: input.requestId,
       source: input.source,
       destination: input.target.destination,
+      ...(input.target.endpointGeneration === undefined
+        ? {}
+        : { endpointGeneration: input.target.endpointGeneration }),
       url: input.target.url,
       timeoutSeconds: input.target.timeoutSeconds,
       via: input.target.via,

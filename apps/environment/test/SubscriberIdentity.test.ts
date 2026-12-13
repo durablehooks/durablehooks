@@ -1,0 +1,167 @@
+/** Hold an attempt across a routing change to exercise retry and replay identity. */
+import { standardVerifies } from "./support/Signatures.ts";
+import { expect } from "bun:test";
+import { it } from "@durablehooks/testing/it";
+import { Effect, Latch, Redacted, Schema } from "effect";
+import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
+import { Publication } from "@durablehooks/routing/domain/Publication";
+import * as Destinations from "./support/Destinations.ts";
+import * as ObjectHarness from "./support/ObjectHarness.ts";
+import { routing, urlOf } from "./support/Routes.ts";
+for (const change of ["subscribe", "apply", "correct"] as const) {
+  it.effect("subscriber retry, replay and signing after " + change, () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const first = urlOf("original"),
+        moved = urlOf("replacement");
+      const name = "acme.main";
+      const events = ["invoice.paid"];
+      const subscribe = (url: string) =>
+        h.client.subscribe(
+          Schema.decodeUnknownSync(Subscription)({
+            recipient: "acme",
+            endpoint: "main",
+            url,
+            events,
+          }),
+          "anyone",
+        );
+      const apply = (url: string) =>
+        h.client.applyRouting(
+          routing({
+            destinations: { [name]: { url, events } },
+            connections: [],
+          }),
+          true,
+        );
+      const publish = (id: string) =>
+        h.client.publish(
+          Schema.decodeUnknownSync(Publication)({
+            recipient: "acme",
+            id,
+            type: "invoice.paid",
+            data: {},
+          }),
+        );
+      yield* subscribe(first);
+      const original = yield* h.client.revealDestinationSecret(name, "anyone");
+      const release = yield* Latch.make(false);
+      h.destinations.answer(
+        first,
+        Destinations.held(
+          release,
+          Destinations.status(503, { body: "temporary" }),
+        ),
+      );
+      h.destinations.answer(moved, Destinations.ok);
+      const {
+        deliveries: [id],
+      } = yield* publish("inv_42");
+      if (!id) throw new Error("expected delivery");
+      yield* h.drain;
+      expect(h.destinations.arrivalsOf(id)).toHaveLength(1);
+      if (change !== "correct") {
+        yield* h.client.applyRouting(
+          routing({ destinations: {}, connections: [] }),
+          true,
+        );
+        expect(yield* h.client.listSecrets()).toEqual([]);
+      }
+      if (change === "subscribe") yield* subscribe(moved);
+      else yield* apply(moved);
+      const active = yield* h.client.revealDestinationSecret(name, "anyone");
+      expect(
+        Redacted.value(active.secret) === Redacted.value(original.secret),
+      ).toBe(change === "correct");
+      expect((yield* h.client.listSecrets()).map((s) => s.name)).toEqual([
+        name,
+      ]);
+      h.destinations.answer(first, Destinations.ok);
+      yield* release.open;
+      const expected = change === "correct" ? moved : first;
+      const detail = yield* h.settled(id);
+      expect(detail.attempts.map((a) => a.url)).toEqual([first, expected]);
+      yield* h.client.replayDelivery(id, "anyone");
+      expect((yield* h.settled(id)).attempts.map((a) => a.url)).toEqual([
+        first,
+        expected,
+        expected,
+      ]);
+      for (const arrival of h.destinations.arrivalsOf(id)) {
+        expect(standardVerifies(arrival, Redacted.value(original.secret))).toBe(
+          true,
+        );
+      }
+      const {
+        deliveries: [next],
+      } = yield* publish("inv_43");
+      if (!next) throw new Error("expected another delivery");
+      expect((yield* h.settled(next)).attempts.map((a) => a.url)).toEqual([
+        moved,
+      ]);
+      const arrival = h.destinations.arrivalsOf(next)[0];
+      if (!arrival) throw new Error("missing new delivery");
+      expect(standardVerifies(arrival, Redacted.value(active.secret))).toBe(
+        true,
+      );
+    }),
+  );
+}
+
+it.effect(
+  "direction scopes the failure count, list and bulk replay together",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* ObjectHarness.make();
+      const url = urlOf("shared");
+      h.destinations.answer(
+        url,
+        Destinations.status(400, { body: "bad event" }),
+      );
+      yield* h.client.applyRouting(
+        routing({
+          destinations: {
+            app: { url, retries: 0 },
+            "acme.main": { url, retries: 0, events: ["invoice.paid"] },
+          },
+          connections: [{ source: "stripe", destination: "app" }],
+        }),
+      );
+      const incoming = yield* h.receive("/stripe");
+      const outgoing = yield* h.client.publish(
+        Schema.decodeUnknownSync(Publication)({
+          recipient: "acme",
+          id: "inv_42",
+          type: "invoice.paid",
+          data: {},
+        }),
+      );
+      yield* Effect.forEach(
+        [...incoming.deliveries, ...outgoing.deliveries],
+        h.settled,
+      );
+      for (const direction of ["incoming", "outgoing"] as const) {
+        const query = { status: "failed", direction } as const;
+        const listed = yield* h.client.listDeliveries({ ...query, limit: 1 });
+        expect(listed.items.map((d) => d.id)).toEqual([
+          ...(direction === "incoming"
+            ? incoming.deliveries
+            : outgoing.deliveries),
+        ]);
+        expect(listed.next).toBeNull();
+        expect((yield* h.client.countDeliveries(query)).count).toBe(1);
+      }
+      h.destinations.answer(url, Destinations.ok);
+      const replay = yield* h.client.replayDeliveries(
+        { status: "failed", direction: "outgoing" },
+        "anyone",
+      );
+      expect(replay.replayed).toEqual(outgoing.deliveries);
+      expect(
+        (yield* h.client.countDeliveries({
+          status: "failed",
+          direction: "incoming",
+        })).count,
+      ).toBe(1);
+    }),
+);

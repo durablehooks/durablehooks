@@ -190,6 +190,9 @@
  * with `DURABLEHOOKS_RETENTION_DAYS`: a value that is not a whole number of
  * days, at least 1, stops the stack being built.
  */
+import type { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
+import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
+import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { Subscription } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
   EventConflict,
@@ -550,6 +553,11 @@ type RuntimeHandler =
 
 const isDestinationName = Schema.is(DestinationName);
 const isSourceName = Schema.is(SourceName);
+
+/** A # cannot occur in a public destination name. Older subscribers
+ * and forwarding routes retain their existing key and encryption context. */
+const signingName = (name: string, generation?: EndpointGeneration) =>
+  generation === undefined ? name : name + "#" + generation;
 
 /** A routing target, as the delivery context is given it. */
 const deliveryTarget = (target: Target) => ({
@@ -974,10 +982,17 @@ export const make = (options: Options) =>
         Destinations.of({
           find: (name) =>
             routing.current.pipe(
-              Effect.map(({ definition }) =>
+              Effect.map(({ definition, endpointGenerations }) =>
                 Option.fromNullishOr(
                   isDestinationName(name) ? definition.target(name) : undefined,
-                ).pipe(Option.map(deliveryTarget)),
+                ).pipe(
+                  Option.map((target) => ({
+                    ...deliveryTarget(target),
+                    endpointGeneration: name.includes(".")
+                      ? endpointGenerations?.[name]
+                      : undefined,
+                  })),
+                ),
               ),
             ),
         }),
@@ -1059,7 +1074,10 @@ export const make = (options: Options) =>
                   : undefined;
               const made = yield* signing.headers({
                 environmentId: id.value,
-                destination: delivery.destination,
+                destination: signingName(
+                  delivery.destination,
+                  delivery.endpointGeneration,
+                ),
                 deliveryId: delivery.id,
                 request: {
                   headers: request.headers,
@@ -1319,12 +1337,43 @@ export const make = (options: Options) =>
     /** A destination's name, if the routing in force has it. */
     const destinationInRouting = (name: string) =>
       Effect.gen(function* () {
-        const { definition } = yield* routing.current;
+        const { definition, endpointGenerations } = yield* routing.current;
         if (!isDestinationName(name) || definition.target(name) === undefined) {
           return yield* new DestinationNotFound({ name });
         }
-        return name;
+        return {
+          name,
+          key: signingName(
+            name,
+            name.includes(".") ? endpointGenerations?.[name] : undefined,
+          ),
+        };
       });
+
+    // Present only the active subscriber's key. A retired key is still
+    // available internally to sign the original delivery on replay.
+    const visibleSecrets = Effect.gen(function* () {
+      const current = yield* routing.current;
+      const active = new Map(
+        Object.keys(current.definition.destinations).map((name) => [
+          signingName(
+            name,
+            name.includes(".")
+              ? current.endpointGenerations?.[name]
+              : undefined,
+          ),
+          name,
+        ]),
+      );
+      return (yield* secrets.list).flatMap((summary) => {
+        if (summary.kind !== "destination" || !summary.name.includes("."))
+          return [summary];
+        const name = active.get(summary.name);
+        return name === undefined
+          ? []
+          : [new SecretSummary({ ...summary, name })];
+      });
+    });
 
     /**
      * Usage's part of the alarm: one report if one is due. Nothing here
@@ -1715,7 +1764,8 @@ export const make = (options: Options) =>
                 yield* decodeEnvironmentId(environmentId),
               );
               const event = yield* decode(Publication)(input);
-              const { definition } = yield* routing.current;
+              const { definition, endpointGenerations } =
+                yield* routing.current;
               const received = yield* requests.receive({
                 environmentId: id,
                 method: "POST",
@@ -1733,7 +1783,11 @@ export const make = (options: Options) =>
                 ),
                 targets: definition
                   .subscribers(event.recipient, event.type)
-                  .map(deliveryTarget),
+                  .map((target) => ({
+                    ...deliveryTarget(target),
+                    endpointGeneration:
+                      endpointGenerations?.[target.destination],
+                  })),
                 verification: null,
                 test: false,
               });
@@ -2178,17 +2232,17 @@ export const make = (options: Options) =>
               const id = yield* ownId(
                 yield* decodeEnvironmentId(environmentId),
               );
-              const name = yield* destinationInRouting(
+              const { name, key } = yield* destinationInRouting(
                 yield* decodeText(destination),
               );
               const revealed = yield* secrets.revealDestination({
                 environmentId: id,
-                name,
+                name: key,
                 setBy: yield* decodeText(setBy),
               });
               return yield* encodeRevealed({
                 secret: Redacted.value(revealed.secret),
-                record: revealed.record,
+                record: new SecretRecord({ ...revealed.record, name }),
               });
             }),
           ),
@@ -2201,23 +2255,25 @@ export const make = (options: Options) =>
                 yield* decodeEnvironmentId(environmentId),
               );
               const roll = yield* decodeRollDestination(input);
-              const name = yield* destinationInRouting(roll.destination);
+              const { name, key } = yield* destinationInRouting(
+                roll.destination,
+              );
               const rolled = yield* secrets.rollDestination({
                 environmentId: id,
-                name,
+                name: key,
                 keepPreviousSeconds: roll.keepPreviousSeconds,
                 setBy: roll.setBy,
               });
               return yield* encodeRevealed({
                 secret: Redacted.value(rolled.secret),
-                record: rolled.record,
+                record: new SecretRecord({ ...rolled.record, name }),
               });
             }),
           ),
         ),
       listSecrets: () =>
         refuseIfPurged(
-          secrets.list.pipe(Effect.flatMap(encodeSecretSummaries)),
+          visibleSecrets.pipe(Effect.flatMap(encodeSecretSummaries)),
         ),
       // Not published: it changes no secret and writes nothing to the
       // change log. A paused environment is resealed as any other.
@@ -2308,7 +2364,7 @@ export const make = (options: Options) =>
               Sources.overviewOf({
                 definition,
                 schemes,
-                secrets: yield* secrets.list,
+                secrets: yield* visibleSecrets,
                 verdicts: yield* activity.verdicts(
                   Sources.namedSources(definition),
                 ),

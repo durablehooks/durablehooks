@@ -3,6 +3,7 @@
  * over the version the caller read, in the same transaction as its
  * change-log rows.
  */
+import { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import { Added } from "@durablehooks/routing/domain/Added";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingRepository } from "@durablehooks/routing/application/RoutingRepository";
@@ -27,6 +28,9 @@ const RoutingRow = Schema.Struct({
   version: Schema.Int,
   appliedAt: Schema.DateTimeUtcFromMillis,
   definition: DefinitionJson,
+  endpointGenerations: Schema.NullOr(
+    Schema.Record(Schema.String, EndpointGeneration),
+  ),
   // `NULL` on a row stored before `added` was: nothing added.
   added: Schema.NullOr(AddedJson),
 });
@@ -51,9 +55,13 @@ export const layer = Layer.effect(
       if (row === undefined) {
         return Option.none<AppliedRouting>();
       }
-      const decoded = yield* decodeRow(row);
+      const { endpointGenerations, ...decoded } = yield* decodeRow(row);
       return Option.some(
-        new AppliedRouting({ ...decoded, added: decoded.added ?? Added.none }),
+        new AppliedRouting({
+          ...decoded,
+          ...(endpointGenerations === null ? {} : { endpointGenerations }),
+          added: decoded.added ?? Added.none,
+        }),
       );
     }).pipe(
       failAs("RoutingRepository.load"),
@@ -80,6 +88,7 @@ export const layer = Layer.effect(
         version: applied.version,
         appliedAt: DateTime.toEpochMillis(applied.appliedAt),
         definition,
+        endpointGenerations: applied.endpointGenerations ?? null,
         added: yield* encodeAdded(applied.added),
       };
 

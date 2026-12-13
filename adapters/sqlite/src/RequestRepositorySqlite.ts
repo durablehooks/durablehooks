@@ -230,7 +230,9 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
         ? sql`${requests.publishKey} IS NOT NULL`
         : and(
             sql`${requests.publishKey} IS NULL`,
-            eq(requests.test, query.origin === "test"),
+            query.origin === "incoming"
+              ? undefined
+              : eq(requests.test, query.origin === "test"),
           );
   const ofItsRequest = and(verdict, received, origin);
   // A request with a delivery in one state is found from the
