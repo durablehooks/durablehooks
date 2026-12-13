@@ -593,55 +593,67 @@ export const TestEventSectionNoDeps = Html.component({
             )
             .children(
               // What is sent, as one choice, said by its name.
-              h.fieldset.attr("data-slot", "test-payload").children(
-                h.legend
-                  .class(cn("mb-1.5 text-sm font-medium"))
-                  .children("Payload"),
-                h.div.class(segments).children(
-                  (["event", "custom"] as const).map((kind) =>
-                    h.label
-                      .key(kind)
-                      .class(segment)
-                      .children(
-                        h.input
-                          .class(cn("sr-only"))
-                          .attrs({
-                            type: "radio",
-                            name: "payload",
-                            value: kind,
-                          })
-                          .checked(model.payload === kind)
-                          .on("change", () =>
-                            TestEventSectionMessage.ChosePayload({ kind }),
-                          ),
-                        kind === "custom"
-                          ? "Custom body"
-                          : fixtures.length > 0
-                            ? "Built-in event"
-                            : "Sample",
-                      ),
+              h.fieldset
+                .key("payload")
+                .attr("data-slot", "test-payload")
+                .children(
+                  h.legend
+                    .class(cn("mb-1.5 text-sm font-medium"))
+                    .children("Payload"),
+                  h.div.class(segments).children(
+                    (["event", "custom"] as const).map((kind) =>
+                      h.label
+                        .key(kind)
+                        .class(segment)
+                        .children(
+                          h.input
+                            .class(cn("sr-only"))
+                            .attrs({
+                              type: "radio",
+                              name: "payload",
+                              value: kind,
+                            })
+                            .checked(model.payload === kind)
+                            .on("change", () =>
+                              TestEventSectionMessage.ChosePayload({ kind }),
+                            ),
+                          kind === "custom"
+                            ? "Custom body"
+                            : fixtures.length > 0
+                              ? "Built-in event"
+                              : "Sample",
+                        ),
+                    ),
                   ),
                 ),
-              ),
-              !custom &&
-                fixtures.length > 0 &&
-                Label(h, { class: cn("max-w-130") }).children(
-                  "Event",
-                  h.select
-                    .class(inputVariants())
-                    .attr("name", "event")
-                    .children(
-                      fixtures.map((fixture) =>
-                        h.option
-                          .key(fixture.event)
-                          .attr("value", fixture.event)
-                          .children(`${fixture.event}: ${fixture.description}`),
+              // Both fields are always drawn, the one not chosen hidden and
+              // disabled: the form never changes shape, so what was typed
+              // in the body is there on coming back, and is never sent.
+              fixtures.length > 0 &&
+                Label(h, { class: cn("max-w-130") })
+                  .key("event")
+                  .attrs({ hidden: custom ? "" : undefined })
+                  .children(
+                    "Event",
+                    h.select
+                      .class(inputVariants())
+                      .attrs({
+                        name: "event",
+                        disabled: custom ? "" : undefined,
+                      })
+                      .children(
+                        fixtures.map((fixture) =>
+                          h.option
+                            .key(fixture.event)
+                            .attr("value", fixture.event)
+                            .children(
+                              `${fixture.event}: ${fixture.description}`,
+                            ),
+                        ),
                       ),
-                    ),
-                ),
-              // Kept while an event is chosen, hidden and disabled, so
-              // what was typed is there on coming back, and never sent.
+                  ),
               h.label
+                .key("custom-body")
                 .attrs({
                   "data-slot": "custom-body",
                   hidden: custom ? undefined : "",
@@ -668,7 +680,7 @@ export const TestEventSectionNoDeps = Html.component({
               // The faults as one segmented row of radios, each a name; what
               // it does is its tooltip.
               faults.length > 0 &&
-                h.fieldset.children(
+                h.fieldset.key("fault").children(
                   h.legend
                     .class(cn("mb-1.5 text-sm font-medium"))
                     .children("Fault"),
@@ -697,28 +709,31 @@ export const TestEventSectionNoDeps = Html.component({
                     ),
                   ),
                 ),
-              h.div.class(cn("flex flex-col gap-3 border-t pt-4")).children(
-                effects,
-                h.div.class(cn("flex flex-wrap items-center gap-2")).children(
-                  Button(h, {
-                    loading: sending,
-                    props: { type: "submit" },
-                  })
-                    .attr("aria-describedby", "test-consequence")
-                    .children(sending ? "Sending…" : "Send test event"),
-                  // How it is signed, said on asking.
-                  InfoTip(h, {
-                    key: "how",
-                    props: {
-                      text:
-                        verify === null
-                          ? "Sent unsigned, as this source checks no signature"
-                          : "Signed with this source's secret, so it checks your handler, not the provider's setup",
-                      label: "How a test event is signed",
-                    },
-                  }),
+              h.div
+                .key("send")
+                .class(cn("flex flex-col gap-3 border-t pt-4"))
+                .children(
+                  effects,
+                  h.div.class(cn("flex flex-wrap items-center gap-2")).children(
+                    Button(h, {
+                      loading: sending,
+                      props: { type: "submit" },
+                    })
+                      .attr("aria-describedby", "test-consequence")
+                      .children(sending ? "Sending…" : "Send test event"),
+                    // How it is signed, said on asking.
+                    InfoTip(h, {
+                      key: "how",
+                      props: {
+                        text:
+                          verify === null
+                            ? "Sent unsigned, as this source checks no signature"
+                            : "Signed with this source's secret, so it checks your handler, not the provider's setup",
+                        label: "How a test event is signed",
+                      },
+                    }),
+                  ),
                 ),
-              ),
             ),
           model.error !== null &&
             Hint(h, { tone: "destructive", class: cn("mt-2") })

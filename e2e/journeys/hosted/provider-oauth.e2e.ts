@@ -6,7 +6,8 @@
  * Signing in lands on the source's screen at `#test-event`: the test
  * event's form is open, nothing is sent by landing, and the screen waits
  * for the provider, as a test event never counts. Once the provider's
- * signed webhook arrives, the head says Verified.
+ * signed webhook arrives, its delivery leads, and the tampered one held
+ * before it stays said in the head.
  */
 import { expect } from "e2e";
 import { Effect, Schema } from "effect";
@@ -156,11 +157,12 @@ for (const provider of ["github", "polar"] as const) {
           sent.text,
         );
         expect(first?.headers["x-durablehooks-verified"]).toBe("true");
-        // The provider's own signed webhook is what verifies the setup.
+        // The provider's own signed webhook is what verifies the setup,
+        // and its response leads; the tampered one it sent first is
+        // really held, so the head says so rather than Verified.
         yield* page.shows("[data-slot=source-delivery]", "30 seconds");
-        expect(yield* page.text("[data-slot=source-standing]")).toBe(
-          "Verified",
-        );
+        yield* page.shows("[data-slot=source-failures]");
+        expect(yield* page.text("[data-slot=source-standing]")).toBe("Held 1");
       }),
     { timeout: 120000 },
   );

@@ -2233,6 +2233,10 @@ describe("sending a test event", () => {
         s.expect(HtmlLocator.label("Body")).toExist();
         // The event is not offered beside a custom body: one choice is sent.
         s.expect(HtmlLocator.role("combobox")).toBeAbsent();
+        s.expect(Locator.attr("name", "event")).toBeDisabled();
+        s.click(payload("Built-in event")).expectNone();
+        s.expect(Locator.attr("name", "event")).toBeDisabled(false);
+        s.expect(Locator.attr("name", "body")).toBeDisabled();
       }),
   );
 
