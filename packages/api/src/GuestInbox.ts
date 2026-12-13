@@ -1,5 +1,6 @@
 /** The public capture URL is safe to share with a sender. Only the creator
  * receives the private reader token, once, on POST. */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Schema } from "effect";
 
 export const path = "/v1/guest-inbox";
@@ -9,6 +10,17 @@ export const maxBytes = 32768;
 const opaque = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
 export const Reader = opaque.pipe(Schema.brand("GuestReader"));
 export const Address = opaque.pipe(Schema.brand("GuestAddress"));
+export const claimPath = `${path}/claim` as const;
+export const offer = "/inbox/claim";
+export const Offer = Schema.Struct({ url: Schema.String, address: Address });
+export const Claim = Schema.Struct({
+  reader: Reader,
+  address: Address,
+  environmentId: EnvironmentId,
+});
+/** A fresh source for each kept URL so an existing inbox route cannot receive it by accident. */
+export const sourceOf = (address: string) =>
+  "inbox-" + address.slice(0, 16).toLowerCase();
 export const Capture = Schema.Struct({
   at: Schema.Number,
   contentType: Schema.String,

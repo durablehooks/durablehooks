@@ -119,6 +119,8 @@ export const footerLinks: ReadonlyArray<NavItem> = [
   { label: "Docs", link: "docs" },
   { label: "GitHub", link: "github" },
   { label: "Licences", link: "licence" },
+  { label: "Privacy", link: "privacy" },
+  { label: "Terms", link: "terms" },
 ];
 
 // ---- Home page ----
@@ -627,3 +629,85 @@ export const plans: ReadonlyArray<Plan> = [
   card(Billing.pro, "Pro", "For production apps."),
   card(Billing.scale, "Scale", "For higher volume and longer history."),
 ];
+
+/** These notices describe the hosted service. Self-hosters operate their own data stores. */
+export const policies = {
+  privacy: {
+    title: "Privacy notice · Durablehooks",
+    heading: "Privacy notice",
+    description:
+      "How we use account information and webhook data, how long we keep it and how to exercise your privacy rights.",
+    sections: [
+      [
+        "Who handles your data",
+        "Durablehooks, based in the United Kingdom, operates the hosted service at durablehooks.com. We decide how to use account, support and service information. When a customer directs us to handle webhook data on their behalf, they decide what to send, where it goes and why. If you use a self-hosted instance, contact its operator.",
+      ],
+      [
+        "Accounts and service operations",
+        "We use your name, email, authentication records, workspace memberships, settings and correspondence to provide the service, support you and manage subscriptions under our agreement. We receive these from you, your workspace and providers you connect. We use IP addresses, security logs and usage counts to prevent abuse, investigate errors and protect the service in our legitimate interests. We keep records required for tax and accounting to meet legal obligations.",
+      ],
+      [
+        "What passes through a webhook",
+        "Requests may include personal data in the URL, headers and body. We store requests, routing and signature results, delivery attempts and responses so your team can inspect and replay them. People with workspace access and services you connect may receive this information. Only send data you are authorised to share. Use synthetic data for temporary inboxes and local tests.",
+      ],
+      [
+        "How long we keep information",
+        "Temporary test history expires after one hour, even if you keep the URL. Only new requests enter your workspace. On hosted plans, history is normally kept for up to 3 days on Free, 30 on Pro or 90 on Scale. Pending deliveries can last longer and storage limits can shorten history. Held requests last up to seven days or the shorter plan window. During preview, history without a plan may remain until deletion or the storage limit. Usage totals and issue summaries can outlast request history.",
+        "We keep account records while you use our service. After closure we keep only what we need to meet legal obligations, settle disputes, prevent abuse and complete deletion. We review support and security records against those purposes.",
+      ],
+      [
+        "Service providers and transfers",
+        "Cloudflare hosts the service and sends account emails. Polar handles checkout and payment details. We receive billing references and subscription status. Google Fonts serves site fonts. We use Slack for operational notifications, which may include account and workspace details. Providers may process information outside your country. Where required, we use recognised adequacy decisions or contractual safeguards. Contact us for details or a copy of applicable safeguards.",
+      ],
+      [
+        "Cookies and optional analytics",
+        "Essential cookies keep you signed in and let you read your temporary inbox. We store your analytics choice in your browser. With your permission we use PostHog in the EU to understand which features people use, where setup fails and how to improve the service. We use a browser identifier, page types, feature actions and outcomes. We do not record sessions or send webhook contents, form values or secrets to analytics. You can change your choice on this page.",
+      ],
+      [
+        "Your choices and rights",
+        "You can ask for access, correction, deletion, restriction or a portable copy of your information. You can object to processing based on legitimate interests or withdraw consent at any time without affecting earlier processing. Depending on where you live, you may also complain to your local data protection authority, including the UK Information Commissioner’s Office. For a webhook sent by another business, contact that business first. We can help it respond.",
+      ],
+    ],
+  },
+  terms: {
+    title: "Terms of service · Durablehooks",
+    heading: "Terms of service",
+    description:
+      "The agreement for using hosted Durablehooks, including acceptable use, delivery, paid plans and cancellation.",
+    sections: [
+      [
+        "Using Durablehooks",
+        "These terms are between you and Durablehooks, based in the United Kingdom. They apply to the hosted service at durablehooks.com, including temporary inboxes. By using it you agree to these terms. If you use it for an organisation, you must have authority to accept on its behalf. The licences shipped with our software apply separately to self-hosting and the CLI.",
+      ],
+      [
+        "Your account and endpoints",
+        "Keep your credentials secure and grant access only to authorised people. You are responsible for your workspace, destinations and usage. Tell us promptly if you suspect unauthorised access. Only send requests to endpoints you are entitled to use.",
+      ],
+      [
+        "Your data",
+        "You retain your rights in your content. You authorise us and our service providers to store, process and deliver it as needed to operate and secure the service. You are responsible for having the rights and permissions required to share it, including personal data. Use temporary inboxes only for test data.",
+      ],
+      [
+        "Acceptable use",
+        "Do not send spam, malicious traffic or unlawful content, probe other people’s systems, evade limits, interfere with the service or access data without permission. We may limit or suspend access to protect users, comply with law or address a breach. Where practical we will explain why and give you a chance to resolve the issue.",
+      ],
+      [
+        "Delivery and retention",
+        "A successful intake response confirms acceptance. Your application must check signatures, handle duplicates and monitor failures. Retries and replays can repeat an action. Keep independent backups. History expires, and reaching storage or plan limits can remove old data or stop new requests. We do not guarantee uninterrupted service or a particular delivery time.",
+      ],
+      [
+        "Prices, renewal and cancellation",
+        "Paid plans renew monthly per workspace until cancelled. Polar processes payment. Prices are in US dollars before applicable tax. Each started 64 KiB of a request counts once per destination, with a minimum of one destination even when none match. New deliveries count even if they fail. Automatic retries and replaying an existing delivery are free. Paid usage above your allowance is charged proportionally and late usage may appear on a later invoice.",
+        "Upgrades apply immediately with a prorated charge. Downgrades take effect at renewal. To cancel, the billing owner opens Settings → Usage → Manage billing and cancels in Polar. Access continues until the end of the paid period, then Free limits apply. Keep a copy of history you need before your plan changes. Contact us with the invoice reference for billing errors or refund requests. Your statutory rights are unaffected.",
+      ],
+      [
+        "Ending service and changes",
+        "Contact us to close your account. Cancel paid subscriptions separately and export anything you need before closure. Charges already incurred remain due. We will give reasonable notice of material changes to these terms or pricing where practicable. If you disagree you may stop using the service and cancel before the change takes effect.",
+      ],
+      [
+        "Responsibility",
+        "To the extent permitted by law, we exclude liability for indirect losses and lost profits. Nothing in these terms excludes liability that the law does not allow us to exclude or limits mandatory consumer protections.",
+      ],
+    ],
+  },
+} as const;

@@ -1,6 +1,5 @@
 /**
- * The dashboard's product analytics: which page is shown, and who is
- * looking. The root (`App.ts`) is the one caller, through its Commands.
+ * The dashboard's product analytics: which page is shown. The root (`App.ts`) is the one caller, through its Commands.
  *
  * It is a service so that the dashboard does not know whether anything is
  * sent. `none` sends nothing, and is what the tests and every dashboard
@@ -20,10 +19,6 @@ export class Analytics extends Context.Service<
   {
     /** A page was shown. */
     readonly page: (page: Page) => Effect.Effect<void>;
-    /** A person is signed in, known by their user id and nothing else. */
-    readonly identify: (personId: string) => Effect.Effect<void>;
-    /** Nobody is signed in: what follows is no longer theirs. */
-    readonly forget: Effect.Effect<void>;
   }
 >()("@durablehooks/web/app/Analytics") {
   /** Sends nothing. */
@@ -31,8 +26,6 @@ export class Analytics extends Context.Service<
     Analytics,
     Analytics.of({
       page: () => Effect.void,
-      identify: () => Effect.void,
-      forget: Effect.void,
     }),
   );
 }

@@ -1,11 +1,14 @@
 /** Temporary captures never have access to tenant routing, credentials,
  * queues or usage. One object per SHA-256 digest of a random reader key. */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { History } from "@durablehooks/api/GuestInbox";
 import type { Effect } from "effect";
 import { jurisdiction } from "./Jurisdiction.ts";
 
 export interface GuestRpc {
+  readonly target: () => Effect.Effect<EnvironmentId | null>;
+  readonly claim: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
   readonly create: () => Effect.Effect<number>;
   readonly inspect: () => Effect.Effect<typeof History.Type | null>;
   readonly capture: (
@@ -28,4 +31,4 @@ export const client =
   (address: string) =>
     objects.jurisdiction(jurisdiction).getByName(address);
 
-export { Address, maxBytes } from "@durablehooks/api/GuestInbox";
+export { Address, maxBytes, sourceOf } from "@durablehooks/api/GuestInbox";

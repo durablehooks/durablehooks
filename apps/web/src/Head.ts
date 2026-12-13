@@ -30,6 +30,8 @@ export const escape = (value: string): string =>
 export const stylesheet = "/assets/main.css";
 
 /** The dashboard's script, built and served the same way. */
+export const analyticsTag =
+  '<script type="module" src="/assets/siteAnalytics.js"></script>';
 export const script = "/assets/main.js";
 
 /** Clipboard support for the two pages with the quickstart. */

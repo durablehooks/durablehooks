@@ -33,7 +33,8 @@ import {
 import { HtmlServer } from "@effect/ui/html";
 import { Effect, Option } from "effect";
 import * as Head from "../Head.ts";
-import { homeHead, pricingHead, startHead } from "./Content.ts";
+import { PolicyPage } from "./pages/PolicyPage.ts";
+import { homeHead, pricingHead, startHead, policies } from "./Content.ts";
 import { llmsTxtPath } from "./Docs.ts";
 import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
@@ -50,6 +51,7 @@ import { StartPage } from "./pages/StartPage.ts";
  * each off with sign-in off.
  */
 export interface Settings {
+  readonly analytics?: boolean;
   readonly billing?: boolean;
   readonly signUpOpen?: boolean;
 }
@@ -276,6 +278,27 @@ export const render = (
         ),
       ),
     );
+    const policyPages = yield* Effect.forEach(
+      ["privacy", "terms"] as const,
+      (policy) => {
+        const { title, description } = policies[policy];
+        const path = links[policy];
+        return HtmlServer.renderToHtml(
+          PolicyPage,
+          { links, signUpOpen, policy },
+          options,
+        ).pipe(
+          Effect.flatMap(
+            finished(
+              policy,
+              "",
+              metaTags({ path, type: "website", title, description }, origin),
+            ),
+          ),
+          Effect.map((html) => [path, html] as const),
+        );
+      },
+    );
     const notFound = yield* HtmlServer.renderToHtml(
       NotFoundPage,
       { links, signUpOpen },
@@ -310,8 +333,12 @@ export const render = (
       ["/", home],
       ["/start", start],
       ["/pricing", pricing],
+      ...policyPages,
       ...docsPages,
     ]);
+    if (settings.analytics)
+      for (const [path, html] of pages)
+        pages.set(path, html.replace("</head>", Head.analyticsTag + "</head>"));
     return {
       pages,
       texts: new Map([
@@ -342,7 +369,9 @@ export const render = (
         onSome: (site) =>
           new Map([[sitemapPath, sitemap(site, Array.from(pages.keys()))]]),
       }),
-      scripted: new Set(docsPages.map(([path]) => path)),
+      scripted: new Set(
+        settings.analytics ? pages.keys() : docsPages.map(([path]) => path),
+      ),
       notFound,
     };
   });

@@ -227,6 +227,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
     // long as this isolate lives. Not rendered here, where the Worker is
     // only being set up: a render is work, and belongs to a request.
     const settings = {
+      analytics: Option.isSome(analytics),
       billing: yield* BillingSettings.enabled,
       signUpOpen: yield* signUpOpen,
     };
@@ -238,8 +239,13 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://web");
-        if (url.pathname === "/inbox")
-          return yield* Inbox.respond(request, publicApi, settings.signUpOpen);
+        if (url.pathname === "/inbox" || url.pathname === "/inbox/claim")
+          return yield* Inbox.respond(
+            request,
+            publicApi,
+            settings.signUpOpen,
+            settings.analytics,
+          );
 
         if (
           Option.isSome(analytics) &&

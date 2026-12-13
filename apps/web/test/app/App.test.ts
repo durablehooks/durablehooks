@@ -9,13 +9,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Scene } from "@effect/ui/testing";
 import { Component } from "@effect/ui";
 import { Effect } from "effect";
-import {
-  AppMessage,
-  AppNoDeps,
-  Forget,
-  Identify,
-  RecordPage,
-} from "../../src/app/App.ts";
+import { AppMessage, AppNoDeps, RecordPage } from "../../src/app/App.ts";
 import { pageOf } from "../../src/app/domain/Analytics.ts";
 import { Viewer } from "../../src/app/domain/Viewer.ts";
 import { DevicePage } from "../../src/app/pages/device/DevicePage.ts";
@@ -24,7 +18,7 @@ import { HomePage } from "../../src/app/pages/home/HomePage.ts";
 import { SignInPage } from "../../src/app/pages/signin/SignInPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
-import { environmentId, now, person, signedIn } from "./fixtures.ts";
+import { environmentId, now, signedIn } from "./fixtures.ts";
 
 /** The address each scene was opened at. */
 const openedAt = new WeakMap<object, AppRoute>();
@@ -37,10 +31,7 @@ const open = (route: AppRoute) =>
 
 type Opened = Effect.Success<ReturnType<typeof open>>;
 
-/**
- * Who is looking, answered for the first time, and what analytics is told
- * of it: who, and with it the page shown, the one the scene was opened at.
- */
+/** Once the viewer resolves, only the page category reaches analytics. */
 const answer = (s: Opened, viewer: Viewer) => {
   const route = openedAt.get(s);
   if (route === undefined) {
@@ -48,20 +39,7 @@ const answer = (s: Opened, viewer: Viewer) => {
   }
   const page = pageOf(route);
   s.loaded("viewer", viewer);
-  switch (viewer._tag) {
-    case "SignedIn":
-      s.resolve(
-        Identify.make({ personId: viewer.person.id, page }),
-        Component.noop,
-      );
-      return;
-    case "SignedOut":
-      s.resolve(Forget.make({ page }), Component.noop);
-      return;
-    case "Local":
-      s.resolve(RecordPage.make({ page }), Component.noop);
-      return;
-  }
+  s.resolve(RecordPage.make({ page }), Component.noop);
 };
 
 const overview = AppRoute.Overview({ params: { environmentId } });
@@ -216,7 +194,7 @@ describe("App", () => {
       const s = yield* open(overview);
       s.loaded("viewer", Viewer.Local());
       // The page alone: the scene's end refuses any other Command left
-      // running, an `Identify` among them.
+      // running.
       s.resolve(RecordPage.make({ page: pageOf(overview) }), Component.noop);
     }),
   );
@@ -228,19 +206,17 @@ describe("App", () => {
         params: { environmentId },
         search: {},
       });
-      // A new page, and still nothing told: a browser keeps the last
-      // person identified, and the page would be recorded as theirs.
+      // Wait for the screen to be known before recording the page.
       s.keepPending("viewer");
       s.subscription(
         "@effect/ui/Router",
         AppMessage.ChangedRoute({ route: requests }),
       );
 
-      // Then who is looking, and with it the page shown now, in one Command.
+      // Only the latest page is shown.
       s.loaded("viewer", signedIn);
       s.resolve(
-        Identify.make({
-          personId: person.id,
+        RecordPage.make({
           page: pageOf(requests),
         }),
         Component.noop,
@@ -248,14 +224,13 @@ describe("App", () => {
     }),
   );
 
-  it.effect("tells analytics who is looking again without the page", () =>
+  it.effect("keeps identity changes out of analytics", () =>
     Effect.gen(function* () {
       const s = yield* open(overview);
       answer(s, Viewer.SignedOut());
 
-      // Signed in on the same page: who, and no second page view.
+      // No identity command and no duplicate page view.
       s.loaded("viewer", signedIn);
-      s.resolve(Identify.make({ personId: person.id }), Component.noop);
     }),
   );
 });

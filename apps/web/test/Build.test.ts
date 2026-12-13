@@ -12,7 +12,14 @@
  * never touched.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  writeFileSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Build from "../src/Build.ts";
@@ -25,14 +32,16 @@ const admin = join(into, Build.adminDirectory, "assets");
 const withAnalytics = mkdtempSync(join(tmpdir(), "durablehooks-build-"));
 const token = "phc_madeUpForTheBuildTest";
 
-beforeAll(
-  () =>
-    Promise.all([
-      Build.build({ into }),
-      Build.build({ into: withAnalytics, analytics: token }),
-    ]),
-  120_000,
-);
+beforeAll(() => {
+  // A local build can switch from an enabled project back to no token.
+  mkdirSync(web, { recursive: true });
+  for (const suffix of ["", ".map"])
+    writeFileSync(join(web, "siteAnalytics.js" + suffix), token);
+  return Promise.all([
+    Build.build({ into }),
+    Build.build({ into: withAnalytics, analytics: token }),
+  ]);
+}, 120_000);
 afterAll(() => {
   rmSync(into, { recursive: true, force: true });
   rmSync(withAnalytics, { recursive: true, force: true });
@@ -170,7 +179,7 @@ describe("the build", () => {
     }
   });
 
-  test("with a token, puts PostHog in the dashboard's script alone", () => {
+  test("with a token, only the dashboard uses the SDK and the site offers consent", () => {
     const script = read(
       join(withAnalytics, Build.webDirectory, "assets"),
       "main.js",
@@ -178,6 +187,14 @@ describe("the build", () => {
     expect(script).toContain(token);
     expect(script).toContain("posthog");
 
+    const site = read(
+      join(withAnalytics, Build.webDirectory, "assets"),
+      "siteAnalytics.js",
+    );
+    expect(site).toContain(token);
+    expect(site).toContain("Allow analytics");
+    expect(site).toContain("site page viewed");
+    expect(site).not.toContain("posthog-js");
     const control = join(withAnalytics, Build.adminDirectory, "assets");
     for (const name of readdirSync(control)) {
       const file = read(control, name);

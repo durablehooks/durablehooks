@@ -48,6 +48,8 @@ const documents: ReadonlyArray<readonly [string, string]> = [
   ["/", home],
   ["/pricing", pricing],
   ["/start", start],
+  ["/privacy", rendered.pages.get("/privacy") ?? ""],
+  ["/terms", rendered.pages.get("/terms") ?? ""],
   ["an unknown address", rendered.notFound],
   ...docsDocuments,
 ];
@@ -220,7 +222,7 @@ describe("every page", () => {
       expect(body).not.toMatch(/<(?:img|iframe|object|embed|video|audio)[ >]/);
     });
 
-    test(`${path} links only to this site, the dashboard and the repository`, () => {
+    test(`${path} links only to this site, the dashboard, support and the repository`, () => {
       const main = body.slice(body.indexOf("<body"));
       const references = Array.from(
         main.matchAll(/href="([^"]*)"/g),
@@ -232,6 +234,8 @@ describe("every page", () => {
         const allowed =
           reference.startsWith("#") ||
           reference.startsWith("/") ||
+          ((path === "/terms" || path === "/privacy") &&
+            reference === "mailto:hello@durablehooks.com") ||
           reference.startsWith(Links.repository);
         expect({ reference, allowed }).toEqual({ reference, allowed: true });
       }
@@ -861,4 +865,26 @@ describe("the links", () => {
     expect(fork.pricing).toBe("/plans");
     expect(fork.signUp).toBe("/app/sign-up");
   });
+});
+
+test("visitors can review the terms and privacy notice before signing up", () => {
+  for (const path of ["/privacy", "/terms"]) {
+    expect(home).toContain(`href="${path}"`);
+    expect(rendered.pages.get(path)).toContain("mailto:hello@durablehooks.com");
+  }
+  expect(rendered.pages.get("/privacy")).toContain("PostHog");
+  expect(rendered.pages.get("/terms")).toContain("cancellation");
+});
+
+test("only configured pages offer analytics and privacy always has the preference control", async () => {
+  const enabled = await Effect.runPromise(
+    Render.render(links, undefined, undefined, { analytics: true }),
+  );
+  for (const [path, html] of enabled.pages) {
+    expect(html.match(/src="\/assets\/siteAnalytics.js"/g)).toHaveLength(1);
+    expect(enabled.scripted.has(path)).toBe(true);
+    expect(rendered.pages.get(path)).not.toContain("siteAnalytics.js");
+  }
+  expect(enabled.pages.get("/privacy")).toContain('id="analytics-choice"');
+  expect(enabled.notFound).not.toContain("siteAnalytics.js");
 });

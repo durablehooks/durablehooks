@@ -1,5 +1,5 @@
 /**
- * Whether the dashboard sends product analytics and its errors to PostHog,
+ * Whether the site and dashboard offer optional PostHog analytics,
  * where, and what it leaves out.
  *
  * It is off unless `DURABLEHOOKS_POSTHOG_KEY` names a project. With no key
