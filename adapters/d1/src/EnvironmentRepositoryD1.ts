@@ -21,11 +21,13 @@ import {
 } from "@durablehooks/tenancy/domain/LinkedMachine";
 import {
   DisplayName,
+  Workspace,
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { member, organization } from "./authTables.ts";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { environments } from "./schema.ts";
 
@@ -62,23 +64,35 @@ const decodeCount = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ total: Schema.Int, suspended: Schema.Int })),
 );
 
+const toEnvironment = ({
+  machineName,
+  machineConnectedAt,
+  ...row
+}: typeof Row.Type) =>
+  new Environment({
+    ...row,
+    // Both are written together, so either both are there or neither.
+    machine:
+      machineName === null || machineConnectedAt === null
+        ? null
+        : new LinkedMachine({
+            name: machineName,
+            connectedAt: machineConnectedAt,
+          }),
+  });
+
 const toEnvironments = (rows: ReadonlyArray<unknown>) =>
-  Effect.map(decodeRows(rows), (decoded) =>
-    decoded.map(
-      ({ machineName, machineConnectedAt, ...row }) =>
-        new Environment({
-          ...row,
-          // Both are written together, so either both are there or neither.
-          machine:
-            machineName === null || machineConnectedAt === null
-              ? null
-              : new LinkedMachine({
-                  name: machineName,
-                  connectedAt: machineConnectedAt,
-                }),
-        }),
-    ),
-  );
+  Effect.map(decodeRows(rows), (decoded) => decoded.map(toEnvironment));
+
+const decodePlaces = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      id: WorkspaceId,
+      name: Schema.String,
+      environment: Schema.NullOr(Row),
+    }),
+  ),
+);
 
 export const layer = Layer.effect(
   EnvironmentRepository,
@@ -147,6 +161,63 @@ export const layer = Layer.effect(
         .limit(1);
       return Option.fromNullishOr((yield* toEnvironments(rows))[0]);
     }, failAs("EnvironmentRepository.findById"));
+
+    const memberships = (userId: UserId) =>
+      db
+        .select({ id: member.organizationId })
+        .from(member)
+        .where(eq(member.userId, userId));
+
+    const findForMember = Effect.fn("EnvironmentRepository.findForMember")(
+      function* (id: EnvironmentId, userId: UserId) {
+        const rows = yield* db
+          .select()
+          .from(environments)
+          .where(
+            and(
+              eq(environments.id, id),
+              inArray(environments.workspaceId, memberships(userId)),
+            ),
+          )
+          .limit(1);
+        return Option.fromNullishOr((yield* toEnvironments(rows))[0]);
+      },
+      failAs("EnvironmentRepository.findForMember"),
+    );
+
+    const placesFor = Effect.fn("EnvironmentRepository.placesFor")(function* (
+      userId: UserId,
+    ) {
+      // Keep empty workspaces and read membership in the same snapshot as their contents.
+      const rows = yield* db
+        .select({
+          id: organization.id,
+          name: organization.name,
+          environment: environments,
+        })
+        .from(organization)
+        .leftJoin(environments, eq(environments.workspaceId, organization.id))
+        .where(inArray(organization.id, memberships(userId)))
+        .orderBy(
+          asc(organization.createdAt),
+          asc(organization.id),
+          asc(environments.id),
+        );
+      const places = new Map<
+        WorkspaceId,
+        { workspace: Workspace; environments: Environment[] }
+      >();
+      for (const { id, name, environment } of yield* decodePlaces(rows)) {
+        let place = places.get(id);
+        if (!place) {
+          place = { workspace: new Workspace({ id, name }), environments: [] };
+          places.set(id, place);
+        }
+        if (environment !== null)
+          place.environments.push(toEnvironment(environment));
+      }
+      return [...places.values()];
+    }, failAs("EnvironmentRepository.placesFor"));
 
     const findBySlug = Effect.fn("EnvironmentRepository.findBySlug")(function* (
       slug: EnvironmentSlug,
@@ -288,6 +359,8 @@ export const layer = Layer.effect(
       addLocal,
       findLocal,
       findById,
+      findForMember,
+      placesFor,
       findBySlug,
       listByWorkspace,
       listByWorkspaces,

@@ -46,8 +46,7 @@ const chooseAfterLogin = Effect.fnUntraced(function* (
   api: ApiClient,
   previous: EnvironmentId | undefined,
 ) {
-  const workspaces = yield* api.workspaces.list();
-  const all = yield* Choose.everyEnvironment(api, workspaces);
+  const { workspaces, all } = yield* Choose.load(api);
   const plan = Selection.afterLogin(workspaces, all, previous);
   switch (plan._tag) {
     case "CreateWorkspace": {

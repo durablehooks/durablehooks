@@ -156,6 +156,7 @@ test(
     const refusals = yield* Effect.all([
       nobody.session.whoami().pipe(Effect.flip),
       nobody.workspaces.list().pipe(Effect.flip),
+      nobody.workspaces.places().pipe(Effect.flip),
       nobody.requests
         .list({ params: { environmentId: localEnvironment }, query: {} })
         .pipe(Effect.flip),
@@ -165,6 +166,7 @@ test(
     ]);
 
     expect(refusals.map((refusal) => refusal._tag)).toEqual([
+      "Unauthorized",
       "Unauthorized",
       "Unauthorized",
       "Unauthorized",
@@ -285,6 +287,10 @@ test(
     expect(
       yield* owner.environments.list({ params: { workspaceId: workspace.id } }),
     ).toEqual([environment]);
+    expect(yield* owner.workspaces.places()).toContainEqual({
+      workspace,
+      environments: [environment],
+    });
     expect([
       bySlug.status,
       byIdentifier.status,
@@ -445,6 +451,9 @@ test(
     const published = yield* publish(mine.id);
     expect(published.deliveries).toEqual([]);
     expect((yield* publish(mine.id)).duplicate).toBe(true);
+    expect((yield* program.workspaces.places().pipe(Effect.flip))._tag).toBe(
+      "Forbidden",
+    );
     const record = yield* program.environments.get({
       params: { environmentId: mine.id },
     });

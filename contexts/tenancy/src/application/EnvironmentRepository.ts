@@ -11,6 +11,7 @@ import type { Environment } from "../domain/Environment.ts";
 import type { EnvironmentSlug } from "../domain/EnvironmentSlug.ts";
 import type { LinkedMachine } from "../domain/LinkedMachine.ts";
 import type { UserId } from "../domain/UserId.ts";
+import type { WorkspaceWithEnvironments } from "../domain/WorkspaceWithEnvironments.ts";
 import type { WorkspaceId } from "../domain/Workspace.ts";
 
 export class EnvironmentRepository extends Context.Service<
@@ -23,6 +24,20 @@ export class EnvironmentRepository extends Context.Service<
     readonly findById: (
       id: EnvironmentId,
     ) => Effect.Effect<Option.Option<Environment>, PersistenceError>;
+
+    /** The environment only if this user belongs to its workspace. */
+    readonly findForMember: (
+      id: EnvironmentId,
+      userId: UserId,
+    ) => Effect.Effect<Option.Option<Environment>, PersistenceError>;
+
+    /** All of this member's workspaces and their environments in one read. */
+    readonly placesFor: (
+      userId: UserId,
+    ) => Effect.Effect<
+      ReadonlyArray<WorkspaceWithEnvironments>,
+      PersistenceError
+    >;
 
     readonly findBySlug: (
       slug: EnvironmentSlug,

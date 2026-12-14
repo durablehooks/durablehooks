@@ -97,10 +97,7 @@ export const use = Command.make(
       where.url,
       Option.some(Redacted.make(session.token)),
     );
-    const all = yield* Choose.everyEnvironment(
-      api,
-      yield* api.workspaces.list().pipe(asSession),
-    ).pipe(asSession);
+    const { all } = yield* Choose.load(api).pipe(asSession);
     if (all.length === 0) {
       return yield* Selection.noEnvironments;
     }

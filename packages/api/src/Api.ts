@@ -90,6 +90,7 @@ import {
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { EmailAddress } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
+import { WorkspaceWithEnvironments } from "@durablehooks/tenancy/domain/WorkspaceWithEnvironments";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import {
   AcceptedInvitation,
@@ -290,6 +291,10 @@ export class WorkspacesGroup extends HttpApiGroup.make("workspaces")
       success: Schema.Array(Workspace),
       error: refused,
     }).annotateMerge(summary("List the workspaces you belong to")),
+    HttpApiEndpoint.get("places", "/workspaces/places", {
+      success: Schema.Array(WorkspaceWithEnvironments),
+      error: refused,
+    }).annotateMerge(summary("List your workspaces with their environments")),
     HttpApiEndpoint.post("create", "/workspaces", {
       payload: Schema.Struct({ name: DisplayName }),
       success: Workspace,
