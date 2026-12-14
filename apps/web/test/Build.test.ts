@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import * as Build from "../src/Build.ts";
 
 const into = mkdtempSync(join(tmpdir(), "durablehooks-build-"));
@@ -179,6 +180,120 @@ describe("the build", () => {
         }
       }
     }
+  });
+
+  test("a first visit shows no analytics prompt and sends no browser events", () => {
+    const site = read(
+      join(withAnalytics, Build.webDirectory, "assets"),
+      "siteAnalytics.js",
+    );
+    const prompts: unknown[] = [];
+    const events: unknown[] = [];
+    runInNewContext(site, {
+      location: { pathname: "/" },
+      navigator: { locks: {} },
+      localStorage: { getItem: () => null },
+      document: {
+        getElementById: () => null,
+        createElement: () => ({ setAttribute() {}, append() {} }),
+        body: { append: (element: unknown) => prompts.push(element) },
+      },
+      fetch: (url: string) => {
+        events.push(url);
+        return Promise.resolve();
+      },
+    });
+    expect(prompts).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  test("only a refusal reaches cookies and only a grant starts browser capture", () => {
+    const site = read(
+      join(withAnalytics, Build.webDirectory, "assets"),
+      "siteAnalytics.js",
+    );
+    const visit = (choice: string | null) => {
+      const events: unknown[] = [];
+      const document = {
+        cookie: "",
+        getElementById: () => null,
+        addEventListener() {},
+        referrer: "",
+      };
+      runInNewContext(site, {
+        URL,
+        URLSearchParams,
+        document,
+        location: { pathname: "/", search: "" },
+        navigator: { locks: {} },
+        localStorage: {
+          getItem: (name: string) =>
+            name === "durablehooks.analytics.v2" ? choice : null,
+        },
+        fetch: (_url: string, init: { body: string }) => {
+          events.push(JSON.parse(init.body));
+          return Promise.resolve();
+        },
+      });
+      return { cookie: document.cookie, events };
+    };
+    expect(visit(null)).toEqual({ cookie: "", events: [] });
+    expect(visit("off")).toEqual({
+      cookie: "dh-no-count=1; Path=/; Max-Age=31536000; SameSite=Lax; Secure",
+      events: [],
+    });
+    const allowed = visit("approved-browser");
+    expect(allowed.cookie).toBe("");
+    expect(allowed.events).toMatchObject([
+      {
+        event: "site page viewed",
+        properties: { distinct_id: "approved-browser" },
+      },
+    ]);
+  });
+
+  test("a blocked preference cookie reports a partial opt-out", async () => {
+    const site = read(
+      join(withAnalytics, Build.webDirectory, "assets"),
+      "siteAnalytics.js",
+    );
+    const stored = new Map<string, string>();
+    const elements: Array<{ textContent: string; onclick?: () => void }> = [];
+    const document = {
+      get cookie() {
+        return "";
+      },
+      set cookie(_value: string) {},
+      getElementById: (name: string) =>
+        name === "analytics-choice" ? { append() {} } : null,
+      createElement: () => {
+        const element = { textContent: "", setAttribute() {}, append() {} };
+        elements.push(element);
+        return element;
+      },
+    };
+    runInNewContext(site, {
+      document,
+      location: { pathname: "/privacy" },
+      navigator: {
+        locks: { request: (_name: string, task: () => string) => task() },
+      },
+      localStorage: {
+        getItem: (name: string) => stored.get(name) ?? null,
+        setItem: (name: string, value: string) => stored.set(name, value),
+        removeItem: (name: string) => stored.delete(name),
+      },
+    });
+    const optOut = elements.find((e) => e.textContent === "Opt out");
+    expect(optOut).toBeDefined();
+    optOut?.onclick?.();
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(stored.get("durablehooks.analytics.v1")).toBe("off");
+    expect(
+      elements.some((e) =>
+        e.textContent.includes("couldn’t save your opt-out cookie"),
+      ),
+    ).toBe(true);
   });
 
   test("with a token, only the dashboard uses the SDK and the site offers consent", () => {

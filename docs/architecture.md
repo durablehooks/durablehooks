@@ -796,7 +796,13 @@ with **Search older**, which goes on from `next`, in place of the pager's
 Older, and an empty one says "No match in the newest 2,000 requests". The
 panel's body does not highlight what a search matched.
 
-Optional product analytics use the web Worker's `/ember` proxy. Production
+The hosted admin Worker consumes fixed page and connection labels from
+`ProductCountsEu`. Web and API send them in the background. The admin
+cron combines these counts with Growth, billing and Usage in
+`ProductExports.ts` and sends [hourly totals](growth/README.md#posthog)
+directly to PostHog. No new database binding reaches a public Worker.
+
+Optional browser analytics use the web Worker's `/ember` proxy. Production
 maps the environment variable `DURABLEHOOKS_POSTHOG_CONSENT_KEY` to the
 build setting `DURABLEHOOKS_POSTHOG_KEY`. Without a token the site omits
 the tracking script and the dashboard omits the SDK. The control plane

@@ -115,3 +115,55 @@ webhook or contacting a payment provider.
 ![Growth in light mode](desktop.png)
 
 [Mobile view in dark mode](mobile.png)
+
+## PostHog
+
+Use a Trends insight for each event below. Filter on `source = server`,
+choose **Property value → Sum → count** and use UTC. Counting events counts
+nonempty hours. Unique users and funnels only make sense for the separate
+opted-in browser events. Each server event has its own random ID.
+
+| Event                         | What contributes                                                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page requests`               | Successful HTML GETs served by Web, including dashboard documents and bots. Excludes tools, redirects, 304s, assets and client-side navigation.                        |
+| `connections created`         | New routes added by successful API connect or provider setup, including OAuth completion. Idempotent retries do not count.                                             |
+| `signups`                     | Account records created in the hour and still present when read, including unconfirmed accounts.                                                                       |
+| `first successful deliveries` | Growth activations in that hour, once per eligible workspace in the 90-day signup cohort. Uses Growth's operator, local environment, canary and configured exclusions. |
+| `webhooks received`           | The ledger's `requests` meter, including releases.                                                                                                                     |
+| `delivery failures`           | The ledger's `failed` meter, not individual attempt errors.                                                                                                            |
+| `subscription conversions`    | First recorded billing period start per workspace. Renewals and manual grants do not count.                                                                            |
+
+Only activations use Growth exclusions. The other totals cover the platform.
+For page and connection counts, Web and API skip requests carrying
+`Sec-GPC: 1` or the `dh-no-count=1` preference cookie. A previously stored
+local refusal reaches the server after an analytics-enabled page loads.
+A separate CLI or API client does not share that browser preference.
+
+The hosted deploy enables these totals with the existing public project
+key mapped to `DURABLEHOOKS_POSTHOG_SERVER_KEY`. Set the repository variable `DURABLEHOOKS_POSTHOG_AGGREGATES` to
+`false` to disable them on the next deploy. With no project key the
+workflow disables both paths. Local stacks leave the server key unset.
+
+The admin cron checks every five minutes. It starts with the latest UTC
+hour that ended at least 15 minutes ago. It freezes nonzero totals in Usage
+before calling PostHog, reuses event UUIDs on retry and advances one hour
+per tick. A failed send logs `Hourly product analytics pending`. Queue
+receipts deduplicate by transport ID. Usage retains a workspace activation
+marker for the cohort and retry window so deleting a shared environment
+cannot count the workspace twice. No workspace ID goes to PostHog. Old receipts are pruned in batches,
+and pending exports expire after the 48-hour catch-up window. A longer
+outage can leave gaps. Late reports and subsequent corrections do not
+rewrite a frozen hour. Use the ledger for billing and reconciliation.
+
+For a daily series across all seven metrics in PostHog SQL use
+
+```sql
+SELECT toDate(timestamp, 'UTC') AS day, event, sum(toInt64(properties.count)) AS total
+FROM events
+WHERE properties.source = 'server'
+  AND event IN ('page requests', 'connections created', 'signups',
+    'first successful deliveries', 'webhooks received', 'delivery failures',
+    'subscription conversions')
+GROUP BY day, event
+ORDER BY day, event
+```

@@ -257,6 +257,7 @@ import * as SameOrigin from "./SameOrigin.ts";
 import * as SecretsKeyView from "./SecretsKeyView.ts";
 import * as SlackSettingsView from "./SlackSettingsView.ts";
 import * as SignIn from "./SignIn.ts";
+import * as ProductAnalytics from "./ProductAnalytics.ts";
 import * as Growth from "./Growth.ts";
 import * as UsageView from "./UsageView.ts";
 
@@ -478,6 +479,18 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     );
     const usage = yield* UsageDatabaseResource.bind;
+    const audience = Effect.gen(function* () {
+      // Acme runs in a different account. Resolve its current target on each read.
+      const { report } = yield* canary.report;
+      return {
+        operators: yield* operators.addresses,
+        excluded:
+          report === null
+            ? excluded
+            : [...excluded, report.target.environmentId],
+      };
+    });
+    if (signIn) yield* ProductAnalytics.install(db, usage, audience);
     const billing = yield* BillingSettings.enabled;
     const catalog = yield* BillingSettings.catalog;
     const subscriptions = Subscriptions.make(db);
@@ -1407,16 +1420,12 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         .handle("growth", () =>
           asOperator(() =>
             Effect.gen(function* () {
-              // The canary runs in a different account. Its report names
-              // the target, so a rename cannot turn Acme into a customer.
-              const { report } = yield* canary.report;
+              const group = yield* audience;
               return yield* Growth.read(
                 db,
                 usage,
-                yield* operators.addresses,
-                report === null
-                  ? excluded
-                  : [...excluded, report.target.environmentId],
+                group.operators,
+                group.excluded,
               );
             }),
           ),
@@ -1881,6 +1890,8 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     };
   }).pipe(
+    Effect.provide(Cloudflare.Queues.EventSourceLive),
+    Effect.provide(Cloudflare.Workers.CronEventSourceLive),
     Effect.provide(Cloudflare.Workers.FetchBinding),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),

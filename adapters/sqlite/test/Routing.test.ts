@@ -538,7 +538,9 @@ describe("Routing written over the version read", () => {
           "billing",
         ]);
         expect(connected.definition.connections).toHaveLength(2);
-        expect(yield* routing.current).toEqual(connected);
+        const { created, ...saved } = connected;
+        expect(created).toBe(true);
+        expect(yield* routing.current).toEqual(new AppliedRouting(saved));
       }).pipe(Effect.provide(RacingLayer)),
   );
 

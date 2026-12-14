@@ -27,6 +27,7 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import * as ProductCounts from "@durablehooks/notices-queue/ProductCounts";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as Alchemy from "alchemy";
 import { Config, Effect, Option } from "effect";
@@ -183,6 +184,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
       );
     // PostHog's ingest host, when a project's token is set: both read
     // here, where the Worker is set up, so the deploy binds them.
+    const count = yield* ProductCounts.bind;
     const analyticsKey = yield* Analytics.key;
     const analytics = Option.as(analyticsKey, yield* Analytics.host);
     const devtools = yield* DevTools.enabled;
@@ -241,16 +243,30 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        // Effect strips the origin from request.url. The ownership file
-        // needs the actual incoming origin, including the scheme.
+        // The ownership file needs the incoming origin, which request.url omits.
         const url = new URL(request.originalUrl, "http://web");
+        const documentResponse = Effect.fnUntraced(function* (
+          response: HttpServerResponse.HttpServerResponse,
+        ) {
+          if (
+            request.method === "GET" &&
+            response.status === 200 &&
+            url.pathname !== "/tools" &&
+            !url.pathname.startsWith("/tools/") &&
+            response.headers["content-type"]?.startsWith("text/html") &&
+            request.cookies["dh-no-count"] !== "1" &&
+            request.headers["sec-gpc"] !== "1"
+          )
+            yield* count("page requests");
+          return response;
+        });
         if (url.pathname === "/inbox" || url.pathname === "/inbox/claim")
           return yield* Inbox.respond(
             request,
             publicApi,
             settings.signUpOpen,
             settings.analytics,
-          );
+          ).pipe(Effect.flatMap(documentResponse));
 
         if (
           Option.isSome(analytics) &&
@@ -359,7 +375,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
           path: url.pathname,
         });
         if (app !== null) {
-          return toResponse(app);
+          return yield* documentResponse(toResponse(app));
         }
         if (
           (url.pathname === "/status" || url.pathname === "/status/") &&
@@ -369,15 +385,19 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
             method: request.method,
             path: "/status",
           });
-          return toResponse(yield* Status.check(page, publicApi, ingest));
+          return yield* documentResponse(
+            toResponse(yield* Status.check(page, publicApi, ingest)),
+          );
         }
-        return toResponse(
-          (yield* site).respond({
-            method: request.method,
-            path: url.pathname,
-            origin: url.origin,
-            ifNoneMatch: request.headers["if-none-match"],
-          }),
+        return yield* documentResponse(
+          toResponse(
+            (yield* site).respond({
+              method: request.method,
+              path: url.pathname,
+              origin: url.origin,
+              ifNoneMatch: request.headers["if-none-match"],
+            }),
+          ),
         );
       }).pipe(
         // The API Worker could not be reached, or the request could not be
@@ -390,5 +410,8 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         ),
       ),
     };
-  }).pipe(Effect.provide(Cloudflare.Workers.FetchBinding)),
+  }).pipe(
+    Effect.provide(Cloudflare.Workers.FetchBinding),
+    Effect.provide(Cloudflare.Queues.WriteQueueBinding),
+  ),
 ) {}

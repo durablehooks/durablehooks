@@ -23,6 +23,8 @@
   "apps/meter/test/Terms.test.ts",
   "adapters/polar/",
   "adapters/d1/src/GrowthReads.ts",
+  "adapters/d1/src/ProductExports.ts",
+  "adapters/d1/test/ProductExports.test.ts",
   "adapters/d1/test/GrowthReads.test.ts",
   "adapters/d1/src/BillingLedgerD1.ts",
   "adapters/d1/src/Subscriptions.ts",
