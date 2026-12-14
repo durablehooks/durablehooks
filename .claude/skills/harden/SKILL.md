@@ -2,6 +2,8 @@
 name: harden
 description: Find a mistake people and agents keep repeating in this repo and make it impossible, as one PR. Run as /harden, optionally with an area or a mistake to start from.
 disable-model-invocation: true
+metadata:
+  internal: "true"
 ---
 
 # Harden

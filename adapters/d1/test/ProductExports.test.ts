@@ -116,3 +116,34 @@ it.effect(
       );
     }).pipe(Effect.provide(databases), Effect.orDie),
 );
+
+it.effect(
+  "MCP counts stay separate by cohort and discard transport identifiers",
+  () =>
+    Effect.gen(function* () {
+      const control = yield* ControlDatabase;
+      const db = yield* UsageDatabase;
+      const rows = [
+        { id: "receipt-one", hour: at, label: "mcp dogfood successful reads" },
+        { id: "receipt-two", hour: at, label: "mcp dogfood successful reads" },
+        { id: "receipt-three", hour: at, label: "mcp probe successful reads" },
+        {
+          id: "receipt-four",
+          hour: at + hour,
+          label: "mcp dogfood failed calls",
+        },
+      ] as const;
+      yield* Exports.record(db, rows);
+      yield* Exports.record(db, rows);
+      const batch = yield* Exports.next(db, at + hour + 900000, (from) =>
+        Exports.totals(control, db, from, [], []),
+      );
+      expect(batch?.events.map(({ metric, count }) => [metric, count])).toEqual(
+        [
+          ["mcp dogfood successful reads", 2],
+          ["mcp probe successful reads", 1],
+        ],
+      );
+      expect(JSON.stringify(batch)).not.toContain("receipt-");
+    }).pipe(Effect.provide(databases), Effect.orDie),
+);

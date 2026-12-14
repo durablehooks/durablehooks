@@ -399,3 +399,76 @@ export const closureReadiness = sqliteTable("closure_readiness", {
   protocol: text("protocol").primaryKey(),
   verifiedAt: text("verified_at").notNull(),
 });
+
+/** Public clients register exact callback addresses. No client credentials. */
+export const mcpClients = sqliteTable(
+  "mcp_clients",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    redirects: text("redirects").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (t) => [index("mcp_clients_expiry").on(t.expiresAt)],
+);
+
+/** One browser consent, one environment and one rotating token family.
+ * Only digests of the code, access token and refresh credentials are kept. */
+export const mcpGrants = sqliteTable(
+  "mcp_grants",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id").notNull(),
+    clientName: text("client_name").notNull(),
+    userId: text("user_id").notNull(),
+    sessionId: text("session_id").notNull(),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => environments.id, { onDelete: "cascade" }),
+    scopes: text("scopes").notNull(),
+    resource: text("resource").notNull(),
+    redirect: text("redirect").notNull(),
+    challenge: text("challenge").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    code: text("code"),
+    codeExpiresAt: integer("code_expires_at").notNull(),
+    access: text("access"),
+    accessExpiresAt: integer("access_expires_at"),
+    family: text("family"),
+    refresh: text("refresh"),
+  },
+  (t) => [
+    uniqueIndex("mcp_grants_code").on(t.code),
+    uniqueIndex("mcp_grants_access").on(t.access),
+    uniqueIndex("mcp_grants_family").on(t.family),
+    index("mcp_grants_owner").on(t.userId),
+    index("mcp_grants_environment").on(t.environmentId),
+    index("mcp_grants_expiry").on(t.expiresAt),
+  ],
+);
+
+/** Reviewable action and audit entry. Only the user, client, environment,
+ * tool, state and times appear in Connected apps. */
+export const mcpOperations = sqliteTable(
+  "mcp_operations",
+  {
+    id: text("id").primaryKey(),
+    grantId: text("grant_id").notNull(),
+    userId: text("user_id").notNull(),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => environments.id, { onDelete: "cascade" }),
+    clientName: text("client_name").notNull(),
+    tool: text("tool").notNull(),
+    state: text("state").notNull(),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    sealed: text("sealed"),
+    result: text("result"),
+  },
+  (t) => [
+    index("mcp_operations_activity").on(t.userId, t.createdAt),
+    index("mcp_operations_environment").on(t.environmentId),
+    index("mcp_operations_expiry").on(t.expiresAt),
+  ],
+);

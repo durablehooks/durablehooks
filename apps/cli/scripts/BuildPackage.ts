@@ -33,7 +33,7 @@
  * never part of what it builds.
  */
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Verify } from "@durablehooks/signatures/domain/Presets";
 import { Codegen, Schema, SchemaRepresentation } from "effect";
 
@@ -229,11 +229,20 @@ export const buildPackage = async (
   );
   await rm(scratch, { recursive: true, force: true });
 
-  await mkdir(join(directory, "skills", "durablehooks"), { recursive: true });
-  await copyFile(
-    join(repository, "skills/durablehooks/SKILL.md"),
-    join(directory, "skills/durablehooks/SKILL.md"),
-  );
+  // Ship the public skills and their dependencies only. In particular,
+  // .agents and .claude contain this repository's internal instructions.
+  const skills = [
+    "skills/durablehooks/SKILL.md",
+    "skills/test-webhooks/SKILL.md",
+    "skills/test-webhooks/references/providers.md",
+    "skills/test-webhooks/agents/openai.yaml",
+    "skills/test-webhooks/scripts/github-pr.jsonl",
+  ];
+  for (const file of skills) {
+    const target = join(directory, file);
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(join(repository, file), target);
+  }
   await copyFile(join(root, "npm/README.md"), join(directory, "README.md"));
   await copyFile(join(repository, "LICENSE"), join(directory, "LICENSE"));
   await copyFile(join(repository, "NOTICE"), join(directory, "NOTICE"));
@@ -258,7 +267,7 @@ export const buildPackage = async (
     },
     files: [
       "dh.js",
-      "skills/durablehooks/SKILL.md",
+      ...skills,
       "config.js",
       "config.d.ts",
       "sdk.js",

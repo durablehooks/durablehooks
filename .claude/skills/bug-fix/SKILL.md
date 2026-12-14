@@ -1,6 +1,8 @@
 ---
 name: bug-fix
 description: How to fix a bug, a failing test, a CI failure or a flake in this repo. Reproduce it first, find the first place the system went wrong, fix it there and everywhere it repeats, and show the regression failing before the fix. Use whenever something is broken, including a CI job that failed or a test that passes on retry.
+metadata:
+  internal: "true"
 ---
 
 # Fix a bug

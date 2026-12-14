@@ -1,6 +1,8 @@
 ---
 name: update-templates
 description: Identify and update affected standalone Durablehooks webhook templates after CLI, provider, framework or quickstart changes.
+metadata:
+  internal: "true"
 ---
 
 # Maintain the public webhook templates

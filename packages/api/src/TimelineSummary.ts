@@ -1,6 +1,6 @@
 /** One read-only handoff for CLI and MCP. Select fields explicitly so a
  * provider's input, destination URLs and user labels cannot enter a prompt. */
-import type { Timeline } from "@durablehooks/api/Timeline";
+import type { Timeline } from "./Timeline.ts";
 import { AttemptStep } from "@durablehooks/delivery/domain/RequestTimeline";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";

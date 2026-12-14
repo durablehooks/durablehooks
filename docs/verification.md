@@ -72,6 +72,9 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   a purge; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments, saved views and
   `dh login`;
+  `mcp.test.ts` exercises the OAuth browser handoff, scoped tool access,
+  one-use write approval and revocation through the web and API Workers.
+  The tool catalog runs against the object harness in `apps/api/test/McpTools.test.ts`.
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
   that confirm an address, resets, one code a minute) and the limits on
   signing in; `invitations.test.ts` is invitations on such a stack (a
@@ -215,7 +218,9 @@ collide with `bun run dev`, another lane or another checkout.
   and two new PRs an hour. Security alerts bypass those limits.
 - Selection compares the PR merge tree with its first parent, counting
   both paths of a rename. Only changes entirely in `docs/**/*.md`, the
-  root `AGENTS.md` or `CONTRIBUTING.md` skip stacks. Public documentation
+  root `AGENTS.md` or `CONTRIBUTING.md` skip the full stack suites. These
+  PRs still run the [local GitHub to Slack journey](../e2e/journeys/local/github-slack.test.ts)
+  to exercise the packaged webhook skill. Public documentation
   is under `apps/web` and runs everything. Empty diffs and all other
   events run everything. The required CI job rejects unexpected skips.
 - [Integration](../scripts/ci-integration.ts) runs hosted, billing, mail,

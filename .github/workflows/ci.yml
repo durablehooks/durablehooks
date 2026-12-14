@@ -1,5 +1,6 @@
 # Checks runs alongside a shallow diff of the PR merge. Only internal
-# Markdown can skip stacks. Queue, dispatch and deploy always test everything.
+# Markdown can skip the full stacks. The local skill journey runs on every PR.
+# Queue, dispatch and deploy always test everything.
 # The required CI job checks the plan and every result, including skips.
 name: CI
 
@@ -156,14 +157,15 @@ jobs:
   # since its `dh` reaches the other with `--local`.
   e2e:
     needs: scope
-    if: needs.scope.outputs.stacks == 'true'
     name: E2E ${{ matrix.half }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        half: [local, hosted]
+        # The local half already runs the skill against the real receiver.
+        # On internal Markdown changes only run that journey.
+        half: ${{ fromJSON(needs.scope.outputs.stacks == 'true' && '["local","hosted"]' || '["skill"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,9 +173,16 @@ jobs:
       - uses: $/.github/actions/setup
         with:
           bundles: "true"
+      - name: Dogfood the packaged webhook skill
+        if: matrix.half == 'skill'
+        run: bun run test:e2e e2e/journeys/local/github-slack.test.ts
+        env:
+          TMPDIR: ${{ runner.temp }}
       - name: Install the browser pinned by the e2e web engine
+        if: matrix.half != 'skill'
         run: bun run --cwd e2e browser:install --with-deps
       - name: End-to-end journeys
+        if: matrix.half != 'skill'
         run: bun run test:e2e "e2e/journeys/$HALF"
         env:
           HALF: ${{ matrix.half }}
@@ -234,7 +243,7 @@ jobs:
           echo "Scope $SCOPE, checks $CHECKS, stacks $STACKS (requested $PLAN)"
           [[ "$SCOPE" == success && "$CHECKS" == success ]] || exit 1
           case "$PLAN:$GITHUB_EVENT_NAME:$STACKS" in
-            "false:pull_request:skipped skipped skipped") exit 0 ;;
+            "false:pull_request:skipped success skipped") exit 0 ;;
             true:*:"success success success") exit 0 ;;
             *) exit 1 ;;
           esac

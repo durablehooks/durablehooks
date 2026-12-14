@@ -56,7 +56,9 @@ test("the required gate fails closed even without shell errexit", async () => {
       },
     }).exitCode === 0;
   expect(passes({})).toBe(true);
-  const docs = { PLAN: "false", STACKS: "skipped skipped skipped" };
+  const docs = { PLAN: "false", STACKS: "skipped success skipped" };
+  expect(passes({ ...docs, STACKS: "skipped skipped skipped" })).toBe(false);
+  expect(passes({ ...docs, STACKS: "skipped failure skipped" })).toBe(false);
   expect(passes(docs)).toBe(true);
   expect(passes({ ...docs, GITHUB_EVENT_NAME: "merge_group" })).toBe(false);
   expect(passes({ CHECKS: "failure" })).toBe(false);

@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { sessionEnded, answerOf, client, environment, show } from "../Dh.ts";
 import * as AttemptFormat from "../AttemptFormat.ts";
-import * as TimelineSummary from "../TimelineSummary.ts";
+import * as TimelineSummary from "@durablehooks/api/TimelineSummary";
 import { pretty } from "../CommandResult.ts";
 export const timeline = Command.make(
   "timeline",

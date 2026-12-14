@@ -225,6 +225,34 @@ export const make = <Stub extends EnvironmentStub>(
     );
 
   return {
+    /** These calls require an explicit review version even during a rolling
+     * deployment. They do not fall back to the ordinary, unguarded calls. */
+    reviewedPublish: (version: number, input: Publication) =>
+      reachable(stub.reviewedPublish(version, environmentId, input)).pipe(
+        Effect.flatMap(decodeReceived),
+      ),
+    reviewedTestEvent: (version: number, input: typeof TestEventWire.Type) =>
+      encodeTestEvent(input).pipe(
+        Effect.flatMap((wire) =>
+          reachable(stub.reviewedTestEvent(version, environmentId, wire)),
+        ),
+        Effect.flatMap(decodeReceived),
+      ),
+    reviewedReplay: (version: number, id: DeliveryId, by: string) =>
+      reachable(stub.reviewedReplay(version, id, by)).pipe(
+        Effect.flatMap(decodeDelivery),
+      ),
+    reviewedSubscribe: (version: number, input: Subscription, by: string) =>
+      reachable(stub.reviewedSubscribe(version, environmentId, input, by)).pipe(
+        Effect.flatMap(decodeRouting),
+      ),
+    reviewedConnect: (version: number, input: typeof ConnectWire.Type) =>
+      encodeConnect(input).pipe(
+        Effect.flatMap((wire) =>
+          reachable(stub.reviewedConnect(version, environmentId, wire)),
+        ),
+        Effect.flatMap(decodeRouting),
+      ),
     publish: (input: Publication, origin?: typeof RouteOrigin.Type) =>
       reachable(stub.publish(environmentId, input, origin)).pipe(
         Effect.flatMap(decodeReceived),

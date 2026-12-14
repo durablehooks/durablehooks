@@ -27,7 +27,8 @@ for (const name of names) {
       )?.[1];
       if (!header) throw new Error(`Missing YAML frontmatter in ${entry}`);
       const metadata = YAML.parse(header);
-      expect(metadata).toMatchObject({ name });
+      // Root installs should offer only the skills in skills/.
+      expect(metadata).toMatchObject({ name, metadata: { internal: "true" } });
       if (
         !metadata ||
         typeof metadata !== "object" ||

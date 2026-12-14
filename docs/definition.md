@@ -13,6 +13,18 @@ Durablehooks is a webhook platform for developers. Test signed events on
 localhost with the open-source CLI, then run the same handler in production
 with managed delivery or a self-hosted deployment.
 
+The public `test-webhooks` skill exercises a loopback handler with synthetic
+events, without sign-in. A duplicate test needs evidence of one business
+effect. Agent access to hosted data is a separate choice. The dashboard's
+`/mcp` endpoint grants summaries for one environment by default. Each write
+capability needs an OAuth scope, client confirmation and single-use human
+approval. [Connected apps](authorization.md#hosted-mcp) keeps this access
+revocable. The CLI's stdio servers remain available.
+
+[Continuous dogfooding](../dogfood/mcp.md) exercises the packaged skill on
+every PR. Live incidents use the same scoped MCP as customers. A separate
+probe uses an ordinary, expiring read grant to inspect synthetic deliveries.
+
 Before writing a handler, a developer can capture real test requests in
 a temporary inbox from `/start` or `npx durablehooks init receive`. It has a
 write-only URL and a private browser or CLI reader, expires after one hour
@@ -317,6 +329,10 @@ edge).
   to PostHog. Server events have no visitor or tenant identity. The Usage
   ledger remains authoritative for billing. Page and connection counts
   honour the browser opt-out. Operational totals are independent of it.
+- Hosted MCP investigation metrics are limited to enrolled internal
+  environments. Synthetic probes have separate counts. An operator can
+  consent to an optional outcome report with fixed choices. Local tests
+  and customer investigations contribute no MCP metrics.
 - With a project token and an explicit browser opt-in, PostHog receives
   public page categories and actions, recognized search and AI referral
   service names, dashboard route patterns, command

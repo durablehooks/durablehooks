@@ -52,8 +52,21 @@ Expect a rejection. Run `dh dev polar --stop` when you're done.
 [Local development](https://durablehooks.com/docs/local-development)
 covers more providers and custom fixtures.
 
-Agents can use `dh mcp --dev` from that project. The package also includes
-`skills/durablehooks/SKILL.md`. Copy that folder into your agent's skills directory.
+## Test a webhook with Codex or Claude Code
+
+Ask your agent to test a Stripe webhook handler and check that two deliveries
+produce exactly one credit. Use synthetic data, a test database and disabled
+external actions. The [test-webhooks skill](https://durablehooks.com/docs/guides/agents)
+works locally without an account.
+
+```bash
+npx skills add durablehooks/durablehooks/skills/test-webhooks
+```
+
+For manual installation, copy the package's `skills/test-webhooks` directory
+into `.agents/skills/` for Codex or `.claude/skills/` for Claude Code.
+The broader `skills/durablehooks` skill covers managed delivery.
+Agents can also use `dh mcp --dev` from the project you configured.
 
 ## Sign in
 

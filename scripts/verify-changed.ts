@@ -37,6 +37,11 @@ interface Route {
 /** First match per file, with narrower rules before each package fallback. */
 export const routes: readonly Route[] = [
   {
+    path: /^(apps\/api|adapters\/d1)\/src\/Mcp/,
+    integration: "mcp",
+    note: boundary,
+  },
+  {
     path: /^(apps\/api\/src\/Provider(Hooks|OAuth)|packages\/api\/src\/(Providers|catalogue)|apps\/web\/src\/app\/(queries\/GetProviders|pages\/connections\/ProviderForm)|apps\/cli\/src\/commands\/(Connections|Mcp))/,
     journey: "hosted/provider-oauth.e2e.ts",
     note: "Run bun run connections:e2e to include manual setup.",

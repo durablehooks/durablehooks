@@ -2,6 +2,8 @@
 name: writing-tests
 description: >-
   How to judge a test in this repo: keep tests that check what a caller can see, rewrite those pinned to internals, and never drop one that guards security or privacy. Use when writing, changing, deleting or reviewing tests at any layer (unit, integration, end-to-end, dashboard scenes and stories).
+metadata:
+  internal: "true"
 ---
 
 # Writing tests

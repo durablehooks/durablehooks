@@ -2,6 +2,8 @@
 name: ship
 description: >-
   Use when asked to open, push or finish a Durablehooks PR. Covers changesets, one independent review before push, verification and CI follow-up.
+metadata:
+  internal: "true"
 ---
 
 # Ship a pull request

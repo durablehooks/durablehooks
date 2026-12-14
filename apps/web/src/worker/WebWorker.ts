@@ -284,10 +284,23 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         }
         // Preserve the edge request's manual redirect mode. Rebuilding a
         // request follows provider redirects inside the service binding.
-        const approval = url.pathname.startsWith("/v1/connections/oauth/");
+        const approval =
+          url.pathname.startsWith("/v1/connections/oauth/") ||
+          ["/mcp/authorize", "/mcp/review", "/mcp/apps"].includes(url.pathname);
+        // Keep discovery, consent and redirects on the configured dashboard
+        // origin. Never send OAuth requests through analytics or site rendering.
+        const mcp =
+          url.pathname === "/mcp" ||
+          url.pathname.startsWith("/mcp/") ||
+          [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/mcp",
+            "/.well-known/oauth-authorization-server",
+          ].includes(url.pathname);
         if (
           (isForwarded(url.pathname) && isUpgrade(request.headers)) ||
-          approval
+          approval ||
+          mcp
         ) {
           // As the runtime gave it: this origin's own address, which a
           // service binding ignores for routing, and the browser's
@@ -304,7 +317,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
               `<!doctype html><meta name="viewport" content="width=device-width"><title>Sign in · Durablehooks</title>
               <main style="font:1rem/1.6 system-ui;max-width:28rem;margin:12vh auto;padding:1.5rem">
               <h1>Sign in to continue</h1>
-              <p><a href="/app/sign-in" target="_blank" rel="noreferrer">Sign in to Durablehooks</a> in a new tab. Then return here to approve the connection.</p>
+              <p><a href="/app/sign-in" target="_blank" rel="noreferrer">Sign in to Durablehooks</a> in a new tab. Then return here to continue.</p>
               <a href="">Continue</a></main>`,
               {
                 status: 401,

@@ -1,6 +1,8 @@
 ---
 name: effect-idioms
 description: Use when writing, refactoring or reviewing Effect 4 TypeScript in Durablehooks. Choose combinators, collection operations and domain types that make absence, failures and state transitions clear.
+metadata:
+  internal: "true"
 ---
 
 # Effect idioms
