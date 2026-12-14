@@ -284,7 +284,7 @@ Search this reference by subsystem or error. Paths start at the repository root.
   that loads a script (session replay, surveys, its exception
   autocapture, remote configuration, feature flags), and never set an
   option that turns one on.
-- **Product analytics is opt-in.** Use fixed labels in `ProductEvents.ts`
+- **Browser analytics is opt-in.** Use fixed labels in `ProductEvents.ts`
   and `siteAnalytics.ts`. Dashboard properties pass through the allowlist in
   `apps/web/src/app/domain/Analytics.ts`. Never send a user ID, address,
   raw error, Model, props, Command arguments, message fields or query

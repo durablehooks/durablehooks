@@ -793,8 +793,12 @@ export const policies = {
         "Cloudflare hosts the service and sends account emails. Polar handles checkout and payment details. We receive billing references and subscription status. Google Fonts serves site fonts. We use Slack for operational notifications, which may include account and workspace details. Providers may process information outside your country. Where required, we use recognised adequacy decisions or contractual safeguards. Contact us for details or a copy of applicable safeguards.",
       ],
       [
+        "Service statistics",
+        "To improve the service, we send PostHog hourly totals for page requests, signups, connections, first successful deliveries, webhook receipts, failed deliveries and subscription conversions. These totals contain no visitor or account identifiers. We rely on our legitimate interest in improving reliability and setup. Choose Opt out below to exclude future page requests and connection actions from this browser. A preference cookie remembers this for one year. We also honour Global Privacy Control for those counts. Account, delivery and billing totals come from service records independently of browser preferences.",
+      ],
+      [
         "Cookies and optional analytics",
-        "Essential cookies keep you signed in and let you read your temporary inbox. We store your analytics choice in your browser. With your permission we use PostHog in the EU to understand which features people use, where setup fails and how to improve the service. We use a browser identifier, page types, feature actions and outcomes. On supported pages we record the name of a recognized search or AI service that referred you. We never send the referring URL or search terms to analytics. We do not record sessions or send webhook contents, form values or secrets to analytics. You can change your choice on this page.",
+        "Essential cookies keep you signed in and let you read your temporary inbox. We store your analytics choice in your browser. Only if you allow browser analytics do we use a persistent random browser identifier with PostHog in the EU to understand which features people use, where setup fails and how to improve the service. We record page types, feature actions and outcomes. On supported pages we record the name of a recognized search or AI service that referred you. We never send the referring URL or search terms to analytics. We do not record sessions or send webhook contents, form values or secrets to analytics. You can change your choice on this page.",
       ],
       [
         "Your choices and rights",

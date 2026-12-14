@@ -178,12 +178,15 @@ export const setup = Effect.fn("ProviderHooks.setup")(function* <R>(
       );
   }
   return {
-    source: read.source,
-    destination: read.destination,
-    provider,
-    endpoint,
-    registered: token !== undefined,
-    events,
-    instructions: info.instructions,
+    created: reserved.created,
+    result: {
+      source: read.source,
+      destination: read.destination,
+      provider,
+      endpoint,
+      registered: token !== undefined,
+      events,
+      instructions: info.instructions,
+    },
   };
 });

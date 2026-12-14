@@ -51,6 +51,7 @@ import {
   AlertWebhookWire,
   ActivityWire,
   AppliedRoutingWire,
+  ConnectedRoutingWire,
   ConnectWire,
   AttemptDetailWire,
   CheckAgainQueryWire,
@@ -123,6 +124,7 @@ const encodeRequestsQuery = encode(RequestsQueryWire);
 const encodeDeliveriesQuery = encode(DeliveriesQueryWire);
 const encodeCountQuery = encode(CountQueryWire);
 const decodeJob = decode(DispatchJobWire);
+const decodeConnected = decode(ConnectedRoutingWire);
 const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
 const encodeWrite = encode(RoutingWriteWire);
@@ -384,7 +386,7 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap((wire) =>
           reachable(stub.connectDestination(environmentId, wire)),
         ),
-        Effect.flatMap(decodeRouting),
+        Effect.flatMap(decodeConnected),
       ),
 
     getRouting: () =>

@@ -111,6 +111,7 @@ import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinitio
 import { SourceExists } from "@durablehooks/routing/application/SourceExists";
 import { DestinationExists } from "@durablehooks/routing/application/DestinationExists";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import { ConnectedRouting } from "@durablehooks/routing/application/Routing";
 import { RoutingAhead } from "@durablehooks/routing/application/RoutingAhead";
 import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import { ConnectRequest } from "@durablehooks/routing/domain/Connect";
@@ -164,6 +165,7 @@ export const DispatchJobWire = Schema.toCodecJson(DispatchJob);
 export const RecordAttemptWire = Schema.toCodecJson(RecordAttemptInput);
 export const RoutingWriteWire = Schema.toCodecJson(RoutingWrite);
 export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
+export const ConnectedRoutingWire = Schema.toCodecJson(ConnectedRouting);
 export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
 /** One source to connect to one destination, and who asked. */
 export const ConnectWire = Schema.toCodecJson(
@@ -541,7 +543,7 @@ export interface EnvironmentRpc {
     environmentId: EnvironmentId,
     input: (typeof ConnectWire)["Encoded"],
   ) => Call<
-    typeof AppliedRoutingWire,
+    typeof ConnectedRoutingWire,
     DestinationNotFound | DestinationExists | SourceExists
   >;
 
