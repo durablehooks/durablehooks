@@ -5,8 +5,9 @@ description: Connect a provider and confirm that a signed event reaches your app
 
 Choose **Try Durablehooks** on the homepage to open Activity without signing in.
 Send an example or POST test data to your URL. You can inspect 20 requests
-for one hour. Choose **Keep workspace**, then confirm **Keep this URL** in
-the signed-in dashboard. Your sender can keep using the same address.
+for one hour. Examples have a separate limit and leave all 20 requests for
+your own tools. Choose **Keep workspace** to keep the URL through signup.
+New requests then count toward the account’s usage.
 
 ## Try a signed event locally
 
@@ -29,9 +30,9 @@ For a real request without an account, [get a test URL](/start), [test locally](
 Open the [dashboard](/app). For a new account, confirm the six-digit email code.
 
 Already have a [test inbox](/start)? Sign in from the same browser before
-the hour ends. Open **Receive → Incoming events** in the environment you want and choose
-**Keep this URL**. Leave the URL in your provider's settings. New webhooks
-count toward usage and appear under the source shown after you confirm.
+the hour ends. **Keep workspace** attaches the URL automatically when there’s
+one environment. If you have several, open **Activity** in the environment
+you want and choose **Keep this URL**. Leave your provider settings unchanged.
 Earlier test requests stay private and expire on schedule.
 
 ### Choose a sender

@@ -6,6 +6,9 @@ import { Option, Schema } from "effect";
 export const path = "/v1/guest-inbox";
 export const lifetimeSeconds = 3600;
 export const maxRequests = 20;
+export const maxExamples = 20;
+export const requestCount = (rows: readonly { readonly example?: string }[]) =>
+  rows.filter((row) => row.example === undefined).length;
 export const maxBytes = 32768;
 const opaque = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
 export const Reader = opaque.pipe(Schema.brand("GuestReader"));

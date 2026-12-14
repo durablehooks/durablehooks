@@ -391,12 +391,17 @@ test("Try opens Activity directly, receives examples and resumes the same URL", 
   await expect(screen.getByText("Receive your first webhook")).toBeVisible();
   await screen.getByRole("button", "Send example webhook").tap();
   await expect(screen.getByText("invoice.paid", { exact: true })).toBeVisible();
+  await expect(screen.getByText("· 0 of 20 requests")).toBeVisible();
+  await expect(screen.getByText("Now try your own webhook")).toBeVisible();
+  await expect(screen.getByRole("button", "Copy for agent")).toBeVisible();
   expect(
     (await fetch(url, { method: "POST", body: "my own webhook" })).status,
   ).toBe(200);
   await expect(
     screen.getByText("my own webhook", { exact: true }),
   ).toBeVisible();
+  await expect(screen.getByText("· 1 of 20 requests")).toBeVisible();
+  await expect(screen.getByText("Now try your own webhook")).not.toBeVisible();
   await app.open("/");
   await enter();
   await expect(

@@ -559,16 +559,18 @@ test(
         HttpClientRequest.bodyJsonUnsafe({ event: "invoice.paid", body: "{}" }),
       ),
     );
-    expect(attempt.status).toBe(429);
+    expect(attempt.status).toBe(200);
     const answer = yield* read(reader);
     expect(answer.status).toBe(200);
     expect(answer.headers["cache-control"]).toContain("no-store");
     const raw = yield* answer.json;
     expect(JSON.stringify(raw).includes("never")).toBe(false);
     const inbox = yield* Schema.decodeUnknownEffect(Guest.Inbox)(raw);
-    expect(new Set(inbox.requests.map((r) => r.body)).size).toBe(
-      Guest.maxRequests,
-    );
+    expect(inbox.requests[0]?.example).toBe("invoice.paid");
+    expect(Guest.requestCount(inbox.requests)).toBe(Guest.maxRequests);
+    expect(
+      new Set(inbox.requests.filter((r) => !r.example).map((r) => r.body)).size,
+    ).toBe(Guest.maxRequests);
   }),
   timeout,
 );

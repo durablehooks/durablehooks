@@ -98,3 +98,35 @@ it.effect("only one browser can redeem a pairing code before it expires", () =>
     expect(yield* guest.redeem("new")).toBeNull();
   }),
 );
+
+it.effect(
+  "examples and external requests have independent limits and expire together",
+  () =>
+    Effect.gen(function* () {
+      const ports = ObjectPorts.make();
+      const storage = Context.get(ports.context, ObjectStorage);
+      const wake = GuestInboxCore.make(
+        storage,
+        Context.get(ports.context, AlarmStore),
+      );
+      const guest = yield* wake;
+      yield* guest.create();
+      for (let n = 0; n < 20; n++)
+        expect(
+          yield* guest.capture("application/json", "{}", "invoice.paid"),
+        ).toBe(200);
+      expect(
+        yield* guest.capture("application/json", "{}", "invoice.paid"),
+      ).toBe(429);
+      const resumed = yield* wake;
+      for (let n = 0; n < 20; n++)
+        expect(yield* resumed.capture("text/plain", "real")).toBe(200);
+      expect(yield* resumed.capture("text/plain", "over")).toBe(429);
+      expect((yield* resumed.inspect())?.requests.length).toBe(40);
+      yield* resumed.claim(EnvironmentId.local);
+      yield* TestClock.adjust("1 hour");
+      ports.spendAlarm();
+      yield* resumed.alarm();
+      expect((yield* storage.getMany(["1", "20", "21", "40"])).size).toBe(0);
+    }),
+);

@@ -20,6 +20,7 @@
  * `captureCommands` gives the `curl` that sends it a JSON body and one
  * that sends text, for the empty list, and `dh inbox`.
  */
+import { type Address, sourceOf } from "@durablehooks/api/GuestInbox";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import * as CaptureSource from "@durablehooks/routing/domain/CaptureSource";
 import type { Html } from "@effect/ui/html";
@@ -43,10 +44,22 @@ export type Capture =
 export const captureOf = (
   base: string | null,
   routing: AsyncResult.AsyncResult<AppliedRouting, unknown>,
+  preferred?: typeof Address.Type | null,
 ): Capture => {
   if (AsyncResult.isFailure(routing)) return { _tag: "Unavailable" };
   if (base === null) return { _tag: "Unavailable" };
   if (!AsyncResult.isSuccess(routing)) return { _tag: "Loading" };
+  // Only reuse a claimed write address while its source is capture-only.
+  // Always derive the origin from the trusted ingest base.
+  if (preferred) {
+    const source = sourceOf(preferred);
+    if (!CaptureSource.takenIn(routing.value.definition).has(source))
+      return {
+        _tag: "Ready",
+        source,
+        url: new URL("/try/" + preferred, base).href,
+      };
+  }
   const source = CaptureSource.suggest(routing.value.definition);
   return { _tag: "Ready", url: CaptureSource.urlOf(base, source), source };
 };

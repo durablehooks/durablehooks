@@ -35,8 +35,11 @@ future requests enter routing, billing and retention. Private test history
 expires on its original clock. The CLI requires a session and its own reader for the same API.
 The homepage opens Activity directly in a temporary workspace. The generator
 and verifier can explicitly send a JSON example to the same inbox. Files,
-secrets and signature fields stay in the tool. Each example consumes one
-capture. `dh inbox --pair` lets a developer open their CLI inbox in a browser
+secrets and signature fields stay in the tool. A separate cap of 20 examples leaves all 20 captures for the developer’s own
+POSTs. Choosing **Keep workspace** before signing in carries consent in the same
+tab for this exact URL. With one environment it is claimed automatically.
+Otherwise Activity offers a manual choice. The tab prefers that URL while
+its source remains capture-only. `dh inbox --pair` lets a developer open their CLI inbox in a browser
 with a single-use code. Guests have no live destinations or subscribers.
 For sending, `init send` writes a local subscriber
 configuration without changing a remote environment. With an active local

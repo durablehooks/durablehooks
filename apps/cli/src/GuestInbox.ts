@@ -71,13 +71,17 @@ export const initialize = Effect.gen(function* () {
   const inbox = Option.isSome(found) ? found.value : yield* create(api.url);
   yield* show(
     Summary,
-    { url: inbox.url, expires: inbox.expires, count: inbox.requests.length },
+    {
+      url: inbox.url,
+      expires: inbox.expires,
+      count: Guest.requestCount(inbox.requests),
+    },
     (value) => value.url,
   );
   if (!(yield* dh).json) {
     yield* Console.error(
       "Paste this URL into your service’s webhook settings and send a test event.\n" +
-        inbox.requests.length +
+        Guest.requestCount(inbox.requests) +
         "/" +
         Guest.maxRequests +
         " requests · expires " +
@@ -99,7 +103,7 @@ export const inspect = Effect.gen(function* () {
   yield* show(Guest.Inbox, found.value, (inbox) =>
     [
       inbox.url,
-      inbox.requests.length +
+      Guest.requestCount(inbox.requests) +
         "/" +
         Guest.maxRequests +
         " requests · expires " +

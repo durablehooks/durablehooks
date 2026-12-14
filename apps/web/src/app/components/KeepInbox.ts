@@ -1,25 +1,48 @@
 /** The HttpOnly reader stays on /inbox. The dashboard only sees the public
- * address and asks the user to choose an environment before enabling billing
- * and routing for future requests. */
+ * address. An explicit Keep click carries across sign-in in the same tab.
+ * Multiple environments still require the person to choose where it goes. */
 import { Address, Offer, offer, sourceOf } from "@durablehooks/api/GuestInbox";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Command, Component, Query, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Button } from "#ui/button";
 
+const Events = UiSchema.TaggedEnum({ Preferred: { address: Address } });
+const preference = (id: string) => "dh.capture." + id;
+const readPreference = (id: string) => {
+  try {
+    return Schema.decodeUnknownOption(Address)(
+      sessionStorage.getItem(preference(id)),
+    );
+  } catch {
+    return Option.none<typeof Address.Type>();
+  }
+};
+const requested = (url: string) => {
+  try {
+    return sessionStorage.getItem("dh.keep") === url;
+  } catch {
+    return false;
+  }
+};
 class GetOffer extends Query.Service<GetOffer>()("inbox/GetOffer", {
-  success: Schema.NullOr(Offer),
+  args: { environmentId: EnvironmentId },
+  success: Schema.Struct({
+    inbox: Schema.NullOr(Offer),
+    preferred: Schema.NullOr(Address),
+    requested: Schema.Boolean,
+  }),
   error: Schema.Never,
   staleTime: "0 seconds",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
-      return () =>
+      return ({ environmentId }) =>
         client.get(offer).pipe(
           Effect.flatMap((response) =>
             response.status === 200
@@ -29,18 +52,24 @@ class GetOffer extends Query.Service<GetOffer>()("inbox/GetOffer", {
               : Effect.succeed(null),
           ),
           Effect.orElseSucceed(() => null),
+          Effect.map((inbox) => ({
+            inbox,
+            preferred: Option.getOrNull(readPreference(environmentId)),
+            requested: !!inbox && requested(inbox.url),
+          })),
         );
     }),
   );
 }
 
-const Message = UiSchema.TaggedEnum({
+export const Message = UiSchema.TaggedEnum({
   ClickedKeep: {},
-  Kept: { source: Schema.String },
+  Loaded: {},
+  Kept: { address: Address },
   Failed: {},
   Dismissed: {},
 });
-class Claim extends Command.Service<Claim>()("inbox/Claim", {
+export class Claim extends Command.Service<Claim>()("inbox/Claim", {
   args: { environmentId: EnvironmentId, address: Address },
   success: Message,
 }) {
@@ -58,11 +87,16 @@ class Claim extends Command.Service<Claim>()("inbox/Claim", {
             ),
           )
           .pipe(
-            Effect.map((response) =>
-              response.status === 204
-                ? Message.Kept({ source: sourceOf(address) })
-                : Message.Failed(),
-            ),
+            Effect.map((response) => {
+              if (response.status !== 204) return Message.Failed();
+              try {
+                sessionStorage.removeItem("dh.keep");
+                sessionStorage.setItem(preference(environmentId), address);
+              } catch {
+                /* The server binding is permanent regardless of this tab's display preference. */
+              }
+              return Message.Kept({ address });
+            }),
             Effect.orElseSucceed(() => Message.Failed()),
           );
     }),
@@ -74,39 +108,86 @@ export const KeepInboxNoDeps = Html.component({
   props: Schema.Struct({
     environmentId: EnvironmentId,
     environment: Schema.String,
+    single: Schema.Boolean,
   }),
   model: Schema.Struct({
+    attempted: Schema.Boolean,
     dismissed: Schema.Boolean,
     failed: Schema.Boolean,
     source: Schema.NullOr(Schema.String),
   }),
   restore: false,
   message: Message,
-  queries: { offer: { query: GetOffer, args: (_) => ({}) } },
+  events: Events,
+  queries: {
+    offer: {
+      query: GetOffer,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      onChange: () => Message.Loaded(),
+    },
+  },
 }).make({
-  init: () => ({ dismissed: false, failed: false, source: null }),
+  init: () => ({
+    attempted: false,
+    dismissed: false,
+    failed: false,
+    source: null,
+  }),
   update: {
+    Loaded: ($) => {
+      const offer = $.queries.offer;
+      if (!AsyncResult.isSuccess(offer) || offer.waiting || $.model.source)
+        return $.model;
+      const { preferred, inbox, requested } = offer.value;
+      if (
+        $.props.single &&
+        inbox &&
+        requested &&
+        !$.model.attempted &&
+        !$.model.dismissed
+      )
+        return $.evolve({ attempted: true }).run(
+          Claim.make({
+            environmentId: $.props.environmentId,
+            address: inbox.address,
+          }),
+        );
+      return preferred
+        ? $.emit(Events.Preferred({ address: preferred }))
+        : $.model;
+    },
     ClickedKeep: ($) => {
       const inbox = $.queries.offer;
-      return AsyncResult.isSuccess(inbox) && inbox.value && !$.model.source
+      return AsyncResult.isSuccess(inbox) &&
+        inbox.value.inbox &&
+        !$.model.source
         ? $.evolve({ failed: false }).run(
             Claim.make({
               environmentId: $.props.environmentId,
-              address: inbox.value.address,
+              address: inbox.value.inbox.address,
             }),
           )
         : $.model;
     },
-    Kept: ($, { source }) => $.evolve({ source }),
+    Kept: ($, { address }) =>
+      $.evolve({ source: sourceOf(address) }).emit(
+        Events.Preferred({ address }),
+      ),
     Failed: ($) => $.evolve({ failed: true }),
     Dismissed: ($) => $.evolve({ dismissed: true }),
   },
   view: (h, model) => {
-    const inbox = h.queries.offer;
+    const result = h.queries.offer;
+    const inbox = AsyncResult.isSuccess(result) ? result.value.inbox : null;
     if (
-      model.dismissed ||
-      (!model.source && (!AsyncResult.isSuccess(inbox) || !inbox.value))
+      !model.failed &&
+      !model.source &&
+      h.props.single &&
+      AsyncResult.isSuccess(result) &&
+      result.value.requested
     )
+      return h.div.attr("hidden", "");
+    if (model.dismissed || (!model.source && !inbox))
       return h.div.attr("hidden", "");
     return h.div
       .class(
@@ -125,11 +206,11 @@ export const KeepInboxNoDeps = Html.component({
                   ? "Your URL is now permanent"
                   : "Keep your test URL in " + h.props.environment + "?",
               ),
-            AsyncResult.isSuccess(inbox) &&
-              inbox.value &&
+            !model.source &&
+              inbox &&
               h.code
                 .class(cn("select-all text-xs break-all"))
-                .children(inbox.value.url),
+                .children(inbox.url),
             h.p
               .class(cn("text-muted-foreground"))
               .children(

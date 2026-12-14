@@ -66,6 +66,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(
       await navigator.clipboard.writeText(source.textContent ?? "");
       button.textContent = "Copied";
     } catch {
+      source.hidden = false;
       button.textContent = "Select and copy manually";
     }
     setTimeout(() => {
@@ -100,6 +101,19 @@ if (waiting) {
   setTimeout(() => void poll(), 3000);
 }
 
+// A tab may sign up, switch accounts or return to a different inbox.
+// Only a click on Keep authorizes the matching offer in this tab.
+for (const link of document.querySelectorAll<HTMLAnchorElement>(
+  "a[data-keep]",
+)) {
+  link.addEventListener("click", () => {
+    try {
+      sessionStorage.setItem("dh.keep", link.dataset.keep!);
+    } catch {
+      /* Show the manual offer if storage is unavailable. */
+    }
+  });
+}
 const expiry = document.getElementById("expiry");
 if (expiry) {
   const duration = Number(expiry.dataset.expires);

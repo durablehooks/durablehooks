@@ -65,6 +65,8 @@ browserJourney(
       yield* page.activate("button", "Try Durablehooks");
       yield* page.activate("button", "Send example webhook");
       yield* page.says("invoice.paid");
+      const original = yield* page.shows("#capture");
+      yield* page.activate("link", "Keep workspace");
       // The hosted test stack admits individual addresses by invitation.
       yield* page.navigate(`${hosted.webUrl}/app/sign-up`);
       yield* page.says("Create your account");
@@ -83,11 +85,10 @@ browserJourney(
         address,
       )?.[1];
       expect(environment).toBeDefined();
-      yield* page.activate("button", "Keep this URL");
+
       yield* page.says("Your URL is now permanent");
       const capture = yield* page.shows("[data-slot=capture-url]");
-      expect(capture.startsWith(`${hosted.ingestUrl}/in/`)).toBe(true);
-      expect(capture.endsWith("/inbox")).toBe(true);
+      expect(capture === original).toBe(true);
 
       // The page holds the environment's socket, opened with the session
       // cookie from the dashboard's own origin: it says "Live", and from
@@ -100,7 +101,10 @@ browserJourney(
       });
       expect(sent.status).toBe(200);
       yield* page.shows("[data-slot=captured]", "10 seconds");
-      expect(yield* page.shows("[data-slot=row-link]")).toContain("/inbox");
+      const source = (yield* page.shows("[data-slot=row-link]")).match(
+        /inbox-[a-z0-9_-]+/,
+      )?.[0];
+      expect(source).toBeDefined();
       // Get started stays a click away, to connect a provider.
       yield* page.click("[data-slot=setup-forwarding]");
       yield* eventually(
@@ -121,7 +125,7 @@ browserJourney(
       // (docs/inspecting, "Saved views").
       yield* page.resize(1280, 900);
       yield* page.navigate(
-        `${hosted.webUrl}/app/env/${environment}/requests?source=inbox`,
+        `${hosted.webUrl}/app/env/${environment}/requests?source=${source}`,
       );
       yield* page.shows("[data-slot=captured]");
       yield* page.click("[data-slot=save-view] button");
@@ -135,7 +139,7 @@ browserJourney(
       yield* page.click("[data-slot=saved-views] a");
       yield* page.shows("[data-slot=captured]");
       expect(yield* page.address).toBe(
-        `/app/env/${environment}/requests?source=inbox`,
+        `/app/env/${environment}/requests?source=${source}`,
       );
 
       // They make a key for the environment. Its secret is shown, and it

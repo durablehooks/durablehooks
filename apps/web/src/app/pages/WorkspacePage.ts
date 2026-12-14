@@ -1,6 +1,11 @@
 /** The anonymous dashboard has capture authority only. Render private
  * history on the server without hydration, analytics or tenant queries. */
-import { Inbox, maxRequests } from "@durablehooks/api/GuestInbox";
+import {
+  Inbox,
+  maxRequests,
+  requestCount,
+  maxExamples,
+} from "@durablehooks/api/GuestInbox";
 import { Head } from "@effect/ui";
 import { Html, HtmlHead } from "@effect/ui/html";
 import { Schema } from "effect";
@@ -85,7 +90,13 @@ export const WorkspacePage = Html.component({
     const muted = cn("text-sm text-muted-foreground");
     const label = cn("text-lg font-semibold tracking-tight");
     const center = cn("mx-auto mt-10 max-w-xl space-y-4 md:mt-20");
-    const full = requests.length >= maxRequests;
+    const used = requestCount(requests);
+    const full = used >= maxRequests;
+    const examplesFull = requests.length - used >= maxExamples;
+    const command =
+      "curl -X POST " +
+      url +
+      ' -H \'Content-Type: application/json\' -d \'{"type":"order.created","id":"ord_301"}\'';
     const copy = (id: string, text: string) =>
       h.button
         .attrs({ "data-copy": id, hidden: "", type: "button" })
@@ -110,7 +121,7 @@ export const WorkspacePage = Html.component({
           copy("capture", "Copy URL"),
         );
     const example = (small = false) =>
-      !full &&
+      !examplesFull &&
       h.form.attrs({ action: path + "?example=1", method: "post" }).children(
         h.button
           .attr("type", "submit")
@@ -122,34 +133,60 @@ export const WorkspacePage = Html.component({
       );
     const keep = () =>
       h.a
+        .attr("data-keep", url)
         .attr("href", signUpOpen ? "/app/sign-up" : "/app")
         .class(buttonVariants({ size: "sm", variant: "outline" }))
         .children("Keep workspace");
     const incoming = view === "activity" || view === "receive";
     const terminal = () =>
-      h.div.class(cn("space-y-3")).children(
-        h.div
-          .class(cn("flex items-center justify-between"))
-          .children(
-            h.h2.class(cn("font-medium")).children("Send from your terminal"),
-            copy("curl", "Copy cURL"),
-          ),
-        h.pre
-          .attr("id", "curl")
-          .class(
-            cn(
-              "rounded-lg border bg-muted p-4 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all",
+      h.div
+        .class(cn("space-y-3"))
+        .children(
+          h.div
+            .class(cn("flex items-center justify-between"))
+            .children(
+              h.h2.class(cn("font-medium")).children("Send from your terminal"),
+              copy("curl", "Copy cURL"),
             ),
-          )
-          .children(
-            "curl -X POST " +
-              url +
-              ' -H \'Content-Type: application/json\' -d \'{"type":"invoice.paid","amount":4200}\'',
-          ),
-      );
+          h.pre
+            .attr("id", "curl")
+            .class(
+              cn(
+                "rounded-lg border bg-muted p-4 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap select-all",
+              ),
+            )
+            .children(command),
+        );
     const history = () =>
       h.div.class(cn("space-y-4")).children(
-        capture(),
+        used === 0
+          ? h.section
+              .class(cn("space-y-3 rounded-xl border bg-muted/20 p-4"))
+              .children(
+                h.h2
+                  .class(cn("font-medium"))
+                  .children("Now try your own webhook"),
+                h.p
+                  .class(muted)
+                  .children(
+                    "Use this URL in your app or provider’s webhook settings. Examples don’t use your request allowance.",
+                  ),
+                capture(),
+                h.pre.attrs({ id: "curl", hidden: "" }).children(command),
+                h.p
+                  .attrs({ id: "agent", hidden: "" })
+                  .children(
+                    "Send one synthetic order.created POST to this temporary test URL and report the HTTP status. Use no credentials or private data. Do not print the URL. " +
+                      url,
+                  ),
+                h.div
+                  .class(cn("flex flex-wrap gap-2"))
+                  .children(
+                    copy("curl", "Copy cURL"),
+                    copy("agent", "Copy for agent"),
+                  ),
+              )
+          : capture(),
         h.div
           .class(cn("flex items-center justify-between"))
           .children(h.h2.class(muted).children("Recent events"), example(true)),
@@ -283,9 +320,7 @@ export const WorkspacePage = Html.component({
           .children(
             h.h2
               .class(label)
-              .children(
-                requests.length + " of " + maxRequests + " requests received",
-              ),
+              .children(used + " of " + maxRequests + " requests received"),
             capture(),
             h.p
               .class(muted)
@@ -407,10 +442,8 @@ export const WorkspacePage = Html.component({
                   })
                   .children(Math.ceil((expires - now) / 60000) + " min left"),
                 h.span
-                  .class(cn("max-sm:hidden"))
-                  .children(
-                    "· " + requests.length + " of " + maxRequests + " requests",
-                  ),
+                  .class(cn("max-sm:order-last max-sm:basis-full"))
+                  .children("· " + used + " of " + maxRequests + " requests"),
                 ShellBarSpacer(h),
                 keep(),
               ),
@@ -432,6 +465,13 @@ export const WorkspacePage = Html.component({
                   .attr("role", "alert")
                   .class(cn("mb-4 text-sm text-destructive"))
                   .children(problem),
+              examplesFull &&
+                !full &&
+                h.p
+                  .class(cn("mb-4 text-sm"))
+                  .children(
+                    "Example limit reached. You can still send requests to your URL.",
+                  ),
               full &&
                 h.p
                   .class(cn("mb-4 text-sm font-medium"))

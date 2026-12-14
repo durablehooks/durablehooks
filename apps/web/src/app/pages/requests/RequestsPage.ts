@@ -102,6 +102,7 @@ import { TextLink } from "#ui/link";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
+import { Address } from "@durablehooks/api/GuestInbox";
 import { KeepInbox } from "../../components/KeepInbox.ts";
 import { ActivitySwitch } from "../../components/ActivitySwitch.ts";
 import {
@@ -150,6 +151,7 @@ export const RequestsPageMessage = UiSchema.TaggedEnum({
   ClickedRow: { requestId: RequestId },
   /** Esc, or the panel's close. */
   ClosedRequest: {},
+  PreferredCapture: { address: Address },
   /** The panel asked for another request to be opened in its place. */
   OpenedRequest: { requestId: RequestId },
   /** J and K. */
@@ -398,6 +400,7 @@ export const RequestsPageNoDeps = Html.component({
      * shown without it.
      */
     capture: Schema.NullOr(Schema.String),
+    singleEnvironment: Schema.optional(Schema.Boolean),
     localWorkspace: Schema.optional(WorkspaceId),
     /** The environment's name, which the panel's Replay request names. */
     environment: Schema.String,
@@ -413,6 +416,7 @@ export const RequestsPageNoDeps = Html.component({
   // row the person last moved to or opened, which J and K go on from, and
   // whether focus is in the list or the panel, where the keys work.
   model: Schema.Struct({
+    preferred: Schema.NullOr(Address),
     cursor: Schema.NullOr(RequestId),
     keys: Schema.Boolean,
     /** What the search said of the identifier it was last sent. */
@@ -443,12 +447,13 @@ export const RequestsPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ cursor: null, keys: false, findError: null }),
+  init: () => ({ preferred: null, cursor: null, keys: false, findError: null }),
   // A new choice starts the list from its newest page, and is worth a step
   // of history: Back undoes it. So is opening a request, and closing it;
   // moving the panel to another row is not, by a key or a click, so Back
   // closes it.
   update: {
+    PreferredCapture: ($, { address }) => $.evolve({ preferred: address }),
     // A click is in the list, though a browser may not focus a link it
     // clicks (Safari), so the keys work after it either way.
     ClickedRow: ($, { requestId }) =>
@@ -938,7 +943,11 @@ export const RequestsPageNoDeps = Html.component({
           }).children(received(item)),
         );
 
-    const capture = captureOf(h.props.capture, h.queries.routing);
+    const capture = captureOf(
+      h.props.capture,
+      h.queries.routing,
+      model.preferred,
+    );
     const target = { signIn: !local, environmentId };
     // A handler needs no preset. Guided setup is a separate choice.
     const setup = setupLink(environmentId, "provider", "other");
@@ -1122,7 +1131,15 @@ export const RequestsPageNoDeps = Html.component({
         !local &&
         KeepInbox(h, {
           key: environmentId,
-          props: { environmentId, environment: h.props.environment },
+          props: {
+            environmentId,
+            environment: h.props.environment,
+            single: h.props.singleEnvironment === true,
+          },
+          onEmit: {
+            Preferred: ({ address }) =>
+              RequestsPageMessage.PreferredCapture({ address }),
+          },
         }),
       !fresh &&
         FilterBar(h).children(

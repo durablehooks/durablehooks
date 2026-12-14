@@ -7,6 +7,7 @@ import {
   Capture,
   lifetimeSeconds,
   maxRequests,
+  maxExamples,
 } from "@durablehooks/api/GuestInbox";
 import * as Alarm from "./Alarm.ts";
 import type { AlarmStore } from "./AlarmStore.ts";
@@ -17,7 +18,11 @@ const Pairing = Schema.Struct({
   sealed: Schema.String,
   until: Schema.Number,
 });
-const State = Schema.Struct({ expires: Schema.Number, count: Schema.Number });
+const State = Schema.Struct({
+  expires: Schema.Number,
+  count: Schema.Number,
+  examples: Schema.optionalKey(Schema.Number),
+});
 export const make = (
   storage: Pick<
     ObjectStorage["Service"],
@@ -94,7 +99,7 @@ export const make = (
             const expires =
               (yield* Clock.currentTimeMillis) + lifetimeSeconds * 1000;
             yield* alarm.schedule(expires);
-            yield* storage.put("inbox", { expires, count: 0 });
+            yield* storage.put("inbox", { expires, count: 0, examples: 0 });
             return expires;
           }),
         ),
@@ -132,11 +137,35 @@ export const make = (
             // Never acknowledge such a post into a now-inaccessible inbox.
             if (yield* target) return 503;
             if (!state) return 404;
-            if (state.count >= maxRequests) return 429;
+            // Keep the sequence shared for ordering and polling. Older inboxes
+            // did not split their allowance, so recover it once on the next write.
+            let examples = state.examples;
+            if (examples === undefined) {
+              const previous = yield* storage.getMany(
+                Array.from({ length: state.count }, (_, i) => String(i + 1)),
+              );
+              examples = 0;
+              for (const value of previous.values()) {
+                const row = yield* Schema.decodeUnknownEffect(Capture)(
+                  value,
+                ).pipe(Effect.orDie);
+                if (row.example !== undefined) examples++;
+              }
+            }
+            if (
+              example !== undefined
+                ? examples >= maxExamples
+                : state.count - examples >= maxRequests
+            )
+              return 429;
             const count = state.count + 1;
             const at = yield* Clock.currentTimeMillis;
             yield* storage.putAll({
-              inbox: { ...state, count },
+              inbox: {
+                ...state,
+                count,
+                examples: examples + (example === undefined ? 0 : 1),
+              },
               [String(count)]: {
                 at,
                 contentType,
@@ -157,8 +186,9 @@ export const make = (
                 : storage.deleteMany([
                     "inbox",
                     "pair",
-                    ...Array.from({ length: maxRequests }, (_, i) =>
-                      String(i + 1),
+                    ...Array.from(
+                      { length: maxRequests + maxExamples },
+                      (_, i) => String(i + 1),
                     ),
                   ]),
             ),

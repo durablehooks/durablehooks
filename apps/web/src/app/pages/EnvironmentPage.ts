@@ -753,6 +753,8 @@ export const EnvironmentPageNoDeps = Html.component({
               now,
               ingest,
               capture,
+              singleEnvironment:
+                places.length === 1 && here?.place.environments.length === 1,
               localWorkspace: offersLocal ? here.place.workspace.id : undefined,
               environment,
               local,

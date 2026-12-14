@@ -1,6 +1,6 @@
 /** The private inbox is rendered once per read, outside the public page
  * cache. Optional analytics report only empty or populated status. */
-import { Inbox, maxRequests } from "@durablehooks/api/GuestInbox";
+import { Inbox, maxRequests, requestCount } from "@durablehooks/api/GuestInbox";
 import { Head } from "@effect/ui";
 import { Html, HtmlHead } from "@effect/ui/html";
 import { Schema } from "effect";
@@ -110,7 +110,7 @@ export const InboxPage = Html.component({
                         .class(cn("font-medium"))
                         .children(
                           "Webhooks · " +
-                            inbox.requests.length +
+                            requestCount(inbox.requests) +
                             " / " +
                             maxRequests,
                         ),
