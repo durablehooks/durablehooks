@@ -417,7 +417,7 @@ test("verify GitHub and Shopify examples locally and catch a changed body", asyn
   const result = screen.getByRole("status");
   for (const example of [
     {
-      provider: "github",
+      provider: "GitHub",
       header: "X-Hub-Signature-256",
       key: "It's a Secret to Everybody",
       body: "Hello, World!",
@@ -425,14 +425,14 @@ test("verify GitHub and Shopify examples locally and catch a changed body", asyn
         "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
     },
     {
-      provider: "shopify",
+      provider: "Shopify",
       header: "X-Shopify-Hmac-Sha256",
       key: "shpss_example_app_secret",
       body: '{"id":820982911946154508,"email":"jon@example.com"}',
       signature: "Pkjpl1OJ9gqYrW1lyJQrFwhMiXeTvMwvcevM3CSeVlg=",
     },
   ]) {
-    await page.getByLabel("Example event").selectOption(example.provider);
+    await screen.getByRole("radio", example.provider).tap();
     await payload.fill(example.body);
     await page.getByLabel("Test signing secret").fill(example.key);
     await page.getByLabel(example.header).fill(example.signature);
@@ -458,7 +458,14 @@ test("generate a payload, verify a signed sample and open the tester from the to
 }) => {
   await app.open("/tools/payload-generator");
   const page = liveSurface(chromium).page();
-  await page.getByLabel("Example event").selectOption("shopify");
+  await screen
+    .getByRole("radio", "invoice.payment_failed", { exact: false })
+    .tap();
+  await expect(screen.getByRole("status")).toContainText("Signature generated");
+  expect(await page.getByLabel("Raw request body").inputValue()).toContain(
+    "invoice.payment_failed",
+  );
+  await screen.getByRole("radio", "Shopify").tap();
   await screen.getByRole("button", "Generate sample").tap();
   expect(await page.getByLabel("Raw request body").inputValue()).toContain(
     '"financial_status": "paid"',
@@ -478,7 +485,7 @@ test("generate a payload, verify a signed sample and open the tester from the to
   await expect(screen.getByRole("status")).toContainText("Signature copied");
   const value = await browser.evaluate(() => navigator.clipboard.readText());
   await screen.getByRole("link", "Signature verifier").tap();
-  await page.getByLabel("Example event").selectOption("shopify");
+  await screen.getByRole("radio", "Shopify").tap();
   await expect(screen.getByRole("status")).toContainText("Signature generated");
   await page.getByLabel("Raw request body").fill(generated);
   await page.getByLabel("X-Shopify-Hmac-Sha256").fill(value);
@@ -499,7 +506,9 @@ test("Stripe distinguishes stale timestamps from edits to the signed bytes", asy
   await app.open("/tools/signature-verifier#stripe");
   const result = screen.getByRole("status");
   await expect(result).toContainText("Signature matches");
-  await screen.getByRole("button", "Expired example").tap();
+  await screen.getByRole("radio", "Changed body").tap();
+  await expect(result).toContainText("Signature mismatch");
+  await screen.getByRole("radio", "Expired timestamp").tap();
   await expect(result).toContainText("Signature matches. Timestamp expired");
   await screen.getByRole("button", "Check at example arrival time").tap();
   await expect(result).toContainText("Checked at the supplied arrival time");
@@ -508,14 +517,14 @@ test("Stripe distinguishes stale timestamps from edits to the signed bytes", asy
   const page = liveSurface(chromium).page();
   await page.getByLabel("Raw request body").fill("keep this body");
   await page.getByLabel("Test signing secret").fill("keep this test secret");
-  await page.getByLabel("Example event").selectOption("github");
+  await screen.getByRole("radio", "GitHub").tap();
   expect(await page.getByLabel("Raw request body").inputValue()).toBe(
     "keep this body",
   );
   expect(await page.getByLabel("Test signing secret").inputValue()).toBe(
     "keep this test secret",
   );
-  await expect(result).toContainText("Ready to check");
+  await expect(result).toContainText("Inputs preserved");
   await screen.getByRole("button", "Clear").tap();
   expect(await page.getByLabel("Test signing secret").inputValue()).toBe("");
   expect(await page.getByLabel("Raw request body").inputValue()).toBe("");

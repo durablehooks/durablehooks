@@ -13,7 +13,7 @@ Seeing `No signatures found matching the expected signature for payload`? Check 
 Find the Stripe webhook route. Check middleware order, the raw body and which environment variable provides the endpoint signing secret. With synthetic local test data, prove the original body passes and changing one byte fails. Never print secrets or call a live Stripe account.
 ```
 
-Try the [signature verifier](/tools/signature-verifier) with a signed Stripe example. Choose **Expired example** to see a matching signature fail the timestamp check.
+Try the [signature verifier](/tools/signature-verifier) with a signed Stripe example. Choose **Expired timestamp** to see a matching signature fail the timestamp check.
 
 ## Why does my Stripe webhook work locally but fail in production?
 

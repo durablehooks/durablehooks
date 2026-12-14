@@ -5,17 +5,26 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { enableDownloads } from "./BodyDownload.ts";
 import { cryptoLayer, inspect } from "./site/SignatureCheck.ts";
-import { examples, providers } from "./site/ToolEvents.ts";
+import { examples, providers, providerNames } from "./site/ToolEvents.ts";
 
-const provider = document.querySelector<HTMLSelectElement>("#provider")!;
+const checked = (name: string) =>
+  document.querySelector<HTMLInputElement>('input[name="' + name + '"]:checked')
+    ?.value;
+const selected = () => {
+  const provider = checked("provider");
+  return providerNames.find((name) => name === provider)!;
+};
+const choice = () => {
+  const event = checked("event-" + selected());
+  return examples.find((example) => example.value === event)!;
+};
+const scenario = () => checked("scenario") ?? "valid";
 const body = document.querySelector<HTMLTextAreaElement>("#payload")!;
 const key = document.querySelector<HTMLInputElement>("#secret")!;
 const signature = document.querySelector<HTMLInputElement>("#signature")!;
 const arrival = document.querySelector<HTMLInputElement>("#arrival")!;
 const original = document.querySelector<HTMLInputElement>("#original")!;
 const result = document.getElementById("result")!;
-const choice = () => examples[provider.selectedIndex]!;
-const selected = () => choice().provider;
 const file = () => original.files?.item(0);
 const arrivalTime = Schema.decodeUnknownOption(
   Schema.String.check(
@@ -24,7 +33,9 @@ const arrivalTime = Schema.decodeUnknownOption(
     ),
   ).pipe(Schema.decodeTo(Schema.DateTimeUtcFromString)),
 );
-const expiredButton = document.getElementById("expired");
+const expiredCase = document.querySelector<HTMLInputElement>(
+  'input[value="expired"]',
+);
 const recheck = document.getElementById("recheck");
 // Switching examples may refresh a fixture, but must never overwrite someone's own request.
 let edited = false;
@@ -69,7 +80,10 @@ const row = (name: string, text: string, passed: boolean) => {
   value.dataset.passed = String(passed);
   document.getElementById(name + "-row")!.hidden = false;
 };
-const calculate = async (generate: boolean, expired = false) => {
+const calculate = async (mode: "verify" | "sign" | "sample") => {
+  const generate = mode !== "verify";
+  const expired = mode === "sample" && scenario() === "expired";
+  const changed = mode === "sample" && scenario() === "changed";
   invalidate();
   const current = revision;
   const source = file();
@@ -125,9 +139,17 @@ const calculate = async (generate: boolean, expired = false) => {
       signature.value = signed.header;
       arrival.value = "";
     }
-    const check = expired
-      ? await run({ ...input, generate: false, header: signed.header })
-      : signed;
+    // Only alter the sample after signing. Never show a passing result for the original bytes.
+    if (changed) body.value += " ";
+    const check =
+      expired || changed
+        ? await run({
+            ...input,
+            generate: false,
+            header: signed.header,
+            body: changed ? new TextEncoder().encode(body.value) : bytes,
+          })
+        : signed;
     if (revision !== current) return;
     if (expired && recheck && check.timestamp) {
       recheck.hidden = false;
@@ -171,7 +193,9 @@ const calculate = async (generate: boolean, expired = false) => {
           stamp.toleranceSeconds +
           " seconds. For a saved event, enter its original arrival time."
         : check.matched === false
-          ? "Signature mismatch. Check the original body and endpoint secret."
+          ? changed
+            ? "Signature mismatch. One space was added after signing."
+            : "Signature mismatch. Check the original body and endpoint secret."
           : check.problem;
   } catch {
     if (current === revision)
@@ -182,7 +206,7 @@ const calculate = async (generate: boolean, expired = false) => {
 const readJson = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Unknown),
 );
-const sample = async (expired = false) => {
+const sample = async () => {
   clear();
   const current = revision;
   try {
@@ -194,27 +218,42 @@ const sample = async (expired = false) => {
     if (current !== revision) return;
     body.value = JSON.stringify(readJson(event.body), null, 2);
     key.value = selected() === "stripe" ? "whsec_example_only" : "example-only";
-    await calculate(true, expired);
+    await calculate("sample");
   } catch {
     if (current === revision)
       result.textContent = "Couldn’t generate a sample. Try again over HTTPS.";
   }
 };
 const select = () => {
+  for (const group of document.querySelectorAll<HTMLElement>("[data-events]"))
+    group.hidden = group.dataset.events !== selected();
   document.querySelector('label[for="signature"]')!.textContent =
     providers[selected()].header;
   document.getElementById("time-fields")!.hidden =
-    selected() !== "stripe" || !expiredButton;
-  if (expiredButton) expiredButton.hidden = selected() !== "stripe";
-  if (edited) invalidate();
-  else void sample();
+    selected() !== "stripe" || !expiredCase;
+  if (expiredCase) {
+    expiredCase.closest("label")!.hidden = selected() !== "stripe";
+    if (selected() !== "stripe" && expiredCase.checked)
+      document.querySelector<HTMLInputElement>(
+        'input[value="valid"]',
+      )!.checked = true;
+  }
+  if (edited) {
+    invalidate();
+    result.textContent =
+      "Inputs preserved. Check this request or generate a new sample.";
+  } else void sample();
 };
 for (const field of [body, key, signature, arrival])
   field.addEventListener("input", () => {
     edited = true;
     invalidate();
   });
-provider.addEventListener("change", select);
+for (const input of document.querySelectorAll<HTMLInputElement>(
+  '#local-tools input[type="radio"]',
+)) {
+  input.addEventListener("change", select);
+}
 original.addEventListener("change", () => {
   edited = true;
   useFile();
@@ -223,10 +262,9 @@ window.addEventListener("pagehide", clear);
 enableDownloads();
 for (const [id, run] of Object.entries({
   generate: () => sample(),
-  expired: () => sample(true),
   recheck: () => {
     arrival.value = recheck?.dataset.arrival ?? "";
-    return calculate(false);
+    return calculate("verify");
   },
   "copy-header": async () => {
     if (!signature.value) {
@@ -245,7 +283,7 @@ for (const [id, run] of Object.entries({
   change: () => {
     edited = true;
     body.value += " ";
-    return calculate(false);
+    return calculate("verify");
   },
   "use-text": useText,
   "copy-payload": async () => {
@@ -262,8 +300,8 @@ for (const [id, run] of Object.entries({
         result.textContent = "Select the request body and copy it manually.";
     }
   },
-  verify: () => calculate(false),
-  sign: () => calculate(true),
+  verify: () => calculate("verify"),
+  sign: () => calculate("sign"),
   clear,
 })) {
   const button = document.querySelector<HTMLButtonElement>("#" + id);
@@ -274,7 +312,14 @@ for (const [id, run] of Object.entries({
   });
 }
 const preset = examples.find((event) => event.value === location.hash.slice(1));
-if (preset) provider.value = preset.value;
+if (preset) {
+  document.querySelector<HTMLInputElement>(
+    'input[name="provider"][value="' + preset.provider + '"]',
+  )!.checked = true;
+  document.querySelector<HTMLInputElement>(
+    'input[name="event-' + preset.provider + '"][value="' + preset.value + '"]',
+  )!.checked = true;
+}
 select();
 document.getElementById("local-tools")!.hidden = false;
 document.getElementById("tools-help")!.hidden = true;

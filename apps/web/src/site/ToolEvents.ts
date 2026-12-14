@@ -16,15 +16,14 @@ export const providers = {
 } as const;
 export type Provider = keyof typeof providers;
 
-export const examples = (["stripe", "github", "shopify"] as const).flatMap(
-  (provider) =>
-    Fixtures.forProvider(provider).map((fixture) => ({
-      provider,
-      fixture,
-      value:
-        fixture.event === providers[provider].event
-          ? provider
-          : provider + "/" + fixture.event,
-      label: providers[provider].title + " · " + fixture.event,
-    })),
+export const providerNames = ["stripe", "github", "shopify"] as const;
+export const examples = providerNames.flatMap((provider) =>
+  Fixtures.forProvider(provider).map((fixture) => ({
+    provider,
+    fixture,
+    value:
+      fixture.event === providers[provider].event
+        ? provider
+        : provider + "/" + fixture.event,
+  })),
 );

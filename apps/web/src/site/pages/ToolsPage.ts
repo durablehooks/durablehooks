@@ -6,7 +6,11 @@ import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import { inputVariants } from "#ui/input";
 import * as Icons from "#ui/icons";
-import { examples } from "../ToolEvents.ts";
+import {
+  ProviderChoices,
+  EventChoices,
+  TestCases,
+} from "../components/EventPicker.ts";
 import { BodyExport } from "../components/BodyExport.ts";
 import { toolPages } from "../Content.ts";
 import {
@@ -175,24 +179,14 @@ export const ToolsPage = Html.component({
           ),
         h.section
           .attrs({ id: "local-tools", hidden: "" })
-          .class(cn("grid items-start gap-6 md:grid-cols-5"))
+          .class(cn("grid items-start gap-6 md:grid-cols-12"))
           .children(
-            h.div.class(cn("min-w-0 space-y-3 md:col-span-3")).children(
-              label("provider", "Example event"),
-              h.select
-                .attr("id", "provider")
-                .class(inputVariants())
-                .children(
-                  examples.map((example) =>
-                    h.option
-                      .key(example.value)
-                      .attr("value", example.value)
-                      .children(example.label),
-                  ),
-                ),
+            ProviderChoices(h),
+            EventChoices(h),
+            h.div.class(cn("min-w-0 space-y-3 md:col-span-5")).children(
+              !generator && TestCases(h),
               Actions(h).children(
                 action("generate", "Generate sample", generator),
-                !generator && action("expired", "Expired example"),
                 action("clear", "Clear"),
               ),
               label("payload", "Raw request body"),
@@ -204,7 +198,9 @@ export const ToolsPage = Html.component({
                 })
                 .class(
                   inputVariants({
-                    class: cn("h-64 py-3 font-mono text-xs leading-relaxed"),
+                    class: cn(
+                      "h-64 md:h-96 py-3 font-mono text-xs leading-relaxed",
+                    ),
                   }),
                 ),
               Actions(h).children(
@@ -232,7 +228,7 @@ export const ToolsPage = Html.component({
                 action("use-text", "Use text instead"),
               ),
             ),
-            h.div.class(cn("min-w-0 space-y-4 md:col-span-2")).children(
+            h.div.class(cn("min-w-0 space-y-4 md:col-span-4")).children(
               h.div.class(cn("space-y-3 rounded-xl border p-5")).children(
                 generator &&
                   h.h2.class(cn("font-medium")).children("Test signature"),
