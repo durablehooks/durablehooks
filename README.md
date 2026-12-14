@@ -25,9 +25,20 @@ With Node.js 22.18 or later and npm, run
 npx durablehooks@latest demo
 ```
 
-A temporary handler receives a signed Polar event and returns 503.
-Replay succeeds, the handler ignores a duplicate, and a tampered event
-gets 401. The demo needs no account, app or provider credentials.
+The demo starts a temporary local handler and sends a signed Polar event.
+You need no account, running app or provider credentials.
+
+```text
+503  App unavailable. Saved the signed event.
+204  App back online. Replayed the event and sent one notification.
+204  Replayed again. The app ignored the duplicate.
+401  Changed the body. The app rejected the signature.
+
+Demo passed. One notification, no duplicates.
+```
+
+[Run the same signature checks on your own handler in GitHub Actions](.github/actions/test-webhook/README.md).
+The Action sends a valid event and a tampered one on localhost.
 
 The [Polar to Slack example](examples/polar-slack/README.md) has the
 handler code and a simulated Slack outage you can reproduce locally.

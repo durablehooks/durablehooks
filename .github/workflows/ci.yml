@@ -57,6 +57,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.18.0
+      - name: Verify a signed push and reject tampering
+        uses: $/.github/actions/test-webhook
+        with:
+          handler: .github/actions/test-webhook/github.mjs
+      - name: Check that broken receivers fail the Action
+        run: node .github/actions/test-webhook/check-failures.mjs
       - name: Format
         run: bun fmt --check
       - name: Lint

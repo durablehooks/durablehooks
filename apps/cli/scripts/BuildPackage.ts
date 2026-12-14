@@ -170,6 +170,7 @@ export const buildPackage = async (
   ) as {
     readonly version: string;
     readonly description: string;
+    readonly keywords: ReadonlyArray<string>;
     readonly license: string;
   };
   await rm(directory, { recursive: true, force: true });
@@ -255,14 +256,7 @@ export const buildPackage = async (
       directory: "apps/cli",
     },
     homepage: "https://durablehooks.com/docs/cli",
-    keywords: [
-      "webhooks",
-      "cli",
-      "durablehooks",
-      "mcp",
-      "agent-skills",
-      "stripe",
-    ],
+    keywords: own.keywords,
     type: "module",
     bin: { dh: "dh.js", durablehooks: "dh.js" },
     exports: {

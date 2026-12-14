@@ -184,6 +184,14 @@ describe.skipIf(skipped)("the package npm would install", () => {
     ) as Record<string, unknown>;
     expect(manifest).toMatchObject({
       name: "durablehooks",
+      description: expect.stringContaining("webhooks"),
+      keywords: expect.arrayContaining([
+        "webhook-testing",
+        "webhook-replay",
+        "mcp",
+        "agent-skills",
+        "stripe",
+      ]),
       version: expect.stringMatching(/^0\.0\.\d+$/),
       bin: { dh: "dh.js", durablehooks: "dh.js" },
       repository: {
