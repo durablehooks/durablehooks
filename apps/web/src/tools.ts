@@ -3,6 +3,8 @@ import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
+import { toolClipboard } from "./ToolClipboard.ts";
+import { exampleTask } from "./site/ToolAgentTask.ts";
 import { enableDownloads } from "./BodyDownload.ts";
 import { cryptoLayer, inspect } from "./site/SignatureCheck.ts";
 import { examples, providers, providerNames } from "./site/ToolEvents.ts";
@@ -208,6 +210,7 @@ const readJson = Schema.decodeUnknownSync(
 );
 const sample = async () => {
   clear();
+  updateTask?.(exampleTask(choice().value, scenario()));
   const current = revision;
   try {
     const event = await Effect.runPromise(
@@ -224,6 +227,7 @@ const sample = async () => {
       result.textContent = "Couldn’t generate a sample. Try again over HTTPS.";
   }
 };
+const updateTask = toolClipboard();
 const select = () => {
   for (const group of document.querySelectorAll<HTMLElement>("[data-events]"))
     group.hidden = group.dataset.events !== selected();
@@ -239,6 +243,7 @@ const select = () => {
       )!.checked = true;
   }
   if (edited) {
+    updateTask?.(exampleTask(choice().value, scenario()));
     invalidate();
     result.textContent =
       "Inputs preserved. Check this request or generate a new sample.";
@@ -283,6 +288,11 @@ for (const [id, run] of Object.entries({
   change: () => {
     edited = true;
     body.value += " ";
+    const changed = document.querySelector<HTMLInputElement>(
+      'input[name="scenario"][value="changed"]',
+    );
+    if (changed) changed.checked = true;
+    updateTask?.(exampleTask(choice().value, "changed"));
     return calculate("verify");
   },
   "use-text": useText,

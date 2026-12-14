@@ -1,5 +1,6 @@
 /** Progressive enhancement for the private page only. No credentials or
  * webhook bodies in JS state. Stop polling once the first request arrives. */
+import { toolClipboard } from "./ToolClipboard.ts";
 import { enableDownloads } from "./BodyDownload.ts";
 import { formattedBody } from "./site/FormattedBody.ts";
 
@@ -29,6 +30,7 @@ if (list) {
   list.hidden = false;
 }
 enableDownloads();
+toolClipboard();
 for (const button of document.querySelectorAll<HTMLButtonElement>(
   "button[data-format]",
 )) {

@@ -185,7 +185,7 @@ describe("every page", () => {
           ? ['<script defer src="/assets/docs.js"></script>']
           : path.startsWith("/tools/")
             ? ['<script defer src="/assets/tools.js"></script>']
-            : path === "/" || path === "/start"
+            : path === "/" || path === "/start" || path === "/tools"
               ? ['<script defer src="/assets/quickstart.js"></script>']
               : [],
       );
@@ -943,4 +943,19 @@ test("the tools directory offers all three tasks without loading the verifier", 
   expect(directory).toContain('href="/tools/signature-verifier"');
   expect(directory).toContain("32 KiB");
   expect(directory).not.toContain("tools.js");
+});
+
+test("the tools link to the coding agent guide and offer a readable local task", () => {
+  for (const path of [
+    "/tools",
+    "/tools/payload-generator",
+    "/tools/signature-verifier",
+  ]) {
+    const html = rendered.pages.get(path) ?? "";
+    expect(html).toContain('href="/docs/guides/agents"');
+    expect(html).toContain("Copy agent prompt");
+    expect(html).toContain("Read the prompt");
+    expect(html).toContain("dh trigger");
+    expect(html).toContain("--dev");
+  }
 });

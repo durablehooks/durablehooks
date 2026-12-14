@@ -570,4 +570,56 @@ test("inspect and copy the raw body after formatting an untrusted request", asyn
   expect(command).toContain("--data-binary @body.json");
   expect(command).not.toContain(url);
   expect(command).not.toContain("script");
+  await screen.getByRole("button", "Copy agent prompt").tap();
+  await expect(screen.getByRole("button", "Prompt copied")).toBeVisible();
+  const task = await browser.evaluate(() => navigator.clipboard.readText());
+  expect(task).toContain("dh trigger");
+  expect(task).not.toContain(url);
+  expect(task).not.toContain("820982911946154508");
+});
+
+test("copy a local agent task from a selected example without including private inputs", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const surface = liveSurface(chromium);
+  await surface
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.baseUrl,
+    });
+  const copy = async () => {
+    await screen.getByRole("button", "Copy agent prompt").tap();
+    await expect(screen.getByRole("button", "Prompt copied")).toBeVisible();
+    return browser.evaluate(() => navigator.clipboard.readText());
+  };
+  await app.open("/tools");
+  expect(await copy()).toContain("--dev");
+  await screen.getByRole("link", "Signature verifier").tap();
+  await screen
+    .getByRole("radio", "invoice.payment_failed", { exact: false })
+    .tap();
+  await screen.getByRole("radio", "Expired timestamp").tap();
+  const page = surface.page();
+  await page.getByLabel("Raw request body").fill("private-body");
+  await page.getByLabel("Test signing secret").fill("private-secret");
+  await page.getByLabel("Stripe-Signature").fill("private-signature");
+  const stale = await copy();
+  expect(stale).toContain(
+    "dh trigger stripe invoice.payment_failed --dev --fault stale",
+  );
+  expect(stale).toContain(
+    "dh trigger stripe invoice.payment_failed --dev --repeat 2",
+  );
+  expect(stale).not.toContain("private-");
+  await screen.getByRole("radio", "Changed body").tap();
+  const changed = await copy();
+  expect(changed).toContain("--dev --fault tampered");
+  expect(changed).not.toContain("--fault stale");
+  await screen.getByRole("link", "Payload generator").tap();
+  await screen.getByRole("radio", "Shopify").tap();
+  const valid = await copy();
+  expect(valid).toContain("dh trigger shopify orders/paid --dev --repeat 2");
+  expect(valid).not.toContain("--fault");
 });

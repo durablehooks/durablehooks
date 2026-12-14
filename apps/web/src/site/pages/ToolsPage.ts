@@ -11,6 +11,7 @@ import {
   EventChoices,
   TestCases,
 } from "../components/EventPicker.ts";
+import { ToolAgent } from "../components/ToolAgent.ts";
 import { BodyExport } from "../components/BodyExport.ts";
 import { toolPages } from "../Content.ts";
 import {
@@ -306,6 +307,7 @@ export const ToolsPage = Html.component({
                 ),
               ),
               !generator && action("recheck", "Check at example arrival time"),
+              ToolAgent(h, links, "example"),
               h.a
                 .attr(
                   "href",
@@ -355,6 +357,7 @@ export const ToolsPage = Html.component({
           Lede(h).children(page.lede),
         ),
         tool === "tester" ? directory() : workspace(),
+        tool === "tester" && ToolAgent(h, links, "directory"),
       ),
     });
   },

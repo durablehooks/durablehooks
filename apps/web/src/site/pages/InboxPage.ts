@@ -6,6 +6,7 @@ import { Html, HtmlHead } from "@effect/ui/html";
 import { Schema } from "effect";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
+import { ToolAgent } from "../components/ToolAgent.ts";
 import { BodyExport } from "../components/BodyExport.ts";
 import { Kicker, PageHead, PageTitle, Wrap } from "../components/Layout.ts";
 import { testUrlLabel } from "../Content.ts";
@@ -276,6 +277,7 @@ export const InboxPage = Html.component({
                         ),
                       ),
                 ),
+              ToolAgent(h, links, "inspector"),
               h.div
                 .class(
                   cn("mt-2 flex flex-wrap items-center justify-between gap-4"),
