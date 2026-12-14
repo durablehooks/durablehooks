@@ -95,8 +95,6 @@ import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
 import { Environment } from "@durablehooks/environment/Environment";
 import { EnvironmentGone } from "@durablehooks/environment/EnvironmentRpc";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
-import { Sandbox } from "@durablehooks/environment/Sandbox";
-import { jurisdiction } from "@durablehooks/environment/Jurisdiction";
 import * as GuestInboxes from "./GuestInboxes.ts";
 import * as Guest from "@durablehooks/environment/GuestInbox";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
@@ -237,9 +235,6 @@ export default ApiWorker.make(
     compatibility: { flags: ["nodejs_compat"] },
   })),
   Effect.gen(function* () {
-    const sandboxes = (yield* Sandbox.from(EnvironmentHost)).jurisdiction(
-      jurisdiction,
-    );
     const guests = Guest.client(yield* Guest.GuestInbox.from(EnvironmentHost));
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
@@ -1523,14 +1518,7 @@ export default ApiWorker.make(
     return {
       fetch: Layer.mergeAll(
         HttpApiBuilder.layer(Api),
-        GuestInboxes.layer(
-          guests,
-          ingest,
-          principals,
-          web,
-          (id) => sandboxes.getByName(id),
-          (id) => EnvironmentClient.make(objects, id),
-        ),
+        GuestInboxes.layer(guests, ingest, principals, web),
         signInRoutes,
         mcp,
         webhook,

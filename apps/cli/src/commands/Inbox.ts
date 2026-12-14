@@ -26,7 +26,8 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import * as CaptureSource from "@durablehooks/routing/domain/CaptureSource";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { Console, Effect, Schema } from "effect";
-import { inspect, keep } from "../GuestInbox.ts";
+import { problem } from "../CommandResult.ts";
+import { inspect, keep, pair } from "../GuestInbox.ts";
 import { Command, Flag } from "effect/cli";
 import {
   client,
@@ -57,6 +58,12 @@ export const note =
 export const inbox = Command.make(
   "inbox",
   {
+    handoff: Flag.Boolean("pair").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Open your temporary inbox in the dashboard with a one-time code",
+      ),
+    ),
     keepUrl: Flag.Boolean("keep").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
@@ -70,7 +77,11 @@ export const inbox = Command.make(
       ),
     ),
   },
-  Effect.fn(function* ({ guest, keepUrl }) {
+  Effect.fn(function* ({ guest, keepUrl, handoff }) {
+    if (handoff)
+      return guest || keepUrl
+        ? yield* problem("Run --pair on its own.")
+        : yield* pair();
     if (keepUrl) return yield* keep(guest);
     if (guest) return yield* inspect;
     const where = yield* target;

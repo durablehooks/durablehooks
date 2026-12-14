@@ -3,15 +3,10 @@ title: Quickstart
 description: Connect a provider and confirm that a signed event reaches your app.
 ---
 
-## Try a webhook in your browser
-
-Choose **Try Durablehooks** in [Get started](/start). Edit a Stripe, GitHub, Shopify or Polar example and send it. The first Billing attempt returns 503. Replay just that delivery, then replay again to check for duplicate access grants. **Connections** changes which example apps receive your tests. **Send** publishes an invoice to an example subscriber.
-
-Copy your URL to receive a test POST. Open **Receive** and refresh to inspect the body, content type and time. **Test this JSON** copies a small JSON capture into the editor. Captures are unverified. Your sender’s secrets and headers are unnecessary. Use only test data.
-
-Each temporary workspace lasts an hour and allows 20 captures, 25 incoming examples, 25 publications or replays combined and 100 changes. Test events stay inside Durablehooks. The editor accepts JSON up to 8,192 characters.
-
-Choose **Save workspace** and sign in. In Activity, choose **Save workspace** to keep the incoming URL, test routes and latest test payloads, or **Keep this URL** for the address alone. Only future requests enter live Activity and count toward usage. Captures and test history expire. **Open test workspace** returns to your saved configuration. Real destinations require separate setup.
+Choose **Try Durablehooks** on the homepage to open Activity without signing in.
+Send an example or POST test data to your URL. You can inspect 20 requests
+for one hour. Choose **Keep workspace**, then confirm **Keep this URL** in
+the signed-in dashboard. Your sender can keep using the same address.
 
 ## Try a signed event locally
 

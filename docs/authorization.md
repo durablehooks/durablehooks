@@ -20,6 +20,12 @@ tests set. The API, ingest and admin Workers all read that switch.
   caches or instruments captures. CLI readers are stored per API. Neither
   grants tenant access. Only UTF-8 test bodies, content type and time are
   kept, for at most an hour, with no delivery or replay.
+  The temporary Activity screen at `/inbox/workspace` uses the same cookie.
+  Only its reader can record a labelled JSON example in the capture quota.
+  No example can be forwarded, even during a claim. A CLI reader can issue
+  a one-time pairing code for the browser. Only a digest and sealed reader
+  reach storage. Redemption checks expiry and consumes the code under the
+  inbox lock. A replacement code invalidates its predecessor.
   To keep a browser URL, `POST /inbox/claim` needs that same reader,
   the displayed digest, the matching web origin and a signed-in session.
   A CLI claim without an Origin requires a bearer session and no cookies.
@@ -31,9 +37,6 @@ tests set. The API, ingest and admin Workers all read that switch.
   the expiry alarm removes the original test data and future POSTs use
   normal ingest under a distinct source. Deleting the environment leaves
   the address unusable, even if its slug is reused.
-- **Test workspaces.** The private web surface at `/inbox/workspace` uses the reader cookie and same-origin POSTs. A bearer reader can submit bounded JSON and a revision to `POST /v1/guest-inbox/sandbox`. The API checks the unclaimed inbox deadline on every operation. Its digest names an isolated EU object. Delivery is limited to internal receivers. No destination URL, provider credential, queue, socket, billing or external request is available. Reset preserves time and quotas.
-- **Pairing.** `POST /v1/guest-inbox/pair` with the reader issues a random code for five minutes. The object holds a digest and encrypted reader. Issuing another code replaces the first. Redemption consumes it under the inbox lock, before the web Worker sets the HttpOnly cookie. Claim or expiry ends access. Treat the code as a credential.
-- **Saving.** A claim with an explicit revision also checks the selected test configuration. The inbox pins that configuration with its immutable target for retries until expiry. Only environment managers can save or access the permanent configuration, under their signed-in session. The dashboard offer excludes bodies. A separate authenticated test object handles each UTC hour. Only the selected test configuration persists with the environment. It grants no live delivery rights. Captures and signing credentials never transfer.
 - **The API.** Every endpoint in the tenant contract but one is behind the `Authentication`
   middleware in `packages/api`, which gives the handler a `Principal`:
   `Anyone` (sign-in

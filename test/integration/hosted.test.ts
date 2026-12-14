@@ -2254,17 +2254,17 @@ test(
           "x-environment-id": id,
         },
       });
-    const sandbox = () =>
+    const workspacePage = () =>
       api.get(webUrl + "/inbox/workspace", { headers: { cookie: reader } });
-    const trial = yield* sandbox();
+    const trial = yield* workspacePage();
     const page = yield* trial.text;
-    expect(page.includes("Send test webhook")).toBe(true);
-    expect(page.includes("private test")).toBe(false);
+    expect(page.includes("Send example")).toBe(true);
+    expect(page.includes("private test")).toBe(true);
     expect(page.includes(reader.split("=")[1] ?? "")).toBe(false);
     expect(trial.headers["x-robots-tag"]).toBe("noindex");
     expect(trial.headers["cache-control"]).toContain("no-store");
     expect(
-      (yield* api.post(webUrl + "/inbox/workspace/run", {
+      (yield* api.post(webUrl + "/inbox/workspace?example=1", {
         headers: { cookie: reader, origin: "https://example.invalid" },
       })).status,
     ).toBe(403);
@@ -2277,9 +2277,9 @@ test(
       (yield* claim(both, webUrl, environmentId, "a".repeat(43))).status,
     ).toBe(409);
     expect((yield* claim(both)).status).toBe(204);
-    expect((yield* (yield* sandbox()).text).includes("Send test webhook")).toBe(
-      false,
-    );
+    expect(
+      (yield* (yield* workspacePage()).text).includes("Send example"),
+    ).toBe(false);
     // Retrying the same claim after a lost response is safe.
     expect((yield* claim(both)).status).toBe(204);
     expect(

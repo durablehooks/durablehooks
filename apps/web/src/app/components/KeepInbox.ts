@@ -9,9 +9,7 @@ import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
-import { AppRoute, href } from "../routes.ts";
-import { TextLink } from "#ui/link";
-import { Button, buttonVariants } from "#ui/button";
+import { Button } from "#ui/button";
 
 class GetOffer extends Query.Service<GetOffer>()("inbox/GetOffer", {
   success: Schema.NullOr(Offer),
@@ -36,51 +34,25 @@ class GetOffer extends Query.Service<GetOffer>()("inbox/GetOffer", {
   );
 }
 
-class HasWorkspace extends Query.Service<HasWorkspace>()("inbox/HasWorkspace", {
-  args: { environmentId: EnvironmentId },
-  success: Schema.Boolean,
-  error: Schema.Never,
-  staleTime: "0 seconds",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* HttpClient.HttpClient;
-      return ({ environmentId }) =>
-        client
-          .get("/inbox/workspace?exists=1&environment=" + environmentId)
-          .pipe(
-            Effect.map((r) => r.status === 204),
-            Effect.orElseSucceed(() => false),
-          );
-    }),
-  );
-}
 const Message = UiSchema.TaggedEnum({
-  ClickedKeep: { workspace: Schema.Boolean },
-  Kept: { source: Schema.String, kept: Schema.Boolean },
+  ClickedKeep: {},
+  Kept: { source: Schema.String },
   Failed: {},
   Dismissed: {},
 });
 class Claim extends Command.Service<Claim>()("inbox/Claim", {
-  args: {
-    environmentId: EnvironmentId,
-    address: Address,
-    revision: Schema.NullOr(Schema.Int),
-  },
+  args: { environmentId: EnvironmentId, address: Address },
   success: Message,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
-      return ({ environmentId, address, revision }) =>
+      return ({ environmentId, address }) =>
         client
           .execute(
             HttpClientRequest.post(offer).pipe(
               HttpClientRequest.setHeaders({
                 "x-inbox-address": address,
-                ...(revision === null
-                  ? {}
-                  : { "x-keep-revision": String(revision) }),
                 "x-environment-id": environmentId,
               }),
             ),
@@ -88,10 +60,7 @@ class Claim extends Command.Service<Claim>()("inbox/Claim", {
           .pipe(
             Effect.map((response) =>
               response.status === 204
-                ? Message.Kept({
-                    source: sourceOf(address),
-                    kept: revision !== null,
-                  })
+                ? Message.Kept({ source: sourceOf(address) })
                 : Message.Failed(),
             ),
             Effect.orElseSucceed(() => Message.Failed()),
@@ -108,59 +77,37 @@ export const KeepInboxNoDeps = Html.component({
   }),
   model: Schema.Struct({
     dismissed: Schema.Boolean,
-    kept: Schema.Boolean,
     failed: Schema.Boolean,
     source: Schema.NullOr(Schema.String),
   }),
   restore: false,
   message: Message,
-  queries: {
-    saved: {
-      query: HasWorkspace,
-      args: ($) => ({ environmentId: $.props.environmentId }),
-    },
-    offer: { query: GetOffer, args: (_) => ({}) },
-  },
+  queries: { offer: { query: GetOffer, args: (_) => ({}) } },
 }).make({
-  init: () => ({ dismissed: false, kept: false, failed: false, source: null }),
+  init: () => ({ dismissed: false, failed: false, source: null }),
   update: {
-    ClickedKeep: ($, { workspace }) => {
+    ClickedKeep: ($) => {
       const inbox = $.queries.offer;
       return AsyncResult.isSuccess(inbox) && inbox.value && !$.model.source
         ? $.evolve({ failed: false }).run(
             Claim.make({
               environmentId: $.props.environmentId,
               address: inbox.value.address,
-              revision: workspace ? (inbox.value.revision ?? null) : null,
             }),
           )
         : $.model;
     },
-    Kept: ($, { source, kept }) => $.evolve({ source, kept }),
+    Kept: ($, { source }) => $.evolve({ source }),
     Failed: ($) => $.evolve({ failed: true }),
     Dismissed: ($) => $.evolve({ dismissed: true }),
   },
   view: (h, model) => {
     const inbox = h.queries.offer;
-    const saved =
-      model.kept ||
-      (AsyncResult.isSuccess(h.queries.saved) && h.queries.saved.value);
-    const link = () =>
-      h.a
-        .attr("href", "/inbox/workspace?environment=" + h.props.environmentId)
-        .class(
-          buttonVariants({ variant: "outline", size: "sm", class: cn("mb-3") }),
-        )
-        .children("Open test workspace");
-    const canSave =
-      !saved &&
-      AsyncResult.isSuccess(inbox) &&
-      inbox.value?.revision !== undefined;
     if (
       model.dismissed ||
       (!model.source && (!AsyncResult.isSuccess(inbox) || !inbox.value))
     )
-      return saved ? link() : h.div.attr("hidden", "");
+      return h.div.attr("hidden", "");
     return h.div
       .class(
         cn(
@@ -168,53 +115,37 @@ export const KeepInboxNoDeps = Html.component({
         ),
       )
       .children(
-        h.div.class(cn("min-w-0 flex-1 basis-64 space-y-1")).children(
-          h.p
-            .class(cn("font-medium"))
-            .children(
-              model.source
-                ? "Your URL is now permanent"
-                : "Keep your test URL in " + h.props.environment + "?",
-            ),
-          AsyncResult.isSuccess(inbox) &&
-            inbox.value &&
-            h.code
-              .class(cn("select-all text-xs break-all"))
-              .children(inbox.value.url),
-          h.p
-            .class(cn("text-muted-foreground"))
-            .children(
-              model.source
-                ? "New webhooks appear here under " +
-                    model.source +
-                    ". Your sender needs no changes."
-                : "New requests will be stored in this environment and count toward usage. Test history stays private and expires as scheduled.",
-            ),
-          AsyncResult.isSuccess(inbox) &&
-            inbox.value?.sendDraft &&
-            TextLink(h, {
-              href: href(
-                AppRoute.Connections({
-                  params: { environmentId: h.props.environmentId },
-                  search: { section: "subscribers", draft: "invoice.paid" },
-                }),
+        h.div
+          .class(cn("min-w-0 flex-1 basis-64 space-y-1"))
+          .children(
+            h.p
+              .class(cn("font-medium"))
+              .children(
+                model.source
+                  ? "Your URL is now permanent"
+                  : "Keep your test URL in " + h.props.environment + "?",
               ),
-            }).children("Review invoice.paid subscriber"),
-          saved && link(),
-          !model.source &&
-            canSave &&
+            AsyncResult.isSuccess(inbox) &&
+              inbox.value &&
+              h.code
+                .class(cn("select-all text-xs break-all"))
+                .children(inbox.value.url),
             h.p
               .class(cn("text-muted-foreground"))
               .children(
-                "Save workspace also keeps your last test payloads and test routes here. Only keep synthetic data. Captured requests expire.",
+                model.source
+                  ? "New webhooks appear here under " +
+                      model.source +
+                      ". Your sender needs no changes."
+                  : "New requests will be stored in this environment and count toward usage. Test history stays private and expires as scheduled.",
               ),
-          model.failed &&
-            h.p
-              .attr("role", "alert")
-              .children(
-                "Couldn’t keep this URL. Check your inbox and try again before it expires.",
-              ),
-        ),
+            model.failed &&
+              h.p
+                .attr("role", "alert")
+                .children(
+                  "Couldn’t keep this URL. Check your inbox and try again before it expires.",
+                ),
+          ),
         Button(h, {
           variant: "ghost",
           size: "sm",
@@ -224,19 +155,11 @@ export const KeepInboxNoDeps = Html.component({
           Button(h, {
             size: "sm",
             loading: h.isRunning(Claim),
-            onPress: Message.ClickedKeep({ workspace: false }),
-            variant: canSave ? "outline" : "default",
+            onPress: Message.ClickedKeep(),
           }).children("Keep this URL"),
-        !model.source &&
-          canSave &&
-          Button(h, {
-            size: "sm",
-            loading: h.isRunning(Claim),
-            onPress: Message.ClickedKeep({ workspace: true }),
-          }).children("Save workspace"),
       );
   },
 });
 export const KeepInbox = KeepInboxNoDeps.pipe(
-  Component.provide([GetOffer.layer, HasWorkspace.layer, Claim.layer]),
+  Component.provide([GetOffer.layer, Claim.layer]),
 );

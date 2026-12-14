@@ -34,26 +34,6 @@ Test my Stripe webhook handler and make sure it handles duplicates. Use test-web
 
 Substitute the event and action your handler supports. Without the skill, follow [Local development](/docs/local-development#with-a-coding-agent). The CLI tests can run offline after installation. Set `DURABLEHOOKS_NO_UPDATE_CHECK=1` to skip the CLI's npm update check. Your coding agent may still send context to its own service.
 
-## Reproduce a failure before editing code
-
-Choose **Try Durablehooks** in [Get started](/start) to edit a provider event, try a bad signature or replay a delivery. To share a temporary workspace with your terminal, start in the CLI on the same API.
-
-```bash
-dh sandbox receive --json
-dh sandbox replay --json
-dh sandbox status --json
-```
-
-These commands reuse the reader for `dh init receive`. Use `dh sandbox publish --json` for an outgoing invoice. For a browser handoff, run `dh sandbox pair` yourself in a private terminal and paste the single-use code under **CLI & agents** within five minutes. The code gives access to private captures. Never paste it into chat or a URL. Pairing replaces the browser’s temporary workspace. Keep the terminal connected to inspect changes the user makes in the browser.
-
-If `dh sandbox --help` lists the command, the agent can run a fresh hosted example without signing in. Older CLIs can use `dh demo --json` locally.
-
-```bash
-dh sandbox check --json
-```
-
-Choose `duplicates`, `signature`, `recovery` or `send` in place of `check` to isolate one problem. Check the exit status and `ok`, then compare `attempts`, `held` and `grants`. These results describe the example apps. Test your own handler separately.
-
 ## Review the evidence
 
 | Test         | What to look for                                                       |
@@ -83,3 +63,11 @@ Claude Code saves this privately for this project. The Codex command registers t
 ## Investigate real deliveries later
 
 A local test cannot check provider registration. [Send a sandbox event](/docs/quickstart) to check that separately. If you already receive webhooks in Durablehooks, you can opt into [hosted MCP](/docs/cli/providers#hosted-mcp) and grant read-only access to one environment. It reads managed delivery summaries. Keep development keys, fixtures and local history on your machine.
+
+## Inspect a temporary inbox
+
+For an account-free receiving test, have your agent run `dh init receive --json`,
+send a synthetic POST to the returned URL and inspect `dh inbox --guest --json`.
+Ask for a summary without private URLs or bodies. To inspect that inbox yourself,
+run [dh inbox --pair](/docs/cli/inbox) interactively. Never ask the agent to
+share a pairing code.

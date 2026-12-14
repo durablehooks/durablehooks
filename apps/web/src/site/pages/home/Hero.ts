@@ -1,7 +1,7 @@
-/** Keep both directions of delivery behind the same setup link. */
+/** Only an explicit Try action creates or resumes the temporary inbox. */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
-import { quickstartTrigger } from "../../components/Quickstart.ts";
+
 import { buttonVariants } from "#ui/button";
 import { ShortArrow } from "#ui/icons";
 import { hero } from "../../Content.ts";
@@ -31,15 +31,17 @@ export const Hero = <M>(h: Html.H<M>, { links }: { readonly links: Links }) =>
           )
           .children(hero.lede),
         Actions(h, { class: cn("mt-7") }).children(
-          h.button
-            .attrs(quickstartTrigger)
-            .class(
-              buttonVariants({
-                size: "lg",
-                class: cn("px-5 max-sm:px-3"),
-              }),
-            )
-            .children(hero.start.label, ShortArrow(h)),
+          h.form.attrs({ method: "post", action: "/inbox/workspace" }).children(
+            h.button
+              .attr("type", "submit")
+              .class(
+                buttonVariants({
+                  size: "lg",
+                  class: cn("px-5 max-sm:px-3"),
+                }),
+              )
+              .children("Try Durablehooks", ShortArrow(h)),
+          ),
           h.a
             .attr("href", links[hero.docs.link])
             .class(

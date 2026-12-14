@@ -1,7 +1,6 @@
 /** One fixed expiry, independent of activity. Serialise the quota check
  * through the write, and commit each capture and count in a single put.
  * Separate keys keep every value below the storage limit. */
-import { Saved } from "@durablehooks/api/Sandbox";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { ObjectStorage } from "./ObjectStorage.ts";
 import {
@@ -48,6 +47,7 @@ export const make = (
       return state.expires > (yield* Clock.currentTimeMillis) ? state : null;
     });
     return {
+      target: () => serial(target),
       pair: (hash: string, sealed: string) =>
         serial(
           Effect.gen(function* () {
@@ -78,33 +78,13 @@ export const make = (
             return pair.sealed;
           }),
         ),
-      activeUntil: () =>
-        serial(
-          Effect.gen(function* () {
-            return (yield* target) ? null : ((yield* active)?.expires ?? null);
-          }),
-        ),
-      target: () => serial(target),
-      pending: (environmentId: EnvironmentId) =>
-        serial(
-          Effect.gen(function* () {
-            if ((yield* target) !== environmentId || !(yield* active))
-              return null;
-            return yield* Schema.decodeUnknownEffect(Schema.NullOr(Saved))(
-              (yield* storage.get("pending")) ?? null,
-            ).pipe(Effect.orDie);
-          }),
-        ),
-      claim: (environmentId: EnvironmentId, saved?: Saved) =>
+      claim: (environmentId: EnvironmentId) =>
         serial(
           Effect.gen(function* () {
             const existing = yield* target;
             if (existing !== null) return existing === environmentId;
             if (!(yield* active)) return false;
-            yield* storage.putAll({
-              target: environmentId,
-              ...(saved ? { pending: saved } : {}),
-            });
+            yield* storage.put("target", environmentId);
             return true;
           }),
         ),
@@ -116,6 +96,13 @@ export const make = (
             yield* alarm.schedule(expires);
             yield* storage.put("inbox", { expires, count: 0 });
             return expires;
+          }),
+        ),
+      count: () =>
+        serial(
+          Effect.gen(function* () {
+            if (yield* target) return null;
+            return (yield* active)?.count ?? null;
           }),
         ),
       inspect: () =>
@@ -137,7 +124,7 @@ export const make = (
             return { expires: state.expires, requests };
           }),
         ),
-      capture: (contentType: string, body: string) =>
+      capture: (contentType: string, body: string, example?: string) =>
         serial(
           Effect.gen(function* () {
             const state = yield* active;
@@ -150,7 +137,12 @@ export const make = (
             const at = yield* Clock.currentTimeMillis;
             yield* storage.putAll({
               inbox: { ...state, count },
-              [String(count)]: { at, contentType, body },
+              [String(count)]: {
+                at,
+                contentType,
+                body,
+                ...(example ? { example } : {}),
+              },
             });
             return 200;
           }),
@@ -164,7 +156,6 @@ export const make = (
                 ? storage.deleteAll
                 : storage.deleteMany([
                     "inbox",
-                    "pending",
                     "pair",
                     ...Array.from({ length: maxRequests }, (_, i) =>
                       String(i + 1),

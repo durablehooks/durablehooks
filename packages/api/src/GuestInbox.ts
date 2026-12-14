@@ -1,7 +1,7 @@
 /** The public capture URL is safe to share with a sender. Only the creator
  * receives the private reader token, once, on POST. */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 export const path = "/v1/guest-inbox";
 export const lifetimeSeconds = 3600;
@@ -16,16 +16,25 @@ export const Pair = Schema.Struct({
     Schema.isPattern(/^[a-zA-Z0-9_-]{43}\.[a-zA-Z0-9_-]{43}$/),
   ),
 });
+export const examplePath = `${path}/example` as const;
+export const Example = Schema.Struct({
+  event: Schema.String.check(
+    Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/),
+  ),
+  body: Schema.String.check(
+    Schema.isMaxLength(8192),
+    Schema.makeFilter(
+      (text) =>
+        Option.isSome(
+          Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(text),
+        ) || "Use valid JSON",
+    ),
+  ),
+});
 export const claimPath = `${path}/claim` as const;
 export const offer = "/inbox/claim";
-export const Offer = Schema.Struct({
-  url: Schema.String,
-  address: Address,
-  revision: Schema.optionalKey(Schema.Int),
-  sendDraft: Schema.optionalKey(Schema.Boolean),
-});
+export const Offer = Schema.Struct({ url: Schema.String, address: Address });
 export const Claim = Schema.Struct({
-  revision: Schema.optionalKey(Schema.Int),
   reader: Reader,
   address: Address,
   environmentId: EnvironmentId,
@@ -35,6 +44,7 @@ export const sourceOf = (address: string) =>
   "inbox-" + address.slice(0, 16).toLowerCase();
 export const Capture = Schema.Struct({
   at: Schema.Number,
+  example: Schema.optionalKey(Example.fields.event),
   contentType: Schema.String,
   body: Schema.String,
 });

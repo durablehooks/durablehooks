@@ -297,6 +297,9 @@ journey(
     expect(posted.status).toBe(200);
     const again = yield* dh.run("init", "receive");
     expect(again.stdout === first.stdout).toBe(true);
+    const deniedPair = yield* dh.run("inbox", "--pair", "--json");
+    expect(deniedPair.code).toBe(1);
+    expect(deniedPair.stdout).not.toContain("/try/");
     const read = yield* dh.run("inbox", "--guest");
     expect(read.code, read.stderr).toBe(0);
     expect(read.stdout).toContain("invoice.paid");
@@ -304,32 +307,5 @@ journey(
     const denied = yield* other.run("inbox", "--guest");
     expect(denied.code).toBe(1);
     expect(denied.stdout).toBe("");
-  }),
-);
-
-journey(
-  "an agent can run sandbox checks without changing its private inbox",
-  Effect.gen(function* () {
-    const local = yield* OpenStack;
-    const dh = yield* Dh.make({ local });
-    const before = yield* dh.run("init", "receive");
-    expect(before.code).toBe(0);
-    const report = yield* dh.run("sandbox", "check", "--json");
-    expect(report.code, report.stderr).toBe(0);
-    expect(report.stdout).toContain('"ok": true');
-    expect(report.stdout).toContain("Duplicate ignored");
-    expect(report.stdout).not.toContain("/try/");
-    expect(report.stdout).not.toContain("whsec_");
-    for (const command of ["receive", "replay", "status"]) {
-      const run = yield* dh.run("sandbox", command, "--json");
-      expect(run.code, run.stderr).toBe(0);
-      expect(run.stdout).not.toContain("/try/");
-      expect(run.stdout).not.toContain('"config"');
-      if (command === "replay") expect(run.stdout).toContain("Access granted");
-    }
-    expect((yield* dh.run("sandbox", "pair", "--json")).code).toBe(1);
-    expect((yield* dh.run("init", "receive")).stdout === before.stdout).toBe(
-      true,
-    );
   }),
 );

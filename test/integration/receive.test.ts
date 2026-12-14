@@ -19,7 +19,6 @@ import * as Test from "@alchemy.run/test/Bun";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import * as Analytics from "@durablehooks/web/Analytics";
-import * as Trial from "@durablehooks/api/Sandbox";
 import * as Guest from "@durablehooks/api/GuestInbox";
 import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -535,6 +534,32 @@ test(
       Guest.maxRequests,
     );
     expect(codes.filter((code) => code === 429)).toHaveLength(1);
+    const issue = yield* HttpClient.execute(
+      HttpClientRequest.post(apiUrl + Guest.pairPath).pipe(
+        HttpClientRequest.bearerToken(reader),
+      ),
+    );
+    expect(issue.status).toBe(200);
+    const pairing = yield* Schema.decodeUnknownEffect(Guest.Pair)(
+      yield* issue.json,
+    );
+    const redeem = () =>
+      HttpClient.execute(
+        HttpClientRequest.post(apiUrl + Guest.pairPath).pipe(
+          HttpClientRequest.bodyJsonUnsafe(pairing),
+        ),
+      );
+    const paired = yield* redeem();
+    expect(paired.status).toBe(200);
+    expect((yield* paired.text).includes(reader)).toBe(true);
+    expect((yield* redeem()).status).toBe(404);
+    const attempt = yield* HttpClient.execute(
+      HttpClientRequest.post(apiUrl + Guest.examplePath).pipe(
+        HttpClientRequest.bearerToken(reader),
+        HttpClientRequest.bodyJsonUnsafe({ event: "invoice.paid", body: "{}" }),
+      ),
+    );
+    expect(attempt.status).toBe(429);
     const answer = yield* read(reader);
     expect(answer.status).toBe(200);
     expect(answer.headers["cache-control"]).toContain("no-store");
@@ -544,72 +569,6 @@ test(
     expect(new Set(inbox.requests.map((r) => r.body)).size).toBe(
       Guest.maxRequests,
     );
-  }),
-  timeout,
-);
-
-test(
-  "a private sandbox signs, holds, fans out, replays only billing and publishes",
-  Effect.gen(function* () {
-    const { apiUrl } = yield* stack;
-    yield* Test.getWhenReady(apiUrl + "/v1/addresses");
-    const created = yield* HttpClient.execute(
-      HttpClientRequest.post(apiUrl + Guest.path).pipe(
-        HttpClientRequest.setHeader("x-durablehooks-inbox", "create"),
-      ),
-    );
-    const { reader, url } = yield* Schema.decodeUnknownEffect(Guest.Created)(
-      yield* created.json,
-    );
-    const call = (action: string, revision: number, key: string = reader) =>
-      HttpClient.execute(
-        HttpClientRequest.post(apiUrl + Trial.path).pipe(
-          HttpClientRequest.bearerToken(key),
-          HttpClientRequest.setHeaders({
-            "x-sandbox-action": action,
-            "x-sandbox-revision": String(revision),
-          }),
-        ),
-      );
-    expect((yield* call("receive", 0, url.slice(-43))).status).toBe(404);
-    expect((yield* call("external", 0)).status).toBe(400);
-    const act = Effect.fnUntraced(function* (
-      action: Trial.Action,
-      revision: number,
-    ) {
-      const response = yield* call(action, revision);
-      expect(response.status).toBe(200);
-      expect(response.headers["cache-control"]).toContain("no-store");
-      return yield* Schema.decodeUnknownEffect(Trial.State)(
-        yield* response.json,
-      );
-    });
-    const first = yield* act("receive", 0);
-    expect(first.verified).toBe(1);
-    expect(first.attempts.map((a) => a.status).sort()).toEqual([204, 503]);
-    expect((yield* call("receive", 0)).status).toBe(409);
-    expect(Trial.next(first)).toBe("replay");
-    expect((yield* act("replay", 1)).grants).toBe(1);
-    const repeated = yield* act("replay", 2);
-    expect(repeated.attempts.at(-1)?.outcome).toBe("Duplicate ignored");
-    expect(repeated.attempts.filter((a) => a.app === "Analytics")).toHaveLength(
-      1,
-    );
-    const held = yield* act("tamper", 3);
-    expect(held.held).toBe(1);
-    expect(held.attempts).toEqual(repeated.attempts);
-    expect((yield* act("send", 4)).attempts.at(-1)?.app).toBe("Subscriber");
-    yield* act("unprotect", 5);
-    expect((yield* act("replay", 6)).grants).toBe(2);
-    const reset = yield* act("reset", 7);
-    expect(reset.attempts).toEqual([]);
-    expect(reset.receive).toBe(2);
-    expect(reset.send).toBe(4);
-    const competing = yield* Effect.all(
-      [call("send", reset.revision), call("receive", reset.revision)],
-      { concurrency: 2 },
-    );
-    expect(competing.map((r) => r.status).sort()).toEqual([200, 409]);
   }),
   timeout,
 );

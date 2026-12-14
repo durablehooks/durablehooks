@@ -277,7 +277,6 @@ for (const [id, run] of Object.entries({
     form.method = "post";
     form.action = "/inbox/workspace?import=1";
     for (const [name, value] of Object.entries({
-      provider: selected(),
       event: choice().fixture.event,
       body: body.value,
     })) {

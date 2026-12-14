@@ -190,8 +190,6 @@
  * with `DURABLEHOOKS_RETENTION_DAYS`: a value that is not a whole number of
  * days, at least 1, stops the stack being built.
  */
-import { Semaphore } from "effect";
-import { WorkspaceWire } from "./EnvironmentRpc.ts";
 import type { EndpointGeneration } from "@durablehooks/kernel/EndpointGeneration";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
@@ -884,7 +882,6 @@ export const make = (options: Options) =>
         _query: unknown,
         _by: unknown,
       ) => gone,
-      workspace: () => gone,
       testEvent: (_environmentId: unknown, _input: unknown) => gone,
       listRequests: (_query: unknown) => gone,
       setSourceSecret: (_environmentId: unknown, _input: unknown) => gone,
@@ -1596,7 +1593,6 @@ export const make = (options: Options) =>
      * Set by `purge`: from then on this instance answers as one
      * constructed from the marker does, until it is evicted.
      */
-    const workspaceLock = yield* Semaphore.make(1);
     let purged = false;
     const refuseIfPurged = <A, E, R>(
       live: Effect.Effect<A, E, R>,
@@ -1801,25 +1797,6 @@ export const make = (options: Options) =>
           refuseIfPurged(pauses.pause.pipe(Effect.flatMap(encodeSince))),
         ),
       resume: () => published(refuseIfPurged(pauses.resume)),
-      // One reusable test configuration per environment. A repeated claim
-      // cannot overwrite later edits, even after a lost response.
-      workspace: (input: unknown, create: boolean) =>
-        workspaceLock.withPermits(1)(
-          refuseIfPurged(
-            Effect.gen(function* () {
-              const previous = yield* decode(WorkspaceWire)(
-                (yield* storage.get("test-workspace")) ?? null,
-              );
-              if (input === null) return previous;
-              const next = yield* decode(WorkspaceWire)(input);
-              if (!next || (previous && previous.address !== next.address))
-                return null;
-              if (create && previous) return previous;
-              yield* refuseIfPurged(storage.put("test-workspace", next));
-              return next;
-            }),
-          ),
-        ),
       pausedSince: () =>
         refuseIfPurged(
           pauses.pausedSince.pipe(

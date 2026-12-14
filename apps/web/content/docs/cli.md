@@ -33,12 +33,6 @@ so these IDs can't be used with `dh inspect`. A failed check exits with 1.
 
 [dh init](/docs/cli/init)
 
-### Run an isolated example
-
-`dh sandbox receive`, `replay`, `publish` and `status` use your temporary inbox on the selected API, creating one if needed. Use `--json` for results without payloads. Run `dh sandbox pair` interactively to open the same workspace in a browser. Keep the code private.
-
-`dh sandbox check --json` uses a new one-hour sandbox on the selected API. It uses fixed synthetic data and example destinations. It leaves your saved inbox alone. Check `dh sandbox --help` for availability. See [test with a coding agent](/docs/guides/agents#reproduce-a-failure-before-editing-code).
-
 ## Signing in
 
 [dh login](/docs/cli/login)

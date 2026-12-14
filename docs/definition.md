@@ -26,18 +26,18 @@ every PR. Live incidents use the same scoped MCP as customers. A separate
 probe uses an ordinary, expiring read grant to inspect synthetic deliveries.
 
 Before writing a handler, a developer can capture real test requests in
-a temporary inbox from `/start` or `npx durablehooks init receive`. It has a
+a temporary inbox from **Try Durablehooks**, `/start` or `npx durablehooks init receive`. It has a
 write-only URL and a private browser or CLI reader, expires after one hour
 and holds at most 20 UTF-8 POST bodies of 32 KiB each. This is a separate
 Durable Object with no tenant or forwarding rights. Before expiry, a signed-in
 reader can choose **Keep this URL** in Activity or run `dh inbox --keep -e <environment-id>` for an environment they manage. This binds the write address once to that environment. Only
 future requests enter routing, billing and retention. Private test history
 expires on its original clock. The CLI requires a session and its own reader for the same API.
-
-A temporary workspace uses that reader and the dashboard shell. Edit an event, choose internal test destinations, check signatures, publish and replay. Test events use an isolated delivery engine. Billing returns a temporary 503 on its first attempt. The hour allows 25 incoming examples, 25 sends or replays and 100 changes. The CLI can pair its workspace with a browser using a single-use code. Independent checks still get their own reader.
-
-After signing in, a manager can explicitly save the URL and latest test configuration, including the edited payloads, into an environment. Each environment has one test workspace. Its configuration follows environment deletion. Its internal attempts and test allowances reset on the UTC hour. Captured requests, guest delivery history and signing keys never migrate. Keeping only the URL remains available. Live destinations require separate confirmation.
-
+The homepage opens Activity directly in a temporary workspace. The generator
+and verifier can explicitly send a JSON example to the same inbox. Files,
+secrets and signature fields stay in the tool. Each example consumes one
+capture. `dh inbox --pair` lets a developer open their CLI inbox in a browser
+with a single-use code. Guests have no live destinations or subscribers.
 For sending, `init send` writes a local subscriber
 configuration without changing a remote environment. With an active local
 handler, remote `dh apply` requires a preview and explicit confirmation bound

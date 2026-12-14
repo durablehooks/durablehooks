@@ -212,7 +212,7 @@ export const ToolsPage = Html.component({
               h.p
                 .class(note)
                 .children(
-                  "Opening a temporary workspace sends the test JSON, provider and event name to Durablehooks. Files, keys and signatures stay here.",
+                  "Opening a temporary workspace sends the test JSON and event name to Durablehooks. Files, keys and signatures stay here.",
                 ),
               BodyExport(h, "payload", true, generator),
               h.details.class(cn("space-y-3 text-sm")).children(

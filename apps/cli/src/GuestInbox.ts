@@ -9,7 +9,7 @@ import { problem } from "./CommandResult.ts";
 import { createHash } from "node:crypto";
 import { dh, show, target, environmentOf } from "./Dh.ts";
 
-export const request = Effect.fn("GuestInbox.request")(function* (
+const request = Effect.fn("GuestInbox.request")(function* (
   req: HttpClientRequest.HttpClientRequest,
 ) {
   const http = yield* HttpClient.HttpClient;
@@ -38,9 +38,7 @@ const read = Effect.fn("GuestInbox.read")(function* (url: string) {
   );
 });
 
-export const provision = Effect.fn("GuestInbox.provision")(function* (
-  url: string,
-) {
+const create = Effect.fn("GuestInbox.create")(function* (url: string) {
   yield* Console.error("Creating a temporary inbox on " + url);
   const response = yield* request(
     HttpClientRequest.post(url + Guest.path).pipe(
@@ -53,27 +51,15 @@ export const provision = Effect.fn("GuestInbox.provision")(function* (
     );
   if (response.status !== 201)
     return yield* problem("Could not create a temporary inbox on this API.");
-  return yield* Schema.decodeUnknownEffect(Guest.Created)(
+  const { reader, ...inbox } = yield* Schema.decodeUnknownEffect(Guest.Created)(
     yield* response.json,
   ).pipe(Effect.mapError(() => problem("Invalid inbox response.")));
-});
-const create = Effect.fn("GuestInbox.create")(function* (url: string) {
-  const { reader, ...inbox } = yield* provision(url);
   yield* Credentials.modify((stored) => ({
     ...stored,
     inboxes: { ...stored.inboxes, [url]: reader },
   }));
   return inbox;
 });
-export const workspaceReader = Effect.fn("GuestInbox.workspaceReader")(
-  function* (url: string) {
-    if (Option.isNone(yield* read(url))) yield* create(url);
-    const reader = (yield* Credentials.load).inboxes?.[url];
-    if (!reader)
-      return yield* problem("Could not open the temporary workspace.");
-    return reader;
-  },
-);
 const Summary = Schema.Struct({
   url: Schema.String,
   expires: Schema.Number,
@@ -174,5 +160,32 @@ export const keep = Effect.fn("GuestInbox.keep")(function* (guest: boolean) {
       "Kept as " +
       source +
       ". Previous test requests remain private and expire on schedule.",
+  );
+});
+
+/** Only an interactive terminal may expose the short-lived reader exchange. */
+export const pair = Effect.fn("GuestInbox.pair")(function* () {
+  if ((yield* dh).json || !process.stdout.isTTY)
+    return yield* problem(
+      "Run dh inbox --pair in an interactive terminal without --json.",
+    );
+  const { api } = yield* target;
+  const token = (yield* Credentials.load).inboxes?.[api.url];
+  if (!token) return yield* problem("Run dh init receive first.");
+  const response = yield* request(
+    HttpClientRequest.post(api.url + Guest.pairPath).pipe(
+      HttpClientRequest.bearerToken(token),
+    ),
+  );
+  if (response.status !== 200)
+    return yield* problem(
+      "No active temporary inbox. Run dh init receive first.",
+    );
+  const result = yield* Schema.decodeUnknownEffect(Guest.Pair)(
+    yield* response.json,
+  );
+  yield* Console.log(
+    "Open CLI & agents in your temporary dashboard and enter this code. It grants access to private requests once and expires in five minutes.\n" +
+      result.code,
   );
 });

@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { DateTime, Effect } from "effect";
-import { formattedBody } from "../../src/site/FormattedBody.ts";
+import { formattedBody } from "../../src/lib/FormattedBody.ts";
 import { inspect, cryptoLayer } from "../../src/site/SignatureCheck.ts";
 
 const body = new TextEncoder().encode('{"note":"café"}\r\n');

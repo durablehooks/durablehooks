@@ -116,28 +116,3 @@ it.effect(
       );
     }),
 );
-
-it.effect(
-  "a sandbox draft opens for review without a destination or permission to send",
-  () =>
-    Effect.gen(function* () {
-      const scene = yield* HtmlScene.make(SendingNoDeps, {
-        ...props,
-        manage: true,
-        draft: "invoice.paid",
-        subscribers: [],
-      });
-      scene.expect(form).toExist();
-      expect(scene.pending).toHaveLength(0);
-      scene
-        .fire(form, "submit", {
-          entries: [
-            ["recipient", "Acme"],
-            ["type", "invoice.paid"],
-            ["url", "https://customer.example.com/events"],
-          ],
-        })
-        .expectNone();
-      scene.expect(HtmlLocator.role("alert")).toExist();
-    }),
-);
